@@ -1,0 +1,81 @@
+"""Password hashing with scrypt (stdlib, memory-hard).
+
+Format: ``scrypt$<log2_n>$<r>$<p>$<salt_b64>$<hash_b64>``.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import secrets
+
+_LOG2_N = 15  # N = 32768 -> ~32 MiB with r=8
+_R = 8
+_P = 1
+_DKLEN = 32
+_MAXMEM = 128 * 1024 * 1024
+
+MIN_PASSWORD_LENGTH = 12
+
+
+class PasswordPolicyError(ValueError):
+    pass
+
+
+def check_password_policy(password: str) -> None:
+    if len(password) < MIN_PASSWORD_LENGTH:
+        raise PasswordPolicyError(f"password must be at least {MIN_PASSWORD_LENGTH} characters")
+    if len(password) > 1024:
+        raise PasswordPolicyError("password is too long")
+    if password.strip() != password:
+        raise PasswordPolicyError("password must not start or end with whitespace")
+
+
+def hash_password(password: str, *, log2_n: int = _LOG2_N) -> str:
+    salt = secrets.token_bytes(16)
+    dk = hashlib.scrypt(
+        password.encode("utf-8"), salt=salt, n=2**log2_n, r=_R, p=_P, dklen=_DKLEN, maxmem=_MAXMEM
+    )
+    return "$".join(
+        [
+            "scrypt",
+            str(log2_n),
+            str(_R),
+            str(_P),
+            base64.b64encode(salt).decode(),
+            base64.b64encode(dk).decode(),
+        ]
+    )
+
+
+def verify_password(password: str, encoded: str) -> bool:
+    try:
+        scheme, log2_n, r, p, salt_b64, hash_b64 = encoded.split("$")
+        if scheme != "scrypt":
+            return False
+        salt = base64.b64decode(salt_b64)
+        expected = base64.b64decode(hash_b64)
+        dk = hashlib.scrypt(
+            password.encode("utf-8"),
+            salt=salt,
+            n=2 ** int(log2_n),
+            r=int(r),
+            p=int(p),
+            dklen=len(expected),
+            maxmem=_MAXMEM,
+        )
+    except (ValueError, TypeError):
+        return False
+    return hmac.compare_digest(dk, expected)
+
+
+# A precomputed hash used to equalize timing when the username does not exist.
+_DUMMY_HASH: str | None = None
+
+
+def dummy_verify(password: str) -> None:
+    global _DUMMY_HASH
+    if _DUMMY_HASH is None:
+        _DUMMY_HASH = hash_password(secrets.token_urlsafe(16))
+    verify_password(password, _DUMMY_HASH)

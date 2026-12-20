@@ -1,0 +1,75 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "airag"
+version = "0.1.0rc1"
+description = "Experimental self-hosted AI chat, RAG and coding platform with pluggable distributed inference (AI-assisted development; not production-ready)."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+authors = [{ name = "ai-rag-server contributors" }]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Framework :: FastAPI",
+  "Operating System :: POSIX :: Linux",
+]
+dependencies = [
+  "fastapi>=0.115,<1",
+  "uvicorn>=0.30,<1",
+  "httpx>=0.27,<1",
+  "python-multipart>=0.0.18",
+  "pypdf>=5.1,<8",
+  "numpy>=1.26,<3",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8",
+  "pytest-asyncio>=0.24",
+  "ruff>=0.6",
+  "pip-audit>=2.7",
+]
+
+[project.scripts]
+airag = "airag.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["backend"]
+
+[tool.setuptools.package-data]
+airag = ["db/migrations/*.sql", "static/**/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = [
+  "docker: requires a reachable Docker daemon (skipped otherwise)",
+  "slow: slower tests",
+  "perf: performance measurements (informational)",
+]
+filterwarnings = ["error::pytest.PytestUnraisableExceptionWarning"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+src = ["backend", "tests", "workers"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "S", "UP", "I", "ASYNC", "RUF100"]
+ignore = [
+  "S101",   # assert in tests
+  "S603",   # subprocess without shell: we always pass argv lists deliberately
+  "S607",   # partial executable path (git/docker resolved via PATH on purpose)
+  "B008",   # FastAPI Depends() in defaults
+  "E501",
+  "UP040",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S105", "S106", "S108", "S311", "B017", "S110"]
+"workers/**" = ["S310"]

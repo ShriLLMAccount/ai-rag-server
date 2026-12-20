@@ -1,0 +1,327 @@
+"""Application configuration.
+
+Configuration is read from (in increasing precedence):
+
+1. Built-in defaults (safe: loopback binding, execution disabled, no telemetry).
+2. An optional TOML file named by ``AIRAG_CONFIG``.
+3. ``AIRAG_*`` environment variables.
+
+Secrets are never stored in configuration values directly. Provider API keys
+are referenced by environment-variable name or by file path (for Docker
+secrets); see :func:`resolve_secret`.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import ipaddress
+import os
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+TRUE_VALUES = {"1", "true", "yes", "on"}
+FALSE_VALUES = {"0", "false", "no", "off", ""}
+
+
+class ConfigError(ValueError):
+    """Raised when configuration is invalid."""
+
+
+@dataclass
+class SandboxSettings:
+    # "disabled" (default), "docker" (talk to the Docker Engine directly; only
+    # for the dedicated broker process) or "broker" (app -> broker over HTTP).
+    backend: str = "disabled"
+    broker_url: str = "http://sandbox-broker:8090"
+    broker_token_env: str = "AIRAG_SANDBOX_BROKER_TOKEN"
+    docker_socket: str = "/var/run/docker.sock"
+    image: str = "airag-sandbox:latest"
+    allowed_images: list[str] = field(default_factory=lambda: ["airag-sandbox:latest"])
+    # Host path that corresponds to <data_dir>/workspaces, used for bind mounts
+    # when the broker talks to a Docker daemon whose filesystem view differs.
+    host_workspace_root: str = ""
+    runtime: str = ""  # e.g. "runsc" for gVisor when installed
+    default_timeout_s: int = 120
+    max_timeout_s: int = 1800
+    cpus: float = 2.0
+    max_cpus: float = 3.0
+    memory_mb: int = 2048
+    max_memory_mb: int = 6144
+    pids_limit: int = 256
+    tmpfs_mb: int = 512
+    max_output_bytes: int = 1_000_000
+    network: str = "none"  # "none" by default; "bridge" must be explicitly enabled
+    allow_network: bool = False
+    max_concurrent: int = 1
+    workspace_quota_mb: int = 2048
+
+
+@dataclass
+class RetrievalSettings:
+    chunk_chars: int = 1800
+    chunk_overlap_chars: int = 200
+    max_file_bytes: int = 5_000_000
+    max_pdf_pages: int = 500
+    top_k: int = 8
+    context_token_budget: int = 3000
+    embedder: str = "hash"  # "hash" (simulated, lexical), "openai_compatible", "none"
+    embedding_provider: str = ""  # provider id when embedder == openai_compatible
+    embedding_model: str = ""
+    hash_dim: int = 256
+    hybrid: bool = True
+    max_index_concurrency: int = 1
+    extra_excludes: list[str] = field(default_factory=list)
+
+
+@dataclass
+class Settings:
+    data_dir: Path = Path("./data")
+    host: str = "127.0.0.1"
+    port: int = 8080
+    worker_host: str = "127.0.0.1"
+    worker_port: int = 8081
+    # Serve the worker API on the main listener as well (dev/tests only).
+    worker_api_on_main: bool = False
+    public_base_url: str = ""
+    secure_cookies: bool = False
+    cookie_name: str = "airag_session"
+    session_ttl_hours: int = 168
+    session_idle_hours: int = 24
+    trusted_proxies: list[str] = field(default_factory=list)
+    allowed_origins: list[str] = field(default_factory=list)
+    login_max_failures: int = 5
+    login_window_s: int = 300
+    api_rate_per_minute: int = 600
+    max_upload_mb: int = 50
+    max_zip_uncompressed_mb: int = 500
+    max_zip_files: int = 20000
+    max_zip_ratio: int = 200
+    max_request_body_mb: int = 60
+    log_level: str = "INFO"
+    log_json: bool = True
+    log_file: str = ""  # empty: stderr only
+    log_retention_days: int = 14
+    log_prompts: bool = False
+    telemetry: bool = False  # no external telemetry exists; kept explicit
+    providers_file: str = ""
+    seed_simulated_provider: bool = True
+    worker_token_ttl_hours: int = 12
+    worker_heartbeat_timeout_s: int = 90
+    worker_lease_s: int = 60
+    worker_max_event_bytes: int = 1_000_000
+    worker_job_max_output_chars: int = 400_000
+    require_https_for_workers: bool = False
+    job_queue_timeout_s: int = 120
+    git_allowed_hosts: list[str] = field(default_factory=lambda: ["github.com"])
+    git_allow_local_remotes: bool = False  # tests only
+    git_push_token_env: str = "AIRAG_GITHUB_TOKEN"
+    git_protected_branches: list[str] = field(default_factory=lambda: ["main", "master", "release/*"])
+    ssrf_allow_private_provider_urls: bool = True  # local inference lives on private nets
+    sandbox: SandboxSettings = field(default_factory=SandboxSettings)
+    retrieval: RetrievalSettings = field(default_factory=RetrievalSettings)
+    # Resource guidance (bytes). Used for warnings, not hard enforcement.
+    memory_target_mb: int = 6144
+
+    # ---- derived paths -------------------------------------------------
+    @property
+    def db_path(self) -> Path:
+        return self.data_dir / "airag.db"
+
+    @property
+    def uploads_dir(self) -> Path:
+        return self.data_dir / "uploads"
+
+    @property
+    def workspaces_dir(self) -> Path:
+        return self.data_dir / "workspaces"
+
+    @property
+    def backups_dir(self) -> Path:
+        return self.data_dir / "backups"
+
+    @property
+    def patch_backups_dir(self) -> Path:
+        return self.data_dir / "patch-backups"
+
+    @property
+    def logs_dir(self) -> Path:
+        return self.data_dir / "logs"
+
+    @property
+    def tmp_dir(self) -> Path:
+        return self.data_dir / "tmp"
+
+    def ensure_dirs(self) -> None:
+        for p in (
+            self.data_dir,
+            self.uploads_dir,
+            self.workspaces_dir,
+            self.backups_dir,
+            self.patch_backups_dir,
+            self.logs_dir,
+            self.tmp_dir,
+        ):
+            p.mkdir(parents=True, exist_ok=True)
+            try:
+                os.chmod(p, 0o700)
+            except OSError:
+                pass
+
+
+# ---------------------------------------------------------------------------
+# Parsing helpers
+# ---------------------------------------------------------------------------
+
+
+def _coerce(value: Any, target_type: Any, name: str) -> Any:
+    origin = getattr(target_type, "__origin__", None)
+    if target_type is bool or target_type == "bool":
+        if isinstance(value, bool):
+            return value
+        s = str(value).strip().lower()
+        if s in TRUE_VALUES:
+            return True
+        if s in FALSE_VALUES:
+            return False
+        raise ConfigError(f"{name}: expected boolean, got {value!r}")
+    if target_type is int or target_type == "int":
+        try:
+            return int(value)
+        except (TypeError, ValueError) as exc:
+            raise ConfigError(f"{name}: expected integer, got {value!r}") from exc
+    if target_type is float or target_type == "float":
+        try:
+            return float(value)
+        except (TypeError, ValueError) as exc:
+            raise ConfigError(f"{name}: expected number, got {value!r}") from exc
+    if target_type is Path or target_type == "Path":
+        return Path(str(value))
+    if origin is list or (isinstance(target_type, str) and target_type.startswith("list")):
+        if isinstance(value, list):
+            return [str(v) for v in value]
+        return [v.strip() for v in str(value).split(",") if v.strip()]
+    if target_type is str or target_type == "str":
+        return str(value)
+    return value
+
+
+def _apply(obj: Any, values: dict[str, Any], prefix: str) -> None:
+    hints = {f.name: f.type for f in dataclasses.fields(obj)}
+    for key, value in values.items():
+        if key not in hints:
+            raise ConfigError(f"unknown configuration key: {prefix}{key}")
+        current = getattr(obj, key)
+        if dataclasses.is_dataclass(current):
+            if not isinstance(value, dict):
+                raise ConfigError(f"{prefix}{key}: expected a table")
+            _apply(current, value, prefix=f"{prefix}{key}.")
+            continue
+        setattr(obj, key, _coerce(value, hints[key], f"{prefix}{key}"))
+
+
+def _env_overrides(obj: Any, env: dict[str, str], prefix: str) -> None:
+    for f in dataclasses.fields(obj):
+        current = getattr(obj, f.name)
+        if dataclasses.is_dataclass(current):
+            _env_overrides(current, env, prefix=f"{prefix}{f.name.upper()}__")
+            continue
+        key = f"{prefix}{f.name.upper()}"
+        if key in env:
+            setattr(obj, f.name, _coerce(env[key], f.type, key))
+
+
+def load_settings(env: dict[str, str] | None = None, config_file: str | None = None) -> Settings:
+    """Load settings from defaults, optional TOML file and environment."""
+    env = dict(os.environ) if env is None else env
+    settings = Settings()
+    path = config_file or env.get("AIRAG_CONFIG", "")
+    if path:
+        p = Path(path)
+        if not p.is_file():
+            raise ConfigError(f"configuration file not found: {path}")
+        with p.open("rb") as fh:
+            data = tomllib.load(fh)
+        _apply(settings, data, prefix="")
+    _env_overrides(settings, env, prefix="AIRAG_")
+    settings.data_dir = settings.data_dir.expanduser().resolve()
+    validate_settings(settings)
+    return settings
+
+
+def validate_settings(s: Settings) -> list[str]:
+    """Validate settings. Raises ConfigError on fatal problems; returns warnings."""
+    errors: list[str] = []
+    warnings: list[str] = []
+    if not (1 <= s.port <= 65535):
+        errors.append("port must be between 1 and 65535")
+    if not (1 <= s.worker_port <= 65535):
+        errors.append("worker_port must be between 1 and 65535")
+    if s.port == s.worker_port and s.host == s.worker_host:
+        errors.append("port and worker_port must differ (worker API is a separate listener)")
+    for cidr in s.trusted_proxies:
+        try:
+            ipaddress.ip_network(cidr, strict=False)
+        except ValueError:
+            errors.append(f"trusted_proxies: invalid network {cidr!r}")
+    if s.sandbox.backend not in {"disabled", "docker", "broker"}:
+        errors.append("sandbox.backend must be one of disabled, docker, broker")
+    if s.sandbox.network not in {"none", "bridge"}:
+        errors.append("sandbox.network must be 'none' or 'bridge'")
+    if s.sandbox.network != "none" and not s.sandbox.allow_network:
+        errors.append("sandbox.network != 'none' requires sandbox.allow_network = true")
+    if s.sandbox.memory_mb > s.sandbox.max_memory_mb:
+        errors.append("sandbox.memory_mb exceeds sandbox.max_memory_mb")
+    if s.sandbox.cpus > s.sandbox.max_cpus:
+        errors.append("sandbox.cpus exceeds sandbox.max_cpus")
+    if s.sandbox.image not in s.sandbox.allowed_images:
+        errors.append("sandbox.image must be listed in sandbox.allowed_images")
+    if s.retrieval.embedder not in {"hash", "openai_compatible", "none"}:
+        errors.append("retrieval.embedder must be hash, openai_compatible or none")
+    if s.retrieval.embedder == "openai_compatible" and not s.retrieval.embedding_provider:
+        errors.append("retrieval.embedding_provider is required for the openai_compatible embedder")
+    if s.retrieval.chunk_overlap_chars >= s.retrieval.chunk_chars:
+        errors.append("retrieval.chunk_overlap_chars must be smaller than chunk_chars")
+    if s.session_idle_hours > s.session_ttl_hours:
+        errors.append("session_idle_hours cannot exceed session_ttl_hours")
+    if s.max_upload_mb <= 0 or s.max_request_body_mb < s.max_upload_mb:
+        errors.append("max_request_body_mb must be >= max_upload_mb > 0")
+    if s.host not in {"127.0.0.1", "::1", "localhost"}:
+        warnings.append(
+            f"host={s.host}: the UI listener is not loopback-only. Ensure a firewall, "
+            "reverse proxy and application authentication protect it."
+        )
+    if s.public_base_url.startswith("https://") and not s.secure_cookies:
+        warnings.append("public_base_url uses https but secure_cookies is false")
+    if s.log_prompts:
+        warnings.append("log_prompts is enabled: confidential prompts will be written to logs")
+    if errors:
+        raise ConfigError("; ".join(errors))
+    return warnings
+
+
+def resolve_secret(ref: str | None, env: dict[str, str] | None = None) -> str | None:
+    """Resolve a secret reference.
+
+    Supported forms: ``env:NAME`` (environment variable), ``file:/path``
+    (e.g. Docker secrets). Plain values are rejected so that secrets are never
+    stored in the database or configuration files.
+    """
+    if not ref:
+        return None
+    env = dict(os.environ) if env is None else env
+    if ref.startswith("env:"):
+        value = env.get(ref[4:])
+        return value or None
+    if ref.startswith("file:"):
+        p = Path(ref[5:])
+        try:
+            return p.read_text(encoding="utf-8").strip() or None
+        except OSError:
+            return None
+    raise ConfigError("secret references must use 'env:NAME' or 'file:/path' form")
+
+
+def is_valid_secret_ref(ref: str) -> bool:
+    return ref == "" or ref.startswith("env:") or ref.startswith("file:")

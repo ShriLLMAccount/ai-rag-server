@@ -1,0 +1,171 @@
+"""Provider configuration, health, models and worker enrollment (admin)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, Field
+
+from .. import privacy
+from ..auth.service import User
+from ..core.audit import audit
+from ..providers.base import ProviderConfig
+from .deps import admin_user, current_user, get_ctx
+
+router = APIRouter(prefix="/api", tags=["providers"])
+
+_SAFE_CONFIG_KEYS = {
+    "models", "default_model", "timeout_s", "connect_timeout_s", "max_concurrency", "max_retries", "api_key_ref",
+    "preset", "native_tags", "capabilities", "daily_request_limit", "queue_timeout_s", "job_deadline_s",
+    "max_attempts", "extra_headers", "stream_usage", "trust_env_proxy", "token_delay_ms", "mode", "fail",
+    "fail_after_tokens", "fail_code", "max_context", "notes",
+}
+
+
+def _public_cfg(cfg: ProviderConfig) -> dict[str, Any]:
+    c = {k: v for k, v in cfg.config.items() if k in _SAFE_CONFIG_KEYS}
+    return {
+        "id": cfg.id, "kind": cfg.kind, "display_name": cfg.display_name, "locality": cfg.locality,
+        "base_url": cfg.base_url, "approved_classifications": cfg.approved_classifications, "enabled": cfg.enabled,
+        "priority": cfg.priority, "managed_by": cfg.managed_by, "config": c,
+    }
+
+
+@router.get("/providers")
+async def list_providers(request: Request, user: User = Depends(current_user)) -> list[dict]:
+    ctx = get_ctx(request)
+    out = []
+    for cfg in ctx.providers.list_configs():
+        d = _public_cfg(cfg)
+        a = ctx.providers.avail(cfg.id)
+        d["availability"] = a.to_dict()
+        p = ctx.providers.get(cfg.id) if cfg.enabled else None
+        d["capabilities"] = p.capabilities().to_dict() if p else None
+        d["models"] = [m.to_dict() for m in (await p.list_models())] if p and cfg.kind != "openai_compatible" \
+            else (a.models or [m for m in cfg.models])
+        d["usage_today"] = ctx.providers.usage_today(cfg.id)
+        if cfg.kind == "worker_pool":
+            d["pool"] = ctx.broker.pool_status(cfg.id)
+        out.append(d)
+    return out
+
+
+class ProviderBody(BaseModel):
+    id: str = Field(min_length=1, max_length=64)
+    kind: str
+    display_name: str = Field(min_length=1, max_length=120)
+    locality: str = "cloud"
+    base_url: str = ""
+    approved_classifications: list[str] = Field(default_factory=lambda: ["public"])
+    enabled: bool = True
+    priority: int = 100
+    config: dict[str, Any] = Field(default_factory=dict)
+
+
+@router.put("/providers/{provider_id}")
+def upsert_provider(provider_id: str, body: ProviderBody, request: Request, user: User = Depends(admin_user)) -> dict:
+    ctx = get_ctx(request)
+    if body.id != provider_id:
+        raise HTTPException(status_code=400, detail="id mismatch")
+    unknown = set(body.config) - _SAFE_CONFIG_KEYS
+    if unknown:
+        raise HTTPException(status_code=400, detail=f"unknown config keys: {sorted(unknown)}")
+    existing = ctx.providers.get_config(provider_id)
+    if existing is not None and existing.managed_by == "config":
+        raise HTTPException(status_code=409, detail="provider is managed by the configuration file")
+    cfg = ProviderConfig(id=body.id, kind=body.kind, display_name=body.display_name, locality=body.locality,
+                         base_url=body.base_url, approved_classifications=body.approved_classifications,
+                         enabled=body.enabled, priority=body.priority, config=body.config, managed_by="ui")
+    try:
+        cfg = ctx.providers.upsert(cfg)
+    except (ValueError, privacy.ClassificationError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    audit(ctx.db, user.id, "provider_upserted", "provider", cfg.id, approved=cfg.approved_classifications,
+          locality=cfg.locality, enabled=cfg.enabled)
+    return _public_cfg(cfg)
+
+
+@router.delete("/providers/{provider_id}")
+def delete_provider(provider_id: str, request: Request, user: User = Depends(admin_user)) -> dict:
+    ctx = get_ctx(request)
+    if not ctx.providers.delete(provider_id):
+        raise HTTPException(status_code=404, detail="provider not found")
+    audit(ctx.db, user.id, "provider_deleted", "provider", provider_id)
+    return {"ok": True}
+
+
+@router.post("/providers/{provider_id}/health")
+async def check_provider(provider_id: str, request: Request, user: User = Depends(current_user)) -> dict:
+    ctx = get_ctx(request)
+    if ctx.providers.get_config(provider_id) is None:
+        raise HTTPException(status_code=404, detail="provider not found")
+    a = await ctx.providers.check_health(provider_id)
+    return a.to_dict()
+
+
+# ---------------------------------------------------------------------------
+# Worker enrollment (admin)
+# ---------------------------------------------------------------------------
+class EnrollmentBody(BaseModel):
+    pool_id: str
+    label: str = Field(default="", max_length=100)
+    ttl_hours: float = Field(default=12, gt=0, le=168)
+    max_uses: int = Field(default=1, ge=1, le=50)
+
+
+@router.post("/workers/enrollments")
+def create_enrollment(body: EnrollmentBody, request: Request, user: User = Depends(admin_user)) -> dict:
+    ctx = get_ctx(request)
+    try:
+        token, info = ctx.broker.create_enrollment(body.pool_id, label=body.label, ttl_hours=body.ttl_hours,
+                                                   max_uses=body.max_uses, created_by=user.id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    audit(ctx.db, user.id, "worker_enrollment_created", "pool", body.pool_id, enrollment=info["id"],
+          ttl_hours=body.ttl_hours, max_uses=body.max_uses)
+    return {**info, "token": token,
+            "note": "This token is shown once. Store it as a notebook secret; never commit it."}
+
+
+@router.get("/workers/enrollments")
+def list_enrollments(request: Request, user: User = Depends(admin_user)) -> list[dict]:
+    ctx = get_ctx(request)
+    return [dict(r) for r in ctx.db.query(
+        "SELECT id, pool_id, label, created_at, expires_at, max_uses, uses, revoked_at FROM worker_enrollments"
+        " ORDER BY created_at DESC LIMIT 200")]
+
+
+@router.post("/workers/enrollments/{enrollment_id}/revoke")
+def revoke_enrollment(enrollment_id: str, request: Request, user: User = Depends(admin_user)) -> dict:
+    ctx = get_ctx(request)
+    ok = ctx.broker.revoke_enrollment(enrollment_id)
+    audit(ctx.db, user.id, "worker_enrollment_revoked", "enrollment", enrollment_id)
+    return {"ok": ok}
+
+
+@router.get("/workers")
+def list_workers(request: Request, user: User = Depends(admin_user)) -> list[dict]:
+    ctx = get_ctx(request)
+    return [ctx.broker.pool_status(cfg.id) | {"pool_id": cfg.id}
+            for cfg in ctx.providers.list_configs() if cfg.kind == "worker_pool"]
+
+
+@router.post("/workers/{worker_id}/revoke")
+def revoke_worker(worker_id: str, request: Request, user: User = Depends(admin_user)) -> dict:
+    ctx = get_ctx(request)
+    ok = ctx.broker.revoke_worker(worker_id)
+    audit(ctx.db, user.id, "worker_revoked", "worker", worker_id)
+    return {"ok": ok}
+
+
+@router.get("/jobs")
+def list_jobs(request: Request, status: str | None = None, user: User = Depends(admin_user)) -> list[dict]:
+    ctx = get_ctx(request)
+    sql = ("SELECT id, pool_id, message_id, model, classification, status, attempts, worker_id, last_seq, error,"
+           " created_at, started_at, finished_at, length(output_text) AS output_chars FROM inference_jobs")
+    params: list[Any] = []
+    if status:
+        sql += " WHERE status = ?"
+        params.append(status)
+    return [dict(r) for r in ctx.db.query(sql + " ORDER BY created_at DESC LIMIT 200", params)]

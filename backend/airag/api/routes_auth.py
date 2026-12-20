@@ -1,0 +1,80 @@
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel, Field
+
+from ..auth.passwords import PasswordPolicyError
+from ..auth.service import AuthError, Session
+from ..core.audit import audit
+from .deps import current_session, get_ctx, request_ip
+
+router = APIRouter(prefix="/api/auth", tags=["auth"])
+
+
+class LoginBody(BaseModel):
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=1024)
+
+
+class PasswordBody(BaseModel):
+    current_password: str = Field(min_length=1, max_length=1024)
+    new_password: str = Field(min_length=1, max_length=1024)
+
+
+@router.get("/status")
+def auth_status(request: Request) -> dict:
+    ctx = get_ctx(request)
+    return {"configured": ctx.auth.user_count() > 0}
+
+
+@router.post("/login")
+def login(body: LoginBody, request: Request, response: Response) -> dict:
+    ctx = get_ctx(request)
+    ip = request_ip(request)
+    ukey = f"user:{body.username.strip().lower()}"
+    if ctx.login_limiter.blocked(f"ip:{ip}") or ctx.login_user_limiter.blocked(ukey):
+        retry = max(ctx.login_limiter.retry_after(f"ip:{ip}"), ctx.login_user_limiter.retry_after(ukey))
+        raise HTTPException(status_code=429, detail="too many failed login attempts; try again later",
+                            headers={"Retry-After": str(retry)})
+    user = ctx.auth.authenticate(body.username, body.password)
+    if user is None:
+        ctx.login_limiter.hit(f"ip:{ip}")
+        ctx.login_user_limiter.hit(ukey)
+        audit(ctx.db, f"ip:{ip}", "login_failed", "user", body.username[:64])
+        raise HTTPException(status_code=401, detail="invalid username or password")
+    ctx.login_limiter.reset(f"ip:{ip}")
+    token, session = ctx.auth.create_session(user, client_ip=ip, user_agent=request.headers.get("user-agent", ""))
+    response.set_cookie(
+        ctx.settings.cookie_name, token, httponly=True, secure=ctx.settings.secure_cookies, samesite="strict",
+        max_age=ctx.settings.session_ttl_hours * 3600, path="/",
+    )
+    audit(ctx.db, user.id, "login", "user", user.id, ip=ip)
+    return {"user": {"id": user.id, "username": user.username, "is_admin": user.is_admin},
+            "csrf_token": session.csrf_token}
+
+
+@router.post("/logout")
+def logout(request: Request, response: Response, session: Session = Depends(current_session)) -> dict:
+    ctx = get_ctx(request)
+    ctx.auth.delete_session(session.token_hash)
+    response.delete_cookie(ctx.settings.cookie_name, path="/")
+    return {"ok": True}
+
+
+@router.get("/me")
+def me(session: Session = Depends(current_session)) -> dict:
+    u = session.user
+    return {"user": {"id": u.id, "username": u.username, "is_admin": u.is_admin}, "csrf_token": session.csrf_token}
+
+
+@router.post("/password")
+def change_password(body: PasswordBody, request: Request, session: Session = Depends(current_session)) -> dict:
+    ctx = get_ctx(request)
+    if ctx.auth.authenticate(session.user.username, body.current_password) is None:
+        raise HTTPException(status_code=403, detail="current password is incorrect")
+    try:
+        ctx.auth.set_password(session.user.username, body.new_password)
+    except (PasswordPolicyError, AuthError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    audit(ctx.db, session.user.id, "password_changed", "user", session.user.id)
+    return {"ok": True, "detail": "password changed; all sessions were signed out"}

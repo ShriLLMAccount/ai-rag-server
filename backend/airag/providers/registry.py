@@ -1,0 +1,456 @@
+"""Provider registry, health/availability tracking, usage accounting and routing."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import time
+import tomllib
+from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from .. import privacy
+from ..config import is_valid_secret_ref
+from ..db import Database, dumps, loads, now
+from .base import (
+    ChatRequest,
+    ErrorCode,
+    HealthStatus,
+    Provider,
+    ProviderConfig,
+    ProviderError,
+    StreamEvent,
+)
+from .openai_compatible import PRESETS, OpenAICompatibleProvider, validate_base_url
+from .simulated import SimulatedProvider
+
+log = logging.getLogger("airag.providers")
+
+PROVIDER_KINDS = {"simulated", "openai_compatible", "worker_pool"}
+
+
+class RoutingError(Exception):
+    def __init__(self, message: str, reasons: dict[str, str] | None = None) -> None:
+        super().__init__(message)
+        self.message = message
+        self.reasons = reasons or {}
+
+
+@dataclass
+class Availability:
+    healthy: bool | None = None
+    detail: str = ""
+    last_check: float = 0.0
+    latency_ms: float | None = None
+    consecutive_failures: int = 0
+    circuit_open_until: float = 0.0
+    models: list[dict[str, Any]] = field(default_factory=list)
+    last_error: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "healthy": self.healthy,
+            "detail": self.detail,
+            "last_check": self.last_check,
+            "latency_ms": self.latency_ms,
+            "consecutive_failures": self.consecutive_failures,
+            "circuit_open": self.circuit_open_until > time.time(),
+            "circuit_open_until": self.circuit_open_until or None,
+            "models": self.models,
+            "last_error": self.last_error,
+        }
+
+
+@dataclass
+class RoutingPolicy:
+    """How a request chooses providers.
+
+    * ``provider_id``: explicitly requested provider (manual selection).
+    * ``fallbacks``: ordered, explicitly approved fallback providers. Fallback
+      NEVER goes to a provider outside this list.
+    * ``local_only``: restrict to providers with locality ``local``.
+    * ``require``: capability names that must be true (e.g. ``vision``).
+    """
+
+    provider_id: str | None = None
+    model: str | None = None
+    fallbacks: list[str] = field(default_factory=list)
+    local_only: bool = False
+    require: list[str] = field(default_factory=list)
+    allow_auto: bool = False  # when no provider chosen, pick highest-priority eligible
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any] | None) -> RoutingPolicy:
+        d = d or {}
+        return cls(
+            provider_id=d.get("provider_id") or None,
+            model=d.get("model") or None,
+            fallbacks=[str(x) for x in d.get("fallbacks", [])][:8],
+            local_only=bool(d.get("local_only", False)),
+            require=[str(x) for x in d.get("require", [])],
+            allow_auto=bool(d.get("allow_auto", False)),
+        )
+
+
+@dataclass
+class Candidate:
+    provider: Provider
+    model: str
+    reason: str
+
+
+def _row_to_cfg(r: Any) -> ProviderConfig:
+    return ProviderConfig(
+        id=r["id"],
+        kind=r["kind"],
+        display_name=r["display_name"],
+        locality=r["locality"],
+        base_url=r["base_url"],
+        approved_classifications=loads(r["approved_classifications_json"], []),
+        enabled=bool(r["enabled"]),
+        priority=int(r["priority"]),
+        config=loads(r["config_json"], {}),
+        managed_by=r["managed_by"],
+    )
+
+
+def validate_provider_config(cfg: ProviderConfig) -> ProviderConfig:
+    if not cfg.id or len(cfg.id) > 64 or not cfg.id.replace("-", "").replace("_", "").isalnum():
+        raise ValueError("provider id must be 1-64 chars of letters, digits, '-' or '_'")
+    if cfg.kind not in PROVIDER_KINDS:
+        raise ValueError(f"unknown provider kind {cfg.kind!r}")
+    if cfg.kind == "worker_pool":
+        cfg.locality = "worker_pool"
+    if cfg.kind == "simulated":
+        cfg.locality = "local"
+    cfg.approved_classifications = privacy.validate_approvals(cfg.approved_classifications, cfg.locality)
+    if cfg.kind == "openai_compatible":
+        preset = PRESETS.get(str(cfg.config.get("preset", "")), {})
+        if not cfg.base_url and preset:
+            cfg.base_url = preset["base_url"]
+        if preset.get("native_tags"):
+            cfg.config.setdefault("native_tags", True)
+        cfg.base_url = validate_base_url(cfg.base_url, cfg.locality)
+    ref = str(cfg.config.get("api_key_ref", ""))
+    if not is_valid_secret_ref(ref):
+        raise ValueError("api_key_ref must be 'env:NAME' or 'file:/path' (never a literal key)")
+    for key in ("timeout_s", "connect_timeout_s"):
+        if key in cfg.config and not (0 < float(cfg.config[key]) <= 3600):
+            raise ValueError(f"{key} must be in (0, 3600]")
+    return cfg
+
+
+class ProviderRegistry:
+    def __init__(self, db: Database, *, worker_pool_factory: Callable[[ProviderConfig], Provider] | None = None,
+                 circuit_threshold: int = 3, circuit_cooldown_s: float = 30.0) -> None:
+        self.db = db
+        self.worker_pool_factory = worker_pool_factory
+        self._providers: dict[str, Provider] = {}
+        self._sigs: dict[str, str] = {}
+        self._semaphores: dict[str, asyncio.Semaphore] = {}
+        self.availability: dict[str, Availability] = {}
+        self.circuit_threshold = circuit_threshold
+        self.circuit_cooldown_s = circuit_cooldown_s
+        self._health_task: asyncio.Task[None] | None = None
+
+    # -- configuration -----------------------------------------------------------
+    def list_configs(self, include_disabled: bool = True) -> list[ProviderConfig]:
+        sql = "SELECT * FROM providers"
+        if not include_disabled:
+            sql += " WHERE enabled = 1"
+        return [_row_to_cfg(r) for r in self.db.query(sql + " ORDER BY priority, id")]
+
+    def get_config(self, provider_id: str) -> ProviderConfig | None:
+        r = self.db.one("SELECT * FROM providers WHERE id = ?", (provider_id,))
+        return _row_to_cfg(r) if r else None
+
+    def upsert(self, cfg: ProviderConfig) -> ProviderConfig:
+        cfg = validate_provider_config(cfg)
+        t = now()
+        self.db.execute(
+            "INSERT INTO providers(id, kind, display_name, locality, base_url, approved_classifications_json,"
+            " config_json, enabled, priority, managed_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)"
+            " ON CONFLICT(id) DO UPDATE SET kind=excluded.kind, display_name=excluded.display_name,"
+            " locality=excluded.locality, base_url=excluded.base_url,"
+            " approved_classifications_json=excluded.approved_classifications_json,"
+            " config_json=excluded.config_json, enabled=excluded.enabled, priority=excluded.priority,"
+            " managed_by=excluded.managed_by, updated_at=excluded.updated_at",
+            (cfg.id, cfg.kind, cfg.display_name, cfg.locality, cfg.base_url, dumps(cfg.approved_classifications),
+             dumps(cfg.config), int(cfg.enabled), cfg.priority, cfg.managed_by, t, t),
+        )
+        return cfg
+
+    def delete(self, provider_id: str) -> bool:
+        cur = self.db.execute("DELETE FROM providers WHERE id = ?", (provider_id,))
+        p = self._providers.pop(provider_id, None)
+        if p is not None:
+            with contextlib.suppress(RuntimeError):
+                asyncio.get_running_loop().create_task(p.aclose())
+        self.availability.pop(provider_id, None)
+        return cur.rowcount > 0
+
+    def seed_defaults(self, *, simulated: bool) -> None:
+        if simulated and self.get_config("simulated") is None:
+            self.upsert(ProviderConfig(
+                id="simulated",
+                kind="simulated",
+                display_name="Simulated (offline, no real model)",
+                locality="local",
+                approved_classifications=list(privacy.CLASSIFICATIONS),
+                priority=1000,
+                managed_by="seed",
+                config={"models": [{"id": "sim-echo", "context_length": 32768}], "token_delay_ms": 10},
+            ))
+
+    def load_file(self, path: str) -> list[str]:
+        """Upsert providers from a TOML file (``[[providers]]`` tables)."""
+        with Path(path).open("rb") as fh:
+            data = tomllib.load(fh)
+        loaded = []
+        for p in data.get("providers", []):
+            cfg = ProviderConfig(
+                id=str(p["id"]),
+                kind=str(p["kind"]),
+                display_name=str(p.get("display_name", p["id"])),
+                locality=str(p.get("locality", "cloud")),
+                base_url=str(p.get("base_url", "")),
+                approved_classifications=list(p.get("approved_classifications", ["public"])),
+                enabled=bool(p.get("enabled", True)),
+                priority=int(p.get("priority", 100)),
+                config=dict(p.get("config", {})),
+                managed_by="config",
+            )
+            self.upsert(cfg)
+            loaded.append(cfg.id)
+        return loaded
+
+    # -- instances ---------------------------------------------------------------
+    def _build(self, cfg: ProviderConfig) -> Provider:
+        if cfg.kind == "simulated":
+            return SimulatedProvider(cfg)
+        if cfg.kind == "openai_compatible":
+            return OpenAICompatibleProvider(cfg)
+        if cfg.kind == "worker_pool":
+            if self.worker_pool_factory is None:
+                raise ProviderError(ErrorCode.UNAVAILABLE, "worker pools are not configured", provider_id=cfg.id)
+            return self.worker_pool_factory(cfg)
+        raise ProviderError(ErrorCode.BAD_REQUEST, f"unknown provider kind {cfg.kind}", provider_id=cfg.id)
+
+    def get(self, provider_id: str) -> Provider | None:
+        cfg = self.get_config(provider_id)
+        if cfg is None:
+            self._providers.pop(provider_id, None)
+            return None
+        sig = dumps([cfg.kind, cfg.base_url, cfg.config, cfg.locality, cfg.approved_classifications, cfg.enabled])
+        existing = self._providers.get(provider_id)
+        if existing is not None and self._sigs.get(provider_id) == sig:
+            existing.cfg = cfg
+            return existing
+        if existing is not None:
+            with contextlib.suppress(RuntimeError):
+                asyncio.get_running_loop().create_task(existing.aclose())
+        p = self._build(cfg)
+        self._providers[provider_id] = p
+        self._sigs[provider_id] = sig
+        self._semaphores[provider_id] = asyncio.Semaphore(cfg.max_concurrency)
+        return p
+
+    def avail(self, provider_id: str) -> Availability:
+        return self.availability.setdefault(provider_id, Availability())
+
+    # -- health ------------------------------------------------------------------
+    async def check_health(self, provider_id: str) -> Availability:
+        a = self.avail(provider_id)
+        p = self.get(provider_id)
+        if p is None:
+            a.healthy, a.detail = False, "not configured"
+            return a
+        if not p.cfg.enabled:
+            a.healthy, a.detail = False, "disabled"
+            return a
+        try:
+            hs: HealthStatus = await asyncio.wait_for(p.health(), timeout=15)
+        except (TimeoutError, ProviderError, Exception) as exc:  # noqa: BLE001 - health must never raise
+            hs = HealthStatus(ok=False, detail=f"health check failed: {type(exc).__name__}")
+        a.healthy, a.detail, a.latency_ms, a.last_check = hs.ok, hs.detail, hs.latency_ms, time.time()
+        if hs.models:
+            a.models = [m.to_dict() for m in hs.models][:200]
+        if hs.ok:
+            a.consecutive_failures = 0
+            a.circuit_open_until = 0.0
+        return a
+
+    async def check_all(self) -> None:
+        for cfg in self.list_configs(include_disabled=False):
+            await self.check_health(cfg.id)
+
+    def start_background_health(self, interval_s: float = 120.0) -> None:
+        async def loop() -> None:
+            while True:
+                try:
+                    await self.check_all()
+                except Exception:  # noqa: BLE001
+                    log.exception("health loop error")
+                await asyncio.sleep(interval_s)
+
+        if self._health_task is None:
+            self._health_task = asyncio.get_running_loop().create_task(loop())
+
+    async def aclose(self) -> None:
+        if self._health_task:
+            self._health_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await self._health_task
+            self._health_task = None
+        for p in list(self._providers.values()):
+            with contextlib.suppress(Exception):
+                await p.aclose()
+        self._providers.clear()
+
+    def record_result(self, provider_id: str, ok: bool, *, error: ProviderError | None = None,
+                      latency_ms: float = 0.0, usage: dict[str, Any] | None = None) -> None:
+        a = self.avail(provider_id)
+        if ok:
+            a.consecutive_failures = 0
+            a.circuit_open_until = 0.0
+            a.healthy = True
+        elif error is not None and error.code not in (ErrorCode.CANCELLED, ErrorCode.BAD_REQUEST,
+                                                      ErrorCode.CONTEXT_LENGTH, ErrorCode.POLICY):
+            a.consecutive_failures += 1
+            a.last_error = f"{error.code.value}: {error.message[:200]}"
+            if a.consecutive_failures >= self.circuit_threshold:
+                a.circuit_open_until = time.time() + self.circuit_cooldown_s
+                a.healthy = False
+        day = datetime.now(UTC).strftime("%Y-%m-%d")
+        usage = usage or {}
+        self.db.execute(
+            "INSERT INTO provider_usage(provider_id, day, requests, errors, prompt_tokens, completion_tokens,"
+            " total_latency_ms) VALUES (?,?,1,?,?,?,?) ON CONFLICT(provider_id, day) DO UPDATE SET"
+            " requests = requests + 1, errors = errors + excluded.errors,"
+            " prompt_tokens = prompt_tokens + excluded.prompt_tokens,"
+            " completion_tokens = completion_tokens + excluded.completion_tokens,"
+            " total_latency_ms = total_latency_ms + excluded.total_latency_ms",
+            (provider_id, day, 0 if ok else 1, int(usage.get("prompt_tokens") or 0),
+             int(usage.get("completion_tokens") or 0), int(latency_ms)),
+        )
+
+    def usage_today(self, provider_id: str) -> dict[str, Any]:
+        day = datetime.now(UTC).strftime("%Y-%m-%d")
+        r = self.db.one("SELECT * FROM provider_usage WHERE provider_id = ? AND day = ?", (provider_id, day))
+        return dict(r) if r else {"requests": 0, "errors": 0, "prompt_tokens": 0, "completion_tokens": 0}
+
+    # -- routing -------------------------------------------------------------------
+    def eligibility(self, cfg: ProviderConfig, classification: str, policy: RoutingPolicy) -> str | None:
+        """Return None if eligible, else a human-readable reason."""
+        if not cfg.enabled:
+            return "provider is disabled"
+        if not privacy.provider_allows(cfg.approved_classifications, cfg.locality, classification):
+            return f"provider is not approved for {classification} data"
+        if policy.local_only and cfg.locality != "local":
+            return "local-only routing requested"
+        p = self.get(cfg.id)
+        if p is None:
+            return "provider unavailable"
+        caps = p.capabilities()
+        for req in policy.require:
+            if not getattr(caps, req, False):
+                return f"provider lacks capability {req!r}"
+        daily = cfg.config.get("daily_request_limit")
+        if daily and self.usage_today(cfg.id)["requests"] >= int(daily):
+            return "daily request limit reached"
+        a = self.avail(cfg.id)
+        if a.circuit_open_until > time.time():
+            return "temporarily unavailable after repeated failures"
+        return None
+
+    def route(self, classification: str, policy: RoutingPolicy) -> list[Candidate]:
+        """Ordered list of eligible candidates. Raises RoutingError if none.
+
+        Fallback candidates come ONLY from ``policy.fallbacks``; each is checked
+        against the data classification independently.
+        """
+        privacy.validate_classification(classification)
+        reasons: dict[str, str] = {}
+        candidates: list[Candidate] = []
+        ordered: list[tuple[str, str]] = []
+        if policy.provider_id:
+            ordered.append((policy.provider_id, "selected"))
+            ordered += [(f, "fallback") for f in policy.fallbacks if f != policy.provider_id]
+        elif policy.allow_auto:
+            for cfg in self.list_configs(include_disabled=False):
+                ordered.append((cfg.id, "auto"))
+        else:
+            ordered += [(f, "fallback") for f in policy.fallbacks]
+        seen: set[str] = set()
+        for pid, why in ordered:
+            if pid in seen:
+                continue
+            seen.add(pid)
+            cfg = self.get_config(pid)
+            if cfg is None:
+                reasons[pid] = "not configured"
+                continue
+            reason = self.eligibility(cfg, classification, policy)
+            if reason:
+                reasons[pid] = reason
+                continue
+            p = self.get(pid)
+            assert p is not None
+            model = (policy.model if why == "selected" and policy.model else None) or cfg.default_model
+            candidates.append(Candidate(p, model, why))
+        if not candidates:
+            raise RoutingError(
+                f"no approved provider is available for {classification} data", reasons
+            )
+        return candidates
+
+    @contextlib.asynccontextmanager
+    async def slot(self, provider_id: str, timeout_s: float = 60.0) -> AsyncIterator[None]:
+        sem = self._semaphores.get(provider_id)
+        if sem is None:
+            self.get(provider_id)
+            sem = self._semaphores.setdefault(provider_id, asyncio.Semaphore(2))
+        try:
+            await asyncio.wait_for(sem.acquire(), timeout=timeout_s)
+        except TimeoutError as exc:
+            raise ProviderError(ErrorCode.CAPACITY, "provider concurrency limit reached",
+                                provider_id=provider_id) from exc
+        try:
+            yield
+        finally:
+            sem.release()
+
+    async def complete(self, candidate: Candidate, req: ChatRequest, cancel: asyncio.Event | None = None,
+                       on_delta: Callable[[str], None] | None = None) -> tuple[str, dict[str, Any]]:
+        """Non-streaming helper built on stream_chat (used by orchestration)."""
+        cancel = cancel or asyncio.Event()
+        parts: list[str] = []
+        usage: dict[str, Any] = {}
+        t0 = time.monotonic()
+        req.model = req.model or candidate.model
+        try:
+            async with self.slot(candidate.provider.id):
+                async for ev in candidate.provider.stream_chat(req, cancel):
+                    if ev.type == "delta":
+                        parts.append(ev.text)
+                        if on_delta:
+                            on_delta(ev.text)
+                    elif ev.type == "usage" and ev.usage:
+                        usage = ev.usage
+        except ProviderError as exc:
+            self.record_result(candidate.provider.id, False, error=exc, latency_ms=(time.monotonic() - t0) * 1000)
+            raise
+        self.record_result(candidate.provider.id, True, latency_ms=(time.monotonic() - t0) * 1000, usage=usage)
+        return "".join(parts), usage
+
+
+async def collect(stream: AsyncIterator[StreamEvent]) -> str:
+    out = []
+    async for ev in stream:
+        if ev.type == "delta":
+            out.append(ev.text)
+    return "".join(out)
