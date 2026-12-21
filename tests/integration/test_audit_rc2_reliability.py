@@ -58,6 +58,30 @@ def test_extract_edits_is_linear_on_unterminated_blocks() -> None:
     assert edits == {} and diffs == []
 
 
+def test_extract_edits_delete_markers_are_linear() -> None:
+    # The old <<<DELETE regex measured 10.4 s for 96 KB on the baseline (quadratic on one long line).
+    for hostile in ("<<<DELETE a " * 16000, "<<<DELETE a>>" * 16000, "<<<FILE  " * 16000, "<<<FILE a >" * 16000):
+        t0 = time.perf_counter()
+        extract_edits(hostile)
+        assert time.perf_counter() - t0 < 1.0
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("<<<FILE a.txt\nx\nFILE>>>", {"a.txt": "x\n"}),
+    ("<<<FILE   spaced.txt  \nbody\nFILE>>>", {"spaced.txt": "body\n"}),
+    ("<<<FILE a.txt\n\nFILE>>>", {"a.txt": "\n"}),                      # empty file: blank body line
+    ("<<<FILE bad>name\nx\nFILE>>>", {}),                               # '>' in the header: not a block
+    ("<<<FILE bad>name\n<<<FILE good.txt\ny\nFILE>>>", {"good.txt": "y\n"}),
+    ("<<<DELETE gone.txt>>>", {"gone.txt": None}),
+    ("<<<DELETE  spaced.txt  >>>", {"spaced.txt": None}),
+    ("<<<DELETE no-close\n<<<DELETE ok.txt>>>", {"ok.txt": None}),
+    ("<<<FILE a.txt\nx\nFILE>>><<<DELETE a.txt>>>", {"a.txt": None}),   # a later delete wins
+    ("no markers at all", {}),
+])
+def test_extract_edits_matches_the_documented_format(text: str, expected: dict) -> None:
+    assert extract_edits(text)[0] == expected
+
+
 def test_extract_edits_keeps_working_for_well_formed_output() -> None:
     text = ("Intro\n<<<FILE src/a.py\nprint('a')\nFILE>>>\nmiddle\n<<<DELETE old.txt>>>\n"
             "<<<FILE b.md\nline1\nline2\nFILE>>>\n<<<FILE broken.txt\nnever closed")

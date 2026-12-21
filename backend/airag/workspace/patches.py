@@ -20,6 +20,7 @@ import difflib
 import json
 import re
 import shutil
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -127,8 +128,6 @@ def apply_hunks(original: str, hunks: list[dict[str, Any]]) -> str:
 # ---------------------------------------------------------------------------
 # Extract proposed edits from model output
 # ---------------------------------------------------------------------------
-_FILE_BLOCK = re.compile(r"<<<FILE\s+([^\n>]+?)\s*\n(.*?)\nFILE>>>", re.S)
-_DELETE_BLOCK = re.compile(r"<<<DELETE\s+([^\n>]+?)\s*>>>")
 _DIFF_FENCE = re.compile(r"```(?:diff|patch)\s*\n(.*?)```", re.S)
 
 CODE_MODE_INSTRUCTIONS = (
@@ -140,13 +139,79 @@ CODE_MODE_INSTRUCTIONS = (
 )
 
 
+def _file_blocks(text: str) -> Iterator[tuple[str, str]]:
+    """Yield (path, content) for ``<<<FILE path\\n...\\nFILE>>>`` blocks in one linear pass.
+
+    Model output is untrusted: a regex with a lazy ``(.*?)`` rescans the whole remainder for every unterminated
+    opener (quadratic; 128 KB took 13 s with the GIL held). Here a missing terminator ends the scan, because no
+    later opener can have one either, and a malformed header only skips ahead.
+    """
+    n = len(text)
+    pos = 0
+    while True:
+        i = text.find("<<<FILE", pos)
+        if i < 0:
+            return
+        j = i + 7
+        k = j
+        while k < n and text[k].isspace():
+            k += 1
+        if k == j or k >= n:
+            pos = i + 1
+            continue
+        nl = text.find("\n", k)
+        if nl < 0:
+            return  # no header can be completed any more
+        gt = text.find(">", k, nl)
+        if gt >= 0:
+            pos = gt + 1  # openers before the '>' on this line would fail the same way
+            continue
+        name = text[k:nl].strip()
+        end = text.find("\nFILE>>>", nl + 1)
+        if end < 0:
+            return  # unterminated: neither this nor any later block can be closed
+        if name:
+            yield name, text[nl + 1:end]
+        pos = end + 8
+
+
+def _delete_blocks(text: str) -> Iterator[str]:
+    """Yield paths of ``<<<DELETE path>>>`` markers in one linear pass."""
+    n = len(text)
+    pos = 0
+    while True:
+        i = text.find("<<<DELETE", pos)
+        if i < 0:
+            return
+        j = i + 9
+        k = j
+        while k < n and text[k].isspace():
+            k += 1
+        if k == j or k >= n:
+            pos = i + 1
+            continue
+        m = k
+        while m < n and text[m] not in "\n>":
+            m += 1
+        if m >= n:
+            return
+        if text[m] == "\n":
+            pos = m + 1
+            continue
+        if text.startswith(">>>", m) and text[k:m].strip():
+            yield text[k:m].strip()
+            pos = m + 3
+        else:
+            pos = m + 1
+
+
 def extract_edits(text: str) -> tuple[dict[str, str | None], list[dict[str, Any]]]:
     """Return (full-file edits {path: content|None for delete}, parsed diffs)."""
     edits: dict[str, str | None] = {}
-    for m in _FILE_BLOCK.finditer(text):
-        edits[m.group(1).strip()] = m.group(2) + "\n"
-    for m in _DELETE_BLOCK.finditer(text):
-        edits[m.group(1).strip()] = None
+    for path, body in _file_blocks(text):
+        edits[path] = body + "\n"
+    for path in _delete_blocks(text):
+        edits[path] = None
     diffs: list[dict[str, Any]] = []
     for m in _DIFF_FENCE.finditer(text):
         diffs += parse_unified_diff(m.group(1))
@@ -286,12 +351,24 @@ class PatchService:
                 shutil.rmtree(bdir)
             bdir.mkdir(parents=True)
             manifest = []
+            drifted: list[str] = []
             for i, f in enumerate(files):
                 if f["op"] != "create":
                     data = self.ws.read_bytes(project_id, f["path"], MAX_EDIT_BYTES * 4)
+                    if sha256(data) != f["base_sha256"]:
+                        drifted.append(f["path"])  # edited after the staleness check: never overwrite it
                     (bdir / f"{i}.orig").write_bytes(data)
                 manifest.append({"i": i, "path": f["path"], "op": f["op"]})
             (bdir / "manifest.json").write_text(json.dumps(manifest))
+            if drifted:
+                shutil.rmtree(bdir, ignore_errors=True)
+                self.db.execute("UPDATE patches SET status='stale', error=? WHERE id=?",
+                                (f"files changed while the patch was being applied: {', '.join(drifted)[:500]}",
+                                 patch_id))
+                audit(self.db, user_id, "patch_stale", "patch", patch_id, files=drifted)
+                raise PatchError("patch is stale: files changed while it was being applied; nothing was written", 409)
+        except PatchError:
+            raise
         except Exception as exc:
             shutil.rmtree(bdir, ignore_errors=True)
             self.db.execute("UPDATE patches SET status='failed', error=? WHERE id=?",
@@ -303,12 +380,18 @@ class PatchService:
                 if f["op"] == "delete":
                     safefs.delete(root, f["path"])
                 else:
-                    safefs.write_file(root, f["path"], f["new_content"].encode("utf-8"))
+                    # A file that appeared after the base check must not be silently replaced when creating.
+                    safefs.write_file(root, f["path"], f["new_content"].encode("utf-8"),
+                                      overwrite=f["op"] != "create")
                 done.append({"i": i, **f})
         except Exception as exc:
-            self._rollback(root, bdir, done)
-            self.db.execute("UPDATE patches SET status='failed', error=? WHERE id=?",
-                            (f"apply failed and was rolled back: {type(exc).__name__}: {str(exc)[:300]}", patch_id))
+            unrestored = self._rollback(root, bdir, done)
+            if unrestored:
+                msg = (f"apply failed ({type(exc).__name__}: {str(exc)[:200]}) and the rollback is incomplete:"
+                       f" {', '.join(unrestored)[:300]} could not be restored (originals kept in the patch backup)")
+            else:
+                msg = f"apply failed and was rolled back: {type(exc).__name__}: {str(exc)[:300]}"
+            self.db.execute("UPDATE patches SET status='failed', error=? WHERE id=?", (msg, patch_id))
             audit(self.db, user_id, "patch_failed", "patch", patch_id, error=type(exc).__name__)
             raise PatchError("failed to apply patch; changes were rolled back", 500) from exc
         self.db.execute("UPDATE patches SET status='applied', applied_at=?, backup_ref=? WHERE id=?",
@@ -358,7 +441,9 @@ class PatchService:
             audit(self.db, "system", "patch_recovered", "patch", pid, project_id=project_id, conflicts=conflicts)
         return len(rows)
 
-    def _rollback(self, root: str, bdir: Path, done: list[dict[str, Any]]) -> None:
+    def _rollback(self, root: str, bdir: Path, done: list[dict[str, Any]]) -> list[str]:
+        """Undo already-written files; return the paths that could not be restored."""
+        failed: list[str] = []
         for f in reversed(done):
             try:
                 if f["op"] == "create":
@@ -366,7 +451,8 @@ class PatchService:
                 else:
                     safefs.write_file(root, f["path"], (bdir / f"{f['i']}.orig").read_bytes())
             except (OSError, PathError):
-                continue
+                failed.append(f["path"])
+        return failed
 
     def revert(self, project_id: str, patch_id: str, user_id: str) -> dict[str, Any]:
         """Undo an applied patch if the files still match what the patch wrote."""
