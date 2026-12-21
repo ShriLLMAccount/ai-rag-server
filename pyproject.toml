@@ -49,6 +49,7 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 markers = [
   "docker: requires a reachable Docker daemon (skipped otherwise)",
+  "browser: drives headless Chromium via Node.js Playwright (skipped otherwise)",
   "slow: slower tests",
   "perf: performance measurements (informational)",
 ]

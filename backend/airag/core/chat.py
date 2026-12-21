@@ -242,6 +242,10 @@ class ChatService:
     def _build_messages(self, conv: dict[str, Any], context_text: str, attachments: list[dict[str, Any]],
                         cand: Candidate, params: GenerationParams) -> list[dict[str, Any]]:
         system = conv["system_prompt"].strip() or DEFAULT_SYSTEM_PROMPT
+        if conv.get("mode") == "code":
+            from ..workspace.patches import CODE_MODE_INSTRUCTIONS
+
+            system = f"{system}\n\n{CODE_MODE_INSTRUCTIONS}"
         if context_text:
             system = f"{system}\n\n{context_text}"
         caps = cand.provider.capabilities()

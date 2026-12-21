@@ -1,0 +1,103 @@
+// API client: JSON requests with CSRF protection and SSE streaming over fetch.
+let csrfToken = "";
+
+export function setCsrf(token) { csrfToken = token || ""; }
+
+function describe(status, detail) {
+  if (typeof detail === "string" && detail) return detail;
+  // FastAPI validation errors: [{loc: ["body", "field"], msg: "..."}]
+  if (Array.isArray(detail)) {
+    return detail.slice(0, 3).map((d) => {
+      const loc = Array.isArray(d.loc) ? d.loc.filter((x) => x !== "body" && x !== "query").join(".") : "";
+      return loc ? `${loc}: ${d.msg}` : String(d.msg || d);
+    }).join("; ");
+  }
+  if (detail && detail.message) return detail.message;
+  return `Request failed (HTTP ${status})`;
+}
+
+export class ApiError extends Error {
+  constructor(status, detail) {
+    super(describe(status, detail));
+    this.status = status;
+    this.detail = detail;
+  }
+}
+
+async function parse(resp) {
+  const ct = resp.headers.get("content-type") || "";
+  if (ct.includes("application/json")) return resp.json();
+  return resp.text();
+}
+
+export async function api(method, path, body, opts = {}) {
+  const headers = { ...(opts.headers || {}) };
+  let payload;
+  if (body instanceof FormData) {
+    payload = body;
+  } else if (body !== undefined) {
+    headers["Content-Type"] = "application/json";
+    payload = JSON.stringify(body);
+  }
+  if (method !== "GET" && method !== "HEAD") headers["X-CSRF-Token"] = csrfToken;
+  const resp = await fetch(path, { method, headers, body: payload, credentials: "same-origin", signal: opts.signal });
+  if (resp.status === 401 && !opts.allow401) {
+    window.dispatchEvent(new CustomEvent("airag:unauthorized"));
+  }
+  if (!resp.ok) {
+    let detail;
+    try { detail = (await parse(resp)); detail = detail && detail.detail !== undefined ? detail.detail : detail; } catch { detail = resp.statusText; }
+    throw new ApiError(resp.status, detail);
+  }
+  if (opts.raw) return resp;
+  if (resp.status === 204) return null;
+  return parse(resp);
+}
+
+export const get = (p, o) => api("GET", p, undefined, o);
+export const post = (p, b, o) => api("POST", p, b === undefined ? {} : b, o);
+export const put = (p, b, o) => api("PUT", p, b, o);
+export const patch = (p, b, o) => api("PATCH", p, b, o);
+export const del = (p, o) => api("DELETE", p, undefined, o);
+
+// Read a text/event-stream response body and call onEvent for each JSON "data:" event.
+export async function readSSE(resp, onEvent, signal) {
+  const reader = resp.body.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+  try {
+    for (;;) {
+      if (signal && signal.aborted) break;
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let idx;
+      while ((idx = buf.indexOf("\n\n")) >= 0) {
+        const block = buf.slice(0, idx);
+        buf = buf.slice(idx + 2);
+        for (const line of block.split("\n")) {
+          if (line.startsWith("data: ")) {
+            try { onEvent(JSON.parse(line.slice(6))); } catch (e) { console.warn("bad SSE event", e); }
+          }
+        }
+      }
+    }
+  } finally {
+    try { reader.releaseLock(); } catch { /* ignore */ }
+  }
+}
+
+export async function stream(method, path, body, onEvent, signal) {
+  const resp = await api(method, path, body, { raw: true, signal, headers: { Accept: "text/event-stream" } });
+  await readSSE(resp, onEvent, signal);
+}
+
+export function download(path, filename) {
+  const a = document.createElement("a");
+  a.href = path;
+  a.download = filename || "";
+  a.rel = "noopener";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}

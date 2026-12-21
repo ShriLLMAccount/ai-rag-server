@@ -149,3 +149,62 @@ orchestration (12), patches (10).
 
 **Next action:** commit; then frontend UI, packaging (Dockerfile/compose),
 CI, notebooks and documentation.
+
+## 2026-12-21 — Task 5: Browser UI and browser end-to-end test
+
+**Objective:** Phase 2 UI — chat, coding workspace, review workflows and
+administration in the browser, with a real browser test.
+
+**Intended changes:** dependency-free ES-module frontend under
+`frontend/static/` (no build step, no CDN, CSP `script-src 'self'`); all
+DOM built with `textContent` (no `innerHTML`); markdown and syntax
+highlighting implemented in-house; Playwright walkthrough as a test.
+
+**Changes:**
+
+- `index.html`, `css/app.css` (light/dark via `prefers-color-scheme`, responsive
+  breakpoints), `js/api.js` (CSRF header, FastAPI validation errors rendered
+  readably, SSE over `fetch`), `js/ui.js`, `js/markdown.js` (DOM-only renderer;
+  only http/https/mailto/# links), `js/highlight.js`, `js/app.js` (router; global
+  listeners now registered once — re-entering after sign-out previously
+  duplicated them; in-view hash changes no longer remount the chat view, which
+  would have aborted an in-flight stream).
+- `js/chat.js`: conversations, streaming, cancel, regenerate/retry, re-attach
+  to a still-streaming answer after reload, attachments, citations panel,
+  provider/model/classification selection with warnings for unapproved or
+  simulated providers, settings (system prompt, fallbacks, parameters).
+- `js/code.js`: file explorer, textarea editor with highlight overlay and
+  conflict handling (409 → overwrite/reload), upload, ZIP/TAR import/export,
+  assistant (code-mode chat), patch review with diff, approve/reject/revert,
+  sandboxed run console (SSE) with approvals for model-requested commands,
+  git (init, clone, branch, checkout, commit, guarded push, PR draft), index
+  and search.
+- `js/reviews.js`: start runs, follow steps/findings, cancel/resume with a new
+  budget, final report, workflow editor (JSON), handoff records.
+- `js/admin.js`: resource/status cards, providers (with confirmation before
+  approving non-public data for a cloud provider), worker enrollment (token
+  shown once), workers, jobs, audit log.
+- Backend: code-mode conversations now receive the file-edit format
+  instructions (previously defined but never sent to the model).
+- Tests: `tests/e2e/test_browser.py` + `tests/e2e/ui_walk.cjs` (19 steps,
+  including a check that model output containing `<img onerror>`, `<script>`
+  and `javascript:` links is not rendered as active HTML); regression test for
+  the code-mode prompt; shared `tests/fixtures/servers.py`.
+
+**Bugs found by the browser test and fixed:** CSS class collision
+(`.assistant` pane style applied to assistant chat messages); stale-list
+callback after unmount raising a TypeError; token usage field names in the
+review view; import-archive confirmation logic inverted; archive report
+fields misread.
+
+**Tests executed:** browser walkthrough — 19/19 steps passed in headless
+Chromium against a live loopback server (simulated provider only);
+`pytest tests/e2e tests/integration/test_worker_e2e.py` 9 passed; ruff clean.
+
+**Limitations:** the editor is a textarea with a highlight overlay, not
+Monaco (Monaco would need a bundled copy and a relaxed CSP for its workers;
+deferred). No accessibility audit beyond keyboard focus styles and ARIA
+labels. Not tested on Safari/Firefox or on the target MacBook.
+
+**Next action:** full test run and commit; then packaging (Dockerfile,
+compose), CI, notebooks and documentation.

@@ -190,3 +190,28 @@ def test_malformed_and_binary_uploads_do_not_break_indexing(client) -> None:
     assert st["errors"] + st["skipped"] >= 1
     status = client.get(f"/api/projects/{pid}/index").json()
     assert status["status"] in ("idle", "ready", "complete")
+
+
+def test_code_mode_conversations_get_edit_format_instructions(app_ctx) -> None:
+    client, ctx = app_ctx
+    pid = _project(client)
+    seen: list[list[dict]] = []
+    prov = ctx.providers.get("simulated")
+    original = prov._build_response
+
+    def capture(req):  # record the exact messages sent to the provider
+        seen.append(req.messages)
+        return original(req)
+
+    prov._build_response = capture
+    try:
+        for mode in ("code", "chat"):
+            c = client.post("/api/conversations", json={"title": mode, "project_id": pid, "mode": mode,
+                                                        "provider_id": "simulated"}).json()
+            r = client.post(f"/api/conversations/{c['id']}/messages", json={"content": "hi", "stream": False})
+            assert r.json()["status"] == "complete"
+    finally:
+        prov._build_response = original
+    code_sys, chat_sys = (next(m["content"] for m in msgs if m["role"] == "system") for msgs in seen)
+    assert "<<<FILE" in code_sys
+    assert "<<<FILE" not in chat_sys

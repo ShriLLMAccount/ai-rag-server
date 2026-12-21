@@ -1,0 +1,154 @@
+// Browser end-to-end walkthrough of the UI against a running server (driven by tests/e2e/test_browser.py).
+// Env: BASE (server URL), AIRAG_E2E_USER, AIRAG_E2E_PASSWORD, OUT (directory for failure screenshots).
+const { chromium } = require('playwright');
+const BASE = process.env.BASE || 'http://127.0.0.1:8080';
+const OUT = process.env.OUT || '.';
+const USER = process.env.AIRAG_E2E_USER || 'admin';
+const PASSWORD = process.env.AIRAG_E2E_PASSWORD || '';
+// Responses that are expected during the walk (probe before sign-in, git status of a non-repository).
+const EXPECTED = [/HTTP 401 GET .*\/api\/auth\/me$/, /HTTP 404 GET .*\/git\/status$/, /Failed to load resource: .* (401|404)/];
+(async () => {
+  let failures = 0;
+  const browser = await chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+  const problems = [];
+  page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') problems.push(`console.${m.type()}: ${m.text()}`); });
+  page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
+  page.on('response', (r) => { if (r.status() >= 400) problems.push(`HTTP ${r.status()} ${r.request().method()} ${r.url()}`); });
+  let dialogs = 0;
+  page.on('dialog', async (d) => { dialogs++; await d.dismiss(); });
+  const step = async (name, fn) => {
+    try { await fn(); console.log('OK  ', name); } catch (e) {
+      failures++;
+      console.log('FAIL', name, '-', e.message.split('\n')[0]);
+      await page.screenshot({ path: `${OUT}/fail-${name.replace(/\W+/g, '_')}.png` }).catch(() => {});
+    }
+  };
+
+  await page.goto(BASE + '/');
+  await step('login', async () => {
+    await page.fill('input[name=username]', USER);
+    await page.fill('input[name=password]', PASSWORD);
+    await page.click('button[type=submit]');
+    await page.waitForSelector('#topbar:not([hidden])', { timeout: 5000 });
+  });
+  await step('chat: new conversation + stream', async () => {
+    await page.click('text=New conversation');
+    await page.waitForSelector('.chat textarea');
+    await page.fill('.chat textarea', 'Hello **world**, show me `code`');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.msg.assistant >> text=Simulated response', { timeout: 10000 });
+    await page.waitForSelector('.composer button.danger', { state: 'hidden', timeout: 10000 });
+    await page.waitForSelector('.msg.assistant strong:has-text("Simulated response")');
+  });
+  await step('chat: model output is not rendered as HTML', async () => {
+    await page.fill('.chat textarea', 'Show <img src=x onerror="alert(1)"> and <script>alert(2)</script> [x](javascript:alert(3))');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.composer button.danger', { state: 'hidden', timeout: 10000 });
+    await page.waitForTimeout(300);
+    const injected = await page.$$eval('.msg-body img, .msg-body script, .msg-body a[href^="javascript"]', (els) => els.length);
+    if (injected) throw new Error(`${injected} injected element(s) rendered`);
+    if (dialogs) throw new Error('a script dialog was opened');
+  });
+  await step('chat: rename', async () => {
+    await page.click('.chat-header .conv-title');
+    await page.fill('.modal input', 'Renamed chat');
+    await page.click('.modal button.primary');
+    await page.waitForSelector('.conv-title >> text=Renamed chat');
+  });
+  await step('code: create project', async () => {
+    await page.click('#nav a[data-route=code]');
+    await page.waitForSelector('.toolbar');
+    const hasProject = await page.$('.code-layout');
+    if (!hasProject) {
+      await page.click('text=New project');
+      await page.fill('.modal input', 'demo');
+      await page.click('.modal button.primary');
+    }
+    await page.waitForSelector('.code-layout', { timeout: 5000 });
+  });
+  await step('code: new file + edit + save', async () => {
+    await page.click('button[title="New file"]');
+    await page.fill('.modal input', 'src/app.py');
+    await page.click('.modal button.primary');
+    await page.waitForSelector('textarea.editor');
+    await page.click('textarea.editor');
+    await page.keyboard.type('def add(a, b):\n    return a + b\n');
+    await page.keyboard.press('Control+s');
+    await page.waitForSelector('.toast.ok', { timeout: 5000 });
+  });
+  await step('code: assistant proposes patch from message', async () => {
+    await page.click('.tabs button:has-text("Assistant")');
+    await page.waitForSelector('.side-panel .empty button, .side-panel .chat textarea', { timeout: 5000 });
+    if (await page.$('.side-panel .empty button')) await page.click('.side-panel .empty button');
+    await page.waitForSelector('.side-panel .chat textarea');
+    await page.fill('.side-panel .chat textarea', 'Please apply:\n<<<FILE src/hello.py\nprint("hi")\nFILE>>>');
+    await page.click('.side-panel .chat button.primary:has-text("Send")');
+    await page.waitForSelector('.side-panel .msg.assistant >> text=Simulated response', { timeout: 10000 });
+    await page.waitForTimeout(800);
+    await page.click('.side-panel .msg.assistant button:has-text("patch")');
+    await page.waitForSelector('.patch-detail .diff', { timeout: 5000 });
+  });
+  await step('code: approve patch', async () => {
+    await page.click('.patch-detail button:has-text("Approve")');
+    await page.click('.modal button.primary');
+    await page.waitForSelector('.patch-detail .badge:has-text("applied")', { timeout: 5000 });
+    await page.waitForSelector('.node:has-text("hello.py"), .node:has-text("src")');
+  });
+  await step('code: revert patch', async () => {
+    await page.click('.patch-detail button:has-text("Revert")');
+    await page.click('.modal button.primary');
+    await page.waitForSelector('.patch-detail .badge:has-text("reverted")', { timeout: 5000 });
+  });
+  await step('code: run tab disabled message', async () => {
+    await page.click('.tabs button:has-text("Run")');
+    await page.waitForSelector('.side-panel >> text=Code execution is disabled', { timeout: 5000 });
+  });
+  await step('code: git init + commit', async () => {
+    await page.click('.tabs button:has-text("Git")');
+    await page.click('.side-panel button:has-text("Initialize repository")');
+    await page.waitForSelector('.side-panel textarea[placeholder="Commit message"]', { timeout: 5000 });
+    await page.fill('.side-panel textarea[placeholder="Commit message"]', 'Initial commit');
+    await page.click('.side-panel button:has-text("Commit")');
+    await page.waitForSelector('.side-panel >> text=Initial commit', { timeout: 5000 });
+  });
+  await step('code: index + search', async () => {
+    await page.click('.tabs button:has-text("Index")');
+    await page.click('.side-panel button:has-text("Update index")');
+    await page.waitForSelector('.toast.ok >> text=Indexed', { timeout: 10000 });
+    await page.waitForSelector('.side-panel >> text=chunks', { timeout: 5000 });
+    await page.waitForTimeout(300);
+    await page.fill('.side-panel input[type=search]', 'add');
+    await page.click('.side-panel button:has-text("Search")');
+    await page.waitForSelector('.side-panel .source', { timeout: 5000 });
+  });
+  await step('reviews: start run', async () => {
+    await page.click('#nav a[data-route=reviews]');
+    await page.click('text=Start review');
+    await page.fill('textarea[placeholder^="Code or text"]', 'def f(x):\n    return eval(x)\n');
+    await page.click('button:has-text("Start review")');
+    await page.waitForSelector('h3:has-text("Final report")', { timeout: 20000 });
+  });
+  await step('reviews: handoff record', async () => {
+    await page.goto(BASE + '/#/reviews/tasks');
+    await page.click('button:has-text("New record")');
+    await page.fill('.modal textarea >> nth=0', 'Ship UI');
+    await page.click('.modal button.primary');
+    await page.waitForSelector('h3:has-text("Ship UI")', { timeout: 5000 });
+  });
+  for (const tab of ['status', 'providers', 'workers', 'jobs', 'audit']) {
+    await step(`admin: ${tab}`, async () => {
+      await page.goto(BASE + `/#/admin/${tab}`);
+      await page.waitForSelector('.page > *', { timeout: 5000 });
+      await page.waitForTimeout(300);
+    });
+  }
+  await step('logout + login screen', async () => {
+    await page.click('#btn-logout');
+    await page.waitForSelector('input[name=username]', { timeout: 5000 });
+  });
+  const unexpected = problems.filter((p) => !EXPECTED.some((re) => re.test(p)));
+  console.log('\nUnexpected browser problems:', unexpected.length ? '\n' + unexpected.join('\n') : 'none');
+  await browser.close();
+  process.exit(failures || unexpected.length ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(2); });

@@ -6,7 +6,6 @@ No real model is used; this validates the protocol, routing, streaming, cancella
 
 from __future__ import annotations
 
-import socket
 import threading
 import time
 from collections.abc import Iterator
@@ -14,7 +13,6 @@ from typing import Any
 
 import httpx
 import pytest
-import uvicorn
 from airag_worker import AiragWorker, WorkerConfig, WorkerError, validate_server_url
 
 from airag.api.app import create_app
@@ -22,35 +20,7 @@ from airag.core.context import build_context
 from airag.providers.base import ProviderConfig
 from conftest import TEST_PASSWORD, make_settings
 from fixtures.fake_inference import make_fake_inference
-
-
-def _port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
-class _Server:
-    def __init__(self, app: Any) -> None:
-        self.port = _port()
-        self.server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=self.port, log_level="warning"))
-        self.thread = threading.Thread(target=self.server.run, daemon=True)
-
-    def __enter__(self) -> _Server:
-        self.thread.start()
-        for _ in range(200):
-            if self.server.started:
-                return self
-            time.sleep(0.02)
-        raise RuntimeError("server did not start")
-
-    def __exit__(self, *exc: object) -> None:
-        self.server.should_exit = True
-        self.thread.join(timeout=10)
-
-    @property
-    def url(self) -> str:
-        return f"http://127.0.0.1:{self.port}"
+from fixtures.servers import LiveServer
 
 
 @pytest.fixture
@@ -62,7 +32,7 @@ def stack(tmp_path) -> Iterator[dict[str, Any]]:
                                         approved_classifications=["public", "private"],
                                         config={"default_model": "fake-coder"}))
     app = create_app(ctx, background=True)
-    with _Server(app) as srv:
+    with LiveServer(app) as srv:
         client = httpx.Client(base_url=srv.url, timeout=30)
         r = client.post("/api/auth/login", json={"username": "alice", "password": TEST_PASSWORD})
         client.headers["X-CSRF-Token"] = r.json()["csrf_token"]
@@ -101,7 +71,7 @@ def test_server_url_policy() -> None:
 
 
 def test_chat_through_worker(stack) -> None:
-    with _Server(make_fake_inference()) as inf:
+    with LiveServer(make_fake_inference()) as inf:
         w, t = _start_worker(stack, inf.url + "/v1")
         try:
             cid = _conversation(stack["client"])
@@ -133,7 +103,7 @@ def test_enrollment_token_is_single_use(stack) -> None:
 
 
 def test_revoked_worker_stops(stack) -> None:
-    with _Server(make_fake_inference()) as inf:
+    with LiveServer(make_fake_inference()) as inf:
         w, t = _start_worker(stack, inf.url + "/v1")
         stack["ctx"].broker.revoke_worker(w.worker_id)
         t.join(timeout=40)
@@ -141,7 +111,7 @@ def test_revoked_worker_stops(stack) -> None:
 
 
 def test_cancel_propagates_to_worker(stack) -> None:
-    with _Server(make_fake_inference(delay_s=0.1, tokens=200)) as inf:
+    with LiveServer(make_fake_inference(delay_s=0.1, tokens=200)) as inf:
         w, t = _start_worker(stack, inf.url + "/v1")
         try:
             cid = _conversation(stack["client"])
@@ -171,7 +141,7 @@ def test_cancel_propagates_to_worker(stack) -> None:
 
 
 def test_inference_failure_before_output_is_reported(stack) -> None:
-    with _Server(make_fake_inference(fail=True)) as inf:
+    with LiveServer(make_fake_inference(fail=True)) as inf:
         w, t = _start_worker(stack, inf.url + "/v1")
         try:
             cid = _conversation(stack["client"])
