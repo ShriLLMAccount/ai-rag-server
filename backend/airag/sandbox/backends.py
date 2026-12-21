@@ -134,7 +134,10 @@ class DockerSandbox(SandboxBackend):
                     break
                 if quota_limit:
                     if quota_task is not None and quota_task.done():
-                        scanned = quota_task.result() if not quota_task.cancelled() else 0
+                        try:
+                            scanned = quota_task.result()
+                        except Exception:
+                            scanned = 0
                         quota_task = None
                         # Re-scan soon, but never spend more than ~1/3 of the time scanning a huge tree.
                         next_quota_check = time.monotonic() + max(0.1, 2 * (time.monotonic() - scan_started))

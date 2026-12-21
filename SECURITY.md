@@ -11,7 +11,8 @@ in [docs/SECURITY_MODEL.md](docs/SECURITY_MODEL.md) and [docs/KNOWN_ISSUES.md](d
 
 | Version | Supported |
 |---|---|
-| `0.1.0rc1` (development branch) | Best effort |
+| `0.1.0rc2` (hardened development branch) | Best effort |
+| `0.1.0rc1` (original development branch) | Superseded by rc2 |
 | Anything else | No |
 
 ## Reporting a vulnerability

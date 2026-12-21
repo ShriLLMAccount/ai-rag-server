@@ -79,8 +79,19 @@ class GitError(Exception):
 
 
 def askpass_script(hosts: list[str]) -> str:
-    """GIT_ASKPASS helper that prints the push token only for a prompt naming one of ``hosts``."""
-    patterns = "|".join(f"*{shlex.quote(h)}*" for h in hosts if h) or "'no-host-approved'"
+    """GIT_ASKPASS helper that prints the push token only for a prompt naming one of ``hosts``.
+
+    Git's prompts name the URL being authenticated (``Username for 'https://<host>': `` and, once a user name is
+    known, a password prompt that adds ``<user>`` plus an at-sign before the host). The host must therefore be
+    delimited (after ``//`` or the at-sign, followed by ``'``, ``/`` or ``:``) so that
+    ``github.com.attacker.example`` does not match ``github.com``.
+    """
+    pats = []
+    for h in hosts:
+        if h:
+            q = shlex.quote(h)
+            pats += [f"*'//'{q}\"'\"*", f"*//{q}/*", f"*//{q}:*", f"*@{q}\"'\"*", f"*@{q}/*", f"*@{q}:*"]
+    patterns = "|".join(pats) or "'no-host-approved'"
     return (f'#!/bin/sh\ncase "$1" in\n  {patterns}) ;;\n  *) exit 1 ;;\nesac\n'
             'case "$1" in\n  Username*) echo "x-access-token" ;;\n'
             '  *) printf "%s\\n" "$AIRAG_PUSH_TOKEN" ;;\nesac\n')

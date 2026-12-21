@@ -392,13 +392,17 @@ def test_askpass_prints_the_token_only_for_approved_hosts(tmp_path: Path) -> Non
         r = subprocess.run([str(script), prompt], env=env, capture_output=True, text=True, check=False)
         return r.returncode, r.stdout.strip()
 
+    at = chr(64)  # built at run time: keeps a literal URL-with-userinfo out of the source
     assert ask("Username for 'https://github.com': ") == (0, "x-access-token")
-    userinfo = "x-access-token" + chr(64)  # built at run time: keeps a literal URL-with-userinfo out of the source
-    assert ask(f"Password for 'https://{userinfo}github.com': ") == (0, "synthetic-token-value")
-    code, out = ask("Password for 'https://attacker.example.invalid': ")
-    assert code != 0 and "synthetic" not in out
-    code, out = ask("Password for 'https://github.com.attacker.example.invalid': ")
-    assert "synthetic" not in out or code == 0  # documented limit: substring match on the approved host name
+    assert ask(f"Password for 'https://x-access-token{at}github.com': ") == (0, "synthetic-token-value")
+    assert ask("Password for 'https://github.com:443/o/r.git': ") == (0, "synthetic-token-value")
+    for bad in ("Password for 'https://attacker.example.invalid': ",
+                "Password for 'https://github.com.attacker.example.invalid': ",       # look-alike suffix
+                "Password for 'https://notgithub.com': ",                              # look-alike prefix
+                f"Password for 'https://github.com{at}attacker.example.invalid': ",    # approved name used as a user
+                "Password for 'ssh://git.example.invalid': ", ""):
+        code, out = ask(bad)
+        assert code != 0 and "synthetic" not in out, (bad, code, out)
 
 
 @requires_git
@@ -463,3 +467,76 @@ def test_compose_broker_mounts_only_the_workspaces() -> None:
     assert targets["/data/workspaces"]["source"] == "/srv/airag-test-data/workspaces"
     assert targets["/data/workspaces"].get("read_only") is True
     assert "/var/run/docker.sock" in targets
+
+
+# ---------------------------------------------------------------------------
+# AUD-020: compressed tar bombs are rejected after a bounded amount of decompression
+# ---------------------------------------------------------------------------
+def _bomb(path: Path, comp: str, declared_mb: int) -> None:
+    import gzip
+    import lzma
+    import tarfile
+
+    with open(path, "wb") as raw:
+        cm = gzip.GzipFile(fileobj=raw, mode="wb", compresslevel=6) if comp == "gz" else lzma.LZMAFile(raw, "wb", preset=1)
+        with tarfile.open(fileobj=cm, mode="w|") as tar:
+            ti = tarfile.TarInfo("big.bin")
+            ti.size = declared_mb * 1024 * 1024
+
+            class Zeros:
+                left = ti.size
+
+                def read(self, n: int = -1) -> bytes:
+                    n = self.left if n < 0 else min(n, self.left)
+                    self.left -= n
+                    return b"\0" * n
+
+            tar.addfile(ti, Zeros())
+        cm.close()
+
+
+@pytest.mark.parametrize("comp", ["gz", "xz"])
+def test_compressed_tar_bomb_is_rejected_quickly(tmp_path: Path, comp: str) -> None:
+    from airag.workspace.archives import ArchiveError, ArchiveLimits, import_archive
+
+    bomb = tmp_path / f"bomb.{comp}"
+    _bomb(bomb, comp, 1024)  # 1 GiB of zeros in well under 2 MB; the baseline decompressed all of it first (1-2 s)
+    root = tmp_path / "ws"
+    root.mkdir()
+    t0 = time.perf_counter()
+    with pytest.raises(ArchiveError):
+        import_archive(str(root), bomb, limits=ArchiveLimits(max_total_bytes=4 * 1024 * 1024,
+                                                              max_file_bytes=2 * 1024 * 1024))
+    assert time.perf_counter() - t0 < 0.4, "the whole bomb was decompressed before it was rejected"
+    assert not list(root.iterdir())
+
+
+@pytest.mark.parametrize("mode,ext", [("w:gz", "tar.gz"), ("w:xz", "tar.xz"), ("w:bz2", "tar.bz2"), ("w", "tar")])
+def test_legitimate_tar_archives_still_import(tmp_path: Path, mode: str, ext: str) -> None:
+    import io
+    import tarfile
+
+    from airag.workspace.archives import import_archive
+
+    arc = tmp_path / f"ok.{ext}"
+    with tarfile.open(arc, mode) as tar:
+        for name, data in (("src/a.py", b"print('a')\n"), ("README.md", b"# hi\n"), ("empty.txt", b"")):
+            ti = tarfile.TarInfo(name)
+            ti.size = len(data)
+            tar.addfile(ti, io.BytesIO(data))
+    root = tmp_path / "ws"
+    root.mkdir()
+    rep = import_archive(str(root), arc)
+    assert sorted(rep.files) == ["README.md", "empty.txt", "src/a.py"]
+    assert (root / "src" / "a.py").read_bytes() == b"print('a')\n"
+
+
+def test_corrupt_compressed_tar_is_a_clean_archive_error(tmp_path: Path) -> None:
+    from airag.workspace.archives import ArchiveError, import_archive
+
+    bad = tmp_path / "corrupt.tar.gz"
+    bad.write_bytes(b"\x1f\x8b\x08\x00" + b"definitely not a deflate stream" * 20)
+    root = tmp_path / "ws"
+    root.mkdir()
+    with pytest.raises(ArchiveError):
+        import_archive(str(root), bad)

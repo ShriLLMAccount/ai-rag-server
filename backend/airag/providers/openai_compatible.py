@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 import time
 from collections.abc import AsyncIterator
@@ -40,6 +41,8 @@ from .base import (
     ProviderError,
     StreamEvent,
 )
+
+log = logging.getLogger("airag.providers")
 
 PRESETS: dict[str, dict[str, Any]] = {
     "llama_cpp": {"base_url": "http://127.0.0.1:8080/v1", "locality": "local"},
@@ -172,6 +175,10 @@ class OpenAICompatibleProvider(Provider):
         self.base_url = validate_base_url(cfg.base_url, cfg.locality)
         self._transport = transport
         self._client: httpx.AsyncClient | None = None
+        ignored = [str(k) for k in (cfg.config.get("extra_headers") or {}) if is_credential_header(str(k))]
+        if ignored:  # configurations written before credential headers were refused keep working, but visibly
+            log.warning("provider %s: extra_headers %s look like credentials and are NOT sent; use api_key_ref"
+                        " (Authorization: Bearer) instead", cfg.id, ignored)
 
     def _headers(self) -> dict[str, str]:
         headers = {"Accept": "application/json"}

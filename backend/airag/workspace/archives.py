@@ -16,13 +16,18 @@ Export streams regular files only (no symlinks or special files).
 
 from __future__ import annotations
 
+import bz2
+import gzip
 import io
+import lzma
 import stat
 import tarfile
 import zipfile
+import zlib
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from . import safefs
 from .safefs import PathError
@@ -79,6 +84,70 @@ def _clean_name(raw: str, prefix: str) -> str | None:
     return f"{prefix}/{rel}" if prefix else rel
 
 
+class _BoundedStream:
+    """Read-only file wrapper that refuses to decompress more than ``limit`` bytes.
+
+    A few hundred kilobytes of xz can expand to gigabytes; ``tarfile`` scans every member (decompressing all of
+    it) before our per-entry limits are checked. The bound turns that into a prompt rejection.
+    """
+
+    def __init__(self, raw: io.BufferedIOBase | gzip.GzipFile | bz2.BZ2File | lzma.LZMAFile, limit: int) -> None:
+        self.raw = raw
+        self.limit = limit
+
+    def _refuse(self) -> ArchiveError:
+        return ArchiveError("archive expands beyond the allowed size (possible compression bomb)")
+
+    def read(self, n: int = -1) -> bytes:
+        room = self.limit - self.raw.tell() + 1
+        if room <= 0:
+            raise self._refuse()
+        data = self.raw.read(room if n is None or n < 0 else min(n, room))
+        if self.raw.tell() > self.limit:
+            raise self._refuse()
+        return data
+
+    def seek(self, offset: int, whence: int = 0) -> int:
+        # tarfile skips member data with one large seek, and a compressed file's seek decompresses everything in
+        # between: the bound must be checked before delegating, not afterwards.
+        target = offset if whence == 0 else (self.raw.tell() + offset if whence == 1 else None)
+        if target is not None and target > self.limit:
+            raise self._refuse()
+        pos = self.raw.seek(offset, whence)
+        if pos > self.limit:
+            raise self._refuse()
+        return pos
+
+    def tell(self) -> int:
+        return self.raw.tell()
+
+    def seekable(self) -> bool:
+        return True
+
+    def readable(self) -> bool:
+        return True
+
+    def close(self) -> None:
+        self.raw.close()
+
+
+def _open_tar(data: io.BufferedReader, limits: ArchiveLimits) -> tarfile.TarFile:
+    """Open a (possibly gzip/bzip2/xz compressed) tar with a bound on the decompressed size."""
+    head = data.read(6)
+    data.seek(0)
+    raw: Any
+    if head[:2] == b"\x1f\x8b":
+        raw = gzip.GzipFile(fileobj=data, mode="rb")
+    elif head[:3] == b"BZh":
+        raw = bz2.BZ2File(data, "rb")
+    elif head[:6] == b"\xfd7zXZ\x00":
+        raw = lzma.LZMAFile(data, "rb")
+    else:
+        raw = data
+    bound = limits.max_total_bytes + limits.max_files * 1536 + 16 * 1024 * 1024  # headers, padding, pax records
+    return tarfile.open(fileobj=_BoundedStream(raw, bound), mode="r:")  # type: ignore[arg-type]
+
+
 def _zip_entries(zf: zipfile.ZipFile) -> list[_Entry]:
     out = []
     for info in zf.infolist():
@@ -118,10 +187,14 @@ def import_archive(root: str, archive_path: Path, *, prefix: str = "", overwrite
             entries = _zip_entries(container)
         else:
             try:
-                container = tarfile.open(fileobj=data, mode="r:*")
-            except tarfile.TarError as exc:
+                container = _open_tar(data, limits)
+                entries = _tar_entries(container)
+            except (tarfile.TarError, EOFError, OSError, lzma.LZMAError, zlib.error) as exc:
+                if isinstance(exc, ArchiveError):
+                    raise
+                if isinstance(exc, OSError) and not isinstance(exc, gzip.BadGzipFile):
+                    raise  # a real I/O error (disk, permissions) is not a "corrupt archive"
                 raise ArchiveError("unsupported or corrupt archive (expected ZIP or TAR)") from exc
-            entries = _tar_entries(container)
         if len(entries) > limits.max_files:
             raise ArchiveError(f"archive has {len(entries)} entries (limit {limits.max_files})")
         plan: list[tuple[_Entry, str]] = []
