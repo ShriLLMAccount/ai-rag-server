@@ -26,6 +26,7 @@ from .base import (
     StreamEvent,
     clean_usage,
 )
+from .batch_export import BatchExportProvider
 from .gemini import DEFAULT_BASE_URL as GEMINI_BASE_URL
 from .gemini import GeminiProvider
 from .ollama import DEFAULT_BASE_URL as OLLAMA_BASE_URL
@@ -40,7 +41,7 @@ from .simulated import SimulatedProvider
 
 log = logging.getLogger("airag.providers")
 
-PROVIDER_KINDS = {"simulated", "openai_compatible", "gemini", "ollama", "worker_pool"}
+PROVIDER_KINDS = {"simulated", "openai_compatible", "gemini", "ollama", "worker_pool", "batch_export"}
 NETWORK_KINDS = {"openai_compatible", "gemini", "ollama"}
 
 
@@ -134,7 +135,7 @@ def validate_provider_config(cfg: ProviderConfig) -> ProviderConfig:
         raise ValueError("provider id must be 1-64 chars of letters, digits, '-' or '_'")
     if cfg.kind not in PROVIDER_KINDS:
         raise ValueError(f"unknown provider kind {cfg.kind!r}")
-    if cfg.kind == "worker_pool":
+    if cfg.kind in ("worker_pool", "batch_export"):
         cfg.locality = "worker_pool"
     if cfg.kind == "simulated" and cfg.locality not in ("local", "private_remote", "cloud"):
         # A simulated provider never sends data anywhere; its declared locality only exists so that
@@ -254,6 +255,8 @@ class ProviderRegistry:
             return SimulatedProvider(cfg)
         if cfg.kind == "openai_compatible":
             return OpenAICompatibleProvider(cfg)
+        if cfg.kind == "batch_export":
+            return BatchExportProvider(cfg, self.db)
         if cfg.kind == "gemini":
             return GeminiProvider(cfg)
         if cfg.kind == "ollama":

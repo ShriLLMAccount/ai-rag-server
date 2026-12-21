@@ -22,7 +22,7 @@ _SAFE_CONFIG_KEYS = {
     "preset", "native_tags", "capabilities", "daily_request_limit", "queue_timeout_s", "job_deadline_s",
     "max_attempts", "extra_headers", "stream_usage", "trust_env_proxy", "token_delay_ms", "mode", "fail",
     "fail_after_tokens", "fail_code", "max_context", "notes", "free_only", "num_ctx", "keep_alive",
-    "embedding_task_type", "embedding_dimensions",
+    "embedding_task_type", "embedding_dimensions", "export_ttl_hours",
 }
 
 

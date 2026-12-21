@@ -479,3 +479,20 @@ citation 0/9; negatives 0/3 abstained (invented answers). A grounding-reminder p
 naive grader, was shown by reading the answers to make the model echo its prompt and invent a source, and was **reverted**;
 the grader was hardened. One run, one small model: anecdote, not an evaluation.
 **Next action.** Notebooks, policy review attempt, batch workflow.
+
+### Task 5 — notebooks, policy review, batch workflow (done; nothing run on Kaggle/Colab)
+
+**Objective.** Make the notebooks hardware-aware and safe to fail; verify the platform policies if reachable; provide a
+policy-safe manual alternative to outbound worker connectivity.
+**Changes.** `workers/common/airag_runtime.py` (hardware detection, KV/weights/overhead estimate with per-chip TPU
+sharding and replication, catalogue, real-GGUF header reader, disk and smoke-test helpers), `airag_batch.py`;
+`airag_worker.py --max-jobs`; notebooks regenerated (single configuration cell, `MODE = "batch"` default, pre-flight that
+refuses before any download, one pinned+checksummed model, re-check from the file header, smoke test before any job,
+bounded run, safe shutdown); `batch_export` provider + `workers/batch.py` + `/api/batch/*` + migration 0003.
+**Verified.** KV-cache formula against a real llama.cpp run (768 MiB at 4096 tokens); GGUF reader against the real file;
+notebook cells *executed* with simulated hardware (found and fixed: the inlined batch module's `__main__` guard would have
+run in a notebook). Policy pages unreachable (DNS/egress block): UNVERIFIED, recorded in PROVIDER_POLICY_REVIEW.md.
+**Tests.** Full suite 556 passed, 10 skipped (8 opt-in live + 2 Docker modules).
+**Limitations.** No GPU/TPU/Kaggle/Colab execution; per-GPU/chip overheads are heuristics; llama.cpp/vLLM tags, GGUF repo
+and file names are UNVERIFIED placeholders; split (sharded) GGUF models need extra handling.
+**Next action.** Provider setup UI, deployment docs, status/known-issues updates, final targeted audit.

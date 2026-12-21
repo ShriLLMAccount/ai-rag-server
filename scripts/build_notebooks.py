@@ -11,11 +11,25 @@ project; every hardware/runtime-specific setting is marked UNVERIFIED.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def inline_module(relpath: str, title: str) -> str:
+    """The text of a repository module as a notebook cell, so the notebook needs no extra download or trust step.
+
+    The cell starts with the module's SHA-256; ``--check`` fails if a committed notebook differs from the current
+    source (single source of truth: workers/common/*.py).
+    """
+    src = (ROOT / relpath).read_text(encoding="utf-8")
+    digest = hashlib.sha256(src.encode()).hexdigest()
+    # In a notebook ``__name__`` is "__main__": a command-line entry-point guard in the module would run main() and exit.
+    body = src.split("\nif __name__ == \"__main__\":", 1)[0].rstrip("\n") + "\n"
+    return f"# {title}: inlined from {relpath} (sha256 {digest[:16]}...). Read it; do not edit this cell.\n" + body
 
 
 def md(text: str) -> dict:
@@ -113,7 +127,8 @@ try:
                     "--inference-url", "http://127.0.0.1:8000/v1",
                     "--name", WORKER_NAME,
                     "--idle-exit-minutes", str(IDLE_EXIT_MINUTES),
-                    "--max-session-hours", str(MAX_SESSION_HOURS)],
+                    "--max-session-hours", str(MAX_SESSION_HOURS),
+                    "--max-jobs", str(MAX_JOBS)],
                    env=env, check=False)
 finally:
     del env["AIRAG_ENROLLMENT_TOKEN"]
@@ -187,195 +202,319 @@ def verify_model_file(path, expected_sha256):
     print("model file checksum verified")
 '''
 
-# Kaggle GPU (2x T4)
-# ---------------------------------------------------------------------------------------------
-def kaggle_gpu() -> dict:
-    return notebook([
-        md("""
-# AIRAG worker — Kaggle GPU (2× T4) — TEMPLATE, UNVERIFIED
-
-Serves one coding model from an OpenAI-compatible server inside this session and connects it to
-your AIRAG server as a **worker pool** provider. Not run on Kaggle by the project: model ids,
-package versions, memory settings and throughput are **unverified**.
-
-| Option | Backend | Notes (unverified) |
-|---|---|---|
-| `qwen2.5-coder-32b-awq` | vLLM, tensor parallel 2, fp16 | AWQ 4-bit weights ≈ 19 GB across 2×16 GB; context limited to fit KV cache |
-| `qwen3-coder-30b-a3b-gguf` | llama.cpp, split across both GPUs | MoE, ~3B active parameters; Q4 GGUF |
-| `deepseek-coder-v2-lite-gguf` | llama.cpp | 16B MoE (~2.4B active); Q4/Q5 GGUF |
-
-T4 GPUs (compute capability 7.5) have no bfloat16 support; use fp16. Check that the vLLM version
-you install still supports this GPU generation.
-"""),
-        md(RULES),
-        code(gate("Kaggle Terms of Use and notebook/compute policies")),
-        code(secret_cell("kaggle")),
-        code('''
-# Choose the model. All ids are UNVERIFIED placeholders taken from public model listings;
-# confirm the repository names, licences and file names before running.
-MODEL_OPTION = "qwen2.5-coder-32b-awq"
-
-MODELS = {
-    "qwen2.5-coder-32b-awq": {"backend": "vllm", "hf_repo": "Qwen/Qwen2.5-Coder-32B-Instruct-AWQ",
-                              "served_name": "qwen2.5-coder-32b", "max_model_len": 8192},
-    "qwen3-coder-30b-a3b-gguf": {"backend": "llamacpp", "hf_repo": "<org>/Qwen3-Coder-30B-A3B-Instruct-GGUF",
-                                 "gguf_file": "<file>-Q4_K_M.gguf", "served_name": "qwen3-coder-30b-a3b",
-                                 "ctx": 16384},
-    "deepseek-coder-v2-lite-gguf": {"backend": "llamacpp", "hf_repo": "<org>/DeepSeek-Coder-V2-Lite-Instruct-GGUF",
-                                    "gguf_file": "<file>-Q5_K_M.gguf", "served_name": "deepseek-coder-v2-lite",
-                                    "ctx": 16384},
-}
-M = MODELS[MODEL_OPTION]
-VLLM_VERSION = ""          # pin a version you have checked supports T4 (sm_75); UNVERIFIED
-LLAMA_CPP_REF = ""         # pin a llama.cpp release tag; UNVERIFIED
-HF_REVISION = ""           # 40-hex commit of the model repository you reviewed (required)
-MODEL_SHA256 = ""          # optional but recommended for GGUF files: SHA-256 of the file you reviewed
-print(M)
-'''),
-        code('''
-# Install the inference backend (pinned versions are your responsibility; nothing is piped to a shell).
-import subprocess, sys
-if M["backend"] == "vllm":
-    assert VLLM_VERSION, "set VLLM_VERSION"
-    subprocess.run([sys.executable, "-m", "pip", "install", "-q", f"vllm=={VLLM_VERSION}"], check=True)
-else:
-    assert LLAMA_CPP_REF, "set LLAMA_CPP_REF"
-    subprocess.run(["git", "clone", "--depth", "1", "--branch", LLAMA_CPP_REF,
-                    "https://github.com/ggml-org/llama.cpp", "llama.cpp"], check=True)
-    subprocess.run(["cmake", "-S", "llama.cpp", "-B", "llama.cpp/build", "-DGGML_CUDA=ON",
-                    "-DCMAKE_CUDA_ARCHITECTURES=75", "-DLLAMA_CURL=OFF"], check=True)
-    subprocess.run(["cmake", "--build", "llama.cpp/build", "--target", "llama-server", "-j", "4"], check=True)
-    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "huggingface_hub"], check=True)
-'''),
-        code(VERIFY_MODEL),
-        code('''
-# Start the inference server on 127.0.0.1:8000 (session-local only).
-import subprocess, sys
-require_revision(HF_REVISION)
-log = open("server.log", "w")
-if M["backend"] == "vllm":
-    cmd = [sys.executable, "-m", "vllm.entrypoints.openai.api_server",
-           "--model", M["hf_repo"], "--revision", HF_REVISION, "--served-model-name", M["served_name"],
-           "--host", "127.0.0.1", "--port", "8000",
-           "--tensor-parallel-size", "2", "--dtype", "half", "--quantization", "awq",
-           "--max-model-len", str(M["max_model_len"]), "--gpu-memory-utilization", "0.92",
-           "--disable-log-requests"]
-else:
-    from huggingface_hub import hf_hub_download
-    path = hf_hub_download(M["hf_repo"], M["gguf_file"], revision=HF_REVISION)
-    verify_model_file(path, MODEL_SHA256)
-    cmd = ["llama.cpp/build/bin/llama-server", "-m", path, "--alias", M["served_name"],
-           "--host", "127.0.0.1", "--port", "8000", "-c", str(M["ctx"]),
-           "-ngl", "999", "--split-mode", "layer", "--tensor-split", "1,1", "--parallel", "1"]
-server = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT)
-print("started inference server, pid", server.pid)
-'''),
-        code(WAIT_READY + '\nwait_ready("http://127.0.0.1:8000/v1", server)\n'),
-        code(FETCH_CLIENT),
-        code(RUN_WORKER),
-    ], accelerator="GPU T4 x2")
+# ---------------------------------------------------------------------------------------------------------------
+# RC3: configuration / preflight / smoke test / bounded run (shared by all three notebooks)
+# ---------------------------------------------------------------------------------------------------------------
+MODE_CELL = """
+# MODE selects how this session is used. Both modes are manual and bounded.
+#   "batch"  (default) no connection to your AIRAG server at all: you upload one job file, run it, download one result
+#            file, and import it by hand (docs/rc3/BATCH_WORKFLOW.md). Nothing here can reach your home network.
+#   "worker" the notebook registers as a worker and polls your AIRAG worker API over HTTPS (outbound only). Whether the
+#            platform permits this is UNVERIFIED (docs/rc3/PROVIDER_POLICY_REVIEW.md): use it only after you checked.
+MODE = "batch"
+assert MODE in ("batch", "worker"), "MODE must be 'batch' or 'worker'"
+"""
 
 
-# ---------------------------------------------------------------------------------------------
-# Kaggle TPU (v5e-8)
-# ---------------------------------------------------------------------------------------------
-def kaggle_tpu() -> dict:
-    return notebook([
-        md("""
-# AIRAG worker — Kaggle TPU v5e-8 — TEMPLATE, UNVERIFIED
+def config_cell(platform: str, default_model: str, sources: str, ctx: int, accel: str) -> str:
+    getter = ("from kaggle_secrets import UserSecretsClient\n"
+              "        return UserSecretsClient().get_secret(\"AIRAG_ENROLLMENT_TOKEN\")"
+              if platform == "kaggle" else
+              "from google.colab import userdata\n        return userdata.get(\"AIRAG_ENROLLMENT_TOKEN\")")
+    return f"""
+# ===== CONFIGURATION: every setting is here; later cells only read these names =====
+import getpass
 
-Serves **Qwen2.5-32B-Instruct** with vLLM's TPU backend (tensor parallel across 8 chips,
-bfloat16 ≈ 64 GB of weights in 128 GB of HBM) and connects it to AIRAG as a worker pool.
-Not run on a TPU by the project. The TPU build of vLLM, its package name and the first-request
-compilation time are **unverified**; expect long warm-up while graphs compile.
-"""),
-        md(RULES),
-        code(gate("Kaggle Terms of Use and TPU/compute policies")),
-        code(secret_cell("kaggle")),
-        code('''
-HF_REPO = "Qwen/Qwen2.5-32B-Instruct"       # UNVERIFIED: confirm the repository and licence
-SERVED_NAME = "qwen2.5-32b"
-MAX_MODEL_LEN = 8192
-VLLM_TPU_PACKAGE = ""   # the vLLM TPU distribution and version you verified, e.g. "vllm-tpu==<version>"
-HF_REVISION = ""        # 40-hex commit of the model repository you reviewed (required)
-'''),
-        code(VERIFY_MODEL),
-        code('''
-import subprocess, sys
-assert VLLM_TPU_PACKAGE, "set VLLM_TPU_PACKAGE after checking the current vLLM TPU installation docs"
-subprocess.run([sys.executable, "-m", "pip", "install", "-q", VLLM_TPU_PACKAGE], check=True)
-'''),
-        code('''
-import subprocess, sys
-require_revision(HF_REVISION)
-log = open("server.log", "w")
-server = subprocess.Popen([sys.executable, "-m", "vllm.entrypoints.openai.api_server",
-                           "--model", HF_REPO, "--revision", HF_REVISION, "--served-model-name", SERVED_NAME,
-                           "--host", "127.0.0.1", "--port", "8000",
-                           "--tensor-parallel-size", "8", "--max-model-len", str(MAX_MODEL_LEN),
-                           "--disable-log-requests"], stdout=log, stderr=subprocess.STDOUT)
-print("started inference server, pid", server.pid)
-'''),
-        code(WAIT_READY + '\nwait_ready("http://127.0.0.1:8000/v1", server, timeout_s=3600)\n'),
-        code(FETCH_CLIENT),
-        code(RUN_WORKER),
-    ], accelerator="TPU v5e-8")
+MODEL_KEY = "{default_model}"      # a key of CATALOG (inlined in the next cell); nothing else is ever downloaded
+CTX = {ctx}                        # context length in tokens; lower it if the memory check says the model is tight
+KV_TYPE = "f16"                    # "f16" or "q8_0" (halves KV memory; llama.cpp only)
+ALLOW_SMALLER_FALLBACK = False     # True: if MODEL_KEY does not fit, use ONE smaller catalogue model (announced, never silent)
+ACCELERATOR = "{accel}"
 
-
-# ---------------------------------------------------------------------------------------------
-# Colab
-# ---------------------------------------------------------------------------------------------
-def colab() -> dict:
-    return notebook([
-        md("""
-# AIRAG worker — Google Colab — TEMPLATE, UNVERIFIED, POSSIBLY NOT PERMITTED
-
-**Read this first.** Colab's terms restrict some uses of its compute, particularly on the free
-tier, and may not allow using a notebook as a backend for another application. The project could
-not verify the current terms. **Do not run this unless you have confirmed that your Colab plan
-permits it.** If in doubt, use a machine you control (see `workers/local/`).
-
-This template serves a smaller GGUF coding model with llama.cpp on a single GPU.
-"""),
-        md(RULES),
-        code(gate("Colab Terms of Service, FAQ and your plan's usage limits")),
-        code(secret_cell("colab")),
-        code('''
-HF_REPO = "<org>/<model>-GGUF"     # UNVERIFIED placeholder: a coding model that fits your GPU
-GGUF_FILE = "<file>-Q4_K_M.gguf"
-SERVED_NAME = "colab-coder"
-CTX = 8192
-LLAMA_CPP_REF = ""                 # pin a llama.cpp release tag
+# Where the weights come from. UNVERIFIED placeholders: confirm repository, file name, licence and commit yourself.
+SOURCES = {sources}
 HF_REVISION = ""                   # 40-hex commit of the model repository you reviewed (required)
-MODEL_SHA256 = ""                  # optional but recommended: SHA-256 of the GGUF file you reviewed
-'''),
-        code(VERIFY_MODEL),
-        code('''
-import subprocess, sys
-assert LLAMA_CPP_REF, "set LLAMA_CPP_REF"
-subprocess.run(["git", "clone", "--depth", "1", "--branch", LLAMA_CPP_REF,
-                "https://github.com/ggml-org/llama.cpp", "llama.cpp"], check=True)
-subprocess.run(["cmake", "-S", "llama.cpp", "-B", "llama.cpp/build", "-DGGML_CUDA=ON", "-DLLAMA_CURL=OFF"], check=True)
-subprocess.run(["cmake", "--build", "llama.cpp/build", "--target", "llama-server", "-j", "4"], check=True)
-subprocess.run([sys.executable, "-m", "pip", "install", "-q", "huggingface_hub"], check=True)
-'''),
-        code('''
-import subprocess
+MODEL_SHA256 = ""                  # SHA-256 of the (first) file you reviewed; recommended
+
+# Bounds (a session ends; nothing keeps it alive)
+MAX_SESSION_HOURS = 8.0            # keep below the platform's current session limit (UNVERIFIED: check it)
+IDLE_EXIT_MINUTES = 20
+MAX_JOBS = 20                      # worker mode: stop after this many claimed jobs
+
+# Batch mode
+JOB_PATH = "job.job.json"          # the file you exported from AIRAG and uploaded to this session
+RESULT_PATH = "job.result.json"    # download this file and import it in AIRAG
+
+# Worker mode (only read when MODE == "worker")
+SERVER_URL = "https://workers.example.invalid"    # your AIRAG *worker API* (HTTPS); fictional example
+WORKER_NAME = "{platform}-session"
+
+
+def read_enrollment_token():
+    try:
+        {getter}
+    except Exception:
+        return getpass.getpass("AIRAG enrollment token: ")
+"""
+
+
+PREFLIGHT_CELL = """
+# Pre-flight: detect the hardware, estimate memory and REFUSE (before downloading anything) if the model does not fit.
+hw = detect_hardware()
+print("hardware:", hw.summary())
+if hw.accelerator == "cpu":
+    raise SystemExit("No GPU or TPU detected. Change the notebook's accelerator setting and restart the session.")
+spec, est, verdict = choose_model(MODEL_KEY, hw, CTX, kv_type=KV_TYPE, allow_smaller=ALLOW_SMALLER_FALLBACK)
+print("model:", spec.display, f"({spec.quant}; {spec.total_params_b}B total parameters"
+      + (f", {spec.active_params_b}B active per token" if spec.active_params_b else "") + f"; licence {spec.licence})")
+print("memory estimate:", est.table())
+for note in est.notes:
+    print("  -", note)
+print("verdict:", verdict)
+if verdict.startswith("tight"):
+    print("WARNING: little headroom. Lower CTX or set KV_TYPE = 'q8_0' if the server fails to start.")
+if verdict.startswith("SUBSTITUTED"):
+    print("NOTE: a smaller model than requested will be used, as you allowed.")
+MODEL_KEY = spec.key
+"""
+
+DOWNLOAD_CELL = """
+# Download exactly ONE model: pinned revision, disk check, checksum, then re-estimate from the real file's own header.
+import os
 from huggingface_hub import hf_hub_download
 require_revision(HF_REVISION)
-path = hf_hub_download(HF_REPO, GGUF_FILE, revision=HF_REVISION)
+src = SOURCES[MODEL_KEY]
+check_disk(".", spec.weights_gib * GIB)
+path = hf_hub_download(src["hf_repo"], src["gguf_file"], revision=HF_REVISION)
 verify_model_file(path, MODEL_SHA256)
-log = open("server.log", "w")
-server = subprocess.Popen(["llama.cpp/build/bin/llama-server", "-m", path, "--alias", SERVED_NAME,
-                           "--host", "127.0.0.1", "--port", "8000", "-c", str(CTX), "-ngl", "999",
-                           "--parallel", "1"], stdout=log, stderr=subprocess.STDOUT)
+header = read_gguf_header(path)
+real = spec_from_gguf(header)
+real_est = estimate_memory(real, CTX, devices=len(hw.gpus) or 1, kv_type=KV_TYPE)
+print("file:", os.path.basename(path), f"{header['file_size'] / GIB:.1f} GiB;", f"{real.layers} layers, {real.kv_heads} KV heads")
+print("estimate from the real file:", real_est.table())
+verdict2, why2 = fit(real_est, [g.free_b for g in hw.gpus])
+print("re-check:", verdict2, "-", why2)
+if verdict2 == "no":
+    raise SystemExit("The downloaded file does not fit this runtime: " + why2)
+"""
+
+SMOKE_CELL = """
+# The worker/batch run starts only after the local model has produced real text.
+res = smoke_test("http://127.0.0.1:8000/v1", SERVED_NAME, timeout_s=SMOKE_TIMEOUT_S)
+print("smoke test passed:", res)
+"""
+
+BATCH_RUN_CELL = """
+# Batch mode: run the ONE job file you uploaded, write the result file. No network access to AIRAG is involved.
+import json
+if MODE != "batch":
+    print("MODE is not 'batch': skipping the batch run")
+else:
+    job = load_job(JOB_PATH)                       # refuses an expired, edited or foreign file
+    print("job", job["job_id"], "classification", job["classification"], "model requested:", job["model"]["requested"])
+    result = run_job(job, "http://127.0.0.1:8000/v1", model=SERVED_NAME)
+    with open(RESULT_PATH, "w", encoding="utf-8") as fh:
+        json.dump(result, fh)
+    print("wrote", RESULT_PATH, "- download it and import it in AIRAG:", len(result["output"]["text"]), "characters")
+"""
+
+SHUTDOWN_CELL = """
+# Always stop the inference server and show what happened (safe to run on its own at any time).
+try:
+    server.terminate()
+    server.wait(timeout=60)
+except Exception:
+    try:
+        server.kill()
+    except Exception:
+        pass
+print("inference server stopped; last lines of server.log:")
+print("".join(open("server.log", errors="replace").readlines()[-15:]))
+"""
+
+REGISTER_CELL = """
+if MODE != "worker":
+    print("MODE is 'batch': skipping the worker cells (nothing connects to AIRAG).")
+else:
+    ENROLLMENT_TOKEN = read_enrollment_token()      # from the platform secret store, kept in memory, never printed
+    assert ENROLLMENT_TOKEN and ENROLLMENT_TOKEN.startswith("we_"), "enrollment token missing or malformed"
+    assert SERVER_URL.startswith("https://") and "example.invalid" not in SERVER_URL, "set SERVER_URL"
+"""
+
+
+def _guard_fetch(cell: str) -> str:
+    cell = cell.replace("# Obtain the AIRAG worker client", "# (worker mode) Obtain the AIRAG worker client", 1)
+    cell = cell.replace('if WORKER_CLIENT_PATH:\n    data = open(WORKER_CLIENT_PATH, "rb").read()',
+                        'MODE = globals().get("MODE", "worker")   # defined by the configuration cell; standalone runs act as worker mode\n'
+                        'if MODE != "worker":\n    data = None\nelif WORKER_CLIENT_PATH:\n    data = open(WORKER_CLIENT_PATH, "rb").read()', 1)
+    tail_old = ('digest = hashlib.sha256(data).hexdigest()\nif WORKER_CLIENT_SHA256 and digest != WORKER_CLIENT_SHA256:\n'
+                '    raise SystemExit(f"checksum mismatch: {digest}")\nopen("airag_worker.py", "wb").write(data)\n'
+                'print("worker client ready, sha256", digest)')
+    tail_new = ('if data is not None:\n    digest = hashlib.sha256(data).hexdigest()\n'
+                '    if WORKER_CLIENT_SHA256 and digest != WORKER_CLIENT_SHA256:\n'
+                '        raise SystemExit(f"checksum mismatch: {digest}")\n'
+                '    open("airag_worker.py", "wb").write(data)\n    print("worker client ready, sha256", digest)')
+    assert tail_old in cell
+    return cell.replace(tail_old, tail_new, 1)
+
+
+def _guard_run(cell: str) -> str:
+    body = "\n".join(("    " + ln if ln.strip() else ln) for ln in cell.strip("\n").splitlines())
+    return 'if MODE != "worker":\n    print("batch mode: not starting a worker")\nelse:\n' + body + "\n"
+
+
+def worker_cells() -> list[dict]:
+    return [code(REGISTER_CELL), code(_guard_fetch(FETCH_CLIENT)), code(_guard_run(RUN_WORKER))]
+
+
+def common_head(banner: str, terms: str, platform: str, default_model: str, sources: str, ctx: int,
+                accel: str) -> list[dict]:
+    return [
+        md(banner),
+        md(RULES),
+        code(gate(terms)),
+        code(MODE_CELL),
+        code(config_cell(platform, default_model, sources, ctx, accel)),
+        code(inline_module("workers/common/airag_runtime.py",
+                           "Runtime helpers (hardware, memory estimate, GGUF header, smoke test)")),
+        code(inline_module("workers/common/airag_batch.py", "Batch job runner")),
+        code(PREFLIGHT_CELL),
+        code(VERIFY_MODEL),
+    ]
+
+
+GPU_SOURCES = """{
+    # UNVERIFIED candidates (public listings as remembered; the Hub could not be reached when this was written).
+    # Large models are often published as several shards: all shards must be present for llama.cpp. This template
+    # downloads ONE file; extend the download cell before using a split model.
+    "qwen2.5-coder-1.5b-q4": {"hf_repo": "Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF", "gguf_file": "qwen2.5-coder-1.5b-instruct-q4_k_m.gguf"},
+    "qwen2.5-coder-7b-q4": {"hf_repo": "Qwen/Qwen2.5-Coder-7B-Instruct-GGUF", "gguf_file": "qwen2.5-coder-7b-instruct-q4_k_m.gguf"},
+    "qwen2.5-coder-14b-q4": {"hf_repo": "Qwen/Qwen2.5-Coder-14B-Instruct-GGUF", "gguf_file": "<file>-q4_k_m.gguf"},
+    "qwen2.5-coder-32b-q4": {"hf_repo": "Qwen/Qwen2.5-Coder-32B-Instruct-GGUF", "gguf_file": "<first-shard>.gguf"},
+    "qwen3-coder-30b-a3b-q4": {"hf_repo": "<org>/Qwen3-Coder-30B-A3B-Instruct-GGUF", "gguf_file": "<file>-Q4_K_M.gguf"},
+    "deepseek-coder-v2-lite-q4": {"hf_repo": "<org>/DeepSeek-Coder-V2-Lite-Instruct-GGUF", "gguf_file": "<file>-Q4_K_M.gguf"},
+}"""
+
+LLAMA_INSTALL_CELL = """
+# Build llama.cpp's server with CUDA from a tag you pinned (a build takes minutes of session time). Nothing is piped to a shell.
+import subprocess, sys
+LLAMA_CPP_REF = ""      # a llama.cpp release tag you verified; UNVERIFIED which tag works with this runtime's CUDA/driver
+assert LLAMA_CPP_REF, "set LLAMA_CPP_REF"
+CUDA_ARCH = max((g.compute_cap for g in hw.gpus if g.compute_cap), default="75").replace(".", "")
+subprocess.run(["git", "clone", "--depth", "1", "--branch", LLAMA_CPP_REF,
+                "https://github.com/ggml-org/llama.cpp", "llama.cpp"], check=True)
+subprocess.run(["cmake", "-S", "llama.cpp", "-B", "llama.cpp/build", "-DGGML_CUDA=ON",
+                f"-DCMAKE_CUDA_ARCHITECTURES={CUDA_ARCH}", "-DLLAMA_CURL=OFF"], check=True)
+subprocess.run(["cmake", "--build", "llama.cpp/build", "--target", "llama-server", "-j", "4"], check=True)
+subprocess.run([sys.executable, "-m", "pip", "install", "-q", "huggingface_hub"], check=True)
+"""
+
+LLAMA_START_CELL = """
+# Start the inference server on 127.0.0.1 only (session-local; nothing is exposed).
+import subprocess
+SERVED_NAME = "airag-model"
+SMOKE_TIMEOUT_S = 1800
+split = ",".join(["1"] * max(1, len(hw.gpus)))
+cmd = ["llama.cpp/build/bin/llama-server", "-m", path, "--alias", SERVED_NAME,
+       "--host", "127.0.0.1", "--port", "8000", "-c", str(CTX), "-ngl", "999", "--parallel", "1",
+       "--cache-type-k", KV_TYPE, "--cache-type-v", KV_TYPE]
+if len(hw.gpus) > 1:
+    cmd += ["--split-mode", "layer", "--tensor-split", split]
+server = subprocess.Popen(cmd, stdout=open("server.log", "w"), stderr=subprocess.STDOUT)
 print("started inference server, pid", server.pid)
-'''),
-        code(WAIT_READY + '\nwait_ready("http://127.0.0.1:8000/v1", server)\n'),
-        code(FETCH_CLIENT.replace("/kaggle/input/<your-dataset>/airag_worker.py",
-                                  "/content/drive/MyDrive/<folder>/airag_worker.py")),
-        code(RUN_WORKER),
-    ], accelerator="GPU")
+"""
+
+TPU_SOURCES = """{
+    # UNVERIFIED. bf16 safetensors from the Hub for vLLM's TPU backend.
+    "qwen2.5-coder-7b-bf16": {"hf_repo": "Qwen/Qwen2.5-Coder-7B-Instruct"},
+    "qwen2.5-coder-14b-bf16": {"hf_repo": "Qwen/Qwen2.5-Coder-14B-Instruct"},
+    "qwen2.5-32b-bf16": {"hf_repo": "Qwen/Qwen2.5-32B-Instruct"},
+}"""
+
+TPU_INSTALL_CELL = """
+# EXPERIMENTAL: install a vLLM TPU build you verified (package name, version and the TPU runtime it needs are UNVERIFIED).
+import subprocess, sys
+VLLM_TPU_PACKAGE = ""     # e.g. "<vllm TPU distribution>==<version>" from the current vLLM TPU installation docs
+assert VLLM_TPU_PACKAGE, "set VLLM_TPU_PACKAGE after checking the current vLLM TPU installation docs"
+subprocess.run([sys.executable, "-m", "pip", "install", "-q", VLLM_TPU_PACKAGE], check=True)
+"""
+
+TPU_START_CELL = """
+# Start vLLM on 127.0.0.1 only. The FIRST request triggers XLA compilation (minutes): the smoke test waits for it and
+# prints how long it took, so you can raise the AIRAG queue/job deadlines (job_queue_timeout_s, job_deadline_s) to match.
+import subprocess, sys
+require_revision(HF_REVISION)
+SERVED_NAME = "airag-model"
+SMOKE_TIMEOUT_S = 3600
+chips = int((hw.tpu or {}).get("device_nodes") or 8)
+server = subprocess.Popen([sys.executable, "-m", "vllm.entrypoints.openai.api_server",
+                           "--model", SOURCES[MODEL_KEY]["hf_repo"], "--revision", HF_REVISION,
+                           "--served-model-name", SERVED_NAME, "--host", "127.0.0.1", "--port", "8000",
+                           "--tensor-parallel-size", str(chips), "--max-model-len", str(CTX),
+                           "--disable-log-requests"], stdout=open("server.log", "w"), stderr=subprocess.STDOUT)
+print("started inference server, pid", server.pid, "- compilation on first use can take many minutes")
+"""
+
+
+def _tail() -> list[dict]:
+    return [code(SMOKE_CELL), code(BATCH_RUN_CELL), *worker_cells(), code(SHUTDOWN_CELL)]
+
+
+def kaggle_gpu() -> dict:
+    cells = common_head("""
+# AIRAG notebook — Kaggle GPU — EXPERIMENTAL TEMPLATE, UNVERIFIED
+
+Runs **one** coding model with llama.cpp inside this session and either (default) processes **one batch job file** you
+carried here by hand, or (opt-in) connects to your AIRAG server as a worker. **The project has never run this notebook
+on Kaggle hardware**: GPU allocation, quotas, package builds, throughput and the platform's rules for this use are all
+**UNVERIFIED**; the official Kaggle pages could not be read (see `docs/rc3/PROVIDER_POLICY_REVIEW.md`).
+
+What the notebook does for you: detects the GPUs, estimates memory *before* downloading, refuses a model that does not
+fit, downloads exactly one pinned and checksummed file, re-checks the estimate from the file's own header, runs a local
+smoke test, then runs a bounded job. Dual T4 (2 × 16 GB) was the intended target; check what you were actually given.
+Dense and mixture-of-experts models are sized by **total** parameters, never by active ones.
+""", "Kaggle Terms of Use and notebook/compute policies", "kaggle", "qwen2.5-coder-14b-q4", GPU_SOURCES, 8192,
+                        "GPU (Kaggle: check the allocation you got)")
+    cells += [code(LLAMA_INSTALL_CELL), code(DOWNLOAD_CELL), code(LLAMA_START_CELL),
+              code(WAIT_READY + '\nwait_ready("http://127.0.0.1:8000/v1", server)\n'), *_tail()]
+    return notebook(cells, accelerator="GPU (Kaggle: check the allocation you got)")
+
+
+def colab() -> dict:
+    cells = common_head("""
+# AIRAG notebook — Google Colab — EXPERIMENTAL TEMPLATE, UNVERIFIED, POSSIBLY NOT PERMITTED
+
+**Read this first.** Colab's terms restrict some uses of its compute, particularly on the free tier, and may not allow
+using a notebook as a backend for another application. The official pages could not be read when this was written
+(`docs/rc3/PROVIDER_POLICY_REVIEW.md`). The default **batch** mode involves no connection to your server, but it still
+uses Colab's compute for inference: confirm your plan permits that. If in doubt, use a machine you control
+(`workers/local/`). There is no keepalive code, and there will not be.
+
+Runs one model on the GPU Colab gives you (often a single 15–16 GB T4, but check). Smaller fallbacks are in the catalogue.
+""", "Colab Terms of Service, FAQ and your plan's usage limits", "colab", "qwen2.5-coder-7b-q4", GPU_SOURCES, 8192, "GPU")
+    cells += [code(LLAMA_INSTALL_CELL), code(DOWNLOAD_CELL), code(LLAMA_START_CELL),
+              code(WAIT_READY + '\nwait_ready("http://127.0.0.1:8000/v1", server)\n'), *_tail()]
+    return notebook(cells, accelerator="GPU")
+
+
+def kaggle_tpu() -> dict:
+    cells = common_head("""
+# AIRAG notebook — Kaggle TPU — EXPERIMENTAL, UNVERIFIED
+
+**Experimental.** No TPU was available to the project, so *nothing* here has been run: the vLLM TPU package, its
+version, the model's behaviour under XLA, compilation time and the platform's TPU allocation and rules are all
+**UNVERIFIED** (official pages unreadable: `docs/rc3/PROVIDER_POLICY_REVIEW.md`). TPUs are not CUDA devices and do not run
+GGUF/llama.cpp; this notebook uses bf16 weights with vLLM's TPU backend and tensor parallelism.
+
+Memory is estimated **per chip**, not from aggregate HBM: weights are sharded across chips, KV heads only across
+`min(chips, kv_heads)` (extra chips hold replicas), and XLA needs workspace of its own. The estimate refuses a model
+that does not fit *before* anything is downloaded. If you cannot get a working runtime quickly, stop: a GPU notebook or a
+local machine is the dependable route.
+""", "Kaggle Terms of Use and TPU/compute policies", "kaggle", "qwen2.5-32b-bf16", TPU_SOURCES, 8192,
+                        "TPU (experimental)")
+    cells += [code(TPU_INSTALL_CELL), code(TPU_START_CELL),
+              code(WAIT_READY + '\nwait_ready("http://127.0.0.1:8000/v1", server, timeout_s=3600)\n'), *_tail()]
+    return notebook(cells, accelerator="TPU (experimental)")
 
 
 TARGETS = {
