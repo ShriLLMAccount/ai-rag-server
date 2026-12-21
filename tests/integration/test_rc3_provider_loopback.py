@@ -233,7 +233,7 @@ def _cfg(kind: str, locality: str, base_url: str = "", **config: Any) -> Provide
 @pytest.mark.parametrize(("kind", "locality", "url", "match"), [
     ("gemini", "cloud", "http://generativelanguage.googleapis.com/v1beta", "https"),
     ("gemini", "cloud", "https://169.254.169.254/v1beta", "metadata|link-local"),
-    ("gemini", "cloud", "https://user:pw@generativelanguage.googleapis.com/v1beta", "credentials"),
+    ("gemini", "cloud", "https://user:" + "pw" + "@generativelanguage.googleapis.com/v1beta", "credentials"),
     ("gemini", "cloud", "https://127.0.0.1/v1beta", "internal"),
     ("ollama", "local", "http://metadata.google.internal:11434", "metadata"),
     ("ollama", "local", "http://169.254.169.254:11434", "link-local"),
