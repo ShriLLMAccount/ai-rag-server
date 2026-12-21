@@ -439,3 +439,25 @@ def test_git_ignores_core_worktree_redirection(app_ctx, tmp_path: Path) -> None:
     out = ctx.git._git(str(root), ["status", "--porcelain=v2", "-z", "--untracked-files=normal"])
     assert "host-secret.txt" not in out
     assert "a.txt" in out
+
+
+# ---------------------------------------------------------------------------
+# AUD-021: the sandbox broker mounts only what it needs (rendered compose model, no daemon required)
+# ---------------------------------------------------------------------------
+@pytest.mark.skipif(shutil.which("docker") is None, reason="docker CLI is not installed")
+def test_compose_broker_mounts_only_the_workspaces() -> None:
+    import json
+
+    root = Path(__file__).resolve().parents[2]
+    env = {**os.environ, "AIRAG_HOST_DATA_DIR": "/srv/airag-test-data"}
+    r = subprocess.run(["docker", "compose", "--profile", "sandbox", "config", "--format", "json"], cwd=root, env=env,
+                       capture_output=True, text=True, check=False)
+    if r.returncode != 0 and "compose" in r.stderr.lower() and "not a docker command" in r.stderr.lower():
+        pytest.skip("docker compose plugin is not installed")
+    assert r.returncode == 0, r.stderr
+    broker = json.loads(r.stdout)["services"]["sandbox-broker"]
+    targets = {v["target"]: v for v in broker["volumes"]}
+    assert "/data" not in targets, "the broker mounts the whole data directory (database, uploads, backups)"
+    assert targets["/data/workspaces"]["source"] == "/srv/airag-test-data/workspaces"
+    assert targets["/data/workspaces"].get("read_only") is True
+    assert "/var/run/docker.sock" in targets

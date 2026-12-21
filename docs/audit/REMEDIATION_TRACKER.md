@@ -1,40 +1,41 @@
 # Remediation tracker (RC2 audit)
 
-State of every finding in [FINDINGS.md](FINDINGS.md). A finding is **fixed** only when its regression test
-passes *and* it was removed from `tests/audit_pending.txt` in the same commit (the pending list marks tests as
-strict expected failures, so a fixed-but-still-listed test fails the suite). Fail-first evidence for each test is
-recorded in FINDINGS.md.
-
-**Resume instructions:** run `.venv/bin/python -m pytest -q -ra -p no:cacheprovider`; every line still in
-`tests/audit_pending.txt` is open work. Pick the first open finding below, make its tests pass, delete its
-pending lines, commit.
+State of every finding in [FINDINGS.md](FINDINGS.md). Each regression test was first run against the unmodified
+baseline `821916d` and failed there (evidence in FINDINGS.md); the commit that fixes a finding removed it from the
+temporary strict-xfail list (`tests/audit_pending.txt`, since deleted) so a fix could not be forgotten.
 
 | ID | Sev | Status | Regression tests | Commit |
 |---|---|---|---|---|
-| AUD-001 | High | open | `test_indexer_does_not_follow_directory_symlink_swapped_after_walk` | — |
-| AUD-002 | High | open | `test_embeddings_stop_when_*`, `test_query_embedding_stops_*` | — |
-| AUD-006 | High (cond.) | open | `test_git_refuses_while_unprotected_execution_runs_then_recovers` (+ guard test) | — |
-| AUD-003 | Medium | open | `test_provider_extra_headers_*` | — |
-| AUD-004 | Medium | open | `test_local_provider_ignores_environment_proxy_by_default` | — |
-| AUD-005 | Medium | open | `test_push_refuses_unvalidated_pushurl` | — |
-| AUD-008 | Medium | open | `test_audit_rc2_sandbox.py` (Docker) | — |
-| AUD-009 | Medium | open | `test_remote_failures_*`, `test_missing_trusted_proxies_*` | — |
-| AUD-011 | Medium | open | `test_review_input_is_redacted_and_secret_files_are_excluded` | — |
-| AUD-013 | Medium | open | `test_extract_edits_is_linear_on_unterminated_blocks` | — |
-| AUD-014 | Medium | open | `test_streaming_line_*`, `test_error_body_*`, `test_discovery_body_*`, `test_chat_output_is_capped` | — |
-| AUD-015 | Medium | open | `test_regenerate_failure_keeps_the_user_message` | — |
-| AUD-016 | Medium | open | `test_backup_is_consistent_*`, `test_restore_preserves_executable_bit` | — |
-| AUD-007 | Low–Med | open | `test_git_url_check_*`, `test_provider_base_url_*` | — |
-| AUD-010 | Low | open | `test_password_change_attempts_are_throttled` | — |
-| AUD-012 | Low | open | `test_restore_rejects_members_outside_the_known_layout` | — |
-| AUD-017 | Low | open | `test_patch_apply_detects_*`, `test_patch_rollback_*` | — |
-| AUD-018 | Low | open | `test_parallel_steps_cannot_exceed_the_request_budget` | — |
-| AUD-019 | Low | open | `test_malformed_provider_usage_*`, `test_worker_usage_is_sanitised_*` | — |
-| AUD-021 | Low | open | validated with `docker compose config` | — |
-| AUD-020 / AUD-023 | Low / Perf | candidate | measure first | — |
+| AUD-001 | High | **fixed** | `test_indexer_does_not_follow_directory_symlink_swapped_after_walk` | 6c6884f |
+| AUD-002 | High | **fixed** | `test_embeddings_stop_when_*`, `test_query_embedding_stops_*` | 6c6884f |
+| AUD-006 | High (cond.) | **fixed** | `test_git_refuses_while_unprotected_execution_runs_then_recovers`, `test_git_keeps_working_while_execution_runs_when_git_dir_was_mounted_readonly`, `test_git_ignores_core_worktree_redirection` | 2bbb48c |
+| AUD-005 | Medium | **fixed** | `test_push_refuses_unvalidated_pushurl`, `test_askpass_prints_the_token_only_for_approved_hosts` | 2bbb48c |
+| AUD-007 | Low–Med | **fixed** | `test_git_url_check_*`, `test_provider_base_url_*`, `test_clone_and_push_pin_the_validated_addresses` | 2bbb48c |
+| AUD-003 | Medium | **fixed** | `test_provider_extra_headers_*` | 90aa009 |
+| AUD-004 | Medium | **fixed** | `test_local_provider_ignores_environment_proxy_by_default` | 90aa009 |
+| AUD-014 | Medium | **fixed** | `test_streaming_line_*`, `test_error_body_*`, `test_discovery_body_*`, `test_chat_output_is_capped` | 90aa009 |
+| AUD-019 | Low | **fixed** | `test_malformed_provider_usage_*`, `test_worker_usage_is_sanitised_*` | 90aa009 |
+| AUD-013 | Medium | **fixed** | `test_extract_edits_*` (also found: the `<<<DELETE` regex was quadratic too) | d166983 |
+| AUD-015 | Medium | **fixed** | `test_regenerate_failure_keeps_the_user_message` | d166983 |
+| AUD-011 | Medium | **fixed** | `test_review_input_is_redacted_and_secret_files_are_excluded` | d166983 |
+| AUD-018 | Low | **fixed** | `test_parallel_steps_cannot_exceed_the_request_budget` | d166983 |
+| AUD-017 | Low | **fixed** | `test_patch_apply_detects_*`, `test_patch_rollback_failure_is_reported_honestly` | d166983 |
+| AUD-009 | Medium | **fixed** | `test_remote_failures_*`, `test_single_source_is_still_throttled_*`, `test_missing_trusted_proxies_*` | 4e52564, 90aa009 |
+| AUD-010 | Low | **fixed** | `test_password_change_attempts_are_throttled` | 4e52564 |
+| AUD-012 | Low | **fixed** | `test_restore_rejects_members_outside_the_known_layout` | 4e52564 |
+| AUD-016 | Medium | **fixed** | `test_backup_is_consistent_*`, `test_backup_fails_cleanly_*`, `test_backup_recovers_*`, `test_restore_preserves_executable_bit` | 4e52564, c935549 |
+| AUD-008 | Medium | **fixed** | `tests/integration/test_audit_rc2_sandbox.py` (real Docker) | 274d2ab |
+| AUD-021 | Low | **fixed** | `test_compose_broker_mounts_only_the_workspaces` | this commit |
+| AUD-020 / AUD-023 | Low / Perf | open (candidates) | measure first (see PERFORMANCE_BASELINE.md) | — |
+
+Full suite after this group: **318 passed, 0 skipped** (dev container, Python 3.13, Docker daemon + sandbox image
+available, headless Chromium available); ruff clean.
 
 ## Work log (newest first)
 
-* **Task: record evidence.** Objective: preserve fail-first evidence before fixing. Changed: added 59 audit tests
-  (43 expected failures on baseline, 16 guards), `tests/audit_pending.txt`, FINDINGS.md. Tests: `pytest` on the
-  three audit files → 16 passed, 43 xfailed (strict). Remaining: all fixes. Next: AUD-001.
+* **Fix groups 1–6.** Objective: fix every reproduced finding with a fail-first test. Files: retrieval, gitops,
+  sandbox (spec/backends/service), providers (openai_compatible/registry/base), core (chat/context/config/netpolicy),
+  workspace (patches/safefs), orchestration, ops/backup, api/routes_auth, compose.yaml, docs. Tests: full suite 318
+  passed. Limitations: see FINDINGS.md "Not yet reproduced". Next: reliability tests over real HTTP processes,
+  performance baseline, retrieval evaluation, provider/deployment validation.
+* **Evidence.** 59 audit tests added (43 failing on baseline, 16 guards); FINDINGS.md written before any fix.

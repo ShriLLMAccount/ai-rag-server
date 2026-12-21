@@ -77,7 +77,8 @@ services:
     group_add:
       - "${DOCKER_GID:-65534}"
     volumes:
-      - ${AIRAG_HOST_DATA_DIR}:/data:ro
+      # Only the workspaces (read-only): the broker must not be able to read the database, uploads or backups.
+      - ${AIRAG_HOST_DATA_DIR}/workspaces:/data/workspaces:ro
       - /var/run/docker.sock:/var/run/docker.sock
     # Not published on the host; reachable only from the app container on the compose network.
     expose: ["8090"]

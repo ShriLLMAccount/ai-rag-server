@@ -148,8 +148,10 @@ default). *Conditional* means the finding needs a non-default feature (sandbox, 
 
 * **Component:** `api/routes_auth.py` (`ukey` = username only), `core/context.py` (limiters), `docs/DEPLOYMENT.md`.
 * **Observed:** 10 failed logins for `alice` from two different (proxied) addresses made `alice`'s *correct*
-  password return 429. Also, `trusted_proxies` is empty by default and undocumented in DEPLOYMENT.md, so behind a
-  same-host tunnel every client shares one IP bucket.
+  password return 429. Also, `trusted_proxies` is empty by default; DEPLOYMENT.md names `AIRAG_TRUSTED_PROXIES` (in the TLS-proxy
+  paragraph) but does not say that without it every client behind a same-host tunnel shares one IP bucket and one
+  audit-log address, and nothing warned about it. *(An earlier draft of this register wrongly called the setting
+  "undocumented": the audit's first search only looked for the lowercase setting name.)*
 * **Reproduction:** `test_remote_failures_for_a_username_do_not_lock_out_the_owner`,
   `test_missing_trusted_proxies_with_public_base_url_is_flagged`.
 * **Remediation:** strict limit per (username, client IP); a much higher global per-username ceiling; startup
@@ -181,7 +183,9 @@ Out of scope for non-forged backups (the manifest is unsigned and documented as 
 `workspace/patches.py::_FILE_BLOCK` (`<<<FILE …\n(.*?)\nFILE>>>`) rescans to end of input for every unterminated
 opener. Measured: 16 KB → 0.2 s, 64 KB → 3.3 s, 128 KB → 13 s (test input 120 KB → 7.4 s); worker output may be
 400 KB and OpenAI-compatible output is uncapped. `re` holds the GIL, so the whole server stalls. The two fence
-regexes (`diff`, `json`) were measured and are **not** affected. Fix: linear scanner with early exit.
+regexes (`diff`, `json`) were measured and are **not** affected. A second quadratic pattern was found while
+fixing: `<<<DELETE\s+([^\n>]+?)\s*>>>` on a single long line (96 KB → 10.4 s, 192 KB → 40.2 s). Fix: linear
+scanners with early exit for both block types.
 
 ## AUD-014 — Provider responses unbounded (Medium)
 

@@ -1,2 +1,0 @@
-# RC2 audit: regression tests whose finding is not fixed yet (strict xfail: they must FAIL until the fix lands).
-# Each fix commit deletes its lines. Format: <test function name or full name with [param]> <finding id>
