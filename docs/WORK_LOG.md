@@ -417,3 +417,23 @@ environment; performance numbers are from a cloud container; semantic retrieval 
 
 **Next action.** Owner decisions in RC2_READINESS_REPORT §8 (draft PR, isolation choice, provider approvals); then hardware
 validation section 0/A of HARDWARE_VALIDATION_REQUIRED.md; then a first live local provider.
+
+---
+
+## RC3 (2026-12-21) — inference integration, semantic retrieval, provider compatibility
+
+Branch `claude/zen-volta-w0iqkz`, fast-forwarded from `main` to the exact RC2 commit `ab501f8` before any change (the
+environment permits pushes to this branch only). Detail lives in `docs/rc3/`.
+
+### Task 1 — baseline, environment probe, real local inference (done)
+
+**Objective.** Verify RC2, establish the branch, learn what the environment allows, and run an actual pretrained model
+through the whole application path.
+**Changes.** `docs/rc3/INITIAL_ASSESSMENT.md`, `IMPLEMENTATION_PLAN.md`, `REAL_INFERENCE_RESULTS.md`;
+`scripts/fetch_oci_model.py` (digest-verified GGUF fetch from OCI registries); `scripts/real_inference_smoke.py`
+(opt-in whole-path harness with a recording proxy).
+**Tests executed.** Baseline suite: 364 passed, 2 skipped (no Docker daemon). Real run: SmolLM2-1.7B Q4_K_M via a
+llama.cpp server built from a hash-verified PyPI sdist; all required stages passed; one defect (context-overflow
+mapping) and two gaps found. Ruff clean.
+**Limitations.** Dev-container hardware, 1.7B model, no live external provider, no GPU/TPU.
+**Next action.** Fix what real inference exposed; provider adapters (Retry-After, capabilities, Gemini/Ollama native).
