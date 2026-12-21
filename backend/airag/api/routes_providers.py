@@ -96,11 +96,14 @@ def delete_provider(provider_id: str, request: Request, user: User = Depends(adm
 
 
 @router.post("/providers/{provider_id}/health")
-async def check_provider(provider_id: str, request: Request, user: User = Depends(current_user)) -> dict:
+async def check_provider(provider_id: str, request: Request, user: User = Depends(admin_user)) -> dict:
+    # Admin-only: an active probe makes outbound calls (possibly to a metered cloud API) and resets circuit-breaker
+    # state. Ordinary users see availability from GET /providers, which reads the background checker's results.
     ctx = get_ctx(request)
     if ctx.providers.get_config(provider_id) is None:
         raise HTTPException(status_code=404, detail="provider not found")
     a = await ctx.providers.check_health(provider_id)
+    audit(ctx.db, user.id, "provider_health_checked", "provider", provider_id)
     return a.to_dict()
 
 

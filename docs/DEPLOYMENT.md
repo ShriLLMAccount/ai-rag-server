@@ -154,6 +154,13 @@ AIRAG_SECURE_COOKIES=true
 AIRAG_TRUSTED_PROXIES=<proxy address or CIDR>
 ```
 
+The UI only answers requests whose `Host` header is `localhost`, `127.0.0.1`, `::1` or the host
+of `AIRAG_PUBLIC_BASE_URL`; anything else gets `400 invalid Host header`. This blocks DNS
+rebinding (a web page re-pointing its own name at your loopback address). If you browse to the
+app under another name — a tailnet name, a LAN name behind a proxy — add it:
+`AIRAG_ALLOWED_HOSTS=airag.tailnet.example.invalid` (comma-separated, no scheme or port). The
+worker listener is not affected; it authenticates every request with a token.
+
 ### Exposing only the worker API (for notebook workers)
 
 Notebook workers connect **outbound** to the worker API (port 8081). If you expose it, expose

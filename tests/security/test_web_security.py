@@ -206,3 +206,46 @@ def test_cloud_provider_requires_https(client) -> None:
         "id": "remote3", "kind": "openai_compatible", "display_name": "Remote", "locality": "cloud",
         "base_url": "http://api.example.invalid/v1"})
     assert r.status_code == 400
+
+
+def test_host_allowlist_blocks_dns_rebinding(app_ctx) -> None:
+    client, _ctx = app_ctx
+    anon = TestClient(client.app, base_url="http://testserver")
+    # A rebinding page sends its own host name; even unauthenticated endpoints must not answer it.
+    for path in ["/healthz", "/api/auth/status", "/"]:
+        r = anon.get(path, headers={"host": "rebind.attacker.example:8080"})
+        assert r.status_code == 400, path
+    r = anon.post("/api/auth/login", json={"username": "alice", "password": TEST_PASSWORD},
+                  headers={"host": "rebind.attacker.example"})
+    assert r.status_code == 400 and "set-cookie" not in r.headers
+    for host in ["localhost:8080", "127.0.0.1:8080", "[::1]:8080", "LOCALHOST", "localhost."]:
+        assert anon.get("/healthz", headers={"host": host}).status_code == 200, host
+
+
+def test_host_allowlist_configuration(tmp_path) -> None:
+    import pytest
+
+    from airag.api.app import create_app, create_worker_app
+    from airag.config import ConfigError
+    from airag.core.context import build_context
+    from conftest import make_settings
+
+    ctx = build_context(make_settings(tmp_path / "a", allowed_hosts="airag.example.internal",
+                                      public_base_url="https://chat.example.invalid"))
+    c = TestClient(create_app(ctx, background=False), base_url="http://testserver")
+    assert c.get("/healthz", headers={"host": "airag.example.internal"}).status_code == 200
+    assert c.get("/healthz", headers={"host": "chat.example.invalid"}).status_code == 200  # from public_base_url
+    assert c.get("/healthz", headers={"host": "other.example.invalid"}).status_code == 400
+    # The worker listener is not browser-facing and authenticates every call with a token instead.
+    w = TestClient(create_worker_app(ctx), base_url="http://testserver")
+    assert w.get("/worker-api/v1/health", headers={"host": "tunnel.example.invalid"}).status_code != 400
+    ctx.db.close()
+
+    ctx = build_context(make_settings(tmp_path / "b", allowed_hosts="*"))
+    c = TestClient(create_app(ctx, background=False), base_url="http://testserver")
+    assert c.get("/healthz", headers={"host": "anything.example.invalid"}).status_code == 200
+    ctx.db.close()
+
+    for bad in ["host.example:8080", "https://host.example", "host.example/path"]:
+        with pytest.raises(ConfigError):
+            make_settings(tmp_path / "c", allowed_hosts=bad)

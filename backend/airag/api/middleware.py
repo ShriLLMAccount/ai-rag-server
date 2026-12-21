@@ -1,4 +1,4 @@
-"""ASGI middleware: body-size limits, security headers, request IDs, client IP."""
+"""ASGI middleware: Host allowlist, body-size limits, security headers, request IDs, client IP."""
 
 from __future__ import annotations
 
@@ -33,6 +33,64 @@ def _send_simple(status: int, body: bytes) -> list[dict[str, Any]]:
          "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())]},
         {"type": "http.response.body", "body": body},
     ]
+
+
+LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def host_name(header: str) -> str:
+    """The host part of a Host header value, lower-cased, without port or brackets."""
+    h = header.strip().lower()
+    if h.startswith("["):
+        end = h.find("]")
+        return h[1:end] if end > 0 else ""
+    if h.count(":") == 1:
+        h = h.rsplit(":", 1)[0]
+    return h.rstrip(".")
+
+
+def effective_allowed_hosts(allowed: list[str], public_base_url: str = "") -> frozenset[str] | None:
+    """Hosts the UI listener answers to, or None when checking is disabled ("*")."""
+    if "*" in allowed:
+        return None
+    out = set(LOOPBACK_HOSTS)
+    out.update(host_name(h) for h in allowed if h)
+    if public_base_url:
+        from urllib.parse import urlsplit
+
+        hn = urlsplit(public_base_url).hostname
+        if hn:
+            out.add(hn.lower())
+    return frozenset(out)
+
+
+class HostAllowlistMiddleware:
+    """Reject requests whose Host header is not an expected name for this server.
+
+    The UI listens on loopback by default, but a web page on another site can still reach it through DNS
+    rebinding (its own host name re-pointed at 127.0.0.1). Such requests carry the attacker's host name, so
+    answering only to known names closes that path, including for the unauthenticated endpoints.
+    """
+
+    def __init__(self, app: Any, allowed: frozenset[str]) -> None:
+        self.app = app
+        self.allowed = allowed
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope["type"] in ("http", "websocket"):
+            host = ""
+            for k, v in scope.get("headers") or []:
+                if k == b"host":
+                    host = v.decode("latin-1")
+                    break
+            if host_name(host) not in self.allowed:
+                if scope["type"] == "websocket":
+                    await send({"type": "websocket.close", "code": 1008})
+                    return
+                for msg in _send_simple(400, b'{"detail":"invalid Host header"}'):
+                    await send(msg)
+                return
+        await self.app(scope, receive, send)
 
 
 class BodyLimitMiddleware:

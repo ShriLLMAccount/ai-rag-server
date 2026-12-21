@@ -1,7 +1,8 @@
 """Browser end-to-end test: drives the real UI in headless Chromium against a live server.
 
-Uses Node.js Playwright (``require('playwright')``) because the browser is provisioned for it. The test is
-skipped when Node.js or Playwright is not installed. Only the simulated provider is used.
+Uses Node.js Playwright (``require('playwright')``). Install the pinned version with ``npm ci`` in this
+directory, then ``npx playwright install chromium``. The test is skipped when Node.js or Playwright is not
+available. Only the simulated provider is used.
 """
 
 from __future__ import annotations
@@ -27,7 +28,9 @@ def _playwright_available() -> bool:
     node = shutil.which("node")
     if not node:
         return False
-    r = subprocess.run([node, "-e", "require('playwright')"], capture_output=True, timeout=30, check=False)
+    # Resolve from this directory so a pinned tests/e2e/node_modules (npm ci) is found as well.
+    r = subprocess.run([node, "-e", "require('playwright')"], cwd=SCRIPT.parent, capture_output=True, timeout=30,
+                       check=False)
     return r.returncode == 0
 
 

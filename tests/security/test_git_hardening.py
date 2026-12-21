@@ -9,6 +9,9 @@ from pathlib import Path
 import pytest
 
 from airag.gitops.service import GitError
+from conftest import requires_git
+
+pytestmark = requires_git
 
 
 def _project(client) -> str:

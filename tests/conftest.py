@@ -33,6 +33,7 @@ def make_settings(tmp_path: Path, **overrides: Any) -> Settings:
         "AIRAG_DATA_DIR": str(tmp_path / "data"),
         "AIRAG_WORKER_API_ON_MAIN": "true",
         "AIRAG_LOG_JSON": "false",
+        "AIRAG_ALLOWED_HOSTS": "testserver",  # the Host that fastapi.testclient sends
     }
     for k, v in overrides.items():
         env[f"AIRAG_{k.upper()}"] = str(v)
@@ -72,6 +73,9 @@ def app_ctx(settings: Settings) -> Iterator[tuple[TestClient, AppContext]]:
 @pytest.fixture
 def client(app_ctx: tuple[TestClient, AppContext]) -> TestClient:
     return app_ctx[0]
+
+
+requires_git = pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
 
 
 def docker_available() -> bool:

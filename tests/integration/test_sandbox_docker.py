@@ -29,6 +29,18 @@ if not docker_available() or not _image_present():  # pragma: no cover - environ
     pytest.skip("Docker or the sandbox image is not available", allow_module_level=True)
 
 
+def _own(path: Path) -> None:
+    """Make a workspace path usable by the sandbox user (uid 1000).
+
+    As root (development container) chown it; as an unprivileged CI user, which cannot chown,
+    open the permissions instead. The sandbox process runs as uid 1000 either way.
+    """
+    if os.geteuid() == 0:
+        os.chown(path, 1000, 1000)
+    elif os.geteuid() != 1000:
+        path.chmod(0o777 if path.is_dir() else 0o666)
+
+
 @pytest.fixture
 def sbx(tmp_path: Path):
     from airag.core.context import build_context
@@ -47,7 +59,7 @@ def sbx(tmp_path: Path):
     (root / "test_ok.py").write_text("def test_ok():\n    assert 1 + 1 == 2\n")
     # The sandbox runs as uid 1000; in deployment the app also runs as uid 1000.
     for p in [root, *root.rglob("*")]:
-        os.chown(p, 1000, 1000)
+        _own(p)
     yield ctx, pid, root
     asyncio.run(ctx.sandbox.aclose())
     ctx.db.close()
@@ -107,7 +119,7 @@ def test_git_metadata_is_read_only(sbx) -> None:
     ctx, pid, root = sbx
     (root / ".git" / "hooks").mkdir(parents=True)
     for p in [root / ".git", root / ".git" / "hooks"]:
-        os.chown(p, 1000, 1000)
+        _own(p)
     d = _run(ctx, pid, "echo evil > .git/hooks/post-checkout 2>&1; echo rc=$?")
     assert "Read-only file system" in d["output"]
     assert not (root / ".git" / "hooks" / "post-checkout").exists()
@@ -131,7 +143,7 @@ def test_fork_bomb_contained_by_pids_limit(sbx) -> None:
     code = ("import os\nn=0\ntry:\n    for _ in range(10000):\n        if os.fork() == 0:\n            import time; "
             "time.sleep(5); os._exit(0)\n        n += 1\nexcept OSError:\n    pass\nprint('forked', n)\n")
     (sbx[2] / "fork.py").write_text(code)
-    os.chown(sbx[2] / "fork.py", 1000, 1000)
+    _own(sbx[2] / "fork.py")
     d = _run(ctx, pid, "python fork.py", timeout_s=20)
     line = [ln for ln in d["output"].splitlines() if ln.startswith("forked")]
     assert line and int(line[0].split()[1]) <= ctx.settings.sandbox.pids_limit

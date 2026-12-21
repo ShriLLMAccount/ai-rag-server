@@ -1,0 +1,169 @@
+"""Cross-user authorization matrix (self-audit regression test).
+
+User A (an admin) creates one resource of every kind. User B (an ordinary user) then calls EVERY route that
+takes an identifier in its path, using A's identifiers and a valid request body, and must get 403 or 404.
+Afterwards A's resources must be unchanged.
+
+The route list is taken from the application's OpenAPI schema, so a new identifier-bearing route that is not
+classified below fails this test until someone decides how it must be protected.
+"""
+
+from __future__ import annotations
+
+import re
+
+import pytest
+from fastapi.testclient import TestClient
+
+from conftest import TEST_PASSWORD, login
+
+# Request bodies that pass validation, so that a 422 cannot hide a missing ownership check.
+BODIES: dict[tuple[str, str], dict] = {
+    ("PATCH", "/api/projects/{project_id}"): {"name": "pwned"},
+    ("PATCH", "/api/conversations/{conversation_id}"): {"title": "pwned"},
+    ("POST", "/api/conversations/{conversation_id}/messages"): {"content": "hi", "stream": False},
+    ("POST", "/api/conversations/{conversation_id}/regenerate"): {"stream": False},
+    ("POST", "/api/projects/{project_id}/search"): {"query": "falcon"},
+    ("PUT", "/api/projects/{project_id}/files/content"): {"path": "a.txt", "content": "pwned"},
+    ("POST", "/api/projects/{project_id}/files/mkdir"): {"path": "pwned"},
+    ("POST", "/api/projects/{project_id}/files/delete"): {"path": "a.txt"},
+    ("POST", "/api/projects/{project_id}/files/rename"): {"src": "a.txt", "dst": "b.txt"},
+    ("POST", "/api/projects/{project_id}/patches"): {"edits": {"a.txt": "pwned"}},
+    ("POST", "/api/projects/{project_id}/patches/{patch_id}/decision"): {"approve": True},
+    ("POST", "/api/projects/{project_id}/executions"): {"argv": ["true"]},
+    ("POST", "/api/projects/{project_id}/executions/{exec_id}/decision"): {"approve": True},
+    ("POST", "/api/projects/{project_id}/git/branches"): {"name": "pwned"},
+    ("POST", "/api/projects/{project_id}/git/clone"): {"url": "https://example.invalid/r.git"},
+    ("POST", "/api/projects/{project_id}/git/checkout"): {"name": "main"},
+    ("POST", "/api/projects/{project_id}/git/commit"): {"message": "pwned"},
+    ("POST", "/api/projects/{project_id}/git/push"): {"branch": "main", "confirm": True},
+    ("POST", "/api/workflow-runs/{run_id}/resume"): {},
+    ("PUT", "/api/tasks/{task_id}"): {"objective": "pwned"},
+    ("PUT", "/api/providers/{provider_id}"): {"kind": "simulated", "enabled": True},
+    ("POST", "/worker-api/v1/jobs/{job_id}/events"): {"lease_id": "l_12345678", "seq": 0, "chunks": ["x"]},
+    ("POST", "/worker-api/v1/jobs/{job_id}/complete"): {"lease_id": "l_12345678", "seq": 0},
+    ("POST", "/worker-api/v1/jobs/{job_id}/fail"): {"lease_id": "l_12345678"},
+}
+QUERY: dict[tuple[str, str], dict] = {
+    ("GET", "/api/projects/{project_id}/files/content"): {"path": "a.txt"},
+    ("GET", "/api/projects/{project_id}/git/pr-draft"): {"base": "main", "head": "feature"},
+}
+ADMIN_ONLY = re.compile(r"^/api/(providers|workers)/")
+WORKER_API = re.compile(r"^/worker-api/")
+# Multipart endpoints: send a small valid file.
+MULTIPART = {
+    ("POST", "/api/projects/{project_id}/files/upload"),
+    ("POST", "/api/projects/{project_id}/archive/import"),
+}
+
+
+@pytest.fixture
+def world(app_ctx):
+    client_a, ctx = app_ctx
+    pid = client_a.post("/api/projects", json={"name": "alpha", "classification": "private"}).json()["id"]
+    assert client_a.put(f"/api/projects/{pid}/files/content",
+                        json={"path": "a.txt", "content": "original\n"}).status_code == 200
+    f = client_a.post("/api/files", files={"file": ("doc.md", b"# Doc\n\nfalcon notes\n", "text/markdown")},
+                      data={"project_id": pid, "kind": "document"}).json()
+    client_a.post(f"/api/projects/{pid}/index")
+    conv = client_a.post("/api/conversations",
+                         json={"title": "secret plans", "project_id": pid, "provider_id": "simulated"}).json()
+    msg = client_a.post(f"/api/conversations/{conv['id']}/messages", json={"content": "hello", "stream": False}).json()
+    patch = client_a.post(f"/api/projects/{pid}/patches", json={"edits": {"a.txt": "changed\n"}}).json()
+    builtin = next(w for w in client_a.get("/api/workflows").json() if w.get("builtin"))
+    run = client_a.post("/api/workflow-runs", json={"workflow_id": builtin["id"], "project_id": pid,
+                                                     "text": "def f(): pass"}).json()
+    task = client_a.post("/api/tasks", json={"objective": "ship it", "project_id": pid}).json()
+    ids = {
+        "project_id": pid, "conversation_id": conv["id"], "message_id": msg["message_id"], "file_id": f["id"],
+        "patch_id": patch["id"], "exec_id": "x_does_not_matter", "run_id": run["id"], "task_id": task["id"],
+        "provider_id": "simulated", "enrollment_id": "we_x", "worker_id": "w_x", "job_id": "j_x",
+    }
+    ctx.auth.create_user("bob", TEST_PASSWORD, is_admin=False)
+    return client_a, ctx, ids
+
+
+def _second_client(app) -> TestClient:
+    # Not entered as a context manager: that would run the app's shutdown and close the shared database.
+    c = TestClient(app, base_url="http://testserver")
+    login(c, "bob")
+    return c
+
+
+def _routes(app) -> list[tuple[str, str]]:
+    out = []
+    for path, ops in app.openapi()["paths"].items():
+        if "{" in path:
+            out += [(m.upper(), path) for m in ops]
+    return sorted(out)
+
+
+def test_other_users_cannot_reach_any_identified_resource(world) -> None:
+    client_a, ctx, ids = world
+    app = client_a.app
+    status_before = {
+        "patch": ctx.db.one("SELECT status FROM patches WHERE id=?", (ids["patch_id"],))["status"],
+        "run": ctx.db.one("SELECT status FROM workflow_runs WHERE id=?", (ids["run_id"],))["status"],
+    }
+    unknown = []
+    client_b = _second_client(app)
+    for method, template in _routes(app):
+        url = template
+        for name in re.findall(r"{(\w+)}", template):
+            if name not in ids:
+                unknown.append(f"{method} {template}: no fixture for {{{name}}}")
+                break
+            url = url.replace("{" + name + "}", ids[name])
+        else:
+            kwargs: dict = {}
+            if (method, template) in BODIES:
+                kwargs["json"] = BODIES[(method, template)]
+            elif (method, template) in MULTIPART:
+                kwargs["files"] = {"file": ("x.txt", b"x", "text/plain")}
+            elif method in ("POST", "PUT", "PATCH"):
+                kwargs["json"] = {}
+            if (method, template) in QUERY:
+                kwargs["params"] = QUERY[(method, template)]
+            r = client_b.request(method, url, **kwargs)
+            if WORKER_API.match(template):
+                expected = {401}
+            elif ADMIN_ONLY.match(template):
+                expected = {403}
+            else:
+                expected = {403, 404}
+            assert r.status_code in expected, f"{method} {template} -> {r.status_code}: {r.text[:200]}"
+    assert not unknown, unknown
+
+    # Nothing of A's changed.
+    assert client_a.get(f"/api/projects/{ids['project_id']}").json()["name"] == "alpha"
+    assert client_a.get(f"/api/conversations/{ids['conversation_id']}").json()["title"] == "secret plans"
+    content = client_a.get(f"/api/projects/{ids['project_id']}/files/content", params={"path": "a.txt"}).json()
+    assert content["content"] == "original\n"
+    assert client_a.get(f"/api/files/{ids['file_id']}/content").status_code == 200
+    assert ctx.db.one("SELECT status FROM patches WHERE id=?", (ids["patch_id"],))["status"] == status_before["patch"]
+    assert ctx.db.one("SELECT status FROM workflow_runs WHERE id=?", (ids["run_id"],))["status"] == status_before["run"]
+    assert ctx.db.one("SELECT objective FROM task_records WHERE id=?", (ids["task_id"],))["objective"] == "ship it"
+    assert ctx.providers.get_config("simulated") is not None
+
+
+def test_body_references_to_other_users_objects_are_refused(world) -> None:
+    client_a, ctx, ids = world
+    client_b = _second_client(client_a.app)
+    own = client_b.post("/api/conversations", json={"title": "mine", "provider_id": "simulated"}).json()
+    bob_pid = client_b.post("/api/projects", json={"name": "bob"}).json()["id"]
+    checks = [
+        client_b.post("/api/conversations", json={"project_id": ids["project_id"]}),
+        client_b.post("/api/files", files={"file": ("x.md", b"x", "text/markdown")},
+                      data={"project_id": ids["project_id"], "kind": "document"}),
+        client_b.post(f"/api/conversations/{own['id']}/messages",
+                      json={"content": "x", "stream": False, "attachment_ids": [ids["file_id"]]}),
+        client_b.post("/api/workflow-runs", json={"workflow_id": "wf_any", "project_id": ids["project_id"]}),
+        client_b.post("/api/tasks", json={"objective": "x", "project_id": ids["project_id"]}),
+        client_b.post(f"/api/projects/{bob_pid}/patches/from-message/{ids['message_id']}"),
+    ]
+    for r in checks:
+        assert r.status_code in (403, 404), f"{r.request.method} {r.request.url} -> {r.status_code}: {r.text[:200]}"
+    # Listing endpoints filtered by A's project return nothing of A's.
+    assert client_b.get("/api/conversations", params={"project_id": ids["project_id"]}).json() in ([], {"items": []})
+    runs = client_b.get("/api/workflow-runs", params={"project_id": ids["project_id"]})
+    assert runs.status_code in (403, 404) or runs.json() == []

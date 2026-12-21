@@ -1,0 +1,11 @@
+#!/bin/sh
+# Opt-in pre-commit hook: refuse commits whose staged changes contain likely secrets or personal addresses.
+#
+# Enable for this clone only:   git config core.hooksPath scripts/git-hooks
+# Disable again:                git config --unset core.hooksPath
+#
+# This is a safety net, not a guarantee: review `git diff --cached` yourself before every commit.
+# A finding that is a deliberate, synthetic test fixture can be acknowledged in .secret-scan-ignore.
+set -eu
+repo_root="$(git rev-parse --show-toplevel)"
+exec python3 "$repo_root/scripts/secret_scan.py" --staged

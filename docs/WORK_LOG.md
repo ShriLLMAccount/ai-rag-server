@@ -266,3 +266,89 @@ Kaggle/Colab; model ids, package versions and session limits are marked UNVERIFI
 
 **Next action:** commit; then CI workflows with pinned actions and secret/dependency scanning,
 then the documentation set and the self-audit.
+
+## 2026-12-21 — Task 7: CI, secret and dependency scanning, performance tests, internal self-audit
+
+**Objective:** continuous integration that cannot leak credentials or be hijacked through a pull
+request; local and CI secret scanning; dependency auditing; performance measurements; an internal
+security self-audit of the highest-risk code paths with regression tests for every finding.
+
+**Intended changes / relevant files:** `.github/workflows/ci.yml`, `scripts/secret_scan.py`,
+`.secret-scan-ignore`, `scripts/git-hooks/pre-commit`, `tests/e2e/package{,-lock}.json`,
+`tests/perf/`, `tests/security/test_authorization_matrix.py`, `backend/airag/api/middleware.py`,
+`backend/airag/api/routes_providers.py`, `backend/airag/config.py`.
+
+**Expected validation:** actionlint + shellcheck on the workflow; each CI job's script run locally
+where the environment allows; full suite green as root and the Docker tests as a non-root user;
+new security tests fail against the old code.
+
+**Changes:**
+
+- **CI** (`.github/workflows/ci.yml`): five jobs — lint + tests on Python 3.12 with the Docker
+  sandbox image built; tests on Python 3.11 in a digest-pinned `python:3.11-slim` container;
+  browser E2E with Playwright pinned by `tests/e2e/package-lock.json` (integrity hashes); secret
+  scan of tracked files and full history plus `pip-audit` and `npm audit`; application image
+  build with a hardened smoke test (read-only rootfs, cap-drop ALL, uid 1000, `git` present,
+  worker routes absent from the UI port). **No third-party actions at all** (checkout is plain
+  git), `permissions: contents: read`, no `pull_request_target`, no secrets used, token passed to
+  `git fetch` through `GIT_CONFIG_*` env for that command only (never written to `.git/config`
+  nor visible to steps that run repository code), concurrency cancellation, per-job timeouts.
+- **Secret scanner** (`scripts/secret_scan.py`): shares its patterns with runtime redaction;
+  also flags personal e-mail addresses; modes: tracked files, `--staged`, `--history`; masked
+  output; reviewed fingerprints in `.secret-scan-ignore` (two synthetic test fixtures).
+  Opt-in pre-commit hook `scripts/git-hooks/pre-commit` (`git config core.hooksPath scripts/git-hooks`).
+- **Dependabot not added** on purpose: once on `main` it opens pull requests by itself, and
+  creating pull requests needs the owner's approval. Recorded as an outstanding decision.
+- **Performance test** (`tests/perf/test_perf.py`, marker `perf`): 300-file corpus through the
+  HTTP API. Development container (4 vCPU): full index 1.7 s (2,250 chunks, ~170 files/s);
+  unchanged re-index 21 ms; 5 changed files 63 ms; search p95 keyword 8 ms / vector 5 ms /
+  hybrid 12 ms; one non-streamed chat turn with retrieval ~0.37 s (dominated by the simulated
+  provider's token delay); peak RSS 110 MB. **Not** a measurement of the target laptop.
+- `requires_git` skip marker: git-dependent tests now skip (instead of failing) where git is
+  absent, and a new test checks the API answers 503 "git is not installed" rather than 500.
+- Docker sandbox tests no longer assume root (`_own()` helper); verified as uid 1001 in the
+  docker group, like a GitHub runner.
+
+**Self-audit (internal; not an independent review).** Areas reviewed and the result:
+
+| Area | Result |
+|---|---|
+| Authorization on every identifier-bearing route | New matrix test drives all 64 identifier-bearing route/method pairs as a second user with valid bodies → **finding F1** |
+| Identifiers carried in request bodies (attachments, uploads, run project/patch, tasks, patch-from-message) | Owner-scoped; covered by a new test |
+| Host header / DNS rebinding | **Finding F2** |
+| Backup archive extraction | OK: regular files only, validated names, manifest-listed, size/duplicate checks, exclusive create |
+| Token and password comparisons | OK: constant time; unknown users hash a dummy password (no timing enumeration) |
+| Serving uploaded files | OK: only raster images inline (no SVG); everything else `attachment` + `nosniff` + CSP |
+| Model output → execution / patch application | OK: no server-side path executes or applies model output; model-originated executions start `pending_approval` |
+| Error responses | OK: generic 500, validation errors do not echo submitted values |
+| Privacy routing in multi-model runs | OK: existing pre-flight, no-implicit-fallback and `local_only` tests |
+
+- **F1 (low, fixed):** any logged-in user could call `POST /api/providers/{id}/health`, making the
+  server send probes to (possibly metered) cloud providers and resetting circuit-breaker state.
+  Now admin-only and audit-logged. The matrix test fails on the old code.
+- **F2 (medium, fixed):** the UI listener accepted any `Host` header. A web page using DNS
+  rebinding could reach the loopback-bound server's unauthenticated endpoints (login attempts
+  from the victim's browser, status, the static UI). Added `HostAllowlistMiddleware`: loopback
+  names + host of `public_base_url` + `allowed_hosts`; `"*"` disables it with a config warning.
+  The worker listener is unaffected (token-authenticated, not browser-facing). Docs and config
+  examples updated.
+
+**Tests executed:**
+
+- `actionlint` 1.7.7 with shellcheck: clean.
+- Locally emulated CI steps: anonymous checkout by SHA (nothing written to `.git/config`);
+  `docker compose config` with and without the sandbox profile; image build + hardened smoke
+  test (passed except the `git --version` step: this environment builds with `APT_PACKAGES=""`);
+  `npm ci` from the lockfile + browser test resolving Playwright from `tests/e2e/node_modules`
+  with the global path removed: passed; `npm audit`: 0 vulnerabilities.
+- Python 3.11.18 container: **172 passed, 30 skipped** (git and Docker absent in that image);
+  ruff `--target-version py311` clean.
+- Docker sandbox tests as non-root uid 1001: 11 passed.
+- Full suite as root with Docker: **219 passed, 0 skipped** (includes browser, Docker and perf).
+
+**Limitations:** the workflow has not run on GitHub yet — it will on the next push; first-run
+problems specific to the hosted runner (e.g. package availability) are possible.
+`StarletteDeprecationWarning` (test client and `httpx`) is a test-only warning.
+
+**Next action:** commit and push; watch the first CI run; then the Phase 9 documentation set and
+the readiness report.

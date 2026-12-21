@@ -14,6 +14,8 @@ worker_port = 8081
 # Only set these when a reverse proxy or tunnel is in front of the application.
 # public_base_url = "https://airag.example.invalid"
 # secure_cookies = true
+# The UI answers only to loopback names and the host of public_base_url; list any other name you use.
+# allowed_hosts = ["airag.tailnet.example.invalid"]
 # trusted_proxies = ["127.0.0.1/32"]
 # require_https_for_workers = true
 

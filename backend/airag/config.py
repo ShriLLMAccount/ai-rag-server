@@ -91,6 +91,9 @@ class Settings:
     session_idle_hours: int = 24
     trusted_proxies: list[str] = field(default_factory=list)
     allowed_origins: list[str] = field(default_factory=list)
+    # Extra Host header names the UI listener answers to (loopback names and the host of public_base_url are
+    # always allowed). Blocks DNS-rebinding attacks against a loopback-bound server. "*" disables the check.
+    allowed_hosts: list[str] = field(default_factory=list)
     login_max_failures: int = 5
     login_window_s: int = 300
     api_rate_per_minute: int = 600
@@ -265,6 +268,12 @@ def validate_settings(s: Settings) -> list[str]:
             ipaddress.ip_network(cidr, strict=False)
         except ValueError:
             errors.append(f"trusted_proxies: invalid network {cidr!r}")
+    for h in s.allowed_hosts:
+        # One colon means host:port; IPv6 literals have several.
+        if h != "*" and (not h or any(c in h for c in "/@ ") or h.strip("[]").count(":") == 1):
+            errors.append(f"allowed_hosts: {h!r} must be a bare host name or IP (no scheme, port or path)")
+    if "*" in s.allowed_hosts:
+        warnings.append("allowed_hosts contains '*': Host header checking (DNS-rebinding protection) is disabled")
     if s.sandbox.backend not in {"disabled", "docker", "broker"}:
         errors.append("sandbox.backend must be one of disabled, docker, broker")
     if s.sandbox.network not in {"none", "bridge"}:

@@ -8,6 +8,7 @@ import pytest
 
 from airag.orchestration.runner import WorkflowError, parse_findings, validate_definition
 from airag.providers.base import ProviderConfig
+from conftest import requires_git
 
 
 def _sim(ctx, pid: str, **cfg) -> None:
@@ -193,6 +194,7 @@ def test_parse_findings_tolerates_garbage() -> None:
     assert parse_findings('[{"title": "t", "severity": "high"}]')[0]["severity"] == "high"
 
 
+@requires_git
 def test_review_of_git_repo_records_commit(app_ctx) -> None:
     client, ctx = app_ctx
     _sim(ctx, "rev-a")

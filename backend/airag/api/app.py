@@ -15,7 +15,12 @@ from fastapi.staticfiles import StaticFiles
 
 from .. import __version__
 from ..core.context import AppContext
-from .middleware import BodyLimitMiddleware, SecurityHeadersMiddleware
+from .middleware import (
+    BodyLimitMiddleware,
+    HostAllowlistMiddleware,
+    SecurityHeadersMiddleware,
+    effective_allowed_hosts,
+)
 
 log = logging.getLogger("airag.app")
 
@@ -88,6 +93,9 @@ def create_app(ctx: AppContext, *, manage_lifecycle: bool = True, background: bo
     app.add_middleware(BodyLimitMiddleware, max_bytes=max_body,
                        per_path={"/api/auth/": 64 * 1024, "/worker-api/": 4 * 1024 * 1024})
     app.add_middleware(SecurityHeadersMiddleware, hsts=ctx.settings.secure_cookies)
+    hosts = effective_allowed_hosts(ctx.settings.allowed_hosts, ctx.settings.public_base_url)
+    if hosts is not None:
+        app.add_middleware(HostAllowlistMiddleware, allowed=hosts)  # outermost: runs first
     return app
 
 
