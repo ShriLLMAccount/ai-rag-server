@@ -36,25 +36,66 @@ RETRYABLE = {ErrorCode.UNAVAILABLE, ErrorCode.TIMEOUT, ErrorCode.RATE_LIMITED, E
 
 class ProviderError(Exception):
     def __init__(self, code: ErrorCode, message: str, *, provider_id: str = "", retryable: bool | None = None,
-                 started_output: bool = False) -> None:
+                 started_output: bool = False, retry_after_s: float | None = None) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
         self.provider_id = provider_id
         self.retryable = code in RETRYABLE if retryable is None else retryable
         self.started_output = started_output
+        # Seconds the provider asked us to wait (Retry-After header or a provider-specific retry hint).
+        self.retry_after_s = clean_retry_after(retry_after_s)
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        d: dict[str, Any] = {
             "code": self.code.value,
             "message": self.message,
             "provider_id": self.provider_id,
             "retryable": self.retryable,
         }
+        if self.retry_after_s is not None:
+            d["retry_after_s"] = self.retry_after_s
+        return d
+
+
+# A provider can ask us to wait arbitrarily long; we never sleep longer than this inside one request.
+MAX_RETRY_WAIT_S = 30.0
+DEFAULT_RETRY_PAUSE_S = 1.0
+
+
+def clean_retry_after(value: Any) -> float | None:
+    """A non-negative, finite number of seconds, or ``None`` (never raises; the value comes from a remote system)."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    f = float(value)
+    if f != f or f in (float("inf"), float("-inf")) or f < 0:
+        return None
+    return min(f, 86400.0)
+
+
+def retry_delay(exc: ProviderError, *, cap: float = MAX_RETRY_WAIT_S) -> float | None:
+    """How long to wait before the one bounded retry, or ``None`` if the provider asked for more than ``cap``.
+
+    Without a hint the fixed default pause is used. A hint longer than the cap means the request fails now with a
+    message that says how long the provider wants us to wait, instead of holding a user's request open.
+    """
+    if exc.retry_after_s is None:
+        return DEFAULT_RETRY_PAUSE_S
+    if exc.retry_after_s > cap:
+        return None
+    return max(exc.retry_after_s, 0.0)
 
 
 @dataclass
 class Capabilities:
+    """What the *application* can do with this provider (not merely what the remote server advertises).
+
+    ``tools`` and ``json_mode`` stay ``False``: the chat path has no tool-calling or structured-output request
+    support, so they are never advertised even if a server offers them (see ``report``). ``sources`` records where
+    each value came from: ``adapter`` (the adapter implements it), ``configured`` (the operator declared it),
+    ``discovered`` (the server reported it) or ``not_implemented``.
+    """
+
     streaming: bool = True
     tools: bool = False
     vision: bool = False
@@ -63,9 +104,23 @@ class Capabilities:
     max_context: int = 8192
     model_discovery: bool = False
     cancellation: bool = True
+    usage_reporting: bool = False
+    sources: dict[str, str] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return dict(self.__dict__)
+
+    def report(self) -> dict[str, dict[str, Any]]:
+        """Per-capability ``{supported, source}``; unsupported ones say why, so the UI can show it truthfully."""
+        out: dict[str, dict[str, Any]] = {}
+        for name in ("streaming", "vision", "embeddings", "model_discovery", "cancellation", "usage_reporting"):
+            out[name] = {"supported": bool(getattr(self, name)), "source": self.sources.get(name, "adapter")}
+        for name in ("tools", "json_mode"):
+            out[name] = {"supported": False, "source": "not_implemented",
+                         "detail": "the chat path has no request support for this; it is never advertised"}
+        out["max_context"] = {"supported": True, "value": self.max_context,
+                              "source": self.sources.get("max_context", "default")}
+        return out
 
 
 @dataclass
@@ -74,10 +129,17 @@ class ModelInfo:
     context_length: int | None = None
     capabilities: dict[str, Any] = field(default_factory=dict)
     source: str = "config"  # config | discovered | worker
+    max_output_tokens: int | None = None
+    free: bool | None = None  # None = unknown; set only from provider-reported pricing (e.g. OpenRouter)
 
     def to_dict(self) -> dict[str, Any]:
-        return {"id": self.id, "context_length": self.context_length, "capabilities": self.capabilities,
-                "source": self.source}
+        d = {"id": self.id, "context_length": self.context_length, "capabilities": self.capabilities,
+             "source": self.source}
+        if self.max_output_tokens is not None:
+            d["max_output_tokens"] = self.max_output_tokens
+        if self.free is not None:
+            d["free"] = self.free
+        return d
 
 
 @dataclass
@@ -166,7 +228,15 @@ class ProviderConfig:
 
     @property
     def models(self) -> list[dict[str, Any]]:
-        return list(self.config.get("models", []))
+        """Configured models as dicts. A bare string is shorthand for ``{"id": <string>}`` (the shipped example
+        configuration uses it); anything else is ignored rather than crashing the provider on first use."""
+        out: list[dict[str, Any]] = []
+        for m in self.config.get("models", []) or []:
+            if isinstance(m, str) and m:
+                out.append({"id": m})
+            elif isinstance(m, dict) and m.get("id"):
+                out.append(m)
+        return out
 
     @property
     def default_model(self) -> str:
@@ -194,12 +264,18 @@ class Provider(abc.ABC):
     def id(self) -> str:
         return self.cfg.id
 
+    # Only capabilities the application actually implements may be declared by configuration. ``tools`` and
+    # ``json_mode`` have no request path in the chat service, so a configuration that claims them is ignored.
+    CONFIGURABLE_CAPABILITIES = ("streaming", "vision", "embeddings", "max_context", "usage_reporting",
+                                 "cancellation")
+
     def capabilities(self) -> Capabilities:
         caps = Capabilities()
         c = self.cfg.config.get("capabilities", {})
-        for k, v in c.items():
-            if hasattr(caps, k):
-                setattr(caps, k, v)
+        for k in self.CONFIGURABLE_CAPABILITIES:
+            if k in c:
+                setattr(caps, k, c[k])
+                caps.sources[k] = "configured"
         return caps
 
     def configured_models(self) -> list[ModelInfo]:

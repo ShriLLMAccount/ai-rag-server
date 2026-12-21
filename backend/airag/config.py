@@ -70,6 +70,17 @@ class RetrievalSettings:
     embedding_provider: str = ""  # provider id when embedder == openai_compatible
     embedding_model: str = ""
     hash_dim: int = 256
+    # Embedding identity (recorded with the index; changing any of these rebuilds the vectors, never mixes them).
+    embedding_revision: str = ""      # model revision or file digest you ran; the API cannot tell the application
+    embedding_doc_prefix: str = ""    # e.g. "search_document: " for nomic-embed-text
+    embedding_query_prefix: str = ""  # e.g. "search_query: "
+    embedding_dim: int = 0            # expected dimensions; 0 = learn from the first response and then enforce
+    embedding_max_chars: int = 6000   # text longer than this is truncated before it is sent to the embedder
+    # Hybrid ranking (explainable weighted fusion). Defaults keep RC2 behaviour.
+    keyword_weight: float = 1.0
+    vector_weight: float = 1.0
+    path_boost: float = 0.0           # extra credit when query words appear in a file path or symbol name
+    min_vector_score: float = 0.0     # cosine floor for vector hits (calibrate per embedding model; 0 = off)
     # Upper bound for cached embedding matrices (float32). 100k chunks x 768 dims is ~300 MB.
     vector_cache_mb: int = 512
     hybrid: bool = True
@@ -293,6 +304,13 @@ def validate_settings(s: Settings) -> list[str]:
         errors.append("retrieval.embedder must be hash, openai_compatible or none")
     if s.retrieval.embedder == "openai_compatible" and not s.retrieval.embedding_provider:
         errors.append("retrieval.embedding_provider is required for the openai_compatible embedder")
+    r = s.retrieval
+    if min(r.keyword_weight, r.vector_weight, r.path_boost) < 0 or not (0.0 <= r.min_vector_score < 1.0):
+        errors.append("retrieval weights must be >= 0 and min_vector_score in [0, 1)")
+    if len(r.embedding_doc_prefix) > 200 or len(r.embedding_query_prefix) > 200 or len(r.embedding_revision) > 200:
+        errors.append("retrieval embedding prefixes and revision are limited to 200 characters")
+    if r.embedding_dim < 0 or r.embedding_max_chars < 200:
+        errors.append("retrieval.embedding_dim must be >= 0 and embedding_max_chars >= 200")
     if s.retrieval.chunk_overlap_chars >= s.retrieval.chunk_chars:
         errors.append("retrieval.chunk_overlap_chars must be smaller than chunk_chars")
     if s.session_idle_hours > s.session_ttl_hours:

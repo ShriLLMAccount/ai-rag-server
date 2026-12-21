@@ -1,0 +1,17 @@
+# Tideline service settings (synthetic example)
+[routing]
+max_hops = 6              # longest chain of stops in one run
+
+[tracking]
+stale_ping_seconds = 90   # tracker messages older than this are dropped
+
+[security]
+token_ttl_hours = 24      # lifetime of partner credentials
+requests_per_minute = 120
+
+[retention]
+days = 400                # shipment records older than this are deleted nightly
+
+[sms]
+provider = "examplesms"
+timeout_seconds = 8

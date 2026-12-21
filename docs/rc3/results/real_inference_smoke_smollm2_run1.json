@@ -1,0 +1,139 @@
+{
+  "stages": {
+    "1_register_provider": {
+      "ok": true,
+      "status": 200,
+      "body": "{\"id\":\"real\",\"kind\":\"openai_compatible\",\"display_name\":\"Real local model\",\"locality\":\"local\",\"base_url\":\"http://127.0.0.1:42691/v1\",\"approved_classifications\":[\"public\",\"private\",\"sensitive\",\"local_only\"],\"enabled\":true,\"priority\":10,\"managed_by\":\"ui\",\"config\":{\"api_key_ref\":\"env:AIRAG_SMOKE_KEY\",\"t"
+    },
+    "2_health_and_discovery": {
+      "ok": true,
+      "health": {
+        "healthy": true,
+        "detail": "reachable",
+        "last_check": 1797838036.2468832,
+        "latency_ms": 52.14337600000363,
+        "consecutive_failures": 0,
+        "circuit_open": false,
+        "circuit_open_until": null,
+        "models": [
+          {
+            "id": "smollm2-1.7b-instruct-q4km",
+            "context_length": null,
+            "capabilities": {},
+            "source": "discovered"
+          }
+        ],
+        "last_error": ""
+      }
+    },
+    "3_real_prompt_streamed": {
+      "ok": true,
+      "text": "Two plus two equals four.",
+      "ttft_s": 0.528873472999976,
+      "total_s": 0.8753428410000197,
+      "delta_events": 6,
+      "usage": {
+        "prompt_tokens": 86,
+        "completion_tokens": 7,
+        "total_tokens": 93
+      }
+    },
+    "4_restart_persistence": {
+      "ok": true,
+      "messages_before": 2,
+      "messages_after": 2
+    },
+    "5a_retrieval_found_document": {
+      "ok": true,
+      "index": {
+        "status": "ok",
+        "seen": 2,
+        "indexed": 2,
+        "unchanged": 0,
+        "skipped": 0,
+        "errors": 0,
+        "deleted": 0,
+        "chunks": 2,
+        "redactions": 0
+      },
+      "citations": [
+        {
+          "path": "zephyr.md",
+          "lines": [
+            1,
+            7
+          ]
+        },
+        {
+          "path": "plants.md",
+          "lines": [
+            1,
+            4
+          ]
+        }
+      ]
+    },
+    "5b_context_delivered_to_model": {
+      "ok": true,
+      "request_chars": 1399,
+      "model_field": "smollm2-1.7b-instruct-q4km"
+    },
+    "5c_model_generated": {
+      "ok": true,
+      "answer": "The Zephyr-9 maintenance window is every second Tuesday at 03:40 UTC.",
+      "ttft_s": 1.599495767999997,
+      "total_s": 3.3438303460000043
+    },
+    "5d_answer_correct_by_substring": {
+      "ok": true,
+      "answer": "The Zephyr-9 maintenance window is every second Tuesday at 03:40 UTC.",
+      "note": "substring heuristic, not a quality grade"
+    },
+    "5e_top_citation_is_expected_file": {
+      "ok": true,
+      "top": "zephyr.md"
+    },
+    "6_negative_question_recorded": {
+      "ok": true,
+      "answer": "The retirement date of the Quasar-4 sensor is unknown based on the provided sources.",
+      "citations": [
+        "zephyr.md",
+        "plants.md"
+      ],
+      "note": "recorded for human review; grounded refusal is NOT asserted"
+    },
+    "7_cancellation": {
+      "ok": true,
+      "end_status": "cancelled",
+      "deltas_before_cancel": 5,
+      "server_idle": true,
+      "server_idle_checked": true
+    },
+    "8a_error_missing_key": {
+      "ok": true,
+      "status": "error",
+      "error": "auth: authentication failed (401)",
+      "key_required": true
+    },
+    "8b_unknown_model_recorded": {
+      "ok": true,
+      "status": "complete",
+      "error": null,
+      "text": "Hello! I'm an AI assistant designed",
+      "note": "llama-server serves its single loaded model for any model name; that is server behaviour"
+    },
+    "8c_overlong_prompt_recorded": {
+      "ok": true,
+      "status": "error",
+      "error": "bad_request: bad request (400): {\"error\":{\"code\":400,\"message\":\"request (20554 tokens) exceeds the available context size (4096 tokens), try increasing it\",\"type\":\"exceed_context_size_error\",\"n_prompt_tokens\":20554,\"n_ctx\":4096}}",
+      "note": "the app trims history to the configured context length before sending"
+    }
+  },
+  "upstream": "http://127.0.0.1:18081/v1",
+  "model": "smollm2-1.7b-instruct-q4km",
+  "started_utc": "2026-12-21T07:27:14Z",
+  "app_startup_s": 0.94,
+  "app_peak_rss_mb": 112.9,
+  "finished_utc": "2026-12-21T07:27:26Z",
+  "all_required_passed": true
+}

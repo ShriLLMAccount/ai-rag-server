@@ -1,5 +1,5 @@
 // Administration: resource monitoring, providers, workers, inference jobs and the audit log.
-import { del, get, post, put } from "./api.js";
+import { del, get, post, postText, put } from "./api.js";
 import { refreshProviders, state } from "./app.js";
 import { CLASSIFICATIONS, badge, clear, confirmDialog, errorToast, fmtBytes, fmtTime, h, modal, select, statusBadge, toast } from "./ui.js";
 
@@ -11,11 +11,11 @@ export async function mount(view) {
     return;
   }
   const sub = location.hash.split("/")[2] || "status";
-  const tabs = [["status", "Status"], ["providers", "Providers"], ["workers", "Workers"], ["jobs", "Jobs"], ["audit", "Audit log"]];
+  const tabs = [["status", "Status"], ["providers", "Providers"], ["workers", "Workers"], ["jobs", "Jobs"], ["batch", "Batch jobs"], ["audit", "Audit log"]];
   view.append(h("div", { class: "toolbar" }, ...tabs.map(([k, l]) => h("a", { href: `#/admin/${k}`, class: `tab-link ${sub === k ? "active" : ""}` }, l))));
   const body = h("div", { class: "page" });
   view.append(body);
-  await ({ status: viewStatus, providers: viewProviders, workers: viewWorkers, jobs: viewJobs, audit: viewAudit }[sub] || viewStatus)(body);
+  await ({ status: viewStatus, providers: viewProviders, workers: viewWorkers, jobs: viewJobs, batch: viewBatch, audit: viewAudit }[sub] || viewStatus)(body);
 }
 
 export function unmount() { if (timer) clearTimeout(timer); timer = null; }
@@ -87,9 +87,12 @@ async function viewProviders(body) {
         p.enabled ? null : badge("disabled", "muted"), p.managed_by === "config" ? badge("config file", "muted") : null),
       h("p", { class: "small" }, "Approved: ", ...p.approved_classifications.map((c) => badge(c)), p.base_url ? h("span", { class: "muted" }, ` · ${p.base_url}`) : null),
       a.last_error ? h("p", { class: "error small" }, a.last_error) : null,
-      h("p", { class: "small muted" }, `Models: ${(p.models || []).map((m) => m.id || m).join(", ") || "(none discovered)"}`,
+      keyStatus(p),
+      capabilityBadges(p),
+      h("p", { class: "small muted" }, `Models: ${modelList(p)}`,
         ` · today ${p.usage_today.requests || 0} requests, ${p.usage_today.errors || 0} errors`, p.pool ? ` · ${p.pool.active_workers} active worker(s)` : ""),
       h("div", { class: "row" },
+        h("button", { onclick: () => diagnoseProvider(p) }, "Diagnose…"),
         h("button", { onclick: async () => { try { const r = await post(`/api/providers/${p.id}/health`); toast(`${p.id}: ${r.healthy ? "healthy" : "unhealthy"} ${r.detail || r.last_error || ""}`, r.healthy ? "ok" : "warn"); again(); } catch (e) { errorToast(e); } } }, "Check health"),
         p.managed_by !== "config" ? h("button", { onclick: () => editProvider(p) }, "Edit") : null,
         p.managed_by !== "config" ? h("button", { class: "danger", onclick: async () => {
@@ -99,10 +102,88 @@ async function viewProviders(body) {
   }
 }
 
+// Credentials are never shown: only whether the environment variable named by api_key_ref is set for the server process.
+function keyStatus(p) {
+  const ref = (p.config || {}).api_key_ref;
+  if (!ref) return ["gemini", "openrouter"].includes(p.kind) || (p.locality === "cloud" && p.kind !== "batch_export" && p.kind !== "worker_pool")
+    ? h("p", { class: "warn small" }, "No API key reference is configured for this cloud provider.") : null;
+  return h("p", { class: "small" }, "API key: ", badge(`${ref}`, "muted"), " ",
+    p.key_status === "set" ? badge("variable is set", "ok") : badge("variable is NOT set for the server process", "error"));
+}
+
+function capabilityBadges(p) {
+  const r = p.capability_report;
+  if (!r) return null;
+  const on = (k, label) => badge(`${label}${r[k] && r[k].source === "configured" ? " (declared)" : ""}`, r[k] && r[k].supported ? "ok" : "muted");
+  return h("p", { class: "small" }, "Capabilities: ", on("streaming", "streaming"), " ", on("vision", "image input"), " ", on("embeddings", "embeddings"), " ",
+    on("usage_reporting", "usage"), " ", on("cancellation", "cancel"), " ",
+    badge("tools / structured output: not implemented", "muted"));
+}
+
+function modelList(p) {
+  const ms = (p.models || []).map((m) => {
+    if (typeof m === "string") return m;
+    const bits = [m.id];
+    if (m.context_length) bits.push(`${m.context_length} ctx`);
+    if (m.free === true) bits.push("free");
+    else if (m.free === false) bits.push("PAID");
+    return bits.length > 1 ? `${bits[0]} (${bits.slice(1).join(", ")})` : bits[0];
+  });
+  return ms.length ? ms.slice(0, 12).join(", ") + (ms.length > 12 ? ` … +${ms.length - 12}` : "") : "(none discovered)";
+}
+
+const HINTS = {
+  network: "Could not reach the server. Check the base URL and port, that the server is running, any firewall, and (cloud providers) that this server's network allows the host.",
+  authentication: "The key was rejected or is missing. The environment variable named in api_key_ref must be set for the AIRAG server process itself (not just your shell) and the server restarted. Gemini reports an invalid or expired key as HTTP 400.",
+  model_discovery: "The server answered but did not list models in the expected format. Generation may still work: run it with the test prompt.",
+  model_availability: "The model id is not in the server's list. Check spelling; for Ollama run `ollama pull <model>`. Some servers (llama.cpp) answer to any name.",
+  generation: "The model did not produce text. Common causes: model not loaded or out of memory on the server, quota or rate limit (see the message and retry_after), a prompt longer than the context window, or a filtered response.",
+  streaming: "The answer arrived as one piece. A reverse proxy may be buffering the stream; chat still works but tokens appear all at once.",
+  usage_reporting: "The server did not report token counts; usage and quota tracking will be approximate.",
+  embedding: "The embedding model failed or returned inconsistent vectors. Check the model id and that the server was started with embeddings enabled (llama.cpp: --embedding).",
+};
+
+async function diagnoseProvider(p) {
+  const gen = h("input", { type: "checkbox" });
+  const model = h("input", { placeholder: `model (default ${(p.config || {}).default_model || "first configured"})` });
+  const emb = h("input", { placeholder: "embedding model id (optional)" });
+  const out = h("div", { class: "small" });
+  const run = h("button", { class: "primary", onclick: async () => {
+    if (gen.checked && p.locality === "cloud" &&
+        !(await confirmDialog("Send a test prompt to a cloud provider?", "This sends one tiny synthetic prompt (no user data) and may count against the provider's free quota.", "Send", false))) return;
+    run.disabled = true; clear(out).append(h("p", { class: "muted" }, "Running…"));
+    try {
+      const r = await post(`/api/providers/${p.id}/diagnose`, { generate: gen.checked, model: model.value.trim() || null, embed_model: emb.value.trim() || null });
+      const mark = { ok: badge("PASS", "ok"), fail: badge("FAIL", "error"), skipped: badge("skipped", "muted"), info: badge("info", "muted") };
+      clear(out).append(
+        h("table", { class: "grid small" }, h("thead", {}, h("tr", {}, ...["Stage", "Result", "Detail"].map((x) => h("th", {}, x)))),
+          h("tbody", {}, ...r.steps.map((st) => h("tr", {}, h("td", {}, st.name.replace("_", " ")), h("td", {}, mark[st.status] || st.status),
+            h("td", {}, st.detail || "", st.ms ? h("span", { class: "muted" }, ` (${Math.round(st.ms)} ms)`) : null,
+              st.status === "fail" && HINTS[st.name] ? h("div", { class: "muted" }, "→ " + HINTS[st.name]) : null))))),
+        h("p", {}, r.summary.inference_verified ? badge("inference verified: a real generation succeeded", "ok")
+          : badge("inference NOT verified" + (gen.checked ? "" : " (run with the test prompt to verify)"), "error")),
+        r.summary.failed.length ? h("p", { class: "error small" }, `Failed: ${r.summary.failed.join(", ")}`) : null);
+    } catch (e) { clear(out).append(h("p", { class: "error" }, e.message || String(e))); }
+    run.disabled = false;
+  } }, "Run diagnostics");
+  await modal(`Diagnose ${p.id}`, h("div", { class: "form" },
+    h("p", { class: "muted small" }, "Checks network, authentication, model discovery and availability. A reachable server or a listed model is not proof that it can answer: tick the box to also send one tiny synthetic prompt and verify real generation and streaming."),
+    h("label", { class: "inline" }, gen, " Also send a test prompt (and test embeddings if a model id is given)"), model, emb, run, out));
+}
+
+const QUICK = {
+  "llama.cpp server on this machine": { kind: "openai_compatible", preset: "llama_cpp", locality: "local", base: "http://127.0.0.1:8080/v1", approved: ["public", "private", "sensitive", "local_only"], note: "Start llama-server on loopback (and note this app uses port 8080 by default: pick another port)." },
+  "Ollama on this machine (native API)": { kind: "ollama", locality: "local", base: "http://127.0.0.1:11434", approved: ["public", "private", "sensitive", "local_only"], extra: { keep_alive: "5m" }, note: "The native API lets AIRAG set the context window; list the model's context_length below so long prompts are not silently truncated." },
+  "Ollama on a private-network machine": { kind: "ollama", locality: "private_remote", base: "http://inference-box.example.invalid:11434", approved: ["public", "private"], note: "Use a private address or name you control. local_only data is never sent to it." },
+  "Google AI Studio (Gemini, native API)": { kind: "gemini", locality: "cloud", base: "", approved: ["public"], key: "AIRAG_GEMINI_API_KEY", note: "Free-tier terms may allow use of prompts to improve products: keep this at public data unless you have read the current terms for your plan. Model ids and quotas change: list the model you want below, then run Diagnose." },
+  "OpenRouter (free models only)": { kind: "openai_compatible", preset: "openrouter", locality: "cloud", base: "https://openrouter.ai/api/v1", approved: ["public"], key: "AIRAG_OPENROUTER_API_KEY", extra: { free_only: true }, note: "free_only refuses any model not known to be free before sending a request. Free availability changes; the data policy depends on the upstream model." },
+  "Notebook: manual batch export": { kind: "batch_export", locality: "cloud", base: "", approved: ["public"], extra: { export_ttl_hours: 24 }, note: "No network connection to a notebook: you carry a job file by hand (see docs/rc3/BATCH_WORKFLOW.md). Approve only data you accept leaving this machine." },
+};
+
 async function editProvider(p) {
   const id = h("input", { value: p ? p.id : "", disabled: !!p, pattern: "[a-z0-9_-]+", maxlength: 64 });
   const name = h("input", { value: p ? p.display_name : "" });
-  const kind = select(["openai_compatible", "worker_pool", "simulated"].map((k) => ({ value: k, label: k })), p ? p.kind : "openai_compatible");
+  const kind = select(["openai_compatible", "gemini", "ollama", "batch_export", "worker_pool", "simulated"].map((k) => ({ value: k, label: k })), p ? p.kind : "openai_compatible");
   const preset = select([{ value: "", label: "(none)" }, ...["llama_cpp", "ollama", "vllm", "openrouter", "gemini", "openai"].map((k) => ({ value: k, label: k }))], (p && p.config.preset) || "");
   const locality = select(["local", "private_remote", "cloud"].map((k) => ({ value: k, label: k })), p ? p.locality : "cloud");
   const baseUrl = h("input", { value: p ? p.base_url : "", placeholder: "https://api.example.invalid/v1" });
@@ -111,10 +192,25 @@ async function editProvider(p) {
   const enabled = h("input", { type: "checkbox", checked: p ? p.enabled : true });
   const approved = CLASSIFICATIONS.map((c) => [c, h("input", { type: "checkbox", checked: p ? p.approved_classifications.includes(c) : c === "public" })]);
   const extra = h("textarea", { rows: 4, class: "mono", value: JSON.stringify(Object.fromEntries(Object.entries(p ? p.config : {}).filter(([k]) => !["api_key_ref", "models", "preset"].includes(k))), null, 2) });
+  // models keep their per-model settings (context_length, vision, ...) when only names are edited
+  const existingModels = Object.fromEntries(((p && p.config.models) || []).map((m) => (typeof m === "string" ? [m, { id: m }] : [m.id, m])));
+  const note = h("p", { class: "muted small" });
+  const quick = select([{ value: "", label: "(choose a starting point)" }, ...Object.keys(QUICK).map((k) => ({ value: k, label: k }))], "");
+  quick.addEventListener("change", () => {
+    const q = QUICK[quick.value];
+    if (!q) return;
+    kind.value = q.kind; preset.value = q.preset || ""; locality.value = q.locality; baseUrl.value = q.base || "";
+    keyRef.value = q.key || ""; for (const [c, cb] of approved) cb.checked = q.approved.includes(c);
+    extra.value = JSON.stringify(q.extra || {}, null, 2); note.textContent = q.note || "";
+    if (!id.value && !p) id.value = quick.value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
+    if (!name.value) name.value = quick.value;
+  });
   const r = await modal(p ? `Edit ${p.id}` : "Add provider", h("div", { class: "form" },
+    p ? null : h("label", {}, "Starting point", quick), note,
     h("label", {}, "ID", id), h("label", {}, "Display name", name), h("label", {}, "Kind", kind), h("label", {}, "Preset (openai_compatible)", preset),
     h("label", {}, "Locality", locality), h("label", {}, "Base URL", baseUrl), h("label", {}, "API key environment variable", keyRef),
     h("label", {}, "Models (comma separated)", models),
+    h("p", { class: "muted small" }, "Per-model settings (context_length, max_output_tokens, vision) go in the JSON below as a models list, e.g. {\"models\": [{\"id\": \"name\", \"context_length\": 8192}]}; for Ollama set context_length so the context window is sent."),
     h("fieldset", {}, h("legend", {}, "Approved classifications"), ...approved.map(([c, cb]) => h("label", { class: "inline" }, cb, ` ${c}`))),
     h("label", { class: "inline" }, enabled, " Enabled"),
     h("label", {}, "Other settings (JSON)", extra),
@@ -126,7 +222,7 @@ async function editProvider(p) {
   if (keyRef.value.trim()) cfg.api_key_ref = keyRef.value.trim();
   if (preset.value) cfg.preset = preset.value;
   const ms = models.value.split(",").map((x) => x.trim()).filter(Boolean);
-  if (ms.length) cfg.models = ms;
+  if (ms.length) cfg.models = ms.map((m) => existingModels[m] || m);
   const appr = approved.filter(([, cb]) => cb.checked).map(([c]) => c);
   if (appr.some((c) => c !== "public") && locality.value === "cloud" &&
       !(await confirmDialog("Approve non-public data for a cloud provider?", `You are approving ${appr.join(", ")} data for a cloud provider. That data will leave this server.`, "I understand", true))) return;
@@ -180,6 +276,27 @@ async function viewWorkers(body) {
         h("td", {}, e.revoked_at ? badge("revoked", "muted") : h("button", { class: "link danger", onclick: async () => {
           try { await post(`/api/workers/enrollments/${e.id}/revoke`); again(); } catch (ex) { errorToast(ex); }
         } }, "Revoke")))))));
+}
+
+async function viewBatch(body) {
+  const jobs = await get("/api/batch/jobs");
+  body.append(h("p", { class: "muted" }, "Manually carried batch jobs: download the job file, run it in a notebook you start yourself (airag_batch.py), then import the result file. No credentials are in either file; imported text is untrusted model output. See docs/rc3/BATCH_WORKFLOW.md."));
+  if (!jobs.length) body.append(h("p", { class: "muted" }, "No batch jobs. Chat with a provider of kind batch_export to prepare one."));
+  for (const j of jobs) {
+    const file = h("input", { type: "file", accept: ".json,application/json" });
+    body.append(h("section", { class: "card" },
+      h("div", { class: "row wrap" }, h("code", {}, j.id), statusBadge(j.status), badge(j.classification), badge(j.provider_id), badge(j.model)),
+      h("p", { class: "small muted" }, `created ${fmtTime(j.created_at)} · expires ${fmtTime(j.expires_at)}`, j.imported_at ? ` · imported ${fmtTime(j.imported_at)} (${j.result_chars} chars)` : ""),
+      j.status === "exported" ? h("div", { class: "row wrap" },
+        h("a", { class: "button", href: `/api/batch/jobs/${j.id}/file`, download: `${j.id}.job.json` }, "Download job file"), file,
+        h("button", { class: "primary", onclick: async () => {
+          if (!file.files[0]) { toast("Choose the result file first", "warn"); return; }
+          try {
+            const d = await postText(`/api/batch/jobs/${j.id}/result`, await file.files[0].text());
+            toast(`Imported ${d.chars} characters into the conversation`, "ok"); again();
+          } catch (e) { errorToast(e); }
+        } }, "Import result")) : null));
+  }
 }
 
 async function viewJobs(body) {

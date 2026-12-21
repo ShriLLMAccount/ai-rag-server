@@ -31,9 +31,17 @@ from ..db import Database, dumps, loads, new_id, now
 from ..providers.base import ProviderError
 from ..workspace import safefs
 from .chunking import chunk_document, estimate_tokens
-from .embeddings import Embedder, HashEmbedder, to_blob
+from .embeddings import INDEX_FORMAT, Embedder, EmbeddingConsistencyError, HashEmbedder, to_blob
 from .parsers import ParseError, ParseSkip, detect_language, parse_bytes
-from .search import Hit, VectorCache, keyword_search, rrf_fuse, vector_search
+from .search import (
+    Hit,
+    VectorCache,
+    keyword_search,
+    path_symbol_boost,
+    rrf_fuse,
+    vector_coverage,
+    vector_search,
+)
 
 log = logging.getLogger("airag.retrieval")
 
@@ -152,6 +160,24 @@ class RetrievalService:
         self._locks: dict[str, asyncio.Lock] = {}
         self._sem = asyncio.Semaphore(max(1, settings.max_index_concurrency))
 
+    def chunking_key(self) -> str:
+        """Chunking parameters that shape the stored chunks; a change rebuilds the index (never mixes layouts)."""
+        return f"{self.settings.chunk_chars}/{self.settings.chunk_overlap_chars}/{INDEX_FORMAT}"
+
+    def embedding_profile(self) -> dict[str, Any]:
+        prof = getattr(self.embedder, "profile", None)
+        return prof.describe() if prof is not None else {}
+
+    def _embedding_ok(self, old: Any, model_key: str) -> bool:
+        """Are this document's stored vectors current for the active embedder?"""
+        if self.embedder is None or old["status"] != "indexed":
+            return True
+        ek = old["embedding_key"]
+        if ek == model_key:
+            return True
+        # Deliberately not embedded: still fine until the embedder becomes approved for its classification.
+        return ek == "skip:" + model_key and not self.embedder_allows(old["classification"])
+
     def embedder_allows(self, classification: str) -> bool:
         """May text of this classification be sent to the *current* embedder right now?
 
@@ -180,6 +206,12 @@ class RetrievalService:
         base["chunks"] = chunks
         base["embedder"] = getattr(self.embedder, "key", None)
         base["embedder_semantic"] = bool(getattr(self.embedder, "semantic", False))
+        base["embedding_profile"] = self.embedding_profile()
+        base["built_with"] = loads(base.pop("embedding_profile_json", "{}"), {})
+        if self.embedder is not None:
+            ok, total = vector_coverage(self.db, project_id, self.embedder.key)
+            base["vector_coverage"] = {"documents_embedded": ok, "documents_total": total,
+                                       "complete": ok == total and base.get("embedding_model_key") == self.embedder.key}
         return base
 
     def mark_interrupted(self) -> int:
@@ -219,9 +251,13 @@ class RetrievalService:
             raise KeyError(project_id)
         classification = proj["classification"]
         model_key = getattr(self.embedder, "key", "")
+        chunking = self.chunking_key()
         prev = self.db.one("SELECT * FROM index_state WHERE project_id = ?", (project_id,))
-        if prev and prev["embedding_model_key"] != model_key:
-            force = True  # embedding model changed: rebuild vectors
+        built = loads(prev["embedding_profile_json"], {}) if prev else {}
+        if prev and built.get("chunking") not in (None, chunking):
+            force = True  # chunk layout changed: rebuild chunks and vectors together
+        # A changed embedding model does not force a full re-chunk: documents whose vectors are not current for the
+        # active embedder are re-embedded one by one (see _embedding_ok), which also lets an interrupted run resume.
         self.db.execute(
             "INSERT INTO index_state(project_id, status, progress_json) VALUES (?, 'indexing', '{}')"
             " ON CONFLICT(project_id) DO UPDATE SET status='indexing', error=NULL",
@@ -252,11 +288,15 @@ class RetrievalService:
                 self.db.execute("DELETE FROM documents WHERE id = ?", (doc_id,))
             stats["deleted"] = len(stale)
             stats["chunks"] = self.db.scalar("SELECT COUNT(*) FROM chunks WHERE project_id = ?", (project_id,), 0)
+            # The state only names the new model once every document is accounted for; until then vector search
+            # sees a different key and stays off (keyword search is unaffected).
             self.db.execute(
                 "UPDATE index_state SET status='idle', version = version + 1, embedding_model_key = ?,"
-                " last_indexed_at = ?, progress_json = ?, error = NULL WHERE project_id = ?",
-                (model_key, now(), dumps({**stats, "total": len(sources),
-                                          "seconds": round(time.monotonic() - t0, 3)}), project_id),
+                " embedding_profile_json = ?, last_indexed_at = ?, progress_json = ?, error = NULL"
+                " WHERE project_id = ?",
+                (model_key, dumps({"profile": self.embedding_profile(), "chunking": chunking,
+                                   "built_at": now()}), now(),
+                 dumps({**stats, "total": len(sources), "seconds": round(time.monotonic() - t0, 3)}), project_id),
             )
             self.cache.invalidate(project_id)
         except Exception as exc:
@@ -277,7 +317,7 @@ class RetrievalService:
     async def _index_one(self, project_id: str, src: SourceFile, old: Any, force: bool, model_key: str) -> str:
         if (old is not None and not force and old["status"] in ("indexed", "skipped")
                 and old["size"] == src.size and abs(old["mtime"] - src.mtime) < 1e-6
-                and old["classification"] == src.classification):
+                and old["classification"] == src.classification and self._embedding_ok(old, model_key)):
             return "unchanged"
         try:
             if src.source == "workspace":
@@ -292,7 +332,7 @@ class RetrievalService:
             return "errors"
         sha = hashlib.sha256(data).hexdigest()
         if (old is not None and not force and old["sha256"] == sha and old["status"] in ("indexed", "skipped")
-                and old["classification"] == src.classification):
+                and old["classification"] == src.classification and self._embedding_ok(old, model_key)):
             self.db.execute("UPDATE documents SET mtime = ?, size = ?, updated_at = ? WHERE id = ?",
                             (src.mtime, src.size, now(), old["id"]))
             return "unchanged"
@@ -312,12 +352,28 @@ class RetrievalService:
             c.text, n = redact(c.text)
             redactions += n
         vectors: list[list[float]] | None = None
-        if self.embedder is not None and chunks:
-            if self.embedder_allows(privacy.validate_classification(src.classification)):
+        embedding_key = ""
+        if self.embedder is not None:
+            if not chunks:
+                embedding_key = model_key  # nothing to embed: trivially complete
+            elif self.embedder_allows(privacy.validate_classification(src.classification)):
                 vectors = await self.embedder.embed([f"{src.path}\n{c.symbol}\n{c.text}" for c in chunks])
+                if len(vectors) != len(chunks):
+                    raise EmbeddingConsistencyError("the embedder returned a different number of vectors than chunks")
+                stored_dim = self.db.scalar("SELECT dim FROM embeddings WHERE project_id = ? AND model_key = ?"
+                                            " LIMIT 1", (project_id, model_key), 0)
+                new_dim = len(vectors[0]) if vectors else 0
+                if stored_dim and new_dim and stored_dim != new_dim:
+                    raise EmbeddingConsistencyError(
+                        f"the embedder now returns {new_dim} dimensions but this index holds {stored_dim}-dimensional"
+                        " vectors under the same key; the model behind the provider changed - run a full re-index")
+                embedding_key = model_key
+            else:
+                embedding_key = "skip:" + model_key  # not approved for this classification: never sent
         with self.db.tx() as c:
             doc_id = self._upsert_doc(project_id, src, old, "indexed", None, sha, len(chunks), parsed.language,
-                                      mime=parsed.mime, title=parsed.title, redactions=redactions)
+                                      mime=parsed.mime, title=parsed.title, redactions=redactions,
+                                      embedding_key=embedding_key)
             c.execute("DELETE FROM chunks WHERE document_id = ?", (doc_id,))
             for i, ch in enumerate(chunks):
                 cur = c.execute(
@@ -334,7 +390,8 @@ class RetrievalService:
         return "indexed"
 
     def _upsert_doc(self, project_id: str, src: SourceFile, old: Any, status: str, error: str | None, sha: str,
-                    n_chunks: int, language: str, *, mime: str = "", title: str = "", redactions: int = 0) -> str:
+                    n_chunks: int, language: str, *, mime: str = "", title: str = "", redactions: int = 0,
+                    embedding_key: str = "") -> str:
         t = now()
         with self.db.tx() as c:
             if old is not None:
@@ -342,9 +399,9 @@ class RetrievalService:
                 c.execute(
                     "UPDATE documents SET path=?, size=?, mtime=?, sha256=?, status=?, error=?, chunk_count=?,"
                     " language=?, mime=?, title=?, classification=?, redactions=?, updated_at=?,"
-                    " index_version = index_version + 1 WHERE id = ?",
+                    " embedding_key=?, index_version = index_version + 1 WHERE id = ?",
                     (src.path, src.size, src.mtime, sha, status, error, n_chunks, language, mime, title,
-                     src.classification, redactions, t, doc_id),
+                     src.classification, redactions, t, embedding_key, doc_id),
                 )
                 if status != "indexed":
                     c.execute("DELETE FROM chunks WHERE document_id = ?", (doc_id,))
@@ -352,10 +409,10 @@ class RetrievalService:
                 doc_id = new_id("d_")
                 c.execute(
                     "INSERT INTO documents(id, project_id, source, source_ref, path, title, mime, language, size,"
-                    " sha256, mtime, classification, status, error, chunk_count, redactions, created_at, updated_at)"
-                    " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    " sha256, mtime, classification, status, error, chunk_count, redactions, created_at, updated_at,"
+                    " embedding_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (doc_id, project_id, src.source, src.source_ref, src.path, title, mime, language, src.size, sha,
-                     src.mtime, src.classification, status, error, n_chunks, redactions, t, t),
+                     src.mtime, src.classification, status, error, n_chunks, redactions, t, t, embedding_key),
                 )
         return doc_id
 
@@ -372,26 +429,34 @@ class RetrievalService:
         info: dict[str, Any] = {"mode": mode, "vector": False, "keyword": False}
         keyword: list[Hit] = []
         vector: list[Hit] = []
+        st = self.settings
         if mode in ("hybrid", "keyword"):
             keyword = await asyncio.to_thread(keyword_search, self.db, project_ids, query, top_k * 3)
             info["keyword"] = True
-        if mode in ("hybrid", "vector") and self.embedder is not None and self.settings.hybrid:
+        if mode in ("hybrid", "vector") and self.embedder is not None and st.hybrid:
             if self.embedder_allows(classification):
                 try:
-                    qv = (await self.embedder.embed([query]))[0]
+                    embed_query = getattr(self.embedder, "embed_query", None)
+                    qv = await embed_query(query) if callable(embed_query) else (await self.embedder.embed([query]))[0]
                 except ProviderError as exc:
                     # Never fall back to another provider; keyword search is local and still works.
-                    info["vector_skipped"] = f"embedding provider unavailable: {exc.code.value}"
+                    info["vector_skipped"] = f"embedding provider unavailable: {exc.code.value}: {exc.message[:160]}"
                 else:
+                    notes: list[str] = []
                     vector = await asyncio.to_thread(vector_search, self.db, self.cache, project_ids, qv,
-                                                     self.embedder.key, top_k * 3)
-                    info["vector"] = True
+                                                     self.embedder.key, top_k * 3, notes, st.min_vector_score)
+                    info["vector"] = not notes or bool(vector)
+                    if notes:
+                        info["vector_skipped"] = "; ".join(sorted(set(notes)))
             else:
                 info["vector_skipped"] = f"embedding provider not approved for {classification} data"
         if keyword and vector:
-            hits = rrf_fuse([keyword, vector], limit=top_k)
+            hits = rrf_fuse([keyword, vector], limit=top_k * 2 if st.path_boost > 0 else top_k,
+                            weights=[st.keyword_weight, st.vector_weight])
         else:
-            hits = (keyword or vector)[:top_k]
+            hits = (keyword or vector)[:top_k * 2 if st.path_boost > 0 else top_k]
+        if st.path_boost > 0:
+            hits = path_symbol_boost(hits, query, st.path_boost)[:top_k]
         info["embedder"] = getattr(self.embedder, "key", None)
         info["embedder_semantic"] = bool(getattr(self.embedder, "semantic", False))
         return hits, info

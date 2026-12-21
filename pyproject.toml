@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "airag"
-version = "0.1.0rc2"
+version = "0.1.0rc3"
 description = "Experimental self-hosted AI chat, RAG and coding platform with pluggable distributed inference (AI-assisted development; not production-ready)."
 readme = "README.md"
 license = { text = "MIT" }
@@ -52,6 +52,7 @@ markers = [
   "browser: drives headless Chromium via Node.js Playwright (skipped otherwise)",
   "slow: slower tests",
   "perf: performance measurements (informational)",
+  "live: needs a real inference server or external credentials; skipped unless the AIRAG_LIVE_* variables are set",
 ]
 filterwarnings = ["error::pytest.PytestUnraisableExceptionWarning"]
 

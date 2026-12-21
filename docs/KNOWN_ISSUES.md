@@ -32,15 +32,17 @@ Status: experimental release candidate. Ordered roughly by impact. "Security" it
 
 ## Unverified integrations (simulated or mocked only)
 
-7. **No real model or hosted API has been called.** The OpenAI-compatible adapter is tested with a mocked
-   transport and a loopback fake server only. Request/response details of llama.cpp, Ollama, vLLM,
-   OpenRouter and the Gemini compatibility endpoint can differ from what the tests pin.
+7. **No hosted API has been called, and Ollama/vLLM were never run.** *(RC3: llama.cpp was run with a real model;
+   see [rc3/REAL_INFERENCE_RESULTS.md](rc3/REAL_INFERENCE_RESULTS.md).)* Gemini, OpenRouter and Ollama adapters are
+   tested against fixtures written from documentation and project-written fakes only; real request/response details
+   can differ ([rc3/PROVIDER_COMPATIBILITY.md](rc3/PROVIDER_COMPATIBILITY.md)).
 8. **Kaggle and Colab notebook templates have never been run.** Official Kaggle and Colab documentation
    and terms could not be fetched from the development environment; quotas, session limits, accelerator
    generations, model identifiers and file sizes in the templates are marked UNVERIFIED and come from
    secondary sources. Read the current terms before use (see [PROVIDER_COMPATIBILITY.md](PROVIDER_COMPATIBILITY.md)).
 9. **Default embeddings are not semantic.** Hash embeddings capture lexical overlap only; they exist so
-   retrieval works offline. Configure a real embedding model for semantic retrieval.
+   retrieval works offline. *(RC3: a real embedding model, nomic-embed-text-v1.5 via llama.cpp, was evaluated:
+   [rc3/SEMANTIC_RETRIEVAL_EVALUATION.md](rc3/SEMANTIC_RETRIEVAL_EVALUATION.md). It is optional and off by default.)*
 10. **No GPU or TPU testing** of any kind. Throughput, memory fit of quantized 30B-class models on dual T4,
     and TPU behaviour are unknown.
 
@@ -85,6 +87,32 @@ Status: experimental release candidate. Ordered roughly by impact. "Security" it
 26. **Sandbox quota watchdog** polls the workspace size (≥ 0.1 s apart): a container can briefly exceed the quota
     by what it writes in that interval, and very large trees make the scan itself costly. If the sandbox process
     outlives the execution record (a failed `kill`), the git/sandbox exclusion in item 23 does not know about it.
-27. **Official Kaggle/Colab policies remain unverified**: the hosts were not reachable from the audit environment.
+27. **Official Kaggle/Colab policies remain unverified**: the hosts were not reachable from the audit environment (RC3 tried again: DNS/egress blocked).
 28. **`http.curloptResolve` pinning needs git ≥ 2.37** (the image installs Debian 13's git 2.47; the development
     container's git 2.43 was tested; the application image itself was built without git here).
+
+## Added by RC3
+
+29. **Small models invent answers and ignore citation instructions.** With a 1.7 B model all 3 unanswerable questions
+    got a confident invented answer and 0 of 9 answers carried a correct `[n]` marker; the source list shown beside an
+    answer comes from retrieval and says nothing about whether the answer is true. A prompt tweak that looked better made
+    the model echo its prompt and invent a source and was reverted
+    ([rc3/REAL_INFERENCE_RESULTS.md](rc3/REAL_INFERENCE_RESULTS.md)). Use a larger model, calibrate `retrieval.min_vector_score`,
+    and treat answers as unverified.
+30. **Semantic retrieval was evaluated on two tiny synthetic corpora with one small model** (34 and 19 queries). The
+    margin over keyword search is visible at rank 1 / MRR, not a benchmark. Nearest-neighbour search always returns
+    results; without a calibrated cosine floor irrelevant queries still show sources.
+31. **Gemini, OpenRouter and Ollama have never been contacted.** No credentials exist for the project; fixtures follow
+    documentation as remembered. Run `scripts/validate_provider.py` before relying on any of them.
+32. **Kaggle GPU/TPU and Colab notebooks have never run.** Hardware overheads in the memory estimator are heuristics; llama.cpp
+    tags, GGUF repository/file names and the vLLM TPU package are UNVERIFIED placeholders; sharded GGUF models need extra
+    handling in the download cell; the TPU notebook is experimental and may not work. Platform policies are unread
+    ([rc3/PROVIDER_POLICY_REVIEW.md](rc3/PROVIDER_POLICY_REVIEW.md)); worker mode stays off by default.
+33. **Batch results are unauthenticated by design** (a notebook holds no secret): anyone holding a job file can produce a
+    result that passes the checks. Imported text is untrusted model output and is never executed or applied.
+34. **Provider-embedding indexes built by RC2 are rebuilt once** after upgrading (new key format); until every document is
+    re-embedded, vector search is off for that project and keyword search is unaffected.
+35. **`tools` and structured output are not implemented** in the chat path and are reported as such; the Gemini/Ollama
+    adapters do not use safety-setting or thinking-budget controls.
+36. The dev llama.cpp binary used for validation was built with `-march=native` (AVX-512) and the evaluation ran on a cloud
+    CPU: speeds say nothing about the target laptop.

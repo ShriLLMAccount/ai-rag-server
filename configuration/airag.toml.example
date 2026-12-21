@@ -49,6 +49,17 @@ embedder = "hash"
 vector_cache_mb = 512
 # embedding_provider = "local-llamacpp"
 # embedding_model = "example-embedding-model"
+# Embedding identity: changing any of these rebuilds the vectors (they are never mixed). Prefixes are model-specific
+# (nomic-embed-text: "search_document: " / "search_query: "). Revision: the model file digest or tag you actually ran.
+# embedding_revision = ""
+# embedding_doc_prefix = ""
+# embedding_query_prefix = ""
+# embedding_dim = 0              # 0 = learn from the first response, then enforce
+# Hybrid ranking (defaults keep the behaviour of earlier releases; see docs/rc3/SEMANTIC_RETRIEVAL_EVALUATION.md)
+# keyword_weight = 1.0
+# vector_weight = 1.0
+# path_boost = 0.0               # extra credit for query words found in file paths / symbol names
+# min_vector_score = 0.0         # cosine floor; calibrate per model on your own data before using
 
 [sandbox]
 # Code execution is disabled by default. "broker" talks to the separate sandbox broker

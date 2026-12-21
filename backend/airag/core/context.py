@@ -112,8 +112,11 @@ def build_context(settings: Settings) -> AppContext:
             retrieval.embedder = None
         else:
             # Approvals are evaluated against the live provider configuration at every use.
-            retrieval.embedder = ProviderEmbedder(providers, settings.retrieval.embedding_provider,
-                                                  settings.retrieval.embedding_model)
+            r = settings.retrieval
+            retrieval.embedder = ProviderEmbedder(
+                providers, r.embedding_provider, r.embedding_model, r.embedding_dim, revision=r.embedding_revision,
+                doc_prefix=r.embedding_doc_prefix, query_prefix=r.embedding_query_prefix,
+                max_chars=r.embedding_max_chars)
     elif settings.retrieval.embedder == "none":
         retrieval.embedder = None
 

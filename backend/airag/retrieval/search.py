@@ -192,11 +192,33 @@ def keyword_search(db: Database, project_ids: list[str], query: str, limit: int)
     return [_row_hit(r, -float(r["rank"]), "keyword") for r in rows]
 
 
+def vector_coverage(db: Database, project_id: str, model_key: str) -> tuple[int, int]:
+    """(documents accounted for under ``model_key``, documents that have chunks).
+
+    A document is accounted for when its vectors were built with this key, or it was deliberately not embedded
+    (``skip:<key>``: the embedder was not approved for its data classification). Anything less means an interrupted
+    or not-yet-run re-embedding, and the vectors must not be used as if they were the whole index.
+    """
+    r = db.one("SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN embedding_key IN (?, ?) THEN 1 ELSE 0 END), 0) AS ok"
+               " FROM documents WHERE project_id = ? AND status = 'indexed' AND chunk_count > 0",
+               (model_key, "skip:" + model_key, project_id))
+    return int(r["ok"]), int(r["total"])
+
+
 def vector_search(db: Database, cache: VectorCache, project_ids: list[str], query_vec: list[float],
-                  model_key: str, limit: int) -> list[Hit]:
+                  model_key: str, limit: int, notes: list[str] | None = None, min_score: float = 0.0) -> list[Hit]:
+    """Cosine search over the vectors stored under ``model_key`` only.
+
+    Never raises for an unusable index: it explains in ``notes`` why a project contributed nothing (model not built
+    yet, incomplete re-embedding, dimension mismatch) so the caller can say so instead of silently returning less.
+    """
+    notes = notes if notes is not None else []
     if not project_ids or not query_vec:
         return []
     qv = np.asarray(query_vec, dtype=np.float32)
+    if not np.all(np.isfinite(qv)):
+        notes.append("the query embedding contained non-finite numbers")
+        return []
     qn = np.linalg.norm(qv)
     if qn == 0:
         return []
@@ -204,15 +226,28 @@ def vector_search(db: Database, cache: VectorCache, project_ids: list[str], quer
     scored: list[tuple[float, int]] = []
     for pid in project_ids:
         st = db.one("SELECT version, embedding_model_key FROM index_state WHERE project_id = ?", (pid,))
-        if st is None or st["embedding_model_key"] != model_key:
+        if st is None:
+            continue
+        if st["embedding_model_key"] != model_key:
+            notes.append("vectors for the current embedding model have not been built for this project yet"
+                         " (run a re-index; keyword search is unaffected)")
+            continue
+        ok, total = vector_coverage(db, pid, model_key)
+        if ok < total:
+            notes.append(f"the vector index is incomplete ({ok} of {total} documents embedded with the current model;"
+                         " a re-embedding was interrupted - run a re-index)")
             continue
         ids, mat = cache.get(db, pid, model_key, int(st["version"]))
-        if len(ids) == 0 or mat.shape[1] != qv.shape[0]:
+        if len(ids) == 0:
+            continue
+        if mat.shape[1] != qv.shape[0]:
+            notes.append(f"dimension mismatch: stored vectors have {mat.shape[1]} dimensions, the query has"
+                         f" {qv.shape[0]}; the embedding model behind the provider changed - rebuild the index")
             continue
         sims = mat @ qv
         k = min(limit, len(ids))
         top = np.argpartition(-sims, k - 1)[:k]
-        scored += [(float(sims[i]), int(ids[i])) for i in top]
+        scored += [(float(sims[i]), int(ids[i])) for i in top if min_score <= 0 or float(sims[i]) >= min_score]
     scored.sort(reverse=True)
     scored = scored[:limit]
     if not scored:
@@ -225,12 +260,18 @@ def vector_search(db: Database, cache: VectorCache, project_ids: list[str], quer
     return hits
 
 
-def rrf_fuse(result_lists: list[list[Hit]], k: int = 60, limit: int = 8) -> list[Hit]:
-    """Reciprocal Rank Fusion."""
+def rrf_fuse(result_lists: list[list[Hit]], k: int = 60, limit: int = 8,
+             weights: list[float] | None = None) -> list[Hit]:
+    """Weighted Reciprocal Rank Fusion: each list contributes ``weight / (k + rank)``.
+
+    Explainable on purpose: a hit's score is the sum of its per-retriever reciprocal-rank terms, and ``sources``
+    keeps each retriever's own score (BM25 for keyword, cosine for vector).
+    """
     fused: dict[int, Hit] = {}
-    for results in result_lists:
+    for li, results in enumerate(result_lists):
+        w = weights[li] if weights and li < len(weights) else 1.0
         for rank, h in enumerate(results):
-            s = 1.0 / (k + rank + 1)
+            s = w / (k + rank + 1)
             if h.chunk_id in fused:
                 fused[h.chunk_id].score += s
                 fused[h.chunk_id].sources.update(h.sources)
@@ -239,3 +280,31 @@ def rrf_fuse(result_lists: list[list[Hit]], k: int = 60, limit: int = 8) -> list
                 fused[h.chunk_id] = h2
     out = sorted(fused.values(), key=lambda h: h.score, reverse=True)
     return out[:limit]
+
+
+_WORD = re.compile(r"[A-Za-z][A-Za-z0-9]*")
+
+
+def _name_tokens(text: str) -> set[str]:
+    """Words of a path or symbol, with snake_case and camelCase split (``InvoiceCalculator`` -> invoice, calculator)."""
+    spaced = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", text.replace("_", " "))
+    return {w.lower() for w in _WORD.findall(spaced) if len(w) >= 3}
+
+
+def path_symbol_boost(hits: list[Hit], query: str, weight: float, k: int = 60) -> list[Hit]:
+    """Add up to ``weight`` rank-1 reciprocal-rank credits to hits whose file path or symbol name contains the
+    query's words. ``weight`` 0 is a no-op. The matched fraction is recorded in ``sources['path_symbol']``."""
+    if weight <= 0 or not hits:
+        return hits
+    q = {w for w in _name_tokens(query) if w not in _STOP}
+    if not q:
+        return hits
+    unit = weight / (k + 1)
+    for h in hits:
+        names = _name_tokens(h.path) | _name_tokens(h.symbol or "")
+        overlap = len(q & names) / len(q)
+        if overlap > 0:
+            h.score += unit * overlap
+            h.sources["path_symbol"] = round(overlap, 3)
+    hits.sort(key=lambda h: h.score, reverse=True)
+    return hits

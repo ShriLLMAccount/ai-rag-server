@@ -47,7 +47,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlparse
 
-__version__ = "0.1.0rc2"
+__version__ = "0.1.0rc3"
 log = logging.getLogger("airag.worker")
 
 MAX_CHUNK_BATCH_CHARS = 16_000
@@ -71,6 +71,7 @@ class WorkerConfig:
     inference_api_key: str = ""
     idle_exit_minutes: float = 20.0
     max_session_hours: float = 0.0  # 0 = no limit; set below the platform's session limit
+    max_jobs: int = 0               # 0 = no limit; otherwise the worker exits after this many completed claims
     batch_interval_s: float = 0.3
     claim_wait_s: float = 25.0  # server-side long-poll; a stop request takes effect after at most this long
     request_timeout_s: float = 600.0
@@ -174,6 +175,7 @@ class AiragWorker:
         self.started = time.monotonic()
         self.last_job = time.monotonic()
         self.jobs_done = 0
+        self.jobs_claimed = 0  # claims handled (success or not): what ``max_jobs`` bounds
         self._hb_thread: threading.Thread | None = None
 
     # -- registration ---------------------------------------------------------------
@@ -233,6 +235,8 @@ class AiragWorker:
             return f"idle for {self.cfg.idle_exit_minutes:g} minutes"
         if self.cfg.max_session_hours and now - self.started > self.cfg.max_session_hours * 3600:
             return f"session time limit of {self.cfg.max_session_hours:g} h reached"
+        if self.cfg.max_jobs and self.jobs_claimed >= self.cfg.max_jobs:
+            return f"job limit of {self.cfg.max_jobs} reached"
         return None
 
     def run(self) -> int:
@@ -269,6 +273,7 @@ class AiragWorker:
                     self.stop.wait(5)
                     continue
                 self.last_job = time.monotonic()
+                self.jobs_claimed += 1
                 self.process(data["job"])
                 self.last_job = time.monotonic()
         finally:
@@ -387,6 +392,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--name", default=os.environ.get("AIRAG_WORKER_NAME", "worker"))
     ap.add_argument("--idle-exit-minutes", type=float, default=float(os.environ.get("AIRAG_IDLE_EXIT_MINUTES", 20)))
     ap.add_argument("--max-session-hours", type=float, default=float(os.environ.get("AIRAG_MAX_SESSION_HOURS", 0)))
+    ap.add_argument("--max-jobs", type=int, default=int(os.environ.get("AIRAG_MAX_JOBS", 0)),
+                    help="stop after this many jobs (0 = no limit): a bounded run")
     ap.add_argument("--ca-file", default=os.environ.get("AIRAG_CA_FILE") or None)
     ap.add_argument("--allow-insecure-localhost", action="store_true")
     ap.add_argument("-v", "--verbose", action="store_true")
@@ -404,6 +411,7 @@ def main(argv: list[str] | None = None) -> int:
         inference_api_key=os.environ.get("AIRAG_INFERENCE_API_KEY", ""),
         idle_exit_minutes=args.idle_exit_minutes,
         max_session_hours=args.max_session_hours,
+        max_jobs=args.max_jobs,
         ca_file=args.ca_file,
         allow_insecure_localhost=args.allow_insecure_localhost,
     )

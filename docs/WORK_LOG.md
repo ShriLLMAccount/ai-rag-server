@@ -417,3 +417,96 @@ environment; performance numbers are from a cloud container; semantic retrieval 
 
 **Next action.** Owner decisions in RC2_READINESS_REPORT §8 (draft PR, isolation choice, provider approvals); then hardware
 validation section 0/A of HARDWARE_VALIDATION_REQUIRED.md; then a first live local provider.
+
+---
+
+## RC3 (2026-12-21) — inference integration, semantic retrieval, provider compatibility
+
+Branch `claude/zen-volta-w0iqkz`, fast-forwarded from `main` to the exact RC2 commit `ab501f8` before any change (the
+environment permits pushes to this branch only). Detail lives in `docs/rc3/`.
+
+### Task 1 — baseline, environment probe, real local inference (done)
+
+**Objective.** Verify RC2, establish the branch, learn what the environment allows, and run an actual pretrained model
+through the whole application path.
+**Changes.** `docs/rc3/INITIAL_ASSESSMENT.md`, `IMPLEMENTATION_PLAN.md`, `REAL_INFERENCE_RESULTS.md`;
+`scripts/fetch_oci_model.py` (digest-verified GGUF fetch from OCI registries); `scripts/real_inference_smoke.py`
+(opt-in whole-path harness with a recording proxy).
+**Tests executed.** Baseline suite: 364 passed, 2 skipped (no Docker daemon). Real run: SmolLM2-1.7B Q4_K_M via a
+llama.cpp server built from a hash-verified PyPI sdist; all required stages passed; one defect (context-overflow
+mapping) and two gaps found. Ruff clean.
+**Limitations.** Dev-container hardware, 1.7B model, no live external provider, no GPU/TPU.
+**Next action.** Fix what real inference exposed; provider adapters (Retry-After, capabilities, Gemini/Ollama native).
+
+### Task 2 — provider adapters, honest capabilities, diagnostics (done; live external services NOT validated)
+
+**Objective.** Fix what real inference exposed; add native Gemini and Ollama adapters; `Retry-After`; OpenRouter free-only
+guard; staged diagnostics and an operator validation script; protocol fixtures; opt-in live tests.
+**Changes.** `providers/http_common.py` (shared bounded readers, `Retry-After`/duration parsing, context-overflow
+detection), `gemini.py`, `ollama.py`, `diagnostics.py`; `openai_compatible.py` (status mapping: 402 → policy, 408/529,
+llama.cpp `exceed_context_size_error` → context length, in-stream error codes, discovery of served context/vision/
+pricing, `free_only`); `base.py` (`retry_after_s`, `retry_delay`, honest `Capabilities.report()`, `models` accepts bare
+strings); chat and orchestration retries honour `Retry-After` (capped at 30 s, cancellable); `POST
+/api/providers/{id}/diagnose`, `airag provider-check`, `scripts/validate_provider.py`; `tests/live/` (opt-in).
+**Tests executed (dev container).** Full suite 473 passed, 2 skipped (no Docker daemon); new: 74 mocked-protocol, 23
+loopback, 12 diagnostics; live local (real llama.cpp + nomic embeddings): 5 passed; external live tests skipped (no keys).
+**Limitations.** Gemini/Ollama/OpenRouter fixtures follow documentation as remembered, not captures; no live external
+service contacted. `tools`/`json_mode` are deliberately reported as not implemented.
+**Next action.** Embedding profile/consistency, hybrid ranking, evaluation with real embeddings.
+
+### Task 3 — semantic retrieval, embedding consistency, evaluation (done)
+
+**Objective.** Genuine optional semantic embeddings without a heavy dependency; never compare incompatible vectors;
+safe interrupted re-embedding; explainable hybrid ranking; reproducible evaluation with a real embedding model.
+**Changes.** Migration `0002_embedding_profiles.sql` (per-document `embedding_key`, stored profile; backfill from RC2
+vectors); `EmbeddingProfile` (provider, model, revision, declared dimensions, normalisation, prefixes, truncation, text
+format → fingerprint in the vector key); document/query prefixes; vector validation (finite, consistent, declared and
+previously seen dimensions); per-document resumable re-embedding (the index names the new model only when every document
+is accounted for; partial indexes are never searched); `vector_coverage`; loud dimension/coverage notes in `vector_skipped`;
+weighted RRF, optional path/symbol boost, optional cosine floor (all default off); index route returns 502 with a
+resumable message instead of an unhandled 500 when the embedder fails; Tideline dataset + `scripts/eval_retrieval_semantic.py`.
+**Tests executed.** 16 consistency tests, 5 offline Tideline guard tests; evaluation run with real nomic-embed-text-v1.5.
+**Limitations.** Tiny synthetic datasets, one model, dev-container hardware; see SEMANTIC_RETRIEVAL_EVALUATION.md.
+**Next action.** End-to-end RAG with the real LLM + real embeddings; then notebooks, policy review, batch workflow.
+
+### Task 4 — end-to-end RAG with real LLM + real embeddings (done)
+
+**Objective.** Validate ingestion → semantic retrieval → context delivery → real generation → citations → persistence,
+with negative questions, grading each outcome separately.
+**Changes.** `scripts/real_rag_e2e.py` (+ `--regrade`), `tests/unit/test_rag_e2e_grader.py`, results in `docs/rc3/results/`.
+**Results.** Retrieval 9/9 at rank 1; context delivered 9/9; generated 9/9; correct 9/9 (substring); model-emitted
+citation 0/9; negatives 0/3 abstained (invented answers). A grounding-reminder prompt change was tried, scored well with a
+naive grader, was shown by reading the answers to make the model echo its prompt and invent a source, and was **reverted**;
+the grader was hardened. One run, one small model: anecdote, not an evaluation.
+**Next action.** Notebooks, policy review attempt, batch workflow.
+
+### Task 5 — notebooks, policy review, batch workflow (done; nothing run on Kaggle/Colab)
+
+**Objective.** Make the notebooks hardware-aware and safe to fail; verify the platform policies if reachable; provide a
+policy-safe manual alternative to outbound worker connectivity.
+**Changes.** `workers/common/airag_runtime.py` (hardware detection, KV/weights/overhead estimate with per-chip TPU
+sharding and replication, catalogue, real-GGUF header reader, disk and smoke-test helpers), `airag_batch.py`;
+`airag_worker.py --max-jobs`; notebooks regenerated (single configuration cell, `MODE = "batch"` default, pre-flight that
+refuses before any download, one pinned+checksummed model, re-check from the file header, smoke test before any job,
+bounded run, safe shutdown); `batch_export` provider + `workers/batch.py` + `/api/batch/*` + migration 0003.
+**Verified.** KV-cache formula against a real llama.cpp run (768 MiB at 4096 tokens); GGUF reader against the real file;
+notebook cells *executed* with simulated hardware (found and fixed: the inlined batch module's `__main__` guard would have
+run in a notebook). Policy pages unreachable (DNS/egress block): UNVERIFIED, recorded in PROVIDER_POLICY_REVIEW.md.
+**Tests.** Full suite 556 passed, 10 skipped (8 opt-in live + 2 Docker modules) at that point; 572 passed at the end of RC3.
+**Limitations.** No GPU/TPU/Kaggle/Colab execution; per-GPU/chip overheads are heuristics; llama.cpp/vLLM tags, GGUF repo
+and file names are UNVERIFIED placeholders; split (sharded) GGUF models need extra handling.
+**Next action.** Provider setup UI, deployment docs, status/known-issues updates, final targeted audit.
+
+### Task 6 — provider UI/diagnostics, deployment docs, final targeted review, version 0.1.0rc3 (done)
+
+**Objective.** Operator-facing setup and diagnostics; documentation; a targeted review of the RC3 diff against RC2; the report.
+**Changes.** Admin UI: quick presets (cloud presets start `public`-only), credential status (variable set/not set, never the key),
+capability badges, staged **Diagnose…** dialog with troubleshooting hints, Batch jobs tab; `scripts/fetch_oci_model.py` made testable;
+version `0.1.0rc3`; docs: PROVIDER_COMPATIBILITY, DEPLOYMENT_SEQUENCE, PERFORMANCE_RESULTS, RC3_READINESS_REPORT, ADR-011..013,
+status/known-issues/security/licences/changelog/handoff/test-results updated; example configurations extended.
+**Found by the review and fixed (each with a test):** `free_only` did not guard embedding calls; the cosine floor's off value (0) dropped
+negative similarities; the simulated provider could be reported as verified inference; the inlined batch module's `__main__` guard
+would have exited a notebook. Fail-first cross-check: 6 behaviours fail on exact RC2, pass on RC3.
+**Tests.** 572 passed, 10 skipped on Python 3.13 and 3.11; browser walk passed; ruff clean; notebooks current; secret scan clean.
+**Limitations.** GitHub Actions not run; Docker sandbox/image not re-run here; no external provider, accelerator or laptop.
+**Next action.** Owner: review the report, open the draft PR (base RC2 branch) if wanted; then validate one external provider.

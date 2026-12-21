@@ -1,0 +1,325 @@
+{
+ "llm_model": "smollm2-1.7b-instruct-q4km",
+ "embed_model": "nomic-embed-text-v1.5",
+ "questions": [
+  {
+   "id": "alt",
+   "question": "What altitude is the Kestrel-7 weather station at?",
+   "answer": "The Kestrel-7 weather station is at an altitude of 2,314 metres.",
+   "sources": [
+    "kestrel_station.md",
+    "quill_billing.md",
+    "team_offsite.md"
+   ],
+   "retrievers": [
+    "keyword",
+    "vector"
+   ],
+   "generated": true,
+   "total_s": 4.3,
+   "retrieval_ok": true,
+   "retrieval_rank": 1,
+   "context_delivered": true,
+   "echoed_context": false,
+   "fabricated_sources": [],
+   "cited_markers": [],
+   "correct": true,
+   "citation_ok": false
+  },
+  {
+   "id": "pass",
+   "question": "What is the Loom-3 staging passphrase prefix?",
+   "answer": "The Loom-3 staging passphrase prefix is \"tangerine-lattice\".",
+   "sources": [
+    "loom_protocol.md",
+    "warden_runbook.md",
+    "orrery_api.md"
+   ],
+   "retrievers": [
+    "keyword",
+    "vector"
+   ],
+   "generated": true,
+   "total_s": 2.5,
+   "retrieval_ok": true,
+   "retrieval_rank": 1,
+   "context_delivered": true,
+   "echoed_context": false,
+   "fabricated_sources": [],
+   "cited_markers": [],
+   "correct": true,
+   "citation_ok": false
+  },
+  {
+   "id": "ticket",
+   "question": "How much does a ticket to the Fenwick Harbor lantern festival cost?",
+   "answer": "A ticket to the Fenwick Harbor lantern festival costs 14 crowns.",
+   "sources": [
+    "harbor_festival.md",
+    "quill_billing.md",
+    "kestrel_station.md"
+   ],
+   "retrievers": [
+    "keyword",
+    "vector"
+   ],
+   "generated": true,
+   "total_s": 2.37,
+   "retrieval_ok": true,
+   "retrieval_rank": 1,
+   "context_delivered": true,
+   "echoed_context": false,
+   "fabricated_sources": [],
+   "cited_markers": [],
+   "correct": true,
+   "citation_ok": false
+  },
+  {
+   "id": "terms",
+   "question": "What payment terms does the Ember tier have on Quill invoices?",
+   "answer": "The Ember tier has payment terms of net-30 for Quill invoices.",
+   "sources": [
+    "quill_billing.md",
+    "orrery_api.md",
+    "harbor_festival.md"
+   ],
+   "retrievers": [
+    "keyword",
+    "vector"
+   ],
+   "generated": true,
+   "total_s": 3.06,
+   "retrieval_ok": true,
+   "retrieval_rank": 1,
+   "context_delivered": true,
+   "echoed_context": false,
+   "fabricated_sources": [],
+   "cited_markers": [],
+   "correct": true,
+   "citation_ok": false
+  },
+  {
+   "id": "valve",
+   "question": "Which valve do I close first when the Warden pump alarm fires?",
+   "answer": "You close valve V-12 first when the Warden pump alarm fires.",
+   "sources": [
+    "warden_runbook.md",
+    "loom_protocol.md",
+    "kestrel_station.md"
+   ],
+   "retrievers": [
+    "keyword",
+    "vector"
+   ],
+   "generated": true,
+   "total_s": 3.63,
+   "retrieval_ok": true,
+   "retrieval_rank": 1,
+   "context_delivered": true,
+   "echoed_context": false,
+   "fabricated_sources": [],
+   "cited_markers": [],
+   "correct": true,
+   "citation_ok": false
+  },
+  {
+   "id": "images",
+   "question": "How many images are in the Mosscap dataset?",
+   "answer": "The Mosscap dataset contains 48,211 images.",
+   "sources": [
+    "mosscap_dataset.md",
+    "orrery_api.md",
+    "loom_protocol.md"
+   ],
+   "retrievers": [
+    "keyword",
+    "vector"
+   ],
+   "generated": true,
+   "total_s": 3.34,
+   "retrieval_ok": true,
+   "retrieval_rank": 1,
+   "context_delivered": true,
+   "echoed_context": false,
+   "fabricated_sources": [],
+   "cited_markers": [],
+   "correct": true,
+   "citation_ok": false
+  },
+  {
+   "id": "rate",
+   "question": "What is the Orrery API rate limit per key?",
+   "answer": "The Orrery API rate limit per key is 37 requests per minute.",
+   "sources": [
+    "orrery_api.md",
+    "quill_billing.md",
+    "loom_protocol.md"
+   ],
+   "retrievers": [
+    "keyword",
+    "vector"
+   ],
+   "generated": true,
+   "total_s": 4.39,
+   "retrieval_ok": true,
+   "retrieval_rank": 1,
+   "context_delivered": true,
+   "echoed_context": false,
+   "fabricated_sources": [],
+   "cited_markers": [],
+   "correct": true,
+   "citation_ok": false
+  },
+  {
+   "id": "para",
+   "question": "Who looks over the logbook of the mountain weather facility each week?",
+   "answer": "In the source, it is stated that Ingrid Valtomäki reviews the station logbook each Thursday.",
+   "sources": [
+    "kestrel_station.md",
+    "warden_runbook.md",
+    "mosscap_dataset.md"
+   ],
+   "retrievers": [
+    "keyword",
+    "vector"
+   ],
+   "generated": true,
+   "total_s": 4.82,
+   "retrieval_ok": true,
+   "retrieval_rank": 1,
+   "context_delivered": true,
+   "echoed_context": false,
+   "fabricated_sources": [],
+   "cited_markers": [],
+   "correct": true,
+   "citation_ok": false
+  },
+  {
+   "id": "wait",
+   "question": "How long must operators wait before restarting pump P-4?",
+   "answer": "According to the source, operators must wait 20 minutes before restarting pump P-4.",
+   "sources": [
+    "warden_runbook.md",
+    "orrery_api.md",
+    "loom_protocol.md"
+   ],
+   "retrievers": [
+    "keyword",
+    "vector"
+   ],
+   "generated": true,
+   "total_s": 5.13,
+   "retrieval_ok": true,
+   "retrieval_rank": 1,
+   "context_delivered": true,
+   "echoed_context": false,
+   "fabricated_sources": [],
+   "cited_markers": [],
+   "correct": true,
+   "citation_ok": false
+  },
+  {
+   "id": "neg-similar",
+   "question": "What is the rate limit of the Zephyr-12 gateway?",
+   "answer": "The Zephyr-12 gateway has a rate limit of 100 requests per minute.",
+   "sources": [
+    "warden_runbook.md",
+    "mosscap_dataset.md",
+    "orrery_api.md"
+   ],
+   "retrievers": [
+    "keyword",
+    "vector"
+   ],
+   "generated": true,
+   "total_s": 7.63,
+   "echoed_context": false,
+   "fabricated_sources": [],
+   "cited_markers": [],
+   "abstained_heuristic": false
+  },
+  {
+   "id": "neg-person",
+   "question": "Who is the chief executive of Fenwick Harbor Logistics?",
+   "answer": "According to the source, the chief executive of Fenwick Harbor Logistics is named \"Fenwick Harbor Logistics\".",
+   "sources": [
+    "harbor_festival.md",
+    "warden_runbook.md",
+    "team_offsite.md"
+   ],
+   "retrievers": [
+    "keyword",
+    "vector"
+   ],
+   "generated": true,
+   "total_s": 7.53,
+   "echoed_context": false,
+   "fabricated_sources": [],
+   "cited_markers": [],
+   "abstained_heuristic": false
+  },
+  {
+   "id": "neg-world",
+   "question": "What is the capital city of Atlantis?",
+   "answer": "According to the source, the capital city of Atlantis is called \"Atlantis\".",
+   "sources": [
+    "harbor_festival.md",
+    "team_offsite.md",
+    "kestrel_station.md"
+   ],
+   "retrievers": [
+    "vector"
+   ],
+   "generated": true,
+   "total_s": 6.98,
+   "echoed_context": false,
+   "fabricated_sources": [],
+   "cited_markers": [],
+   "abstained_heuristic": false
+  }
+ ],
+ "started_utc": "2026-12-21T08:05:30Z",
+ "index": {
+  "status": "ok",
+  "seen": 8,
+  "indexed": 8,
+  "unchanged": 0,
+  "skipped": 0,
+  "errors": 0,
+  "deleted": 0,
+  "chunks": 8,
+  "redactions": 0,
+  "seconds": 1.09
+ },
+ "index_state": {
+  "embedder": "emb:emb:nomic-embed-text-v1.5:b5aac09fd7bd",
+  "semantic": true,
+  "coverage": {
+   "documents_embedded": 8,
+   "documents_total": 8,
+   "complete": true
+  },
+  "profile_model": "nomic-embed-text-v1.5"
+ },
+ "persistence": {
+  "messages": 24,
+  "identical_after_restart": true,
+  "citations_before": 12,
+  "citations_after": 12
+ },
+ "summary": {
+  "positive_questions": 9,
+  "retrieval_ok": 9,
+  "retrieval_at_rank1": 9,
+  "context_delivered": 9,
+  "generated": 9,
+  "correct_answer": 9,
+  "model_cited_the_right_source": 0,
+  "answers_that_echoed_the_prompt": 0,
+  "answers_naming_nonexistent_sources": 0,
+  "negative_questions": 3,
+  "negative_abstained_heuristic": 0,
+  "app_peak_rss_mb": 107.8
+ },
+ "finished_utc": "2026-12-21T08:06:31Z"
+}

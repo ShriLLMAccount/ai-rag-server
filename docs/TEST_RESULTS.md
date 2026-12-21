@@ -96,10 +96,24 @@ provider, hash embeddings:
 These numbers only show that nothing is pathologically slow. Measure on the real machine (see
 [HARDWARE_VALIDATION_REQUIRED.md](HARDWARE_VALIDATION_REQUIRED.md), A5).
 
+## RC3 run (2026-12-21, development container, branch `claude/zen-volta-w0iqkz`)
+
+| What | Result |
+|---|---|
+| Baseline RC2 reproduced here (no Docker daemon) | 364 passed, 2 skipped (the two Docker modules; 15 sandbox tests hide behind them) |
+| RC3, Python 3.13 | **572 passed, 10 skipped** in ≈ 150 s (skips: 8 opt-in live tests, 2 Docker modules). Browser test included (headless Chromium, new admin UI steps). This count assumes the downloaded development models are found (`AIRAG_DEV_MODELS`, default `~/airag-dev-models`) so one real-GGUF-header test runs; without them: 571 passed, 11 skipped |
+| RC3, Python 3.11 | 572 passed, 10 skipped in 157 s |
+| Lint, notebook freshness, secret scan | ruff clean; `build_notebooks.py --check` current; secret scan (tree and history) 0 findings |
+| New test kinds | unit (runtime helpers, grader, notebooks executed with simulated hardware); **mocked HTTP** (Gemini/Ollama/OpenRouter/llama.cpp shapes; llama.cpp ones captured from a real server); **real local HTTP** (loopback fakes: cancellation closes sockets, redirects refused); diagnostics; embedding consistency; batch workflow; bounded worker |
+| **Real local model inference** (opt-in, not in CI) | `tests/live/test_live_local_llamacpp.py`: 5 passed against a real llama.cpp server (SmolLM2-1.7B) and a real embedding server (nomic-embed-text-v1.5); `scripts/real_inference_smoke.py`, `scripts/real_rag_e2e.py`: results in `docs/rc3/results/` |
+| Live external providers (Gemini, OpenRouter, Ollama) | **not run** (3 opt-in tests skipped: no credentials) |
+| Fail-first cross-check (`docs/rc3/results/failfirst_check.py`) | 6 failed on the exact RC2 tree, 6 passed on RC3 |
+| GitHub Actions on RC3 | **not yet run** at the time of writing |
+
 ## Not tested
 
-* Any live inference provider or hosted API; any real model; semantic embedding quality.
-* Kaggle, Colab, GPUs, TPUs; the future local inference laptop.
+* Any live *external* inference provider or hosted API (a real *local* model and embedding model were run in RC3).
+* Kaggle, Colab, GPUs, TPUs; the future local inference laptop; Ollama and vLLM servers.
 * The target Debian 13 laptop; rootless Docker; gVisor.
 * Cloudflare Tunnel, Tailscale, reverse proxies.
 * Real GitHub pushes from the application (push guards are tested against local repositories only).

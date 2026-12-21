@@ -9,8 +9,11 @@ from pydantic import BaseModel, Field
 
 from .. import privacy
 from ..auth.service import User
+from ..config import ConfigError, resolve_secret
 from ..core.audit import audit
 from ..providers.base import ProviderConfig
+from ..providers.diagnostics import diagnose, summarize
+from ..providers.registry import NETWORK_KINDS
 from .deps import admin_user, current_user, get_ctx
 
 router = APIRouter(prefix="/api", tags=["providers"])
@@ -19,16 +22,24 @@ _SAFE_CONFIG_KEYS = {
     "models", "default_model", "timeout_s", "connect_timeout_s", "max_concurrency", "max_retries", "api_key_ref",
     "preset", "native_tags", "capabilities", "daily_request_limit", "queue_timeout_s", "job_deadline_s",
     "max_attempts", "extra_headers", "stream_usage", "trust_env_proxy", "token_delay_ms", "mode", "fail",
-    "fail_after_tokens", "fail_code", "max_context", "notes",
+    "fail_after_tokens", "fail_code", "max_context", "notes", "free_only", "num_ctx", "keep_alive",
+    "embedding_task_type", "embedding_dimensions", "export_ttl_hours",
 }
 
 
 def _public_cfg(cfg: ProviderConfig) -> dict[str, Any]:
     c = {k: v for k, v in cfg.config.items() if k in _SAFE_CONFIG_KEYS}
+    ref = str(cfg.config.get("api_key_ref") or "")
+    try:
+        key_status = "none" if not ref else ("set" if resolve_secret(ref) else "missing")
+    except ConfigError:
+        key_status = "invalid"
     return {
         "id": cfg.id, "kind": cfg.kind, "display_name": cfg.display_name, "locality": cfg.locality,
         "base_url": cfg.base_url, "approved_classifications": cfg.approved_classifications, "enabled": cfg.enabled,
         "priority": cfg.priority, "managed_by": cfg.managed_by, "config": c,
+        # Whether the referenced variable/file resolves for the server process. The secret itself is never returned.
+        "key_status": key_status,
     }
 
 
@@ -42,7 +53,8 @@ async def list_providers(request: Request, user: User = Depends(current_user)) -
         d["availability"] = a.to_dict()
         p = ctx.providers.get(cfg.id) if cfg.enabled else None
         d["capabilities"] = p.capabilities().to_dict() if p else None
-        d["models"] = [m.to_dict() for m in (await p.list_models())] if p and cfg.kind != "openai_compatible" \
+        d["capability_report"] = p.capabilities().report() if p else None
+        d["models"] = [m.to_dict() for m in (await p.list_models())] if p and cfg.kind not in NETWORK_KINDS \
             else (a.models or [m for m in cfg.models])
         d["usage_today"] = ctx.providers.usage_today(cfg.id)
         if cfg.kind == "worker_pool":
@@ -93,6 +105,36 @@ def delete_provider(provider_id: str, request: Request, user: User = Depends(adm
         raise HTTPException(status_code=404, detail="provider not found")
     audit(ctx.db, user.id, "provider_deleted", "provider", provider_id)
     return {"ok": True}
+
+
+class DiagnoseBody(BaseModel):
+    generate: bool = False
+    model: str | None = Field(default=None, max_length=200)
+    embed_model: str | None = Field(default=None, max_length=200)
+
+
+@router.post("/providers/{provider_id}/diagnose")
+async def diagnose_provider(provider_id: str, request: Request, body: DiagnoseBody | None = None,
+                            user: User = Depends(admin_user)) -> dict:
+    """Staged diagnostics (network, auth, discovery, availability, generation, streaming, usage, embeddings).
+
+    Without ``generate`` only discovery-level requests are made. With it, one tiny **synthetic** prompt (never user
+    data) is sent, which may count against a cloud provider's quota; the call is audited. Admin only.
+    """
+    body = body or DiagnoseBody()
+    ctx = get_ctx(request)
+    cfg = ctx.providers.get_config(provider_id)
+    if cfg is None:
+        raise HTTPException(status_code=404, detail="provider not found")
+    if not cfg.enabled:
+        raise HTTPException(status_code=409, detail="provider is disabled")
+    provider = ctx.providers.get(provider_id)
+    if provider is None:
+        raise HTTPException(status_code=404, detail="provider not found")
+    steps = await diagnose(provider, model=body.model, generate=body.generate, embed_model=body.embed_model)
+    audit(ctx.db, user.id, "provider_diagnosed", "provider", provider_id, generate=body.generate)
+    return {"provider_id": provider_id, "steps": [s.to_dict() for s in steps], "summary": summarize(steps),
+            "capability_report": provider.capabilities().report()}
 
 
 @router.post("/providers/{provider_id}/health")

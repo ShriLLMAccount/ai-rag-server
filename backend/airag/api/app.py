@@ -75,11 +75,20 @@ def create_app(ctx: AppContext, *, manage_lifecycle: bool = True, background: bo
     app.state.ctx = ctx
     _common(app)
 
-    from . import routes_admin, routes_auth, routes_chat, routes_code, routes_providers, routes_workflows
+    from . import (
+        routes_admin,
+        routes_auth,
+        routes_batch,
+        routes_chat,
+        routes_code,
+        routes_providers,
+        routes_workflows,
+    )
 
     app.include_router(routes_auth.router)
     app.include_router(routes_chat.router)
     app.include_router(routes_providers.router)
+    app.include_router(routes_batch.router)
     app.include_router(routes_admin.router)
     app.include_router(routes_code.router)
     app.include_router(routes_workflows.router)

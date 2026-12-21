@@ -1,9 +1,11 @@
 # Project status
 
-**Status: Hardened experimental release candidate — development-environment validated; independent external
-review and physical deployment validation pending; no live provider validated.**
+**Status: Experimental inference-enabled release candidate — a real local model (llama.cpp) and a real embedding model
+have run through the application; no external provider, accelerator session or physical deployment has been validated;
+no independent review.**
 
-Version `0.1.0rc2` (audit-hardened; the original implementation is `0.1.0rc1`, commit `821916d`; see
+Version `0.1.0rc3` (built on the audit-hardened `0.1.0rc2`, commit `ab501f8`; the original implementation is `0.1.0rc1`,
+commit `821916d`; see [rc3/RC3_READINESS_REPORT.md](rc3/RC3_READINESS_REPORT.md) and
 [audit/RC2_READINESS_REPORT.md](audit/RC2_READINESS_REPORT.md)). Not production-ready. Built with substantial AI assistance; nothing here has had an
 independent (external) security review. See [KNOWN_ISSUES.md](KNOWN_ISSUES.md) before using it.
 
@@ -31,7 +33,7 @@ Every "tested" claim below refers to runs recorded in [TEST_RESULTS.md](TEST_RES
 | Provider availability indicators, structured errors, explicit fallback | Yes | Integration (simulated + fake HTTP) | Real providers |
 | RAG ingestion: text, Markdown, code, PDF (pypdf), repository indexing with symbols | Yes | Unit/integration | Large real-world corpora |
 | Keyword (SQLite FTS5), vector, hybrid (RRF) retrieval; incremental re-index; deletion; project isolation | Yes | Unit/integration, perf (dev container) | Semantic quality (see next row) |
-| Embeddings | Hash embeddings (lexical, **not semantic**, default); provider embeddings via OpenAI-compatible `/embeddings` | Hash: unit/integration. Provider: mocked HTTP | Any real embedding model |
+| Embeddings | Hash embeddings (lexical, **not semantic**, default); optional provider embeddings (OpenAI-compatible, Ollama, Gemini) with an embedding profile (model, revision, dimensions, prefixes) so incompatible vectors are never compared; resumable re-embedding | Hash: unit/integration. Provider: integration + loopback; **real model (nomic-embed-text-v1.5): evaluated, single model, tiny synthetic corpora** ([rc3/SEMANTIC_RETRIEVAL_EVALUATION.md](rc3/SEMANTIC_RETRIEVAL_EVALUATION.md)) | Large repositories, other models, the target laptop |
 | Secret redaction before indexing and logging | Yes | Unit/integration | — |
 | Pinecone | **Not implemented** (optional in the brief; SQLite is the base) | — | — |
 | Coding workspace: tree, editor (textarea + highlight overlay), upload, ZIP import/export | Yes | Integration, security (traversal, symlinks, bombs), browser | Monaco/code-server (not used; see ADR-007) |
@@ -40,10 +42,12 @@ Every "tested" claim below refers to runs recorded in [TEST_RESULTS.md](TEST_RES
 | Terminal | Command runner in the sandbox only. **No interactive or host terminal** (by design) | Containerized | — |
 | Git: init/clone (https allowlist)/branch/commit/diff/push guards/PR draft | Yes | Integration, security (hostile repo config, hooks) | Real GitHub push (never performed) |
 | Provider registry: discovery, health, capabilities, concurrency, timeouts, bounded retries, usage/quota | Yes | Integration (simulated, fake HTTP, mocked transport) | Real providers |
-| OpenAI-compatible adapter (llama.cpp, Ollama, vLLM, LM Studio, OpenRouter, Gemini compatibility, OpenAI) | Yes | Mocked transport + loopback fake server | **Live-unverified** for every listed server |
+| OpenAI-compatible adapter (llama.cpp, Ollama `/v1`, vLLM, LM Studio, OpenRouter, Gemini compatibility, OpenAI) | Yes | Mocked + loopback; **llama.cpp: real server + real model** (RC3) | Live-unverified for every server except llama.cpp |
+| Native Gemini and Ollama adapters; capability report; `Retry-After`; staged diagnostics (UI, API, CLI, operator script) | Yes (RC3) | Fixtures (documentation-derived) + loopback fakes + tests; opt-in live tests | **Never contacted** (no credentials / binary) |
+| Manual batch jobs (`batch_export` provider, job/result files, import-once) | Yes (RC3) | Real app + real notebook script + fake inference server | Never run in a notebook |
 | Privacy classifications (`public`, `private`, `sensitive`, `local_only`) and routing policies | Yes | Unit/integration | — |
 | Distributed worker protocol (enrollment, leases, fencing, idempotent appends, reaping, revocation) | Yes | Integration, loopback E2E with real worker client + fake inference server | Real notebooks over the internet |
-| Kaggle GPU / Kaggle TPU / Colab notebook templates | Scaffolding | Static checks (cells parse, terms gate, no keepalive) | **Never run on Kaggle or Colab**; model ids, sizes, limits UNVERIFIED |
+| Kaggle GPU / Kaggle TPU / Colab notebooks | Hardware detection, memory pre-flight, one pinned model, smoke test, bounded run; `MODE = "batch"` default (RC3) | Hardware-independent cells **executed** with simulated hardware; KV formula verified against a real llama.cpp run | **Never run on Kaggle or Colab**; no GPU/TPU; policies unread; TPU notebook experimental |
 | Local inference box (future laptop) | Configuration only | Example config validated | Hardware-dependent |
 | Multi-model review orchestration (roles, independent reviews, cross-review, synthesis, budgets, checkpoints, cancel/resume, handoff records, reports) | Yes | Integration (simulated providers) | Review quality with real models |
 | Backups (WAL-consistent), verify, restore, CLI | Yes | Integration, containerized procedure | Target host |

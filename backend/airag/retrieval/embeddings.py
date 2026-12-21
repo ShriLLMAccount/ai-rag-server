@@ -7,15 +7,22 @@
   labelled "simulated embeddings" and say nothing about semantic quality.
 * :class:`ProviderEmbedder` – calls an embeddings endpoint on a configured
   provider (e.g. Ollama ``nomic-embed-text`` or llama.cpp ``--embedding``) and
-  is subject to the same privacy routing rules as chat inference.
+  is subject to the same privacy routing rules as chat inference. These are the
+  genuinely semantic embeddings; they are optional and never loaded in-process.
+
+Vectors from different models, revisions, prefixes or dimensions are not comparable. Every embedder therefore carries
+an :class:`EmbeddingProfile` whose fingerprint is part of the key under which vectors are stored; the retrieval service
+only compares vectors stored under the key of the embedder currently in use.
 """
 
 from __future__ import annotations
 
 import functools
 import hashlib
+import json
 import math
 import re
+from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
@@ -66,6 +73,49 @@ def hash_embed(text: str, dim: int = 256) -> list[float]:
     return [v / norm for v in vec] if norm else vec
 
 
+# Bump when the way chunk text is composed for embedding changes ("path\nsymbol\ntext"): old vectors are then stale.
+INDEX_FORMAT = 2
+
+
+class EmbeddingConsistencyError(Exception):
+    """Vectors that must not be mixed with the stored ones (dimension or shape changed under one key)."""
+
+
+@dataclass(frozen=True)
+class EmbeddingProfile:
+    """Everything that makes two vectors comparable (or not).
+
+    ``fingerprint()`` covers provider, model, revision, normalisation, prefixes, the truncation limit, the text
+    composition format and the *declared* dimensions. The observed dimensions (``dim``) are recorded and enforced
+    separately because they are only known after the first response.
+    """
+
+    provider: str
+    model: str
+    revision: str = ""
+    expected_dim: int = 0       # declared by the operator (0 = unknown)
+    dim: int = 0                # observed
+    normalization: str = "l2"   # applied to stored vectors when they are loaded for search
+    doc_prefix: str = ""
+    query_prefix: str = ""
+    max_chars: int = 6000
+    index_format: int = INDEX_FORMAT
+    semantic: bool = True
+
+    def fingerprint(self) -> str:
+        raw = json.dumps([self.provider, self.model, self.revision, self.expected_dim, self.normalization,
+                          self.doc_prefix, self.query_prefix, self.max_chars, self.index_format], ensure_ascii=True)
+        return hashlib.sha256(raw.encode()).hexdigest()[:12]
+
+    def key(self) -> str:
+        return f"emb:{self.provider}:{self.model}:{self.fingerprint()}"[:200]
+
+    def describe(self) -> dict[str, object]:
+        d: dict[str, object] = dict(asdict(self))
+        d["fingerprint"] = self.fingerprint()
+        return d
+
+
 class Embedder(Protocol):
     key: str
     dim: int
@@ -76,11 +126,43 @@ class Embedder(Protocol):
 class HashEmbedder:
     def __init__(self, dim: int = 256) -> None:
         self.dim = dim
+        # The key is unchanged from RC1/RC2 so an existing hash index is not rebuilt on upgrade.
         self.key = f"hash-v1-{dim}"
         self.semantic = False
+        self.profile = EmbeddingProfile(provider="builtin", model="hash-v1", expected_dim=dim, dim=dim,
+                                        semantic=False)
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
         return [hash_embed(t, self.dim) for t in texts]
+
+    async def embed_query(self, text: str) -> list[float]:
+        return hash_embed(text, self.dim)
+
+
+def validate_vectors(vectors: list[list[float]], expected: int, dim_hint: int, provider_id: str) -> int:
+    """Check a batch of provider vectors and return their dimension. Raises ``ProviderError`` on anything unusable.
+
+    Remote systems are not trusted: ragged or empty vectors, non-finite numbers and a dimension that differs from
+    the declared or previously seen one are refused instead of being stored.
+    """
+    if not vectors:
+        return dim_hint
+    dims = {len(v) for v in vectors}
+    if len(dims) != 1 or 0 in dims:
+        raise ProviderError(ErrorCode.INTERNAL, f"the embedder returned vectors of inconsistent sizes {sorted(dims)}",
+                            provider_id=provider_id)
+    dim = dims.pop()
+    for v in vectors:
+        if not all(math.isfinite(x) for x in v):
+            raise ProviderError(ErrorCode.INTERNAL, "the embedder returned non-finite numbers", provider_id=provider_id)
+    if expected and dim != expected:
+        raise ProviderError(ErrorCode.INTERNAL, f"the embedder returned {dim} dimensions but {expected} were"
+                            " declared (retrieval.embedding_dim); refusing to store incompatible vectors",
+                            provider_id=provider_id)
+    if dim_hint and dim != dim_hint:
+        raise ProviderError(ErrorCode.INTERNAL, f"the embedder now returns {dim} dimensions, earlier {dim_hint}; the"
+                            " model behind this provider changed - rebuild the index", provider_id=provider_id)
+    return dim
 
 
 class ProviderEmbedder:
@@ -90,13 +172,20 @@ class ProviderEmbedder:
     disabling or deleting the provider stops text from being sent immediately (no restart needed).
     """
 
-    def __init__(self, registry: ProviderRegistry, provider_id: str, model: str, dim: int = 0) -> None:
+    def __init__(self, registry: ProviderRegistry, provider_id: str, model: str, dim: int = 0, *,
+                 revision: str = "", doc_prefix: str = "", query_prefix: str = "", max_chars: int = 6000) -> None:
         self.registry = registry
         self.provider_id = provider_id
         self.model = model
         self.dim = dim
-        self.key = f"provider:{provider_id}:{model}"
+        self._base = EmbeddingProfile(provider=provider_id, model=model, revision=revision, expected_dim=dim,
+                                      doc_prefix=doc_prefix, query_prefix=query_prefix, max_chars=max_chars)
+        self.key = self._base.key()
         self.semantic = True
+
+    @property
+    def profile(self) -> EmbeddingProfile:
+        return EmbeddingProfile(**{**asdict(self._base), "dim": self.dim})
 
     def allows(self, classification: str) -> bool:
         cfg = self.registry.get_config(self.provider_id)
@@ -104,18 +193,31 @@ class ProviderEmbedder:
             return False
         return privacy.provider_allows(cfg.approved_classifications, cfg.locality, classification)
 
-    async def embed(self, texts: list[str]) -> list[list[float]]:
+    async def _embed(self, texts: list[str], prefix: str) -> list[list[float]]:
         cfg = self.registry.get_config(self.provider_id)
         provider = self.registry.get(self.provider_id)
         if cfg is None or provider is None or not cfg.enabled:
             raise ProviderError(ErrorCode.UNAVAILABLE, "embedding provider is missing or disabled",
                                 provider_id=self.provider_id)
+        limit = self._base.max_chars
+        prepared = [prefix + t[:limit] for t in texts]
         out: list[list[float]] = []
-        for i in range(0, len(texts), 32):
-            out += await provider.embed(texts[i:i + 32], self.model)
-        if out and not self.dim:
-            self.dim = len(out[0])
+        for i in range(0, len(prepared), 32):
+            part = prepared[i:i + 32]
+            batch = await provider.embed(part, self.model)
+            if len(batch) != len(part):
+                raise ProviderError(ErrorCode.INTERNAL, "embedding count mismatch", provider_id=self.provider_id)
+            self.dim = validate_vectors(batch, self._base.expected_dim, self.dim, self.provider_id)
+            out += batch
         return out
+
+    async def embed(self, texts: list[str]) -> list[list[float]]:
+        """Document-side embeddings (the document prefix, if any, is applied)."""
+        return await self._embed(texts, self._base.doc_prefix)
+
+    async def embed_query(self, text: str) -> list[float]:
+        """Query-side embedding (the query prefix, if any, is applied)."""
+        return (await self._embed([text], self._base.query_prefix))[0]
 
 
 def to_blob(vec: list[float]) -> bytes:
