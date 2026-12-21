@@ -157,7 +157,7 @@ Not reviewed: anything outside the RC3 diff; dependency CVEs (no dependency was 
 
 | Run | Result |
 |---|---|
-| Python 3.13, full suite | 572 passed, 10 skipped, 150 s |
+| Python 3.13, full suite | 572 passed, 10 skipped, 150 s (with the dev models present via `AIRAG_DEV_MODELS`; 571 passed, 11 skipped without, because one real-GGUF-header test skips) |
 | Python 3.11, full suite | 572 passed, 10 skipped, 157 s |
 | Browser walk (headless Chromium, 6 admin tabs + 2 new provider-dialog steps) | passed, no unexpected console problems |
 | Opt-in live tests against real local servers | 5 passed (llama.cpp + embeddings); 3 external-provider tests skipped (no credentials) |

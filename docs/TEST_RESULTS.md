@@ -101,7 +101,7 @@ These numbers only show that nothing is pathologically slow. Measure on the real
 | What | Result |
 |---|---|
 | Baseline RC2 reproduced here (no Docker daemon) | 364 passed, 2 skipped (the two Docker modules; 15 sandbox tests hide behind them) |
-| RC3, Python 3.13 | **572 passed, 10 skipped** in ≈ 150 s (skips: 8 opt-in live tests, 2 Docker modules). Browser test included (headless Chromium, new admin UI steps) |
+| RC3, Python 3.13 | **572 passed, 10 skipped** in ≈ 150 s (skips: 8 opt-in live tests, 2 Docker modules). Browser test included (headless Chromium, new admin UI steps). This count assumes the downloaded development models are found (`AIRAG_DEV_MODELS`, default `~/airag-dev-models`) so one real-GGUF-header test runs; without them: 571 passed, 11 skipped |
 | RC3, Python 3.11 | 572 passed, 10 skipped in 157 s |
 | Lint, notebook freshness, secret scan | ruff clean; `build_notebooks.py --check` current; secret scan (tree and history) 0 findings |
 | New test kinds | unit (runtime helpers, grader, notebooks executed with simulated hardware); **mocked HTTP** (Gemini/Ollama/OpenRouter/llama.cpp shapes; llama.cpp ones captured from a real server); **real local HTTP** (loopback fakes: cancellation closes sockets, redirects refused); diagnostics; embedding consistency; batch workflow; bounded worker |
