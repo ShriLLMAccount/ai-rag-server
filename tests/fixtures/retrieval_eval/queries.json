@@ -1,0 +1,21 @@
+[
+  {"id": "kw-exact-fn", "category": "exact keyword", "query": "compute_total", "expect": ["src/billing/invoice_calculator.py"], "line_contains": "def compute_total"},
+  {"id": "kw-exact-const", "category": "exact keyword", "query": "VISIBILITY_TIMEOUT_SECONDS", "expect": ["src/queue/worker_loop.py"]},
+  {"id": "kw-phrase", "category": "exact keyword", "query": "dead-letter queue export", "expect": ["docs/runbook.md"]},
+  {"id": "cfg-key", "category": "configuration lookup", "query": "idle_timeout_minutes", "expect": ["config/settings.toml", "src/auth/session_store.py"]},
+  {"id": "cfg-nl", "category": "configuration lookup", "query": "what tax rate is configured for billing", "expect": ["config/settings.toml", "src/billing/invoice_calculator.py"]},
+  {"id": "cfg-smtp", "category": "configuration lookup", "query": "smtp host setting", "expect": ["config/settings.toml"]},
+  {"id": "fn-nl-expire", "category": "function identification", "query": "which function expires idle sessions", "expect": ["src/auth/session_store.py"], "line_contains": "def expire_idle_sessions"},
+  {"id": "fn-nl-split", "category": "function identification", "query": "compute total invoice", "expect": ["src/billing/invoice_calculator.py"], "line_contains": "def compute_total"},
+  {"id": "fn-nl-retry", "category": "function identification", "query": "send with retry email", "expect": ["src/notify/email_sender.py"], "line_contains": "def send_with_retry"},
+  {"id": "cls-camel", "category": "function identification", "query": "invoice calculator class", "expect": ["src/billing/invoice_calculator.py"]},
+  {"id": "cls-nl-refund", "category": "function identification", "query": "refund policy eligibility", "expect": ["src/billing/refund_policy.py"], "line_contains": "def is_eligible"},
+  {"id": "cross-flow", "category": "cross-file reasoning", "query": "what happens after an invoice is created", "expect": ["docs/architecture.md", "src/notify/templates.py", "src/queue/worker_loop.py"]},
+  {"id": "cross-retries", "category": "cross-file reasoning", "query": "how many retries before a job goes to the dead letter queue", "expect": ["src/queue/worker_loop.py", "config/settings.toml", "docs/runbook.md"]},
+  {"id": "sem-refund", "category": "conceptual (no shared words)", "query": "time limit for buyers to be reimbursed", "expect": ["src/billing/refund_policy.py"]},
+  {"id": "sem-logout", "category": "conceptual (no shared words)", "query": "when does the system kick out people who walked away", "expect": ["src/auth/session_store.py", "config/settings.toml"]},
+  {"id": "sem-pw", "category": "conceptual (no shared words)", "query": "how complicated must a credential phrase be", "expect": ["src/auth/password_rules.py"]},
+  {"id": "excl-lunch", "category": "unrelated documents", "query": "when is the team lunch", "expect": ["docs/team_lunch.md"], "forbid": ["src/billing/invoice_calculator.py", "src/queue/worker_loop.py"]},
+  {"id": "excl-holiday", "category": "unrelated documents", "query": "how many paid holiday days do employees get", "expect": ["docs/holiday_policy.md"], "forbid": ["src/auth/session_store.py"]},
+  {"id": "excl-none", "category": "no relevant document", "query": "quantum chromodynamics lattice renormalisation", "expect": [], "forbid_any": true}
+]

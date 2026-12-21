@@ -25,18 +25,36 @@ _STOP = {
 }
 
 
-def fts_query(text: str, max_terms: int = 24) -> str:
-    """Build a safe FTS5 MATCH expression (quoted terms OR-ed together)."""
+def fts_query(text: str, max_terms: int = 24, max_joins: int = 16) -> str:
+    """Build a safe FTS5 MATCH expression (quoted terms OR-ed together).
+
+    Besides the words themselves, adjacent words are also tried joined (``smtp host`` -> ``smtp_host`` and
+    ``smtphost``, ``send with retry`` -> ``send_with_retry``). The index tokenizer keeps ``_`` inside tokens and
+    does not split camelCase, so an identifier such as ``smtp_host`` or ``InvoiceCalculator`` is a single token
+    that a natural-language query never matches otherwise. Every term is quoted: query text cannot inject FTS
+    operators.
+    """
+    words = [t for t in _FTS_TOKEN.findall(text.lower()) if t]
     terms = []
     seen = set()
-    for t in _FTS_TOKEN.findall(text.lower()):
+    for t in words:
         if len(t) < 2 or t in _STOP or t in seen:
             continue
         seen.add(t)
         terms.append('"' + t.replace('"', "") + '"')
         if len(terms) >= max_terms:
             break
-    return " OR ".join(terms)
+    joins: list[str] = []
+    for n in (2, 3):
+        for i in range(len(words) - n + 1):
+            parts = words[i:i + n]
+            if any(len(w) < 2 for w in parts):
+                continue
+            for cand in ("_".join(parts), "".join(parts)):
+                if cand not in seen:
+                    seen.add(cand)
+                    joins.append('"' + cand.replace('"', "") + '"')
+    return " OR ".join(terms + joins[:max_joins]) if terms else ""
 
 
 @dataclass
