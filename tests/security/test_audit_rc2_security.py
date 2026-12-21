@@ -540,3 +540,40 @@ def test_corrupt_compressed_tar_is_a_clean_archive_error(tmp_path: Path) -> None
     root.mkdir()
     with pytest.raises(ArchiveError):
         import_archive(str(root), bad)
+
+
+# ---------------------------------------------------------------------------
+# AUD-026: create-only writes must not replace a file that appears after the existence check
+# ---------------------------------------------------------------------------
+def test_no_clobber_write_keeps_a_file_created_in_the_race_window(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from airag.workspace import safefs
+
+    root = tmp_path / "ws"
+    root.mkdir()
+    real_token = safefs.secrets.token_hex
+
+    def racing_token(n: int) -> str:
+        # Runs after the existence check and before the file is published: another writer wins the race.
+        (root / "target.txt").write_bytes(b"the other writer's data")
+        return real_token(n)
+
+    monkeypatch.setattr(safefs.secrets, "token_hex", racing_token)
+    with pytest.raises(FileExistsError):
+        safefs.write_file(str(root), "target.txt", b"mine", overwrite=False)
+    monkeypatch.undo()
+    assert (root / "target.txt").read_bytes() == b"the other writer's data"
+    assert not [p for p in root.iterdir() if p.name.startswith(".airag-tmp-")], "temporary file was left behind"
+
+
+def test_overwrite_and_create_writes_still_work(tmp_path: Path) -> None:
+    from airag.workspace import safefs
+
+    root = tmp_path / "ws"
+    root.mkdir()
+    safefs.write_file(str(root), "d/new.txt", b"one", overwrite=False)
+    assert (root / "d" / "new.txt").read_bytes() == b"one"
+    with pytest.raises(FileExistsError):
+        safefs.write_file(str(root), "d/new.txt", b"two", overwrite=False)
+    safefs.write_file(str(root), "d/new.txt", b"three")  # overwrite is the default
+    assert (root / "d" / "new.txt").read_bytes() == b"three"
+    assert (root / "d" / "new.txt").stat().st_mode & 0o777 == 0o644

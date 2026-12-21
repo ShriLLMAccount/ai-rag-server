@@ -156,7 +156,20 @@ def write_file(root: str, rel: str, data: bytes, *, mode: int = 0o644, create_di
                 fh.flush()
                 os.fchmod(fh.fileno(), mode)
                 os.fsync(fh.fileno())
-            os.replace(tmp, n, src_dir_fd=dfd, dst_dir_fd=dfd)
+            if overwrite:
+                os.replace(tmp, n, src_dir_fd=dfd, dst_dir_fd=dfd)
+            else:
+                try:
+                    # Atomic "create only": link fails with EEXIST if anything appeared since the check above,
+                    # whereas rename would silently replace it.
+                    os.link(tmp, n, src_dir_fd=dfd, dst_dir_fd=dfd, follow_symlinks=False)
+                except (PermissionError, NotImplementedError, OSError) as exc:
+                    if isinstance(exc, FileExistsError) or getattr(exc, "errno", None) not in (errno.EPERM, errno.ENOTSUP,
+                                                                                               errno.EOPNOTSUPP):
+                        raise
+                    os.replace(tmp, n, src_dir_fd=dfd, dst_dir_fd=dfd)  # filesystem without hard links: best effort
+                    return
+                os.unlink(tmp, dir_fd=dfd)
         except BaseException:
             with contextlib.suppress(OSError):
                 os.unlink(tmp, dir_fd=dfd)
