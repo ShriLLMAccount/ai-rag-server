@@ -457,7 +457,9 @@ def test_compose_broker_mounts_only_the_workspaces() -> None:
     assert r.returncode == 0, r.stderr
     broker = json.loads(r.stdout)["services"]["sandbox-broker"]
     targets = {v["target"]: v for v in broker["volumes"]}
-    assert "/data" not in targets, "the broker mounts the whole data directory (database, uploads, backups)"
+    # /data itself may only be an empty tmpfs (the image declares VOLUME /data), never the host data directory.
+    assert targets.get("/data", {}).get("type") in (None, "tmpfs"), \
+        "the broker mounts the whole data directory (database, uploads, backups)"
     assert targets["/data/workspaces"]["source"] == "/srv/airag-test-data/workspaces"
     assert targets["/data/workspaces"].get("read_only") is True
     assert "/var/run/docker.sock" in targets
