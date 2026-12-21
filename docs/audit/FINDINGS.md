@@ -1,0 +1,240 @@
+# Findings register (RC2 audit)
+
+Recorded **before remediation** against baseline `821916d`; statuses updated as work proceeds (see
+[REMEDIATION_TRACKER.md](REMEDIATION_TRACKER.md)). IDs are stable. "Reproduced" means a test or script run
+by this audit demonstrated the behaviour on the unmodified baseline; the evidence is quoted. Nothing here was
+tested against real providers, real cloud-metadata services or other people's infrastructure: all fixtures
+are loopback processes or in-process, all credentials are synthetic and generated at run time.
+
+Severity reflects the intended deployment (one owner, loopback-bound, tunnel optional, sandbox **off** by
+default). *Conditional* means the finding needs a non-default feature (sandbox, embedding provider, ...).
+
+| ID | Sev | Conf | Area | One-line summary | Reproduced |
+|---|---|---|---|---|---|
+| AUD-001 | High | High | Retrieval/files | Indexer follows a directory swapped for a symlink and indexes files outside the workspace | Yes |
+| AUD-002 | High | High | Privacy | Embedding approval gate frozen at startup; revoked/disabled providers keep receiving text | Yes |
+| AUD-006 | High (cond.) | High | Git/sandbox | `.git` config race with a running sandbox executes attacker commands in the app | Yes (≤4 tries) |
+| AUD-003 | Medium | High | Secrets | Credential-like `extra_headers` accepted, stored in clear and shown to every user | Yes |
+| AUD-004 | Medium | High | Privacy/network | Environment proxy used for `local` providers by default | Yes |
+| AUD-005 | Medium | High | Git | Push validates the fetch URL but git pushes to `pushurl`; askpass answers any host | Yes |
+| AUD-008 | Medium (cond.) | High | Sandbox | RW workspace mount is unmetered: container can fill the host disk | Yes (real Docker) |
+| AUD-009 | Medium | High | Auth | Any remote party can lock the owner out of login; shared bucket behind a tunnel | Yes |
+| AUD-011 | Medium | High | Privacy | Review snapshots are not redacted and include credential files | Yes |
+| AUD-013 | Medium | High | Availability | Quadratic regex on model output freezes the process | Yes (7.4 s / 120 KB) |
+| AUD-014 | Medium | High | Availability | Provider responses (SSE line, error body, discovery body, total output) unbounded | Yes |
+| AUD-015 | Medium | High | Data loss | `regenerate` deletes the user's message before validating | Yes |
+| AUD-016 | Medium | High | Backup | Backup can fail its own verification under concurrent writes; restore drops exec bits | Yes |
+| AUD-007 | Low–Med | High | SSRF | Guards miss CGNAT/Tailscale space; provider URLs allow metadata/link-local | Yes |
+| AUD-010 | Low | High | Auth | Password change is not throttled | Yes |
+| AUD-012 | Low | High | Backup | Restore accepts any `data/*` member (forged-backup scope) | Yes |
+| AUD-017 | Low | High | Patches | Edit slipping in after the staleness check is overwritten; rollback errors hidden | Yes |
+| AUD-018 | Low | High | Orchestration | Parallel steps overshoot `max_model_requests` | Yes (3 vs 1) |
+| AUD-019 | Low | High | Robustness | Malformed worker/provider `usage` crashes accounting; stored unsanitised | Yes |
+| AUD-021 | Low | High | Deployment | Compose broker mounts the whole data dir and the full `.env` | Static |
+| AUD-020 | Low | Low | Availability | gzip/xz tar bombs are decompressed fully before limits apply | Not yet |
+| AUD-023 | Perf | Med | Memory | Vector cache bounded by project count, not bytes; ~3× peak while loading | Not yet |
+
+---
+
+## AUD-001 — Indexer reads through swapped directory symlinks (High)
+
+* **Component:** `backend/airag/retrieval/service.py` — `walk_workspace`, `_read_regular_file`, `_index_one`.
+* **Expected:** workspace files are only read through the fd-relative `safefs` helpers that refuse symlinks
+  anywhere in the path (the rest of the code base does this).
+* **Observed:** the indexer lists files with `os.scandir`, later opens the **absolute path** with
+  `O_NOFOLLOW`, which only protects the *last* component. A directory replaced by a symlink between the walk
+  and the read (sandboxed code can do this) makes the indexer read, parse, chunk and store any file the app can
+  read (`/proc/self/environ`, other projects, `airag.db` if small enough), searchable by the project owner.
+* **Reproduction:** `tests/security/test_audit_rc2_security.py::test_indexer_does_not_follow_directory_symlink_swapped_after_walk`
+  — swaps `d/` for a symlink after `_sources` returns. Baseline: canary from an outside file ended up in
+  `chunks.text`.
+* **Consequences:** disclosure of application secrets and other users' files to a user whose sandbox code
+  wins a (widely controllable) race; cross-project read.
+* **Remediation:** read via `safefs.read_file` (fd traversal with `O_NOFOLLOW` per component); treat refusal as
+  a skip. Also bound the `.gitignore` read.
+
+## AUD-002 — Embedding privacy gate is stale and bypasses provider eligibility (High)
+
+* **Component:** `core/context.py` (`embedder_classifications` captured once), `retrieval/embeddings.py`
+  (`ProviderEmbedder` holds a provider object), `retrieval/service.py` (`_index_one`, `search`).
+* **Expected:** SECURITY_MODEL: embedding text "is subject to the same privacy routing rules as chat". Approval
+  revocation, disabling or deleting the provider takes effect immediately.
+* **Observed:** the list of approved classifications is copied at startup, and the embedder keeps the provider
+  object it was built with, so later changes in the admin UI/API are ignored until restart.
+* **Reproduction:** `test_embeddings_stop_when_provider_approval_is_revoked`,
+  `test_query_embedding_stops_when_provider_approval_is_revoked`, `test_embeddings_stop_when_provider_is_disabled`.
+  Baseline: private document text and a private search query reached the embedding endpoint after approval for
+  `private` was revoked and after the provider was disabled.
+* **Consequences:** private/sensitive text sent to a provider the operator believes is no longer approved.
+* **Remediation:** resolve the provider and its approvals from the registry at every use; embed only when the
+  provider is enabled and approved for the data's classification; otherwise skip vectors (keyword search still works).
+
+## AUD-006 — `.git` config race against a running sandbox executes commands in the app (High, conditional)
+
+* **Component:** `gitops/service.py` (`_repo`/`verify_config` then a separate `git` process), `sandbox/spec.py`
+  (`.git` is bind-mounted read-only **only if it exists when the container starts**), `sandbox/service.py`.
+* **Expected:** untrusted repositories/sandboxed code cannot make the app run commands.
+* **Observed:** when a project has no `.git` at execution start (or a `.git` is created later), sandboxed code can
+  create/rewrite `.git/config` and `.gitattributes` concurrently. `verify_config` checks the file, then git is
+  started a few milliseconds later; a flipping writer wins the race and a `filter.*.clean` command runs in the
+  application process (same user, with the app's environment).
+* **Reproduction (script, not committed — probabilistic):** a thread atomically alternates a clean and an evil
+  config while the app loops `git.commit`; the evil `clean` filter touched a marker file on attempt **4**
+  (< 0.1 s). Deterministic regression test: `test_git_refuses_while_unprotected_execution_runs_then_recovers`.
+* **Consequences:** host (app-user) command execution from sandboxed code — a sandbox escape; also reachable by
+  `core.worktree` redirection.
+* **Remediation:** refuse git operations (and `git init/clone`) while an execution that started without a
+  protected `.git` is active; pass `--git-dir/--work-tree` explicitly; also verify `info/attributes`. Executions
+  that started with a read-only `.git` are unaffected.
+
+## AUD-003 — Credential headers stored and exposed through `extra_headers` (Medium)
+
+* **Component:** `providers/openai_compatible.py::_headers`, `api/routes_providers.py` (`_SAFE_CONFIG_KEYS`
+  includes `extra_headers`; `GET /api/providers` returns it to every authenticated user),
+  `providers/registry.py::validate_provider_config`.
+* **Observed:** `PUT` with `extra_headers: {"X-Api-Key": "<key>"}` returns 200; only `authorization`/`cookie` are
+  dropped at send time. The value is stored in plain text in SQLite and returned by the provider list.
+* **Reproduction:** `test_provider_extra_headers_reject_credential_headers[*]`,
+  `test_provider_extra_headers_reject_secret_shaped_values`.
+* **Remediation:** reject credential-named headers and secret-shaped values with an error pointing to
+  `api_key_ref`; hide values from non-admins.
+
+## AUD-004 — Environment proxy is used for local providers (Medium)
+
+* **Component:** `providers/openai_compatible.py` (`trust_env=bool(config.get("trust_env_proxy", True))`).
+* **Observed:** with `HTTP_PROXY` set (and `NO_PROXY` unset), a request to a `locality=local` provider at
+  `127.0.0.1` was sent to the proxy (`GET http://127.0.0.1:<port>/v1/models` seen by the proxy fixture).
+* **Consequences:** `local_only` prompts leave the machine for whatever the proxy is; corporate proxies log them.
+* **Reproduction:** `test_local_provider_ignores_environment_proxy_by_default`.
+* **Remediation:** default `trust_env` to **false** for `local` and `private_remote`; keep it opt-in; keep default
+  true only for `cloud`.
+
+## AUD-005 — Push to an unvalidated `pushurl` (Medium)
+
+* **Component:** `gitops/service.py::push`, `verify_config`, `sanitize`.
+* **Observed:** `push` validates `remote get-url` (fetch URL) but git pushes to `remote.<n>.pushurl` when set,
+  and `verify_config` does not examine it. The askpass script prints the token for **any** prompt.
+* **Reproduction:** `test_push_refuses_unvalidated_pushurl` (a local remote plus a `pushurl` to an unapproved
+  host: baseline invoked `git push`).
+* **Remediation:** validate `get-url --push` and every `remote.*.url|pushurl` key; scope the askpass answer to the
+  approved host.
+
+## AUD-007 — SSRF guards (Low–Medium)
+
+* **Component:** `gitops/service.py::check_remote_url`, `providers/openai_compatible.py::validate_base_url`;
+  `Settings.ssrf_allow_private_provider_urls` exists but **no code reads it**.
+* **Observed:** `is_private`-style tests treat `100.64.0.0/10` (CGNAT; Tailscale) and IPv4-mapped CGNAT as public;
+  provider URLs accept `169.254.169.254`, `fe80::/10`, `0.0.0.0`, `metadata.google.internal`, and loopback/private
+  literals for *cloud* providers.
+* **Reproduced:** `test_git_url_check_rejects_non_global_addresses[100.64.0.7|100.100.100.100|::ffff:100.64.0.1]`,
+  `test_provider_base_url_rejects_metadata_and_internal_targets[*]`. **Rejected sub-claims:** `192.0.0.8`,
+  `::ffff:10.0.0.5`, NAT64 loopback and ULA were already refused.
+* **Remediation:** use `not ip.is_global` (after unwrapping mapped/NAT64/6to4); block link-local, unspecified,
+  multicast, reserved and well-known metadata names for every provider; require public literals for `cloud`;
+  remove the dead setting. DNS-rebinding at connect time is a documented residual risk for provider URLs
+  (admin-configured) and is closed for git by pinning the checked address.
+
+## AUD-008 — Sandbox can fill the host disk through the RW workspace mount (Medium, conditional)
+
+* **Component:** `sandbox/spec.py::container_body`, `sandbox/backends.py::DockerSandbox.run`,
+  `workspace/service.py` (quota only checked on API writes).
+* **Observed (real Docker):** quota 8 MB; one execution wrote **80 MiB** in small files and another a **200 MiB**
+  single file; status `completed`.
+* **Reproduction:** `tests/integration/test_audit_rc2_sandbox.py` (2 failures on baseline).
+* **Remediation:** `RLIMIT_FSIZE` = quota; the broker polls workspace size while running and kills the container
+  with status `quota` when exceeded.
+
+## AUD-009 — Login lock-out is remotely triggerable; shared bucket behind a tunnel (Medium)
+
+* **Component:** `api/routes_auth.py` (`ukey` = username only), `core/context.py` (limiters), `docs/DEPLOYMENT.md`.
+* **Observed:** 10 failed logins for `alice` from two different (proxied) addresses made `alice`'s *correct*
+  password return 429. Also, `trusted_proxies` is empty by default and undocumented in DEPLOYMENT.md, so behind a
+  same-host tunnel every client shares one IP bucket.
+* **Reproduction:** `test_remote_failures_for_a_username_do_not_lock_out_the_owner`,
+  `test_missing_trusted_proxies_with_public_base_url_is_flagged`.
+* **Remediation:** strict limit per (username, client IP); a much higher global per-username ceiling; startup
+  warning and DEPLOYMENT section for `trusted_proxies`.
+
+## AUD-010 — Password change not throttled (Low)
+
+`POST /api/auth/password` verifies the current password with no throttling (`login` limiters are bypassed).
+Reproduced: 12 wrong attempts all returned 403. Fix: reuse the login throttle keyed per user.
+
+## AUD-011 — Review input not redacted (Medium)
+
+* **Component:** `orchestration/runner.py::_snapshot_input`.
+* **Observed:** a file containing an API-key-shaped string and a `.env` were embedded verbatim in the stored review
+  input and therefore sent to reviewer providers; chat attachments and retrieval are redacted and never include
+  credential files.
+* **Reproduction:** `test_review_input_is_redacted_and_secret_files_are_excluded`.
+* **Remediation:** `redact()` the snapshot and skip credential-looking paths with a visible note.
+
+## AUD-012 — Restore accepts arbitrary `data/*` members (Low)
+
+Out of scope for non-forged backups (the manifest is unsigned and documented as such), but restore moved *any*
+`data/<name>` into the data directory, e.g. a crafted `airag.db-wal`. Reproduced
+(`test_restore_rejects_members_outside_the_known_layout`). Fix: restore only `airag.db`, `uploads`,
+`patch-backups`, `workspaces`.
+
+## AUD-013 — Quadratic regex on model output (Medium)
+
+`workspace/patches.py::_FILE_BLOCK` (`<<<FILE …\n(.*?)\nFILE>>>`) rescans to end of input for every unterminated
+opener. Measured: 16 KB → 0.2 s, 64 KB → 3.3 s, 128 KB → 13 s (test input 120 KB → 7.4 s); worker output may be
+400 KB and OpenAI-compatible output is uncapped. `re` holds the GIL, so the whole server stalls. The two fence
+regexes (`diff`, `json`) were measured and are **not** affected. Fix: linear scanner with early exit.
+
+## AUD-014 — Provider responses unbounded (Medium)
+
+`aiter_lines()` buffers a newline-free body entirely (64 MiB consumed, no error); `resp.aread()` reads an error
+body entirely; `r.json()` on discovery/embeddings has no cap and **escapes as `JSONDecodeError`** on malformed
+JSON; streamed output is not capped (400 000 chars stored from a runaway provider). Fix: bounded line/body readers,
+`ProviderError` on violation, per-message output cap with status `interrupted`.
+
+## AUD-015 — `regenerate` loses the user's message (Medium)
+
+`ChatService.regenerate` deletes the trailing assistant message(s) and the user message, then calls `send`, which
+can still fail (missing attachment → 404, retrieval/embedding error). Reproduced: message and previous answer gone.
+Fix: validate first and delete only when the new turn has been accepted.
+
+## AUD-016 — Backup consistency and fidelity (Medium)
+
+`create_backup` hashes each file, later archives it with the pre-computed size; a workspace file changed in between
+(same size) yields an archive whose own `verify_backup` fails (`checksum mismatch`), discovered only at restore.
+Restore also writes every file `0600`, dropping executable bits (mode `0o100600` observed). Fix: hash while
+archiving in one pass (manifest last), fail loudly on shrinkage, preserve the owner-exec bit, verify the result.
+
+## AUD-017 — Patch apply: backup/base race and rollback honesty (Low)
+
+The staleness check, backup read and write are separate steps; an edit between check and backup is overwritten
+(preserved only inside the backup). A failed rollback is swallowed and the patch is still reported "rolled back".
+Fix: compare the backed-up bytes with `base_sha256`; report un-restorable files.
+
+## AUD-018 — Budget overshoot (Low)
+
+`max_model_requests` is checked before and incremented after each call, so `max_parallel` overlapping steps all
+pass. Reproduced: 3 requests with a budget of 1. Fix: reserve a request slot atomically before the call.
+
+## AUD-019 — Malformed `usage` (Low)
+
+`int(usage.get("prompt_tokens"))` raises on non-numeric input (`ValueError`) and astronomically large values
+overflow SQLite; workers' `usage` dicts are stored unfiltered (`{"evil": {...}}` persisted). Fix: whitelist and
+clamp.
+
+## AUD-021 — Compose least privilege (Low, static)
+
+`sandbox-broker` mounts `${AIRAG_HOST_DATA_DIR}:/data:ro` (including `airag.db`) although it only needs
+`workspaces/`, and loads the whole `.env` (provider keys, push token). Fix: mount only `workspaces`, pass only the
+broker token. Validate with `docker compose config`.
+
+## Not yet reproduced / candidates
+
+* **AUD-020** gzip/xz tar bombs decompress fully in `getmembers()` before limits are checked.
+* **AUD-023** vector cache: `VectorCache.max_projects=8` regardless of size; load builds rows → matrix → normalised copy.
+* `safefs.write_file(overwrite=False)` is check-then-`os.replace` (a racing creator is silently replaced).
+
+## Reviewed with no defect found (statically; behaviour covered by existing tests)
+
+Worker lease fencing/pool scoping/enrollment accounting; owner scoping of object IDs in all routers (existing
+64-route matrix); CSRF/Origin/Host handling; cookie attributes; markdown rendering (`textContent`, URL allow-list);
+upload serving (attachment + nosniff, raster-only inline); archive import checks; git config key list for the
+named keys (apart from AUD-005/006); privacy routing for chat (no implicit fallback).

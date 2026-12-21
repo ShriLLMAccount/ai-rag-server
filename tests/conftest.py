@@ -100,3 +100,24 @@ def sse_events(body: str) -> list[dict[str, Any]]:
             if line.startswith("data: "):
                 out.append(json.loads(line[6:]))
     return out
+
+
+def _audit_pending() -> dict[str, str]:
+    """RC2 audit: tests listed in tests/audit_pending.txt reproduce a finding that is not fixed yet."""
+    path = Path(__file__).with_name("audit_pending.txt")
+    out: dict[str, str] = {}
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line and not line.startswith("#"):
+                name, _, finding = line.rpartition(" ")
+                out[name.strip()] = finding
+    return out
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    pending = _audit_pending()
+    for item in items:
+        key = item.name if item.name in pending else getattr(item, "originalname", item.name)
+        if key in pending:
+            item.add_marker(pytest.mark.xfail(strict=True, reason=f"{pending[key]}: finding not fixed yet"))
