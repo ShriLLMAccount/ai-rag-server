@@ -26,7 +26,10 @@ temporary strict-xfail list (`tests/audit_pending.txt`, since deleted) so a fix 
 | AUD-016 | Medium | **fixed** | `test_backup_is_consistent_*`, `test_backup_fails_cleanly_*`, `test_backup_recovers_*`, `test_restore_preserves_executable_bit` | 4e52564, c935549 |
 | AUD-008 | Medium | **fixed** | `tests/integration/test_audit_rc2_sandbox.py` (real Docker) | 274d2ab |
 | AUD-021 | Low | **fixed** | `test_compose_broker_mounts_only_the_workspaces` | this commit |
-| AUD-020 / AUD-023 | Low / Perf | open (candidates) | measure first (see PERFORMANCE_BASELINE.md) | — |
+| AUD-024 | Medium | **fixed** | `test_stream_cut_off_*`, `test_empty_stream_*`, `test_chat_marks_a_truncated_answer_*` | this commit |
+| AUD-025 | Low | **fixed** | `test_disk_full_*` | this commit |
+| AUD-023 | Perf | **fixed** | `tests/unit/test_vector_cache.py`, `test_hash_embed_stability.py` | 8665802 |
+| AUD-020 | Low | open (candidate, not reproduced) | — | — |
 
 Full suite after this group: **318 passed, 0 skipped** (dev container, Python 3.13, Docker daemon + sandbox image
 available, headless Chromium available); ruff clean.

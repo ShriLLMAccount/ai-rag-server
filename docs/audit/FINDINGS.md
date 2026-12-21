@@ -30,7 +30,9 @@ default). *Conditional* means the finding needs a non-default feature (sandbox, 
 | AUD-017 | Low | High | Patches | Edit slipping in after the staleness check is overwritten; rollback errors hidden | Yes |
 | AUD-018 | Low | High | Orchestration | Parallel steps overshoot `max_model_requests` | Yes (3 vs 1) |
 | AUD-019 | Low | High | Robustness | Malformed worker/provider `usage` crashes accounting; stored unsanitised | Yes |
-| AUD-021 | Low | High | Deployment | Compose broker mounts the whole data dir and the full `.env` | Static |
+| AUD-021 | Low | High | Deployment | Compose broker mounts the whole data dir and the full `.env` | Yes (rendered compose) |
+| AUD-024 | Medium | High | Providers | A stream that ends without `[DONE]`/`finish_reason` is stored as a complete answer (truncated or empty) | Yes |
+| AUD-025 | Low | High | Reliability | Disk-full `OSError` escapes as an anonymous 500 on writes and uploads | Yes |
 | AUD-020 | Low | Low | Availability | gzip/xz tar bombs are decompressed fully before limits apply | Not yet |
 | AUD-023 | Perf | Med | Memory | Vector cache bounded by project count, not bytes; ~3× peak while loading | Not yet |
 
@@ -230,10 +232,28 @@ clamp.
 `workspaces/`, and loads the whole `.env` (provider keys, push token). Fix: mount only `workspaces`, pass only the
 broker token. Validate with `docker compose config`.
 
+## AUD-024 — Truncated or empty streams stored as complete answers (Medium)
+
+Found by the reliability pass (not by reading the code). `OpenAICompatibleProvider.stream_chat` yielded `done`
+after the line iterator ended, whether or not the server had signalled completion. A connection that ends after
+`"Hello wor"` produced a *complete* message `Hello wor`; an empty 200 body produced a *complete* empty message
+(probe output on the baseline: `[('delta','Hello '), ('delta','wor'), ('done','','stop')]` and `[('done','','stop')]`).
+Fix: completion requires a `finish_reason` or `[DONE]`; EOF with partial output raises a non-retryable error with
+`started_output=True` (chat marks the message `interrupted` and keeps the text); EOF with no output is a retryable
+`unavailable` error (bounded retries, then explicit fallbacks only). Tests: `test_stream_cut_off_*`,
+`test_empty_stream_*`, `test_cleanly_finished_streams_still_complete`, `test_chat_marks_a_truncated_answer_*`.
+
+## AUD-025 — Disk-full errors surface as anonymous 500s (Low)
+
+`OSError(ENOSPC)` from workspace writes, uploads and patch/archive operations was not handled anywhere
+(`unhandled error ... 500 internal server error`). A full disk is an operator-actionable condition. Fix: an
+app-level handler answers `507` with a clear message for ENOSPC/EDQUOT; upload cleanup of the partial file was
+already correct and is now covered by a test. Tests: `test_disk_full_*`.
+
 ## Not yet reproduced / candidates
 
 * **AUD-020** gzip/xz tar bombs decompress fully in `getmembers()` before limits are checked.
-* **AUD-023** vector cache: `VectorCache.max_projects=8` regardless of size; load builds rows → matrix → normalised copy.
+* **AUD-023** *(now reproduced and fixed, see PERFORMANCE_COMPARISON.md)* vector cache: `VectorCache.max_projects=8` regardless of size; 100k × 768-d needed 967 MB peak for a 307 MB matrix.
 * `safefs.write_file(overwrite=False)` is check-then-`os.replace` (a racing creator is silently replaced).
 
 ## Reviewed with no defect found (statically; behaviour covered by existing tests)

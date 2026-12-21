@@ -297,6 +297,7 @@ class OpenAICompatibleProvider(Provider):
     async def stream_chat(self, req: ChatRequest, cancel: asyncio.Event) -> AsyncIterator[StreamEvent]:
         payload = self._payload(req, stream=True)
         started = False
+        finished = False  # a finish_reason or [DONE] was seen: the server says the answer is complete
         finish_reason = "stop"
         timeout = req.timeout_s or self.cfg.timeout_s
         try:
@@ -316,6 +317,7 @@ class OpenAICompatibleProvider(Provider):
                         continue
                     data = line[5:].strip()
                     if data == "[DONE]":
+                        finished = True
                         break
                     try:
                         chunk = json.loads(data)
@@ -337,6 +339,15 @@ class OpenAICompatibleProvider(Provider):
                         if choice.get("finish_reason"):
                             # keep reading: a trailing usage chunk may follow
                             finish_reason = str(choice["finish_reason"])
+                            finished = True
+            if not finished:
+                # EOF with neither a finish_reason nor [DONE]: the connection ended early. Reporting this as a
+                # completed answer would store a silently truncated (or empty) message as "complete".
+                if started:
+                    raise ProviderError(ErrorCode.UNAVAILABLE, "the stream ended before the provider finished"
+                                        " the answer", provider_id=self.id, retryable=False, started_output=True)
+                raise ProviderError(ErrorCode.UNAVAILABLE, "the provider closed the stream without an answer",
+                                    provider_id=self.id, retryable=True, started_output=False)
             yield StreamEvent(type="done", finish_reason=finish_reason)
         except ProviderError:
             raise

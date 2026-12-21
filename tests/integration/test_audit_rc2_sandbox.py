@@ -93,3 +93,23 @@ def test_normal_execution_inside_quota_still_works(sbx) -> None:
     d = _run(ctx, pid, "echo hello > out.txt && cat out.txt")
     assert d["status"] == "completed" and d["exit_code"] == 0
     assert "hello" in d["output"]
+
+
+def test_cancel_removes_the_container_and_ends_the_execution(sbx) -> None:
+    ctx, pid, root = sbx
+
+    async def go() -> str:
+        d = ctx.executions.request(pid, command="sleep 60", user_id="u")
+        for _ in range(100):  # wait until the container exists
+            if ctx.executions.get(pid, d["id"]).get("container_id"):
+                break
+            await asyncio.sleep(0.05)
+        await ctx.executions.cancel(pid, d["id"], "u")
+        await ctx.executions.wait(d["id"], timeout=30)
+        return d["id"]
+
+    eid = asyncio.run(go())
+    assert ctx.executions.get(pid, eid)["status"] in ("cancelled", "failed")
+    left = subprocess.run(["docker", "ps", "-a", "-q", "--filter", f"label=airag.execution={eid}"],
+                          capture_output=True, text=True, check=False).stdout.strip()
+    assert left == "", "a cancelled execution left its container behind"
