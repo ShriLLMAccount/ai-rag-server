@@ -229,6 +229,26 @@ def test_backup_is_consistent_when_a_workspace_file_changes_while_it_is_written(
     assert info["ok"] is True
 
 
+def test_backup_fails_cleanly_when_a_file_keeps_shrinking(app_ctx, tmp_path: Path,
+                                                          monkeypatch: pytest.MonkeyPatch) -> None:
+    client, ctx = app_ctx
+    pid = _project(client)
+    _put(client, pid, "live.txt", "a" * 4096)
+    root = ctx.settings.workspaces_dir / pid
+    real_add = tarfile.TarFile.addfile
+
+    def shrinking_add(self: tarfile.TarFile, tarinfo: tarfile.TarInfo, fileobj: Any = None) -> None:
+        if tarinfo.name.endswith("/live.txt"):
+            (root / "live.txt").write_text("tiny")  # shorter than the size already announced
+        real_add(self, tarinfo, fileobj)
+
+    monkeypatch.setattr(tarfile.TarFile, "addfile", shrinking_add)
+    out = tmp_path / "b.tar.gz"
+    with pytest.raises(backup.BackupError, match="changed while"):
+        backup.create_backup(ctx.settings, out)
+    assert not out.exists() and not list(tmp_path.glob("*.partial")), "a failed backup left files behind"
+
+
 def test_restore_preserves_executable_bit(app_ctx, tmp_path: Path) -> None:
     client, ctx = app_ctx
     pid = _project(client)

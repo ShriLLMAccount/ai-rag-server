@@ -2,8 +2,3 @@
 # Each fix commit deletes its lines. Format: <test function name or full name with [param]> <finding id>
 test_many_small_writes_are_stopped_at_the_workspace_quota AUD-008
 test_a_single_huge_file_is_capped AUD-008
-test_remote_failures_for_a_username_do_not_lock_out_the_owner AUD-009
-test_password_change_attempts_are_throttled AUD-010
-test_restore_rejects_members_outside_the_known_layout AUD-012
-test_backup_is_consistent_when_a_workspace_file_changes_while_it_is_written AUD-016
-test_restore_preserves_executable_bit AUD-016

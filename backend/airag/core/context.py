@@ -41,6 +41,9 @@ class AppContext:
     started: bool = False
     # Failed worker authentications per client IP (slows token guessing; tokens are 256-bit anyway).
     worker_auth_limiter: SlidingWindowLimiter = field(default_factory=lambda: SlidingWindowLimiter(30, 60))
+    # Ceiling on failed logins for one username from ALL sources (distributed guessing); the strict limit is per
+    # (username, client). Kept high so an anonymous party cannot lock the owner out.
+    login_user_global_limiter: SlidingWindowLimiter = field(default_factory=lambda: SlidingWindowLimiter(50, 300))
 
     # Late-bound services (set in build_context to avoid import cycles)
     workspace: Any = None
@@ -128,7 +131,8 @@ def build_context(settings: Settings) -> AppContext:
         generations=generations,
         chat=chat,
         login_limiter=SlidingWindowLimiter(settings.login_max_failures, settings.login_window_s),
-        login_user_limiter=SlidingWindowLimiter(settings.login_max_failures * 2, settings.login_window_s),
+        login_user_limiter=SlidingWindowLimiter(settings.login_max_failures, settings.login_window_s),
+        login_user_global_limiter=SlidingWindowLimiter(settings.login_max_failures * 10, settings.login_window_s),
         api_limiter=SlidingWindowLimiter(settings.api_rate_per_minute, 60),
         worker_limiter=SlidingWindowLimiter(600, 60),  # per authenticated worker
     )
