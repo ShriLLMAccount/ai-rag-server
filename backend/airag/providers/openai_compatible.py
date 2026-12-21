@@ -214,6 +214,7 @@ def _model_info_from_entry(m: dict[str, Any]) -> ModelInfo | None:
 
 class OpenAICompatibleProvider(Provider):
     kind = "openai_compatible"
+    SCHEMA_REQUESTS = True
 
     def __init__(self, cfg: ProviderConfig, *, transport: httpx.AsyncBaseTransport | None = None) -> None:
         super().__init__(cfg)
@@ -395,6 +396,9 @@ class OpenAICompatibleProvider(Provider):
             payload["seed"] = req.params.seed
         if stream and self.cfg.config.get("stream_usage", True):
             payload["stream_options"] = {"include_usage": True}
+        if req.response_schema:
+            payload["response_format"] = {"type": "json_schema", "json_schema": {
+                "name": "answer", "strict": True, "schema": req.response_schema}}
         # Model-specific generation settings from configuration (non-secret).
         for k, v in (model_settings.get("generation") or {}).items():
             if self.free_only and k in ("models", "route", "provider", "transforms"):

@@ -72,31 +72,40 @@ class Hit:
     score: float
     sources: dict[str, float] = field(default_factory=dict)
     metadata: dict[str, Any] = field(default_factory=dict)
+    title: str = ""
+    document_sha256: str = ""
+    outdated: str = ""  # why the document says about itself that it is not current
 
     def citation(self) -> dict[str, Any]:
+        """The stored record of this passage. ``chunk_id`` changes with every re-index of the document; the document
+        id, its content hash and the excerpt (added by ``assemble_context``) are what stays meaningful."""
         return {
             "chunk_id": self.chunk_id,
             "document_id": self.document_id,
+            "document_sha256": self.document_sha256,
             "project_id": self.project_id,
             "path": self.path,
+            "title": self.title,
             "start_line": self.start_line,
             "end_line": self.end_line,
             "symbol": self.symbol,
             "score": round(self.score, 5),
             "retrievers": sorted(self.sources),
             "page": self.metadata.get("page"),
+            "outdated": self.outdated,
         }
 
 
 _CHUNK_SQL = (
     "SELECT c.id, c.document_id, c.project_id, c.path, c.text, c.start_line, c.end_line, c.symbol, c.kind,"
-    " c.metadata_json, d.classification FROM chunks c JOIN documents d ON d.id = c.document_id"
+    " c.metadata_json, d.classification, d.title, d.sha256 FROM chunks c JOIN documents d ON d.id = c.document_id"
 )
 
 
 def _row_hit(r: Any, score: float, source: str) -> Hit:
     return Hit(r["id"], r["document_id"], r["project_id"], r["path"], r["text"], r["start_line"], r["end_line"],
-               r["symbol"], r["kind"], r["classification"], score, {source: score}, loads(r["metadata_json"], {}))
+               r["symbol"], r["kind"], r["classification"], score, {source: score}, loads(r["metadata_json"], {}),
+               r["title"], r["sha256"])
 
 
 class VectorCache:
@@ -173,7 +182,7 @@ class VectorCache:
 
 _KEYWORD_SQL = (
     "SELECT c.id, c.document_id, c.project_id, c.path, c.text, c.start_line, c.end_line, c.symbol, c.kind,"
-    " c.metadata_json, d.classification, bm25(chunks_fts, 1.0, 0.6, 1.5) AS rank"
+    " c.metadata_json, d.classification, d.title, d.sha256, bm25(chunks_fts, 1.0, 0.6, 1.5) AS rank"
     " FROM chunks_fts JOIN chunks c ON c.id = chunks_fts.rowid JOIN documents d ON d.id = c.document_id"
     " WHERE chunks_fts MATCH ? AND c.project_id IN (@MARKS@) ORDER BY rank LIMIT ?"
 )

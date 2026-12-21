@@ -249,8 +249,10 @@ def test_the_exported_job_contains_the_context_the_chat_pipeline_assembled(app_c
                                                   "model": "qwen-test", "classification": "public"}).json()["id"]
     body = client.post(f"/api/conversations/{cid}/messages", json={"content": "zebra-falcon?", "stream": False}).json()
     job = json.loads(client.get(f"/api/batch/jobs/{_job_id(body)}/file").text)
-    system = job["input"]["messages"][0]["content"]
-    assert "zebra-falcon is blue" in system and "UNTRUSTED" in system
+    # Since 0.1.0rc4 the sources stand in front of the question instead of in the system message (measured to work
+    # better with small models, and document text no longer has the system message's authority).
+    system, user = (job["input"]["messages"][i]["content"] for i in (0, -1))
+    assert "zebra-falcon is blue" in user and "UNTRUSTED" in user and "zebra-falcon" not in system
     assert job["classification"] == "public"
 
 

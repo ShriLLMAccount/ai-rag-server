@@ -16,7 +16,7 @@ const INLINE = [
   { re: /(?<![\w_])_([^_\n]+)_(?![\w_])/, make: (m, ctx) => wrap("em", m[1], ctx) },
   { re: /~~([^~\n]+)~~/, make: (m, ctx) => wrap("del", m[1], ctx) },
   { re: /\[([^\]\n]+)\]\(([^)\s]+)\)/, make: (m, ctx) => link(m[1], m[2], ctx) },
-  { re: /\[(\d{1,3})\](?!\()/, make: (m, ctx) => citation(m[1], ctx) },
+  { re: /\[(\d{1,3}(?:\s*[,;]\s*\d{1,3})*)\](?!\()/, make: (m, ctx) => citations(m[1], ctx) },
 ];
 
 function wrap(tag, inner, ctx) { const e = el(tag); renderInline(inner, e, ctx); return e; }
@@ -31,12 +31,25 @@ function link(label, url, ctx) {
   return a;
 }
 
+const CITE_TITLES = {
+  confirmed: "The source states this", unconfirmed: "The source was provided, but it was not confirmed that it states this",
+  invalid: "The model named a source that does not exist",
+};
+
+function citations(list, ctx) {
+  const frag = document.createDocumentFragment();
+  for (const n of list.split(/\s*[,;]\s*/)) frag.append(citation(n, ctx));
+  return frag;
+}
+
 function citation(n, ctx) {
   if (!ctx || !ctx.onCitation) return text(`[${n}]`);
-  const b = el("button", "cite");
+  // Whether this occurrence was confirmed; undefined while streaming and for answers that were never checked.
+  const state = ctx.citationState ? ctx.citationState(Number(n)) : undefined;
+  const b = el("button", state ? `cite ${state}` : "cite");
   b.type = "button";
   b.textContent = `[${n}]`;
-  b.title = `Show source ${n}`;
+  b.title = `Source ${n}. ${CITE_TITLES[state] || "Not checked"}`;
   b.addEventListener("click", () => ctx.onCitation(Number(n)));
   return b;
 }

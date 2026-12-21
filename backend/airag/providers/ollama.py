@@ -203,6 +203,8 @@ class OllamaProvider(OpenAICompatibleProvider):
                                    "stream": True, "options": self._options(req)}
         if self.cfg.config.get("keep_alive") is not None:
             payload["keep_alive"] = self.cfg.config["keep_alive"]
+        if req.response_schema:
+            payload["format"] = req.response_schema
         started = finished = False
         finish_reason = "stop"
         usage: dict[str, Any] = {}

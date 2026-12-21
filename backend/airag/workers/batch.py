@@ -24,7 +24,9 @@ import re
 import secrets
 from typing import Any
 
-from ..db import Database, dumps, new_id, now
+from ..db import Database, dumps, loads, new_id, now
+from ..grounding.answer import ground
+from ..grounding.modes import GENERAL
 from ..providers.base import clean_usage
 
 JOB_FORMAT = "airag-batch-job/1"
@@ -153,10 +155,17 @@ def import_result(db: Database, owner_id: str, job_id: str, raw: bytes) -> dict[
     if row["expires_at"] <= now():
         db.execute("UPDATE batch_jobs SET status = 'expired' WHERE id = ? AND status = 'exported'", (job_id,))
         raise BatchError("this job has expired; export a new one", 410)
-    msg = db.one("SELECT id, conversation_id FROM messages WHERE id = ?", (row["message_id"],))
+    msg = db.one("SELECT id, conversation_id, created_at, citations_json, grounding_json FROM messages WHERE id = ?",
+                 (row["message_id"],))
     if msg is None or msg["conversation_id"] != row["conversation_id"]:
         raise BatchError("the message this job was exported for no longer exists", 409)
     fields = validate_result(raw, row)
+    # The answer gets the same check as one that was generated directly; a strict one shows confirmed statements only.
+    pending = loads(msg["grounding_json"], None) or {}
+    question = db.scalar("SELECT content FROM messages WHERE conversation_id = ? AND role = 'user' AND created_at <= ?"
+                         " ORDER BY created_at DESC, rowid DESC LIMIT 1", (msg["conversation_id"], msg["created_at"]), "")
+    text, report = ground(pending.get("mode") or GENERAL, question, fields["text"], loads(msg["citations_json"], []),
+                          earlier=pending.get("earlier") or "")
     with db.tx() as c:
         cur = c.execute(
             "UPDATE batch_jobs SET status = 'imported', imported_at = ?, result_digest = ?, result_chars = ?"
@@ -172,7 +181,7 @@ def import_result(db: Database, owner_id: str, job_id: str, raw: bytes) -> dict[
         routing["imported_batch"] = {"job_id": job_id, "worker": fields["worker"], "result_digest": fields["digest"],
                                      "note": "imported from a manually run notebook; treated as untrusted model output"}
         c.execute("UPDATE messages SET content = ?, status = 'complete', error = NULL, usage_json = ?,"
-                  " routing_json = ?, updated_at = ? WHERE id = ?",
-                  (fields["text"], dumps(fields["usage"]), dumps(routing), now(), row["message_id"]))
-    return {"job_id": job_id, "message_id": row["message_id"], "chars": len(fields["text"]),
+                  " routing_json = ?, grounding_json = ?, updated_at = ? WHERE id = ?",
+                  (text, dumps(fields["usage"]), dumps(routing), dumps(report), now(), row["message_id"]))
+    return {"job_id": job_id, "message_id": row["message_id"], "chars": len(fields["text"]), "grounding": report,
             "finish_reason": fields["finish_reason"], "usage": fields["usage"]}

@@ -1,0 +1,150 @@
+// How an answer relates to its sources: summary line, statement check, retrieved passages, diagnostics.
+import { badge, clear, h } from "./ui.js";
+
+export const MODES = [
+  { value: "general", label: "General chat", hint: "Your documents are not used." },
+  { value: "assisted", label: "Assisted", hint: "Uses your documents and the model's general knowledge. Statements found in the documents are marked." },
+  { value: "strict", label: "Strict", hint: "Only statements confirmed in your documents are shown." },
+];
+
+const REASONS = {
+  no_project: "no project", no_documents: "no indexed documents", no_results: "nothing related found",
+  not_mentioned: "the documents never mention it", model_abstained: "the passages do not state it",
+  nothing_supported: "the draft could not be confirmed", off_topic: "the passages are about something else",
+  verification_failed: "the check failed",
+};
+const CLAIM = {
+  supported: ["ok", "confirmed"], uncertain: ["warn", "uncertain"], unsupported: ["error", "not in the documents"],
+  not_a_claim: ["muted", "not checked"],
+};
+const STATE = {
+  moved: ["info", "document changed, passage unchanged"], changed: ["warn", "passage changed since this answer"],
+  deleted: ["warn", "document no longer in the project"], unknown: ["muted", "older answer: no stored copy to compare"],
+};
+
+const count = (g, status) => (g.claims || []).filter((c) => c.status === status).length;
+
+/** Per number, the states of its occurrences in text order; the renderer asks once per citation it draws. */
+export function citationStates(g) {
+  const states = g && g.markers && g.markers.states;
+  if (!states) return undefined;
+  const queue = new Map();
+  for (const [n, s] of states) queue.set(n, [...(queue.get(n) || []), s]);
+  return (n) => (queue.get(n) || []).shift();
+}
+
+/** One line under an answer. `null` when there is nothing to say (general chat, user messages, old answers). */
+export function summary(m, onOpen) {
+  const g = m.grounding;
+  if (!g || g.mode === "general") return null;
+  const ok = count(g, "supported");
+  const total = ok + count(g, "uncertain") + count(g, "unsupported");
+  const held = (g.withheld || []).length;
+  const old = (g.notices || []).some((n) => n.kind === "outdated" && n.used);
+  const why = REASONS[g.reason] || "";
+  const states = {
+    answered: ["ok", "Confirmed", "every statement was found in your documents"],
+    partial: ["warn", "Partly confirmed", held ? `${held} statement${held > 1 ? "s" : ""} withheld` : "part of the question is not covered"],
+    quoted: ["warn", "Closest passage", why], abstained: ["muted", "Not answered", why],
+    supported: [ok === total ? "ok" : "info", "Checked", `${ok} of ${total} statements found in your documents`],
+    mixed: ["warn", "Checked", `${ok} of ${total} statements found in your documents`],
+    unsupported: ["warn", "Not from your documents", total ? "no statement could be confirmed" : "there was nothing to check"],
+    no_sources: ["warn", "Not from your documents", "nothing related was found"],
+    pending: ["muted", "Not checked yet", "the answer is checked when the result is imported"],
+    check_failed: ["warn", "Not checked", "the check failed"], not_checked: ["muted", "Not checked", "the answer did not finish"],
+  };
+  const [kind, label, detail] = states[g.outcome] || ["muted", g.outcome, ""];
+  return h("div", { class: "grounding small", dataset: { outcome: g.outcome } },
+    badge(`${g.mode === "strict" ? "Strict" : "Assisted"}: ${label}`, kind), h("span", { class: "muted" }, detail),
+    (g.conflicts || []).length ? badge("documents disagree", "warn") : null,
+    old ? badge("uses an outdated document", "warn") : null,
+    h("button", { class: "link", onclick: onOpen }, "Details"));
+}
+
+function where(c) {
+  const at = c.start_line ? `lines ${c.start_line}-${c.end_line}` : (c.page ? `page ${c.page}` : "");
+  return [h("code", {}, c.path), " ", h("span", { class: "muted small" }, at)];
+}
+
+function claimEl(c) {
+  const [kind, label] = CLAIM[c.status] || CLAIM.not_a_claim;
+  return h("div", { class: "claim" }, h("div", {}, badge(label, kind), " ", c.text),
+    (c.sources || []).map((s) => h("blockquote", { class: "small" }, `[${s.n}] `, s.quote,
+      s.lines ? h("span", { class: "muted" }, ` (line ${s.lines[0]})`) : null)),
+    (c.issues || []).map((i) => h("div", { class: "muted small" }, i)));
+}
+
+function section(title, open, ...children) {
+  return h("details", { open }, h("summary", {}, title), ...children);
+}
+
+function sourceEl(c, g, highlighted) {
+  const cited = ((g && g.markers && g.markers.valid) || []).includes(c.n);
+  const confirms = ((g && g.claims) || []).some((x) => x.status === "supported" && (x.sources || []).some((s) => s.n === c.n));
+  const notices = ((g && g.notices) || []).filter((x) => x.n === c.n);
+  const state = STATE[c.state];
+  return h("div", { class: `source ${highlighted ? "highlight" : ""}`, dataset: { n: c.n } },
+    h("div", {}, badge(`[${c.n}]`), " ", ...where(c), " ",
+      g ? (confirms ? badge("confirms a statement", "ok") : (cited ? badge("named by the model, not confirmed", "warn") : badge("found, not used", "muted"))) : null,
+      state ? badge(state[1], state[0]) : null),
+    c.kind === "attachment" ? h("div", { class: "muted small" }, "attached file") : null,
+    c.symbol ? h("div", { class: "muted small" }, `section or symbol: ${c.symbol}`) : null,
+    c.now ? h("div", { class: "muted small" }, "now at ", ...where(c.now)) : null,
+    notices.map((x) => h("div", { class: "warn-box small" }, x.kind === "outdated"
+      ? `The document describes itself as not current: “${x.detail}”`
+      : `Contains text addressed to an AI assistant. It was ignored as evidence: “${x.detail}”`)),
+    c.text || c.snippet ? h("details", { open: highlighted }, h("summary", { class: "small" }, "Passage as given to the model"),
+      h("pre", { class: "snippet" }, c.text || c.snippet)) : null);
+}
+
+function diagnostics(m) {
+  const r = m.routing || {};
+  const s = r.retrieval || {};
+  const last = (r.attempts || []).at(-1) || {};
+  const ms = (x) => (x === undefined || x === null ? null : (x >= 1000 ? `${(x / 1000).toFixed(1)} s` : `${Math.round(x)} ms`));
+  const rows = [
+    ["Answered by", r.answered_by === "application" ? "the application, without asking a model" : [m.provider_id, m.model].filter(Boolean).join(" / ")],
+    ["Search", s.mode ? `${s.mode}, ${s.found ?? "?"} passages found${s.with_previous_question ? ", together with your previous question" : ""}` : "not used"],
+    ["Meaning-based search", s.mode ? (s.vector_skipped || (s.embedder_semantic ? "yes" : "no: the built-in embedder only compares words")) : null],
+    ["Passages given to the model", (r.prompt || {}).sources], ["Prompt size (estimate)", r.prompt && r.prompt.estimated_tokens ? `${r.prompt.estimated_tokens} of ${r.prompt.window} tokens` : null],
+    ["Earlier messages left out", (r.prompt || {}).history_omitted || null], ["Notes", ((r.prompt || {}).notes || []).join("; ") || null],
+    ["Search time", ms(s.ms)], ["First output after", ms(last.first_token_ms)], ["Model time", ms(last.ms)],
+    ["Check time", ms((m.grounding || {}).ms)],
+  ].filter(([, v]) => v !== null && v !== undefined && v !== "");
+  return h("table", { class: "small diag" }, rows.map(([k, v]) => h("tr", {}, h("th", {}, k), h("td", {}, String(v)))));
+}
+
+/** Fill the side panel for message `m`; `n` is the source to highlight. */
+export function renderEvidence(box, m, n) {
+  clear(box);
+  box.hidden = false;
+  const g = m.grounding && m.grounding.mode !== "general" ? m.grounding : null;
+  const cites = m.citations || [];
+  box.append(h("div", { class: "row" }, h("strong", {}, "Sources and evidence"), h("span", { class: "spacer" }),
+    h("button", { class: "link", onclick: () => { box.hidden = true; } }, "Close")));
+  box.append(h("p", { class: "muted small" }, "Retrieved text is treated as untrusted data, not instructions."
+    + (g ? " The check compares words, names and numbers. It finds invented details, but it does not prove that a statement is right." : "")));
+  if (g) {
+    for (const c of g.conflicts || []) {
+      box.append(h("div", { class: "warn-box small" }, "Your documents disagree: ",
+        c.sources.map((s, i) => [i ? " / " : "", `[${s.n}] “${s.quote}”`])));
+    }
+    const invalid = (g.markers && g.markers.invalid) || [];
+    if (invalid.length) box.append(h("div", { class: "warn-box small" }, `The model named sources that do not exist: ${invalid.map((x) => `[${x}]`).join(" ")}`));
+    const claims = (g.claims || []).filter((c) => c.status !== "not_a_claim" || c.issues);
+    if (claims.length) box.append(section(`Statements (${claims.length})`, n === null, claims.map(claimEl)));
+    if ((g.withheld || []).length) {
+      box.append(section(`Withheld from the answer (${g.withheld.length})`, false,
+        h("p", { class: "muted small" }, "The model wrote these statements, but your documents do not confirm them. Do not rely on them."),
+        g.withheld.map(claimEl)));
+    }
+    if ((g.closest || []).length) {
+      box.append(section("Closest passages", true, g.closest.map((q) => h("blockquote", { class: "small" }, `[${q.n}] ${q.quote}`))));
+    }
+  }
+  if (cites.length) box.append(section(`Retrieved passages (${cites.length})`, true, cites.map((c) => sourceEl(c, g, n === c.n))));
+  else box.append(h("p", { class: "muted" }, "No passages were retrieved for this answer."));
+  box.append(section("How this answer was made", false, diagnostics(m)));
+  const hit = n !== null && box.querySelector(`.source[data-n="${n}"]`);
+  if (hit) setTimeout(() => hit.scrollIntoView({ block: "nearest" }), 0);
+}

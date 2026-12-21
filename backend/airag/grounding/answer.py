@@ -1,0 +1,273 @@
+"""From a model's draft to a grounded answer.
+
+``ground`` is the single entry point after generation. In assisted mode it only describes the answer; in strict mode it
+also composes it: statements confirmed in the sources are kept, with the number of the source that confirms them, and
+everything else is withheld and reported. If nothing is left, the closest passage is quoted when it clearly is about the
+question; otherwise the application says that it cannot answer, and why.
+
+The report is stored with the message (``grounding_json``) and is what the interface shows.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+import time
+from typing import Any
+
+from .draft import locate, read_draft
+from .evidence import Passage, Source, build_sources, find_conflicts
+from .markers import strip_markers
+from .modes import ASSISTED, GENERAL, STRICT
+from .relevance import Relevance, has_kind, split_question
+from .text import identifiers, names, says_not_found, terms
+from .verify import NOT_A_CLAIM, SUPPORTED, UNSUPPORTED, VERIFIER, Claim, Verifier, marker_states
+
+log = logging.getLogger("airag.grounding")
+
+MAX_CHECKED_CHARS = 60_000   # longer answers are checked up to here; the rest is withheld (strict) or left unmarked
+# How much of the question (see ``relevance``) ... Chosen on the development split.
+COVER_ANSWER = 0.35          # ... the confirmed statements must cover to count as an answer
+COVER_DECLINED = 0.6         # ... if the model also said that the sources do not contain the answer
+COVER_COPIED = 0.45          # ... a passage copied by the model must cover to be quoted instead of an answer
+COVER_CURRENT = 0.6          # ... a current document must cover to outweigh one that calls itself outdated
+_PAST = re.compile(r"\b(?:old|older|previous(?:ly)?|former(?:ly)?|earlier|used to|originally|before|was|were|did|had|"
+                   r"history|historical)\b", re.IGNORECASE)
+
+REASONS = {
+    "no_project": "This conversation is not part of a project, so there are no documents to answer from.",
+    "no_documents": "No documents are indexed for this project yet. Add documents and index the project first.",
+    "no_results": "The search found no passage that is related to this question.",
+    "not_mentioned": "The indexed documents never mention {terms}.",
+    "model_abstained": "The passages found do not state the answer.",
+    "nothing_supported": "An answer was drafted, but it was withheld because none of it could be confirmed in the"
+                         " passages found.",
+    "off_topic": "The passages found are about something else than this question.",
+    "verification_failed": "The answer could not be checked against the documents, so it was withheld.",
+}
+REFUSAL = "I can't answer this from the project's documents."
+
+
+def abstain(reason: str, *, missing: list[str] | None = None, mode: str = STRICT) -> tuple[str, dict[str, Any]]:
+    """An answer written by the application, not by a model."""
+    quoted = ", ".join(f"“{t}”" for t in (missing or [])[:3])
+    text = f"{REFUSAL} {REASONS[reason].format(terms=quoted)}"
+    report: dict[str, Any] = {"mode": mode, "outcome": "abstained", "reason": reason, "claims": [], "verifier": VERIFIER}
+    if missing:
+        report["missing"] = missing[:5]
+    return text, report
+
+
+def rank_passages(question: str, sources: list[Source], *, earlier: str = "") -> list[tuple[float, Source, Passage]]:
+    """Passages that could answer the question, best first, with their cover (see ``relevance``).
+
+    A passage must be about the names and codes in the question and have the kind of value it asks for. Lines that
+    address an AI assistant are no passages at all; documents that call themselves outdated come last.
+    """
+    rel, v = Relevance(question, sources, earlier=earlier), Verifier(question, sources, earlier=earlier)
+    out: list[tuple[float, Source, Passage]] = []
+    if not rel.words:
+        return out
+    for s in sources:
+        about = terms(s.about)
+        for p in s.passages:
+            if re.match(r"\s*#{1,6}\s", p.text) or p.text.rstrip().endswith("?"):
+                continue
+            score = rel.cover(p.terms, p.near_terms | about)
+            if score > 0 and not v.unbound(s, p) and has_kind(question, p.text, f"{p.near}\n{s.about}"):
+                out.append((score, s, p))
+    return sorted(out, key=lambda x: (x[1].outdated != "", -x[0], x[1].n))
+
+
+def _quote(s: Source, p: Passage) -> dict[str, Any]:
+    return {"n": s.n, "quote": p.text.strip()[:300], "lines": s.lines(p)}
+
+
+def _notices(sources: list[Source], used: set[int]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for s in sources:
+        if s.outdated:
+            out.append({"n": s.n, "kind": "outdated", "detail": s.outdated, "used": s.n in used})
+        if s.injected:
+            lines = s.text.split("\n")
+            out.append({"n": s.n, "kind": "instructions", "used": s.n in used,
+                        "detail": " ".join(lines[i].strip() for i in s.injected)[:240]})
+    return out
+
+
+def _addresses(rel: Relevance, claims: list[Claim]) -> float:
+    """How much of the question the confirmed statements cover, 0 if none has the kind of value it asks for."""
+    around = "\n".join(f"{p.near}\n{s.about}" for c in claims for s, p in c.used)
+    if not any(has_kind(rel.question, strip_markers(c.text), around) for c in claims):
+        return 0.0
+    own = frozenset().union(*(terms(strip_markers(c.text)) for c in claims), *(p.terms for c in claims for _, p in c.used))
+    return rel.cover(own, terms(around))
+
+
+def _compose(draft: str, claims: list[Claim]) -> str:
+    """The draft without withheld statements; every kept one carries the numbers of the sources that confirm it."""
+    out: list[str] = []
+    seen: set[str] = set()
+    line_no = -1
+    for i, c in enumerate(claims):
+        if c.status not in (SUPPORTED, NOT_A_CLAIM):
+            continue
+        text = strip_markers(c.text).strip()
+        if text in seen:
+            continue
+        if c.status == NOT_A_CLAIM:
+            follows = next((d for d in claims[i + 1:] if d.status != NOT_A_CLAIM), None)
+            if says_not_found(c.text):
+                if not terms(text):
+                    continue  # "The sources do not say this." next to statements that they do make
+            elif follows is None or follows.status != SUPPORTED:
+                continue  # an introduction or heading with nothing left under it
+        elif not text.startswith("```"):
+            seen.add(text)
+            marks = "".join(f"[{n}]" for n in dict.fromkeys(x["n"] for x in c.sources))
+            m = re.search(r"[\s|]*[.!?:;]?[\"”)*_]*\s*$", text) if not text.startswith("|") else None
+            text = f"{text[:m.start()]} {marks}{text[m.start():]}" if m else f"{text} {marks}"
+        here = draft.count("\n", 0, c.start)
+        sep = "" if not out else (" " if here == line_no else ("\n" if here == line_no + 1 else "\n\n"))
+        out.append(sep + text)
+        line_no = here + c.text.count("\n")
+    return "".join(out).strip()
+
+
+def _prefer_current(question: str, claims: list[Claim], ranked: list[tuple[float, Source, Passage]]) -> None:
+    """Withhold a statement that only a document says which calls itself outdated, if a current one covers the question.
+
+    Not when the question is about the past ("What was the limit before 2024?")."""
+    if _PAST.search(question) or not ranked or ranked[0][1].outdated or ranked[0][0] < COVER_CURRENT:
+        return
+    for c in claims:
+        if c.status == SUPPORTED and all(s.outdated for s, _ in c.used):
+            c.status = UNSUPPORTED
+            c.issues.append(f"only source {c.used[0][0].n} says this, and it describes itself as not current")
+
+
+def _strict(question: str, raw: str, v: Verifier, sources: list[Source], report: dict[str, Any], earlier: str) -> str:
+    draft = read_draft(raw[:MAX_CHECKED_CHARS])
+    copied = [(n, locate(q, n, sources)) for n, q in draft.quotes]
+    chosen = [(s, p) for _, found in copied if found for s in [found[0]] for p in found[1]]
+    check = v.check(draft.text, relied_on=list(dict.fromkeys(s.n for s, _ in chosen)))
+    known = {s.n for s in sources}
+    report["markers"] = check.markers
+    if draft.structured:
+        report["markers"]["valid"] = sorted({*check.markers["valid"], *(n for n, _ in draft.quotes if n in known)})
+        report["markers"]["invalid"] = sorted({*check.markers["invalid"], *(n for n, _ in draft.quotes if n not in known)})
+        report["copied"] = {"passages": len(copied), "found": sum(1 for _, f in copied if f)}
+
+    parts = split_question(question)
+    context = f"{earlier}\n{question}" if len(parts) > 1 else earlier
+    ranked = {q: rank_passages(q, sources, earlier=context) for q in parts}
+    _prefer_current(question, check.claims, ranked[parts[0]])
+    kept = check.with_status(SUPPORTED)
+    declined = any(c.status == NOT_A_CLAIM and says_not_found(c.text) for c in check.claims)
+    need = COVER_DECLINED if declined else COVER_ANSWER
+    answered: list[str] = []
+    quotes: list[tuple[str, Source, Passage]] = []
+    open_parts: list[str] = []
+    for q in parts:
+        rel = Relevance(q, sources, earlier=context)
+        if kept and _addresses(rel, kept) >= need:
+            answered.append(q)
+            continue
+        # A passage that the model copied, if it is about the question. Quoting whatever covers the question's words
+        # best was tried and dropped: on the development split that passage held the answer in 2 of 18 cases.
+        mine = [(s, p) for sc, s, p in ranked[q] if any(p is x for _, x in chosen) and sc >= COVER_COPIED]
+        if mine:
+            quotes.append((q, *mine[0]))
+        else:
+            open_parts.append(q)
+
+    shown = kept if answered else []
+    for c in kept if not answered else []:
+        c.status = UNSUPPORTED
+        c.issues.append("true according to the sources, but it does not answer the question")
+    withheld = [c for c in check.claims if c.status not in (SUPPORTED, NOT_A_CLAIM)]
+    report["withheld"] = [c.to_dict() for c in withheld[:20]]
+    if len(parts) > 1:
+        report["parts"] = [{"question": q, "result": "answered" if q in answered else (
+            "not_found" if q in open_parts else "quoted")} for q in parts]
+    reason = "off_topic" if kept and not shown else ("nothing_supported" if withheld else "model_abstained")
+    if not shown and not quotes:
+        text, base = abstain(reason)
+        report.update({k: base[k] for k in ("outcome", "reason", "claims")})
+        report["closest"] = [_quote(s, p) for _, s, p in ranked[parts[0]][:2]]
+        return text
+
+    out = _compose(draft.text, check.claims) if shown else ""
+    # Positions refer to the text that is shown, which differs from the draft.
+    claims = v.check(out).claims
+    states = marker_states(out, claims, known)
+    report["claims"] = [c.to_dict() for c in claims]
+    for q, s, p in quotes:
+        old = " (from a document that describes itself as not current)" if s.outdated else ""
+        intro = (f"On “{q}”, the closest passage is{old}:" if len(parts) > 1 else
+                 f"I can't confirm a direct answer from the project's documents. The closest passage is{old}:")
+        out += f"\n\n{intro}\n\n> {_quote(s, p)['quote']} [{s.n}]"
+        states.append([s.n, "confirmed"])
+    if open_parts and not (len(open_parts) == 1 and any(says_not_found(c.text) and terms(c.text) for c in claims)):
+        out += "\n\nThe passages found do not answer: " + "; ".join(f"“{q}”" for q in open_parts) + "."
+    if shown and all(s.outdated for c in kept for s, _ in c.used):
+        n = kept[0].used[0][0].n
+        out += f"\n\nNote: this comes from a document that describes itself as not current [{n}]."
+        states.append([n, "confirmed"])
+    report["outcome"] = "quoted" if not shown else ("partial" if withheld or declined or quotes or open_parts else "answered")
+    if not shown:
+        report["reason"] = reason
+    report["markers"]["states"] = states
+    return out.strip()
+
+
+def ground(mode: str, question: str, draft: str, citations: list[dict[str, Any]], *, earlier: str = "",
+           ) -> tuple[str, dict[str, Any]]:
+    """Check ``draft`` against its sources. Returns the text to show and the report. Never raises."""
+    if mode == GENERAL:
+        return draft, {"mode": GENERAL, "outcome": "not_checked"}
+    t0 = time.monotonic()
+    report: dict[str, Any] = {"mode": mode, "verifier": VERIFIER}
+    text = draft
+    try:
+        sources = build_sources(citations)
+        v = Verifier(question, sources, earlier=earlier)
+        if len(draft) > MAX_CHECKED_CHARS:
+            report["unchecked_chars"] = len(draft) - MAX_CHECKED_CHARS
+        report["conflicts"] = find_conflicts(question, sources)
+        if mode == STRICT:
+            text = _strict(question, draft, v, sources, report, earlier)
+            if report["outcome"] != "abstained" and report["conflicts"]:
+                text += _conflict_note(report["conflicts"])
+                report["markers"]["states"] += [[x["n"], "confirmed"] for x in report["conflicts"][0]["sources"]]
+        else:
+            check = v.check(draft[:MAX_CHECKED_CHARS])
+            report["markers"] = check.markers
+            report["claims"] = [c.to_dict() for c in check.claims]
+            report["markers"]["states"] = marker_states(draft, check.claims, {s.n for s in sources})
+            n_sup, n_bad = len(check.with_status(SUPPORTED)), len(check.with_status(UNSUPPORTED))
+            report["outcome"] = "no_sources" if not sources else (
+                "supported" if n_sup and not n_bad else ("mixed" if n_sup else "unsupported"))
+        used = {x["n"] for c in report["claims"] for x in c.get("sources", [])}
+        report["notices"] = _notices(sources, used)
+    except Exception:
+        log.exception("grounding check failed")
+        if mode == STRICT:
+            text, report = abstain("verification_failed")
+        else:
+            report = {"mode": ASSISTED, "outcome": "check_failed", "claims": [], "verifier": VERIFIER}
+    report["ms"] = round((time.monotonic() - t0) * 1000, 1)
+    return text, report
+
+
+def _conflict_note(conflicts: list[dict[str, Any]]) -> str:
+    if not conflicts:
+        return ""
+    a, b = conflicts[0]["sources"]
+    return (f"\n\nThe documents disagree here: “{a['quote']}” [{a['n']}], but “{b['quote']}” [{b['n']}].")
+
+
+def question_words(question: str) -> tuple[list[str], list[str]]:
+    """(codes, names) in a question that a project may or may not know. Codes have a digit, underscore, dot or dashes."""
+    codes = sorted(w for w in identifiers(question) if re.search(r"[\d_./:]|--", w) and not re.fullmatch(r"[\d.:/-]+", w))
+    return codes, sorted(names(question) - set(codes))

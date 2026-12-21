@@ -93,8 +93,10 @@ def retry_delay(exc: ProviderError, *, cap: float = MAX_RETRY_WAIT_S) -> float |
 class Capabilities:
     """What the *application* can do with this provider (not merely what the remote server advertises).
 
-    ``tools`` and ``json_mode`` stay ``False``: the chat path has no tool-calling or structured-output request
-    support, so they are never advertised even if a server offers them (see ``report``). ``sources`` records where
+    ``tools`` and ``json_mode`` stay ``False``: the chat path never asks for tool calls or free-form JSON, so they are
+    never advertised even if a server offers them (see ``report``). ``structured_output`` means that the adapter can ask
+    for an answer that follows a schema (strict grounding does); a server may still refuse it, and the request is then
+    repeated without. ``sources`` records where
     each value came from: ``adapter`` (the adapter implements it), ``configured`` (the operator declared it),
     ``discovered`` (the server reported it) or ``not_implemented``.
     """
@@ -108,6 +110,7 @@ class Capabilities:
     model_discovery: bool = False
     cancellation: bool = True
     usage_reporting: bool = False
+    structured_output: bool = False
     sources: dict[str, str] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -116,7 +119,8 @@ class Capabilities:
     def report(self) -> dict[str, dict[str, Any]]:
         """Per-capability ``{supported, source}``; unsupported ones say why, so the UI can show it truthfully."""
         out: dict[str, dict[str, Any]] = {}
-        for name in ("streaming", "vision", "embeddings", "model_discovery", "cancellation", "usage_reporting"):
+        for name in ("streaming", "vision", "embeddings", "model_discovery", "cancellation", "usage_reporting",
+                     "structured_output"):
             out[name] = {"supported": bool(getattr(self, name)), "source": self.sources.get(name, "adapter")}
         for name in ("tools", "json_mode"):
             out[name] = {"supported": False, "source": "not_implemented",
@@ -189,6 +193,8 @@ class ChatRequest:
     classification: str = "private"
     request_id: str = ""
     timeout_s: float | None = None
+    # JSON schema the answer should follow. A wish, not a guarantee: the caller must cope with any text.
+    response_schema: dict[str, Any] | None = None
 
 
 @dataclass
@@ -311,21 +317,28 @@ class Provider(abc.ABC):
     """Base class. Subclasses must be safe to call concurrently."""
 
     kind: str = "abstract"
+    # The provider's output is a notice for the user; the model's answer is supplied later (batch jobs).
+    deferred: bool = False
 
     def __init__(self, cfg: ProviderConfig) -> None:
         self.cfg = cfg
+        self.schema_refused: set[str] = set()  # models whose server rejected a request with a schema
 
     @property
     def id(self) -> str:
         return self.cfg.id
 
+    def accepts_schema(self, model: str) -> bool:
+        return bool(self.capabilities().structured_output) and model not in self.schema_refused
+
     # Only capabilities the application actually implements may be declared by configuration. ``tools`` and
     # ``json_mode`` have no request path in the chat service, so a configuration that claims them is ignored.
     CONFIGURABLE_CAPABILITIES = ("streaming", "vision", "embeddings", "max_context", "usage_reporting",
-                                 "cancellation")
+                                 "cancellation", "structured_output")
+    SCHEMA_REQUESTS = False   # the adapter knows how to send ``ChatRequest.response_schema``
 
     def capabilities(self) -> Capabilities:
-        caps = Capabilities()
+        caps = Capabilities(structured_output=self.SCHEMA_REQUESTS)
         c = self.cfg.config.get("capabilities", {})
         for k in self.CONFIGURABLE_CAPABILITIES:
             if k in c:

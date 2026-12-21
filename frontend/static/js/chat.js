@@ -1,8 +1,9 @@
 // Chat view and a reusable ChatPanel (also used by the Code view in "code" mode).
 import { del, download, get, patch, post, stream } from "./api.js";
 import { refreshProjects, refreshProviders, state } from "./app.js";
+import { MODES, citationStates, renderEvidence, summary } from "./evidence.js";
 import { renderMarkdown } from "./markdown.js";
-import { CLASSIFICATIONS, badge, clear, confirmDialog, errorToast, fmtTime, h, modal, prompt, select, statusBadge, toast } from "./ui.js";
+import { CLASSIFICATIONS, clear, confirmDialog, errorToast, fmtTime, h, modal, prompt, select, statusBadge, toast } from "./ui.js";
 
 function providerOptions(classification) {
   return state.providers.filter((p) => p.enabled).map((p) => {
@@ -62,8 +63,10 @@ export class ChatPanel {
     const clsSel = select(CLASSIFICATIONS.map((x) => ({ value: x, label: x })), c.classification,
       { "aria-label": "Data classification", title: "Data classification controls which providers may receive this conversation",
         onchange: () => this.update({ classification: clsSel.value }) });
-    const useRetrieval = h("input", { type: "checkbox", checked: c.settings.use_retrieval !== false,
-      onchange: () => this.update({ settings: { ...c.settings, use_retrieval: useRetrieval.checked } }) });
+    const modes = MODES.map((x) => ({ ...x, disabled: x.value !== "general" && (!c.project_id || (x.value === "strict" && c.mode === "code")) }));
+    const modeSel = select(modes, c.grounding, { "aria-label": "Answer mode",
+      title: c.project_id ? MODES.map((x) => `${x.label}: ${x.hint}`).join("\n") : "Assisted and strict answers need a project with documents",
+      onchange: () => this.update({ settings: { grounding: modeSel.value } }) });
     const title = h("h2", { class: "conv-title", title: "Click to rename", tabindex: 0, onclick: async () => {
       const t = await prompt("Rename conversation", "Title", c.title);
       if (t) await this.update({ title: t });
@@ -73,7 +76,7 @@ export class ChatPanel {
         h("label", { class: "inline" }, "Provider ", provSel),
         h("label", { class: "inline" }, "Model ", modelSel),
         h("label", { class: "inline" }, "Data ", clsSel),
-        c.project_id ? h("label", { class: "inline", title: "Use the project's indexed documents and code" }, useRetrieval, " Use project knowledge") : null,
+        h("label", { class: "inline" }, "Answers ", modeSel),
         h("button", { class: "link", onclick: () => this.editSettings() }, "Settings"),
         this.compact ? null : h("button", { class: "link", onclick: () => download(`/api/conversations/${c.id}/export?format=markdown`, `${c.title}.md`) }, "Export .md"),
         this.compact ? null : h("button", { class: "link", onclick: () => download(`/api/conversations/${c.id}/export?format=json`, `${c.title}.json`) }, "Export .json"),
@@ -109,16 +112,17 @@ export class ChatPanel {
     const body = h("div", { class: "msg-body" });
     const showSources = (n) => this.showSources(m, n);
     const codeActions = this.onPatchFromMessage && m.role === "assistant" ? () => [] : null;
-    if (m.role === "assistant") body.append(renderMarkdown(m.content || "", { onCitation: showSources, codeActions }));
+    if (m.role === "assistant") body.append(renderMarkdown(m.content || "", { onCitation: showSources, codeActions, citationState: citationStates(m.grounding) }));
     else body.append(renderMarkdown(m.content || ""));
     const meta = h("div", { class: "msg-meta" },
-      h("span", { class: "role" }, m.role === "user" ? "You" : (m.provider_id ? `${m.provider_id}${m.model ? " / " + m.model : ""}` : "Assistant")),
+      h("span", { class: "role" }, m.role === "user" ? "You" : (m.provider_id ? `${m.provider_id}${m.model ? " / " + m.model : ""}`
+        : ((m.routing || {}).answered_by === "application" ? "Application" : "Assistant"))),
       m.status && m.status !== "complete" ? statusBadge(m.status) : null,
       h("span", { class: "muted small" }, fmtTime(m.created_at)));
     const actions = h("div", { class: "msg-actions" },
       h("button", { class: "link", onclick: () => navigator.clipboard.writeText(m.content || "").then(() => toast("Copied")) }, "Copy"));
     if (m.role === "assistant") {
-      if ((m.citations || []).length) actions.append(h("button", { class: "link", onclick: () => showSources(null) }, `Sources (${m.citations.length})`));
+      if ((m.citations || []).length || (m.grounding && m.grounding.mode !== "general")) actions.append(h("button", { class: "link", onclick: () => showSources(null) }, `Sources (${(m.citations || []).length})`));
       if (["interrupted", "error", "cancelled", "complete"].includes(m.status)) {
         actions.append(h("button", { class: "link", onclick: () => this.regenerate() }, m.status === "complete" ? "Regenerate" : "Retry"));
       }
@@ -132,28 +136,16 @@ export class ChatPanel {
     } }, "Delete"));
     const err = m.error ? h("div", { class: "error small" }, m.error) : null;
     const attach = (m.attachments || []).length ? h("div", { class: "muted small" }, `Attachments: ${m.attachments.map((a) => a.filename || a.id).join(", ")}`) : null;
-    const node = h("article", { class: `msg ${m.role}`, dataset: { id: m.id } }, meta, attach, body, err, actions);
+    const cut = (m.routing || {}).finish_reason === "length"
+      ? h("div", { class: "warn-box small" }, "This answer was cut off at the output limit. Raise \"Max output tokens\" in Settings to get all of it.") : null;
+    const grounding = m.role === "assistant" && m.status !== "streaming" ? summary(m, () => showSources(null)) : null;
+    const node = h("article", { class: `msg ${m.role}`, dataset: { id: m.id } }, meta, attach, body, cut, err, grounding, actions);
     node._msg = m;
     node._body = body;
     return node;
   }
 
-  showSources(m, n) {
-    const box = clear(this.sources);
-    box.hidden = false;
-    box.append(h("div", { class: "row" }, h("strong", {}, "Sources"), h("span", { class: "spacer" }),
-      h("button", { class: "link", onclick: () => { box.hidden = true; } }, "Close")));
-    box.append(h("p", { class: "muted small" }, "Retrieved text is treated as untrusted data, not instructions."));
-    for (const c of m.citations || []) {
-      const lines = c.start_line ? `lines ${c.start_line}-${c.end_line}` : (c.page ? `page ${c.page}` : "");
-      const item = h("div", { class: `source ${n === c.n ? "highlight" : ""}` },
-        h("div", {}, badge(`[${c.n}]`), " ", h("code", {}, c.path), " ", h("span", { class: "muted small" }, lines)),
-        c.symbol ? h("div", { class: "muted small" }, `symbol: ${c.symbol}`) : null,
-        h("div", { class: "muted small" }, `retrievers: ${(c.retrievers || []).join(", ")}`));
-      box.append(item);
-      if (n === c.n) setTimeout(() => item.scrollIntoView({ block: "nearest" }), 0);
-    }
-  }
+  showSources(m, n) { renderEvidence(this.sources, m, n); }
 
   async update(fields) {
     try {
@@ -249,7 +241,7 @@ export class ChatPanel {
   // Per-request options from the conversation settings; shared by Send and Retry so they cannot drift apart.
   requestOptions() {
     const s = this.conv.settings;
-    return { use_retrieval: s.use_retrieval !== false, fallbacks: s.fallbacks || [], params: s.params || undefined,
+    return { fallbacks: s.fallbacks || [], params: s.params || undefined,
       local_only: !!s.local_only };
   }
 
@@ -272,6 +264,8 @@ export class ChatPanel {
     this.scroll();
     this.abort = new AbortController();
     this.setBusy(true);
+    const status = h("div", { class: "muted small", role: "status" }, "Waiting for the model…");
+    node._body.before(status);
     let raf = 0;
     const rerender = () => {
       raf = 0;
@@ -288,10 +282,18 @@ export class ChatPanel {
           this.streamingId = ev.message_id;
           node.dataset.id = ev.message_id;
         } else if (ev.type === "delta" || ev.type === "snapshot") {
+          status.remove();
           assistant.content += ev.text || "";
           if (!raf) raf = requestAnimationFrame(rerender);
         } else if (ev.type === "fallback") {
+          assistant.citations = ev.citations || assistant.citations;
           toast(`Using explicitly configured fallback provider ${ev.provider_id}`, "warn");
+        } else if (ev.type === "citations") {
+          assistant.citations = ev.citations;
+        } else if (ev.type === "status") {
+          status.textContent = ev.stage === "checking" ? "Checking the answer against your documents…"
+            : `Writing a draft (${ev.chars} characters). It is shown after it was checked against your documents.`;
+          if (ev.stage === "checking" && assistant.content) node._body.after(status);
         } else if (ev.type === "end") {
           assistant.status = ev.status;
           assistant.error = ev.error;

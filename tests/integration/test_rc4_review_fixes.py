@@ -99,7 +99,7 @@ def test_retrieved_context_fits_the_models_window(app_ctx) -> None:
     cid = _conv(client, "small", pid)
     assert _send(client, cid, "quokka ledger", params={"max_tokens": 256}).json()["status"] == "complete"
     assert len(p.prompt_text()) / 4 + 256 <= 2048
-    assert "SOURCE 1" in p.prompt_text()
+    assert '<source number="1"' in p.prompt_text()
 
 
 def test_fallback_prompt_leaves_room_for_the_retrieved_context(app_ctx) -> None:
@@ -427,7 +427,7 @@ def test_prompt_that_the_provider_finds_too_long_is_rebuilt_smaller_once(app_ctx
     assert len(p.prompt_text(1)) < 0.8 * len(p.prompt_text(0))
     m = client.get(f"/api/conversations/{cid}").json()["messages"][-1]
     assert m["routing"]["prompt"]["reduced"] is True
-    assert len(m["citations"]) == p.prompt_text(1).count("<<<SOURCE ")
+    assert len(m["citations"]) == p.prompt_text(1).count('<source number="')
     never = install(ctx, "never", [over])
     assert _send(client, cid, "quokka ledger", provider_id="never").json()["status"] == "error"
     assert len(never.requests) == 2

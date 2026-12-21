@@ -65,6 +65,13 @@ def _quota_is_daily(details: list[Any]) -> bool:
     return False
 
 
+def _supported_schema(schema: Any) -> Any:
+    """Without the keywords the API does not document as supported (string lengths)."""
+    if isinstance(schema, dict):
+        return {k: _supported_schema(v) for k, v in schema.items() if k not in ("maxLength", "minLength")}
+    return schema
+
+
 def map_gemini_error(status: int, body: str, provider_id: str, *, started: bool = False,
                      headers: Any = None) -> ProviderError:
     """Map a Gemini HTTP error (Google API error envelope) to a typed ``ProviderError``. Never raises."""
@@ -234,6 +241,9 @@ class GeminiProvider(OpenAICompatibleProvider):
             gen["stopSequences"] = req.params.stop[:5]  # the API accepts at most five
         if req.params.seed is not None:
             gen["seed"] = req.params.seed
+        if req.response_schema:
+            gen["responseMimeType"] = "application/json"
+            gen["responseJsonSchema"] = _supported_schema(req.response_schema)
         payload: dict[str, Any] = {"contents": contents, "generationConfig": gen}
         if system:
             payload["systemInstruction"] = system
