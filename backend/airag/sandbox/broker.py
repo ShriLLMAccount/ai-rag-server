@@ -27,6 +27,12 @@ import secrets
 from collections.abc import AsyncIterator
 from typing import Any
 
+# Imported at module level on purpose: with postponed annotations FastAPI resolves parameter
+# annotations from module globals, so a function-local import would turn `request: Request`
+# into a required query parameter.
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import StreamingResponse
+
 from ..config import Settings
 from .backends import DockerSandbox
 from .spec import RunSpec, SpecError, validate_spec
@@ -34,10 +40,7 @@ from .spec import RunSpec, SpecError, validate_spec
 log = logging.getLogger("airag.broker")
 
 
-def create_broker_app(settings: Settings, sandbox: DockerSandbox, token: str) -> Any:
-    from fastapi import FastAPI, HTTPException, Request
-    from fastapi.responses import StreamingResponse
-
+def create_broker_app(settings: Settings, sandbox: DockerSandbox, token: str) -> FastAPI:
     if len(token) < 32:
         raise SystemExit("broker token must be at least 32 characters")
     app = FastAPI(title="airag sandbox broker", docs_url=None, redoc_url=None, openapi_url=None)

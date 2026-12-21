@@ -207,3 +207,40 @@ def test_cli_backup_commands(tmp_path: Path, monkeypatch, capsys) -> None:
     assert cli.main(["backup", "verify", str(out)]) == 0
     assert '"ok": true' in capsys.readouterr().out
     assert cli.main(["backup", "restore", str(out), "--target-dir", str(tmp_path / "r")]) == 0
+
+
+def test_restore_in_place_stages_inside_target(tmp_path: Path, monkeypatch) -> None:
+    """Restoring a live data dir over itself (the documented container procedure) must not write
+    outside the target: in the container the target's parent is a read-only root filesystem."""
+    import tempfile
+
+    s = make_settings(tmp_path / "a")
+    ctx = build_context(s)
+    pid = _populate(ctx)
+    archive = create_backup(s)  # lives in <data>/backups, i.e. inside the restore target
+    ctx.workspace.write(pid, "src/main.py", "changed after backup\n")
+    ctx.db.close()
+
+    target = s.data_dir
+    dirs: list[str] = []
+    real = tempfile.mkdtemp
+
+    def spy(suffix=None, prefix=None, dir=None):  # TemporaryDirectory passes dir positionally
+        dirs.append(str(dir))
+        return real(suffix, prefix, dir)
+
+    monkeypatch.setattr(tempfile, "mkdtemp", spy)
+    before_parent = set(target.parent.iterdir())
+    res = restore_backup(archive, target, force=True)
+    monkeypatch.setattr(tempfile, "mkdtemp", real)
+    # Staging and the verification scratch space both live inside the target.
+    assert dirs and all(d.startswith(str(target)) for d in dirs), dirs
+    assert set(target.parent.iterdir()) == before_parent  # nothing created next to the target
+    assert not [p for p in target.iterdir() if p.name.startswith(".restore-")]  # staging removed
+    assert archive.exists()  # backups directory is left in place
+    s2 = make_settings(tmp_path / "x")
+    s2.data_dir = target
+    ctx2 = build_context(s2)
+    assert ctx2.workspace.read(pid, "src/main.py")["content"] == "print('hi')\n"
+    assert Path(res["previous_moved_to"]).is_dir()
+    ctx2.db.close()

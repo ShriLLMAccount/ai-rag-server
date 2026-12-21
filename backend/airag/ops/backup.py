@@ -204,7 +204,10 @@ def verify_backup(archive: Path, *, _extract_to: Path | None = None) -> dict[str
         tar = tarfile.open(archive, mode="r:gz")
     except (tarfile.TarError, OSError) as exc:
         raise BackupError(f"cannot open archive: {exc}") from exc
-    with tar, tempfile.TemporaryDirectory(prefix="airag-verify-") as tmp:
+    # The database copy is checked on disk next to the archive (or in the restore staging area),
+    # not in the system temp dir, which is a small tmpfs in the container deployment.
+    tmp_parent = _extract_to or (archive.parent if os.access(archive.parent, os.W_OK) else None)
+    with tar, tempfile.TemporaryDirectory(prefix=".airag-verify-", dir=tmp_parent) as tmp:
         manifest = _read_manifest(tar)
         expected = {f["path"]: f for f in manifest.get("files", [])}
         if DB_MEMBER not in expected:
@@ -272,18 +275,20 @@ def restore_backup(archive: Path, target_dir: Path, *, force: bool = False) -> d
     """Restore into ``target_dir`` (a data directory for a *stopped* instance).
 
     The archive is fully verified while being extracted into a staging
-    directory next to the target; only then are the files moved into place.
+    directory *inside* the target (so it is writable whenever the target is, e.g.
+    a container volume under a read-only root, and on the same filesystem so the
+    final moves are atomic renames); only then are the files moved into place.
     With ``force``, existing entries that would be replaced are first moved to
     ``target_dir/pre-restore-<timestamp>/`` rather than deleted.
     """
     target_dir = Path(target_dir)
     target_dir.mkdir(parents=True, exist_ok=True)
-    existing = [p for p in target_dir.iterdir() if not p.name.startswith("pre-restore-")]
+    existing = [p for p in target_dir.iterdir() if not p.name.startswith(("pre-restore-", ".restore-"))]
     if existing and not force:
         raise BackupError(f"{target_dir} is not empty; stop the application and use --force to restore over it")
     if (target_dir / "airag.db-wal").exists() and (target_dir / "airag.db-wal").stat().st_size > 0:
         raise BackupError("the target database has an active WAL file; stop the application before restoring")
-    staging = Path(tempfile.mkdtemp(prefix=".restore-", dir=target_dir.parent))
+    staging = Path(tempfile.mkdtemp(prefix=".restore-", dir=target_dir))
     try:
         info = verify_backup(archive, _extract_to=staging)
         data = staging / "data"

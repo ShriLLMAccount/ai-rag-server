@@ -208,3 +208,61 @@ labels. Not tested on Safari/Firefox or on the target MacBook.
 
 **Next action:** full test run and commit; then packaging (Dockerfile,
 compose), CI, notebooks and documentation.
+
+## 2026-12-21 — Task 6: Packaging, compose, worker templates, configuration examples
+
+**Objective:** Phase 7 packaging and Phase 4 notebook worker scaffolding, validated by
+actually building and running the containers rather than by inspection.
+
+**Intended changes:** app `Dockerfile`, `compose.yaml` (loopback-only, hardened, optional
+sandbox profile), `.env.example`, `configuration/*.example`, notebook templates for Kaggle
+GPU/TPU and Colab, worker READMEs, `docs/DEPLOYMENT.md`.
+
+**Changes:**
+
+- `Dockerfile` (uid 1000, digest-pinned base, healthcheck, no credentials), `.dockerignore`.
+  `APT_PACKAGES` build argument (default `git`): this environment cannot reach Debian mirrors,
+  so local builds used `APT_PACKAGES=""`; git features then report a clear 503 (new handling)
+  instead of an unhandled error.
+- `compose.yaml`: ports on 127.0.0.1 only, read-only root filesystem, `cap_drop: ALL`,
+  `no-new-privileges`, init, memory/CPU/pids limits; sandbox broker behind
+  `--profile sandbox` with its own healthcheck; Cloudflare Tunnel shown only as a commented,
+  digest-placeholder example.
+- `configuration/airag.toml.example`, `configuration/providers.toml.example` (fictional hosts,
+  every example disabled, cloud examples approved for `public` only).
+- `scripts/build_notebooks.py` generates `workers/{kaggle-gpu,kaggle-tpu,colab}/*.ipynb`
+  (terms gate defaulting to False, secrets from the platform secret store, loopback-only
+  inference servers, worker client fetched only with SHA-256 verification, no keepalive).
+- `workers/README.md`, `workers/local/README.md` (laptop inference box as configuration only),
+  `docs/DEPLOYMENT.md`.
+
+**Real bugs found by running the containers, fixed with regression tests:**
+
+1. **Sandbox broker rejected every request (422).** `fastapi.Request` was imported inside the
+   factory function; with postponed annotations FastAPI resolved `request: Request` against
+   module globals, failed, and treated it as a required query parameter. Unit tests used a fake
+   backend and never exercised the broker HTTP layer. New `tests/integration/test_sandbox_broker.py`
+   (16 tests: auth on every endpoint, limit clamping, policy rejections, app → broker over the
+   real HTTP client); 14 of them fail against the old code.
+2. **Restore failed inside the container.** It staged files in the target's *parent* (`/`,
+   read-only). Staging now happens inside the target (same filesystem, atomic renames).
+3. **Backup verification wrote the database copy to the system temp dir** (a 256 MB tmpfs in the
+   container); it now uses disk next to the archive or the restore staging area.
+
+**Tests executed:**
+
+- `docker compose` stack (built image tagged `airag:local`): app healthy; sandbox broker healthy;
+  real execution app → broker → sandbox container: `pytest` passed (exit 0), process uid 1000,
+  outbound network blocked, root filesystem read-only.
+- Hardened single container: healthy, uid 1000, UI only on 8080, worker API only on 8081.
+- Documented backup → verify → restore procedure run in the container: post-backup changes
+  rolled back, previous state preserved in `pre-restore-*`.
+- `pytest tests`: **207 passed, 0 skipped** (Docker daemon running, so the 11 real-container
+  sandbox tests ran). New: broker (16), templates and configuration examples (8), in-place restore.
+
+**Limitations:** the image was built without `git` here (no Debian mirror access); the default
+build installs it but that path was not exercised in this environment. Notebooks were never run on
+Kaggle/Colab; model ids, package versions and session limits are marked UNVERIFIED.
+
+**Next action:** commit; then CI workflows with pinned actions and secret/dependency scanning,
+then the documentation set and the self-audit.

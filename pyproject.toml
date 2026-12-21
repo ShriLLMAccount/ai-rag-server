@@ -59,6 +59,9 @@ filterwarnings = ["error::pytest.PytestUnraisableExceptionWarning"]
 line-length = 110
 target-version = "py311"
 src = ["backend", "tests", "workers"]
+# Generated notebook templates: cells repeat imports on purpose so each can be re-run alone;
+# tests/unit/test_templates_and_examples.py parses every code cell instead.
+extend-exclude = ["workers/**/*.ipynb"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "B", "S", "UP", "I", "ASYNC", "RUF100"]

@@ -1,0 +1,102 @@
+# ai-rag-server — Docker Compose (experimental release candidate; NOT production-ready).
+#
+# Defaults are deliberately conservative:
+#   * Ports are published on 127.0.0.1 only. Nothing is exposed to the network.
+#   * Code execution is disabled. The sandbox broker only starts with `--profile sandbox`.
+#   * No credentials are baked in. Copy .env.example to .env (never commit .env).
+#   * No tunnel or reverse proxy is started. See docs/DEPLOYMENT.md before exposing anything.
+#
+# Usage:
+#   cp .env.example .env            # then edit; keep it private
+#   sudo install -d -o 1000 -g 1000 -m 700 "$AIRAG_HOST_DATA_DIR"   # absolute path from .env
+#   docker compose build
+#   docker compose run --rm -T app user create --admin <username> --password-stdin < password-file
+#   docker compose up -d
+#   # optional, isolated code execution (read docs/SECURITY_MODEL.md first):
+#   docker build -t airag-sandbox:latest sandbox/
+#   docker compose --profile sandbox up -d
+
+name: airag
+
+x-hardening: &hardening
+  init: true
+  read_only: true
+  tmpfs:
+    - /tmp:size=256m,mode=1777
+  cap_drop: [ALL]
+  security_opt:
+    - no-new-privileges:true
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
+services:
+  app:
+    <<: *hardening
+    build: .
+    image: airag:local
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      AIRAG_DATA_DIR: /data
+      # Sandbox: "disabled" unless explicitly enabled in .env together with the sandbox profile.
+      AIRAG_SANDBOX__BACKEND: ${AIRAG_SANDBOX_BACKEND:-disabled}
+      AIRAG_SANDBOX__BROKER_URL: http://sandbox-broker:8090
+    volumes:
+      - ${AIRAG_HOST_DATA_DIR:?set AIRAG_HOST_DATA_DIR in .env to an absolute path}:/data
+      - ./configuration:/config:ro
+    ports:
+      - "127.0.0.1:${AIRAG_UI_PORT:-8080}:8080"      # UI/API — loopback only
+      - "127.0.0.1:${AIRAG_WORKER_PORT:-8081}:8081"  # worker API — loopback only; expose via TLS proxy/tunnel only if needed
+    # Resource guidance for a 16 GB / 4-core host: core app ~6 GB, leaving room for the workspace sandbox.
+    mem_limit: 6g
+    cpus: 3
+    pids_limit: 512
+
+  sandbox-broker:
+    # The broker talks to the Docker Engine. Access to the Docker socket is ROOT-EQUIVALENT on the
+    # host: this container is the trusted component that creates locked-down sandbox containers.
+    # Untrusted code never runs here, only in sandbox containers (no network, read-only rootfs,
+    # all capabilities dropped, uid 1000, CPU/memory/pids/time limits). Prefer a rootless Docker
+    # daemon or gVisor (`AIRAG_SANDBOX__RUNTIME=runsc`) where available.
+    <<: *hardening
+    profiles: [sandbox]
+    image: airag:local
+    command: ["sandbox-broker", "--host", "0.0.0.0", "--port", "8090"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      AIRAG_DATA_DIR: /data
+      # Docker resolves bind-mount sources on the HOST, so the broker needs the host path.
+      AIRAG_SANDBOX__HOST_WORKSPACE_ROOT: ${AIRAG_HOST_DATA_DIR}/workspaces
+    # Numeric gid of the host's docker group (set DOCKER_GID in .env: getent group docker | cut -d: -f3).
+    # Without it the broker cannot reach the socket and reports the sandbox as unavailable.
+    group_add:
+      - "${DOCKER_GID:-65534}"
+    volumes:
+      - ${AIRAG_HOST_DATA_DIR}:/data:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+    # Not published on the host; reachable only from the app container on the compose network.
+    expose: ["8090"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8090), timeout=3).close()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    mem_limit: 512m
+    cpus: 0.5
+
+# Optional: a Cloudflare Tunnel for remote access is intentionally NOT included as a running
+# service. If you decide to use one, read docs/DEPLOYMENT.md (application authentication stays
+# mandatory, use Cloudflare Access in front, and never commit the tunnel token). Example shape:
+#
+#   cloudflared:
+#     image: cloudflare/cloudflared@sha256:<pin-a-verified-digest>
+#     command: ["tunnel", "--no-autoupdate", "run"]
+#     environment:
+#       TUNNEL_TOKEN_FILE: /run/secrets/cloudflared_token
+#     secrets: [cloudflared_token]
+#     profiles: [tunnel]

@@ -126,6 +126,8 @@ class GitService:
                                check=False, stdin=subprocess.DEVNULL)
         except subprocess.TimeoutExpired as exc:
             raise GitError("git operation timed out", 504) from exc
+        except FileNotFoundError as exc:
+            raise GitError("git is not installed on the server", 503) from exc
         out = p.stdout[:max_output].decode("utf-8", "replace")
         if check and p.returncode != 0:
             err = p.stderr.decode("utf-8", "replace")[-800:]
