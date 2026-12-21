@@ -163,7 +163,7 @@ def test_many_concurrent_writers_lose_no_rows(tmp_path: Path) -> None:
         try:
             for i in range(50):
                 db.execute("INSERT INTO t(who) VALUES (?)", (f"{n}-{i}",))
-        except BaseException as exc:  # noqa: BLE001 - collected and asserted below
+        except BaseException as exc:
             errors.append(exc)
 
     threads = [threading.Thread(target=work, args=(n,)) for n in range(8)]
