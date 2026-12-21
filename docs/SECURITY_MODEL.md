@@ -1,0 +1,130 @@
+# Security model
+
+This describes what the application defends against, how, and where the defences stop. It reflects
+the code at version `0.1.0rc1`. It is the product of an internal self-audit only; no independent review
+has been done. Report vulnerabilities as described in [../SECURITY.md](../SECURITY.md).
+
+## Assets
+
+* Conversations, uploaded documents, project workspaces and indexes (may be private or confidential).
+* Provider credentials (API keys), the GitHub push token, worker and enrollment tokens, the sandbox
+  broker token.
+* The host running the application (especially through the sandbox).
+
+## Trust boundaries and assumptions
+
+| Actor | Trust |
+|---|---|
+| Administrator (owner) | Trusted. Configures providers, approves data classifications, enrolls workers. |
+| Ordinary users | Authenticated; isolated from each other's projects, conversations, files, runs and tasks. |
+| Model output, retrieved documents, uploaded files, cloned repositories | **Untrusted data.** Never executed or applied without explicit human approval. |
+| Inference providers | Trusted only for the data classifications the administrator approved for each one. |
+| Workers (notebooks, inference boxes) | Semi-trusted: authenticated per worker, can only claim jobs of their own pool, see job content of that pool. |
+| Code run in the sandbox | Untrusted. |
+| The network | Untrusted. The UI binds to loopback; remote access goes through SSH, Tailscale or a tunnel with its own authentication. |
+
+## Controls
+
+### Exposure
+* UI/API on `127.0.0.1:8080`, worker API on a **separate listener** `127.0.0.1:8081`. Compose publishes
+  both on loopback only. No public exposure by default; no tunnels are created by this project.
+* **Host allowlist** on the UI listener (loopback names, the host of `public_base_url`, `allowed_hosts`)
+  defeats DNS rebinding against the loopback-bound server.
+* `trusted_proxies`: `X-Forwarded-For` is honoured only from configured proxy networks.
+
+### Authentication and sessions
+* No default credentials. The first admin is created with the CLI. Passwords: minimum 12 characters,
+  scrypt (N=2^15, r=8). Unknown usernames are hashed against a dummy to avoid timing-based enumeration.
+* Server-side sessions with random tokens; cookie `HttpOnly`, `SameSite=Strict`, `Secure` when
+  configured; absolute (168 h) and idle (24 h) expiry; logout and password change revoke sessions.
+* Login throttling (5 failures / 5 minutes per account and client) and a per-user API rate limit.
+
+### CSRF and browser hardening
+* State-changing requests need the `X-CSRF-Token` header bound to the session, and are refused when the
+  browser sends a cross-origin `Origin` header. Login (which has no session yet) is protected by the
+  `Origin` check against login CSRF.
+* CSP `script-src 'self'` (no inline script), `frame-ancestors 'none'`, `nosniff`, `Referrer-Policy:
+  no-referrer`, COOP/CORP. The UI builds the DOM with `textContent`, never `innerHTML`; a browser test
+  injects markup through chat and checks it stays inert.
+* Uploaded files are served as `attachment` with `nosniff`, except raster images (PNG/JPEG/GIF/WebP);
+  SVG is never served inline.
+
+### Authorization
+* Every project, conversation, message, file, patch, execution, workflow run and task lookup is scoped
+  to the owner. A test drives all 64 identifier-bearing route/method pairs as a second user and checks
+  403/404 and that nothing changed; it fails if a new route is added without a decision.
+* Provider and worker administration (including active health probes) is admin-only.
+
+### Privacy routing
+* Classifications: `public` < `private` < `sensitive` < `local_only`. Each provider lists the
+  classifications it is **explicitly** approved for (no implied hierarchy). `local_only` is allowed only
+  on providers with `local` locality.
+* A request's classification is the most restrictive of project, conversation and attachments.
+* Routing never falls back implicitly: fallbacks must be listed, and each candidate is re-checked. A
+  stream that fails mid-answer is marked interrupted; it is never silently continued by another
+  provider. Multi-model runs pre-flight every role's provider before starting.
+
+### Secrets
+* Provider keys are referenced (`env:NAME` or `file:/path`), never stored in the database or returned
+  by the API; literal keys are rejected. Cloud providers must use HTTPS; credentials in URLs are refused.
+* Redaction of common secret formats before indexing, in attachments sent to models, and in logs.
+  Prompts and message content are not logged unless `log_prompts = true`. Review reports and
+  conversation exports are **not** redacted (they are the owner's own data).
+* The GitHub push token is read from an environment variable at push time and given to that one git
+  process through `GIT_ASKPASS`; it is never exposed to the sandbox or to model context.
+* Repository: `.gitignore` for data, credentials and model files; `scripts/secret_scan.py` (tracked
+  files, staged changes, full history) in CI and as an opt-in pre-commit hook; GitHub secret scanning
+  and push protection are enabled.
+
+### Files, archives and workspaces
+* All workspace paths are resolved under the project root with `O_NOFOLLOW`-style checks; symlinks,
+  device files, FIFOs and paths escaping the root are refused. Secret-looking files (`.env`, keys) are
+  never indexed.
+* ZIP import: entry count, total size, per-file size and compression-ratio limits; no symlinks; no
+  absolute or `..` paths.
+* Backups: restore accepts only regular files listed in the archive's manifest, with sizes and SHA-256
+  checked, staged inside the target and swapped atomically. (The manifest is not signed: it detects
+  corruption and malformed archives, not a deliberately forged backup.)
+
+### Patches and execution
+* Model output becomes a **patch proposal**. Applying requires an explicit approval call; base hashes
+  are re-checked (drift → `stale`, nothing written); originals are backed up; multi-file writes roll back
+  on failure; every step is audited; patches can be reverted.
+* Execution is **disabled by default**. When enabled, the app sends commands to a separate **sandbox
+  broker** (bearer token) that alone holds the Docker socket. Containers run with no network, read-only
+  root filesystem, all capabilities dropped, `no-new-privileges`, uid 1000, PID/memory/CPU/time limits,
+  a size-limited `/tmp`, the project mounted read-write and `.git` read-only. Model-originated commands
+  need explicit approval. There is no interactive or host terminal.
+
+### Git
+* Clone only over `https` from allowlisted hosts (default `github.com`); resolved addresses must be
+  public (SSRF guard, with the TOCTOU caveat below).
+* Every git invocation ignores system/global config and repository settings that can execute programs
+  (`core.fsmonitor`, pagers, filters, textconv, `core.sshCommand`, includes, aliases, credential helpers);
+  hooks never run. Pushing to protected branches (`main`, `master`, `release/*`) is refused; pushes need
+  an explicit confirmation. Nothing merges automatically.
+
+### Workers
+* Expiring, revocable enrollment tokens per pool (single-use by default, at most 50 uses); per-worker
+  tokens stored hashed.
+* Workers connect **outbound**; the server never connects to them. Leases with fencing tokens; stale
+  leases cannot write; duplicate sequence numbers are ignored; partial output is never silently re-run.
+* Notebook templates: no keepalive or anti-idle tricks, inference server bound to `127.0.0.1` inside
+  the notebook, worker client downloaded only with a pinned SHA-256, and a terms-review gate that
+  defaults to off.
+
+### Supply chain and CI
+* Base images pinned by digest; Playwright pinned with integrity hashes; Python dependencies audited
+  with `pip-audit` in CI.
+* CI uses no third-party actions, a read-only token that is never persisted, no `pull_request_target`,
+  no secrets. See `.github/workflows/ci.yml`.
+* No telemetry: `opentelemetry-api` is installed only because FastAPI depends on it; no SDK or exporter
+  is installed, and the application never configures one.
+
+## Known gaps (see [KNOWN_ISSUES.md](KNOWN_ISSUES.md))
+
+* The broker's Docker socket is root-equivalent; containers are not a perfect boundary. Prefer rootless
+  Docker or gVisor, or keep execution disabled.
+* Git clone SSRF check has a DNS time-of-check/time-of-use window.
+* Prompt injection can still mislead the model; human review of patches is the control.
+* No independent security review; no fuzzing; no formal threat-model review.

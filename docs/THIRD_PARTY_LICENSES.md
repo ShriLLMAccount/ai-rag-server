@@ -1,0 +1,60 @@
+# Third-party components and licences
+
+This project is MIT-licensed (see [../LICENSE](../LICENSE)). The tables below list what it depends on.
+Versions are those resolved in the development environment on 2026-12-21 (from package metadata); the
+version ranges allowed are in `pyproject.toml`. This review is informational, not legal advice.
+
+**Result:** all runtime dependencies use permissive licences (MIT, BSD, Apache-2.0, PSF) except
+`certifi` (MPL-2.0, file-level copyleft; used unmodified, which MPL-2.0 permits in an MIT project).
+No dependency is vendored into the repository; the frontend contains no third-party code, fonts or assets.
+
+## Python runtime dependencies (installed with the application)
+
+| Package | Version | Licence | Why |
+|---|---|---|---|
+| fastapi | 0.168.3 | MIT | Web framework |
+| starlette | 1.11.2 | BSD-3-Clause | ASGI toolkit (via FastAPI) |
+| pydantic / pydantic_core | 2.14.4 / 2.50.5 | MIT | Request validation (via FastAPI) |
+| annotated-types, annotated-doc, typing-inspection | 0.8.0, 0.0.7, 0.4.5 | MIT | Via pydantic/FastAPI |
+| typing_extensions | 4.16.0 | PSF-2.0 | Via pydantic |
+| uvicorn | 0.58.0 | BSD-3-Clause | ASGI server |
+| click | 8.5.1 | BSD-3-Clause | Via uvicorn |
+| h11 | 0.16.0 | MIT | HTTP/1.1 (via uvicorn/httpcore) |
+| httpx / httpcore | 0.29.0 / 1.0.9 | BSD-3-Clause | Outbound HTTP to providers |
+| anyio | 4.16.0 | MIT | Async I/O (via Starlette/httpx) |
+| idna | 3.22 | BSD-3-Clause | Via httpx |
+| certifi | 2026.11.20 | MPL-2.0 | CA bundle (via httpx) |
+| python-multipart | 0.0.37 | Apache-2.0 | File uploads |
+| pypdf | 7.4.2 | BSD-3-Clause | PDF text extraction |
+| numpy | 2.5.5 | BSD-3-Clause (bundled parts: 0BSD, MIT, Zlib, CC0-1.0) | Vector search |
+| opentelemetry-api | 1.46.2 | Apache-2.0 | Required by FastAPI. API only; no SDK or exporter is installed and the application configures none, so no telemetry is sent. |
+
+The standard library provides SQLite (public domain), `hashlib.scrypt`, `tomllib`, `tarfile`.
+
+## Development and CI tools (not part of the application)
+
+| Package | Licence |
+|---|---|
+| pytest 9.2.0, pluggy, iniconfig | MIT |
+| pytest-asyncio 1.5.0 | Apache-2.0 |
+| ruff 0.17.8 | MIT |
+| pip-audit 2.10.1 and its dependencies (CacheControl, cyclonedx-python-lib, license-expression, msgpack, packageurl-python, pip-api, pip-requirements-parser, py-serializable, requests, rich, sortedcontainers, urllib3, …) | Apache-2.0 / MIT / BSD / PSF |
+| Playwright 1.63.0 (npm, `tests/e2e`) | Apache-2.0 |
+| Chromium (downloaded by Playwright in CI) | BSD-3-Clause and others (Chromium licence) |
+
+## Container images
+
+| Image | Use | Licence notes |
+|---|---|---|
+| `python:3.12-slim` (digest-pinned) | Base of the application and sandbox images | Python (PSF) on Debian; Debian packages carry their own licences (mostly GPL/LGPL/BSD/MIT). `git` (GPL-2.0) is installed as a separate program, not linked. |
+| `python:3.11-slim` (digest-pinned) | CI compatibility job only | As above |
+
+The sandbox image adds `pytest` (MIT). Images are built locally by the user; the project publishes no
+images.
+
+## Installed at run time by the notebook templates (not by this repository)
+
+The worker notebooks, when a person runs them, install inference servers and download model weights:
+vLLM (Apache-2.0), llama.cpp (MIT), `huggingface_hub` (Apache-2.0), and model weights whose licences
+and use restrictions vary by model and are **not** reviewed here. Check each model's licence card
+before downloading it.

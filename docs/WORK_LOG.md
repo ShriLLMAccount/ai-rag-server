@@ -352,3 +352,43 @@ problems specific to the hosted runner (e.g. package availability) are possible.
 
 **Next action:** commit and push; watch the first CI run; then the Phase 9 documentation set and
 the readiness report.
+
+## 2026-12-21 — Task 8: Documentation set, readiness report, adapter test coverage
+
+**Objective:** produce the required documentation (status, architecture decisions, test results, known
+issues, security model, provider compatibility, hardware validation, handoff, licences, security policy,
+contributing, changelog, agent instructions) and the final readiness report, each claim checked
+against the code and recorded test runs.
+
+**Relevant files:** `docs/*.md`, `README.md`, `SECURITY.md`, `CONTRIBUTING.md`, `CHANGELOG.md`,
+`AGENTS.md`, `CLAUDE.md`, `tests/integration/test_openai_compatible.py`.
+
+**Expected validation:** every factual statement traced to code, configuration or a recorded run; all
+relative links resolve; full suite green.
+
+**Self-audit finding while documenting (coverage gap, fixed):** the README claimed the
+OpenAI-compatible adapter was "tested against mocked HTTP", but no test exercised it beyond
+configuration validation. Added `tests/integration/test_openai_compatible.py` (19 tests): request
+shape and auth header from a secret reference (extra headers cannot replace it), SSE parsing with
+trailing usage, HTTP error mapping (incl. no redirect following), mid-stream errors, cancellation,
+timeouts, connection errors, model discovery incl. Ollama tags, embeddings order/count, base URL
+validation, the full registry → adapter → loopback HTTP → chat API path, bounded retries only before
+output (and none after partial output, partial text kept), and image attachments sent only to providers
+that declare `vision` (others refused up front). No adapter bug was found; the gap was coverage.
+
+**Corrections made while checking drafts against the code:** sandbox default limits (2 GB / 2 CPUs,
+not 1 GB / 1 CPU); test counts per directory; the browser walk's actual 19 steps; deployment section
+numbers; and security-model wording (no `Referer` fallback; reports and exports are not redacted; the
+backup manifest is not signed; enrollment tokens are single-use by default, up to 50 uses).
+
+**Provider research status:** the Kaggle and Colab pages could not be fetched from this environment
+(DNS blocked); the documentation says so and marks every platform limit as UNVERIFIED secondary-source
+information.
+
+**Tests executed:** full suite in the dev container: **238 passed, 0 skipped** (Docker, browser, perf
+included); ruff clean; markdown link check: 20 files, 0 broken links.
+
+**Limitations:** documentation describes the code at this commit; the CI run for this commit is pending
+at the time of writing.
+
+**Next action:** owner decisions and hardware validation (see `docs/HANDOFF.md`).

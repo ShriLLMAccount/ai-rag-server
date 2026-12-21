@@ -1,0 +1,133 @@
+# Architecture decisions
+
+Short records of the main decisions, their reasons and their costs. Status of all: **accepted** for
+`0.1.0rc1`, open to revision once the platform runs on the target hardware.
+
+## Overview
+
+```
+ browser ──HTTPS via SSH/Tailscale/tunnel──▶ 127.0.0.1:8080  UI + user API (FastAPI)
+                                                   │
+                        ┌──────────────────────────┼─────────────────────────────┐
+                        ▼                          ▼                             ▼
+              SQLite (WAL, FTS5)          provider registry ──▶ simulated / OpenAI-compatible
+              conversations, files,        routing + privacy       (llama.cpp, Ollama, vLLM,
+              chunks, vectors, runs,                               OpenRouter, Gemini compat …)
+              jobs, audit                         │
+                        ▲                         └──▶ worker pool ◀── jobs table
+                        │                                               ▲
+ sandbox broker ◀─HTTP+token── app        127.0.0.1:8081 worker API ◀───┘ outbound long-poll
+ (holds Docker socket) ─▶ locked-down containers          ▲
+                                                          └── Kaggle/Colab notebook or local box
+```
+
+## ADR-001 — One Python process, two listeners
+
+**Decision:** a single FastAPI application (Python ≥ 3.11) serves the UI and user API on one listener
+and the worker API on a second listener (`8080` / `8081`, both loopback by default).
+**Why:** smallest footprint on a 4-core / 16 GB machine; one deployable; the worker API can be exposed
+(through TLS) without exposing the UI. **Cost:** no horizontal scaling; in-process rate limits.
+
+## ADR-002 — SQLite (WAL) for everything, FTS5 for keyword search, in-process vectors
+
+**Decision:** one SQLite database in WAL mode holds application data, FTS5 indexes and embedding
+vectors (float32 blobs). Vector search is a brute-force NumPy dot product over a per-project cache;
+keyword and vector results are fused with reciprocal rank fusion (k = 60).
+**Why:** no extra services, trivial backups (online backup API), adequate for personal-scale corpora
+(the perf test searches 2,250 chunks in milliseconds). **Cost:** brute force grows linearly; very large
+corpora would need an ANN index. **Pinecone** was optional in the brief and is not implemented; the
+retrieval interfaces keep it possible.
+
+## ADR-003 — Default embeddings are deterministic hash vectors, clearly labelled
+
+**Decision:** the default embedder is feature hashing over words and character trigrams. It is
+**lexical, not semantic**, and is marked as simulated wherever it appears. A provider embedder
+(`/embeddings` on an OpenAI-compatible server) is available and goes through privacy routing.
+**Why:** retrieval works offline, tests are deterministic, and nobody mistakes the default for semantic
+search. **Cost:** weaker recall for paraphrases until a real embedding model is configured.
+
+## ADR-004 — The OpenAI-compatible chat API as the common wire format
+
+**Decision:** one adapter covers llama.cpp, Ollama, vLLM, LM Studio, OpenRouter, the Gemini
+OpenAI-compatibility endpoint and OpenAI, with presets and per-provider configuration. A simulated
+provider exists for tests and demos; a worker-pool provider maps requests to queued jobs.
+**Why:** almost every local and hosted server speaks it; one well-tested code path instead of many.
+**Cost:** provider-specific features (native tool formats, Gemini-specific options) are not exposed.
+
+## ADR-005 — Workers connect outbound and pull jobs; the server never connects to them
+
+**Decision:** notebooks and inference boxes enroll with a short-lived token, then long-poll for jobs of
+their own pool, stream output with sequence numbers under a fenced lease, and heartbeat. Stale leases are
+reaped; jobs with no output are re-queued (bounded); jobs with partial output fail.
+**Why:** notebooks cannot accept inbound connections without tunnels, and tunnels into notebooks raise
+policy questions. Outbound polling needs only HTTPS from the notebook. **Cost:** some polling latency;
+the worker API must be reachable from the internet if remote notebooks are used (separate listener, TLS).
+
+## ADR-006 — Explicit privacy classifications; no implicit fallback
+
+**Decision:** four classifications; each provider is approved for an explicit set. `local_only` only on
+local providers. Fallbacks must be configured and are re-checked; a failure mid-answer never switches
+provider. **Why:** "never silently route confidential data to an unapproved provider". **Cost:** more
+configuration and more visible failures, by design.
+
+## ADR-007 — No build step for the frontend; textarea editor instead of Monaco/code-server
+
+**Decision:** vanilla ES modules served as static files, DOM built with `textContent`, strict CSP. The
+editor is a textarea with a syntax-highlight overlay. **Why:** Monaco needs a bundler or a large
+vendored distribution plus web workers; code-server is a full VS Code server with an integrated
+terminal and extension host, which conflicts with "no unrestricted host terminal" and costs hundreds of
+megabytes of RAM. **Cost:** a basic editing experience (no IntelliSense, multi-cursor). Swapping in
+Monaco later is contained to `frontend/static/js/code.js`.
+
+## ADR-008 — Model output becomes patches that a human approves
+
+**Decision:** the model never writes files. Its proposals become patches with per-file base hashes;
+applying requires an explicit approval, re-checks hashes (drift → stale), backs up originals, writes
+atomically with rollback, and is audited and revertible. **Why:** explicit approval, drift detection,
+atomic apply, recovery and audit were all required. **Cost:** an extra click per change.
+
+## ADR-009 — Execution through a separate sandbox broker, disabled by default
+
+**Decision:** the web app has no Docker access. A small broker process holds the Docker socket, accepts
+bearer-authenticated requests and starts locked-down containers (no network, read-only rootfs, no
+capabilities, uid 1000, limits). **Why:** the socket is root-equivalent; keeping it out of the
+internet-facing process limits the blast radius. **Cost:** an extra service; containers are still not a
+perfect boundary (rootless Docker or gVisor recommended).
+
+## ADR-010 — Hardened git, nothing merges automatically
+
+**Decision:** git runs with system/global config disabled and dangerous repository options overridden,
+hooks off, https-only clones from allowlisted hosts, protected branches never pushed, and pull requests
+only as drafts the user opens. **Why:** cloned repositories are untrusted; merging needs the owner.
+
+## ADR-011 — Orchestration as a persisted state machine with hard budgets
+
+**Decision:** review runs are sequences of persisted steps (independent reviews → cross-review →
+synthesis) with limits on model requests, tokens, runtime and attempts; every step result is stored
+before the next starts, so runs survive restarts and can be cancelled or resumed. **Why:** bounded cost,
+no open-ended agent loops, auditable handoff. **Cost:** less flexible than a free-form agent.
+
+## ADR-012 — Backups as a verified tar archive
+
+**Decision:** SQLite online backup API copy + uploads/patch backups/workspaces in a tar.gz with a
+manifest of sizes and SHA-256; restore verifies everything first, stages inside the target and keeps the
+previous state as `pre-restore-*`. **Why:** consistent while running; restore is safe to retry.
+
+## ADR-013 — CI without third-party actions
+
+**Decision:** the workflow checks out with plain git and installs tools itself; base images are pinned by
+digest, Node test dependencies by lockfile. **Why:** pinning third-party actions to verified SHAs was
+required; using none removes that supply-chain surface entirely. **Cost:** more shell in the workflow; no
+caching actions.
+
+## ADR-014 — Host header allowlist on the UI listener
+
+**Decision:** answer only to loopback names, the host of `public_base_url` and configured
+`allowed_hosts`. **Why:** a loopback bind does not stop DNS rebinding from a malicious web page.
+**Cost:** names used through a proxy or tailnet must be configured.
+
+## ADR-015 — Notebook launch stays manual
+
+**Decision:** notebook templates are run by a person; no automation of account creation, launching,
+CAPTCHA, keepalive or quota handling. Workers exit when the notebook stops. **Why:** provider terms and
+the brief both rule out circumventing session or quota limits.

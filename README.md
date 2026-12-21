@@ -1,10 +1,11 @@
 # ai-rag-server
 
-> **Experimental — not production-ready.** This project is an experimental,
-> AI-assisted development effort. It has been tested only in a development
-> container. Physical-hardware deployment and live inference-provider
-> integrations have **not** been validated. Do not expose it to the public
-> internet or trust it with data you cannot afford to lose or leak.
+> **Experimental release candidate — development-environment tested, physical
+> deployment and live-provider validation pending.** This is an AI-assisted
+> development effort. It has been tested in a development container and in CI
+> only. Physical-hardware deployment and live inference-provider integrations
+> have **not** been validated. Do not expose it to the public internet or trust
+> it with data you cannot afford to lose or leak.
 
 A lightweight, self-hosted AI development platform that combines:
 
@@ -38,21 +39,34 @@ not been verified.
 
 | Area | Status |
 | --- | --- |
-| Chat, persistence, auth | Implemented, automated tests in dev container |
+| Chat, persistence, auth, browser UI | Implemented; automated tests incl. headless-browser walkthrough |
 | Local RAG (FTS5 + hash vectors) | Implemented; hash embeddings are lexical, **not semantic** |
-| Worker-pool protocol | Implemented, tested with simulated workers only |
-| Kaggle / Colab workers | Scaffolding only — **live use unverified** |
-| OpenAI-compatible adapters | Implemented, tested against mocked HTTP only |
-| Coding sandbox (Docker) | Experimental, **disabled by default** |
+| Worker-pool protocol | Implemented; tested with the real worker client and a fake inference server |
+| Kaggle / Colab workers | Templates only — **never run, live use unverified** |
+| OpenAI-compatible adapter | Implemented; tested against mocked HTTP and a local fake server only |
+| Coding sandbox (Docker via broker) | Experimental, **disabled by default**; isolation tests pass in containers |
+| CI | Lint, tests (Python 3.11/3.12), Docker, browser, image, secret + dependency scans |
 | Physical MacBook deployment | **Not validated** |
 
 The authoritative and current detail lives in
 [`docs/PROJECT_STATUS.md`](docs/PROJECT_STATUS.md) and
 [`docs/KNOWN_ISSUES.md`](docs/KNOWN_ISSUES.md).
 
+## Quick start (Docker Compose)
+
+```bash
+cp .env.example .env          # set AIRAG_HOST_DATA_DIR; keep .env private
+sudo install -d -o 1000 -g 1000 -m 700 /srv/airag-data
+docker compose build
+docker compose run --rm app user create --admin admin
+docker compose up -d          # UI on http://127.0.0.1:8080
+```
+
+Full guide, including the optional sandbox and backups: [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
+
 ## Quick start (development)
 
-Requirements: Linux x86-64, Python 3.11+ (3.13 recommended), Git.
+Requirements: Linux x86-64, Python 3.11+ (3.12/3.13 tested), Git.
 
 ```bash
 python3 -m venv .venv
@@ -65,18 +79,23 @@ export AIRAG_DATA_DIR=./data
 There are no default credentials. The UI listener binds to `127.0.0.1` by
 default; the worker API binds to `127.0.0.1:8081`.
 
-See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for Docker Compose,
-Cloudflare Tunnel/Access and Tailscale guidance.
+See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for Docker Compose, systemd,
+backups and remote-access guidance (SSH, Tailscale, Cloudflare Tunnel + Access).
+Run the checks with `.venv/bin/ruff check .` and `.venv/bin/python -m pytest -q`;
+see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Documentation
 
+- [Readiness report](docs/READINESS_REPORT.md) — what is implemented, tested, simulated and unverified
+- [Deployment](docs/DEPLOYMENT.md)
 - [Architecture decisions](docs/ARCHITECTURE_DECISIONS.md)
 - [Security model](docs/SECURITY_MODEL.md) and [SECURITY.md](SECURITY.md)
 - [Provider compatibility](docs/PROVIDER_COMPATIBILITY.md)
 - [Project status](docs/PROJECT_STATUS.md) · [Known issues](docs/KNOWN_ISSUES.md)
 - [Test results](docs/TEST_RESULTS.md)
 - [Hardware validation required](docs/HARDWARE_VALIDATION_REQUIRED.md)
-- [Handoff notes for the next agent](docs/HANDOFF.md)
+- [Handoff notes for the next agent](docs/HANDOFF.md) · [Work log](docs/WORK_LOG.md)
+- [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [Agent instructions](AGENTS.md)
 
 ## License
 
