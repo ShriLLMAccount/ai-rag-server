@@ -19,16 +19,13 @@ external audit; a different-model-family or human review remains desirable. Comp
 
 | | Baseline `821916d` | RC2 head |
 |---|---|---|
-| Commit | `821916d262f738a23f7910d63c88de94f6ad0756` | the head of `claude/adoring-bardeen-cjsdo1` (`git log -1`; 20 commits above the baseline, including the final documentation commit) |
+| Commit | `821916d262f738a23f7910d63c88de94f6ad0756` | the head of `claude/adoring-bardeen-cjsdo1` (`git log -1`; 21 commits above the baseline including this correction; draft PR #2 on the original branch) |
 | Claimed result | 238 passed, CI green | not run on GitHub Actions |
 | **Reproduced here** | **238 passed, 0 skipped** (Docker daemon + sandbox image started locally; without Docker: 227 passed + 1 module skip hiding 11 tests) | **379 passed, 0 skipped** (unit 45, integration 197, security 135, e2e 1, perf 1; 105 s) |
 | Lint / generated files / secrets / deps | clean | `ruff` clean, `build_notebooks.py --check` clean, secret scan 0 findings (tree + history), `pip-audit` none, `npm audit` 0 |
 | Original claim "~22,000 added lines / 142 files" | measured 21,468 insertions in 142 files (accurate) | — |
 
-**Change size** (RC2 vs baseline): 76 files, +4,556 / −265. Backend 23 files (+1,029 / −229), tests 24 files (+2,287), docs 17 files
-(+915 / −19), scripts 2, notebooks/worker 4, compose 1, config example 1; 33 files added, none deleted. 141 tests added.
-Largest backend changes: provider adapter (+193), git service (+141), patch service (+110), backup (+107), retrieval service,
-search/vector cache, archives, embeddings, new `core/netpolicy.py`.
+**Change size** (RC2 vs baseline, approximate; the PR page is authoritative): 79 files, about +4,800 / −265. Backend 23 files (+1,029 / −229), tests 24 files (+2,287), docs 20 files (+1,174 / −19), scripts 2 (+175 / −4), notebooks/worker client 4 (+92 / −7), compose, example config, README, CHANGELOG, SECURITY and `pyproject.toml` a few lines each; 35 files added, none deleted. 141 tests added. Largest backend changes: provider adapter (+193), git service (+141), patch service (+110), backup (+107), retrieval service, search/vector cache, archives, embeddings, new `core/netpolicy.py`.
 
 **Architecture:** unchanged in shape (single FastAPI app, SQLite, broker, worker API, vanilla frontend). Significant changes:
 fd-relative file access in the indexer (ADR-009); provider approvals evaluated at use time (ADR-010); git ↔ sandbox mutual
@@ -107,7 +104,7 @@ their terms were read; keep `.env` and backups private; initialise git before ru
 
 ## 8. Remaining decisions for the operator
 
-1. Open a **draft PR**? Suitability: the branch is coherent, green locally and reviewable in 20 commits grouped by finding — **suitable for
+1. Open a **draft PR**? Suitability: the branch is coherent, green locally and reviewable in 21 commits grouped by finding — **suitable for
    a separate draft PR**. Proposed comparison base: **`claude/sharp-hypatia-8a9to6`** (shows exactly the audit delta,
    `821916d..HEAD`); alternatively `main` to review the whole project at once. Waiting for approval; nothing has been opened.
 2. Merge strategy for PR #1 vs the new work (merge PR #1 first, then this branch on top, or supersede PR #1).
