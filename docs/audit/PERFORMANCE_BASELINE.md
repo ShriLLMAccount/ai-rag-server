@@ -48,9 +48,15 @@ identifier splitting dominate; SQLite `execute` 0.49 s; redaction regexes 0.7 s.
 The cache keeps up to 8 projects regardless of size: with 768-d embeddings, a few large projects could pin
 > 2 GB. This is finding AUD-023.
 
+## Sandbox and static assets
+
+| Measurement | Result |
+|---|---|
+| Execution request → completed for `true` in the real sandbox container (runc, image already local, cgroup v1), 6 runs | 0.14–0.16 s each (the first run was not slower) |
+| Frontend static files | 124,872 bytes uncompressed in 11 files (vanilla ES modules, no bundler); load time not profiled |
+
 ## Not measured (and why)
 
-Sandbox start-up time (measured separately in RELIABILITY_RESULTS.md on this container only), large git imports,
-backup/restore of multi-GB data, frontend load time (static files ≈ 130 KB of ES modules, no bundler; not
-profiled), worker polling overhead (long-poll with 20 s wait, negligible by construction; not measured), real
+gVisor/rootless start-up (not installed), large git imports, backup/restore of multi-GB data, browser load/render
+time, worker polling overhead (long-poll with a 20 s wait; negligible by construction but not measured), real
 embedding providers, any GPU/TPU work, the physical machine.
