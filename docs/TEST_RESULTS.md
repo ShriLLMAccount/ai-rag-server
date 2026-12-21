@@ -26,18 +26,18 @@ target laptop, a GPU, a TPU, or against a live inference provider.
 | `tests/e2e` | 1 | **Browser**: headless Chromium walks 19 UI steps — login; chat streaming, model output not rendered as HTML, rename; new project, file edit + save, patch proposed from an assistant message, approve, revert, sandbox-disabled message, git init + commit, index + search; review run and handoff record; five admin tabs (status, providers, workers, jobs, audit); logout — simulated provider |
 | `tests/perf` | 1 | Performance measurement (below) |
 
-### CI — GitHub Actions, run `50710887724` on commit `cb02b8f` (first run, all jobs green)
+### CI — GitHub Actions, run `50712432429` on commit `af52a02` (all jobs green)
 
 | Job | Result |
 |---|---|
-| Lint and tests (Python 3.12, Docker sandbox) | ruff clean; **218 passed**, 1 deselected (browser test runs in its own job), 0 skipped — Docker sandbox tests ran as the non-root runner user |
-| Tests on Python 3.11 | **177 passed, 31 skipped** (git- and Docker-dependent tests skip in that image) |
+| Lint and tests (Python 3.12, Docker sandbox) | ruff clean; **237 passed**, 1 deselected (the browser test runs in its own job), 0 skipped — Docker sandbox tests ran as the non-root runner user |
+| Tests on Python 3.11 | **196 passed, 31 skipped** (git- and Docker-dependent tests skip in that image) |
 | Browser end-to-end | **1 passed** (Playwright 1.63.0 from the lockfile, Chromium installed by Playwright) |
 | Secret scan and dependency audit | Secret scan: 0 findings in tracked files and full history; `pip-audit`: no known vulnerabilities; `npm audit`: 0 vulnerabilities |
 | Image build and smoke test | Default build (includes git 2.47.3); container healthy read-only, cap-drop ALL, uid 1000; worker routes absent on the UI port |
 
-The CI run predates the OpenAI-compatible adapter tests and the image-attachment test added afterwards
-(+19 tests); they ran in the dev container (full suite above).
+The first CI run (`50710887724`, commit `cb02b8f`, before the adapter tests) was also green: 218 passed
+on 3.12, 177 passed / 31 skipped on 3.11.
 
 ### Other runs in the dev container
 
@@ -85,4 +85,4 @@ These numbers only show that nothing is pathologically slow. Measure on the real
 ## History
 
 Earlier milestones (see [WORK_LOG.md](WORK_LOG.md)): 207 passed at commit `750da11`; 219 passed at
-`cb02b8f` before the adapter tests.
+`cb02b8f`; 238 passed at `af52a02` (dev container and CI).

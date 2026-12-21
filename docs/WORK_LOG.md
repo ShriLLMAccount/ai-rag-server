@@ -388,7 +388,9 @@ information.
 **Tests executed:** full suite in the dev container: **238 passed, 0 skipped** (Docker, browser, perf
 included); ruff clean; markdown link check: 20 files, 0 broken links.
 
-**Limitations:** documentation describes the code at this commit; the CI run for this commit is pending
-at the time of writing.
+**CI:** run `50712432429` on `af52a02` green — 237 passed on Python 3.12 with Docker (plus the browser
+job), 196 passed / 31 skipped on Python 3.11, secret and dependency scans clean, image smoke test passed.
+
+**Limitations:** documentation describes the code at this commit.
 
 **Next action:** owner decisions and hardware validation (see `docs/HANDOFF.md`).
