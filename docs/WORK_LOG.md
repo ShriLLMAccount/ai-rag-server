@@ -468,3 +468,14 @@ resumable message instead of an unhandled 500 when the embedder fails; Tideline 
 **Tests executed.** 16 consistency tests, 5 offline Tideline guard tests; evaluation run with real nomic-embed-text-v1.5.
 **Limitations.** Tiny synthetic datasets, one model, dev-container hardware; see SEMANTIC_RETRIEVAL_EVALUATION.md.
 **Next action.** End-to-end RAG with the real LLM + real embeddings; then notebooks, policy review, batch workflow.
+
+### Task 4 — end-to-end RAG with real LLM + real embeddings (done)
+
+**Objective.** Validate ingestion → semantic retrieval → context delivery → real generation → citations → persistence,
+with negative questions, grading each outcome separately.
+**Changes.** `scripts/real_rag_e2e.py` (+ `--regrade`), `tests/unit/test_rag_e2e_grader.py`, results in `docs/rc3/results/`.
+**Results.** Retrieval 9/9 at rank 1; context delivered 9/9; generated 9/9; correct 9/9 (substring); model-emitted
+citation 0/9; negatives 0/3 abstained (invented answers). A grounding-reminder prompt change was tried, scored well with a
+naive grader, was shown by reading the answers to make the model echo its prompt and invent a source, and was **reverted**;
+the grader was hardened. One run, one small model: anecdote, not an evaluation.
+**Next action.** Notebooks, policy review attempt, batch workflow.

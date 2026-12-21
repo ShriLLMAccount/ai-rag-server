@@ -77,13 +77,56 @@ exact request bodies could be inspected, and the data directory was throw-away.
 Retrieval, context delivery, generation, answer correctness and citation association are separate outcomes (5a–5e);
 a pass in one does not imply another. A single 1.7B answer is an anecdote, not an evaluation.
 
+## End-to-end RAG with a real LLM and a real embedding model
+
+`scripts/real_rag_e2e.py`, executed 2026-12-21: SmolLM2-1.7B-Instruct Q4_K_M (answering) + nomic-embed-text-v1.5 F16
+(retrieval), both real, both through the real application process, with recording proxies in front of each so the
+exact requests are known. Knowledge base: 8 short documents of **invented** facts ("Kestrel-7 … 2,314 metres", "Loom-3
+passphrase prefix tangerine-lattice", …) that no model can know. 9 questions with an answer in the corpus (one is a
+paraphrase sharing no words with its source), 3 questions whose answer is **not** in it. Temperature 0, top-3 sources.
+Raw: [results/rag_e2e_run3_final_prompt.json](results/rag_e2e_run3_final_prompt.json).
+
+| Outcome (graded separately) | Result | What it does *not* show |
+|---|---|---|
+| Ingestion + chunking + embedding + index | 8 documents → 8 chunks, 100 % vector coverage, index built in 1.3 s | |
+| **Retrieval** — the right document is among the sources | 9 / 9, and **9 / 9 at rank 1** (including the paraphrase "who looks over the logbook of the mountain weather facility each week" → the Kestrel-7 document) | a tiny corpus: with 8 documents, top-3 is easy |
+| **Context delivery** — the fact text is in the request the model server received | 9 / 9 | that the model used it |
+| **Generation** — a completed answer | 9 / 9 (4–8 s each on this CPU) | quality |
+| **Correct answer** (the expected fact appears; substring check, not a grade) | 9 / 9 | reasoning; every question was a single-fact lookup |
+| **Model-emitted citation** — the answer cites `[n]` and source n is the right file | **0 / 9** | The model ignored the "cite as [n]" instruction. The *sources list* the UI shows is built from retrieval, not from the model, and was right 9 / 9 — but that list is a statement about retrieval, not about what the model relied on |
+| **Negative questions** (no answer in the corpus) | **0 / 3 abstained**: it invented "100 requests per minute" for the Zephyr-12 gateway (the corpus documents a *different* service's limit), a chief executive named after the company, and "the capital of Atlantis is Atlantis" | one run, three questions; a larger model would likely do better. The point is the *application* behaviour: the UI shows source cards next to a confident invention |
+| Persistence | conversation and its 12 citation records identical after restarting the application process | |
+
+**What to take from this:** the retrieval and context-delivery chain works end to end with genuine semantic
+embeddings, and a 1.7 B model answers a single fact correctly when given it. It also shows what retrieval citations are
+and are not: they say "these passages were retrieved", never "this answer is true". For a small model, retrieved sources
+displayed beside an invented answer look like support. Mitigations the operator has today: use a larger model, set
+`retrieval.min_vector_score` after calibrating it (SEMANTIC_RETRIEVAL_EVALUATION.md), and treat answers as unverified.
+
+### A prompt change that looked better and was worse (kept as evidence)
+
+A one-sentence "answer only from the sources above, cite [n], otherwise say you do not know" reminder placed *after* the
+sources was tried to fix the negatives ([results/rag_e2e_run2_grounding_reminder_REVERTED.json](results/rag_e2e_run2_grounding_reminder_REVERTED.json)).
+A naive grader scored it 9/9 correct, 9/9 cited, 2/3 abstained. Reading the answers showed the model **reprinted the
+source block it was given, in the prompt's own delimiter format, and in one answer invented a source file that is not in
+the knowledge base** (`atlantis_map.md`). Re-graded with the hardened grader (echoed blocks stripped, invented sources
+flagged): 6 / 9 correct, 0 cited, 12 / 12 answers echoing the prompt, 1 invented source. **The change was reverted**; the
+grader was hardened and has unit tests (`tests/unit/test_rag_e2e_grader.py`). Lesson: with small models a citation-shaped
+string in the output is not evidence of anything.
+
 ## Defects that only real inference exposed
 
-1. Context overflow mis-classified (above).
-2. Discovery never produced a context length for llama.cpp (`context_length: null`).
+All fixed in RC3 with regression tests unless marked.
+
+1. Context overflow mis-classified as `bad_request` (llama.cpp's wording has no "length") — fixed; verified against the
+   real server by `tests/live`.
+2. Discovery never produced a context length for llama.cpp (`context_length: null`) — fixed (`meta.n_ctx`, the served
+   window, not `n_ctx_train`).
 3. `configuration/providers.toml.example` could not be used: string entries in `models` crash the provider on first
-   use (`AttributeError`). Found by loading the example, not by the real model, but the same "exercise it for real"
-   pass.
+   use (`AttributeError`). Found by loading the example, in the same "exercise it for real" pass — fixed.
+4. An embedding failure during indexing escaped as an unhandled HTTP 500 — now 502 with a resumable message.
+5. *Not a defect fix, a limitation:* small models invent answers for unanswerable questions and ignore the `[n]`
+   citation instruction (above). Documented in KNOWN_ISSUES.
 
 ## Reproduce
 
