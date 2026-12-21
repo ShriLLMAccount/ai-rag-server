@@ -19,7 +19,7 @@ external audit; a different-model-family or human review remains desirable. Comp
 
 | | Baseline `821916d` | RC2 head |
 |---|---|---|
-| Commit | `821916d262f738a23f7910d63c88de94f6ad0756` | the head of `claude/adoring-bardeen-cjsdo1` (`git log -1`; 21 commits above the baseline including this correction; draft PR #2 on the original branch) |
+| Commit | `821916d262f738a23f7910d63c88de94f6ad0756` | the head of `claude/adoring-bardeen-cjsdo1` (`git log -1`; 22 commits above the baseline including the two documentation corrections; draft PR #2 on the original branch) |
 | Claimed result | 238 passed, CI green | not run on GitHub Actions |
 | **Reproduced here** | **238 passed, 0 skipped** (Docker daemon + sandbox image started locally; without Docker: 227 passed + 1 module skip hiding 11 tests) | **379 passed, 0 skipped** (unit 45, integration 197, security 135, e2e 1, perf 1; 105 s) |
 | Lint / generated files / secrets / deps | clean | `ruff` clean, `build_notebooks.py --check` clean, secret scan 0 findings (tree + history), `pip-audit` none, `npm audit` 0 |
@@ -104,9 +104,7 @@ their terms were read; keep `.env` and backups private; initialise git before ru
 
 ## 8. Remaining decisions for the operator
 
-1. Open a **draft PR**? Suitability: the branch is coherent, green locally and reviewable in 21 commits grouped by finding — **suitable for
-   a separate draft PR**. Proposed comparison base: **`claude/sharp-hypatia-8a9to6`** (shows exactly the audit delta,
-   `821916d..HEAD`); alternatively `main` to review the whole project at once. Waiting for approval; nothing has been opened.
+1. **Draft PR #2 is open** (requested by the operator) with base `claude/sharp-hypatia-8a9to6`, so it shows exactly the audit delta (`821916d..HEAD`). Review it, then decide whether to mark it ready. A PR against `main` was not opened. GitHub Actions has not yet run on it.
 2. Merge strategy for PR #1 vs the new work (merge PR #1 first, then this branch on top, or supersede PR #1).
 3. Sandbox isolation (rootless Docker / gVisor / separate VM) and whether to enable execution at all.
 4. Which providers may receive which classifications; whether any cloud provider is used.
