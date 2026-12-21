@@ -117,7 +117,7 @@ def build_context(settings: Settings) -> AppContext:
     generations = GenerationRegistry()
     chat = ChatService(db, providers, retrieval, generations, settings.uploads_dir,
                        context_token_budget=settings.retrieval.context_token_budget,
-                       log_prompts=settings.log_prompts)
+                       log_prompts=settings.log_prompts, max_output_chars=settings.chat_max_output_chars)
     ctx = AppContext(
         settings=settings,
         db=db,

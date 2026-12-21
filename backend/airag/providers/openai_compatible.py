@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 from collections.abc import AsyncIterator
 from typing import Any
@@ -27,6 +28,7 @@ import httpx
 
 from ..config import resolve_secret
 from ..core import netpolicy
+from ..core.redaction import contains_secret
 from .base import (
     Capabilities,
     ChatRequest,
@@ -79,6 +81,72 @@ def validate_base_url(url: str, locality: str) -> str:
     return url.rstrip("/")
 
 
+# Remote systems are not trusted to bound their own responses.
+MAX_LINE_BYTES = 4 * 1024 * 1024       # one SSE line
+MAX_ERROR_BYTES = 64 * 1024            # error bodies (only a snippet is ever used)
+MAX_BODY_BYTES = 16 * 1024 * 1024      # discovery / embedding responses
+
+_CREDENTIAL_HEADER = re.compile(
+    r"(?i)(^|[-_])(authorization|auth|api[-_]?key|apikey|key|token|secret|password|passwd|cookie|session|credentials?)s?($|[-_])")
+
+
+def is_credential_header(name: str) -> bool:
+    return bool(_CREDENTIAL_HEADER.search(name))
+
+
+def validate_extra_headers(headers: Any) -> None:
+    """``extra_headers`` is for non-secret metadata (e.g. OpenRouter attribution), never credentials."""
+    if headers is None:
+        return
+    if not isinstance(headers, dict) or len(headers) > 16:
+        raise ValueError("extra_headers must be an object with at most 16 entries")
+    for k, v in headers.items():
+        if not isinstance(k, str) or not isinstance(v, str | int | float):
+            raise ValueError("extra_headers must map header names to simple values")
+        if is_credential_header(k):
+            raise ValueError(f"extra_headers must not carry credentials ({k!r}); use api_key_ref instead")
+        if contains_secret(str(v)):
+            raise ValueError(f"extra_headers value for {k!r} looks like a credential; use api_key_ref instead")
+        if any(c in str(k) + str(v) for c in "\r\n\x00"):
+            raise ValueError("extra_headers must not contain control characters")
+
+
+async def _read_limited(resp: httpx.Response, limit: int, *, strict: bool, provider_id: str) -> bytes:
+    """Read at most ``limit`` bytes of a response body (error out if ``strict``, else truncate)."""
+    buf = bytearray()
+    async for chunk in resp.aiter_bytes():
+        buf += chunk
+        if len(buf) > limit:
+            if strict:
+                raise ProviderError(ErrorCode.INTERNAL, "provider response exceeds the size limit",
+                                    provider_id=provider_id)
+            del buf[limit:]
+            break
+    return bytes(buf)
+
+
+async def _bounded_lines(resp: httpx.Response, provider_id: str) -> AsyncIterator[str]:
+    """Like ``aiter_lines`` but a line longer than MAX_LINE_BYTES is a protocol error, not unbounded memory."""
+    buf = bytearray()
+    scanned = 0
+    async for chunk in resp.aiter_bytes():
+        buf += chunk
+        while True:
+            i = buf.find(b"\n", scanned)
+            if i < 0:
+                scanned = len(buf)
+                break
+            line = bytes(buf[:i])
+            del buf[:i + 1]
+            scanned = 0
+            yield line.decode("utf-8", "replace").rstrip("\r")
+        if len(buf) > MAX_LINE_BYTES:
+            raise ProviderError(ErrorCode.INTERNAL, "provider sent an oversized stream line",
+                                provider_id=provider_id, retryable=False, started_output=True)
+    if buf:
+        yield bytes(buf).decode("utf-8", "replace").rstrip("\r")
+
+
 def _map_status(status: int, body: str, provider_id: str, started: bool = False) -> ProviderError:
     snippet = body[:300]
     if status in (401, 403):
@@ -112,9 +180,20 @@ class OpenAICompatibleProvider(Provider):
             headers["Authorization"] = f"Bearer {key}"
         for k, v in (self.cfg.config.get("extra_headers") or {}).items():
             # Only non-secret, explicitly configured headers (e.g. OpenRouter attribution).
-            if k.lower() not in {"authorization", "cookie"}:
+            if not is_credential_header(str(k)):
                 headers[str(k)] = str(v)
         return headers
+
+    def _trust_env(self) -> bool:
+        """Use HTTP(S)_PROXY from the environment? Only for cloud providers unless explicitly configured.
+
+        Traffic to local/private inference servers must never be handed to a proxy by default: that would send
+        ``local_only`` prompts to whatever the proxy is.
+        """
+        configured = self.cfg.config.get("trust_env_proxy")
+        if configured is None:
+            return self.cfg.locality == "cloud"
+        return bool(configured)
 
     @property
     def client(self) -> httpx.AsyncClient:
@@ -124,7 +203,7 @@ class OpenAICompatibleProvider(Provider):
                 timeout=httpx.Timeout(self.cfg.timeout_s, connect=self.cfg.connect_timeout_s),
                 transport=self._transport,
                 follow_redirects=False,
-                trust_env=bool(self.cfg.config.get("trust_env_proxy", True)),
+                trust_env=self._trust_env(),
             )
         return self._client
 
@@ -147,25 +226,41 @@ class OpenAICompatibleProvider(Provider):
         known = {m.id for m in configured}
         return configured + [m for m in discovered if m.id not in known]
 
-    async def _discover(self) -> list[ModelInfo]:
+    async def _get_json(self, url: str) -> tuple[int, Any]:
+        """GET with a bounded body. Returns (status, parsed JSON or error text)."""
         try:
-            if self.cfg.config.get("native_tags"):
-                root = self.base_url[:-3] if self.base_url.endswith("/v1") else self.base_url
-                r = await self.client.get(f"{root}/api/tags", headers=self._headers(), timeout=10)
-                if r.status_code == 200:
-                    return [ModelInfo(id=m["name"], source="discovered") for m in r.json().get("models", [])]
-            r = await self.client.get("/models", headers=self._headers(), timeout=10)
+            async with self.client.stream("GET", url, headers=self._headers(), timeout=10) as r:
+                body = await _read_limited(r, MAX_BODY_BYTES if r.status_code == 200 else MAX_ERROR_BYTES,
+                                           strict=r.status_code == 200, provider_id=self.id)
+                status = r.status_code
         except httpx.HTTPError as exc:
             raise ProviderError(ErrorCode.UNAVAILABLE, f"model discovery failed: {type(exc).__name__}",
                                 provider_id=self.id) from exc
-        if r.status_code != 200:
-            raise _map_status(r.status_code, r.text, self.id)
-        data = r.json().get("data", [])
+        if status != 200:
+            return status, body.decode("utf-8", "replace")
+        try:
+            return status, json.loads(body)
+        except ValueError as exc:
+            raise ProviderError(ErrorCode.INTERNAL, "provider returned malformed JSON", provider_id=self.id) from exc
+
+    async def _discover(self) -> list[ModelInfo]:
+        if self.cfg.config.get("native_tags"):
+            root = self.base_url[:-3] if self.base_url.endswith("/v1") else self.base_url
+            status, data = await self._get_json(f"{root}/api/tags")
+            if status == 200 and isinstance(data, dict):
+                return [ModelInfo(id=str(m["name"]), source="discovered")
+                        for m in data.get("models", []) if isinstance(m, dict) and m.get("name")]
+        status, data = await self._get_json(f"{self.base_url}/models")
+        if status != 200:
+            raise _map_status(status, str(data), self.id)
+        items = data.get("data", []) if isinstance(data, dict) else []
         out = []
-        for m in data[:500]:
-            mid = m.get("id")
+        for m in (items if isinstance(items, list) else [])[:500]:
+            mid = m.get("id") if isinstance(m, dict) else None
             if mid:
-                out.append(ModelInfo(id=str(mid), context_length=m.get("context_length"), source="discovered"))
+                ctx_len = m.get("context_length")
+                out.append(ModelInfo(id=str(mid), context_length=ctx_len if isinstance(ctx_len, int) else None,
+                                     source="discovered"))
         return out
 
     async def health(self) -> HealthStatus:
@@ -210,9 +305,10 @@ class OpenAICompatibleProvider(Provider):
                 timeout=httpx.Timeout(timeout, connect=self.cfg.connect_timeout_s),
             ) as resp:
                 if resp.status_code != 200:
-                    body = (await resp.aread()).decode("utf-8", "replace")
+                    body = (await _read_limited(resp, MAX_ERROR_BYTES, strict=False,
+                                                provider_id=self.id)).decode("utf-8", "replace")
                     raise _map_status(resp.status_code, body, self.id)
-                async for line in resp.aiter_lines():
+                async for line in _bounded_lines(resp, self.id):
                     if cancel.is_set():
                         raise ProviderError(ErrorCode.CANCELLED, "cancelled", provider_id=self.id,
                                             started_output=started)
@@ -253,14 +349,23 @@ class OpenAICompatibleProvider(Provider):
 
     async def embed(self, texts: list[str], model: str) -> list[list[float]]:
         try:
-            r = await self.client.post("/embeddings", json={"model": model, "input": texts},
-                                       headers=self._headers())
+            async with self.client.stream("POST", "/embeddings", json={"model": model, "input": texts},
+                                          headers=self._headers()) as r:
+                body = await _read_limited(r, MAX_BODY_BYTES if r.status_code == 200 else MAX_ERROR_BYTES,
+                                           strict=r.status_code == 200, provider_id=self.id)
+                status = r.status_code
         except httpx.HTTPError as exc:
             raise ProviderError(ErrorCode.UNAVAILABLE, f"embedding request failed: {type(exc).__name__}",
                                 provider_id=self.id) from exc
-        if r.status_code != 200:
-            raise _map_status(r.status_code, r.text, self.id)
-        data = sorted(r.json().get("data", []), key=lambda d: d.get("index", 0))
-        if len(data) != len(texts):
-            raise ProviderError(ErrorCode.INTERNAL, "embedding count mismatch", provider_id=self.id)
-        return [list(map(float, d["embedding"])) for d in data]
+        if status != 200:
+            raise _map_status(status, body.decode("utf-8", "replace"), self.id)
+        try:
+            payload = json.loads(body)
+            data = sorted(payload.get("data", []), key=lambda d: d.get("index", 0))
+            if len(data) != len(texts):
+                raise ProviderError(ErrorCode.INTERNAL, "embedding count mismatch", provider_id=self.id)
+            return [[float(x) for x in d["embedding"]] for d in data]
+        except ProviderError:
+            raise
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            raise ProviderError(ErrorCode.INTERNAL, "malformed embeddings response", provider_id=self.id) from exc

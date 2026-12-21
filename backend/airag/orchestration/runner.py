@@ -25,7 +25,7 @@ from typing import Any
 
 from .. import privacy
 from ..db import Database, dumps, loads, new_id, now
-from ..providers.base import ChatRequest, GenerationParams, ProviderError
+from ..providers.base import ChatRequest, GenerationParams, ProviderError, clean_usage
 from ..providers.registry import ProviderRegistry, RoutingError, RoutingPolicy
 from ..retrieval.chunking import estimate_tokens
 from .roles import FINDINGS_FORMAT, ROLE_PROMPTS, UNTRUSTED_NOTE
@@ -382,9 +382,10 @@ class Orchestrator:
     def _bump_usage(self, run_id: str, usage: dict[str, Any]) -> None:
         with self.db.tx() as c:
             u = loads(c.execute("SELECT usage_json FROM workflow_runs WHERE id=?", (run_id,)).fetchone()[0], {})
+            usage = clean_usage(usage)
             u["model_requests"] = u.get("model_requests", 0) + 1
-            u["prompt_tokens"] = u.get("prompt_tokens", 0) + int(usage.get("prompt_tokens") or 0)
-            u["completion_tokens"] = u.get("completion_tokens", 0) + int(usage.get("completion_tokens") or 0)
+            u["prompt_tokens"] = u.get("prompt_tokens", 0) + usage.get("prompt_tokens", 0)
+            u["completion_tokens"] = u.get("completion_tokens", 0) + usage.get("completion_tokens", 0)
             c.execute("UPDATE workflow_runs SET usage_json=?, updated_at=? WHERE id=?", (dumps(u), now(), run_id))
 
     async def _drive(self, run_id: str) -> None:

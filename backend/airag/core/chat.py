@@ -26,7 +26,7 @@ from typing import Any
 
 from .. import privacy
 from ..db import Database, dumps, loads, new_id, now
-from ..providers.base import ChatRequest, ErrorCode, GenerationParams, ProviderError
+from ..providers.base import ChatRequest, ErrorCode, GenerationParams, ProviderError, clean_usage
 from ..providers.registry import Candidate, ProviderRegistry, RoutingError, RoutingPolicy
 from ..retrieval.chunking import estimate_tokens
 from ..retrieval.parsers import ParseError, ParseSkip, parse_bytes
@@ -69,7 +69,7 @@ class SendOptions:
 class ChatService:
     def __init__(self, db: Database, providers: ProviderRegistry, retrieval: RetrievalService,
                  generations: GenerationRegistry, uploads_dir: Path, *, context_token_budget: int = 3000,
-                 log_prompts: bool = False) -> None:
+                 log_prompts: bool = False, max_output_chars: int = 1_000_000) -> None:
         self.db = db
         self.providers = providers
         self.retrieval = retrieval
@@ -77,6 +77,7 @@ class ChatService:
         self.uploads_dir = uploads_dir
         self.context_token_budget = context_token_budget
         self.log_prompts = log_prompts
+        self.max_output_chars = max_output_chars
 
     # -- recovery -------------------------------------------------------------------
     def mark_interrupted(self) -> int:
@@ -310,12 +311,20 @@ class ChatService:
                             try:
                                 async for ev in cand.provider.stream_chat(req, gen.cancel):
                                     if ev.type == "delta" and ev.text:
+                                        room = self.max_output_chars - len(gen.text)
+                                        if len(ev.text) > room:
+                                            if room > 0:
+                                                await gen.emit({"type": "delta", "text": ev.text[:room]})
+                                            raise ProviderError(
+                                                ErrorCode.POLICY,
+                                                f"output limit of {self.max_output_chars} characters reached",
+                                                provider_id=cand.provider.id, retryable=False, started_output=True)
                                         await gen.emit({"type": "delta", "text": ev.text})
                                         if time.monotonic() - last_flush > 1.0:
                                             self._flush(gen)
                                             last_flush = time.monotonic()
                                     elif ev.type == "usage" and ev.usage:
-                                        usage = ev.usage
+                                        usage = clean_usage(ev.usage)
                                 break
                             except ProviderError as exc:
                                 if (exc.retryable and not exc.started_output and not gen.text and retries > 0

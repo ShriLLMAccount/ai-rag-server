@@ -102,6 +102,8 @@ class Settings:
     max_zip_files: int = 20000
     max_zip_ratio: int = 200
     max_request_body_mb: int = 60
+    # Hard cap on characters stored/streamed for one assistant message (a runaway provider is cut off).
+    chat_max_output_chars: int = 1_000_000
     log_level: str = "INFO"
     log_json: bool = True
     log_file: str = ""  # empty: stderr only
@@ -121,7 +123,6 @@ class Settings:
     git_allow_local_remotes: bool = False  # tests only
     git_push_token_env: str = "AIRAG_GITHUB_TOKEN"  # noqa: S105 - env var name
     git_protected_branches: list[str] = field(default_factory=lambda: ["main", "master", "release/*"])
-    ssrf_allow_private_provider_urls: bool = True  # local inference lives on private nets
     sandbox: SandboxSettings = field(default_factory=SandboxSettings)
     retrieval: RetrievalSettings = field(default_factory=RetrievalSettings)
     # Resource guidance (bytes). Used for warnings, not hard enforcement.
@@ -305,6 +306,12 @@ def validate_settings(s: Settings) -> list[str]:
         warnings.append("public_base_url uses https but secure_cookies is false")
     if s.log_prompts:
         warnings.append("log_prompts is enabled: confidential prompts will be written to logs")
+    if s.chat_max_output_chars < 1000:
+        errors.append("chat_max_output_chars must be at least 1000")
+    if s.public_base_url and not s.trusted_proxies:
+        warnings.append("trusted_proxies is empty: behind a reverse proxy or tunnel every client appears with the"
+                        " proxy's address, so login throttling and audit logs cannot tell clients apart."
+                        " Set trusted_proxies to the proxy's network (see docs/DEPLOYMENT.md)")
     if errors:
         raise ConfigError("; ".join(errors))
     return warnings
