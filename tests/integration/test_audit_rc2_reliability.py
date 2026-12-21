@@ -25,7 +25,6 @@ from airag.core.context import build_context
 from airag.ops import backup
 from airag.providers.base import (
     ChatRequest,
-    ErrorCode,
     GenerationParams,
     HealthStatus,
     Provider,

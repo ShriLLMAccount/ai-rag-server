@@ -18,18 +18,23 @@ configuration (``core.fsmonitor``, ``core.hooksPath``, hooks, ``filter.*``,
 
 from __future__ import annotations
 
+import contextlib
 import fnmatch
 import ipaddress
 import os
 import re
+import shlex
 import socket
 import subprocess
 import tempfile
+import threading
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
 from ..config import Settings
+from ..core import netpolicy
 from ..workspace.service import WorkspaceService
 
 SAFE_OVERRIDES = [
@@ -73,6 +78,14 @@ class GitError(Exception):
         self.status = status
 
 
+def askpass_script(hosts: list[str]) -> str:
+    """GIT_ASKPASS helper that prints the push token only for a prompt naming one of ``hosts``."""
+    patterns = "|".join(f"*{shlex.quote(h)}*" for h in hosts if h) or "'no-host-approved'"
+    return (f'#!/bin/sh\ncase "$1" in\n  {patterns}) ;;\n  *) exit 1 ;;\nesac\n'
+            'case "$1" in\n  Username*) echo "x-access-token" ;;\n'
+            '  *) printf "%s\\n" "$AIRAG_PUSH_TOKEN" ;;\nesac\n')
+
+
 def _matches(key: str, patterns: list[str]) -> bool:
     k = key.lower()
     return any(fnmatch.fnmatch(k, p) for p in patterns)
@@ -84,6 +97,38 @@ class GitService:
         self.ws = ws
         self._home = tempfile.mkdtemp(prefix="airag-git-home-")
         self._template = tempfile.mkdtemp(prefix="airag-git-template-")
+        # True while a sandbox execution that could still rewrite this project's .git is running (set by the
+        # execution service; see _quiesce).
+        self.exec_active: Callable[[str], bool] = lambda project_id: False
+        self._busy: set[str] = set()
+        self._busy_lock = threading.Lock()
+
+    def is_busy(self, project_id: str) -> bool:
+        """True while ``git init``/``clone`` runs for the project (executions must not start meanwhile)."""
+        with self._busy_lock:
+            return project_id in self._busy
+
+    @contextlib.contextmanager
+    def _exclusive(self, project_id: str) -> Iterator[None]:
+        with self._busy_lock:
+            self._busy.add(project_id)
+        try:
+            yield
+        finally:
+            with self._busy_lock:
+                self._busy.discard(project_id)
+
+    def _quiesce(self, project_id: str) -> None:
+        """Refuse to run git while sandboxed code could rewrite ``.git`` underneath it.
+
+        The sandbox mounts ``.git`` read-only only if the directory existed when the container started. An
+        execution started without one can create ``.git/config`` (filter drivers, ``core.worktree`` ...) and
+        swap it between our verification and the git process reading it, which would run its commands in the
+        application. While such an execution is running, git is unavailable for that project (409).
+        """
+        if self.exec_active(project_id):
+            raise GitError("an execution that started before this repository existed is still running and could"
+                           " modify .git; wait for it to finish or cancel it", 409)
 
     # -- low-level runner -----------------------------------------------------------------------
     def _env(self, extra: dict[str, str] | None = None) -> dict[str, str]:
@@ -113,11 +158,15 @@ class GitService:
         return env
 
     def _git(self, cwd: str | None, args: list[str], *, timeout: int = 60, extra_env: dict[str, str] | None = None,
-             check: bool = True, max_output: int = 2_000_000) -> str:
+             check: bool = True, max_output: int = 2_000_000, extra_config: list[str] | None = None) -> str:
         overrides = list(SAFE_OVERRIDES)
         if self.settings.git_allow_local_remotes:
             overrides = [o for o in overrides if not o.startswith("protocol.file.allow")] + ["protocol.file.allow=always"]
+        overrides += extra_config or []
         cmd = ["git"]
+        if cwd is not None and os.path.isdir(os.path.join(cwd, ".git")) and not os.path.islink(os.path.join(cwd, ".git")):
+            # Never let repository configuration (core.worktree, a gitfile ...) redirect where git works.
+            cmd += ["--git-dir", os.path.join(cwd, ".git"), "--work-tree", cwd]
         for o in overrides:
             cmd += ["-c", o]
         cmd += args
@@ -135,6 +184,7 @@ class GitService:
         return out
 
     def _repo(self, project_id: str) -> str:
+        self._quiesce(project_id)
         root = self.ws.ensure(project_id)
         gd = Path(root) / ".git"
         if gd.is_symlink() or (gd.exists() and not gd.is_dir()):
@@ -169,6 +219,7 @@ class GitService:
 
     def sanitize(self, project_id: str) -> dict[str, Any]:
         """Rewrite .git/config to a minimal safe config and remove hooks/info/attributes."""
+        self._quiesce(project_id)
         root = self.ws.ensure(project_id)
         gd = Path(root) / ".git"
         if not gd.is_dir() or gd.is_symlink():
@@ -212,8 +263,13 @@ class GitService:
             return False
 
     def check_remote_url(self, url: str, *, resolve: bool = True) -> str:
+        self._validated_addresses(url, resolve=resolve)
+        return url
+
+    def _validated_addresses(self, url: str, *, resolve: bool = True) -> list[str]:
+        """Validate ``url`` and return the public addresses its host resolved to (empty if not resolved)."""
         if self.settings.git_allow_local_remotes and (url.startswith("/") or url.startswith("file://")):
-            return url
+            return []
         p = urlparse(url)
         if p.scheme != "https" or not p.hostname:
             raise GitError("only https:// remote URLs are allowed")
@@ -222,32 +278,53 @@ class GitService:
         host = p.hostname.lower()
         if host not in [h.lower() for h in self.settings.git_allowed_hosts]:
             raise GitError(f"host {host!r} is not in git_allowed_hosts")
-        if resolve:
-            try:
-                infos = socket.getaddrinfo(host, 443, proto=socket.IPPROTO_TCP)
-            except OSError as exc:
-                raise GitError(f"cannot resolve {host}") from exc
-            for info in infos:
-                ip = ipaddress.ip_address(info[4][0])
-                if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast \
-                        or ip.is_unspecified:
-                    raise GitError(f"{host} resolves to a non-public address; refusing (SSRF protection)")
-        return url
+        if not resolve:
+            return []
+        try:
+            infos = socket.getaddrinfo(host, p.port or 443, proto=socket.IPPROTO_TCP)
+        except OSError as exc:
+            raise GitError(f"cannot resolve {host}") from exc
+        addrs: list[str] = []
+        for info in infos:
+            ip = ipaddress.ip_address(info[4][0])
+            if netpolicy.is_internal_address(ip):
+                raise GitError(f"{host} resolves to a non-public address; refusing (SSRF protection)")
+            if str(ip) not in addrs:
+                addrs.append(str(ip))
+        return addrs
+
+    def remote_pin(self, url: str) -> list[str]:
+        """Validate ``url`` and return git ``-c`` options pinning the checked addresses.
+
+        git would otherwise resolve the host again when it connects, leaving a DNS-rebinding window between
+        the check and the connection. ``http.curloptResolve`` (git >= 2.37) makes libcurl use exactly the
+        addresses that were validated; TLS still verifies the certificate for the original host name.
+        """
+        addrs = self._validated_addresses(url)
+        if not addrs:
+            return []
+        p = urlparse(url)
+        port = p.port or 443
+        fmt = [a if ":" not in a else f"[{a}]" for a in addrs]
+        return [f"http.curloptResolve={p.hostname.lower()}:{port}:{','.join(fmt)}"]
 
     # -- operations ------------------------------------------------------------------------------
     def init(self, project_id: str) -> dict[str, Any]:
+        self._quiesce(project_id)
         root = self.ws.ensure(project_id)
         if (Path(root) / ".git").exists():
             raise GitError("already a git repository", 409)
-        self._git(root, ["init", "-q", f"--template={self._template}"])
-        self.sanitize(project_id)
+        with self._exclusive(project_id):
+            self._git(root, ["init", "-q", f"--template={self._template}"])
+            self.sanitize(project_id)
         return self.status(project_id)
 
     def clone(self, project_id: str, url: str, branch: str | None = None) -> dict[str, Any]:
+        self._quiesce(project_id)
         root = self.ws.ensure(project_id)
         if any(Path(root).iterdir()):
             raise GitError("workspace must be empty to clone into it", 409)
-        self.check_remote_url(url)
+        pin = self.remote_pin(url)
         args = ["clone", "--no-recurse-submodules", f"--template={self._template}", "--depth", "50",
                 "--no-tags", "-q"]
         if branch:
@@ -255,8 +332,9 @@ class GitService:
                 raise GitError("invalid branch name")
             args += ["--branch", branch]
         args += ["--", url, root]
-        self._git(None, args, timeout=600)
-        self.sanitize(project_id)
+        with self._exclusive(project_id):
+            self._git(None, args, timeout=600, extra_config=pin)
+            self.sanitize(project_id)
         return self.status(project_id)
 
     def status(self, project_id: str) -> dict[str, Any]:
@@ -372,23 +450,29 @@ class GitService:
             raise GitError(f"refusing to push to protected branch {branch!r}", 403)
         if not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", remote):
             raise GitError("invalid remote name")
-        url = self._git(root, ["remote", "get-url", "--", remote]).strip()
-        self.check_remote_url(url)
+        fetch_url = self._git(root, ["remote", "get-url", "--", remote]).strip()
+        # git pushes to remote.<name>.pushurl when it is set, so every push URL must pass the same policy.
+        push_urls = [u.strip() for u in self._git(root, ["remote", "get-url", "--push", "--all", "--", remote])
+                     .splitlines() if u.strip()] or [fetch_url]
+        pins: list[str] = []
+        for u in dict.fromkeys([fetch_url, *push_urls]):
+            pins += [p for p in self.remote_pin(u) if p not in pins]
+        url = push_urls[0]
         token = os.environ.get(self.settings.git_push_token_env, "")
         extra: dict[str, str] = {}
         askpass = None
         if url.startswith("https://"):
             if not token:
                 raise GitError(f"no push credential configured ({self.settings.git_push_token_env})", 400)
+            hosts = sorted({(urlparse(u).hostname or "").lower() for u in push_urls if u.startswith("https://")})
             fd, askpass = tempfile.mkstemp(prefix="airag-askpass-", dir=self._home)
             with os.fdopen(fd, "w") as fh:
-                fh.write('#!/bin/sh\ncase "$1" in\n  Username*) echo "x-access-token" ;;\n'
-                         '  *) printf "%s\\n" "$AIRAG_PUSH_TOKEN" ;;\nesac\n')
+                fh.write(askpass_script(hosts))
             os.chmod(askpass, 0o700)
             extra = {"GIT_ASKPASS": askpass, "AIRAG_PUSH_TOKEN": token}
         try:
             self._git(root, ["push", "--no-verify", "--", remote, f"refs/heads/{branch}:refs/heads/{branch}"],
-                      timeout=300, extra_env=extra)
+                      timeout=300, extra_env=extra, extra_config=pins)
         finally:
             if askpass:
                 os.unlink(askpass)

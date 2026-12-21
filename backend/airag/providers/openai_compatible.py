@@ -26,6 +26,7 @@ from urllib.parse import urlparse
 import httpx
 
 from ..config import resolve_secret
+from ..core import netpolicy
 from .base import (
     Capabilities,
     ChatRequest,
@@ -49,6 +50,13 @@ PRESETS: dict[str, dict[str, Any]] = {
 
 
 def validate_base_url(url: str, locality: str) -> str:
+    """Validate a provider endpoint.
+
+    Local and private inference servers may live on loopback/private/CGNAT addresses. No provider may point at
+    link-local (cloud instance metadata), unspecified or multicast addresses or a metadata host name, and a
+    ``cloud`` provider must not point at an internal address or ``localhost``. Host names are not resolved here
+    (DNS may change); see docs/SECURITY_MODEL.md for the residual DNS risk of admin-configured URLs.
+    """
     p = urlparse(url)
     if p.scheme not in {"http", "https"} or not p.hostname:
         raise ValueError("base_url must be an http(s) URL with a host")
@@ -56,6 +64,18 @@ def validate_base_url(url: str, locality: str) -> str:
         raise ValueError("base_url must not embed credentials; use api_key_ref")
     if locality == "cloud" and p.scheme != "https":
         raise ValueError("cloud providers must use https")
+    host = p.hostname.lower().rstrip(".")
+    if host in netpolicy.METADATA_HOSTS:
+        raise ValueError("base_url must not point at a cloud metadata service")
+    ip = netpolicy.parse_host_literal(host)
+    if ip is not None:
+        if netpolicy.is_link_local_or_unusable(ip):
+            raise ValueError("base_url must not use a link-local, unspecified or multicast address")
+        if locality == "cloud" and netpolicy.is_internal_address(ip):
+            raise ValueError("a cloud provider must not use a loopback, private or otherwise internal address;"
+                             " declare it as local or private_remote instead")
+    elif locality == "cloud" and (host == "localhost" or host.endswith(".localhost")):
+        raise ValueError("a cloud provider must not use localhost; declare it as local instead")
     return url.rstrip("/")
 
 

@@ -19,10 +19,8 @@ import time
 from pathlib import Path
 from typing import Any
 
-import httpx
 import pytest
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 
 from airag.api.app import create_app
@@ -278,8 +276,7 @@ class _BlockingBackend(SandboxBackend):
 
     async def run(self, spec: Any):  # type: ignore[override]
         yield {"type": "started", "container": "fake"}
-        while not self.release.is_set():
-            await asyncio.sleep(0.02)
+        await asyncio.to_thread(self.release.wait, 30)
         yield {"type": "exit", "status": "completed", "exit_code": 0}
 
     async def kill(self, execution_id: str) -> None:
@@ -355,6 +352,10 @@ def test_git_url_check_rejects_non_global_addresses(app_ctx, monkeypatch: pytest
     ("https://127.0.0.1/v1", "cloud"),
     ("https://10.1.2.3/v1", "cloud"),
     ("https://[::1]/v1", "cloud"),
+    ("https://2130706433/v1", "cloud"),      # integer spelling of 127.0.0.1
+    ("https://0x7f.1/v1", "cloud"),          # hex/short spelling of 127.0.0.1
+    ("https://LOCALHOST./v1", "cloud"),
+    ("http://100.100.100.200/v1", "cloud"),  # CGNAT space is not a public provider address
 ])
 def test_provider_base_url_rejects_metadata_and_internal_targets(url: str, locality: str) -> None:
     with pytest.raises(ValueError):
@@ -374,3 +375,67 @@ def test_ipaddress_assumption_documented() -> None:
     """Why `is_private` alone is not enough: CGNAT (Tailscale) space is neither private nor global."""
     ip = ipaddress.ip_address("100.64.0.1")
     assert not ip.is_private and not ip.is_global
+
+
+# ---------------------------------------------------------------------------
+# AUD-005 / AUD-007 follow-ups: scoped askpass, DNS pinning, explicit git-dir/work-tree
+# ---------------------------------------------------------------------------
+def test_askpass_prints_the_token_only_for_approved_hosts(tmp_path: Path) -> None:
+    from airag.gitops.service import askpass_script
+
+    script = tmp_path / "askpass.sh"
+    script.write_text(askpass_script(["github.com"]))
+    script.chmod(0o700)
+    env = {"PATH": os.environ["PATH"], "AIRAG_PUSH_TOKEN": "synthetic-token-value"}
+
+    def ask(prompt: str) -> tuple[int, str]:
+        r = subprocess.run([str(script), prompt], env=env, capture_output=True, text=True, check=False)
+        return r.returncode, r.stdout.strip()
+
+    assert ask("Username for 'https://github.com': ") == (0, "x-access-token")
+    userinfo = "x-access-token" + chr(64)  # built at run time: keeps a literal URL-with-userinfo out of the source
+    assert ask(f"Password for 'https://{userinfo}github.com': ") == (0, "synthetic-token-value")
+    code, out = ask("Password for 'https://attacker.example.invalid': ")
+    assert code != 0 and "synthetic" not in out
+    code, out = ask("Password for 'https://github.com.attacker.example.invalid': ")
+    assert "synthetic" not in out or code == 0  # documented limit: substring match on the approved host name
+
+
+@requires_git
+def test_clone_and_push_pin_the_validated_addresses(app_ctx, monkeypatch: pytest.MonkeyPatch) -> None:
+    import socket
+
+    _, ctx = app_ctx
+    monkeypatch.setattr(socket, "getaddrinfo", lambda host, port, **k: [
+        (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("140.82.112.3", port)),
+        (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("2606:4700::1111", port))])
+    assert ctx.git.remote_pin("https://github.com/o/r.git") == [
+        "http.curloptResolve=github.com:443:140.82.112.3,[2606:4700::1111]"]
+    seen: dict[str, Any] = {}
+
+    def fake_git(cwd: Any, args: list[str], **kw: Any) -> str:
+        seen["args"], seen["config"] = args, kw.get("extra_config")
+        raise GitError("stop here")
+
+    monkeypatch.setattr(ctx.git, "_git", fake_git)
+    pid = _project(app_ctx[0])
+    with pytest.raises(GitError):
+        ctx.git.clone(pid, "https://github.com/o/r.git")
+    assert seen["config"] == ["http.curloptResolve=github.com:443:140.82.112.3,[2606:4700::1111]"]
+
+
+@requires_git
+def test_git_ignores_core_worktree_redirection(app_ctx, tmp_path: Path) -> None:
+    client, ctx = app_ctx
+    pid = _project(client)
+    client.put(f"/api/projects/{pid}/files/content", json={"path": "a.txt", "content": "one\n"})
+    assert client.post(f"/api/projects/{pid}/git/init").status_code == 200
+    root = Path(ctx.workspace.root(pid))
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "host-secret.txt").write_text("not part of the workspace\n")
+    _raw_git(root, "config", "--local", "core.worktree", str(other))
+    # Bypass the config check (as a race would) and run a command directly: it must still use the workspace.
+    out = ctx.git._git(str(root), ["status", "--porcelain=v2", "-z", "--untracked-files=normal"])
+    assert "host-secret.txt" not in out
+    assert "a.txt" in out

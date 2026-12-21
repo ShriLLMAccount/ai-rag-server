@@ -148,6 +148,7 @@ def _wire_optional(ctx: AppContext) -> None:
     ctx.workspace = WorkspaceService(ctx.db, s)
     ctx.patches = PatchService(ctx.db, ctx.workspace, s.patch_backups_dir)
     ctx.sandbox = make_sandbox_backend(s)
-    ctx.executions = ExecutionService(ctx.db, ctx.workspace, ctx.sandbox, s.sandbox)
     ctx.git = GitService(s, ctx.workspace)
+    ctx.executions = ExecutionService(ctx.db, ctx.workspace, ctx.sandbox, s.sandbox, git_busy=ctx.git.is_busy)
+    ctx.git.exec_active = ctx.executions.unprotected_running
     ctx.orchestrator = Orchestrator(ctx.db, ctx.providers, ctx.workspace, ctx.retrieval)

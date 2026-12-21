@@ -5,7 +5,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-from collections.abc import AsyncIterator
+import os
+from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 from ..config import SandboxSettings, Settings
@@ -51,12 +52,15 @@ class _Live:
 
 
 class ExecutionService:
-    def __init__(self, db: Database, ws: WorkspaceService, backend: SandboxBackend, settings: SandboxSettings
-                 ) -> None:
+    def __init__(self, db: Database, ws: WorkspaceService, backend: SandboxBackend, settings: SandboxSettings,
+                 git_busy: Callable[[str], bool] | None = None) -> None:
         self.db = db
         self.ws = ws
         self.backend = backend
         self.settings = settings
+        self.git_busy = git_busy or (lambda project_id: False)
+        # Running executions per project that started without a read-only .git (see GitService._quiesce).
+        self._unprotected: dict[str, int] = {}
         self._sem = asyncio.Semaphore(max(1, settings.max_concurrent))
         self._live: dict[str, _Live] = {}
         self._tasks: dict[str, asyncio.Task[None]] = {}
@@ -71,6 +75,14 @@ class ExecutionService:
         if self.enabled:
             with contextlib.suppress(Exception):
                 await self.backend.cleanup_orphans()
+
+    def unprotected_running(self, project_id: str) -> bool:
+        """True while an execution that started without a read-only ``.git`` is still active for the project."""
+        return self._unprotected.get(project_id, 0) > 0
+
+    def _git_dir_protected(self, project_id: str) -> bool:
+        gd = os.path.join(self.ws.root(project_id), ".git")
+        return os.path.isdir(gd) and not os.path.islink(gd)
 
     def get(self, project_id: str, exec_id: str) -> dict[str, Any]:
         r = self.db.one("SELECT * FROM executions WHERE id = ? AND project_id = ?", (exec_id, project_id))
@@ -105,6 +117,8 @@ class ExecutionService:
             argv = ["/bin/sh", "-c", command]
         assert argv is not None
         self.ws.ensure(project_id)
+        if self.git_busy(project_id):
+            raise ExecutionError("a git init/clone is running for this project; retry in a moment", 409)
         eid = new_id("x_")
         try:
             spec = build_spec(self.settings, execution_id=eid, project_id=project_id, argv=argv,
@@ -153,7 +167,19 @@ class ExecutionService:
     def _start(self, project_id: str, exec_id: str, spec: Any) -> None:
         live = _Live()
         self._live[exec_id] = live
-        self._tasks[exec_id] = asyncio.get_running_loop().create_task(self._run(project_id, exec_id, spec, live))
+        task = asyncio.get_running_loop().create_task(self._run(project_id, exec_id, spec, live))
+        self._tasks[exec_id] = task
+        if not self._git_dir_protected(project_id):
+            self._unprotected[project_id] = self._unprotected.get(project_id, 0) + 1
+
+            def _release(_: asyncio.Task[None]) -> None:
+                n = self._unprotected.get(project_id, 1) - 1
+                if n > 0:
+                    self._unprotected[project_id] = n
+                else:
+                    self._unprotected.pop(project_id, None)
+
+            task.add_done_callback(_release)
 
     async def _run(self, project_id: str, exec_id: str, spec: Any, live: _Live) -> None:
         output: list[str] = []
