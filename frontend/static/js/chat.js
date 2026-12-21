@@ -240,18 +240,22 @@ export class ChatPanel {
     const userMsg = { id: "pending-user", role: "user", content, created_at: Date.now() / 1000, status: "complete",
       attachments: this.pendingAttachments };
     this.list.append(this.messageEl(userMsg));
-    const body = { content, attachment_ids: this.pendingAttachments.map((a) => a.id),
-      use_retrieval: c.settings.use_retrieval !== false, fallbacks: c.settings.fallbacks || [],
-      params: c.settings.params || undefined, local_only: !!c.settings.local_only };
+    const body = { content, attachment_ids: this.pendingAttachments.map((a) => a.id), ...this.requestOptions() };
     this.pendingAttachments = [];
     this.renderAttachments();
     await this.runStream("POST", `/api/conversations/${c.id}/messages`, body);
   }
 
+  // Per-request options from the conversation settings; shared by Send and Retry so they cannot drift apart.
+  requestOptions() {
+    const s = this.conv.settings;
+    return { use_retrieval: s.use_retrieval !== false, fallbacks: s.fallbacks || [], params: s.params || undefined,
+      local_only: !!s.local_only };
+  }
+
   async regenerate() {
     if (this.abort) return;
-    await this.runStream("POST", `/api/conversations/${this.conv.id}/regenerate`, {
-      use_retrieval: this.conv.settings.use_retrieval !== false, fallbacks: this.conv.settings.fallbacks || [] });
+    await this.runStream("POST", `/api/conversations/${this.conv.id}/regenerate`, this.requestOptions());
   }
 
   async attach(messageId) {

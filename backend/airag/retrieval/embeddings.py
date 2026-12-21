@@ -17,6 +17,7 @@ only compares vectors stored under the key of the embedder currently in use.
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import hashlib
 import json
@@ -133,7 +134,8 @@ class HashEmbedder:
                                         semantic=False)
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
-        return [hash_embed(t, self.dim) for t in texts]
+        # Pure CPU work: in a thread, so indexing a large file does not freeze every other request.
+        return await asyncio.to_thread(lambda: [hash_embed(t, self.dim) for t in texts])
 
     async def embed_query(self, text: str) -> list[float]:
         return hash_embed(text, self.dim)

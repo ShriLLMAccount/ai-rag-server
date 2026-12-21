@@ -109,10 +109,44 @@ def _assignment_sub(m: re.Match[str]) -> str:
     return f"{m.group(1)}{m.group(2)}{m.group(3)}{REDACTED}{m.group(5)}"
 
 
+_BLOCK_CHARS = 200_000
+
+
+def _blocks(text: str) -> list[str]:
+    """Split a long text at line ends. A regular-expression pass holds the interpreter lock until it returns, so
+    one pass over megabytes would stall every other request. No cut is made next to ``:`` or ``=``: the assignment
+    pattern may continue on the next line."""
+    out: list[str] = []
+    pos = 0
+    while len(text) - pos > _BLOCK_CHARS:
+        cut = text.find("\n", pos + _BLOCK_CHARS)
+        while cut != -1 and (text[max(pos, cut - 200):cut].rstrip()[-1:] in (":", "=")
+                             or text[cut:cut + 200].lstrip()[:1] in (":", "=")):
+            cut = text.find("\n", cut + 1)
+        if cut == -1:
+            break
+        out.append(text[pos:cut])
+        pos = cut
+    out.append(text[pos:])
+    return out
+
+
 def redact(text: str) -> tuple[str, int]:
     """Redact secret-looking substrings. Returns (text, number_of_redactions)."""
+    name, pat = SECRET_PATTERNS[0]
+    assert name == "private_key"
+    # Keep the block's line count so line numbers after it stay true.
+    text, count = pat.subn(lambda m: REDACTED + "\n" * m.group(0).count("\n"), text)
+    if len(text) <= _BLOCK_CHARS:
+        text, n = _redact_block(text)
+        return text, count + n
+    parts = [_redact_block(b) for b in _blocks(text)]
+    return "".join(p for p, _ in parts), count + sum(n for _, n in parts)
+
+
+def _redact_block(text: str) -> tuple[str, int]:
     count = 0
-    for name, pat in SECRET_PATTERNS:
+    for name, pat in SECRET_PATTERNS[1:]:
         if name == "assignment":
             def _sub(m: re.Match[str]) -> str:
                 nonlocal count

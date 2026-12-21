@@ -545,15 +545,18 @@ async def test_ollama_streaming_sets_num_ctx_and_reports_usage() -> None:
     assert [m["role"] for m in s["messages"]] == ["system", "user"]
 
 
-async def test_ollama_without_a_known_context_sends_no_num_ctx() -> None:
+async def test_ollama_without_a_configured_context_requests_the_window_the_application_assumes() -> None:
+    """Changed in 0.1.0rc4 (finding R4-18). RC3 asserted that no ``num_ctx`` was sent here; the prompt was then built for
+    8192 tokens while the server silently cut it to its own smaller default."""
     sent: list[dict[str, Any]] = []
 
     def handler(r: httpx.Request) -> httpx.Response:
         sent.append(json.loads(r.content))
         return httpx.Response(200, content=fx.ndjson(fx.ollama_chunk("x", done=True)))
 
-    await run(oll(handler))
-    assert "num_ctx" not in sent[0]["options"]
+    provider = oll(handler)
+    await run(provider)
+    assert sent[0]["options"]["num_ctx"] == provider.capabilities().max_context == 8192
 
 
 async def test_ollama_length_finish_and_images() -> None:

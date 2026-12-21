@@ -12,10 +12,13 @@ from __future__ import annotations
 
 import abc
 import asyncio
+import contextlib
 import enum
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, TypeVar
+
+T = TypeVar("T")
 
 
 class ErrorCode(enum.StrEnum):
@@ -152,8 +155,16 @@ class GenerationParams:
 
     @classmethod
     def from_dict(cls, d: dict[str, Any] | None) -> GenerationParams:
+        """Clamp request parameters to supported ranges. Raises ``ValueError`` for values that are not numbers."""
         d = d or {}
         p = cls()
+        for k in ("max_tokens", "temperature", "top_p", "seed"):
+            v = d.get(k)
+            if v is None and k in ("max_tokens", "temperature") and k in d:
+                raise ValueError(f"parameter {k} must be a number")
+            if v is not None and (isinstance(v, bool) or not isinstance(v, int | float) or v != v
+                                  or v in (float("inf"), float("-inf"))):
+                raise ValueError(f"parameter {k} must be a number")
         if "max_tokens" in d:
             p.max_tokens = max(1, min(int(d["max_tokens"]), 32768))
         if "temperature" in d:
@@ -186,6 +197,50 @@ class StreamEvent:
     text: str = ""
     usage: dict[str, Any] | None = None
     finish_reason: str | None = None
+
+
+async def or_cancelled(aw: Awaitable[T], cancel: asyncio.Event, *, grace_s: float = 0.0) -> T:
+    """Await ``aw``, but raise ``ProviderError(CANCELLED)`` as soon as ``cancel`` is set.
+
+    ``grace_s``: how long ``aw`` may take to notice the event itself before it is cancelled (providers that tell a
+    remote worker to stop do so from their own cancellation path).
+    """
+    work = asyncio.ensure_future(aw)
+    stop = asyncio.ensure_future(cancel.wait())
+    try:
+        await asyncio.wait({work, stop}, return_when=asyncio.FIRST_COMPLETED)
+        if not work.done() and grace_s > 0:
+            await asyncio.wait({work}, timeout=grace_s)
+        if work.done():
+            return work.result()
+        raise ProviderError(ErrorCode.CANCELLED, "cancelled")
+    finally:
+        stop.cancel()
+        if not work.done():
+            work.cancel()
+            with contextlib.suppress(BaseException):
+                await work
+
+
+async def stream_until_cancelled(events: AsyncIterator[StreamEvent], cancel: asyncio.Event) -> AsyncIterator[StreamEvent]:
+    """Relay provider events and stop promptly on cancel, even while the model has not produced its next token.
+
+    Adapters check the event between tokens only; a CPU server can read a long prompt for a minute before the first
+    one. Leaving the adapter's generator closes its HTTP stream, which is what makes the server stop working.
+    """
+    it = events.__aiter__()
+    try:
+        while True:
+            try:
+                ev = await or_cancelled(it.__anext__(), cancel, grace_s=0.3)
+            except StopAsyncIteration:
+                return
+            yield ev
+    finally:
+        aclose = getattr(it, "aclose", None)
+        if aclose is not None:
+            with contextlib.suppress(RuntimeError):
+                await aclose()
 
 
 @dataclass
@@ -277,6 +332,14 @@ class Provider(abc.ABC):
                 setattr(caps, k, c[k])
                 caps.sources[k] = "configured"
         return caps
+
+    def context_window(self, model: str) -> int:
+        """Tokens (prompt + answer) the application may use with ``model``: configured, else reported by the server,
+        else the provider-wide default."""
+        discovered = getattr(self, "context_length_for", None)
+        configured = self.cfg.model_settings(model).get("context_length")
+        return int(configured or (discovered(model) if callable(discovered) else 0) or self.capabilities().max_context
+                   or 8192)
 
     def configured_models(self) -> list[ModelInfo]:
         return [

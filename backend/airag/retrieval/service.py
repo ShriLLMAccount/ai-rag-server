@@ -30,9 +30,9 @@ from ..core.redaction import REDACTED, is_secret_path, redact
 from ..db import Database, dumps, loads, new_id, now
 from ..providers.base import ProviderError
 from ..workspace import safefs
-from .chunking import chunk_document, estimate_tokens
+from .chunking import Chunk, chunk_document, estimate_tokens
 from .embeddings import INDEX_FORMAT, Embedder, EmbeddingConsistencyError, HashEmbedder, to_blob
-from .parsers import ParseError, ParseSkip, detect_language, parse_bytes
+from .parsers import ParsedDocument, ParseError, ParseSkip, detect_language, parse_bytes
 from .search import (
     Hit,
     VectorCache,
@@ -44,6 +44,10 @@ from .search import (
 )
 
 log = logging.getLogger("airag.retrieval")
+
+# Bump when parsing, redaction or chunking changes what is stored: the next index run then rebuilds every document
+# once. 2 (RC4): redaction before chunking, no line numbers for extracted text, PDF page attribution.
+CHUNK_FORMAT = "c2"
 
 DEFAULT_EXCLUDED_DIRS = {
     ".git", ".hg", ".svn", "node_modules", "__pycache__", ".venv", "venv", "env", ".tox", ".nox",
@@ -162,7 +166,7 @@ class RetrievalService:
 
     def chunking_key(self) -> str:
         """Chunking parameters that shape the stored chunks; a change rebuilds the index (never mixes layouts)."""
-        return f"{self.settings.chunk_chars}/{self.settings.chunk_overlap_chars}/{INDEX_FORMAT}"
+        return f"{self.settings.chunk_chars}/{self.settings.chunk_overlap_chars}/{INDEX_FORMAT}/{CHUNK_FORMAT}"
 
     def embedding_profile(self) -> dict[str, Any]:
         prof = getattr(self.embedder, "profile", None)
@@ -238,14 +242,16 @@ class RetrievalService:
 
     # -- indexing -------------------------------------------------------------------
     async def index_project(self, project_id: str, *, include_workspace: bool = True,
-                            force: bool = False) -> dict[str, Any]:
+                            force: bool = False, reset_vectors: bool = False) -> dict[str, Any]:
         lock = self._locks.setdefault(project_id, asyncio.Lock())
         if lock.locked():
             return {"status": "already_running"}
         async with lock, self._sem:
-            return await self._index(project_id, include_workspace=include_workspace, force=force)
+            return await self._index(project_id, include_workspace=include_workspace, force=force,
+                                     reset_vectors=reset_vectors)
 
-    async def _index(self, project_id: str, *, include_workspace: bool, force: bool) -> dict[str, Any]:
+    async def _index(self, project_id: str, *, include_workspace: bool, force: bool,
+                     reset_vectors: bool = False) -> dict[str, Any]:
         proj = self.db.one("SELECT classification FROM projects WHERE id = ?", (project_id,))
         if proj is None:
             raise KeyError(project_id)
@@ -263,6 +269,13 @@ class RetrievalService:
             " ON CONFLICT(project_id) DO UPDATE SET status='indexing', error=NULL",
             (project_id,),
         )
+        if reset_vectors:
+            # Vectors are derived data and may come from a backend whose dimensions changed. Documents and keyword
+            # search stay; vector search is off (incomplete coverage) until every document is embedded again.
+            with self.db.tx() as c:
+                c.execute("DELETE FROM embeddings WHERE project_id = ?", (project_id,))
+                c.execute("UPDATE documents SET embedding_key = '' WHERE project_id = ?", (project_id,))
+            self.cache.invalidate(project_id)
         stats = {"seen": 0, "indexed": 0, "unchanged": 0, "skipped": 0, "errors": 0, "deleted": 0, "chunks": 0,
                  "redactions": 0}
         t0 = time.monotonic()
@@ -301,8 +314,10 @@ class RetrievalService:
             self.cache.invalidate(project_id)
         except Exception as exc:
             log.exception("indexing failed for project")
-            self.db.execute("UPDATE index_state SET status='error', error=? WHERE project_id = ?",
+            # Documents processed before the failure are already replaced: a new version makes the vector cache reload.
+            self.db.execute("UPDATE index_state SET status='error', version = version + 1, error=? WHERE project_id = ?",
                             (f"{type(exc).__name__}: {str(exc)[:300]}", project_id))
+            self.cache.invalidate(project_id)
             raise
         return {"status": "ok", **stats}
 
@@ -345,12 +360,10 @@ class RetrievalService:
         except ParseError as exc:
             self._upsert_doc(project_id, src, old, "error", str(exc), sha, 0, detect_language(src.path))
             return "errors"
-        chunks = await asyncio.to_thread(chunk_document, parsed.text, parsed.language, self.settings.chunk_chars,
+        # Redact the whole text first: a secret that spans two chunks (a private key) matches in neither.
+        text, redactions = await asyncio.to_thread(redact, parsed.text)
+        chunks = await asyncio.to_thread(chunk_document, text, parsed.language, self.settings.chunk_chars,
                                          self.settings.chunk_overlap_chars)
-        redactions = 0
-        for c in chunks:
-            c.text, n = redact(c.text)
-            redactions += n
         vectors: list[list[float]] | None = None
         embedding_key = ""
         if self.embedder is not None:
@@ -370,6 +383,14 @@ class RetrievalService:
                 embedding_key = model_key
             else:
                 embedding_key = "skip:" + model_key  # not approved for this classification: never sent
+        await asyncio.to_thread(self._store, project_id, src, old, sha, parsed, chunks, redactions, vectors,
+                                model_key, embedding_key)
+        return "indexed"
+
+    def _store(self, project_id: str, src: SourceFile, old: Any, sha: str, parsed: ParsedDocument, chunks: list[Chunk],
+               redactions: int, vectors: list[list[float]] | None, model_key: str, embedding_key: str) -> None:
+        """Replace a document's chunks and vectors in one transaction (called in a worker thread)."""
+        lines_ok = parsed.has_source_lines
         with self.db.tx() as c:
             doc_id = self._upsert_doc(project_id, src, old, "indexed", None, sha, len(chunks), parsed.language,
                                       mime=parsed.mime, title=parsed.title, redactions=redactions,
@@ -379,7 +400,8 @@ class RetrievalService:
                 cur = c.execute(
                     "INSERT INTO chunks(document_id, project_id, ordinal, path, text, start_line, end_line, symbol,"
                     " kind, token_estimate, metadata_json) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                    (doc_id, project_id, i, src.path, ch.text, ch.start_line, ch.end_line, ch.symbol, ch.kind,
+                    (doc_id, project_id, i, src.path, ch.text, ch.start_line if lines_ok else None,
+                     ch.end_line if lines_ok else None, ch.symbol, ch.kind,
                      estimate_tokens(ch.text), dumps(ch.metadata)),
                 )
                 if vectors is not None:
@@ -387,7 +409,6 @@ class RetrievalService:
                         "INSERT INTO embeddings(chunk_id, project_id, model_key, dim, vector) VALUES (?,?,?,?,?)",
                         (cur.lastrowid, project_id, model_key, len(vectors[i]), to_blob(vectors[i])),
                     )
-        return "indexed"
 
     def _upsert_doc(self, project_id: str, src: SourceFile, old: Any, status: str, error: str | None, sha: str,
                     n_chunks: int, language: str, *, mime: str = "", title: str = "", redactions: int = 0,
@@ -417,10 +438,9 @@ class RetrievalService:
         return doc_id
 
     async def reindex(self, project_id: str) -> dict[str, Any]:
-        self.db.execute("DELETE FROM documents WHERE project_id = ?", (project_id,))
-        self.db.execute("DELETE FROM index_state WHERE project_id = ?", (project_id,))
-        self.cache.invalidate(project_id)
-        return await self.index_project(project_id, force=True)
+        """Rebuild every document. Documents keep their ids (stored citations refer to them), and the old text stays
+        searchable until its replacement is ready."""
+        return await self.index_project(project_id, force=True, reset_vectors=True)
 
     # -- retrieval --------------------------------------------------------------------
     async def search(self, project_ids: list[str], query: str, *, top_k: int | None = None,

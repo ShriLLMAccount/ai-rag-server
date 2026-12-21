@@ -25,6 +25,8 @@ from .base import (
     ProviderError,
     StreamEvent,
     clean_usage,
+    or_cancelled,
+    stream_until_cancelled,
 )
 from .batch_export import BatchExportProvider
 from .gemini import DEFAULT_BASE_URL as GEMINI_BASE_URL
@@ -361,7 +363,7 @@ class ProviderRegistry:
             " prompt_tokens = prompt_tokens + excluded.prompt_tokens,"
             " completion_tokens = completion_tokens + excluded.completion_tokens,"
             " total_latency_ms = total_latency_ms + excluded.total_latency_ms",
-            (provider_id, day, 0 if ok else 1, usage.get("prompt_tokens", 0),
+            (provider_id, day, 0 if ok or (error is not None and error.code == ErrorCode.CANCELLED) else 1, usage.get("prompt_tokens", 0),
              usage.get("completion_tokens", 0), int(latency_ms)),
         )
 
@@ -436,13 +438,15 @@ class ProviderRegistry:
         return candidates
 
     @contextlib.asynccontextmanager
-    async def slot(self, provider_id: str, timeout_s: float = 60.0) -> AsyncIterator[None]:
+    async def slot(self, provider_id: str, timeout_s: float = 60.0,
+                   cancel: asyncio.Event | None = None) -> AsyncIterator[None]:
         sem = self._semaphores.get(provider_id)
         if sem is None:
             self.get(provider_id)
             sem = self._semaphores.setdefault(provider_id, asyncio.Semaphore(2))
         try:
-            await asyncio.wait_for(sem.acquire(), timeout=timeout_s)
+            acquire = asyncio.wait_for(sem.acquire(), timeout=timeout_s)
+            await (or_cancelled(acquire, cancel) if cancel is not None else acquire)
         except TimeoutError as exc:
             raise ProviderError(ErrorCode.CAPACITY, "provider concurrency limit reached",
                                 provider_id=provider_id) from exc
@@ -460,8 +464,8 @@ class ProviderRegistry:
         t0 = time.monotonic()
         req.model = req.model or candidate.model
         try:
-            async with self.slot(candidate.provider.id):
-                async for ev in candidate.provider.stream_chat(req, cancel):
+            async with self.slot(candidate.provider.id, cancel=cancel):
+                async for ev in stream_until_cancelled(candidate.provider.stream_chat(req, cancel), cancel):
                     if ev.type == "delta":
                         parts.append(ev.text)
                         if on_delta:
