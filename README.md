@@ -1,12 +1,11 @@
 # ai-rag-server
 
-> **Experimental release candidate (0.1.0rc2, audit-hardened) — development-environment
-> validated, independent external review, physical deployment and live-provider
-> validation pending.** This is an AI-assisted
-> development effort. It has been tested in a development container and in CI
-> only. Physical-hardware deployment and live inference-provider integrations
-> have **not** been validated. Do not expose it to the public internet or trust
-> it with data you cannot afford to lose or leak.
+> **Experimental release candidate (0.1.0rc3, inference-integration) — development-environment
+> validated; one real local model (llama.cpp) has generated output through the whole application,
+> but no external provider, no GPU/TPU/Kaggle/Colab session and no physical deployment has been
+> validated, and no independent review has taken place.** This is an AI-assisted development effort.
+> Do not expose it to the public internet or trust it with data you cannot afford to lose or leak.
+> RC3 status and evidence: [docs/rc3/RC3_READINESS_REPORT.md](docs/rc3/RC3_READINESS_REPORT.md).
 
 A lightweight, self-hosted AI development platform that combines:
 

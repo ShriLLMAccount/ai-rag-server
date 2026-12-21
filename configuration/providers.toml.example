@@ -90,3 +90,57 @@ enabled = false
 preset = "gemini"
 api_key_ref = "env:AIRAG_KEY_GEMINI"
 daily_request_limit = 200
+
+# Native Gemini API (system instructions, token limits, usage, RetryInfo). Never contacted by the project: run
+# scripts/validate_provider.py first. Model ids and quotas change: list the model you actually have access to.
+[[providers]]
+id = "gemini-native"
+kind = "gemini"
+display_name = "Google AI Studio (native API)"
+locality = "cloud"
+approved_classifications = ["public"]   # free-tier terms may allow product-improvement use of prompts: keep public
+enabled = false
+[providers.config]
+api_key_ref = "env:AIRAG_KEY_GEMINI"
+daily_request_limit = 200
+models = ["<model id from your account>"]
+# capabilities = { vision = true }      # declare image input only for a model you know accepts images
+
+# OpenRouter with the free-only guard: a request is sent only for a model reported as free (or an id ending ":free").
+[[providers]]
+id = "openrouter-free"
+kind = "openai_compatible"
+display_name = "OpenRouter (free models only)"
+locality = "cloud"
+approved_classifications = ["public"]
+enabled = false
+[providers.config]
+preset = "openrouter"
+api_key_ref = "env:AIRAG_KEY_OPENROUTER"
+free_only = true
+daily_request_limit = 100
+models = ["<vendor/model:free>"]
+
+# Ollama through its native API: list context_length so AIRAG sends num_ctx (otherwise Ollama truncates long prompts).
+[[providers]]
+id = "local-ollama"
+kind = "ollama"
+display_name = "Ollama (this host, native API)"
+locality = "local"
+base_url = "http://127.0.0.1:11434"
+approved_classifications = ["public", "private", "sensitive", "local_only"]
+enabled = false
+[providers.config]
+keep_alive = "5m"
+models = [{ id = "<model:tag>", context_length = 8192 }]
+
+# Notebook batch export: no connection to any notebook; you carry a job file by hand (docs/rc3/BATCH_WORKFLOW.md).
+[[providers]]
+id = "notebook-batch"
+kind = "batch_export"
+display_name = "Notebook (manual batch)"
+approved_classifications = ["public"]
+enabled = false
+[providers.config]
+default_model = "<model you will run>"
+export_ttl_hours = 24

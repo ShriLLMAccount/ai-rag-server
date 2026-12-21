@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 
 from .. import privacy
 from ..auth.service import User
+from ..config import ConfigError, resolve_secret
 from ..core.audit import audit
 from ..providers.base import ProviderConfig
 from ..providers.diagnostics import diagnose, summarize
@@ -28,10 +29,17 @@ _SAFE_CONFIG_KEYS = {
 
 def _public_cfg(cfg: ProviderConfig) -> dict[str, Any]:
     c = {k: v for k, v in cfg.config.items() if k in _SAFE_CONFIG_KEYS}
+    ref = str(cfg.config.get("api_key_ref") or "")
+    try:
+        key_status = "none" if not ref else ("set" if resolve_secret(ref) else "missing")
+    except ConfigError:
+        key_status = "invalid"
     return {
         "id": cfg.id, "kind": cfg.kind, "display_name": cfg.display_name, "locality": cfg.locality,
         "base_url": cfg.base_url, "approved_classifications": cfg.approved_classifications, "enabled": cfg.enabled,
         "priority": cfg.priority, "managed_by": cfg.managed_by, "config": c,
+        # Whether the referenced variable/file resolves for the server process. The secret itself is never returned.
+        "key_status": key_status,
     }
 
 

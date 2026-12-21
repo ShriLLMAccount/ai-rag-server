@@ -153,3 +153,29 @@ and create-only writes now use fd-relative traversal. New code that touches work
 Anything that can send project text to a provider (chat, reviews, embeddings) must ask the registry about the *current*
 configuration; no approval, provider object or classification list is cached across requests.
 
+
+## ADR-011 (RC3): native Gemini and Ollama adapters on the hardened HTTP base
+
+**Context.** The OpenAI-compatible layers of Gemini and Ollama hide what matters: Ollama's `/v1` cannot set `num_ctx` (long
+RAG prompts are silently truncated); Gemini's compatibility endpoint lacks system instructions, token limits, usage detail
+and `RetryInfo`. **Decision.** Add `gemini` and `ollama` provider kinds as subclasses of the OpenAI-compatible adapter, so URL
+validation, no-redirect, size bounds, proxy rules and credential-header refusal are inherited rather than re-implemented.
+**Consequences.** Two more code paths whose wire shapes come from documentation, not captures; mitigated by loopback fakes,
+fixtures labelled by provenance, staged diagnostics and opt-in live tests. `tools`/structured output stay unimplemented and
+are never advertised (the capability report is authoritative).
+
+## ADR-012 (RC3): embedding identity is part of the vector key; partial indexes are never searched
+
+**Decision.** Vectors are stored under `emb:<provider>:<model>:<fingerprint of the profile>`; each document records the key it
+was embedded with (or `skip:<key>` when the embedder is not approved for its classification). The index names a new embedder
+only when every document is accounted for, so an interrupted re-embedding resumes per document and a half-built index is never
+mixed into results. **Rejected:** a second index per model (disk and complexity), and silently using partial vectors (hides
+missing documents in RRF).
+
+## ADR-013 (RC3): manual batch jobs instead of (unverified) persistent notebook connectivity
+
+**Context.** Whether Kaggle/Colab permit a notebook to poll an external server is unverified and could not be checked.
+**Decision.** Default notebooks to `MODE = "batch"`: a job file produced through the normal provider/privacy pipeline
+(`batch_export` provider), one bounded run in a session the operator starts, a result file imported once. Worker mode remains,
+behind an explicit terms flag. **Consequences.** The result cannot be authenticated (a notebook holds no secret): it is
+treated as untrusted model output. Latency is human-in-the-loop by design.

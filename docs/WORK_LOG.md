@@ -492,7 +492,21 @@ bounded run, safe shutdown); `batch_export` provider + `workers/batch.py` + `/ap
 **Verified.** KV-cache formula against a real llama.cpp run (768 MiB at 4096 tokens); GGUF reader against the real file;
 notebook cells *executed* with simulated hardware (found and fixed: the inlined batch module's `__main__` guard would have
 run in a notebook). Policy pages unreachable (DNS/egress block): UNVERIFIED, recorded in PROVIDER_POLICY_REVIEW.md.
-**Tests.** Full suite 556 passed, 10 skipped (8 opt-in live + 2 Docker modules).
+**Tests.** Full suite 556 passed, 10 skipped (8 opt-in live + 2 Docker modules) at that point; 572 passed at the end of RC3.
 **Limitations.** No GPU/TPU/Kaggle/Colab execution; per-GPU/chip overheads are heuristics; llama.cpp/vLLM tags, GGUF repo
 and file names are UNVERIFIED placeholders; split (sharded) GGUF models need extra handling.
 **Next action.** Provider setup UI, deployment docs, status/known-issues updates, final targeted audit.
+
+### Task 6 — provider UI/diagnostics, deployment docs, final targeted review, version 0.1.0rc3 (done)
+
+**Objective.** Operator-facing setup and diagnostics; documentation; a targeted review of the RC3 diff against RC2; the report.
+**Changes.** Admin UI: quick presets (cloud presets start `public`-only), credential status (variable set/not set, never the key),
+capability badges, staged **Diagnose…** dialog with troubleshooting hints, Batch jobs tab; `scripts/fetch_oci_model.py` made testable;
+version `0.1.0rc3`; docs: PROVIDER_COMPATIBILITY, DEPLOYMENT_SEQUENCE, PERFORMANCE_RESULTS, RC3_READINESS_REPORT, ADR-011..013,
+status/known-issues/security/licences/changelog/handoff/test-results updated; example configurations extended.
+**Found by the review and fixed (each with a test):** `free_only` did not guard embedding calls; the cosine floor's off value (0) dropped
+negative similarities; the simulated provider could be reported as verified inference; the inlined batch module's `__main__` guard
+would have exited a notebook. Fail-first cross-check: 6 behaviours fail on exact RC2, pass on RC3.
+**Tests.** 572 passed, 10 skipped on Python 3.13 and 3.11; browser walk passed; ruff clean; notebooks current; secret scan clean.
+**Limitations.** GitHub Actions not run; Docker sandbox/image not re-run here; no external provider, accelerator or laptop.
+**Next action.** Owner: review the report, open the draft PR (base RC2 branch) if wanted; then validate one external provider.

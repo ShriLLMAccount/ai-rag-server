@@ -1,38 +1,36 @@
 # Handoff
 
-For the next person or agent picking this up. Last updated 2026-12-21 (RC2 audit).
+For the next person or agent picking this up. Last updated 2026-12-21 (RC3).
 
-> **RC2:** branch `claude/adoring-bardeen-cjsdo1` (based exactly on `821916d`) is the audit-hardened 0.1.0rc2. Start with
-> [audit/RC2_READINESS_REPORT.md](audit/RC2_READINESS_REPORT.md); open decisions are listed there. The original
-> branch and PR #1 were not touched.
+> **RC3:** this branch is `0.1.0rc3` on top of the audit-hardened RC2 (`ab501f8`). Start with
+> [rc3/RC3_READINESS_REPORT.md](rc3/RC3_READINESS_REPORT.md). RC2 and the original branch were not touched.
 
 ## Where things stand
 
-* Branch `claude/sharp-hypatia-8a9to6` holds all work; `main` has only the initial README and LICENSE.
-  Nothing has been merged, released or deployed, and no pull request exists.
-* Status: **experimental release candidate — development-environment tested, physical deployment and
-  live-provider validation pending.** Details: [PROJECT_STATUS.md](PROJECT_STATUS.md).
-* Tests: RC2 head: 379 pass in the development container (Docker, browser and perf included); the original 238
-  were reproduced on the baseline. GitHub Actions has **not** run on the RC2 branch yet (the original branch was green). Details: [TEST_RESULTS.md](TEST_RESULTS.md).
-* Work history with reasons: [WORK_LOG.md](WORK_LOG.md).
+* **RC3 (this branch, `claude/zen-volta-w0iqkz`)** is built on the exact RC2 commit `ab501f8`. Start with
+  [rc3/RC3_READINESS_REPORT.md](rc3/RC3_READINESS_REPORT.md); the work history is in [WORK_LOG.md](WORK_LOG.md) (section "RC3").
+  RC1 (`claude/sharp-hypatia-8a9to6`, PR #1) and RC2 (`claude/adoring-bardeen-cjsdo1`, PR #2) were not touched; nothing
+  has been merged, released or deployed; the RC3 draft PR has **not** been opened (it waits for the owner).
+* Status: **experimental inference-enabled release candidate.** One real local model (llama.cpp, SmolLM2-1.7B) and one
+  real embedding model (nomic-embed-text-v1.5) ran through the whole application; **no external provider, Kaggle/Colab
+  session, GPU/TPU or the target laptop was ever used.** Details: [PROJECT_STATUS.md](PROJECT_STATUS.md).
+* Tests: dev container 572 passed / 10 skipped (Python 3.13 and 3.11); GitHub Actions has not run on RC3.
+  [TEST_RESULTS.md](TEST_RESULTS.md).
 
 ## Next actions, in order
 
-1. **Owner decisions** (see PROJECT_STATUS.md "Outstanding decisions"): merge to `main`; Dependabot;
-   code scanning; which providers to approve for which data; sandbox isolation; remote access.
-2. **Hardware validation** on the target laptop: [HARDWARE_VALIDATION_REQUIRED.md](HARDWARE_VALIDATION_REQUIRED.md),
-   section A first (install, test suite, compose, perf, sandbox, backup/restore).
-3. **First live provider**: a local llama.cpp or Ollama server is the lowest-risk start (no data leaves
-   the machine). Follow the checklist in [PROVIDER_COMPATIBILITY.md](PROVIDER_COMPATIBILITY.md) and record
-   results in TEST_RESULTS.md.
-4. **Notebook workers** only after reading the current Kaggle/Colab terms; then section B/C of the
-   hardware validation page.
-5. Engineering follow-ups, by value:
-   * ~~Close the git clone DNS TOCTOU~~ — done in RC2 for git (`http.curloptResolve`); provider URLs are validated by form only.
-   * Optional semantic embeddings by default once a local embedding server is available.
-   * Monaco editor behind a feature flag (contained to `frontend/static/js/code.js`).
-   * Sign backup manifests (HMAC with a key outside the backup) if backups leave the machine.
-   * Pinecone adapter only if the corpus outgrows brute-force search.
+1. **Owner decisions**: open the RC3 draft PR against `claude/adoring-bardeen-cjsdo1` (proposed configuration in the
+   readiness report); read the Kaggle/Colab terms ([rc3/PROVIDER_POLICY_REVIEW.md](rc3/PROVIDER_POLICY_REVIEW.md)); decide
+   which providers may receive which data classes.
+2. **Validate one external provider** with `scripts/validate_provider.py` (Gemini or Ollama first; OpenRouter with
+   `--free-only`), then the opt-in `tests/live` tests. Record results in TEST_RESULTS.md under "live".
+3. **Hardware validation** on the target laptop ([HARDWARE_VALIDATION_REQUIRED.md](HARDWARE_VALIDATION_REQUIRED.md)): rebuild
+   llama.cpp without `-march=native`, repeat `scripts/real_inference_smoke.py` there.
+4. **First notebook run** only after the terms are read: smallest catalogue model, `MODE = "batch"`
+   ([rc3/BATCH_WORKFLOW.md](rc3/BATCH_WORKFLOW.md)); record hardware, estimate vs reality, timings.
+5. Engineering follow-ups: sharded GGUF download in the notebooks; calibrate `retrieval.min_vector_score` per embedding
+   model on real data; larger/other embedding models; an answer-grounding strategy that does not make small models echo
+   their prompt (see KNOWN_ISSUES 29); Monaco behind a flag; signed backup manifests.
 
 ## Running things
 

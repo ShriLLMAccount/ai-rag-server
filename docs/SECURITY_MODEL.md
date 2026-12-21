@@ -147,6 +147,34 @@ are internal to the AI-assisted process; no independent external review has been
 * **Backups** are hashed in the same pass that archives them, verified after creation, restored only into the known
   layout, and keep the owner-executable bit. The manifest is still unsigned.
 
+## RC3 additions (evidence: `docs/rc3/RC3_READINESS_REPORT.md` §targeted review; not an independent audit)
+
+* **New provider adapters** (`gemini`, `ollama`) subclass the hardened OpenAI-compatible base, so the RC2 rules apply
+  unchanged: URL validation (no metadata/link-local, no embedded credentials, cloud ≠ internal, https for cloud), no
+  redirects, bounded reads, no environment proxy for local providers, credential-looking `extra_headers` refused. The Gemini
+  key is sent only in `x-goog-api-key` (never in a URL); images are accepted only as inline `data:` URLs (the adapter never
+  fetches a URL); model ids are validated before they enter a URL path; error messages are built from typed codes and never
+  contain request headers.
+* **Cost and fallback safety:** HTTP 402, `insufficient_quota` and daily-quota errors are not retried; `Retry-After` waits
+  are capped and cancellable; `free_only` refuses unknown/paid OpenRouter models before sending and drops routing fields;
+  fallback remains explicit, ordered and per-classification.
+* **Embeddings:** the vector key covers the full embedder profile; dimension/finite-value checks refuse incompatible
+  vectors; a partial index is never searched; embedding is skipped (and recorded as skipped) for classifications the embedder
+  is not approved for, evaluated live. An embedding failure during indexing is a resumable 502, not a silent partial index.
+* **Diagnostics endpoint** (`POST /api/providers/{id}/diagnose`, admin only, audited): sends a fixed synthetic prompt only when
+  asked; reports contain no credentials; the admin list shows only whether the key variable is set.
+* **Batch jobs:** jobs can only be produced through a `batch_export` provider (locality fixed to `worker_pool`) approved for
+  the data's classification; `local_only` is never exported; job and result files hold no credentials; a result must match
+  the job id, input digest and nonce and passes digest, size (2 MB), expiry and owner checks; import is atomic and once-only;
+  imported text is untrusted model output (control characters stripped, usage clamped, never executed or applied).
+  **Digests are not signatures**: whoever holds a job file can forge a result for it.
+* **Notebooks:** default `MODE = "batch"` has no code path to the server; worker mode needs the terms flag set by the
+  operator; the memory pre-flight refuses oversize models before any download; exactly one pinned, checksummed model is
+  fetched; `--max-jobs`, session and idle limits bound every run; no keepalive code (tests assert the absence of common
+  patterns).
+* **Model supply chain (development tooling only):** `scripts/fetch_oci_model.py` verifies every download against the
+  registry's content digest and an optional pinned digest and never executes anything it downloads; weights are git-ignored.
+
 ## Known gaps (see [KNOWN_ISSUES.md](KNOWN_ISSUES.md))
 
 * The broker's Docker socket is root-equivalent; containers are not a perfect boundary. Prefer rootless
@@ -154,3 +182,4 @@ are internal to the AI-assisted process; no independent external review has been
 * Git clone SSRF check has a DNS time-of-check/time-of-use window.
 * Prompt injection can still mislead the model; human review of patches is the control.
 * No independent security review; no fuzzing; no formal threat-model review.
+* Batch results are unauthenticated (see RC3 additions); small models can fabricate citations or answers (KNOWN_ISSUES 29).

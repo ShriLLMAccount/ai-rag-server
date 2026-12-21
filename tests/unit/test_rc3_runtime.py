@@ -7,6 +7,7 @@ and a real llama.cpp measurement (768 MiB at 4096 tokens) when that file is pres
 
 from __future__ import annotations
 
+import os
 import struct
 from pathlib import Path
 
@@ -16,7 +17,7 @@ import pytest
 from fixtures.fake_inference import make_fake_inference
 from fixtures.servers import LiveServer
 
-MODEL_DIR = Path("/home/user/airag-dev-models")
+MODEL_DIR = Path(os.environ.get("AIRAG_DEV_MODELS", str(Path.home() / "airag-dev-models")))   # outside the repository
 REAL_GGUF = MODEL_DIR / "SmolLM2-1.7B-Instruct-Q4_K_M.gguf"
 T4 = 15360 * rt.MIB  # an nvidia-smi "15360 MiB" T4
 

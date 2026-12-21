@@ -52,6 +52,20 @@ The standard library provides SQLite (public domain), `hashlib.scrypt`, `tomllib
 The sandbox image adds `pytest` (MIT). Images are built locally by the user; the project publishes no
 images.
 
+## Used for RC3 validation (development tooling; none of this is distributed or required)
+
+| Item | Licence | Notes |
+|---|---|---|
+| llama.cpp (`llama-server`), built from the source vendored in the `llama-cpp-python` 0.3.38 sdist (SHA-256 checked) | MIT | Built locally, not redistributed. The binary used was `-march=native` (AVX-512); rebuild for other CPUs |
+| `llama-cpp-python` sdist (source only; not installed) | MIT | |
+| SmolLM2-1.7B-Instruct `Q4_K_M` GGUF (Docker Hub `ai/smollm2:1.7b-q4_K_M`, digest-verified) | Apache-2.0 (licence text read from the sibling tag's OCI licence layer; the 1.7B tag carries none, so confirm on the model card) | Weights not in the repository |
+| nomic-embed-text-v1.5 F16 GGUF (Docker Hub `ai/nomic-embed-text-v1.5:137M-F16`, digest-verified) | Apache-2.0 (licence layer in the OCI manifest) | Weights not in the repository; needs task prefixes `search_document: ` / `search_query: ` |
+
+Model weights are **never** committed (`*.gguf` is git-ignored) and not redistributed. Models named in the notebook
+catalogue (Qwen2.5-Coder, Qwen2.5, Qwen3-Coder, DeepSeek-Coder-V2-Lite) carry their own licences: Qwen2.5-Coder 1.5B/7B/14B/32B
+and Qwen2.5-32B are listed as Apache-2.0 on their model cards *as remembered by the author (not re-read; the Hub was
+unreachable)*; DeepSeek-Coder-V2 has its own licence with use restrictions. Check each card before downloading.
+
 ## Installed at run time by the notebook templates (not by this repository)
 
 The worker notebooks, when a person runs them, install inference servers and download model weights:

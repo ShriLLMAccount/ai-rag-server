@@ -479,6 +479,7 @@ class OpenAICompatibleProvider(Provider):
                              started_output=started, retryable=False)
 
     async def embed(self, texts: list[str], model: str) -> list[list[float]]:
+        self._check_free_only(model)   # an embedding model can be paid too
         try:
             async with self.client.stream("POST", "/embeddings", json={"model": model, "input": texts},
                                           headers=self._headers()) as r:

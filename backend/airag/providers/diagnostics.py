@@ -130,6 +130,12 @@ async def diagnose(provider: Provider, *, model: str | None = None, generate: bo
         steps.append(_skip("embedding", "not requested (pass generate=true to send two synthetic sentences)"))
     else:
         steps.append(await _embedding_step(provider, embed_model, timeout_s))
+    if provider.kind == "simulated":
+        # A simulated provider emits canned text: it exercises the application, not a model.
+        for st in steps:
+            if st.name in ("generation", "streaming", "usage_reporting") and st.status == "ok":
+                st.status = "info"
+                st.detail = "simulated provider (deterministic text, no model): " + st.detail
     return steps
 
 

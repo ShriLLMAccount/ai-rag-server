@@ -624,3 +624,23 @@ async def test_ollama_cancellation() -> None:
             got.append(ev)
             cancel.set()
     assert ei.value.code == ErrorCode.CANCELLED and len(got) == 1
+
+
+# --- found by the RC3 targeted review ----------------------------------------------------------------------------
+async def test_free_only_also_guards_embedding_requests() -> None:
+    """Regression: free_only guarded chat but an embedding call to a paid model went straight through."""
+    seen: list[str] = []
+
+    def handler(r: httpx.Request) -> httpx.Response:
+        seen.append(r.url.path)
+        if r.method == "GET":
+            return json_resp(200, fx.OPENROUTER_MODELS)
+        return json_resp(200, {"data": [{"index": 0, "embedding": [0.1, 0.2]}]})
+
+    p = oai(handler, free_only=True)
+    await p.health()
+    seen.clear()
+    with pytest.raises(ProviderError) as ei:
+        await p.embed(["x"], "example/paid-model")
+    assert ei.value.code == ErrorCode.POLICY and seen == []
+    assert await p.embed(["x"], "example/free-model:free") == [[0.1, 0.2]]

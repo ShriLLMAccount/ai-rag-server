@@ -132,7 +132,9 @@ async def test_provider_without_http_discovery_is_skipped_not_failed() -> None:
                                          config={"models": [{"id": "sim-echo"}], "token_delay_ms": 0}))
     steps = by_name(await diagnose(p, generate=True))
     assert steps["network"].status == "skipped"
-    assert steps["generation"].status == "ok"
+    # canned text is not inference: it must never be reported as a verified generation
+    assert steps["generation"].status == "info" and "no model" in steps["generation"].detail
+    assert summarize(list(steps.values()))["inference_verified"] is False
 
 
 # --- admin API ---------------------------------------------------------------------------------------------

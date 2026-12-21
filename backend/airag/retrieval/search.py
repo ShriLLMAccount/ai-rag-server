@@ -247,7 +247,7 @@ def vector_search(db: Database, cache: VectorCache, project_ids: list[str], quer
         sims = mat @ qv
         k = min(limit, len(ids))
         top = np.argpartition(-sims, k - 1)[:k]
-        scored += [(float(sims[i]), int(ids[i])) for i in top if float(sims[i]) >= min_score]
+        scored += [(float(sims[i]), int(ids[i])) for i in top if min_score <= 0 or float(sims[i]) >= min_score]
     scored.sort(reverse=True)
     scored = scored[:limit]
     if not scored:

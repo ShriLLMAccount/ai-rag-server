@@ -54,6 +54,19 @@ export async function api(method, path, body, opts = {}) {
   return parse(resp);
 }
 
+// POST a file's exact bytes as JSON text (batch results): re-serialising could change number formatting that a
+// digest in the file covers, so the text is sent untouched.
+export async function postText(path, text) {
+  const resp = await fetch(path, { method: "POST", credentials: "same-origin", body: text,
+    headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken } });
+  if (!resp.ok) {
+    let detail;
+    try { const d = await parse(resp); detail = d && d.detail !== undefined ? d.detail : d; } catch { detail = resp.statusText; }
+    throw new ApiError(resp.status, detail);
+  }
+  return parse(resp);
+}
+
 export const get = (p, o) => api("GET", p, undefined, o);
 export const post = (p, b, o) => api("POST", p, b === undefined ? {} : b, o);
 export const put = (p, b, o) => api("PUT", p, b, o);

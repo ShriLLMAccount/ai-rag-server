@@ -76,17 +76,18 @@ def _get(client: httpx.Client, url: str, repo: str, state: dict[str, str], **kw:
     return r
 
 
-def fetch(ref: str, dest: Path, *, registry: str, expect_digest: str | None, max_bytes: int) -> dict[str, Any]:
+def fetch(ref: str, dest: Path, *, registry: str, expect_digest: str | None, max_bytes: int,
+          client: httpx.Client | None = None, scheme: str = "https") -> dict[str, Any]:
     m = REF_RE.match(ref)
     if not m:
         raise FetchError("reference must look like 'namespace/name:tag'")
     repo, tag = m["repo"], m["tag"]
     if expect_digest and not DIGEST_RE.match(expect_digest):
         raise FetchError("--expect-digest must be 'sha256:<64 hex>'")
-    base = f"https://{registry}/v2/{repo}"
+    base = f"{scheme}://{registry}/v2/{repo}"
     state: dict[str, str] = {}
     dest.mkdir(parents=True, exist_ok=True)
-    with httpx.Client(follow_redirects=True, timeout=httpx.Timeout(60, connect=15)) as client:
+    with client or httpx.Client(follow_redirects=True, timeout=httpx.Timeout(60, connect=15)) as client:
         r = _get(client, f"{base}/manifests/{tag}", repo, state, headers={"Accept": MANIFEST_ACCEPT})
         if r.status_code != 200:
             raise FetchError(f"manifest request failed: HTTP {r.status_code}")

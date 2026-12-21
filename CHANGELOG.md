@@ -3,7 +3,40 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow semantic versioning.
 
-## [Unreleased] — 0.1.0rc2 (audit-hardened)
+## [Unreleased] — 0.1.0rc3 (inference integration)
+
+Third release candidate, built on the exact RC2 commit `ab501f8`. Focus: make real inference and real semantic retrieval
+work and measurable. Evidence and limits: `docs/rc3/`. Not an independent audit.
+
+### Added
+- **Real local inference validated** end to end (llama.cpp + a pretrained 1.7 B model; retrieval, streaming, cancel,
+  restart, errors) with `scripts/real_inference_smoke.py`, `scripts/real_rag_e2e.py`, `scripts/fetch_oci_model.py`
+  (digest-verified model download).
+- **Native Gemini and Ollama adapters**; honest capability reporting (`tools`/`json_mode` are never advertised);
+  `Retry-After`/`RetryInfo` handling; OpenRouter `free_only` guard; discovery of served context length, vision and pricing.
+- **Staged provider diagnostics** (network → auth → discovery → availability → generation → streaming → usage →
+  embeddings): admin UI, `POST /api/providers/{id}/diagnose`, `airag provider-check`, `scripts/validate_provider.py`;
+  opt-in live tests in `tests/live/`.
+- **Embedding profiles and consistency**: vectors are keyed by model, revision, declared dimensions, prefixes, truncation
+  and text format; interrupted re-embedding is resumable and never searched half-built; dimension changes are refused;
+  weighted RRF, optional path/symbol boost and cosine floor (default off); query/document prefixes.
+- **Notebooks**: hardware detection, memory estimate (KV formula verified against a real run), refusal before download,
+  smoke test, bounded runs (`--max-jobs`), `MODE = "batch"` by default; TPU notebook labelled experimental.
+- **Manually carried batch jobs** (`batch_export` provider, `/api/batch/*`, `airag_batch.py`): no connection from the
+  notebook to the server; results are untrusted, single-import, expiring.
+- Retrieval evaluation with a real embedding model (`scripts/eval_retrieval_semantic.py`, Tideline dataset).
+
+### Fixed
+- llama.cpp context-overflow errors were reported as generic `bad_request`; HTTP 402/408/529 mapping.
+- `models = ["name"]` in the shipped example configuration crashed on first use.
+- An embedding failure during indexing was an unhandled HTTP 500 (now 502, resumable).
+- The diagnostics never call a simulated provider "verified inference".
+
+### Changed
+- Provider-embedding vectors are stored under a new key format; an RC2 provider-embedding index is rebuilt once
+  (document by document). Hash-embedding indexes are unchanged. Migrations 0002 and 0003 are forward-only.
+
+## 0.1.0rc2 (audit-hardened)
 
 Second release candidate: the result of a fresh-context, AI-assisted audit of 0.1.0rc1 (commit `821916d`). It is
 **not** an independent external audit. Details: `docs/audit/` (findings AUD-001 … AUD-026).

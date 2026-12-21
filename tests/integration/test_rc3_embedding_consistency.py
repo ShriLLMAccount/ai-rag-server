@@ -366,3 +366,23 @@ def test_vector_search_min_score_floor(tmp_path: Path) -> None:
         c.post(f"/api/projects/{pid}/index")
         res = c.post(f"/api/projects/{pid}/search", json={"query": "unrelated query text", "mode": "vector"}).json()
         assert res["results"] == []
+
+
+def test_a_zero_cosine_floor_is_a_no_op_and_keeps_negative_similarities(tmp_path: Path) -> None:
+    """Regression: the floor's 'off' value (0.0) used to drop negative-cosine hits, changing RC2 behaviour for the
+    signed hash embedder."""
+    import numpy as np
+
+    from airag.retrieval.search import VectorCache, vector_search
+
+    app = make_fake_embeddings()
+    with LiveServer(app) as srv, env(tmp_path, srv.url) as (c, ctx, pid):
+        write_docs(c, pid, {"a.md": "alpha"})
+        c.post(f"/api/projects/{pid}/index")
+        key = ctx.retrieval.embedder.key
+        cache = VectorCache()
+        ids, mat = cache.get(ctx.db, pid, key, int(ctx.db.scalar("SELECT version FROM index_state", (), 0)))
+        opposite = (-mat[0]).tolist()                                    # cosine exactly -1 against the stored vector
+        assert np.isclose(float(mat[0] @ (-mat[0] / np.linalg.norm(mat[0]))), -1.0, atol=1e-5)
+        assert vector_search(ctx.db, cache, [pid], opposite, key, 5, min_score=0.0), "negative similarity was dropped"
+        assert vector_search(ctx.db, cache, [pid], opposite, key, 5, min_score=0.1) == []
