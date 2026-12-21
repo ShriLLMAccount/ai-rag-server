@@ -437,3 +437,19 @@ llama.cpp server built from a hash-verified PyPI sdist; all required stages pass
 mapping) and two gaps found. Ruff clean.
 **Limitations.** Dev-container hardware, 1.7B model, no live external provider, no GPU/TPU.
 **Next action.** Fix what real inference exposed; provider adapters (Retry-After, capabilities, Gemini/Ollama native).
+
+### Task 2 — provider adapters, honest capabilities, diagnostics (done; live external services NOT validated)
+
+**Objective.** Fix what real inference exposed; add native Gemini and Ollama adapters; `Retry-After`; OpenRouter free-only
+guard; staged diagnostics and an operator validation script; protocol fixtures; opt-in live tests.
+**Changes.** `providers/http_common.py` (shared bounded readers, `Retry-After`/duration parsing, context-overflow
+detection), `gemini.py`, `ollama.py`, `diagnostics.py`; `openai_compatible.py` (status mapping: 402 → policy, 408/529,
+llama.cpp `exceed_context_size_error` → context length, in-stream error codes, discovery of served context/vision/
+pricing, `free_only`); `base.py` (`retry_after_s`, `retry_delay`, honest `Capabilities.report()`, `models` accepts bare
+strings); chat and orchestration retries honour `Retry-After` (capped at 30 s, cancellable); `POST
+/api/providers/{id}/diagnose`, `airag provider-check`, `scripts/validate_provider.py`; `tests/live/` (opt-in).
+**Tests executed (dev container).** Full suite 473 passed, 2 skipped (no Docker daemon); new: 74 mocked-protocol, 23
+loopback, 12 diagnostics; live local (real llama.cpp + nomic embeddings): 5 passed; external live tests skipped (no keys).
+**Limitations.** Gemini/Ollama/OpenRouter fixtures follow documentation as remembered, not captures; no live external
+service contacted. `tools`/`json_mode` are deliberately reported as not implemented.
+**Next action.** Embedding profile/consistency, hybrid ranking, evaluation with real embeddings.

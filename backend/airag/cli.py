@@ -178,6 +178,35 @@ def cmd_status(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_provider_check(args: argparse.Namespace) -> int:
+    from .providers.diagnostics import diagnose, format_report, summarize
+
+    ctx = _ctx(args)
+
+    async def run() -> int:
+        cfg = ctx.providers.get_config(args.provider_id)
+        provider = ctx.providers.get(args.provider_id) if cfg is not None else None
+        if cfg is None or provider is None:
+            print(f"error: no provider {args.provider_id!r}", file=sys.stderr)
+            return 2
+        try:
+            steps = await diagnose(provider, model=args.model, generate=args.generate, embed_model=args.embed_model,
+                                   timeout_s=args.timeout)
+        finally:
+            await ctx.providers.aclose()
+        if args.json:
+            print(json.dumps({"steps": [s.to_dict() for s in steps], "summary": summarize(steps)}, indent=2))
+        else:
+            print(format_report(steps))
+        sm = summarize(steps)
+        return 1 if sm["failed"] or (args.generate and not sm["inference_verified"]) else 0
+
+    try:
+        return asyncio.run(run())
+    finally:
+        ctx.db.close()
+
+
 def cmd_backup(args: argparse.Namespace) -> int:
     from .ops.backup import create_backup, restore_backup, verify_backup
 
@@ -251,6 +280,17 @@ def build_parser() -> argparse.ArgumentParser:
     ws.add_parser("list")
     wp.set_defaults(func=cmd_worker_token)
 
+    pc = sub.add_parser("provider-check", help="staged diagnostics for one provider (network, auth, discovery,"
+                                               " generation, streaming, embeddings)")
+    pc.add_argument("provider_id")
+    pc.add_argument("--model", help="model id to test (default: the provider's default model)")
+    pc.add_argument("--generate", action="store_true",
+                    help="send one tiny synthetic prompt (may use a cloud provider's quota); without it only"
+                         " discovery-level requests are made")
+    pc.add_argument("--embed-model", help="also test embeddings with this model (needs --generate)")
+    pc.add_argument("--timeout", type=float, default=60.0)
+    pc.add_argument("--json", action="store_true")
+    pc.set_defaults(func=cmd_provider_check)
     sub.add_parser("check-config", help="validate configuration").set_defaults(func=cmd_check_config)
     sub.add_parser("migrate", help="apply database migrations").set_defaults(func=cmd_migrate)
     sub.add_parser("status", help="print status summary").set_defaults(func=cmd_status)

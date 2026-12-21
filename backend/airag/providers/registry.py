@@ -26,6 +26,10 @@ from .base import (
     StreamEvent,
     clean_usage,
 )
+from .gemini import DEFAULT_BASE_URL as GEMINI_BASE_URL
+from .gemini import GeminiProvider
+from .ollama import DEFAULT_BASE_URL as OLLAMA_BASE_URL
+from .ollama import OllamaProvider
 from .openai_compatible import (
     PRESETS,
     OpenAICompatibleProvider,
@@ -36,7 +40,8 @@ from .simulated import SimulatedProvider
 
 log = logging.getLogger("airag.providers")
 
-PROVIDER_KINDS = {"simulated", "openai_compatible", "worker_pool"}
+PROVIDER_KINDS = {"simulated", "openai_compatible", "gemini", "ollama", "worker_pool"}
+NETWORK_KINDS = {"openai_compatible", "gemini", "ollama"}
 
 
 class RoutingError(Exception):
@@ -143,6 +148,12 @@ def validate_provider_config(cfg: ProviderConfig) -> ProviderConfig:
         if preset.get("native_tags"):
             cfg.config.setdefault("native_tags", True)
         cfg.base_url = validate_base_url(cfg.base_url, cfg.locality)
+    elif cfg.kind in ("gemini", "ollama"):
+        cfg.base_url = validate_base_url(cfg.base_url or (GEMINI_BASE_URL if cfg.kind == "gemini"
+                                                          else OLLAMA_BASE_URL), cfg.locality)
+    for m in cfg.config.get("models", []) or []:
+        if not ((isinstance(m, str) and m) or (isinstance(m, dict) and isinstance(m.get("id"), str) and m["id"])):
+            raise ValueError("models entries must be a model id string or an object with a non-empty 'id'")
     validate_extra_headers(cfg.config.get("extra_headers"))
     ref = str(cfg.config.get("api_key_ref", ""))
     if not is_valid_secret_ref(ref):
@@ -243,6 +254,10 @@ class ProviderRegistry:
             return SimulatedProvider(cfg)
         if cfg.kind == "openai_compatible":
             return OpenAICompatibleProvider(cfg)
+        if cfg.kind == "gemini":
+            return GeminiProvider(cfg)
+        if cfg.kind == "ollama":
+            return OllamaProvider(cfg)
         if cfg.kind == "worker_pool":
             if self.worker_pool_factory is None:
                 raise ProviderError(ErrorCode.UNAVAILABLE, "worker pools are not configured", provider_id=cfg.id)

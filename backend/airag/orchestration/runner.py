@@ -26,7 +26,7 @@ from typing import Any
 from .. import privacy
 from ..core.redaction import is_secret_path, redact
 from ..db import Database, dumps, loads, new_id, now
-from ..providers.base import ChatRequest, GenerationParams, ProviderError, clean_usage
+from ..providers.base import ChatRequest, GenerationParams, ProviderError, clean_usage, retry_delay
 from ..providers.registry import ProviderRegistry, RoutingError, RoutingPolicy
 from ..retrieval.chunking import estimate_tokens
 from .roles import FINDINGS_FORMAT, ROLE_PROMPTS, UNTRUSTED_NOTE
@@ -536,8 +536,14 @@ class Orchestrator:
                                 (f"optional reviewer unavailable: {msg}"[:500], now(), step["id"]))
                 return "skipped"
             if attempts < budget["max_attempts_per_step"] and isinstance(exc, ProviderError) and exc.retryable:
-                self.db.execute("UPDATE workflow_steps SET status='pending', error=? WHERE id=?", (msg[:500], step["id"]))
-                return await self._run_step(run_id, {**step}, inp, classification, budget, started, cancel)
+                delay = retry_delay(exc)
+                if delay is not None:  # a provider that asked for a very long wait fails the step instead
+                    self.db.execute("UPDATE workflow_steps SET status='pending', error=? WHERE id=?",
+                                    (msg[:500], step["id"]))
+                    with contextlib.suppress(TimeoutError):
+                        await asyncio.wait_for(cancel.wait(), timeout=delay)
+                    if not cancel.is_set():
+                        return await self._run_step(run_id, {**step}, inp, classification, budget, started, cancel)
             self.db.execute("UPDATE workflow_steps SET status='failed', error=?, finished_at=? WHERE id=?",
                             (msg[:500], now(), step["id"]))
             return "failed_required"

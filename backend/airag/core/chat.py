@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import logging
 import time
 from dataclasses import dataclass
@@ -26,7 +27,14 @@ from typing import Any
 
 from .. import privacy
 from ..db import Database, dumps, loads, new_id, now
-from ..providers.base import ChatRequest, ErrorCode, GenerationParams, ProviderError, clean_usage
+from ..providers.base import (
+    ChatRequest,
+    ErrorCode,
+    GenerationParams,
+    ProviderError,
+    clean_usage,
+    retry_delay,
+)
 from ..providers.registry import Candidate, ProviderRegistry, RoutingError, RoutingPolicy
 from ..retrieval.chunking import estimate_tokens
 from ..retrieval.parsers import ParseError, ParseSkip, parse_bytes
@@ -258,7 +266,9 @@ class ChatService:
             system = f"{system}\n\n{context_text}"
         caps = cand.provider.capabilities()
         model_cfg = cand.provider.cfg.model_settings(cand.model)
-        context_limit = int(model_cfg.get("context_length") or caps.max_context or 8192)
+        discovered = getattr(cand.provider, "context_length_for", None)
+        context_limit = int(model_cfg.get("context_length") or (discovered(cand.model) if callable(discovered) else 0)
+                            or caps.max_context or 8192)
         budget = max(512, context_limit - params.max_tokens - estimate_tokens(system) - 64)
         hist = [m for m in self.history(conv["id"]) if m["role"] in ("user", "assistant")
                 and m["status"] in ("complete", "interrupted") and (m["content"] or m["role"] == "user")]
@@ -336,8 +346,17 @@ class ChatService:
                             except ProviderError as exc:
                                 if (exc.retryable and not exc.started_output and not gen.text and retries > 0
                                         and not gen.cancel.is_set()):
+                                    delay = retry_delay(exc)
+                                    if delay is None:
+                                        # The provider asked for a longer wait than we hold a request open.
+                                        exc.message += (f" (provider asked to wait {exc.retry_after_s:.0f}s;"
+                                                        " not retried)")
+                                        raise
                                     retries -= 1
-                                    await asyncio.sleep(1.0)
+                                    with contextlib.suppress(TimeoutError):
+                                        await asyncio.wait_for(gen.cancel.wait(), timeout=delay)
+                                    if gen.cancel.is_set():
+                                        raise
                                     continue
                                 raise
                     used = cand

@@ -41,6 +41,19 @@ from .base import (
     ProviderError,
     StreamEvent,
 )
+from .http_common import (
+    MAX_BODY_BYTES,
+    MAX_ERROR_BYTES,
+    MAX_LINE_BYTES,
+    bounded_lines,
+    json_error_body,
+    looks_like_context_overflow,
+    parse_retry_after,
+    read_limited,
+)
+
+__all__ = ["MAX_BODY_BYTES", "MAX_ERROR_BYTES", "MAX_LINE_BYTES", "PRESETS", "OpenAICompatibleProvider",
+           "validate_base_url", "validate_extra_headers"]
 
 log = logging.getLogger("airag.providers")
 
@@ -84,11 +97,6 @@ def validate_base_url(url: str, locality: str) -> str:
     return url.rstrip("/")
 
 
-# Remote systems are not trusted to bound their own responses.
-MAX_LINE_BYTES = 4 * 1024 * 1024       # one SSE line
-MAX_ERROR_BYTES = 64 * 1024            # error bodies (only a snippet is ever used)
-MAX_BODY_BYTES = 16 * 1024 * 1024      # discovery / embedding responses
-
 _CREDENTIAL_HEADER = re.compile(
     r"(?i)(^|[-_])(authorization|auth|api[-_]?key|apikey|key|token|secret|password|passwd|cookie|session|credentials?)s?($|[-_])")
 
@@ -114,57 +122,94 @@ def validate_extra_headers(headers: Any) -> None:
             raise ValueError("extra_headers must not contain control characters")
 
 
-async def _read_limited(resp: httpx.Response, limit: int, *, strict: bool, provider_id: str) -> bytes:
-    """Read at most ``limit`` bytes of a response body (error out if ``strict``, else truncate)."""
-    buf = bytearray()
-    async for chunk in resp.aiter_bytes():
-        buf += chunk
-        if len(buf) > limit:
-            if strict:
-                raise ProviderError(ErrorCode.INTERNAL, "provider response exceeds the size limit",
-                                    provider_id=provider_id)
-            del buf[limit:]
-            break
-    return bytes(buf)
+_read_limited = read_limited
+_bounded_lines = bounded_lines
 
 
-async def _bounded_lines(resp: httpx.Response, provider_id: str) -> AsyncIterator[str]:
-    """Like ``aiter_lines`` but a line longer than MAX_LINE_BYTES is a protocol error, not unbounded memory."""
-    buf = bytearray()
-    scanned = 0
-    async for chunk in resp.aiter_bytes():
-        buf += chunk
-        while True:
-            i = buf.find(b"\n", scanned)
-            if i < 0:
-                scanned = len(buf)
-                break
-            line = bytes(buf[:i])
-            del buf[:i + 1]
-            scanned = 0
-            yield line.decode("utf-8", "replace").rstrip("\r")
-        if len(buf) > MAX_LINE_BYTES:
-            raise ProviderError(ErrorCode.INTERNAL, "provider sent an oversized stream line",
-                                provider_id=provider_id, retryable=False, started_output=True)
-    if buf:
-        yield bytes(buf).decode("utf-8", "replace").rstrip("\r")
+def _retry_hint(headers: Any, body: str) -> float | None:
+    """Seconds the provider asked us to wait: ``Retry-After`` first, then the body hints some providers use."""
+    hint = parse_retry_after(headers.get("retry-after") if headers is not None else None)
+    if hint is not None:
+        return hint
+    err = json_error_body(body) or {}
+    meta = err.get("metadata") if isinstance(err.get("metadata"), dict) else {}
+    for src in (err, meta):
+        for key in ("retry_after", "retry_after_seconds", "retry_after_s"):
+            v = src.get(key)
+            if isinstance(v, int | float) and not isinstance(v, bool):
+                return float(v)
+    return None
 
 
-def _map_status(status: int, body: str, provider_id: str, started: bool = False) -> ProviderError:
+def _map_status(status: int, body: str, provider_id: str, started: bool = False,
+                headers: Any = None) -> ProviderError:
+    """Map an HTTP error from any OpenAI-compatible server to a typed error (never raises)."""
     snippet = body[:300]
+    low = body.lower()
+    hint = _retry_hint(headers, body)
     if status in (401, 403):
         return ProviderError(ErrorCode.AUTH, f"authentication failed ({status})", provider_id=provider_id)
+    if status == 402:
+        # OpenRouter and others: out of credits. Never retried, never an invitation to spend money.
+        return ProviderError(ErrorCode.POLICY, "provider reports that payment or credits are required (402);"
+                             " no request was retried", provider_id=provider_id, retryable=False)
     if status == 429:
-        return ProviderError(ErrorCode.RATE_LIMITED, f"rate limited: {snippet}", provider_id=provider_id)
-    if status == 400 and ("context" in body.lower() and "length" in body.lower()):
-        return ProviderError(ErrorCode.CONTEXT_LENGTH, f"context length exceeded: {snippet}", provider_id=provider_id)
-    if status in (400, 404, 422):
+        if "insufficient_quota" in low or "billing" in low:
+            return ProviderError(ErrorCode.POLICY, f"provider quota exhausted: {snippet}", provider_id=provider_id,
+                                 retryable=False)
+        return ProviderError(ErrorCode.RATE_LIMITED, f"rate limited: {snippet}", provider_id=provider_id,
+                             retry_after_s=hint)
+    if status in (400, 413) and looks_like_context_overflow(body):
+        return ProviderError(ErrorCode.CONTEXT_LENGTH, f"context length exceeded: {snippet}",
+                             provider_id=provider_id)
+    if status == 408:
+        return ProviderError(ErrorCode.TIMEOUT, "provider reported a request timeout (408)", provider_id=provider_id,
+                             started_output=started, retry_after_s=hint)
+    if status in (400, 404, 413, 422):
         return ProviderError(ErrorCode.BAD_REQUEST, f"bad request ({status}): {snippet}", provider_id=provider_id)
-    if status in (502, 503, 504):
+    if status in (502, 503, 504, 529):
         return ProviderError(ErrorCode.UNAVAILABLE, f"upstream unavailable ({status})", provider_id=provider_id,
-                             started_output=started)
+                             started_output=started, retry_after_s=hint)
     return ProviderError(ErrorCode.INTERNAL, f"unexpected status {status}: {snippet}", provider_id=provider_id,
-                         retryable=status >= 500, started_output=started)
+                         retryable=status >= 500, started_output=started, retry_after_s=hint)
+
+
+def _price_is_zero(v: Any) -> bool | None:
+    """OpenRouter prices are decimal strings per token; ``None`` when absent or unparsable."""
+    try:
+        return float(v) == 0.0
+    except (TypeError, ValueError):
+        return None
+
+
+def _model_info_from_entry(m: dict[str, Any]) -> ModelInfo | None:
+    """Build a ModelInfo from one ``/models`` entry, keeping only what the server really reported."""
+    mid = m.get("id")
+    if not mid or not isinstance(mid, str):
+        return None
+    meta = m.get("meta") if isinstance(m.get("meta"), dict) else {}
+    top = m.get("top_provider") if isinstance(m.get("top_provider"), dict) else {}
+    ctx: Any = meta.get("n_ctx") or m.get("context_length") or top.get("context_length") or meta.get("n_ctx_train")
+    ctx = ctx if isinstance(ctx, int) and not isinstance(ctx, bool) and ctx > 0 else None
+    out_tokens = top.get("max_completion_tokens")
+    out_tokens = out_tokens if isinstance(out_tokens, int) and not isinstance(out_tokens, bool) else None
+    caps: dict[str, Any] = {}
+    arch = m.get("architecture") if isinstance(m.get("architecture"), dict) else {}
+    modalities = arch.get("input_modalities")
+    if isinstance(modalities, list):
+        caps["vision"] = "image" in modalities
+    params = m.get("supported_parameters")
+    if isinstance(params, list):  # reported by the server; the application does not use these yet
+        caps["server_reports_tools"] = "tools" in params
+        caps["server_reports_structured_output"] = bool({"response_format", "structured_outputs"} & set(params))
+    pricing = m.get("pricing") if isinstance(m.get("pricing"), dict) else None
+    free: bool | None = None
+    if pricing is not None:
+        zeros = [_price_is_zero(pricing.get(k)) for k in ("prompt", "completion")]
+        if all(z is not None for z in zeros):
+            free = all(zeros)
+    return ModelInfo(id=mid, context_length=ctx, capabilities=caps, source="discovered",
+                     max_output_tokens=out_tokens, free=free)
 
 
 class OpenAICompatibleProvider(Provider):
@@ -175,6 +220,7 @@ class OpenAICompatibleProvider(Provider):
         self.base_url = validate_base_url(cfg.base_url, cfg.locality)
         self._transport = transport
         self._client: httpx.AsyncClient | None = None
+        self._known: dict[str, ModelInfo] = {}  # last discovery result, by model id
         ignored = [str(k) for k in (cfg.config.get("extra_headers") or {}) if is_credential_header(str(k))]
         if ignored:  # configurations written before credential headers were refused keep working, but visibly
             log.warning("provider %s: extra_headers %s look like credentials and are NOT sent; use api_key_ref"
@@ -222,7 +268,31 @@ class OpenAICompatibleProvider(Provider):
     def capabilities(self) -> Capabilities:
         caps = super().capabilities()
         caps.model_discovery = True
+        caps.sources["model_discovery"] = "adapter"
+        if "usage_reporting" not in caps.sources:
+            # Usage is requested with stream_options.include_usage; whether a given server honours it is only
+            # known after a real request, so this is the adapter's intent, not a guarantee.
+            caps.usage_reporting = bool(self.cfg.config.get("stream_usage", True))
+            caps.sources["usage_reporting"] = "adapter"
         return caps
+
+    def context_length_for(self, model: str) -> int | None:
+        """Configured context length, else the one the server reported at the last discovery."""
+        configured = self.cfg.model_settings(model).get("context_length")
+        if isinstance(configured, int) and configured > 0:
+            return configured
+        known = self._known.get(model)
+        return known.context_length if known else None
+
+    def model_vision(self, model: str) -> bool:
+        """Image input: configured per model or per provider, else what the server reported for the model."""
+        mc = self.cfg.model_settings(model)
+        if "vision" in mc or "vision" in (mc.get("capabilities") or {}):
+            return bool(mc.get("vision", (mc.get("capabilities") or {}).get("vision")))
+        known = self._known.get(model)
+        if known and "vision" in known.capabilities:
+            return bool(known.capabilities["vision"])
+        return bool(self.capabilities().vision)
 
     async def list_models(self) -> list[ModelInfo]:
         configured = self.configured_models()
@@ -232,6 +302,30 @@ class OpenAICompatibleProvider(Provider):
             discovered = []
         known = {m.id for m in configured}
         return configured + [m for m in discovered if m.id not in known]
+
+    @property
+    def free_only(self) -> bool:
+        return bool(self.cfg.config.get("free_only"))
+
+    def _check_free_only(self, model: str) -> None:
+        """``free_only``: never send a request for a model that is not known to be free.
+
+        Known-free means the provider reported zero prompt and completion prices for it at the last discovery, or
+        the id carries the ``:free`` suffix OpenRouter uses. An unknown or paid model is refused *before* any
+        request is made; there is no automatic substitution of another model.
+        """
+        if not self.free_only:
+            return
+        known = self._known.get(model)
+        if known is not None and known.free is True:
+            return
+        if known is None and model.endswith(":free"):
+            return
+        raise ProviderError(
+            ErrorCode.POLICY,
+            f"free_only is set and model {model!r} is not known to be free (run a health check to refresh the"
+            " model list, or choose a ':free' model); the request was not sent",
+            provider_id=self.id, retryable=False)
 
     async def _get_json(self, url: str) -> tuple[int, Any]:
         """GET with a bounded body. Returns (status, parsed JSON or error text)."""
@@ -255,20 +349,25 @@ class OpenAICompatibleProvider(Provider):
             root = self.base_url[:-3] if self.base_url.endswith("/v1") else self.base_url
             status, data = await self._get_json(f"{root}/api/tags")
             if status == 200 and isinstance(data, dict):
-                return [ModelInfo(id=str(m["name"]), source="discovered")
-                        for m in data.get("models", []) if isinstance(m, dict) and m.get("name")]
+                out = [ModelInfo(id=str(m["name"]), source="discovered")
+                       for m in data.get("models", []) if isinstance(m, dict) and m.get("name")]
+                self._known.update({m.id: m for m in out})
+                return out
         status, data = await self._get_json(f"{self.base_url}/models")
         if status != 200:
             raise _map_status(status, str(data), self.id)
         items = data.get("data", []) if isinstance(data, dict) else []
         out = []
         for m in (items if isinstance(items, list) else [])[:500]:
-            mid = m.get("id") if isinstance(m, dict) else None
-            if mid:
-                ctx_len = m.get("context_length")
-                out.append(ModelInfo(id=str(mid), context_length=ctx_len if isinstance(ctx_len, int) else None,
-                                     source="discovered"))
+            info = _model_info_from_entry(m) if isinstance(m, dict) else None
+            if info is not None:
+                out.append(info)
+        self._known = {m.id: m for m in out}
         return out
+
+    async def discover_models(self) -> list[ModelInfo]:
+        """Public discovery entry point (raises ``ProviderError``); used by the staged diagnostics."""
+        return await self._discover()
 
     async def health(self) -> HealthStatus:
         t0 = time.monotonic()
@@ -298,10 +397,13 @@ class OpenAICompatibleProvider(Provider):
             payload["stream_options"] = {"include_usage": True}
         # Model-specific generation settings from configuration (non-secret).
         for k, v in (model_settings.get("generation") or {}).items():
+            if self.free_only and k in ("models", "route", "provider", "transforms"):
+                continue  # OpenRouter routing fields could substitute a different (paid) model
             payload.setdefault(k, v)
         return payload
 
     async def stream_chat(self, req: ChatRequest, cancel: asyncio.Event) -> AsyncIterator[StreamEvent]:
+        self._check_free_only(req.model)
         payload = self._payload(req, stream=True)
         started = False
         finished = False  # a finish_reason or [DONE] was seen: the server says the answer is complete
@@ -315,7 +417,7 @@ class OpenAICompatibleProvider(Provider):
                 if resp.status_code != 200:
                     body = (await _read_limited(resp, MAX_ERROR_BYTES, strict=False,
                                                 provider_id=self.id)).decode("utf-8", "replace")
-                    raise _map_status(resp.status_code, body, self.id)
+                    raise _map_status(resp.status_code, body, self.id, headers=resp.headers)
                 async for line in _bounded_lines(resp, self.id):
                     if cancel.is_set():
                         raise ProviderError(ErrorCode.CANCELLED, "cancelled", provider_id=self.id,
@@ -330,11 +432,10 @@ class OpenAICompatibleProvider(Provider):
                         chunk = json.loads(data)
                     except json.JSONDecodeError:
                         continue
-                    if "error" in chunk:
-                        err = chunk["error"]
-                        msg = err.get("message", str(err)) if isinstance(err, dict) else str(err)
-                        raise ProviderError(ErrorCode.INTERNAL, f"provider error: {msg[:300]}",
-                                            provider_id=self.id, started_output=started, retryable=False)
+                    if isinstance(chunk, dict) and "error" in chunk:
+                        raise self._stream_error(chunk["error"], started)
+                    if not isinstance(chunk, dict):
+                        continue
                     if chunk.get("usage"):
                         yield StreamEvent(type="usage", usage=chunk["usage"])
                     for choice in chunk.get("choices", [])[:1]:
@@ -365,6 +466,18 @@ class OpenAICompatibleProvider(Provider):
             raise ProviderError(ErrorCode.UNAVAILABLE, f"connection error: {type(exc).__name__}",
                                 provider_id=self.id, started_output=started) from exc
 
+    def _stream_error(self, err: Any, started: bool) -> ProviderError:
+        """An error object delivered *inside* a stream (OpenRouter does this): classify it by its own code."""
+        msg = err.get("message", str(err)) if isinstance(err, dict) else str(err)
+        code = err.get("code") if isinstance(err, dict) else None
+        if isinstance(code, int) and not isinstance(code, bool) and 400 <= code < 600:
+            mapped = _map_status(code, json.dumps({"error": err}, default=str)[:2000], self.id, started)
+            mapped.started_output = started
+            mapped.retryable = False if started else mapped.retryable
+            return mapped
+        return ProviderError(ErrorCode.INTERNAL, f"provider error: {str(msg)[:300]}", provider_id=self.id,
+                             started_output=started, retryable=False)
+
     async def embed(self, texts: list[str], model: str) -> list[list[float]]:
         try:
             async with self.client.stream("POST", "/embeddings", json={"model": model, "input": texts},
@@ -372,11 +485,12 @@ class OpenAICompatibleProvider(Provider):
                 body = await _read_limited(r, MAX_BODY_BYTES if r.status_code == 200 else MAX_ERROR_BYTES,
                                            strict=r.status_code == 200, provider_id=self.id)
                 status = r.status_code
+                hdrs = r.headers
         except httpx.HTTPError as exc:
             raise ProviderError(ErrorCode.UNAVAILABLE, f"embedding request failed: {type(exc).__name__}",
                                 provider_id=self.id) from exc
         if status != 200:
-            raise _map_status(status, body.decode("utf-8", "replace"), self.id)
+            raise _map_status(status, body.decode("utf-8", "replace"), self.id, headers=hdrs)
         try:
             payload = json.loads(body)
             data = sorted(payload.get("data", []), key=lambda d: d.get("index", 0))
