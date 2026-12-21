@@ -77,9 +77,18 @@ def test_recognises_that_an_answer_declines(text: str, yes: bool) -> None:
 @pytest.mark.parametrize(("text", "yes"), [
     ("Why?", True), ("And what about the larger one?", True), ("How much does it weigh?", True),
     ("How many days of leave do full-time employees get per calendar year?", False),
+    ("Tell me about the workshop hours", False), ("Is there a boat with six seats?", False), ("Gate code?", False),
 ])
 def test_follow_up_questions(text: str, yes: bool) -> None:
     assert is_follow_up(text) is yes
+
+
+def test_a_follow_up_with_its_own_subject_is_not_bound_to_the_previous_one() -> None:
+    earlier = "How heavy is the Skerry 14?"
+    ok, _ = ground("strict", "And the Skerry 11?", "The Skerry 11 weighs 61 kg.", SOURCES, earlier=earlier)
+    assert ok.startswith("The Skerry 11 weighs 61 kg [1]")
+    _, r = ground("strict", "And what does it weigh?", "It weighs 61 kg.", SOURCES, earlier=earlier)
+    assert r["outcome"] == "abstained", "the previous subject counts when the question names none"
 
 
 # --- markers ---------------------------------------------------------------------------------------------------

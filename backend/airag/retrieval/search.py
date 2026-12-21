@@ -25,14 +25,59 @@ _STOP = {
 }
 
 
+PREFIX_MIN = 6  # shorter beginnings are shared by unrelated words (claim / claimed_amount, car / carrier)
+
+
+def _forms(word: str) -> list[str]:
+    """The word and its regular English forms: ``closing`` -> close, closes, closed, closing. The index stores whole
+    words; forms that do not exist cost nothing."""
+    if len(word) < 3 or not word.isascii() or not word.isalpha():
+        return [word]
+    base = word
+    if word.endswith("ies") and len(word) > 4:
+        base = word[:-3] + "y"
+    elif word.endswith(("sses", "shes", "ches", "xes")):
+        base = word[:-2]
+    elif word.endswith("s") and not word.endswith(("ss", "us", "is")):
+        base = word[:-1]
+    else:
+        for suffix in ("ing", "ed"):
+            if word.endswith(suffix) and len(word) - len(suffix) >= 3:
+                base = word[:-len(suffix)]
+    bases = [base]
+    if base != word and word.endswith(("ing", "ed")):
+        bases.append(base + "e")                                    # closing -> close
+        if len(base) > 3 and base[-1] == base[-2]:
+            bases.append(base[:-1])                                 # stopping -> stop
+    out = [word]
+    for b in bases:
+        if b.endswith("e"):
+            out += [b, b + "s", b + "d", b[:-1] + "ing"]
+        elif b.endswith("y") and b[-2:-1] not in "aeiou":
+            out += [b, b[:-1] + "ies", b[:-1] + "ied", b + "ing"]
+        else:
+            out += [b, b + ("es" if b.endswith(("s", "sh", "ch", "x")) else "s"), b + "ed", b + "ing"]
+    return list(dict.fromkeys(out))
+
+
+def _term(word: str) -> str:
+    """The FTS5 expression for one word: its forms, or for long words everything that begins like them, so that
+    ``segments`` also finds ``segment_max_bytes``."""
+    forms = _forms(word)
+    root = min(forms, key=len)
+    if len(root) >= PREFIX_MIN and root.isalpha():
+        return f'"{root}"*'
+    return " OR ".join(f'"{f}"' for f in forms)
+
+
 def fts_query(text: str, max_terms: int = 24, max_joins: int = 16) -> str:
     """Build a safe FTS5 MATCH expression (quoted terms OR-ed together).
 
-    Besides the words themselves, adjacent words are also tried joined (``smtp host`` -> ``smtp_host`` and
-    ``smtphost``, ``send with retry`` -> ``send_with_retry``). The index tokenizer keeps ``_`` inside tokens and
-    does not split camelCase, so an identifier such as ``smtp_host`` or ``InvoiceCalculator`` is a single token
-    that a natural-language query never matches otherwise. Every term is quoted: query text cannot inject FTS
-    operators.
+    Each word is searched with its regular forms (``_term``). Adjacent words are also tried joined (``smtp host`` ->
+    ``smtp_host`` and ``smtphost``, ``send with retry`` -> ``send_with_retry``): the index tokenizer keeps ``_``
+    inside tokens and does not split camelCase, so an identifier such as ``smtp_host`` or ``InvoiceCalculator`` is a
+    single token that a natural-language query never matches otherwise. Every term is quoted: query text cannot inject
+    FTS operators.
     """
     words = [t for t in _FTS_TOKEN.findall(text.lower()) if t]
     terms = []
@@ -41,7 +86,7 @@ def fts_query(text: str, max_terms: int = 24, max_joins: int = 16) -> str:
         if len(t) < 2 or t in _STOP or t in seen:
             continue
         seen.add(t)
-        terms.append('"' + t.replace('"', "") + '"')
+        terms.append(_term(t))
         if len(terms) >= max_terms:
             break
     joins: list[str] = []

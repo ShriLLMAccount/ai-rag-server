@@ -74,7 +74,7 @@ def rank_passages(question: str, sources: list[Source], *, earlier: str = "") ->
             if re.match(r"\s*#{1,6}\s", p.text) or p.text.rstrip().endswith("?"):
                 continue
             score = rel.cover(p.terms, p.near_terms | about)
-            if score > 0 and not v.unbound(s, p) and has_kind(question, p.text, f"{p.near}\n{s.about}"):
+            if score > 0 and not v.unbound(s, p) and has_kind(question, p.text, f"{p.header}\n{s.about}"):
                 out.append((score, s, p))
     return sorted(out, key=lambda x: (x[1].outdated != "", -x[0], x[1].n))
 
@@ -97,9 +97,10 @@ def _notices(sources: list[Source], used: set[int]) -> list[dict[str, Any]]:
 
 def _addresses(rel: Relevance, claims: list[Claim]) -> float:
     """How much of the question the confirmed statements cover, 0 if none has the kind of value it asks for."""
-    around = "\n".join(f"{p.near}\n{s.about}" for c in claims for s, p in c.used)
-    if not any(has_kind(rel.question, strip_markers(c.text), around) for c in claims):
+    if not any(has_kind(rel.question, strip_markers(c.text), "\n".join(f"{p.header}\n{s.about}" for s, p in c.used))
+               for c in claims):
         return 0.0
+    around = "\n".join(f"{p.near}\n{s.about}" for c in claims for s, p in c.used)
     own = frozenset().union(*(terms(strip_markers(c.text)) for c in claims), *(p.terms for c in claims for _, p in c.used))
     return rel.cover(own, terms(around))
 
@@ -134,6 +135,23 @@ def _compose(draft: str, claims: list[Claim]) -> str:
     return "".join(out).strip()
 
 
+_CLAUSE = re.compile(r"(?:,\s+(?:and|but|while|whereas|although)|;)\s+(?=\w+\s+\S+\s+\S+)", re.IGNORECASE)
+
+
+def _separate_clauses(text: str, v: Verifier, relied_on: list[int]) -> str:
+    """Make sentences of the clauses of a sentence that is only partly confirmed ("It weighs 84 kg, and it costs 5
+    euros."), so that a wrong half does not take the right one with it."""
+    out = text
+    for c in reversed(v.check(text, relied_on).claims):
+        parts = _CLAUSE.split(strip_markers(c.text)) if c.status not in (SUPPORTED, NOT_A_CLAIM) else []
+        if len(parts) < 2 or "\n" in c.text or c.text.lstrip().startswith(("|", "```")):
+            continue
+        parts = [f"{p[0].upper()}{p[1:].rstrip(' .')}." for p in parts]
+        if any(x.status == SUPPORTED for p in parts for x in v.check(p, relied_on).claims):
+            out = f"{out[:c.start]}{' '.join(parts)}{out[c.end:]}"
+    return out
+
+
 def _prefer_current(question: str, claims: list[Claim], ranked: list[tuple[float, Source, Passage]]) -> None:
     """Withhold a statement that only a document says which calls itself outdated, if a current one covers the question.
 
@@ -150,7 +168,9 @@ def _strict(question: str, raw: str, v: Verifier, sources: list[Source], report:
     draft = read_draft(raw[:MAX_CHECKED_CHARS])
     copied = [(n, locate(q, n, sources)) for n, q in draft.quotes]
     chosen = [(s, p) for _, found in copied if found for s in [found[0]] for p in found[1]]
-    check = v.check(draft.text, relied_on=list(dict.fromkeys(s.n for s, _ in chosen)))
+    relied_on = list(dict.fromkeys(s.n for s, _ in chosen))
+    written = _separate_clauses(draft.text, v, relied_on)
+    check = v.check(written, relied_on)
     known = {s.n for s in sources}
     report["markers"] = check.markers
     if draft.structured:
@@ -197,7 +217,7 @@ def _strict(question: str, raw: str, v: Verifier, sources: list[Source], report:
         report["closest"] = [_quote(s, p) for _, s, p in ranked[parts[0]][:2]]
         return text
 
-    out = _compose(draft.text, check.claims) if shown else ""
+    out = _compose(written, check.claims) if shown else ""
     # Positions refer to the text that is shown, which differs from the draft.
     claims = v.check(out).claims
     states = marker_states(out, claims, known)

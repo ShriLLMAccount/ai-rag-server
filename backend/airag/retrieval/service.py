@@ -51,6 +51,10 @@ log = logging.getLogger("airag.retrieval")
 # once. 2 (RC4): redaction before chunking, no line numbers for extracted text, PDF page attribution.
 CHUNK_FORMAT = "c2"
 
+# The built-in hash vectors know only the words that keyword search knows, and rank worse (docs/rc4/EVALUATION_RESULTS.md).
+# This factor lets them fill up a short keyword result without changing its order.
+LEXICAL_FILL = 0.01
+
 DEFAULT_EXCLUDED_DIRS = {
     ".git", ".hg", ".svn", "node_modules", "__pycache__", ".venv", "venv", "env", ".tox", ".nox",
     ".mypy_cache", ".pytest_cache", ".ruff_cache", "dist", "build", "target", ".next", ".nuxt", ".cache",
@@ -472,16 +476,17 @@ class RetrievalService:
                         info["vector_skipped"] = "; ".join(sorted(set(notes)))
             else:
                 info["vector_skipped"] = f"embedding provider not approved for {classification} data"
+        semantic = bool(getattr(self.embedder, "semantic", False))
         if keyword and vector:
             hits = rrf_fuse([keyword, vector], limit=top_k * 2 if st.path_boost > 0 else top_k,
-                            weights=[st.keyword_weight, st.vector_weight])
+                            weights=[st.keyword_weight, st.vector_weight * (1.0 if semantic else LEXICAL_FILL)])
         else:
             hits = (keyword or vector)[:top_k * 2 if st.path_boost > 0 else top_k]
         if st.path_boost > 0:
             hits = path_symbol_boost(hits, query, st.path_boost)[:top_k]
         await asyncio.to_thread(self._describe, hits)
         info["embedder"] = getattr(self.embedder, "key", None)
-        info["embedder_semantic"] = bool(getattr(self.embedder, "semantic", False))
+        info["embedder_semantic"] = semantic
         return hits, info
 
     def _describe(self, hits: list[Hit]) -> None:

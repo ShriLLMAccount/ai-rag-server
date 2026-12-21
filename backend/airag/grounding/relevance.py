@@ -16,12 +16,8 @@ import math
 import re
 
 from .evidence import Source
-from .text import numbers, stem, terms
+from .text import ASKING, numbers, stem, terms
 
-# Words that say what kind of answer is expected, not what it is about.
-_ASKING = frozenset(stem(w) for w in """number amount percentage percent share name kind type date time price cost many
-long much call mean value exactly please tell explain describe list find show help question answer happen maximum
-minimum""".split())
 _MONEY = re.compile(r"[$€£¥]|\b(?:pounds?|euros?|dollars?|pence|cents?|francs?|crowns?|usd|eur|gbp|chf|free|no charge|"
                     r"prices?|costs?|fees?|fares?)\b", re.IGNORECASE)
 _SHARE = re.compile(r"%|\bper ?cent\b|\bhalf\b|\bthirds?\b|\bquarters?\b", re.IGNORECASE)
@@ -45,7 +41,7 @@ def split_question(question: str) -> list[str]:
         if not p:
             continue
         # "..., and why?" cannot be judged alone, and "If it breaks at night, who ..." is one question.
-        if out and (not (terms(p) - _ASKING or numbers(p)) or not _ASKS.match(out[-1])):
+        if out and (not (terms(p) or numbers(p)) or not _ASKS.match(out[-1])):
             out[-1] = f"{out[-1]}, {p}"
         else:
             out.append(p)
@@ -72,7 +68,7 @@ def has_kind(question: str, text: str, around: str) -> bool:
         counted = _COUNTED.search(q)
         if counted and counted.group(1).strip():
             thing = stem(counted.group(1).split()[-1])
-            return thing in terms(f"{text}\n{around}") or thing in _ASKING or len(thing) < 3
+            return thing in terms(f"{text}\n{around}") or thing in ASKING or len(thing) < 3
         return True
     if re.search(r"\b(?:when|what (?:time|date|year|day)|until when|by when|which day)\b", q):
         return bool(numbers(text) - asked) or _WHEN.search(text) is not None
@@ -83,7 +79,7 @@ class Relevance:
     """Scores texts against one question; the weights come from the passages that were retrieved for it."""
 
     def __init__(self, question: str, sources: list[Source], *, earlier: str = "") -> None:
-        self.words = (terms(question) or terms(earlier)) - _ASKING
+        self.words = (terms(question) - ASKING) or (terms(earlier) - ASKING)
         passages = [p.near_terms | terms(s.about) for s in sources for p in s.passages]
         n = len(passages)
         self.weight = {w: math.log(1 + n / (1 + sum(1 for t in passages if w in t))) + 0.2 for w in self.words}

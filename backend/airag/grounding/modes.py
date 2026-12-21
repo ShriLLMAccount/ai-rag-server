@@ -60,8 +60,7 @@ REMINDER = {
     GENERAL: "",
     ASSISTED: "",
     STRICT: (
-        'Reply in JSON. "evidence" lists up to three sentences or table rows, copied exactly, that help to answer the'
-        ' question, each with the number of its source. "answer" answers the question in one or two sentences from that'
-        ' evidence: {"evidence": [{"source": 1, "quote": "..."}], "answer": "..."}'
+        'Find the passage that answers the question. Reply in JSON: "source" is its number, "quote" is the sentence or'
+        ' table row copied from it, "answer" answers the question in one or two short sentences based on that quote.'
     ),
 }

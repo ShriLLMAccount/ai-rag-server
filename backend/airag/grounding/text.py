@@ -19,6 +19,7 @@ please quite rather really said same say says shall she should show since so som
 them then there these they thing things this those though through thus to too under until up upon us use used uses using
 very via want was we well went were what when where whether which while who whom whose why will with within without would
 yes yet you your
+together altogether roughly approximately currently normally usually generally actually exactly directly
 according answer based context document documents information mentioned question source sources states stated provided
 """.split())
 NEGATION = re.compile(r"\b(?:not|no|never|none|neither|nor|without|cannot|\w+n[’']t|nobody|nothing)\b", re.IGNORECASE)
@@ -151,6 +152,10 @@ def terms(text: str) -> frozenset[str]:
     return frozenset(stem(w) for w in _WORD.findall(spaced) if w.lower() not in STOP and len(w) > 2)
 
 
+# Words that say what kind of answer is expected, not what it is about.
+ASKING = frozenset(stem(w) for w in """number amount percentage percent share name kind type date time price cost many
+long much call mean value exactly please tell explain describe list find show help question answer happen maximum
+minimum""".split())
 _FENCE = re.compile(r"```.*?(?:```|\Z)", re.DOTALL)
 _ABBREV = r"(?<!\be\.g)(?<!\bi\.e)(?<!\betc)(?<!\bapprox)(?<!\bNo)(?<!\bvs)(?<!\bDr)(?<!\bMr)(?<!\bMs)(?<!\bSt)(?<!\bp\.m)(?<!\ba\.m)"
 # A sentence ends at punctuation, including citation markers written after it: "It is 12. [1] The next ..."
@@ -207,11 +212,20 @@ def says_not_found(text: str) -> bool:
     return bool(_ABSTAIN.search(text))
 
 
-_REFERS_BACK = re.compile(r"\b(?:it|its|they|them|their|that|those|these|this|he|she|his|her|him|one|ones|same|there|else|"
+_REFERS_BACK = re.compile(r"\b(?:it|its|they|them|their|that|those|these|this|he|she|his|her|him|one|ones|same|(?<!is )(?<!are )there|else|"
                           r"instead|former|latter|previous|above)\b", re.IGNORECASE)
 
 
+_CONTINUES = re.compile(r"\W*(?:and|but|or|so|then|also|what about|how about|what if|why|since when|really|compared)\b",
+                        re.IGNORECASE)
+
+
 def is_follow_up(question: str) -> bool:
-    """A question that needs the previous one to be understood: "And the larger one?", "Why?", "What about Kyoto?"."""
+    """A question that needs the previous one to be understood: "And the larger one?", "Why?", "What about Kyoto?".
+
+    A short question that names its own subject ("Workshop hours?") is not one: the previous subject would be searched
+    for and demanded of the evidence as well.
+    """
     n = len(terms(question))
-    return n < 3 or (n < 7 and _REFERS_BACK.search(question) is not None)
+    return n == 0 or (n < 5 and _CONTINUES.match(question) is not None) or (
+        n < 7 and _REFERS_BACK.search(question) is not None)

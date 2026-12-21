@@ -21,7 +21,7 @@ from typing import Any
 
 from .evidence import Passage, Source, split_row
 from .markers import find_markers, strip_markers
-from .text import NEGATION, identifiers, names, numbers, says_not_found, sentences, terms
+from .text import ASKING, NEGATION, identifiers, names, numbers, says_not_found, sentences, terms
 
 VERIFIER = "deterministic/1"
 SUPPORTED, UNCERTAIN, UNSUPPORTED, NOT_A_CLAIM = "supported", "uncertain", "unsupported", "not_a_claim"
@@ -29,6 +29,7 @@ SUPPORTED, UNCERTAIN, UNSUPPORTED, NOT_A_CLAIM = "supported", "uncertain", "unsu
 COVER_WITH_FACTS = 0.45
 COVER_WITHOUT_FACTS = 0.65
 COVER_UNCERTAIN = 0.4
+COVER_ASSUMED = 0.75                # if the sentence repeats words of the question that no source contains
 _FILLER = re.compile(r"^(?:here (?:is|are)|in summary|to summari[sz]e|based on|sources?|references?|answer|note)\b[^.]{0,80}:?$",
                      re.IGNORECASE)
 _NUM = r"(?<![\d,.])(\d[\d,.]{0,20})"
@@ -112,17 +113,20 @@ class Verifier:
         self.question = question
         asked = f"{question}\n{earlier}"
         self.q_numbers = set(numbers(asked))
-        self.q_words = set(names(asked) | identifiers(asked))
+        # "And the Skerry 11?" is about the Skerry 11 alone, whatever was asked before.
+        subject_text = question if names(question) or identifiers(question) else asked
+        self.q_words = set(names(subject_text) | identifiers(subject_text))
         self.q_terms = terms(asked)
         self._num = {s.n: numbers(s.usable_text) for s in sources}
         self._low = {s.n: f"{s.usable_text}\n{s.about}".lower() for s in sources}
         self._all_low = "\n".join(self._low.values())
+        self._all_terms: frozenset[str] = frozenset().union(*(terms(s.usable_text) | terms(s.about) for s in sources))
         self._all_num: set[str] = set().union(*self._num.values()) if sources else set()
         # The subject: names and codes from the question that the sources know. A number right after a name
         # ("Skerry 14") is part of the name.
         self.subject = {w for w in self.q_words if self._has_word(self._all_low, w)}
         self.variants = {f"{a.lower()} {b.lower()}" for a, b in
-                         re.findall(r"\b([A-Z][\w-]+) (\d+[A-Za-z]?|[A-Z])\b", asked)}
+                         re.findall(r"\b([A-Z][\w-]+) (\d+[A-Za-z]?|[A-Z])\b", subject_text)}
 
     @staticmethod
     def _has_word(hay: str, word: str) -> bool:
@@ -216,12 +220,16 @@ class Verifier:
             c.status, c.issues = UNSUPPORTED, ["there are no sources"]
             return
         nums -= _arithmetic_facts(plain, self._all_num | self.q_numbers)
+        # Names and codes count even if they are repeated from the question: an answer about something that the sources
+        # never mention cannot come from them.
+        said = words | {w for w in self.q_words if self._has_word(plain.lower(), w)}
         absent = sorted(n for n in nums if n not in self._all_num) + sorted(
-            w for w in words if not self._has_word(self._all_low, w))
+            w for w in said if not self._has_word(self._all_low, w))
         if absent:
             c.status = UNSUPPORTED
             c.issues.append("not in the sources: " + ", ".join(absent[:6]))
             return
+        assumed = sorted((c_terms & self.q_terms) - self._all_terms - ASKING)
 
         todo_n, todo_w = set(nums), set(words)
         used: list[tuple[Source, Passage]] = []
@@ -251,6 +259,9 @@ class Verifier:
         elif cover < need:
             c.status = UNCERTAIN
             c.issues.append("only part of this sentence matches the sources")
+        elif assumed and cover < COVER_ASSUMED:
+            c.status = UNCERTAIN
+            c.issues.append("taken from the question, not from the sources: " + ", ".join(assumed[:4]))
         else:
             c.status = SUPPORTED
             c.used = used

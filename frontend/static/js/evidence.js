@@ -54,9 +54,10 @@ export function summary(m, onOpen) {
     check_failed: ["warn", "Not checked", "the check failed"], not_checked: ["muted", "Not checked", "the answer did not finish"],
   };
   const [kind, label, detail] = states[g.outcome] || ["muted", g.outcome, ""];
+  const disagree = (g.conflicts || []).length > 0;
   return h("div", { class: "grounding small", dataset: { outcome: g.outcome } },
-    badge(`${g.mode === "strict" ? "Strict" : "Assisted"}: ${label}`, kind), h("span", { class: "muted" }, detail),
-    (g.conflicts || []).length ? badge("documents disagree", "warn") : null,
+    badge(`${g.mode === "strict" ? "Strict" : "Assisted"}: ${label}`, disagree && kind === "ok" ? "warn" : kind), h("span", { class: "muted" }, detail),
+    disagree ? badge("documents disagree", "warn") : null,
     old ? badge("uses an outdated document", "warn") : null,
     h("button", { class: "link", onclick: onOpen }, "Details"));
 }

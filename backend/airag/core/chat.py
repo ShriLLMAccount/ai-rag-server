@@ -25,7 +25,7 @@ import contextlib
 import logging
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -370,12 +370,16 @@ class ChatService:
         if not turn.hits and not self.retrieval.has_documents(project_id):
             return abstain("no_documents") if strict else None
         codes, names = question_words(turn.content)
-        unknown = [w for w in codes if not self.retrieval.mentions(project_id, w)]
+        def written(word: str) -> str:  # as the user spelled it
+            m = re.search(re.escape(word), turn.content, re.IGNORECASE)
+            return m.group(0) if m else word
+
+        unknown = [written(w) for w in codes if not self.retrieval.mentions(project_id, w)]
         if strict and unknown:
             return abstain("not_mentioned", missing=unknown)
         if strict and not turn.hits:
             return abstain("no_results")
-        unknown += [w for w in names if not self.retrieval.mentions(project_id, w)]
+        unknown += [written(w) for w in names if not self.retrieval.mentions(project_id, w)]
         if unknown:
             turn.hint = "Note from the application: the project's documents never mention " + ", ".join(
                 f'"{w}"' for w in unknown[:5]) + "."
@@ -547,7 +551,7 @@ class ChatService:
                             and _SCHEMA_REFUSED.search(exc.message):
                         # The server does not know structured output. The prompt asks for the same form in words.
                         cand.provider.schema_refused.add(cand.model)
-                        req.response_schema = None
+                        req = replace(req, response_schema=None)
                         continue
                     if not (exc.retryable and not exc.started_output and not draft.text and retries > 0
                             and not gen.cancel.is_set()):

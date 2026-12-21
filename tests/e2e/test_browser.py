@@ -2,21 +2,27 @@
 
 Uses Node.js Playwright (``require('playwright')``). Install the pinned version with ``npm ci`` in this
 directory, then ``npx playwright install chromium``. The test is skipped when Node.js or Playwright is not
-available. Only the simulated provider is used.
+available. Only simulated and scripted providers are used: no inference happens here.
 """
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
+from fastapi.testclient import TestClient
 
 from airag.api.app import create_app
 from airag.core.context import build_context
+from airag.providers.base import ChatRequest, ErrorCode, ProviderError
 from conftest import TEST_PASSWORD, make_settings
+from fixtures.scripted_provider import install
 from fixtures.servers import LiveServer
 
 pytestmark = [pytest.mark.browser, pytest.mark.slow]
@@ -34,18 +40,62 @@ def _playwright_available() -> bool:
     return r.returncode == 0
 
 
-@pytest.mark.skipif(not _playwright_available(), reason="Node.js Playwright is not available")
-def test_ui_walkthrough(tmp_path: Path) -> None:
-    ctx = build_context(make_settings(tmp_path))
-    ctx.auth.create_user("admin", TEST_PASSWORD, is_admin=True)
-    app = create_app(ctx, background=True)
-    shots = tmp_path / "screenshots"
+def _walk(ctx: Any, script: Path, shots: Path, **env: str) -> str:
     shots.mkdir()
-    env = {**os.environ, "AIRAG_E2E_USER": "admin", "AIRAG_E2E_PASSWORD": TEST_PASSWORD, "OUT": str(shots)}
-    with LiveServer(app) as srv:
+    env = {**os.environ, "AIRAG_E2E_USER": "admin", "AIRAG_E2E_PASSWORD": TEST_PASSWORD, "OUT": str(shots), **env}
+    with LiveServer(create_app(ctx, background=True)) as srv:
         env["BASE"] = srv.url
-        r = subprocess.run(["node", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=300, check=False)
+        r = subprocess.run(["node", str(script)], env=env, capture_output=True, text=True, timeout=300, check=False)
     ctx.db.close()
     print(r.stdout)
     assert r.returncode == 0, f"browser walkthrough failed:\n{r.stdout}\n{r.stderr}\nscreenshots: {shots}"
     assert "FAIL" not in r.stdout
+    return r.stdout
+
+
+@pytest.mark.skipif(not _playwright_available(), reason="Node.js Playwright is not available")
+def test_ui_walkthrough(tmp_path: Path) -> None:
+    ctx = build_context(make_settings(tmp_path))
+    ctx.auth.create_user("admin", TEST_PASSWORD, is_admin=True)
+    _walk(ctx, SCRIPT, tmp_path / "screenshots")
+
+
+DOCS = {
+    "boats.md": "# Boats\n\nThe Skerry 14 weighs 84 kg and takes five people.\n\nThe Skerry 11 weighs 58 kg.\n",
+    "hours.md": "# Workshop hours\n\nThe workshop opens at 08:30 and closes at 17:00.\n",
+    "reports-a.md": "# Server\n\nReports are kept for 30 days on the server.\n",
+    "reports-b.md": "# Retention\n\nReports are kept for 90 days on the server.\n",
+}
+
+
+def _scripted_model(req: ChatRequest) -> str:
+    """Answers by question; a strict request is recognised by the JSON it asks for."""
+    text = str(req.messages[-1]["content"])
+    question = text.split("Question: ")[-1]
+    source = {m[1]: m[0] for m in re.findall(r'<source number="(\d+)" from="([\w-]+\.md)', text)}
+    if "fail now" in question:
+        raise ProviderError(ErrorCode.UNAVAILABLE, "scripted outage", retryable=False)
+    if "Skerry 14" in question:
+        return json.dumps({"evidence": [{"source": int(source["boats.md"]), "quote": "The Skerry 14 weighs 84 kg"}],
+                           "answer": "The Skerry 14 weighs 84 kg. It was designed by Ada Kestrel in 1987."})
+    if "reports" in question:
+        return json.dumps({"evidence": [], "answer": "Reports are kept for 30 days on the server."})
+    if "workshop" in question:
+        return f"The workshop opens at 08:30 [{source['hours.md']}]. Workshops are often noisy. It closes at 19:45 [9]."
+    return "Hello. " * 40
+
+
+@pytest.mark.skipif(not _playwright_available(), reason="Node.js Playwright is not available")
+def test_grounding_walkthrough(tmp_path: Path) -> None:
+    ctx = build_context(make_settings(tmp_path))
+    ctx.auth.create_user("admin", TEST_PASSWORD, is_admin=True)
+    install(ctx, "llm", [_scripted_model], first_token_delay_s=0.8)
+    client = TestClient(create_app(ctx, background=False))
+    csrf = client.post("/api/auth/login", json={"username": "admin", "password": TEST_PASSWORD}).json()["csrf_token"]
+    client.headers["X-CSRF-Token"] = csrf
+    pid = client.post("/api/projects", json={"name": "Boathouse"}).json()["id"]
+    for path, text in DOCS.items():
+        client.put(f"/api/projects/{pid}/files/content", json={"path": path, "content": text}).raise_for_status()
+    client.post(f"/api/projects/{pid}/index").raise_for_status()
+    cid = client.post("/api/conversations", json={"project_id": pid, "provider_id": "llm"}).json()["id"]
+    _walk(ctx, SCRIPT.with_name("grounding_walk.cjs"), tmp_path / "screenshots", CONVERSATION=cid)

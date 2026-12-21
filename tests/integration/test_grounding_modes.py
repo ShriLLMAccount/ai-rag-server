@@ -212,7 +212,7 @@ def test_names_that_no_document_mentions_are_pointed_out_to_the_model(app_ctx: A
     client, ctx = app_ctx
     p = install(ctx, "llm", ["The sources do not say this."])
     ask(client, conversation(client, project(client), grounding="strict"), "Does Marguerite know when the workshop opens?")
-    assert "never mention \"marguerite\"" in p.prompt_text()
+    assert "never mention \"Marguerite\"" in p.prompt_text()
 
 
 def test_attached_files_are_sources_too(app_ctx: Any) -> None:
@@ -294,3 +294,66 @@ def test_messages_from_before_this_version_still_open(app_ctx: Any) -> None:
     conv = client.get(f"/api/conversations/{cid}").json()
     assert conv["grounding"] == "general"  # the switch stored by 0.1.0rc3
     assert conv["messages"][-1]["grounding"] is None and conv["messages"][-1]["citations"][0]["state"] == "deleted"
+
+
+# --- structured output -------------------------------------------------------------------------------------------
+STRICT_JSON = json.dumps({"evidence": [{"source": 1, "quote": "The Skerry 14 weighs 84 kg"}], "answer": "The Skerry 14 weighs 84 kg."})
+
+
+def test_only_strict_mode_asks_for_the_schema(app_ctx: Any) -> None:
+    client, ctx = app_ctx
+    p = install(ctx, "llm", [STRICT_JSON], structured=True)
+    cid = conversation(client, project(client))
+    m = ask(client, cid, "How heavy is the Skerry 14?", grounding="strict")
+    assert m["content"] == "The Skerry 14 weighs 84 kg [1]." and p.requests[-1].response_schema
+    ask(client, cid, "How heavy is the Skerry 14?", grounding="assisted")
+    assert p.requests[-1].response_schema is None
+
+
+def test_a_server_that_refuses_the_schema_is_asked_again_without_it_and_remembered(app_ctx: Any) -> None:
+    client, ctx = app_ctx
+    p = install(ctx, "llm", [ProviderError(ErrorCode.BAD_REQUEST, "bad request (400): 'response_format' is not supported"),
+                             STRICT_JSON], structured=True)
+    cid = conversation(client, project(client), grounding="strict")
+    assert ask(client, cid, "How heavy is the Skerry 14?")["content"] == "The Skerry 14 weighs 84 kg [1]."
+    assert [bool(r.response_schema) for r in p.requests] == [True, False]
+    ask(client, cid, "How heavy is the Skerry 14?")
+    assert [bool(r.response_schema) for r in p.requests] == [True, False, False]
+
+
+def test_other_bad_requests_are_not_repeated(app_ctx: Any) -> None:
+    client, ctx = app_ctx
+    p = install(ctx, "llm", [ProviderError(ErrorCode.BAD_REQUEST, "bad request (400): unknown model")], structured=True)
+    m = ask(client, conversation(client, project(client), grounding="strict"), "How heavy is the Skerry 14?")
+    assert m["status"] == "error" and len(p.requests) == 1
+
+
+# --- upgrade ------------------------------------------------------------------------------------------------------
+def test_upgrade_keeps_old_conversations_readable_and_their_choice(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A database written by 0.1.0rc3 (schema 3): old answers have no report, "no project knowledge" stays off."""
+    from airag.db import migrate as mig
+
+    every = mig.available_migrations()
+    monkeypatch.setattr(mig, "available_migrations", lambda: every[:3])
+    ctx = build_context(make_settings(tmp_path))
+    ctx.auth.create_user("u", "correct-horse-battery-staple")
+    uid = ctx.db.scalar("SELECT id FROM users")
+    ctx.db.execute("INSERT INTO projects(id, owner_id, name, created_at, updated_at) VALUES ('p',?,'n',0,0)", (uid,))
+    for cid, settings in (("c_off", '{"use_retrieval": false}'), ("c_on", '{"use_retrieval": true}'), ("c_new", "{}")):
+        ctx.db.execute("INSERT INTO conversations(id, owner_id, project_id, title, settings_json, created_at, updated_at)"
+                       " VALUES (?,?,'p','t',?,0,0)", (cid, uid, settings))
+    ctx.db.execute("INSERT INTO messages(id, conversation_id, role, content, status, citations_json, created_at, updated_at)"
+                   " VALUES ('m','c_on','assistant','It is 5 [1].','complete',"
+                   " '[{\"n\": 1, \"path\": \"a.md\", \"document_id\": \"gone\"}]', 0, 0)")
+    ctx.db.close()
+    monkeypatch.setattr(mig, "available_migrations", lambda: every)
+    ctx = build_context(make_settings(tmp_path))
+    try:
+        modes = {c: ctx.chat.mode_of(ctx.chat.get_conversation(uid, c)) for c in ("c_off", "c_on", "c_new")}
+        assert modes == {"c_off": "general", "c_on": "assisted", "c_new": "assisted"}
+        [m] = ctx.chat.history("c_on")
+        assert m["content"] == "It is 5 [1]." and m["grounding"] is None
+        ctx.retrieval.citation_states(m["citations"])
+        assert m["citations"][0]["state"] in ("deleted", "unknown")
+    finally:
+        ctx.db.close()

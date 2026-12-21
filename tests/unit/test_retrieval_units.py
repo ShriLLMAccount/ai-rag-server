@@ -125,3 +125,23 @@ def test_docx_zip_bomb_guard() -> None:
         z.writestr("word/document.xml", "<w:document>" + "A" * 30_000_000 + "</w:document>")
     with pytest.raises((ParseError, ParseSkip)):
         parse_bytes("bomb.docx", buf.getvalue(), max_bytes=50 << 20)
+
+
+def test_words_are_searched_in_all_their_forms_but_not_by_short_beginnings() -> None:
+    assert {'"close"', '"closes"', '"closed"', '"closing"'} <= set(fts_query("closing").split(" OR "))
+    assert '"policy"' in fts_query("policies").split(" OR ") or '"policy"*' in fts_query("policies")
+    assert '"stop"' in fts_query("stopped").split(" OR ")
+    assert '"segment"*' in fts_query("segments")                    # also finds segment_max_bytes
+    assert "*" not in fts_query("car claim class")                  # not carrier, claimed_amount, classic
+    assert fts_query("hl4092") == '"hl4092"' and fts_query("größe") == '"größe"'
+
+
+def test_lexical_vectors_only_fill_up_keyword_results(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    from airag.retrieval.service import LEXICAL_FILL
+
+    def hit(i: int) -> Hit:
+        return Hit(i, "d", "p", f"{i}.md", "t", 1, 1, "", "text", "private", 1.0, {"k": 1.0})
+
+    keyword, vector = [hit(i) for i in range(5)], [hit(i) for i in (9, 4, 8)]
+    order = [h.chunk_id for h in rrf_fuse([keyword, vector], limit=10, weights=[1.0, LEXICAL_FILL])]
+    assert order[:5] == [0, 1, 2, 3, 4] and set(order[5:]) == {8, 9}

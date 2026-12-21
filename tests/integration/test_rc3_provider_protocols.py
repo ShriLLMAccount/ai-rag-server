@@ -647,3 +647,46 @@ async def test_free_only_also_guards_embedding_requests() -> None:
         await p.embed(["x"], "example/paid-model")
     assert ei.value.code == ErrorCode.POLICY and seen == []
     assert await p.embed(["x"], "example/free-model:free") == [[0.1, 0.2]]
+
+
+# =============================================================================================================
+# Structured output (0.1.0rc4): each API has its own field for the schema
+# =============================================================================================================
+SCHEMA = {"type": "object", "properties": {"answer": {"type": "string", "maxLength": 20}}, "required": ["answer"]}
+
+
+@pytest.mark.parametrize("schema", [None, SCHEMA])
+async def test_the_schema_is_sent_in_the_form_of_each_api(schema: dict[str, Any] | None) -> None:
+    sent: dict[str, dict[str, Any]] = {}
+
+    def answer(name: str, content: bytes) -> Handler:
+        def handle(r: httpx.Request) -> httpx.Response:
+            sent[name] = json.loads(r.content)
+            return httpx.Response(200, content=content)
+        return handle
+
+    r = req()
+    r.response_schema = schema
+    await run(oai(answer("oai", fx.sse({"choices": [{"delta": {"content": "{}"}, "finish_reason": "stop"}]}, "[DONE]"))), r)
+    await run(gem(answer("gem", fx.sse(fx.gemini_chunk("{}", finish="STOP")))), r)
+    await run(oll(answer("oll", fx.ndjson(fx.ollama_chunk("{}"), fx.ollama_chunk(done=True)))), r)
+    if schema is None:
+        assert "response_format" not in sent["oai"] and "format" not in sent["oll"]
+        assert not {"responseMimeType", "responseJsonSchema"} & set(sent["gem"]["generationConfig"])
+        return
+    assert sent["oai"]["response_format"] == {
+        "type": "json_schema", "json_schema": {"name": "answer", "strict": True, "schema": SCHEMA}}
+    assert sent["oll"]["format"] == SCHEMA
+    gen = sent["gem"]["generationConfig"]
+    assert gen["responseMimeType"] == "application/json"
+    assert gen["responseJsonSchema"]["properties"] == {"answer": {"type": "string"}}, "string lengths are not supported"
+
+
+def test_structured_output_can_be_switched_off_and_is_reported() -> None:
+    def handler(r: httpx.Request) -> httpx.Response:
+        return httpx.Response(200)
+
+    assert oai(handler).accepts_schema("m") and gem(handler).accepts_schema("m") and oll(handler).accepts_schema("m")
+    p = oai(handler, capabilities={"structured_output": False})
+    assert not p.accepts_schema("m") and p.capabilities().report()["structured_output"] == {
+        "supported": False, "source": "configured"}

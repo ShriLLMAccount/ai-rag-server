@@ -1,6 +1,6 @@
 """What a strict draft looks like and how the application reads it.
 
-The model is asked for JSON with the passages it relies on first and the answer second. Copying a passage before
+The model is asked for JSON with the passage it relies on first and the answer second. Copying a passage before
 answering keeps small models on the documents, and a copied passage can be verified letter by letter. Not every server
 enforces a schema, so any text is accepted: what is not the requested JSON is read as a plain answer.
 """
@@ -16,20 +16,15 @@ from .evidence import Passage, Source
 from .text import terms
 
 MAX_QUOTE = 300
+# One passage, not a list: asked for several, a 1.7B model copied unrelated ones and answered from those.
 SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
-        "evidence": {
-            "type": "array", "maxItems": 3,
-            "items": {
-                "type": "object",
-                "properties": {"source": {"type": "integer"}, "quote": {"type": "string", "maxLength": MAX_QUOTE}},
-                "required": ["source", "quote"], "additionalProperties": False,
-            },
-        },
+        "source": {"type": "integer"},
+        "quote": {"type": "string", "maxLength": MAX_QUOTE},
         "answer": {"type": "string", "maxLength": 2000},
     },
-    "required": ["evidence", "answer"], "additionalProperties": False,
+    "required": ["source", "quote", "answer"], "additionalProperties": False,
 }
 _ECHO = re.compile(r"<source\b[^>\n]{0,400}>.*?(?:</source>|\Z)", re.DOTALL | re.IGNORECASE)
 _THINK = re.compile(r"^\s*<think(?:ing)?>.*?</think(?:ing)?>", re.DOTALL | re.IGNORECASE)
@@ -72,32 +67,27 @@ def read_draft(raw: str) -> Draft:
     return Draft(_ECHO.sub(" ", raw).strip())  # small models sometimes copy whole sources in front of their answer
 
 
+_MARKS = re.compile(r"[\s|*`>#\"“”]+|[.,;:]+(?=[\s|*`\"”]|$)|(?<=\s)[-–]+(?=\s)")
+
+
 def _plain(s: str) -> str:
-    return re.sub(r"[\s|*_`>#\"“”]+", " ", s).strip(" .,;:-").lower()
+    """Lower case, without Markdown marks and the punctuation between words; "17:00" and "4.27" stay as they are."""
+    return re.sub(r" +", " ", _MARKS.sub(" ", s)).strip(" -").lower()
 
 
 def locate(quote: str, number: int, sources: list[Source]) -> tuple[Source, list[Passage]] | None:
-    """Where a copied passage really stands; the source the model named is tried first. Whitespace, Markdown marks and
-    letter case may differ, words may not. Very short copies prove nothing and are ignored."""
+    """Where a copied passage really stands; the source the model named is tried first. Whitespace, punctuation between
+    words, Markdown marks and letter case may differ, words and numbers may not. Very short copies prove nothing."""
     q = _plain(quote)
     if len(q) < 8 and not (terms(quote) and re.search(r"\d", q)):
         return None
     for s in sorted(sources, key=lambda s: s.n != number):
-        joined, spans = "", []
+        joined, spans = " ", []
         for p in s.passages:
-            t = _plain(p.text)
-            if t:
+            if t := _plain(p.text):
                 spans.append((len(joined), len(joined) + len(t), p))
                 joined += t + " "
-        # A copied sentence can start with the punctuation that ended the previous line in ``joined``.
-        at = joined.find(q)
-        if at < 0:
-            flat, flat_q = (re.sub(r"[ .,;:-]+", " ", x) for x in (joined, q))
-            if flat_q.strip() and flat_q in flat:  # same words, other punctuation: find the lines by overlap
-                hit = [p for a, b, p in spans if (w := re.sub(r"[ .,;:-]+", " ", joined[a:b]).strip()) and
-                       (w in flat_q or flat_q in w)]
-                if hit:
-                    return s, hit
-            continue
-        return s, [p for a, b, p in spans if a < at + len(q) and b > at]
+        at = joined.find(f" {q} ")
+        if at >= 0:
+            return s, [p for a, b, p in spans if a < at + 1 + len(q) and b > at + 1]
     return None
