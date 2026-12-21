@@ -11,14 +11,13 @@ Status: experimental release candidate. Ordered roughly by impact. "Security" it
    security boundary: a kernel or runtime escape defeats every container setting used here. Mitigations
    available but not set up here: rootless Docker, gVisor (`sandbox.runtime = "runsc"`), a separate VM.
    Execution stays **disabled by default** for this reason.
-2. **DNS-rebinding window in the git clone SSRF check.** Clone URLs are restricted to `https` and an
-   allowlist of hosts (default `github.com`), and resolved addresses are checked against private ranges,
-   but git resolves the host again when it connects (time-of-check/time-of-use). An attacker who controls
-   DNS for an *allowlisted* host could point the second lookup at an internal address. Keep the allowlist
-   to hosts you trust.
-3. **No independent security review.** Only an internal self-audit (same AI-assisted process) has been
-   done. Two issues it found are fixed (provider health probes were callable by any user; no Host header
-   validation). Treat the rest as unreviewed.
+2. **DNS rebinding for provider URLs.** Git clone/push now connect to the addresses that were validated
+   (`http.curloptResolve`, git ≥ 2.37; an older git ignores the option and the old window returns). Provider endpoint
+   URLs are validated by *form* (metadata/link-local/internal literals, `cloud` ≠ internal), not by resolved address at
+   connect time, and are admin-configured: a provider host name that later resolves to an internal address is not
+   detected. Keep provider host names to ones you control.
+3. **No independent security review.** Two internal, AI-assisted reviews exist (the original self-audit and the RC2
+   audit in `docs/audit/`, same model family). Treat everything not covered by a test as unreviewed.
 4. **Prompt injection is mitigated, not solved.** Retrieved text is delimited and labelled as untrusted,
    model output is never executed or applied without explicit human approval, and model-originated
    commands need a second approval. A model can still be steered into giving bad advice or proposing a
@@ -27,7 +26,9 @@ Status: experimental release candidate. Ordered roughly by impact. "Security" it
    only adds a second confirmation step in the UI; the actual protection is that the server has no path
    that runs model output by itself.
 6. **Single-node rate limiting and sessions** are in-process/SQLite. Fine for one server; not for a
-   multi-instance deployment (not supported).
+   multi-instance deployment (not supported). Login can still be disrupted by an attacker with many source
+   addresses (about 10 sources per 5 minutes for one username); without `trusted_proxies` behind a tunnel all
+   clients share one throttle bucket.
 
 ## Unverified integrations (simulated or mocked only)
 
@@ -69,3 +70,21 @@ Status: experimental release candidate. Ordered roughly by impact. "Security" it
 
 20. `StarletteDeprecationWarning` from the FastAPI test client (`httpx` vs `httpx2`): test-only warning.
 21. Performance ceilings in `tests/perf` are deliberately loose (regression guard, not a benchmark).
+
+## Added by the RC2 audit
+
+22. **API keys can only be sent as `Authorization: Bearer`** (`api_key_ref`). Services that need a key in another
+    header (`x-api-key` …) are not supported; `extra_headers` deliberately refuses credential-looking names.
+23. **Git is unavailable for a project while a sandbox execution that started without a read-only `.git` runs**
+    (409 with an explanation). Initialise the repository before running code to avoid it. This closes a real
+    command-execution race (AUD-006); the cost is availability during such runs.
+24. **Backups are consistent per file, not a point-in-time snapshot of the workspace** (a file can change between two
+    files being archived); a file that shrinks mid-copy is retried, then fails the backup. The manifest is unsigned.
+25. **Durability:** SQLite runs WAL with `synchronous=NORMAL`. A process kill loses nothing committed (tested); an OS
+    crash or power loss can lose the last transactions (never corrupt the database).
+26. **Sandbox quota watchdog** polls the workspace size (≥ 0.1 s apart): a container can briefly exceed the quota
+    by what it writes in that interval, and very large trees make the scan itself costly. If the sandbox process
+    outlives the execution record (a failed `kill`), the git/sandbox exclusion in item 23 does not know about it.
+27. **Official Kaggle/Colab policies remain unverified**: the hosts were not reachable from the audit environment.
+28. **`http.curloptResolve` pinning needs git ≥ 2.37** (the image installs Debian 13's git 2.47; the development
+    container's git 2.43 was tested; the application image itself was built without git here).

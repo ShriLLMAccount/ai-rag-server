@@ -1,5 +1,8 @@
 # Readiness report — 0.1.0rc1
 
+> **Historical.** This is the original implementation's report (commit `821916d`). The hardened release candidate is
+> described in [audit/RC2_READINESS_REPORT.md](audit/RC2_READINESS_REPORT.md); where they differ, that one is current.
+
 **Status: Experimental release candidate — development-environment tested, physical deployment and
 live-provider validation pending.**
 

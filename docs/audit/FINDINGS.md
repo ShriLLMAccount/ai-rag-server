@@ -33,8 +33,9 @@ default). *Conditional* means the finding needs a non-default feature (sandbox, 
 | AUD-021 | Low | High | Deployment | Compose broker mounts the whole data dir and the full `.env` | Yes (rendered compose) |
 | AUD-024 | Medium | High | Providers | A stream that ends without `[DONE]`/`finish_reason` is stored as a complete answer (truncated or empty) | Yes |
 | AUD-025 | Low | High | Reliability | Disk-full `OSError` escapes as an anonymous 500 on writes and uploads | Yes |
-| AUD-020 | Low | Low | Availability | gzip/xz tar bombs are decompressed fully before limits apply | Not yet |
-| AUD-023 | Perf | Med | Memory | Vector cache bounded by project count, not bytes; ~3× peak while loading | Not yet |
+| AUD-020 | Low | High | Availability | gzip/xz tar bombs are decompressed fully before limits apply (1.0 s gzip / 1.9 s xz per GiB declared) | Yes (measured) |
+| AUD-023 | Perf | High | Memory | Vector cache bounded by project count, not bytes; 3.1× peak while loading (967 MB for a 307 MB matrix) | Yes (measured) |
+| AUD-026 | Low | High | Files | `safefs.write_file(overwrite=False)` replaces a file created after its existence check | Yes |
 
 ---
 
@@ -250,11 +251,34 @@ Fix: completion requires a `finish_reason` or `[DONE]`; EOF with partial output 
 app-level handler answers `507` with a clear message for ENOSPC/EDQUOT; upload cleanup of the partial file was
 already correct and is now covered by a test. Tests: `test_disk_full_*`.
 
-## Not yet reproduced / candidates
+## AUD-020 — Compressed tar bombs (Low) and AUD-026 — create-only write race (Low)
 
-* **AUD-020** gzip/xz tar bombs decompress fully in `getmembers()` before limits are checked.
-* **AUD-023** *(now reproduced and fixed, see PERFORMANCE_COMPARISON.md)* vector cache: `VectorCache.max_projects=8` regardless of size; 100k × 768-d needed 967 MB peak for a 307 MB matrix.
-* `safefs.write_file(overwrite=False)` is check-then-`os.replace` (a racing creator is silently replaced).
+* **AUD-020.** `tarfile.open("r:*")` + `getmembers()` decompresses the entire stream before the per-entry limits are checked.
+  Measured on the baseline: a 1 GiB-declared tar of zeros costs **1.02 s** (gzip, 1.04 MB archive) / **1.93 s** (xz, 0.16 MB
+  archive) before rejection; with the 50 MB upload cap an xz upload could cost minutes of CPU per request. Fix: tar
+  archives are read through a wrapper that refuses to decompress past the allowed total (checked *before* the large seeks
+  `tarfile` uses to skip member data — a first attempt that checked afterwards did not help). After: rejected in ~0 s.
+  Tests: `test_compressed_tar_bomb_is_rejected_quickly[gz|xz]` (+ legitimate tar/tar.gz/tar.xz/tar.bz2 and corrupt-stream guards).
+* **AUD-026.** `write_file(overwrite=False)` stat-checked, then `os.replace`d: a file created in between was silently replaced
+  (reproduced deterministically). Fix: publish with `link()` (atomic EEXIST), fallback only on filesystems without hard links.
+
+## AUD-023 — vector cache memory (Perf, fixed)
+
+Measured on the baseline (100k × 768-d): 307 MB matrix, **967 MB peak RSS**, 662 MB retained; the cache kept up to 8 projects
+regardless of size. Fixed with a streaming load into a preallocated matrix normalised in place and a byte bound
+(`retrieval.vector_cache_mb`): 364 MB peak. See PERFORMANCE_COMPARISON.md.
+
+## Investigated and rejected / corrected
+
+* The fence regexes for ```` ```diff ```` and ```` ```json ```` blocks are **not** quadratic (measured: 16k openers in ms).
+* Of the address ranges suspected in AUD-007, only CGNAT (`100.64.0.0/10`, incl. IPv4-mapped) was accepted by the baseline;
+  `192.0.0.8`, `::ffff:10.0.0.5`, NAT64 loopback and ULA were already refused.
+* "`trusted_proxies` undocumented" (first draft of AUD-009) was wrong: `AIRAG_TRUSTED_PROXIES` was documented; the missing
+  parts were the consequence (shared throttle bucket) and a warning.
+* The earlier report's "110 MB peak RSS" is the whole pytest process, not the application (the server idles at ~71–78 MB).
+* An early "conceptual" retrieval query set shared words with its answers and flattered the hash embedder; rewritten.
+* My first version of the shrinking-backup test assumed the retry would fail again; the intended behaviour (retry succeeds
+  once the file is stable) is now tested separately.
 
 ## Reviewed with no defect found (statically; behaviour covered by existing tests)
 

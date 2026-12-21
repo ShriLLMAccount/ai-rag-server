@@ -25,14 +25,19 @@ temporary strict-xfail list (`tests/audit_pending.txt`, since deleted) so a fix 
 | AUD-012 | Low | **fixed** | `test_restore_rejects_members_outside_the_known_layout` | 4e52564 |
 | AUD-016 | Medium | **fixed** | `test_backup_is_consistent_*`, `test_backup_fails_cleanly_*`, `test_backup_recovers_*`, `test_restore_preserves_executable_bit` | 4e52564, c935549 |
 | AUD-008 | Medium | **fixed** | `tests/integration/test_audit_rc2_sandbox.py` (real Docker) | 274d2ab |
-| AUD-021 | Low | **fixed** | `test_compose_broker_mounts_only_the_workspaces` | this commit |
-| AUD-024 | Medium | **fixed** | `test_stream_cut_off_*`, `test_empty_stream_*`, `test_chat_marks_a_truncated_answer_*` | this commit |
-| AUD-025 | Low | **fixed** | `test_disk_full_*` | this commit |
+| AUD-021 | Low | **fixed** | `test_compose_broker_mounts_only_the_workspaces` | 81f0eab, 0195f3f |
+| AUD-024 | Medium | **fixed** | `test_stream_cut_off_*`, `test_empty_stream_*`, `test_chat_marks_a_truncated_answer_*` | f89bdf1 |
+| AUD-025 | Low | **fixed** | `test_disk_full_*` | f89bdf1 |
 | AUD-023 | Perf | **fixed** | `tests/unit/test_vector_cache.py`, `test_hash_embed_stability.py` | 8665802 |
-| AUD-020 | Low | open (candidate, not reproduced) | — | — |
+| AUD-020 | Low | **fixed** | `test_compressed_tar_bomb_is_rejected_quickly`, `test_legitimate_tar_archives_still_import`, `test_corrupt_compressed_tar_*` | ec62f27 |
+| AUD-026 | Low | **fixed** | `test_no_clobber_write_keeps_a_file_created_in_the_race_window` | d076c46 |
 
-Full suite after this group: **318 passed, 0 skipped** (dev container, Python 3.13, Docker daemon + sandbox image
-available, headless Chromium available); ruff clean.
+Final full suite: **379 passed, 0 skipped** (dev container, Python 3.13, Docker daemon + sandbox image, headless
+Chromium); ruff clean; notebooks check clean; secret scan (tree and history) 0 findings.
+
+**All 26 findings with a reproducer are fixed.** Items deliberately *not* changed (with reasons) are in FINDINGS.md
+"Investigated", RETRIEVAL_EVALUATION.md and KNOWN_ISSUES.md. Re-review fixes after the main groups: askpass host
+matching (substring → delimited), quota-scan error handling, ignored-credential-header warning (commit ec62f27).
 
 ## Work log (newest first)
 
