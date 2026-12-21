@@ -23,6 +23,7 @@ from typing import Any
 import httpx
 
 from ..config import SandboxSettings
+from ..workspace import safefs
 from .docker_engine import DockerEngine, DockerError
 from .spec import SANDBOX_UID, RunSpec, SpecError, container_body, validate_spec
 
@@ -90,8 +91,12 @@ class DockerSandbox(SandboxBackend):
     async def run(self, spec: RunSpec) -> AsyncIterator[dict[str, Any]]:  # type: ignore[override]
         validate_spec(spec, self.settings)
         host_ws, git_exists = self._host_path(spec.project_id)
+        local_ws = os.path.join(self.workspaces_dir, spec.project_id)
+        quota_bytes = max(0, self.settings.workspace_quota_mb) * 1024 * 1024
         body = container_body(spec, host_ws, git_dir_exists=git_exists, runtime=self.settings.runtime,
-                              uid=self.uid)
+                              uid=self.uid, fsize_bytes=quota_bytes)
+        # An already over-quota workspace may run (it must not grow beyond what it was at the start).
+        quota_limit = max(quota_bytes, await asyncio.to_thread(safefs.tree_size, local_ws)) if quota_bytes else 0
         cid = await self.engine.create(body, name=f"airag-exec-{spec.execution_id[2:14]}")
         self._running[spec.execution_id] = cid
         t0 = time.monotonic()
@@ -111,6 +116,9 @@ class DockerSandbox(SandboxBackend):
                 await q.put(None)
 
         pump_task: asyncio.Task[None] | None = None
+        quota_task: asyncio.Task[int] | None = None
+        next_quota_check = 0.0
+        scan_started = 0.0
         try:
             await self.engine.start(cid)
             yield {"type": "started", "container": cid[:12]}
@@ -124,10 +132,23 @@ class DockerSandbox(SandboxBackend):
                     status = "timeout"
                     await self.engine.kill(cid)
                     break
+                if quota_limit:
+                    if quota_task is not None and quota_task.done():
+                        scanned = quota_task.result() if not quota_task.cancelled() else 0
+                        quota_task = None
+                        # Re-scan soon, but never spend more than ~1/3 of the time scanning a huge tree.
+                        next_quota_check = time.monotonic() + max(0.1, 2 * (time.monotonic() - scan_started))
+                        if scanned > quota_limit:
+                            status = "quota"
+                            await self.engine.kill(cid)
+                            break
+                    if quota_task is None and time.monotonic() >= next_quota_check:
+                        scan_started = time.monotonic()
+                        quota_task = asyncio.create_task(asyncio.to_thread(safefs.tree_size, local_ws))
                 if logs_done and wait_task.done():
                     break
                 try:
-                    item = await asyncio.wait_for(q.get(), timeout=min(remaining, 0.5))
+                    item = await asyncio.wait_for(q.get(), timeout=min(remaining, 0.1 if quota_limit else 0.5))
                 except TimeoutError:
                     if wait_task.done() and logs_done:
                         break
@@ -151,19 +172,24 @@ class DockerSandbox(SandboxBackend):
                     truncated = True
                 yield {"type": "output", "stream": "stderr" if stream == 2 else "stdout",
                        "data": piece.decode("utf-8", "replace")}
-            if wait_task.done() and not wait_task.cancelled() and status != "timeout":
+            if wait_task.done() and not wait_task.cancelled() and status not in ("timeout", "quota"):
                 exit_code = wait_task.result()
             else:
                 wait_task.cancel()
-            if status != "timeout":
+            if status not in ("timeout", "quota"):
                 info = await self.engine.inspect(cid)
                 st = info.get("State", {})
                 if st.get("OOMKilled"):
                     status = "oom"
                 exit_code = st.get("ExitCode", exit_code)
-            yield {"type": "exit", "status": status, "exit_code": exit_code, "truncated": truncated,
-                   "seconds": round(time.monotonic() - t0, 3)}
+            result: dict[str, Any] = {"type": "exit", "status": status, "exit_code": exit_code,
+                                      "truncated": truncated, "seconds": round(time.monotonic() - t0, 3)}
+            if status == "quota":
+                result["error"] = f"workspace quota exceeded ({self.settings.workspace_quota_mb} MB); execution stopped"
+            yield result
         finally:
+            if quota_task is not None:
+                quota_task.cancel()
             if pump_task is not None:
                 pump_task.cancel()
             with contextlib.suppress(Exception):

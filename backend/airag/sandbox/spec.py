@@ -98,7 +98,7 @@ def validate_spec(spec: RunSpec, s: SandboxSettings) -> RunSpec:
 
 
 def container_body(spec: RunSpec, host_workspace: str, *, git_dir_exists: bool, runtime: str = "",
-                   uid: int = SANDBOX_UID) -> dict[str, Any]:
+                   uid: int = SANDBOX_UID, fsize_bytes: int = 0) -> dict[str, Any]:
     """Docker Engine ``containers/create`` body enforcing the isolation policy."""
     if uid == 0:
         raise SpecError("refusing to run sandboxed code as root")
@@ -139,6 +139,9 @@ def container_body(spec: RunSpec, host_workspace: str, *, git_dir_exists: bool, 
             {"Name": "nofile", "Soft": 1024, "Hard": 1024},
             {"Name": "nproc", "Soft": spec.pids_limit, "Hard": spec.pids_limit},
             {"Name": "core", "Soft": 0, "Hard": 0},
+            # No single file can exceed the workspace quota (the project directory is a read-write bind mount
+            # that Docker cannot size-limit; the broker also watches the total, see DockerSandbox.run).
+            *([{"Name": "fsize", "Soft": fsize_bytes, "Hard": fsize_bytes}] if fsize_bytes > 0 else []),
         ],
         "LogConfig": {"Type": "json-file", "Config": {"max-size": "5m", "max-file": "1"}},
     }
