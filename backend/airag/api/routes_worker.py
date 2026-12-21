@@ -42,14 +42,26 @@ def _rate(request: Request, key: str) -> None:
         raise HTTPException(status_code=429, detail="rate limit exceeded")
 
 
+def _auth_guard(request: Request) -> str:
+    ctx = get_ctx(request)
+    ip = request_ip(request)
+    if ctx.worker_auth_limiter.blocked(f"ip:{ip}"):
+        raise HTTPException(status_code=429, detail="too many failed worker authentications",
+                            headers={"Retry-After": str(ctx.worker_auth_limiter.retry_after(f"ip:{ip}"))})
+    return ip
+
+
 def _worker(request: Request) -> WorkerIdentity:
     _check_transport(request)
     ctx = get_ctx(request)
-    _rate(request, f"ip:{request_ip(request)}")
+    ip = _auth_guard(request)
     try:
-        return ctx.broker.authenticate(_bearer(request))
-    except WorkerAuthError as exc:
-        raise HTTPException(status_code=401, detail=str(exc)) from exc
+        w = ctx.broker.authenticate(_bearer(request))
+    except (WorkerAuthError, HTTPException) as exc:
+        ctx.worker_auth_limiter.hit(f"ip:{ip}")
+        raise HTTPException(status_code=401, detail=str(getattr(exc, "detail", exc))) from exc
+    _rate(request, f"worker:{w.id}")
+    return w
 
 
 class RegisterBody(BaseModel):
@@ -83,13 +95,14 @@ class FailBody(BaseModel):
 def register(body: RegisterBody, request: Request) -> dict:
     _check_transport(request)
     ctx = get_ctx(request)
-    ip = request_ip(request)
+    ip = _auth_guard(request)
     _rate(request, f"register:{ip}")
     try:
         wid, token, expires = ctx.broker.register(_bearer(request), name=body.name, models=body.models,
                                                   capabilities=body.capabilities, client_ip=ip)
-    except WorkerAuthError as exc:
-        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    except (WorkerAuthError, HTTPException) as exc:
+        ctx.worker_auth_limiter.hit(f"ip:{ip}")
+        raise HTTPException(status_code=401, detail=str(getattr(exc, "detail", exc))) from exc
     return {"worker_id": wid, "token": token, "expires_at": expires,
             "heartbeat_interval_s": max(5, ctx.settings.worker_heartbeat_timeout_s // 3),
             "lease_s": ctx.settings.worker_lease_s}

@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 sys.path.insert(0, str(ROOT / "workers" / "common"))
+sys.path.insert(0, str(ROOT / "tests"))
 
 from airag.api.app import create_app  # noqa: E402
 from airag.config import Settings, load_settings  # noqa: E402

@@ -345,7 +345,11 @@ async def send_message(conversation_id: str, body: SendBody, request: Request,
         res = await ctx.chat.send(user.id, conversation_id, body.content, _opts(body))
     except ChatError as exc:
         raise HTTPException(status_code=exc.status, detail={"message": exc.message, **exc.details}) from exc
-    if not body.stream:
+    return await _respond(ctx, res, body.stream)
+
+
+async def _respond(ctx: Any, res: dict[str, Any], stream: bool) -> Any:
+    if not stream:
         gen = ctx.generations.get(res["message_id"])
         if gen and gen.task:
             await asyncio.shield(gen.task)
@@ -362,8 +366,7 @@ async def regenerate(conversation_id: str, body: SendBody, request: Request, use
         res = await ctx.chat.regenerate(user.id, conversation_id, _opts(body))
     except ChatError as exc:
         raise HTTPException(status_code=exc.status, detail={"message": exc.message, **exc.details}) from exc
-    return StreamingResponse(_stream_generation(ctx, res["message_id"]), media_type="text/event-stream",
-                             headers={"X-Accel-Buffering": "no"})
+    return await _respond(ctx, res, body.stream)
 
 
 def _owned_message(ctx: Any, user_id: str, message_id: str) -> Any:

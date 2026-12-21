@@ -39,6 +39,8 @@ class AppContext:
     worker_limiter: SlidingWindowLimiter
     extras: dict[str, Any] = field(default_factory=dict)
     started: bool = False
+    # Failed worker authentications per client IP (slows token guessing; tokens are 256-bit anyway).
+    worker_auth_limiter: SlidingWindowLimiter = field(default_factory=lambda: SlidingWindowLimiter(30, 60))
 
     # Late-bound services (set in build_context to avoid import cycles)
     workspace: Any = None
@@ -129,7 +131,7 @@ def build_context(settings: Settings) -> AppContext:
         login_limiter=SlidingWindowLimiter(settings.login_max_failures, settings.login_window_s),
         login_user_limiter=SlidingWindowLimiter(settings.login_max_failures * 2, settings.login_window_s),
         api_limiter=SlidingWindowLimiter(settings.api_rate_per_minute, 60),
-        worker_limiter=SlidingWindowLimiter(120, 60),
+        worker_limiter=SlidingWindowLimiter(600, 60),  # per authenticated worker
     )
     _wire_optional(ctx)
     return ctx
@@ -137,14 +139,11 @@ def build_context(settings: Settings) -> AppContext:
 
 def _wire_optional(ctx: AppContext) -> None:
     """Attach workspace/sandbox/git/orchestration services."""
-    try:
-        from ..workspace.service import WorkspaceService
-    except ImportError:  # pragma: no cover - during incremental development
-        return
     from ..gitops.service import GitService
     from ..orchestration.runner import Orchestrator
     from ..sandbox.service import ExecutionService, make_sandbox_backend
     from ..workspace.patches import PatchService
+    from ..workspace.service import WorkspaceService
 
     s = ctx.settings
     ctx.workspace = WorkspaceService(ctx.db, s)

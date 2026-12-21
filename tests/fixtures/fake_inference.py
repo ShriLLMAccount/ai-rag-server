@@ -1,0 +1,45 @@
+"""A tiny fake OpenAI-compatible inference server for worker tests (synthetic output only)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from typing import Any
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse, StreamingResponse
+
+
+def make_fake_inference(model: str = "fake-coder", *, delay_s: float = 0.0, fail: bool = False,
+                        tokens: int = 12) -> FastAPI:
+    app = FastAPI()
+    app.state.requests = []
+
+    @app.get("/v1/models")
+    async def models() -> dict[str, Any]:
+        return {"object": "list", "data": [{"id": model, "object": "model"}]}
+
+    @app.post("/v1/chat/completions")
+    async def chat(request: Request) -> Any:
+        body = await request.json()
+        app.state.requests.append(body)
+        if fail:
+            return JSONResponse({"error": {"message": "simulated inference failure"}}, status_code=500)
+        last = body["messages"][-1]["content"]
+        words = [f"tok{i} " for i in range(tokens)]
+
+        async def gen():
+            for w in words:
+                if delay_s:
+                    await asyncio.sleep(delay_s)
+                chunk = {"choices": [{"index": 0, "delta": {"content": w}, "finish_reason": None}]}
+                yield f"data: {json.dumps(chunk)}\n\n"
+            final = {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+                     "usage": {"prompt_tokens": len(str(last).split()), "completion_tokens": len(words),
+                               "total_tokens": len(words) + 1}}
+            yield f"data: {json.dumps(final)}\n\n"
+            yield "data: [DONE]\n\n"
+
+        return StreamingResponse(gen(), media_type="text/event-stream")
+
+    return app

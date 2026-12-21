@@ -113,3 +113,39 @@ module, Docker/compose packaging, CI, remaining documentation.
 
 **Next action:** commit and push this milestone, then implement backups,
 worker client, the browser UI and packaging.
+
+## 2026-12-21 — Task 4: Backups, worker client, broader integration tests
+
+**Objective:** Phase 7 backups and Phase 4 worker client; cover chat,
+retrieval, patches, orchestration and the distributed path with tests.
+
+**Changes:**
+
+- `backend/airag/ops/backup.py`: WAL-consistent backup archive with manifest
+  checksums, full verification (member-name safety, checksums, DB integrity,
+  schema table) and verified restore into a stopped data directory (existing
+  files moved aside, never deleted).
+- `workers/common/airag_worker.py`: standard-library worker client (outbound
+  HTTPS only, single-use enrollment, batching, cancellation, idle exit and
+  session-limit stop, no keepalive activity, no content logging).
+- Worker API rate limiting is now per authenticated worker plus an IP limiter
+  for failed authentication (previously a per-IP limit that streaming workers
+  behind one NAT would have exceeded).
+- OpenAPI schema no longer served (it was reachable without authentication).
+- `regenerate` honours `stream: false` like `send`.
+- Orchestration: stage behaviour now keyed on stage *type* rather than stage
+  *name* (custom-named cross-review stages previously received the plain
+  prompt without the other reviewers' findings — a real bug); stage names are
+  validated and defaulted; review input records the actual HEAD commit.
+
+**Tests executed:** `pytest tests` — 169 passed, 1 skipped (Docker module
+skipped because the Docker daemon was not running in this session; the 11
+Docker tests passed earlier in Task 3). New suites: backup/restore (8), worker
+protocol (13), worker end-to-end over real loopback HTTP with uvicorn + fake
+OpenAI-compatible server + the real worker client (8), chat & retrieval (13),
+orchestration (12), patches (10).
+
+**Limitations:** worker client not exercised on Kaggle/Colab/real GPUs.
+
+**Next action:** commit; then frontend UI, packaging (Dockerfile/compose),
+CI, notebooks and documentation.

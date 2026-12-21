@@ -53,24 +53,20 @@ def create_app(ctx: AppContext, *, manage_lifecycle: bool = True, background: bo
         if manage_lifecycle:
             await ctx.shutdown()
 
+    # The OpenAPI schema is not served: it would be reachable without authentication.
     app = FastAPI(title="ai-rag-server", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None,
-                  openapi_url="/api/openapi.json")
+                  openapi_url=None)
     app.state.ctx = ctx
     _common(app)
 
-    from . import routes_admin, routes_auth, routes_chat, routes_providers
+    from . import routes_admin, routes_auth, routes_chat, routes_code, routes_providers, routes_workflows
 
     app.include_router(routes_auth.router)
     app.include_router(routes_chat.router)
     app.include_router(routes_providers.router)
     app.include_router(routes_admin.router)
-    try:
-        from . import routes_code, routes_workflows
-    except ImportError:  # pragma: no cover - during incremental development
-        pass
-    else:
-        app.include_router(routes_code.router)
-        app.include_router(routes_workflows.router)
+    app.include_router(routes_code.router)
+    app.include_router(routes_workflows.router)
     if ctx.settings.worker_api_on_main:
         from . import routes_worker
 

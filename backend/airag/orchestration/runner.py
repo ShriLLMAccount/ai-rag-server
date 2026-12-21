@@ -18,6 +18,7 @@ import contextlib
 import hashlib
 import json
 import logging
+import os
 import re
 import time
 from typing import Any
@@ -47,10 +48,15 @@ def validate_definition(d: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(stages, list) or not stages or len(stages) > 6:
         raise WorkflowError("definition needs 1-6 stages")
     keys: set[str] = set()
-    for st in stages:
+    names: set[str] = set()
+    for i, st in enumerate(stages):
         t = st.get("type")
         if t not in ("independent", "cross_review", "synthesize"):
             raise WorkflowError(f"unknown stage type {t!r}")
+        name = str(st.setdefault("name", f"{t}_{i + 1}"))
+        if not re.fullmatch(r"[a-z0-9_]{1,40}", name) or name in names:
+            raise WorkflowError(f"invalid or duplicate stage name {name!r}")
+        names.add(name)
         revs = st.get("reviewers", []) if t == "independent" else ([st["reviewer"]] if t == "synthesize" else [])
         if t == "independent" and not (1 <= len(revs) <= 8):
             raise WorkflowError("independent stage needs 1-8 reviewers")
@@ -73,6 +79,18 @@ def validate_definition(d: dict[str, Any]) -> dict[str, Any]:
     b["max_parallel"] = max(1, min(int(b.get("max_parallel", 2)), 8))
     b["max_attempts_per_step"] = max(1, min(int(b.get("max_attempts_per_step", 2)), 5))
     return d
+
+
+def stage_types(definition: dict[str, Any]) -> dict[str, str]:
+    """Map step stage labels (cross-review rounds are ``<name>_<round>``) to stage types."""
+    out: dict[str, str] = {}
+    for st in definition.get("stages", []):
+        if st["type"] == "cross_review":
+            for rnd in range(int(st.get("rounds", 1))):
+                out[f"{st['name']}_{rnd + 1}"] = "cross_review"
+        else:
+            out[st["name"]] = st["type"]
+    return out
 
 
 def parse_findings(text: str) -> list[dict[str, Any]] | None:
@@ -101,6 +119,36 @@ def parse_findings(text: str) -> list[dict[str, Any]] | None:
             })
         return out
     return None
+
+
+def _git_head(root: str) -> str:
+    """Resolve the workspace's HEAD commit by reading files only (never runs git on untrusted repos)."""
+    gd = os.path.join(root, ".git")
+    if os.path.islink(gd) or not os.path.isdir(gd):
+        return ""
+    try:
+        with open(os.path.join(gd, "HEAD"), encoding="utf-8") as fh:
+            head = fh.read(256).strip()
+        if not head.startswith("ref: "):
+            return head if re.fullmatch(r"[0-9a-f]{40,64}", head) else ""
+        ref = head[5:].strip()
+        if not re.fullmatch(r"refs/[A-Za-z0-9._/-]{1,200}", ref) or ".." in ref:
+            return ""
+        ref_file = os.path.join(gd, ref)
+        if os.path.isfile(ref_file) and not os.path.islink(ref_file):
+            with open(ref_file, encoding="utf-8") as fh:
+                sha = fh.read(128).strip()
+                return f"{ref}@{sha}" if re.fullmatch(r"[0-9a-f]{40,64}", sha) else ref
+        packed = os.path.join(gd, "packed-refs")
+        if os.path.isfile(packed):
+            with open(packed, encoding="utf-8") as fh:
+                for line in fh:
+                    parts = line.split()
+                    if len(parts) == 2 and parts[1] == ref:
+                        return f"{ref}@{parts[0]}"
+        return f"{ref} (no commits)"
+    except OSError:
+        return ""
 
 
 class Orchestrator:
@@ -159,14 +207,7 @@ class Orchestrator:
         if len(text) > budget_chars:
             text = text[:budget_chars] + "\n[input truncated to the configured context budget]"
         if project_id and self.workspace is not None:
-            try:
-                from ..gitops.service import GitService  # noqa: F401 - optional
-
-                head = (self.workspace.root(project_id) + "/.git/HEAD")
-                with open(head, encoding="utf-8") as fh:
-                    revision = fh.read().strip()[:200]
-            except OSError:
-                revision = ""
+            revision = _git_head(self.workspace.root(project_id))
         digest = hashlib.sha256(text.encode()).hexdigest()
         return text, (revision + f" input-sha256:{digest[:16]}").strip(), files
 
@@ -399,12 +440,14 @@ class Orchestrator:
         system = f"{ROLE_PROMPTS[role]}\n\n{UNTRUSTED_NOTE}\n\n{FINDINGS_FORMAT}"
         material = inp["text"]
         instructions = inp.get("instructions") or "Review the material."
-        stage = step["stage"]
-        if stage.startswith("cross_review"):
+        types = stage_types(inp.get("definition", {}))
+        indep_stages = [n for n, t in types.items() if t == "independent"]
+        if types.get(step["stage"]) == "cross_review":
             # Show this reviewer the OTHER reviewers' independent findings, anonymized.
-            others = self.db.query(
-                "SELECT reviewer_key, findings_json, output_text FROM workflow_steps WHERE run_id=? AND"
-                " stage='independent' AND status='completed' AND reviewer_key != ?", (run_id, step["reviewer_key"]))
+            others = [o for o in self.db.query(
+                "SELECT stage, reviewer_key, findings_json, output_text FROM workflow_steps WHERE run_id=? AND"
+                " status='completed' AND reviewer_key != ? ORDER BY seq, reviewer_key", (run_id, step["reviewer_key"]))
+                if o["stage"] in indep_stages]
             blocks = []
             for i, o in enumerate(others):
                 f = loads(o["findings_json"], None)
@@ -496,7 +539,8 @@ class Orchestrator:
                  f"- Files: {', '.join(inp.get('files', [])[:50]) or '(text input)'}", "",
                  "> Findings below were produced by language models. Agreement between reviewers is **not** proof "
                  "of correctness; verify each finding against the code.", ""]
-        indep = [s for s in steps if s["stage"] == "independent"]
+        types = stage_types(inp.get("definition", {}))
+        indep = [s for s in steps if types.get(s["stage"]) == "independent"]
         agg: dict[str, dict[str, Any]] = {}
         for s in indep:
             for f in loads(s["findings_json"], None) or []:
