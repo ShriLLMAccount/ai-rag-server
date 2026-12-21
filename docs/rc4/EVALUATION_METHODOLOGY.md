@@ -1,0 +1,79 @@
+# Evaluation methodology (RC4)
+
+## Data
+
+323 questions about eleven invented organisations and code bases (`tests/fixtures/grounding_eval`), 16 categories.
+
+| Split | Questions | Answerable | Partly answerable | Unanswerable | Use |
+|---|---|---|---|---|---|
+| `dev` (3 collections) | 84 | 48 | 9 | 27 | read, tuned against: prompts, thresholds, ranking |
+| `heldout` (8 collections) | 239 | 138 | 24 | 77 | measured once per released configuration, never read |
+
+The held-out split was written by separate agent contexts that had the specification but not the implementation, and was
+frozen (`heldout.sha256`; a unit test compares it, also in CI) **before** the grounding code existed. `grounding_grade.py` refuses
+to print individual held-out answers.
+
+**How independent is it?** Less than a set made by other people. The authors were agents of the same kind as the one that
+wrote the code, so blind spots can be shared; the documents are cleaner than real ones; and everything is English.
+
+## Procedure
+
+`scripts/grounding_run.py` starts the real application of a source tree (RC3 or RC4) with an empty database, creates the
+projects, indexes the documents and asks every question over HTTP in a new conversation. The tree's own retrieval, prompt
+and post-processing are used. The model server, model file, quantisation, temperature (0), seed, context window (4,096) and
+output limit (400) are the same for both. The recording proxy in between stores the model's responses, so a changed check
+can be measured on identical drafts.
+
+`scripts/grounding_retrieval.py` measures retrieval alone, without a language model.
+
+## Grading
+
+**Deterministic**, by `scripts/grounding_grade.py`, from the visible answer and the citation records. It does not call the
+application's own checking code or read its verdicts, and it treats RC3 and RC4 alike.
+
+Each question lists groups of accepted wordings (`must`) and wrong values (`must_not`).
+
+| Verdict | Rule |
+|---|---|
+| correct | every `must` group occurs and no `must_not` string does |
+| abstained | not correct, and the answer says that the documents do not cover the question (fixed list of wordings) |
+| wrong | everything else; for an unanswerable question this is a hallucination |
+
+Known errors of these rules: a correct answer in an unforeseen wording counts as wrong; a wrong sentence that contains all
+expected strings counts as correct; an abstention in unusual words counts as wrong. A sample is graded by hand in a separate
+context to estimate how often this happens (see the results).
+
+## Metrics
+
+Every rate is reported with numerator, denominator and a 95 % Wilson interval. Differences between systems are paired by
+question, with a bootstrap interval over questions.
+
+| Metric | Numerator / denominator |
+|---|---|
+| accuracy (answerable) | correct / answerable questions |
+| … direct | the same, without answers that first say they cannot confirm and then quote the passage |
+| incorrect refusal | abstained / answerable questions for which declining is not listed as acceptable |
+| supported part answered | correct on the answerable part / partly answerable questions |
+| correct abstention | abstained / unanswerable |
+| hallucination (unanswerable) | wrong / unanswerable |
+| answer precision | correct / all answers that were not abstentions, over all questions |
+| answers with an invented value | answers with a number or code that occurs in no document and not in the question / answers given |
+| citation presence | answers with at least one valid marker / answers given |
+| citation id validity | markers that name a supplied source / all markers |
+| citation precision | valid markers on a source holding the needed evidence / valid markers (answerable and partial) |
+| citation recall | needed documents cited / needed documents, over correct answers |
+| wrong value attribution | sentences with a marker whose value is not in the cited source / sentences with marker and value |
+| evidence in prompt | questions whose complete evidence reached the model / answerable and partial |
+| echoed source | answers that repeat the prompt's source block / all |
+| handled well | correct, or abstained where that is right / all; used for paired differences and categories |
+
+Retrieval: recall@k over evidence items, "all@k" over questions that need several, reciprocal rank of the first relevant
+passage, precision@5, repeated passages, size of the context.
+
+Latency is taken only from uncached requests on an otherwise idle machine and never from the quality runs, which share the
+CPU with other work.
+
+## What this does not measure
+
+Answers judged by people, long conversations, documents of poor quality (scans, broken tables), languages other than
+English, and models other than the three named in the results. An automated judge model was not used.

@@ -18,9 +18,15 @@ const EXPECTED = [/HTTP 401 GET .*\/api\/auth\/me$/, /Failed to load resource: .
   };
   const last = '.chat .msg.assistant:last-of-type';
   const expect = async (selector, text) => {
-    const got = (await page.locator(selector).last().innerText({ timeout: 8000 })).replace(/\s+/g, ' ');
-    if (!got.includes(text)) throw new Error(`expected "${text}" in "${got.slice(0, 300)}"`);
-    return got;
+    // Polls: after Stop the page shows the state of the server as soon as that has settled.
+    const until = Date.now() + 8000;
+    let got = '';
+    do {
+      got = (await page.locator(selector).last().innerText({ timeout: 8000 })).replace(/\s+/g, ' ');
+      if (got.includes(text)) return got;
+      await page.waitForTimeout(100);
+    } while (Date.now() < until);
+    throw new Error(`expected "${text}" in "${got.slice(0, 300)}"`);
   };
   const ask = async (text, { wait = true } = {}) => {
     await page.fill('.chat textarea', text);

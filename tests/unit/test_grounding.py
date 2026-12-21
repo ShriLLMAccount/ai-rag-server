@@ -8,10 +8,12 @@ from typing import Any
 import pytest
 
 from airag.grounding.answer import abstain, ground, question_words, rank_passages
-from airag.grounding.evidence import build_sources, document_title, find_conflicts, outdated_reason
+from airag.grounding.conflicts import disagree, find_conflicts
+from airag.grounding.evidence import build_sources, document_title, outdated_reason
 from airag.grounding.markers import find_markers, strip_markers
 from airag.grounding.modes import resolve_mode
-from airag.grounding.text import identifiers, is_follow_up, names, numbers, says_not_found, sentences
+from airag.grounding.relevance import Relevance, has_kind
+from airag.grounding.text import identifiers, is_follow_up, names, numbers, says_not_found, sentences, terms
 from airag.grounding.verify import SUPPORTED, UNCERTAIN, UNSUPPORTED, Verifier
 
 BOATS = """# Boats
@@ -182,6 +184,30 @@ def test_outdated_documents_say_so() -> None:
     assert document_title("\n# The title\n## x") == "The title"
 
 
+@pytest.mark.parametrize(("a", "b", "conflict"), [
+    ("It listens on port 8417 unless configured otherwise.", "# port = 8471    # this is the default", True),
+    ("Hand it in within 6 weeks of the shift.", "Claims are paid up to 30 days after the day.", True),
+    ("2. The access logs go back 60 days.", "access_log_retention_days: 45", True),
+    ("Dumped every night at 02:40.", "| dump | every night, 03:15 | 14 days |", True),
+    ("Kept for 2 weeks.", "retention_days: 14", False),               # the same length of time
+    ("It takes 6 people.", "It takes 45 minutes.", False),              # different things
+    ("The fee is 12 euros (2024).", "In 2025 there were 300 visitors.", False),  # years are not values
+])
+def test_different_values_for_the_same_thing(a: str, b: str, conflict: bool) -> None:
+    assert disagree(a, b, frozenset()) is conflict and disagree(b, a, frozenset()) is conflict
+
+
+def test_wrapped_lines_are_joined_to_sentences_with_their_line_range() -> None:
+    text = "# Expenses\n\nWe refund travel. Hand in the yellow form at\nthe desk within 6 weeks. Lunch is not\nrefunded.\n\n- one\n  item\n- two\n\n| a | b |\n|---|---|\n| 1 | 2 |"
+    s = build_sources([{**cite(1, text, "a.md"), "start_line": 10}])[0]
+    got = [(p.text, s.lines(p)) for p in s.passages]
+    assert got[:4] == [("# Expenses", [10, 10]), ("We refund travel.", [12, 12]),
+                       ("Hand in the yellow form at the desk within 6 weeks.", [12, 13]), ("Lunch is not refunded.", [13, 14])]
+    assert got[4:6] == [("- one item", [16, 17]), ("- two", [18, 18])]
+    code = build_sources([cite(1, "a = 1. B\nc = 2", "a.py")])[0]
+    assert [p.text for p in code.passages] == ["a = 1. B", "c = 2"]     # lines of code stay lines
+
+
 def test_conflicting_documents_are_reported_unless_one_is_outdated() -> None:
     a = cite(1, "Reports are kept for 30 days on the server.", "a.md")
     b = cite(2, "Reports are kept for 90 days on the server.", "b.md")
@@ -198,6 +224,42 @@ def test_ranking_prefers_the_passage_about_the_asked_thing() -> None:
 
 
 # --- strict answers -------------------------------------------------------------------------------------------
+def test_evidence_in_two_steps_names_both_passages() -> None:
+    src = [cite(1, "| Code | Meaning |\n|---|---|\n| HL-5032 | Larch Ledger did not answer in time |", "codes.md"),
+           cite(2, "Larch Ledger belongs to Team Sedge.\n\nLarch Gateway belongs to Team Reed.", "teams.md")]
+    v = Verifier("Our clients keep getting HL-5032. Which team owns the service behind it?", build_sources(src))
+    ok = v.check("HL-5032 is caused by the Larch Ledger, which belongs to Team Sedge.").claims[0]
+    assert ok.status == SUPPORTED and [s["n"] for s in ok.sources] == [1, 2]
+    # The gateway is not what the code is about.
+    assert v.check("The Larch Gateway belongs to Team Reed.").claims[0].status != SUPPORTED
+
+
+def test_a_different_size_than_the_one_asked_for_is_unsupported() -> None:
+    src = [cite(1, "| Part | Length | Stock |\n|---|---|---|\n| Spruce oar | 2.4 m | 1 |\n| Spruce oar | 2.7 m | 6 |", "parts.md")]
+    q = "How many of the 2.7 m spruce oars are in stock?"
+    assert status(q, "There are 6 spruce oars of 2.7 m in stock.", src) == [SUPPORTED]
+    assert status(q, "There is 1 spruce oar of 2.4 m in stock.", src) == [UNSUPPORTED]
+
+
+def test_a_code_in_the_question_counts_as_what_it_is_about() -> None:
+    src = [cite(1, "class RelayBusy(Error):\n    \"\"\"Come back later.\"\"\"\n    code = \"SF-317\"\n", "errors.py")]
+    text, r = ground("strict", "Which exception class has the code SF-317?", "It is RelayBusy.", src)
+    assert r["outcome"] == "answered" and "RelayBusy" in text
+
+
+def test_longer_and_shorter_forms_of_a_word_are_the_same_topic() -> None:
+    src = build_sources([cite(1, "When there is thunder, everybody leaves the water.\n\nThe portable grill is free.", "pool.md")])
+    rel = Relevance("What happens in a thunderstorm at the port?", src)
+    assert rel.cover(terms("thunder")) > 0 and rel.cover(terms("portable grill")) == 0
+
+
+def test_a_version_number_is_no_answer_to_how_many() -> None:
+    assert not has_kind("How many readings per second did format 2 manage?", "Format 2 came with 0.5.0.", "")
+    assert has_kind("Which version introduced format 2?", "Format 2 came with 0.5.0.", "")
+    assert not has_kind("When does the lido close?", "Boat hire costs 12.50 for 3 people.", "")
+    assert has_kind("When does the lido close?", "The lido closes at 21:00.", "")
+
+
 def test_strict_keeps_supported_statements_and_withholds_the_rest() -> None:
     text, r = ground("strict", "How heavy is the Skerry 14?",
                      "The Skerry 14 weighs 84 kg. It was designed by Torvald Brun in 1987.", SOURCES)

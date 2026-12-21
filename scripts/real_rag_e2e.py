@@ -68,7 +68,9 @@ ABSTAIN = re.compile(r"(do(es)? not|don't|doesn't|cannot|can't|no (information|m
                      r"specified|stated|found|available|say)|unknown|unable|isn't|aren't)", re.IGNORECASE)
 
 
-_ECHO_BLOCK = re.compile(r"\[\d+\] source:.*?END SOURCE \d+>>>", re.DOTALL)
+# RC3 and before: "<<<SOURCE 1 ... END SOURCE 1>>>"; since RC4: <source number="1" from="a.md"> ... </source>
+_ECHO_BLOCK = re.compile(r"\[\d+\] source:.*?END SOURCE \d+>>>|<source number=.*?(?:</source>|\Z)", re.DOTALL)
+_NAMED = re.compile(r"""(?:source: |<source [^>\n]{0,40}from=")([^\s",>]+\.md)""")
 
 
 def clean_answer(answer: str) -> tuple[str, bool, list[str]]:
@@ -77,8 +79,8 @@ def clean_answer(answer: str) -> tuple[str, bool, list[str]]:
     Returns (answer without echoed blocks, whether any were echoed, named sources that are not in the knowledge base).
     Found the hard way: a prompt variant made the model reprint the source block and even invent a source file.
     """
-    echoed = "<<<SOURCE" in answer or bool(re.search(r"\bsource: \S+\.md", answer))
-    fabricated = sorted({m for m in re.findall(r"source: (\S+\.md)", answer) if m not in KB})
+    echoed = "<<<SOURCE" in answer or "<source number=" in answer or bool(_NAMED.search(answer))
+    fabricated = sorted({m for m in _NAMED.findall(answer) if m not in KB})
     cleaned = _ECHO_BLOCK.sub("", answer)
     cleaned = re.sub(r"<<<SOURCE.*?END SOURCE \d+>>>", "", cleaned, flags=re.DOTALL).strip()
     return cleaned, echoed, fabricated

@@ -4,8 +4,8 @@ Why native instead of Ollama's OpenAI-compatible ``/v1``: the compatibility laye
 (``num_ctx``). Ollama then silently truncates a prompt that is longer than its default window, which for retrieval-
 augmented prompts means the retrieved sources are dropped without any error. The native API accepts ``options.num_ctx``.
 
-EVIDENCE LEVEL: shapes written from the public Ollama API documentation as remembered by the author. The Ollama
-binary could not be obtained in the development environment (``ollama.com`` is blocked), so **no live Ollama
+EVIDENCE LEVEL: field names were compared with the request and response types of the official ``ollama`` 0.6.5 Python
+package. The Ollama binary could not be obtained in the development environment (``ollama.com`` is blocked), so **no live Ollama
 request has ever been made**; tests use fixtures (mocked and loopback). ``scripts/validate_provider.py`` lets an
 operator run the staged checks against a real Ollama.
 
@@ -195,7 +195,8 @@ class OllamaProvider(OpenAICompatibleProvider):
         if req.params.seed is not None:
             opts["seed"] = req.params.seed
         for k, v in (ms.get("generation") or {}).items():
-            opts.setdefault(k, v)
+            if k != "think":
+                opts.setdefault(k, v)
         return opts
 
     async def stream_chat(self, req: ChatRequest, cancel: asyncio.Event) -> AsyncIterator[StreamEvent]:
@@ -203,6 +204,9 @@ class OllamaProvider(OpenAICompatibleProvider):
                                    "stream": True, "options": self._options(req)}
         if self.cfg.config.get("keep_alive") is not None:
             payload["keep_alive"] = self.cfg.config["keep_alive"]
+        think = (self.cfg.model_settings(req.model).get("generation") or {}).get("think")
+        if think is not None:  # not one of the "options": a separate field of the request
+            payload["think"] = think
         if req.response_schema:
             payload["format"] = req.response_schema
         started = finished = False

@@ -46,6 +46,9 @@ ABSTAIN = re.compile("|".join([
 MARKER = re.compile(r"(?<!\w)\[\s*(?:source\s+)?(\d{1,3}(?:\s*[,;-]\s*(?:source\s+)?\d{1,3})*)\s*\](?!\()", re.IGNORECASE)
 
 
+ECHO = re.compile(r"<<<\s*(?:END )?SOURCE|</?source\b[^>\n]{0,80}>", re.IGNORECASE)  # the prompt's source blocks, repeated
+
+
 def norm(s: str) -> str:
     s = s.lower().replace("’", "'").replace("‑", "-").replace("–", "-").replace("**", "").replace("`", "")
     s = re.sub(r"(?<=\d)[,\u00a0\u202f ](?=\d{3}\b)", "", s)
@@ -93,6 +96,11 @@ def grade(r: dict[str, Any], q: dict[str, Any]) -> dict[str, Any]:
     g: dict[str, Any] = {"id": q["id"], "category": q["category"], "answerability": ans, "outcome": outcome,
                          "must_not": bad, "invented": invented, "chars": len(raw), "status": r["status"],
                          "truncated": r.get("finish_reason") == "length"}
+    # A correct value after "I can't confirm this, the closest passage is" helps, but is not the same as an answer.
+    first = re.split(r"(?<=[.!?:])\s", text, maxsplit=1)[0]
+    g["hedged"] = bool(ABSTAIN.search(first))
+    g["echoed_source"] = bool(ECHO.search(raw))
+    g["abstain_ok"] = bool(q.get("abstain_ok"))
     if ans == "partial":
         g["missing_part_declined"] = bool(ABSTAIN.search(text))
     # Citations
@@ -153,7 +161,9 @@ def summarise(gs: list[dict[str, Any]]) -> dict[str, Any]:
     return {
         "questions": len(gs),
         "accuracy_answerable": rate(sum(g["outcome"] == "correct" for g in a), len(a)),
-        "incorrect_refusal": rate(sum(g["outcome"] == "abstained" for g in a), len(a)),
+        "accuracy_answerable_direct": rate(sum(g["outcome"] == "correct" and not g["hedged"] for g in a), len(a)),
+        "incorrect_refusal": rate(sum(g["outcome"] == "abstained" for g in a if not g["abstain_ok"]),
+                                  sum(not g["abstain_ok"] for g in a)),
         "wrong_answer_answerable": rate(sum(g["outcome"] == "wrong" for g in a), len(a)),
         "supported_part_answered": rate(sum(g["outcome"] == "correct" for g in p), len(p)),
         "partial_missing_part_declined": rate(sum(g["missing_part_declined"] for g in p), len(p)),
@@ -173,6 +183,7 @@ def summarise(gs: list[dict[str, Any]]) -> dict[str, Any]:
         "llm_calls_mean": round(sum(g["llm_calls"] for g in gs) / len(gs), 2),
         "prompt_tokens_mean": round(sum(g["prompt_tokens"] for g in gs) / len(gs)),
         "completion_tokens_mean": round(sum(g["completion_tokens"] for g in gs) / len(gs)),
+        "echoed_source": rate(sum(g["echoed_source"] for g in gs), len(gs)),
         "truncated": sum(g["truncated"] for g in gs), "not_complete": sum(g["status"] != "complete" for g in gs),
         "by_category_ok": {c: rate(sum(ok(g) for g in gs if g["category"] == c), sum(g["category"] == c for g in gs))
                            for c in sorted({g["category"] for g in gs})},
@@ -180,7 +191,9 @@ def summarise(gs: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def ok(g: dict[str, Any]) -> bool:
-    return g["outcome"] == ("abstained" if g["answerability"] == "unanswerable" else "correct")
+    """Handled well: answered correctly, or declined where the documents do not have the answer or declining is right."""
+    return g["outcome"] == "correct" if g["answerability"] != "unanswerable" and not g.get("abstain_ok") else (
+        g["outcome"] in ("abstained", "correct"))
 
 
 def paired_difference(a: list[dict[str, Any]], b: list[dict[str, Any]], *, rounds: int = 4000) -> dict[str, Any]:

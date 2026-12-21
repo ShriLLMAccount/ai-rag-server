@@ -1,0 +1,101 @@
+# Grounding architecture (RC4)
+
+Code: `backend/airag/grounding/`. Results: [EVALUATION_RESULTS.md](EVALUATION_RESULTS.md). What cannot be done:
+[KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md).
+
+## The three modes
+
+| | General | Assisted | Strict |
+|---|---|---|---|
+| Documents are searched | no | yes | yes |
+| Model may use its own knowledge | yes | yes, told to mark what comes from the documents | no |
+| Answer is shown while it is written | yes | yes | no; progress only |
+| What happens afterwards | nothing | every statement is marked, the text is not changed | only confirmed statements are shown, otherwise the reason |
+| Default | conversations without a project | conversations in a project | on request, per message, conversation or project |
+
+The mode of an answer is the one in the request, else of the conversation, else of the project
+(`grounding/modes.py: resolve_mode`). Clients and conversations from before RC4 have a `use_retrieval` switch: `false`
+means general, `true` keeps the previous behaviour, which is now called assisted. Nobody gets strict without choosing it,
+because it withholds text.
+
+Code conversations have no strict mode (a proposed change is new text by definition). Batch export and worker answers are
+checked when they arrive.
+
+## Strict mode step by step
+
+```
+question ─► search ─► can the project answer at all? ─ no ─► reason (no model call)
+                              │ yes
+                              ▼
+                 model writes a draft as JSON: {source, quote, answer}      kept in memory, never stored or sent
+                              ▼
+                 locate the copied quote in the sources (whole words)
+                              ▼
+                 check every sentence of the answer against the passages
+                              ▼
+                 do the confirmed sentences answer the question? each part of it?
+                    │ yes                 │ no, but a copied passage is about it       │ no
+                    ▼                     ▼                                             ▼
+                 answer, with the      "I can't confirm a direct answer.             "I can't answer this", with the reason
+                 confirming source     The closest passage is: > quote [n]"          and the closest passages in the details
+```
+
+1. **Before the model** (`core/chat.py: _precheck`). No project, no indexed documents, no search result, or a code in the
+   question (`HL-4120`) that occurs in no document: answered by the application without using a model.
+2. **The draft** (`grounding/draft.py`). The model gets numbered sources and is asked for one copied passage and a short
+   answer. Copying first makes small models pick a place before they write. A JSON schema is sent in the form each API
+   documents; a server that refuses it is asked again once without it, and this is remembered for the model. The reader
+   accepts broken, truncated and plain-text output, because a schema is a wish and not a guarantee.
+3. **The check** (`grounding/verify.py`), for each sentence:
+   * Do its numbers, codes and names occur in the sources at all? An invented value fails here.
+   * Does one passage state them **about the thing asked for**? The price of the *Skerry 11* does not confirm a sentence
+     about the *Skerry 14*; in a table, the value must stand in the column that was asked for; a question about the 2.7 m
+     oars is not answered by the 2.4 m ones. Evidence may take two steps ("HL-5032 comes from Larch Ledger", "Larch Ledger
+     belongs to Team Sedge") if a full name or code links the passages; then both are cited.
+   * Do the remaining words of the sentence occur around that passage?
+   * Correct calculations written out in the answer (`61 + 84 = 145`) count if the inputs are in the sources.
+   * Lines in documents that address an AI assistant are never evidence.
+4. **Does it answer?** (`grounding/relevance.py`) A sentence can be true and beside the point. The confirmed sentences must
+   contain a value of the kind asked for (money, share, date, count) and cover enough of the question's words. Questions
+   with several parts are judged part by part, and unanswered parts are named.
+5. **Conflicts and age.** (`grounding/conflicts.py`) Two current documents that give different numbers for the asked thing
+   are both quoted ("port 8417" and "port = 8471", "within 6 weeks" and "up to 30 days"). A
+   statement that only a document supports which calls itself outdated is withheld if a current one covers the question;
+   otherwise it is shown with a note. Not for questions about the past.
+
+There is **no second model call** and no regeneration loop. Everything after the draft is ordinary code; its cost is in
+[PERFORMANCE_RESULTS.md](PERFORMANCE_RESULTS.md).
+
+## Outcomes
+
+| Outcome | Shown | Meaning |
+|---|---|---|
+| `answered` | the answer | every sentence shown is confirmed |
+| `partial` | the confirmed part | something was withheld or a part of the question has no answer |
+| `quoted` | a passage, literally | the model's own wording could not be confirmed, but it copied a passage about the question |
+| `abstained` | the reason | `no_project`, `no_documents`, `no_results`, `not_mentioned`, `model_abstained`, `nothing_supported`, `off_topic`, `verification_failed` |
+| `supported`, `mixed`, `unsupported`, `no_sources`, `check_failed` | the model's text | assisted mode; describes the text, changes nothing |
+| `not_checked` | the model's text | general mode, or an answer that ended early |
+
+If the check itself fails, strict mode shows `verification_failed` and not the draft. If the provider fails, no text is
+shown as an answer. A cancelled strict generation keeps no draft.
+
+## Why it is built this way
+
+* **Deterministic check instead of a second model.** The target is one personal computer with a small model. A judge of the
+  same size doubles the latency and is itself unreliable. The check is explainable: every verdict names the passage or
+  what is missing.
+* **The application composes, the model drafts.** Asking a small model to "answer only from the sources" was not enough:
+  see the assisted and RC3 rows of the results.
+* **One copied passage.** With a list of up to three, the 1.7B model copied unrelated ones, answered from those, and took
+  longer. Tried on 24 development questions.
+* **No quoting of the best-ranked passage.** Tried and dropped: on the development split that passage held the answer in 2
+  of 18 cases.
+* **No scores for users.** Shares of matching words are compared with thresholds; they are not probabilities and are not
+  displayed as such.
+
+## Settings
+
+Grounding mode: per message (`grounding`), conversation (`settings.grounding`), project (`default_grounding`). The
+thresholds are constants with their reason next to them (`verify.py`, `answer.py`); they were chosen on the development
+split only.

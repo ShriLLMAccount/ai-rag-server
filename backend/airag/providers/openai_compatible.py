@@ -460,6 +460,12 @@ class OpenAICompatibleProvider(Provider):
                                         " the answer", provider_id=self.id, retryable=False, started_output=True)
                 raise ProviderError(ErrorCode.UNAVAILABLE, "the provider closed the stream without an answer",
                                     provider_id=self.id, retryable=True, started_output=False)
+            if finish_reason == "error":  # OpenRouter: the model behind it failed; what arrived is not an answer
+                raise ProviderError(ErrorCode.INTERNAL, "the provider reported an error while answering",
+                                    provider_id=self.id, retryable=False, started_output=started)
+            if finish_reason == "content_filter":  # as for Gemini: a filtered answer is not a complete one
+                raise ProviderError(ErrorCode.POLICY, "the provider stopped the answer (content_filter)",
+                                    provider_id=self.id, retryable=False, started_output=started)
             yield StreamEvent(type="done", finish_reason=finish_reason)
         except ProviderError:
             raise

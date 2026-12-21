@@ -192,6 +192,15 @@ async def test_error_object_inside_stream_is_classified_by_its_code_and_not_retr
     assert e.code == ErrorCode.RATE_LIMITED and e.started_output and not e.retryable
 
 
+@pytest.mark.parametrize(("finish", "code"), [("error", ErrorCode.INTERNAL), ("content_filter", ErrorCode.POLICY)])
+async def test_failed_or_filtered_finish_is_never_a_complete_answer(finish: str, code: ErrorCode) -> None:
+    """OpenRouter and other servers can end a stream this way without an error object."""
+    body = fx.sse({"choices": [{"index": 0, "delta": {"content": "Hel"}, "finish_reason": None}]},
+                  {"choices": [{"index": 0, "delta": {}, "finish_reason": finish}]}) + b"data: [DONE]\n\n"
+    e = await err_of(oai(lambda r: httpx.Response(200, content=body)))
+    assert e.code == code and e.started_output and not e.retryable
+
+
 # =============================================================================================================
 # OpenRouter: discovery, free-only guard
 # =============================================================================================================
@@ -379,6 +388,16 @@ async def test_gemini_filtered_finish_is_never_a_complete_answer(finish: str) ->
     assert e2.code == ErrorCode.POLICY and not e2.started_output
 
 
+async def test_gemini_finish_reasons_that_are_neither_a_filter_nor_complete() -> None:
+    """CONTINUATION (the limit of one request was reached) was reported as a policy block, and so were failures."""
+    body = fx.sse(fx.gemini_chunk("cut", finish="CONTINUATION", usage=fx.GEMINI_USAGE))
+    events = await run(gem(lambda r: httpx.Response(200, content=body)))
+    assert events[-1].finish_reason == "length"
+    body2 = fx.sse(fx.gemini_chunk("x", finish="MALFORMED_RESPONSE"))
+    e = await err_of(gem(lambda r: httpx.Response(200, content=body2)))
+    assert e.code == ErrorCode.INTERNAL and not e.retryable and "MALFORMED_RESPONSE" in e.message
+
+
 async def test_gemini_blocked_prompt_is_a_policy_error() -> None:
     body = fx.sse({"promptFeedback": {"blockReason": "SAFETY"}, "usageMetadata": {"promptTokenCount": 3}})
     e = await err_of(gem(lambda r: httpx.Response(200, content=body)))
@@ -557,6 +576,19 @@ async def test_ollama_without_a_configured_context_requests_the_window_the_appli
     provider = oll(handler)
     await run(provider)
     assert sent[0]["options"]["num_ctx"] == provider.capabilities().max_context == 8192
+
+
+async def test_ollama_think_setting_is_a_request_field_not_an_option() -> None:
+    sent: list[dict[str, Any]] = []
+
+    def handler(r: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(r.content))
+        return httpx.Response(200, content=fx.ndjson(fx.ollama_chunk("ok"), fx.ollama_chunk("", done=True)))
+
+    p = oll(handler)
+    p.cfg.config["models"] = [{"id": req().model, "generation": {"think": False, "top_k": 5}}]
+    await run(p, req())
+    assert sent[0]["think"] is False and "think" not in sent[0]["options"] and sent[0]["options"]["top_k"] == 5
 
 
 async def test_ollama_length_finish_and_images() -> None:

@@ -2,8 +2,8 @@
 
 ``ground`` is the single entry point after generation. In assisted mode it only describes the answer; in strict mode it
 also composes it: statements confirmed in the sources are kept, with the number of the source that confirms them, and
-everything else is withheld and reported. If nothing is left, the closest passage is quoted when it clearly is about the
-question; otherwise the application says that it cannot answer, and why.
+everything else is withheld and reported. If nothing is left, a passage that the model copied is quoted when it is about
+the question; otherwise the application says that it cannot answer, and why.
 
 The report is stored with the message (``grounding_json``) and is what the interface shows.
 """
@@ -15,8 +15,9 @@ import re
 import time
 from typing import Any
 
+from .conflicts import find_conflicts
 from .draft import locate, read_draft
-from .evidence import Passage, Source, build_sources, find_conflicts
+from .evidence import Passage, Source, build_sources
 from .markers import strip_markers
 from .modes import ASSISTED, GENERAL, STRICT
 from .relevance import Relevance, has_kind, split_question
@@ -102,7 +103,7 @@ def _addresses(rel: Relevance, claims: list[Claim]) -> float:
         return 0.0
     around = "\n".join(f"{p.near}\n{s.about}" for c in claims for s, p in c.used)
     own = frozenset().union(*(terms(strip_markers(c.text)) for c in claims), *(p.terms for c in claims for _, p in c.used))
-    return rel.cover(own, terms(around))
+    return rel.cover(own, terms(around) | identifiers(around))
 
 
 def _compose(draft: str, claims: list[Claim]) -> str:
@@ -175,7 +176,7 @@ def _strict(question: str, raw: str, v: Verifier, sources: list[Source], report:
     report["markers"] = check.markers
     if draft.structured:
         report["markers"]["valid"] = sorted({*check.markers["valid"], *(n for n, _ in draft.quotes if n in known)})
-        report["markers"]["invalid"] = sorted({*check.markers["invalid"], *(n for n, _ in draft.quotes if n not in known)})
+        report["markers"]["invalid"] = sorted({*check.markers["invalid"], *(n for n, _ in draft.quotes if n and n not in known)})
         report["copied"] = {"passages": len(copied), "found": sum(1 for _, f in copied if f)}
 
     parts = split_question(question)
@@ -254,7 +255,7 @@ def ground(mode: str, question: str, draft: str, citations: list[dict[str, Any]]
         v = Verifier(question, sources, earlier=earlier)
         if len(draft) > MAX_CHECKED_CHARS:
             report["unchecked_chars"] = len(draft) - MAX_CHECKED_CHARS
-        report["conflicts"] = find_conflicts(question, sources)
+        report["conflicts"] = find_conflicts(question, sources, earlier=earlier)
         if mode == STRICT:
             text = _strict(question, draft, v, sources, report, earlier)
             if report["outcome"] != "abstained" and report["conflicts"]:

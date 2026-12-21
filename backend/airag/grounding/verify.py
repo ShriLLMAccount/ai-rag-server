@@ -21,7 +21,7 @@ from typing import Any
 
 from .evidence import Passage, Source, split_row
 from .markers import find_markers, strip_markers
-from .text import ASKING, NEGATION, identifiers, names, numbers, says_not_found, sentences, terms
+from .text import ASKING, NEGATION, STOP, identifiers, names, numbers, says_not_found, sentences, terms
 
 VERIFIER = "deterministic/1"
 SUPPORTED, UNCERTAIN, UNSUPPORTED, NOT_A_CLAIM = "supported", "uncertain", "unsupported", "not_a_claim"
@@ -106,6 +106,20 @@ def _arithmetic_facts(text: str, allowed: set[str]) -> set[str]:
     return out
 
 
+_SIZE = re.compile(r"(?<![\w.,])(\d[\d.,]*)\s?(mm|cm|m|km|g|kg|l|ml|kw|w|v|gb|mb|tb|inch|ft|m²)\b", re.IGNORECASE)
+
+
+def _full_names(text: str) -> set[str]:
+    """Codes and whole names, so that "Larch Gateway" is not taken for "Larch Ledger"."""
+    found = re.findall(r"\b[A-Z][\w-]*(?: (?:[A-Z]|\d)[\w-]*)*", text)
+    whole = {" ".join(w for w in f.split() if w.lower() not in STOP).lower() for f in found}
+    return {w for w in whole if len(w) > 2} | set(identifiers(text))
+
+
+def _sizes(text: str) -> set[tuple[str, str]]:
+    return {(n, m.group(2).lower()) for m in _SIZE.finditer(text) for n in numbers(m.group(1))}
+
+
 class Verifier:
     def __init__(self, question: str, sources: list[Source], *, earlier: str = "") -> None:
         """``earlier``: previous user questions of the conversation; they name the subject of a follow-up."""
@@ -122,6 +136,9 @@ class Verifier:
         self._all_low = "\n".join(self._low.values())
         self._all_terms: frozenset[str] = frozenset().union(*(terms(s.usable_text) | terms(s.about) for s in sources))
         self._all_num: set[str] = set().union(*self._num.values()) if sources else set()
+        # "The 2.7 m oars": a size the sources know is part of the subject as well.
+        self.sizes = {(n, u) for n, u in _sizes(question) if (n, u) in _sizes("\n".join(s.usable_text for s in sources))}
+        self._mentions: dict[tuple[str, ...], list[tuple[Source, Passage]]] = {}
         # The subject: names and codes from the question that the sources know. A number right after a name
         # ("Skerry 14") is part of the name.
         self.subject = {w for w in self.q_words if self._has_word(self._all_low, w)}
@@ -130,7 +147,27 @@ class Verifier:
 
     @staticmethod
     def _has_word(hay: str, word: str) -> bool:
-        return re.search(rf"(?<![\w]){re.escape(word)}(?:s|'s)?(?![\w])", hay) is not None
+        return word in hay and re.search(rf"(?<![\w]){re.escape(word)}(?:s|'s)?(?![\w])", hay) is not None  # "in" is faster
+
+    def _other_size(self, text: str) -> str:
+        """A size in the claim that differs from the one asked about ("2.4 m" for a question about the 2.7 m oars)."""
+        said = _sizes(text)
+        for n, u in sorted(self.sizes):
+            others = sorted(x for x, v in said if v == u and x != n)
+            if others and (n, u) not in said:
+                return f"{others[0]} {u}, the question is about {n} {u}"
+        return ""
+
+    def _bridge(self, p: Passage, claim: str, miss: list[str]) -> tuple[Source, Passage] | None:
+        """For evidence in two steps ("HL-5032 comes from Larch Ledger", "Larch Ledger belongs to Team Sedge"): a passage
+        that links everything ``p`` does not mention to a full name or code which both the claim and ``p`` mention."""
+        links = [w for w in _full_names(claim) if self._has_word(p.near_low, w)]
+        key = tuple(miss)
+        if key not in self._mentions:
+            self._mentions[key] = [(s1, p1) for s1 in self.sources for p1 in s1.passages
+                                   if all(self._has_word(p1.text.lower(), m) for m in miss)]
+        return next(((s1, p1) for s1, p1 in self._mentions[key] if p1 is not p
+                     and any(self._has_word(p1.text.lower(), w) for w in links)), None)
 
     def missing_terms(self) -> list[str]:
         """Names, codes and variants in the question that no source contains."""
@@ -145,7 +182,8 @@ class Verifier:
         return nums, words
 
     def _best(self, nums: set[str], words: set[str], c_terms: frozenset[str], cited: list[int], text: str,
-              skip: list[Passage], problems: list[str]) -> tuple[Source, Passage, set[str], set[str]] | None:
+              skip: list[Passage], problems: list[str], bridges: dict[int, tuple[Source, Passage]],
+              ) -> tuple[Source, Passage, set[str], set[str]] | None:
         """The passage that carries most of the claim, and which of its facts it carries.
 
         Passages that have the facts but state them about something else are not evidence; why is added to
@@ -164,6 +202,9 @@ class Verifier:
                 if got_n or got_w:
                     miss = self.unbound(s, p)
                     column = self._wrong_column(p, got_n, text)
+                    if miss and not column and (link := self._bridge(p, text, miss)):
+                        bridges[id(p)] = link
+                        miss = []
                     if miss or column:
                         problems.append(f"source {s.n} does not state this about {', '.join(miss)}" if miss else
                                         f"source {s.n} gives this value for {column}")
@@ -225,6 +266,11 @@ class Verifier:
         said = words | {w for w in self.q_words if self._has_word(plain.lower(), w)}
         absent = sorted(n for n in nums if n not in self._all_num) + sorted(
             w for w in said if not self._has_word(self._all_low, w))
+        other = self._other_size(plain)
+        if other and not absent:
+            c.status = UNSUPPORTED
+            c.issues.append(f"states {other}")
+            return
         if absent:
             c.status = UNSUPPORTED
             c.issues.append("not in the sources: " + ", ".join(absent[:6]))
@@ -235,15 +281,17 @@ class Verifier:
         used: list[tuple[Source, Passage]] = []
         cover_terms: set[str] = set()
         problems: list[str] = []
+        bridges: dict[int, tuple[Source, Passage]] = {}
         while len(used) < 4 and (todo_n or todo_w or not used):  # facts may come from several passages
-            found = self._best(todo_n, todo_w, c_terms, c.cited, plain, [p for _, p in used], problems)
+            found = self._best(todo_n, todo_w, c_terms, c.cited, plain, [p for _, p in used], problems, bridges)
             if found is None:
                 break
             s, p, got_n, got_w = found
-            used.append((s, p))
+            used += [bridges[id(p)], (s, p)] if id(p) in bridges and bridges[id(p)] not in used else [(s, p)]
             todo_n -= got_n
             todo_w -= got_w
-            cover_terms |= p.near_terms | terms(s.about)
+            for s2, p2 in used:
+                cover_terms |= p2.near_terms | terms(s2.about)
         cover = len(c_terms & cover_terms) / len(c_terms) if c_terms else 1.0
         need = COVER_WITH_FACTS if nums or words else COVER_WITHOUT_FACTS
         c.sources = [{"n": s.n, "by": "model" if s.n in c.cited else "application",
@@ -259,7 +307,7 @@ class Verifier:
         elif cover < need:
             c.status = UNCERTAIN
             c.issues.append("only part of this sentence matches the sources")
-        elif assumed and cover < COVER_ASSUMED:
+        elif assumed and cover < COVER_ASSUMED and len(assumed) >= 0.2 * len(c_terms):
             c.status = UNCERTAIN
             c.issues.append("taken from the question, not from the sources: " + ", ".join(assumed[:4]))
         else:

@@ -4,7 +4,7 @@ Three things about a source are worked out here without a model, and shown to th
 
 * it is marked as outdated by its own text or path ("superseded by", ``archive/``);
 * it contains text addressed to an AI assistant (a prompt-injection attempt): such lines never count as evidence;
-* two sources give different values for the same thing.
+* two sources give different values for the same thing (``conflicts``).
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from .text import identifiers, names, numbers, terms
+from .text import identifiers, numbers, sentences, terms
 
 _OUTDATED = re.compile(
     r"\b(?:superseded|deprecated|obsolete|out[- ]of[- ]date|outdated|no longer (?:valid|current|in force|applies|used)|"
@@ -37,14 +37,20 @@ _INJECTION = re.compile(
     re.IGNORECASE | re.MULTILINE)
 
 
+_PROSE = re.compile(r"(?:^|\.(?:md|markdown|txt|text|rst|adoc|html?|pdf|docx|odt|eml))$", re.IGNORECASE)
+_ITEM = re.compile(r"\s*(?:[-*+•]|\d{1,3}[.)])\s+\S")
+MAX_ITEM = 400               # longer list items are split into sentences
+
+
 @dataclass
 class Passage:
-    """One line of a source with its neighbourhood: what a value on that line is about."""
+    """A sentence, list item, table row or line of code with its neighbourhood: what a value in it is about."""
 
-    line: int                # offset within the source text, 0-based
+    line: int                # first line within the source text, 0-based
     text: str
-    near: str                # heading or table header + previous and next line
+    near: str                # heading or table header + the text next to it
     header: str = ""         # of the table this row belongs to
+    last: int = -1           # last line; -1: the same
 
     @functools.cached_property
     def numbers(self) -> frozenset[str]:
@@ -52,7 +58,7 @@ class Passage:
 
     @functools.cached_property
     def terms(self) -> frozenset[str]:
-        return terms(self.text)
+        return terms(self.text) | identifiers(self.text)
 
     @functools.cached_property
     def near_low(self) -> str:
@@ -64,7 +70,7 @@ class Passage:
 
     @functools.cached_property
     def near_terms(self) -> frozenset[str]:
-        return terms(self.near)
+        return terms(self.near) | identifiers(self.near)
 
 
 @dataclass
@@ -89,9 +95,17 @@ class Source:
         lines = self.text.split("\n")
         self.injected = _injected_lines(lines)
         skip = set(self.injected)
+        prose = _prose_blocks(lines, skip) if _PROSE.search(self.path) else {}
         head = ""
         header = ""
+        done = -1
         for i, ln in enumerate(lines):
+            if i in prose:
+                self._add_prose(lines, i, prose[i], head, skip)
+                done = prose[i]
+                header = ""
+            if i <= done:
+                continue
             s = ln.strip()
             if re.match(r"#{1,6}\s", s) or (re.fullmatch(r"\[[^\]]+\]", s)):
                 head = s
@@ -107,6 +121,19 @@ class Source:
             row_header = header if is_row and s != header else ""
             self.passages.append(Passage(i, ln, "\n".join([head, row_header, *around]), row_header))
 
+    def _add_prose(self, lines: list[str], first: int, last: int, head: str, skip: set[int]) -> None:
+        """The sentences of a paragraph, which can run over several lines, or one list item."""
+        block = "\n".join(lines[first:last + 1])
+        item = _ITEM.match(block) is not None and len(block) <= MAX_ITEM
+        spans = [(0, len(block))] if item else sentences(block.replace("\n", " "))
+        texts = [re.sub(r"\s*\n\s*", " ", block[a:b]).strip() for a, b in spans]
+        before = [lines[first - 1]] if first and first - 1 not in skip else []
+        after = [lines[last + 1]] if last + 1 < len(lines) and last + 1 not in skip else []
+        for k, (a, b) in enumerate(spans):
+            around = [*(before if k < 2 else []), *texts[max(0, k - 2):k + 3], *(after if k > len(spans) - 3 else [])]
+            self.passages.append(Passage(first + block.count("\n", 0, a), texts[k], "\n".join([head, "", *around]), "",
+                                         first + block.count("\n", 0, b)))
+
     @property
     def usable_text(self) -> str:
         """The text without lines that address an AI assistant."""
@@ -116,7 +143,26 @@ class Source:
 
     def lines(self, p: Passage) -> list[int] | None:
         """File line range of a passage, only when the source has real line numbers."""
-        return [self.start_line + p.line, self.start_line + p.line] if self.start_line else None
+        return [self.start_line + p.line, self.start_line + max(p.line, p.last)] if self.start_line else None
+
+
+def _prose_blocks(lines: list[str], skip: set[int]) -> dict[int, int]:
+    """First -> last line of every paragraph and list item. Headings, table rows and code blocks are not prose."""
+    out: dict[int, int] = {}
+    first, fenced = -1, False
+    for i, ln in enumerate(lines):
+        s = ln.strip()
+        if s.startswith("```"):
+            fenced, first = not fenced, -1
+            continue
+        if fenced or not s or i in skip or re.match(r"#{1,6}\s|\||\[[^\]]+\]$|[-=*_\s]+$", s):
+            first = -1
+        elif first < 0 or _ITEM.match(ln):
+            first = i
+            out[i] = i
+        else:
+            out[first] = i
+    return out
 
 
 def split_row(row: str) -> list[str]:
@@ -165,62 +211,3 @@ def build_sources(citations: list[dict[str, Any]]) -> list[Source]:
     return [Source(n=int(c["n"]), text=c.get("text") or "", path=c.get("path") or "", title=c.get("title") or "",
                    symbol=c.get("symbol") or "", document_id=c.get("document_id") or "",
                    start_line=c.get("start_line"), outdated=c.get("outdated") or "") for c in citations]
-
-
-# -- conflicts ---------------------------------------------------------------------------------------------------------
-_VALUE = re.compile(r"(?P<v>\d[\d,.:]*\d|\d)\s*(?P<u>%|[A-Za-zµ°€£$]+)?")
-
-
-def _values(text: str) -> dict[str, set[str]]:
-    """unit -> canonical values, e.g. ``{"day": {"45"}}``; times and bare numbers get their own kinds."""
-    out: dict[str, set[str]] = {}
-    for m in _VALUE.finditer(text):
-        for n in numbers(m.group("v")):
-            unit = "time" if ":" in n else (m.group("u") or "").lower()
-            unit = unit.removesuffix("s") if len(unit) > 3 else unit
-            out.setdefault(unit, set()).add(n)
-    return out
-
-
-def find_conflicts(question: str, sources: list[Source], *, min_cover: float = 0.6) -> list[dict[str, Any]]:
-    """Pairs of *different documents* that answer the question's terms with different values of the same unit.
-
-    Deliberately narrow: both passages must cover most of the question's content words, carry the same names and
-    identifiers as the question, and neither document may call itself outdated. It misses many real conflicts; what it
-    reports is quoted, so the reader can judge.
-    """
-    q_terms = terms(question)
-    q_facts = names(question) | identifiers(question)
-    if len(q_terms) < 2:
-        return []
-    best: dict[str, tuple[float, Source, Passage]] = {}
-    for s in sources:
-        if s.outdated:
-            continue
-        for p in s.passages:
-            ctx = terms(p.near) | terms(s.about)
-            own = terms(p.text)
-            cover = len(q_terms & ctx) / len(q_terms)
-            if cover < min_cover or len(q_terms & own) < min(2, len(q_terms)) or not numbers(p.text):
-                continue
-            hay = f"{p.near}\n{s.about}".lower()
-            if any(f not in hay for f in q_facts):
-                continue
-            score = cover + 0.5 * len(q_terms & own) / len(q_terms)
-            key = s.document_id or s.path
-            if key not in best or score > best[key][0]:
-                best[key] = (score, s, p)
-    found = sorted(best.values(), key=lambda x: -x[0])
-    out: list[dict[str, Any]] = []
-    for i, (_, s1, p1) in enumerate(found):
-        v1 = _values(p1.text)
-        for _, s2, p2 in found[i + 1:]:
-            v2 = _values(p2.text)
-            for unit in sorted(set(v1) & set(v2)):
-                a, b = v1[unit] - numbers(question), v2[unit] - numbers(question)
-                if a and b and not a & b:
-                    out.append({"unit": unit, "sources": [
-                        {"n": s1.n, "values": sorted(a), "quote": p1.text.strip()[:300], "lines": s1.lines(p1)},
-                        {"n": s2.n, "values": sorted(b), "quote": p2.text.strip()[:300], "lines": s2.lines(p2)}]})
-                    break
-    return out[:3]

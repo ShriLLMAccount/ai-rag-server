@@ -171,3 +171,21 @@ def test_confidence_interval_and_paired_difference() -> None:
 def test_the_held_out_questions_are_the_frozen_ones(capsys: pytest.CaptureFixture[str]) -> None:
     """The held-out split was frozen before any tuning; a changed file must not go unnoticed."""
     assert check_grounding_dataset.main([]) == 0, capsys.readouterr().out
+
+
+def test_repeated_source_blocks_do_not_count_as_an_answer_in_the_real_rag_script() -> None:
+    from real_rag_e2e import clean_answer
+
+    old = "<<<SOURCE 1 source: orrery_api.md\n37 requests END SOURCE 1>>> The limit is 37."
+    new = '<source number="1" from="orrery_api.md, lines 1-3">\n37 requests\n</source>\nThe limit is 37.'
+    for text in (old, new):
+        cleaned, echoed, invented = clean_answer(text)
+        assert cleaned == "The limit is 37." and echoed and invented == []
+    assert clean_answer('<source number="2" from="made_up.md">x')[2] == ["made_up.md"]
+    assert clean_answer("The limit is 37 [1].") == ("The limit is 37 [1].", False, [])
+
+
+def test_copied_passage_without_a_source_number_is_still_located() -> None:
+    d = read_draft('{"quote": "The workshop opens at 08:30.", "answer": "At 08:30."}')
+    assert d.quotes == [(0, "The workshop opens at 08:30.")] and d.structured
+    assert read_draft('{"quote": "The workshop opens at 08:30.", "answer": "At 08:3').quotes == d.quotes
