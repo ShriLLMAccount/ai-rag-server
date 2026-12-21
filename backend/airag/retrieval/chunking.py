@@ -1,0 +1,217 @@
+"""Chunking strategies: Markdown sections, code-aware (Python AST and
+regex-based boundaries for other languages), and a generic sliding window.
+
+Chunks carry 1-based line ranges and, for code, the enclosing symbol name so
+citations can point at ``path:start-end`` and ``symbol``.
+"""
+
+from __future__ import annotations
+
+import ast
+import re
+from dataclasses import dataclass, field
+from typing import Any
+
+
+@dataclass
+class Chunk:
+    text: str
+    start_line: int
+    end_line: int
+    symbol: str = ""
+    kind: str = "text"
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def token_estimate(self) -> int:
+        return estimate_tokens(self.text)
+
+
+def estimate_tokens(text: str) -> int:
+    # Rough heuristic (~4 chars/token for English and code). Real tokenizers vary
+    # by model; budgets keep a safety margin for this reason.
+    return max(1, (len(text) + 3) // 4)
+
+
+def _window(lines: list[str], start: int, end: int, max_chars: int, overlap_chars: int,
+            symbol: str = "", kind: str = "text") -> list[Chunk]:
+    """Split lines[start:end] (0-based) into chunks of <= max_chars, with overlap."""
+    out: list[Chunk] = []
+    i = start
+    while i < end:
+        size = 0
+        j = i
+        while j < end and (size + len(lines[j]) + 1 <= max_chars or j == i):
+            size += len(lines[j]) + 1
+            j += 1
+        text = "\n".join(lines[i:j])
+        if len(text) > max_chars:  # one enormous line: hard split
+            for k in range(0, len(text), max_chars):
+                out.append(Chunk(text[k:k + max_chars], i + 1, i + 1, symbol, kind))
+        elif text.strip():
+            out.append(Chunk(text, i + 1, j, symbol, kind))
+        if j >= end:
+            break
+        # step back for overlap
+        back = 0
+        k = j
+        while k > i + 1 and back < overlap_chars:
+            k -= 1
+            back += len(lines[k]) + 1
+        i = max(k, i + 1)
+    return out
+
+
+def chunk_markdown(text: str, max_chars: int, overlap: int) -> list[Chunk]:
+    lines = text.split("\n")
+    heads = [i for i, ln in enumerate(lines) if re.match(r"^#{1,6}\s+\S", ln)]
+    if not heads or heads[0] != 0:
+        heads = [0, *heads]
+    out: list[Chunk] = []
+    in_fence = False
+    fence_lines = set()
+    for i, ln in enumerate(lines):
+        if ln.strip().startswith("```"):
+            in_fence = not in_fence
+        if in_fence:
+            fence_lines.add(i)
+    heads = [h for h in heads if h not in fence_lines or h == 0]
+    bounds = [*heads, len(lines)]
+    for a, b in zip(bounds, bounds[1:], strict=False):
+        title = lines[a].lstrip("#").strip() if lines[a].startswith("#") else ""
+        out += _window(lines, a, b, max_chars, overlap, symbol=title[:120], kind="section")
+    return out
+
+
+def _python_symbols(text: str) -> list[tuple[int, int, str, str]]:
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return []
+    spans: list[tuple[int, int, str, str]] = []
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            start = min([node.lineno] + [d.lineno for d in node.decorator_list])
+            end = getattr(node, "end_lineno", node.lineno) or node.lineno
+            kind = "class" if isinstance(node, ast.ClassDef) else "function"
+            spans.append((start, end, node.name, kind))
+            if isinstance(node, ast.ClassDef):
+                for sub in node.body:
+                    if isinstance(sub, ast.FunctionDef | ast.AsyncFunctionDef):
+                        s2 = min([sub.lineno] + [d.lineno for d in sub.decorator_list])
+                        e2 = getattr(sub, "end_lineno", sub.lineno) or sub.lineno
+                        spans.append((s2, e2, f"{node.name}.{sub.name}", "method"))
+    return spans
+
+
+_BOUNDARY = {
+    "javascript": r"^\s*(export\s+)?(default\s+)?(async\s+)?(function\*?\s+(\w+)|class\s+(\w+)|(const|let|var)\s+(\w+)\s*=\s*(async\s*)?(\(|function))",
+    "typescript": r"^\s*(export\s+)?(default\s+)?(abstract\s+)?(async\s+)?(function\*?\s+(\w+)|class\s+(\w+)|interface\s+(\w+)|type\s+(\w+)\s*=|(const|let)\s+(\w+)\s*=\s*(async\s*)?\()",
+    "go": r"^func\s+(\([^)]*\)\s*)?(\w+)|^type\s+(\w+)\s+(struct|interface)",
+    "rust": r"^\s*(pub(\([^)]*\))?\s+)?(async\s+)?(fn\s+(\w+)|struct\s+(\w+)|enum\s+(\w+)|trait\s+(\w+)|impl\b[^{]*)",
+    "java": r"^\s*(public|private|protected|static|final|abstract|\s)*\s*(class|interface|enum|record)\s+(\w+)|^\s*(public|private|protected)[\w<>\[\],\s]*\s(\w+)\s*\([^;]*$",
+    "kotlin": r"^\s*(\w+\s+)*(fun|class|object|interface)\s+(\w+)",
+    "c": r"^[A-Za-z_][\w\s\*]*\s\**(\w+)\s*\([^;]*$",
+    "cpp": r"^([A-Za-z_][\w:<>\s\*&]*\s\**[\w:~]+\s*\([^;]*$|\s*(class|struct|namespace)\s+(\w+))",
+    "csharp": r"^\s*(public|private|protected|internal|static|\s)*(class|interface|struct|enum|record)\s+(\w+)|^\s*(public|private|protected|internal)[\w<>\[\],\s]*\s(\w+)\s*\(",
+    "ruby": r"^\s*(def|class|module)\s+([\w.:]+)",
+    "php": r"^\s*(abstract\s+|final\s+)?(class|interface|trait|function)\s+(\w+)|^\s*(public|private|protected)\s+(static\s+)?function\s+(\w+)",
+    "shell": r"^\s*(function\s+)?(\w+)\s*\(\)\s*\{",
+}
+
+
+def _regex_boundaries(text: str, language: str) -> list[tuple[int, str]]:
+    pat = _BOUNDARY.get(language)
+    if not pat:
+        return []
+    rx = re.compile(pat)
+    out = []
+    for i, ln in enumerate(text.split("\n")):
+        if len(ln) > 400:
+            continue
+        m = rx.match(ln)
+        if m:
+            name = next((g for g in reversed(m.groups()) if g and re.fullmatch(r"[\w.:~]+", g)), "")
+            out.append((i, name))
+    return out
+
+
+def chunk_code(text: str, language: str, max_chars: int, overlap: int) -> list[Chunk]:
+    lines = text.split("\n")
+    n = len(lines)
+    if language == "python":
+        spans = _python_symbols(text)
+        if spans:
+            out: list[Chunk] = []
+            top = sorted([s for s in spans if s[3] != "method"])
+            covered = 0
+            for start, end, name, kind in top:
+                if start - 1 > covered:
+                    out += _window(lines, covered, start - 1, max_chars, overlap, kind="module")
+                seg = "\n".join(lines[start - 1:end])
+                if len(seg) <= max_chars:
+                    out.append(Chunk(seg, start, end, name, kind))
+                else:
+                    methods = [s for s in spans if s[3] == "method" and s[2].startswith(name + ".")]
+                    if methods:
+                        cursor = start - 1
+                        for ms, me, mname, _ in methods:
+                            if ms - 1 > cursor:
+                                out += _window(lines, cursor, ms - 1, max_chars, overlap, symbol=name, kind=kind)
+                            out += _window(lines, ms - 1, me, max_chars, overlap, symbol=mname, kind="method")
+                            cursor = me
+                        if cursor < end:
+                            out += _window(lines, cursor, end, max_chars, overlap, symbol=name, kind=kind)
+                    else:
+                        out += _window(lines, start - 1, end, max_chars, overlap, symbol=name, kind=kind)
+                covered = max(covered, end)
+            if covered < n:
+                out += _window(lines, covered, n, max_chars, overlap, kind="module")
+            return [c for c in out if c.text.strip()]
+    bounds = _regex_boundaries(text, language)
+    if not bounds:
+        return _window(lines, 0, n, max_chars, overlap, kind="code")
+    out = []
+    starts = [b[0] for b in bounds]
+    if starts[0] != 0:
+        bounds = [(0, ""), *bounds]
+    for (a, name), (b, _) in zip(bounds, [*bounds[1:], (n, "")], strict=False):
+        seg_len = sum(len(x) + 1 for x in lines[a:b])
+        if seg_len <= max_chars:
+            seg = "\n".join(lines[a:b])
+            if seg.strip():
+                out.append(Chunk(seg, a + 1, b, name, "code"))
+        else:
+            out += _window(lines, a, b, max_chars, overlap, symbol=name, kind="code")
+    # Merge tiny adjacent chunks to avoid noise.
+    merged: list[Chunk] = []
+    for c in out:
+        if merged and len(merged[-1].text) + len(c.text) < max_chars // 3:
+            prev = merged[-1]
+            merged[-1] = Chunk(prev.text + "\n" + c.text, prev.start_line, c.end_line,
+                               prev.symbol or c.symbol, "code")
+        else:
+            merged.append(c)
+    return merged
+
+
+CODE_LANGS = set(_BOUNDARY) | {"python", "scala", "swift", "objc", "lua", "perl", "haskell", "elixir",
+                               "erlang", "clojure", "dart", "vue", "svelte", "sql", "r", "terraform",
+                               "protobuf", "graphql", "groovy", "dockerfile", "make", "cmake", "powershell"}
+
+
+def chunk_document(text: str, language: str, max_chars: int, overlap: int) -> list[Chunk]:
+    if not text.strip():
+        return []
+    if language == "markdown" or language == "rst":
+        return chunk_markdown(text, max_chars, overlap)
+    if language in CODE_LANGS:
+        return chunk_code(text, language, max_chars, overlap)
+    if language == "pdf":
+        chunks = _window(text.split("\n"), 0, text.count("\n") + 1, max_chars, overlap, kind="page")
+        for c in chunks:
+            m = re.search(r"\[page (\d+)\]", c.text)
+            if m:
+                c.metadata["page"] = int(m.group(1))
+        return chunks
+    return _window(text.split("\n"), 0, text.count("\n") + 1, max_chars, overlap, kind="text")

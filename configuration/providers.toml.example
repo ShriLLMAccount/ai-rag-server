@@ -1,0 +1,92 @@
+# Provider definitions — EXAMPLE. Copy to providers.toml (or providers.local.toml, git-ignored)
+# and set `providers_file`. Hosts are fictional placeholders; keys are referenced by environment
+# variable name and never written here.
+#
+# approved_classifications decides what data a provider may receive:
+#   public < private < sensitive < local_only
+# local_only data may only go to providers with locality = "local". There is no implicit
+# fallback: a conversation only uses its selected provider plus fallbacks you list explicitly.
+# All examples start disabled; enable the ones you have reviewed.
+
+# --- Local inference on the application host (e.g. llama.cpp server) ----------------------
+[[providers]]
+id = "local-llamacpp"
+kind = "openai_compatible"
+display_name = "llama.cpp (this host)"
+locality = "local"
+base_url = "http://127.0.0.1:8085/v1"
+approved_classifications = ["public", "private", "sensitive", "local_only"]
+enabled = false
+[providers.config]
+preset = "llama_cpp"
+timeout_s = 600
+max_concurrency = 1
+models = ["example-coder-7b-q4"]
+
+# --- A second machine on the private network (future laptop inference box) ---------------
+# Configuration only: add it when the hardware is available. Use a private address or a
+# private-network name; it is "private_remote", so local_only data is never sent to it.
+[[providers]]
+id = "lan-ollama"
+kind = "openai_compatible"
+display_name = "Ollama on laptop (private network)"
+locality = "private_remote"
+base_url = "http://laptop.example.invalid:11434/v1"
+approved_classifications = ["public", "private"]
+enabled = false
+[providers.config]
+preset = "ollama"
+timeout_s = 900
+max_concurrency = 1
+
+# --- Notebook GPU/TPU workers (Kaggle/Colab) connect outbound to the worker API ------------
+# Notebooks are launched manually; nothing keeps them alive. Review each provider's terms
+# before sending non-public data to hardware you do not control.
+[[providers]]
+id = "kaggle-gpu"
+kind = "worker_pool"
+display_name = "Kaggle dual-T4 worker"
+approved_classifications = ["public"]
+enabled = false
+[providers.config]
+default_model = "Qwen2.5-Coder-32B-Instruct-AWQ"
+queue_timeout_s = 120
+job_deadline_s = 1800
+max_attempts = 2
+
+[[providers]]
+id = "kaggle-tpu"
+kind = "worker_pool"
+display_name = "Kaggle TPU v5e-8 worker"
+approved_classifications = ["public"]
+enabled = false
+[providers.config]
+default_model = "Qwen2.5-32B-Instruct"
+queue_timeout_s = 300
+job_deadline_s = 1800
+
+# --- Hosted APIs (cloud). Approve only what you are willing to send to a third party. --------
+[[providers]]
+id = "openrouter"
+kind = "openai_compatible"
+display_name = "OpenRouter"
+locality = "cloud"
+approved_classifications = ["public"]
+enabled = false
+[providers.config]
+preset = "openrouter"
+api_key_ref = "env:AIRAG_KEY_OPENROUTER"
+daily_request_limit = 200
+models = ["example-vendor/example-model"]
+
+[[providers]]
+id = "gemini"
+kind = "openai_compatible"
+display_name = "Gemini API (OpenAI-compatible endpoint)"
+locality = "cloud"
+approved_classifications = ["public"]
+enabled = false
+[providers.config]
+preset = "gemini"
+api_key_ref = "env:AIRAG_KEY_GEMINI"
+daily_request_limit = 200

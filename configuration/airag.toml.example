@@ -1,0 +1,62 @@
+# ai-rag-server main configuration — EXAMPLE. Copy to airag.toml (or airag.local.toml, which is
+# git-ignored) and point AIRAG_CONFIG at it. Environment variables (AIRAG_*) override these values.
+# All hosts below are fictional placeholders (*.example.invalid).
+
+data_dir = "./data"
+
+# Listeners. Loopback by default; the worker API is a separate listener so it can be exposed
+# (e.g. through a TLS reverse proxy) without exposing the UI.
+host = "127.0.0.1"
+port = 8080
+worker_host = "127.0.0.1"
+worker_port = 8081
+
+# Only set these when a reverse proxy or tunnel is in front of the application.
+# public_base_url = "https://airag.example.invalid"
+# secure_cookies = true
+# The UI answers only to loopback names and the host of public_base_url; list any other name you use.
+# allowed_hosts = ["airag.tailnet.example.invalid"]
+# trusted_proxies = ["127.0.0.1/32"]
+# require_https_for_workers = true
+
+session_ttl_hours = 168
+session_idle_hours = 24
+login_max_failures = 5
+max_upload_mb = 50
+
+log_level = "INFO"
+log_json = true
+log_prompts = false        # never log prompts by default
+
+# Providers defined in a separate file are marked "managed by config" and cannot be edited in the UI.
+# providers_file = "./configuration/providers.toml"
+seed_simulated_provider = true   # offline test provider; responses are clearly labelled simulated
+
+git_allowed_hosts = ["github.com"]
+git_protected_branches = ["main", "master", "release/*"]
+
+[retrieval]
+chunk_chars = 1800
+chunk_overlap_chars = 200
+top_k = 8
+context_token_budget = 3000
+# "hash" is a deterministic lexical embedder (NOT semantic). For semantic search set
+# embedder = "openai_compatible" and name an embedding-capable provider approved for your data.
+embedder = "hash"
+# embedding_provider = "local-llamacpp"
+# embedding_model = "example-embedding-model"
+
+[sandbox]
+# Code execution is disabled by default. "broker" talks to the separate sandbox broker
+# (compose profile "sandbox"). Read docs/SECURITY_MODEL.md before enabling.
+backend = "disabled"
+image = "airag-sandbox:latest"
+allowed_images = ["airag-sandbox:latest"]
+network = "none"
+allow_network = false
+default_timeout_s = 120
+cpus = 2.0
+memory_mb = 2048
+max_concurrent = 1
+workspace_quota_mb = 2048
+# runtime = "runsc"   # gVisor, if installed on the host

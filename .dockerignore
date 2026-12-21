@@ -1,0 +1,27 @@
+# Keep the build context small and free of data or secrets.
+.git
+.github
+.venv
+venv
+**/__pycache__
+**/*.pyc
+.ruff_cache
+.pytest_cache
+data
+data-*
+backups
+*.db
+*.db-*
+*.log
+.env
+.env.*
+secrets
+configuration/local
+tests
+docs
+workers
+scripts
+sandbox
+node_modules
+*.gguf
+*.safetensors

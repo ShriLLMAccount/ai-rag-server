@@ -1,0 +1,218 @@
+# Continuous integration for ai-rag-server.
+#
+# Supply-chain notes:
+# - This workflow uses NO third-party actions (no `uses:` lines). Checkout is a few lines of git, so there is
+#   nothing to pin or to trust beyond the GitHub-hosted runner image itself.
+# - The workflow token is read-only (`permissions: contents: read`). It is passed to `git fetch` through
+#   GIT_CONFIG_* environment variables for that one command only: it is never written to .git/config and is
+#   not present in the environment of the steps that run repository code (tests, builds).
+# - There is no `pull_request_target` trigger: pull requests from forks run with a read-only token and no
+#   repository secrets. This workflow uses no secrets at all.
+# - Container base images are pinned by digest in the Dockerfiles; the e2e Node dependencies are pinned
+#   with integrity hashes in tests/e2e/package-lock.json.
+name: CI
+
+on:
+  push:
+    branches: [main, "claude/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PIP_NO_INPUT: "1"
+  PYTHONDONTWRITEBYTECODE: "1"
+  # Defaults for the shared checkout snippet below.
+  REPO: ${{ github.repository }}
+  SHA: ${{ github.sha }}
+  SERVER: ${{ github.server_url }}
+
+jobs:
+  test:
+    name: Lint and tests (Python 3.12, Docker sandbox)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out ${{ github.sha }}
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git init -q .
+          git remote add origin "$SERVER/$REPO.git"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.$SERVER/.extraheader" GIT_CONFIG_VALUE_0="$auth" \
+            git fetch -q --no-tags --depth=1 origin "$SHA"
+          git -c advice.detachedHead=false checkout -q FETCH_HEAD
+          git log -1 --format='%H %s'
+
+      - name: Create virtualenv and install
+        run: |
+          set -euo pipefail
+          python3 --version
+          python3 -m venv .venv || { sudo apt-get update -q && sudo apt-get install -y -q python3-venv && python3 -m venv .venv; }
+          .venv/bin/pip install -q -e '.[dev]'
+
+      - name: Ruff
+        run: .venv/bin/ruff check .
+
+      - name: Notebook templates are generated from scripts/build_notebooks.py
+        run: .venv/bin/python scripts/build_notebooks.py --check
+
+      - name: Build sandbox image
+        run: docker build -q -t airag-sandbox:latest sandbox/
+
+      - name: Tests (unit, integration, security, Docker sandbox; browser test runs in the e2e job)
+        run: .venv/bin/python -m pytest -q -ra -m "not browser"
+
+  compat-py311:
+    name: Tests on Python 3.11 (minimum supported)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out ${{ github.sha }}
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git init -q .
+          git remote add origin "$SERVER/$REPO.git"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.$SERVER/.extraheader" GIT_CONFIG_VALUE_0="$auth" \
+            git fetch -q --no-tags --depth=1 origin "$SHA"
+          git -c advice.detachedHead=false checkout -q FETCH_HEAD
+
+      - name: "Tests in python:3.11-slim (no git or Docker inside, so those tests skip)"
+        run: |
+          docker run --rm -v "$PWD:/src:ro" -e PYTHONDONTWRITEBYTECODE=1 -e PIP_DISABLE_PIP_VERSION_CHECK=1 \
+            python@sha256:d53230baf257e695b3d3096b8bfe47bb24ebde171eb74b9d3c5164cf017849cf \
+            sh -euc 'cp -r /src /work && cd /work && pip install -q --root-user-action=ignore -e ".[dev]" \
+                     && python --version && python -m pytest -q -ra -p no:cacheprovider -m "not docker and not browser"'
+
+  e2e:
+    name: Browser end-to-end (headless Chromium, simulated provider)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out ${{ github.sha }}
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git init -q .
+          git remote add origin "$SERVER/$REPO.git"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.$SERVER/.extraheader" GIT_CONFIG_VALUE_0="$auth" \
+            git fetch -q --no-tags --depth=1 origin "$SHA"
+          git -c advice.detachedHead=false checkout -q FETCH_HEAD
+
+      - name: Create virtualenv and install
+        run: |
+          set -euo pipefail
+          python3 -m venv .venv || { sudo apt-get update -q && sudo apt-get install -y -q python3-venv && python3 -m venv .venv; }
+          .venv/bin/pip install -q -e '.[dev]'
+
+      - name: Install pinned Playwright and Chromium
+        working-directory: tests/e2e
+        run: |
+          set -euo pipefail
+          node --version
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx --no-install playwright install --with-deps chromium
+
+      - name: Browser walkthrough
+        run: .venv/bin/python -m pytest -q -ra -s -m browser tests/e2e
+
+  security:
+    name: Secret scan and dependency audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out ${{ github.sha }} with full history (for the history secret scan)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git init -q .
+          git remote add origin "$SERVER/$REPO.git"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.$SERVER/.extraheader" GIT_CONFIG_VALUE_0="$auth" \
+            git fetch -q --no-tags origin "+refs/heads/*:refs/remotes/origin/*" "$SHA"
+          git -c advice.detachedHead=false checkout -q "$SHA"
+
+      - name: Secret scan (tracked files)
+        run: python3 scripts/secret_scan.py
+
+      - name: Secret scan (all fetched history)
+        run: python3 scripts/secret_scan.py --history
+
+      - name: Python dependency audit (pip-audit against the installed dependency set)
+        run: |
+          set -euo pipefail
+          python3 -m venv .venv || { sudo apt-get update -q && sudo apt-get install -y -q python3-venv && python3 -m venv .venv; }
+          # Upgrade pip first: the distribution's bundled pip may itself carry advisories.
+          .venv/bin/python -m pip install -q --upgrade pip
+          .venv/bin/pip install -q -e '.[dev]'
+          .venv/bin/pip-audit --skip-editable
+
+      - name: Node dependency audit (e2e test tooling only)
+        working-directory: tests/e2e
+        run: npm audit --package-lock-only --audit-level=moderate
+
+  image:
+    name: Application image build and smoke test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out ${{ github.sha }}
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git init -q .
+          git remote add origin "$SERVER/$REPO.git"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.$SERVER/.extraheader" GIT_CONFIG_VALUE_0="$auth" \
+            git fetch -q --no-tags --depth=1 origin "$SHA"
+          git -c advice.detachedHead=false checkout -q FETCH_HEAD
+
+      - name: Validate compose file (default and sandbox profile)
+        env:
+          AIRAG_HOST_DATA_DIR: /tmp/airag-ci-data
+        run: |
+          set -euo pipefail
+          docker compose config -q
+          docker compose --profile sandbox config -q
+
+      - name: Build image (default build args, includes git)
+        run: docker build -q -t airag:ci .
+
+      - name: Smoke test hardened container
+        run: |
+          set -euo pipefail
+          docker volume create airag-ci-data >/dev/null
+          docker run -d --name airag-ci --read-only --tmpfs /tmp:size=64m --cap-drop ALL \
+            --security-opt no-new-privileges -v airag-ci-data:/data -p 127.0.0.1:18080:8080 airag:ci
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18080/healthz; then echo; break; fi
+            if [ "$i" = 30 ]; then docker logs airag-ci; exit 1; fi
+            sleep 2
+          done
+          test "$(docker exec airag-ci id -u)" = 1000
+          docker exec airag-ci git --version
+          # Worker routes live on the separate worker listener (8081), never on the UI port.
+          code="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/worker-api/v1/health)"
+          if [ "$code" != 404 ]; then echo "worker API reachable on the UI port (HTTP $code)"; exit 1; fi
+
+      - name: Clean up
+        if: always()
+        run: |
+          docker rm -f airag-ci >/dev/null 2>&1 || true
+          docker volume rm airag-ci-data >/dev/null 2>&1 || true

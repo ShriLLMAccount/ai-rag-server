@@ -1,0 +1,71 @@
+# Hardware validation required
+
+Everything so far ran in a cloud development container (4 vCPU, ~15 GB RAM, Python 3.13) and on
+GitHub-hosted runners. **None of it establishes behaviour or performance on the target machines.** This
+page lists what must be measured on real hardware, by the owner, before the platform is relied on.
+Record results in [TEST_RESULTS.md](TEST_RESULTS.md) under a dated "Hardware" heading.
+
+The project did not access, reconfigure or stress-test any physical machine.
+
+## A. Application server — 2015 MacBook Pro, 4 cores, 16 GB, Debian 13, no GPU
+
+| # | Check | How | Pass criterion (proposed) |
+|---|---|---|---|
+| A1 | Install from source | `python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'` | Installs; `airag --help` works |
+| A2 | Test suite on the host | `.venv/bin/python -m pytest -q -ra` (Docker tests need the sandbox image) | All pass or skips explained |
+| A3 | Compose stack | `docs/DEPLOYMENT.md` §2 | Both services healthy; UI only on `127.0.0.1` |
+| A4 | Idle footprint | `docker stats` after 10 min idle | App < 300 MB RSS, ~0% CPU |
+| A5 | Indexing and search | `AIRAG_PERF_OUT=perf-host.json .venv/bin/python -m pytest -q -s -m perf tests/perf` | Record numbers; compare with the dev-container figures in TEST_RESULTS.md |
+| A6 | A real repository | Import a repository you own (ZIP or clone), index it, search it | Index completes; app stays responsive |
+| A7 | Memory under load | Index a large project while chatting in another tab; watch `free -m`, swap | No swapping; within the 6 GB cap |
+| A8 | Thermals | Run A5/A7 for 30 min; watch `sensors` | No sustained throttling |
+| A9 | Sandbox | Build `sandbox/`, start the `sandbox` profile, run a project's tests from the Code view | Runs; network blocked; limits enforced |
+| A10 | Rootless Docker or gVisor (recommended) | Configure, set `sandbox.runtime = "runsc"` for gVisor, repeat A9 and `tests/integration/test_sandbox_docker.py` | Same results |
+| A11 | Backup / restore | `docs/DEPLOYMENT.md` §4, with real data | Restore round-trip succeeds; timing recorded |
+| A12 | Restart resilience | `sudo systemctl restart docker` (or reboot) during a streamed answer | Message marked interrupted; app recovers |
+| A13 | Remote access | Your chosen method (SSH / Tailscale / Cloudflare Access); set `AIRAG_ALLOWED_HOSTS` if needed | Login works only through the intended path |
+| A14 | Browser test against the host | `tests/e2e/ui_walk.cjs` with `BASE=http://127.0.0.1:8080` and a test account | 19/19 steps |
+
+## B. Notebook GPU workers — Kaggle 2× T4 (UNVERIFIED platform limits)
+
+Before anything: read the current Kaggle terms and notebook documentation; set the template's gate.
+
+| # | Check | Record |
+|---|---|---|
+| B1 | Enrollment and registration from the notebook | Worker appears under Admin → Workers |
+| B2 | Model fit for each option (Qwen2.5-Coder-32B AWQ, Qwen3-Coder-30B-A3B GGUF, DeepSeek-Coder-V2-Lite GGUF) | Load success, GPU memory per device, max usable context |
+| B3 | Throughput | Time to first token, tokens/s at 1 and 2 concurrent requests, for 1k- and 8k-token prompts |
+| B4 | Stability | Errors or restarts over a full session; behaviour when the session ends (jobs failed or re-queued correctly) |
+| B5 | Network path | Worker API exposure method; latency between server and notebook |
+
+## C. Notebook TPU worker — Kaggle TPU (v5e-8 vs v3-8 unresolved)
+
+| # | Check | Record |
+|---|---|---|
+| C1 | Which TPU generation is offered | Hardware name shown by the notebook |
+| C2 | vLLM TPU package and version that installs | Exact package and version pinned |
+| C3 | Qwen2.5-32B-Instruct load and first-request compile time | Minutes to ready |
+| C4 | Throughput and stability | As B3–B4 |
+
+## D. Colab (only if its terms permit your use)
+
+Do not run until the current Colab terms for your plan are confirmed. Then as B1–B4 with a smaller GGUF.
+
+## E. Future local inference laptop (Acer Aspire A14-52MT-701K)
+
+Configuration only so far. Unknowns: available RAM and whether its GPU/NPU is usable by llama.cpp or
+Ollama on the chosen OS.
+
+| # | Check | Record |
+|---|---|---|
+| E1 | Which inference server runs (llama.cpp CPU/Vulkan/SYCL, Ollama) | Server and version |
+| E2 | Largest coding model that fits with a useful context | Model, quantization, context |
+| E3 | Tokens/s and time to first token | As B3 |
+| E4 | Connection to the server | As `openai_compatible` (`local` or `private_remote`) or as a worker; privacy classification approved |
+| E5 | Power and thermals during long generations | Throttling observed or not |
+
+## F. Live providers (no hardware, but never exercised)
+
+For each provider you decide to use: follow the checklist at the end of
+[PROVIDER_COMPATIBILITY.md](PROVIDER_COMPATIBILITY.md), then run one streamed chat, one cancellation,
+one model listing and (if used) one embedding request, with `public` test data only.

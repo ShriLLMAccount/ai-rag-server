@@ -1,0 +1,99 @@
+// Small DOM helpers. All text is inserted with textContent unless explicitly rendered by markdown.js.
+export function h(tag, attrs = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k === "dataset") Object.assign(el.dataset, v);
+    else if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2), v);
+    else if (k === "value") el.value = v;
+    else if (k === "checked") el.checked = !!v;
+    else if (k === "html") throw new Error("raw html is not allowed here");
+    else el.setAttribute(k, v === true ? "" : String(v));
+  }
+  for (const c of children.flat(Infinity)) {
+    if (c === undefined || c === null || c === false) continue;
+    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+  return el;
+}
+
+export function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); return el; }
+
+export function toast(message, kind = "info", ms = 5000) {
+  const box = document.getElementById("toasts");
+  const t = h("div", { class: `toast ${kind}` }, message);
+  box.append(t);
+  setTimeout(() => t.remove(), ms);
+}
+
+export function errorToast(e) {
+  console.error(e);
+  toast(e && e.message ? e.message : String(e), "error", 8000);
+}
+
+export function modal(title, body, actions = []) {
+  return new Promise((resolve) => {
+    const root = document.getElementById("modal-root");
+    const close = (v) => { overlay.remove(); resolve(v); };
+    const overlay = h("div", { class: "modal-overlay", onclick: (e) => { if (e.target === overlay) close(null); } },
+      h("div", { class: "modal", role: "dialog", "aria-modal": "true", "aria-label": title },
+        h("h2", {}, title),
+        h("div", { class: "modal-body" }, body),
+        h("div", { class: "modal-actions" },
+          ...actions.map((a) => h("button", { class: a.class || "", onclick: () => close(a.value !== undefined ? a.value : a.label) }, a.label)),
+          h("button", { onclick: () => close(null) }, "Close"))));
+    overlay.addEventListener("keydown", (e) => { if (e.key === "Escape") close(null); });
+    root.append(overlay);
+    const focusable = overlay.querySelector("input, textarea, select, button");
+    if (focusable) focusable.focus();
+  });
+}
+
+export async function confirmDialog(title, message, okLabel = "Confirm", danger = false) {
+  const r = await modal(title, h("p", {}, message), [{ label: okLabel, value: true, class: danger ? "danger" : "primary" }]);
+  return r === true;
+}
+
+export async function prompt(title, label, initial = "", { multiline = false, type = "text" } = {}) {
+  const input = multiline ? h("textarea", { rows: 6, value: initial }) : h("input", { type, value: initial });
+  const r = await modal(title, h("label", {}, label, input), [{ label: "OK", value: "ok", class: "primary" }]);
+  return r === "ok" ? input.value : null;
+}
+
+export function fmtTime(ts) {
+  if (!ts) return "";
+  const d = new Date(ts * 1000);
+  return d.toLocaleString();
+}
+
+export function fmtBytes(n) {
+  if (n === null || n === undefined) return "";
+  const u = ["B", "KB", "MB", "GB", "TB"];
+  let i = 0;
+  while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+  return `${n.toFixed(i ? 1 : 0)} ${u[i]}`;
+}
+
+export function select(options, value, attrs = {}) {
+  const s = h("select", attrs);
+  for (const o of options) {
+    const opt = h("option", { value: o.value }, o.label);
+    if (o.value === value) opt.selected = true;
+    if (o.disabled) opt.disabled = true;
+    s.append(opt);
+  }
+  return s;
+}
+
+export function badge(text, kind = "") { return h("span", { class: `badge ${kind}` }, text); }
+
+export function statusBadge(status) {
+  const kind = { complete: "ok", completed: "ok", applied: "ok", healthy: "ok", active: "ok",
+    error: "error", failed: "error", interrupted: "warn", cancelled: "warn", stale: "warn", paused: "warn",
+    budget_exhausted: "warn", streaming: "info", running: "info", proposed: "info", pending: "info",
+    pending_approval: "warn", queued: "info", rejected: "muted", reverted: "muted", timeout: "error", oom: "error" }[status] || "";
+  return badge(status, kind);
+}
+
+export const CLASSIFICATIONS = ["public", "private", "sensitive", "local_only"];

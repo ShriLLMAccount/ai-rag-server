@@ -1,0 +1,96 @@
+"""In-process registry of running generations with resumable subscriptions.
+
+A generation runs as a background task decoupled from any HTTP connection.
+Clients subscribe to its event stream and may reconnect from an offset; if
+the client disconnects, generation continues and its output is persisted.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
+from typing import Any
+
+
+@dataclass
+class Generation:
+    message_id: str
+    owner_id: str
+    cancel: asyncio.Event = field(default_factory=asyncio.Event)
+    text: str = ""
+    done: bool = False
+    final: dict[str, Any] = field(default_factory=dict)
+    meta: dict[str, Any] = field(default_factory=dict)
+    task: asyncio.Task[None] | None = None
+    _cond: asyncio.Condition = field(default_factory=asyncio.Condition)
+    _events: list[dict[str, Any]] = field(default_factory=list)
+
+    async def emit(self, event: dict[str, Any]) -> None:
+        async with self._cond:
+            if event.get("type") == "delta":
+                self.text += event.get("text", "")
+            elif event.get("type") == "meta":
+                self.meta.update(event)
+            self._events.append(event)
+            self._cond.notify_all()
+
+    async def finish(self, final: dict[str, Any]) -> None:
+        async with self._cond:
+            self.done = True
+            self.final = final
+            self._events.append({"type": "end", **final})
+            self._cond.notify_all()
+
+    async def subscribe(self, from_event: int = 0) -> AsyncIterator[dict[str, Any]]:
+        idx = from_event
+        while True:
+            async with self._cond:
+                while idx >= len(self._events) and not self.done:
+                    await self._cond.wait()
+                batch = self._events[idx:]
+                idx = len(self._events)
+                finished = self.done
+            for ev in batch:
+                yield ev
+            if finished and idx >= len(self._events):
+                return
+
+
+class GenerationRegistry:
+    def __init__(self) -> None:
+        self._gens: dict[str, Generation] = {}
+
+    def create(self, message_id: str, owner_id: str) -> Generation:
+        g = Generation(message_id=message_id, owner_id=owner_id)
+        self._gens[message_id] = g
+        return g
+
+    def get(self, message_id: str) -> Generation | None:
+        return self._gens.get(message_id)
+
+    def active(self) -> list[Generation]:
+        return [g for g in self._gens.values() if not g.done]
+
+    def cancel(self, message_id: str) -> bool:
+        g = self._gens.get(message_id)
+        if g is None or g.done:
+            return False
+        g.cancel.set()
+        return True
+
+    def forget_later(self, message_id: str, delay_s: float = 300.0) -> None:
+        async def _drop() -> None:
+            await asyncio.sleep(delay_s)
+            self._gens.pop(message_id, None)
+
+        with contextlib.suppress(RuntimeError):
+            asyncio.get_running_loop().create_task(_drop())
+
+    async def shutdown(self) -> None:
+        for g in list(self._gens.values()):
+            g.cancel.set()
+        tasks = [g.task for g in self._gens.values() if g.task and not g.task.done()]
+        if tasks:
+            await asyncio.wait(tasks, timeout=5)

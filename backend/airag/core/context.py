@@ -1,0 +1,154 @@
+"""Application context: wires settings, database and services together."""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, field
+from typing import Any
+
+from ..auth.ratelimit import SlidingWindowLimiter
+from ..auth.service import AuthService
+from ..config import Settings
+from ..db import Database
+from ..db.migrate import migrate
+from ..providers.base import ProviderConfig
+from ..providers.registry import ProviderRegistry
+from ..providers.worker_pool import WorkerPoolProvider
+from ..retrieval.embeddings import ProviderEmbedder
+from ..retrieval.service import RetrievalService
+from ..workers.broker import JobBroker
+from .chat import ChatService
+from .generation import GenerationRegistry
+
+log = logging.getLogger("airag")
+
+
+@dataclass
+class AppContext:
+    settings: Settings
+    db: Database
+    auth: AuthService
+    providers: ProviderRegistry
+    broker: JobBroker
+    retrieval: RetrievalService
+    generations: GenerationRegistry
+    chat: ChatService
+    login_limiter: SlidingWindowLimiter
+    login_user_limiter: SlidingWindowLimiter
+    api_limiter: SlidingWindowLimiter
+    worker_limiter: SlidingWindowLimiter
+    extras: dict[str, Any] = field(default_factory=dict)
+    started: bool = False
+    # Failed worker authentications per client IP (slows token guessing; tokens are 256-bit anyway).
+    worker_auth_limiter: SlidingWindowLimiter = field(default_factory=lambda: SlidingWindowLimiter(30, 60))
+
+    # Late-bound services (set in build_context to avoid import cycles)
+    workspace: Any = None
+    patches: Any = None
+    sandbox: Any = None
+    executions: Any = None
+    git: Any = None
+    orchestrator: Any = None
+
+    async def startup(self, *, background: bool = True) -> None:
+        if self.started:
+            return
+        self.started = True
+        n = self.chat.mark_interrupted()
+        if n:
+            log.warning("marked %d interrupted message(s) after restart", n)
+        self.retrieval.mark_interrupted()
+        self.broker.recover_on_startup()
+        if self.patches is not None:
+            n = self.patches.recover_on_startup()
+            if n:
+                log.warning("recovered %d patch(es) interrupted while applying", n)
+        if self.executions is not None:
+            await self.executions.recover_on_startup()
+        if self.orchestrator is not None:
+            self.orchestrator.recover_on_startup()
+        if background:
+            self.broker.start_reaper()
+            self.providers.start_background_health()
+            if self.orchestrator is not None:
+                self.orchestrator.start()
+
+    async def shutdown(self) -> None:
+        await self.generations.shutdown()
+        if self.orchestrator is not None:
+            await self.orchestrator.aclose()
+        await self.broker.aclose()
+        await self.providers.aclose()
+        if self.sandbox is not None and hasattr(self.sandbox, "aclose"):
+            await self.sandbox.aclose()
+        self.db.close()
+
+
+def build_context(settings: Settings) -> AppContext:
+    settings.ensure_dirs()
+    db = Database(settings.db_path)
+    migrate(db)
+    auth = AuthService(db, ttl_hours=settings.session_ttl_hours, idle_hours=settings.session_idle_hours)
+    broker = JobBroker(db, token_ttl_hours=settings.worker_token_ttl_hours,
+                       heartbeat_timeout_s=settings.worker_heartbeat_timeout_s, lease_s=settings.worker_lease_s,
+                       max_output_chars=settings.worker_job_max_output_chars)
+
+    def pool_factory(cfg: ProviderConfig) -> WorkerPoolProvider:
+        return WorkerPoolProvider(cfg, broker, queue_timeout_s=settings.job_queue_timeout_s)
+
+    providers = ProviderRegistry(db, worker_pool_factory=pool_factory)
+    providers.seed_defaults(simulated=settings.seed_simulated_provider)
+    if settings.providers_file:
+        providers.load_file(settings.providers_file)
+
+    retrieval = RetrievalService(db, settings.retrieval, settings.uploads_dir, settings.workspaces_dir)
+    if settings.retrieval.embedder == "openai_compatible":
+        p = providers.get(settings.retrieval.embedding_provider)
+        if p is None:
+            log.warning("embedding provider %s not found; vector search disabled",
+                        settings.retrieval.embedding_provider)
+            retrieval.embedder = None
+        else:
+            retrieval.embedder = ProviderEmbedder(p, settings.retrieval.embedding_model)
+            # Embedding text leaves the server only for classifications the provider is approved for.
+            retrieval.embedder_classifications = list(p.cfg.approved_classifications)
+    elif settings.retrieval.embedder == "none":
+        retrieval.embedder = None
+
+    generations = GenerationRegistry()
+    chat = ChatService(db, providers, retrieval, generations, settings.uploads_dir,
+                       context_token_budget=settings.retrieval.context_token_budget,
+                       log_prompts=settings.log_prompts)
+    ctx = AppContext(
+        settings=settings,
+        db=db,
+        auth=auth,
+        providers=providers,
+        broker=broker,
+        retrieval=retrieval,
+        generations=generations,
+        chat=chat,
+        login_limiter=SlidingWindowLimiter(settings.login_max_failures, settings.login_window_s),
+        login_user_limiter=SlidingWindowLimiter(settings.login_max_failures * 2, settings.login_window_s),
+        api_limiter=SlidingWindowLimiter(settings.api_rate_per_minute, 60),
+        worker_limiter=SlidingWindowLimiter(600, 60),  # per authenticated worker
+    )
+    _wire_optional(ctx)
+    return ctx
+
+
+def _wire_optional(ctx: AppContext) -> None:
+    """Attach workspace/sandbox/git/orchestration services."""
+    from ..gitops.service import GitService
+    from ..orchestration.runner import Orchestrator
+    from ..sandbox.service import ExecutionService, make_sandbox_backend
+    from ..workspace.patches import PatchService
+    from ..workspace.service import WorkspaceService
+
+    s = ctx.settings
+    ctx.workspace = WorkspaceService(ctx.db, s)
+    ctx.patches = PatchService(ctx.db, ctx.workspace, s.patch_backups_dir)
+    ctx.sandbox = make_sandbox_backend(s)
+    ctx.executions = ExecutionService(ctx.db, ctx.workspace, ctx.sandbox, s.sandbox)
+    ctx.git = GitService(s, ctx.workspace)
+    ctx.orchestrator = Orchestrator(ctx.db, ctx.providers, ctx.workspace, ctx.retrieval)

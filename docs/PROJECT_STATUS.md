@@ -1,0 +1,77 @@
+# Project status
+
+**Status: Experimental release candidate — development-environment tested, physical deployment and
+live-provider validation pending.**
+
+Version `0.1.0rc1`. Not production-ready. Built with substantial AI assistance; nothing here has had an
+independent (external) security review. See [KNOWN_ISSUES.md](KNOWN_ISSUES.md) before using it.
+
+## How to read the evidence columns
+
+| Term | Meaning |
+|---|---|
+| **Unit / integration** | Automated pytest run in-process (FastAPI test client) or against loopback HTTP servers. |
+| **Simulated** | Exercised only with the simulated provider, simulated (hash) embeddings, fake workers or a fake OpenAI-compatible server. Says nothing about real model quality or real services. |
+| **Containerized** | Real Docker containers in the development container or on a GitHub-hosted runner. |
+| **Browser** | Headless Chromium driving the real UI (Playwright), simulated provider. |
+| **Live-unverified** | Code exists; never run against the real external service or hardware. |
+| **Hardware-dependent** | Behaviour or performance depends on the target laptop or a GPU/TPU and must be measured there ([HARDWARE_VALIDATION_REQUIRED.md](HARDWARE_VALIDATION_REQUIRED.md)). |
+
+Every "tested" claim below refers to runs recorded in [TEST_RESULTS.md](TEST_RESULTS.md).
+
+## Feature matrix
+
+| Area | Implemented | Evidence | Not verified |
+|---|---|---|---|
+| Accounts, sessions, CSRF, Origin + Host checks, rate limits, security headers | Yes | Unit/integration (security suite), browser | External penetration test |
+| Conversations: create/rename/delete/export, threads per project, system instructions | Yes | Integration, browser | — |
+| Streaming (SSE), cancellation, resume after reconnect, interrupted-response recovery | Yes | Integration, browser (simulated) | Real provider streams |
+| Markdown + code highlighting (no `innerHTML`), citations, attachments | Yes | Browser (incl. XSS probe) | — |
+| Provider availability indicators, structured errors, explicit fallback | Yes | Integration (simulated + fake HTTP) | Real providers |
+| RAG ingestion: text, Markdown, code, PDF (pypdf), repository indexing with symbols | Yes | Unit/integration | Large real-world corpora |
+| Keyword (SQLite FTS5), vector, hybrid (RRF) retrieval; incremental re-index; deletion; project isolation | Yes | Unit/integration, perf (dev container) | Semantic quality (see next row) |
+| Embeddings | Hash embeddings (lexical, **not semantic**, default); provider embeddings via OpenAI-compatible `/embeddings` | Hash: unit/integration. Provider: mocked HTTP | Any real embedding model |
+| Secret redaction before indexing and logging | Yes | Unit/integration | — |
+| Pinecone | **Not implemented** (optional in the brief; SQLite is the base) | — | — |
+| Coding workspace: tree, editor (textarea + highlight overlay), upload, ZIP import/export | Yes | Integration, security (traversal, symlinks, bombs), browser | Monaco/code-server (not used; see ADR-007) |
+| Patches: proposal from AI output, diff preview, explicit approval, drift detection, atomic apply, revert, crash recovery, audit | Yes | Integration, browser | — |
+| Sandboxed execution (Docker via separate broker), approval for model-originated commands | Yes, **disabled by default** | Containerized (isolation checks as root and non-root), compose stack | Debian 13 host; rootless Docker; gVisor |
+| Terminal | Command runner in the sandbox only. **No interactive or host terminal** (by design) | Containerized | — |
+| Git: init/clone (https allowlist)/branch/commit/diff/push guards/PR draft | Yes | Integration, security (hostile repo config, hooks) | Real GitHub push (never performed) |
+| Provider registry: discovery, health, capabilities, concurrency, timeouts, bounded retries, usage/quota | Yes | Integration (simulated, fake HTTP, mocked transport) | Real providers |
+| OpenAI-compatible adapter (llama.cpp, Ollama, vLLM, LM Studio, OpenRouter, Gemini compatibility, OpenAI) | Yes | Mocked transport + loopback fake server | **Live-unverified** for every listed server |
+| Privacy classifications (`public`, `private`, `sensitive`, `local_only`) and routing policies | Yes | Unit/integration | — |
+| Distributed worker protocol (enrollment, leases, fencing, idempotent appends, reaping, revocation) | Yes | Integration, loopback E2E with real worker client + fake inference server | Real notebooks over the internet |
+| Kaggle GPU / Kaggle TPU / Colab notebook templates | Scaffolding | Static checks (cells parse, terms gate, no keepalive) | **Never run on Kaggle or Colab**; model ids, sizes, limits UNVERIFIED |
+| Local inference box (future laptop) | Configuration only | Example config validated | Hardware-dependent |
+| Multi-model review orchestration (roles, independent reviews, cross-review, synthesis, budgets, checkpoints, cancel/resume, handoff records, reports) | Yes | Integration (simulated providers) | Review quality with real models |
+| Backups (WAL-consistent), verify, restore, CLI | Yes | Integration, containerized procedure | Target host |
+| Admin monitoring, audit log, structured JSON logs | Yes | Integration, browser | — |
+| Docker image, compose stack (hardened), systemd guidance | Yes | Containerized (dev container and GitHub runner) | Debian 13 host |
+| CI: lint, tests (3.11, 3.12), browser E2E, image smoke test, secret + dependency scanning | Yes | GitHub Actions run on the development branch | — |
+
+## Resource budget (target: 4-core / 16 GB laptop, no GPU)
+
+The compose file caps the core application at 6 GB RAM / 3 CPUs and the sandbox broker at 512 MB. Each
+sandbox container defaults to 2 GB RAM / 2 CPUs / 256 PIDs / 120 s, with configured ceilings of
+6 GB / 3 CPUs / 30 min, and one sandbox runs at a time (`sandbox.max_concurrent = 1`). In the development container a 300-file project
+indexed in ~1.7 s and the test process peaked at ~110 MB RSS. **These are not measurements of the
+target laptop.**
+
+## Outstanding decisions for the owner
+
+1. Merge into `main` (not done; requires approval).
+2. Whether to enable Dependabot security updates and version-update PRs (repository setting and a
+   `.github/dependabot.yml`; both open pull requests automatically).
+3. Whether to make the repository's code-scanning (CodeQL) available; it would add a GitHub-owned action.
+4. Which inference providers to approve for which classifications, after reading each provider's
+   current terms (see [PROVIDER_COMPATIBILITY.md](PROVIDER_COMPATIBILITY.md)).
+5. Whether to enable the sandbox on the server, and with which isolation (rootless Docker or gVisor
+   recommended over plain Docker).
+6. Remote-access method (SSH forwarding, Tailscale, or Cloudflare Tunnel + Access).
+
+## Independent review status
+
+Only an **internal self-audit** by the same AI-assisted process that wrote the code has been done
+(see [WORK_LOG.md](WORK_LOG.md), Task 7). No independent human or external security review has taken
+place.

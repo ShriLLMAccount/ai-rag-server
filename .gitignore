@@ -1,0 +1,122 @@
+# ---------------------------------------------------------------------------
+# ai-rag-server .gitignore
+# The application SOURCE is public. Deployment data, credentials, indexes,
+# conversations, uploads, logs and databases must NEVER be committed.
+# ---------------------------------------------------------------------------
+
+# --- Runtime data (conversations, uploads, indexes, workspaces, backups) ---
+/data/
+/data-*/
+/backups/
+*.airag-backup
+*.airag-backup.tar
+*.airag-backup.tar.gz
+/workspaces/
+/uploads/
+
+# --- Databases ---
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+
+# --- Logs ---
+*.log
+/logs/
+log/
+
+# --- Secrets and credentials (never commit) ---
+.env
+.env.*
+!.env.example
+*.env
+!configuration/*.env.example
+secrets/
+/run/secrets/
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+id_rsa*
+id_ed25519*
+id_ecdsa*
+*.ppk
+.netrc
+.npmrc
+.pypirc
+credentials.json
+service-account*.json
+*-credentials.json
+kaggle.json
+cloudflared-credentials*.json
+cert.pem
+tunnel-token*
+tailscale-authkey*
+*.tfstate
+*.tfstate.*
+configuration/local/
+configuration/*.local.toml
+configuration/*.local.yaml
+providers.local.toml
+
+# --- Model weights and large artifacts (never commit) ---
+*.gguf
+*.safetensors
+*.bin
+*.pt
+*.pth
+*.onnx
+*.ckpt
+models/
+hf_cache/
+.cache/
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.python-version
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+.hypothesis/
+
+# --- Node / frontend vendor build output ---
+node_modules/
+frontend/static/vendor/
+frontend/.npm/
+
+# --- Test / tool output ---
+/test-results/
+/playwright-report/
+tests/end-to-end/artifacts/
+*.trace.zip
+/.tmp/
+/tmp/
+
+# --- Editors / OS ---
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# --- Local agent scratch (never public) ---
+.claude/settings.local.json

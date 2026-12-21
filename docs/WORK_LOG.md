@@ -1,0 +1,396 @@
+# Work Log
+
+Chronological log of autonomous development work. Each entry records the
+task, objective, intended changes, relevant files and validation before work
+starts, then results, tests, limitations and the next action afterwards.
+
+All entries are sanitized: no real hostnames, IPs, credentials or private data.
+
+---
+
+## 2026-12-20 — Task 1: Repository inspection, research, architecture
+
+**Objective:** Establish the development branch, inspect the repository,
+research provider constraints and define the architecture, security model,
+resource budgets and implementation plan.
+
+**Intended changes:** `.gitignore`, `docs/*` (architecture decisions,
+security model, provider compatibility, plan), project skeleton.
+
+**Relevant files:** `README.md`, `LICENSE`, `docs/`.
+
+**Expected validation:** Documentation review; skeleton imports.
+
+**Findings so far:**
+
+- Repository contained only `README.md` (title only) and the MIT `LICENSE`.
+- Development branch `claude/sharp-hypatia-8a9to6` already exists and tracks
+  `origin`.
+- Development container: 4 vCPU, ~15 GB RAM, Python 3.13, Node 22, git 2.43,
+  SQLite 3.53 with FTS5. A Docker daemon could be started inside the
+  container, so container-based sandbox tests are possible here (this does
+  NOT establish behaviour on the target Debian 13 host).
+- The container's network allowlist blocks `kaggle.com`,
+  `research.google.com` and `colab.research.google.com`; official Kaggle and
+  Colab policy pages could not be read. Policy statements in
+  `docs/PROVIDER_COMPATIBILITY.md` derived from secondary search results are
+  marked **unverified** and require human review before live use.
+
+**Result:** see subsequent entries.
+
+## 2026-12-20 — Task 2: Core application skeleton (committed `f64eaba`)
+
+**Changes:** configuration, SQLite (WAL, forward-only checksummed migrations,
+FTS5), authentication (scrypt, server-side sessions, CSRF), provider
+abstraction + simulated/OpenAI-compatible adapters, routing with explicit
+privacy approvals, generation registry (resumable SSE), chat service,
+retrieval (parsers, chunking, hash embeddings, FTS5 + vector + RRF),
+worker job broker, API routes, CLI.
+
+**Tests:** migration smoke test and an end-to-end TestClient smoke script
+(login → project → upload → index → search → streamed simulated chat with
+citations). Both passed. No automated test suite yet at this point.
+
+**Limitations:** UI was a placeholder; workspace/sandbox/git/orchestration not
+yet written.
+
+## 2026-12-20 — Task 3: Coding workspace, sandbox, git, orchestration, first test suite
+
+**Objective:** Implement Phase 5 (workspace files, archives, patches with
+approval, sandboxed execution, git) and Phase 6 (multi-model review
+orchestration), expose them through the API, and add unit, security and
+integration tests.
+
+**Intended changes:** `backend/airag/{workspace,sandbox,gitops,orchestration}/`,
+`api/routes_code.py`, `api/routes_workflows.py`, `sandbox/Dockerfile`,
+`tests/{unit,security,integration}/`.
+
+**Expected validation:** pytest (unit/security/integration), Docker-backed
+sandbox tests against real containers in the development container.
+
+**Changes made:**
+
+- Workspace: dir-fd based safe filesystem layer (no symlink following),
+  hardened ZIP/TAR import with rollback, streaming ZIP export, upload API.
+- Patches: proposal (edits / unified diffs / extraction from assistant
+  messages), drift detection by base SHA-256, atomic claim, backups,
+  rollback on failure, revert, and **startup recovery** of patches left in
+  `applying` by a crash (only restores files still holding the patch's bytes).
+- Sandbox: Docker Engine API client over the UNIX socket, container policy,
+  separate broker process, execution service with approval for
+  model-originated commands. Disabled by default.
+- Git: isolated environment and `-c` overrides, dangerous-config detection,
+  sanitize, https-only allow-listed remotes with public-IP check, guarded push.
+- Orchestration: workflow definitions, independent + cross-review stages,
+  budgets, checkpoints, resume/cancel, final report, handoff records.
+
+**Bugs found and fixed while testing (self-audit):**
+
+1. Execution request/approve endpoints were synchronous, so starting the
+   background run would fail in the threadpool (no event loop) → made async.
+2. Sandbox network requests were silently downgraded to `none` when network
+   was not allowed → now an explicit error.
+3. Output-truncation flag was not set when a single output chunk exceeded the
+   cap → fixed.
+4. Login endpoint lacked an Origin check (login CSRF) → added.
+5. Simulated providers ignored their declared locality, so remote-routing
+   privacy rules could not be exercised offline → locality respected.
+6. Git config listing followed `include.path` → `--no-includes`.
+7. Patch apply could leave a patch stuck in `applying` if backup creation
+   failed → now marked `failed`, nothing changed.
+
+**Tests executed:** `pytest tests` — 105 passed (unit, security, integration
+with an in-process fake sandbox). `pytest tests/integration/test_sandbox_docker.py`
+— 11 passed against real Docker containers (Docker 29.9.3 inside the
+development container; image `airag-sandbox:latest` built from
+`sandbox/Dockerfile`). These verify the configured container restrictions
+(non-root, no capabilities, no network, read-only rootfs, read-only `.git`,
+timeout, memory and pids limits, no socket/secrets inside). They do not prove
+containers are a perfect security boundary.
+
+**Remaining issues:** frontend UI, worker client and notebooks, backup/restore
+module, Docker/compose packaging, CI, remaining documentation.
+
+**Next action:** commit and push this milestone, then implement backups,
+worker client, the browser UI and packaging.
+
+## 2026-12-21 — Task 4: Backups, worker client, broader integration tests
+
+**Objective:** Phase 7 backups and Phase 4 worker client; cover chat,
+retrieval, patches, orchestration and the distributed path with tests.
+
+**Changes:**
+
+- `backend/airag/ops/backup.py`: WAL-consistent backup archive with manifest
+  checksums, full verification (member-name safety, checksums, DB integrity,
+  schema table) and verified restore into a stopped data directory (existing
+  files moved aside, never deleted).
+- `workers/common/airag_worker.py`: standard-library worker client (outbound
+  HTTPS only, single-use enrollment, batching, cancellation, idle exit and
+  session-limit stop, no keepalive activity, no content logging).
+- Worker API rate limiting is now per authenticated worker plus an IP limiter
+  for failed authentication (previously a per-IP limit that streaming workers
+  behind one NAT would have exceeded).
+- OpenAPI schema no longer served (it was reachable without authentication).
+- `regenerate` honours `stream: false` like `send`.
+- Orchestration: stage behaviour now keyed on stage *type* rather than stage
+  *name* (custom-named cross-review stages previously received the plain
+  prompt without the other reviewers' findings — a real bug); stage names are
+  validated and defaulted; review input records the actual HEAD commit.
+
+**Tests executed:** `pytest tests` — 169 passed, 1 skipped (Docker module
+skipped because the Docker daemon was not running in this session; the 11
+Docker tests passed earlier in Task 3). New suites: backup/restore (8), worker
+protocol (13), worker end-to-end over real loopback HTTP with uvicorn + fake
+OpenAI-compatible server + the real worker client (8), chat & retrieval (13),
+orchestration (12), patches (10).
+
+**Limitations:** worker client not exercised on Kaggle/Colab/real GPUs.
+
+**Next action:** commit; then frontend UI, packaging (Dockerfile/compose),
+CI, notebooks and documentation.
+
+## 2026-12-21 — Task 5: Browser UI and browser end-to-end test
+
+**Objective:** Phase 2 UI — chat, coding workspace, review workflows and
+administration in the browser, with a real browser test.
+
+**Intended changes:** dependency-free ES-module frontend under
+`frontend/static/` (no build step, no CDN, CSP `script-src 'self'`); all
+DOM built with `textContent` (no `innerHTML`); markdown and syntax
+highlighting implemented in-house; Playwright walkthrough as a test.
+
+**Changes:**
+
+- `index.html`, `css/app.css` (light/dark via `prefers-color-scheme`, responsive
+  breakpoints), `js/api.js` (CSRF header, FastAPI validation errors rendered
+  readably, SSE over `fetch`), `js/ui.js`, `js/markdown.js` (DOM-only renderer;
+  only http/https/mailto/# links), `js/highlight.js`, `js/app.js` (router; global
+  listeners now registered once — re-entering after sign-out previously
+  duplicated them; in-view hash changes no longer remount the chat view, which
+  would have aborted an in-flight stream).
+- `js/chat.js`: conversations, streaming, cancel, regenerate/retry, re-attach
+  to a still-streaming answer after reload, attachments, citations panel,
+  provider/model/classification selection with warnings for unapproved or
+  simulated providers, settings (system prompt, fallbacks, parameters).
+- `js/code.js`: file explorer, textarea editor with highlight overlay and
+  conflict handling (409 → overwrite/reload), upload, ZIP/TAR import/export,
+  assistant (code-mode chat), patch review with diff, approve/reject/revert,
+  sandboxed run console (SSE) with approvals for model-requested commands,
+  git (init, clone, branch, checkout, commit, guarded push, PR draft), index
+  and search.
+- `js/reviews.js`: start runs, follow steps/findings, cancel/resume with a new
+  budget, final report, workflow editor (JSON), handoff records.
+- `js/admin.js`: resource/status cards, providers (with confirmation before
+  approving non-public data for a cloud provider), worker enrollment (token
+  shown once), workers, jobs, audit log.
+- Backend: code-mode conversations now receive the file-edit format
+  instructions (previously defined but never sent to the model).
+- Tests: `tests/e2e/test_browser.py` + `tests/e2e/ui_walk.cjs` (19 steps,
+  including a check that model output containing `<img onerror>`, `<script>`
+  and `javascript:` links is not rendered as active HTML); regression test for
+  the code-mode prompt; shared `tests/fixtures/servers.py`.
+
+**Bugs found by the browser test and fixed:** CSS class collision
+(`.assistant` pane style applied to assistant chat messages); stale-list
+callback after unmount raising a TypeError; token usage field names in the
+review view; import-archive confirmation logic inverted; archive report
+fields misread.
+
+**Tests executed:** browser walkthrough — 19/19 steps passed in headless
+Chromium against a live loopback server (simulated provider only);
+`pytest tests/e2e tests/integration/test_worker_e2e.py` 9 passed; ruff clean.
+
+**Limitations:** the editor is a textarea with a highlight overlay, not
+Monaco (Monaco would need a bundled copy and a relaxed CSP for its workers;
+deferred). No accessibility audit beyond keyboard focus styles and ARIA
+labels. Not tested on Safari/Firefox or on the target MacBook.
+
+**Next action:** full test run and commit; then packaging (Dockerfile,
+compose), CI, notebooks and documentation.
+
+## 2026-12-21 — Task 6: Packaging, compose, worker templates, configuration examples
+
+**Objective:** Phase 7 packaging and Phase 4 notebook worker scaffolding, validated by
+actually building and running the containers rather than by inspection.
+
+**Intended changes:** app `Dockerfile`, `compose.yaml` (loopback-only, hardened, optional
+sandbox profile), `.env.example`, `configuration/*.example`, notebook templates for Kaggle
+GPU/TPU and Colab, worker READMEs, `docs/DEPLOYMENT.md`.
+
+**Changes:**
+
+- `Dockerfile` (uid 1000, digest-pinned base, healthcheck, no credentials), `.dockerignore`.
+  `APT_PACKAGES` build argument (default `git`): this environment cannot reach Debian mirrors,
+  so local builds used `APT_PACKAGES=""`; git features then report a clear 503 (new handling)
+  instead of an unhandled error.
+- `compose.yaml`: ports on 127.0.0.1 only, read-only root filesystem, `cap_drop: ALL`,
+  `no-new-privileges`, init, memory/CPU/pids limits; sandbox broker behind
+  `--profile sandbox` with its own healthcheck; Cloudflare Tunnel shown only as a commented,
+  digest-placeholder example.
+- `configuration/airag.toml.example`, `configuration/providers.toml.example` (fictional hosts,
+  every example disabled, cloud examples approved for `public` only).
+- `scripts/build_notebooks.py` generates `workers/{kaggle-gpu,kaggle-tpu,colab}/*.ipynb`
+  (terms gate defaulting to False, secrets from the platform secret store, loopback-only
+  inference servers, worker client fetched only with SHA-256 verification, no keepalive).
+- `workers/README.md`, `workers/local/README.md` (laptop inference box as configuration only),
+  `docs/DEPLOYMENT.md`.
+
+**Real bugs found by running the containers, fixed with regression tests:**
+
+1. **Sandbox broker rejected every request (422).** `fastapi.Request` was imported inside the
+   factory function; with postponed annotations FastAPI resolved `request: Request` against
+   module globals, failed, and treated it as a required query parameter. Unit tests used a fake
+   backend and never exercised the broker HTTP layer. New `tests/integration/test_sandbox_broker.py`
+   (16 tests: auth on every endpoint, limit clamping, policy rejections, app → broker over the
+   real HTTP client); 14 of them fail against the old code.
+2. **Restore failed inside the container.** It staged files in the target's *parent* (`/`,
+   read-only). Staging now happens inside the target (same filesystem, atomic renames).
+3. **Backup verification wrote the database copy to the system temp dir** (a 256 MB tmpfs in the
+   container); it now uses disk next to the archive or the restore staging area.
+
+**Tests executed:**
+
+- `docker compose` stack (built image tagged `airag:local`): app healthy; sandbox broker healthy;
+  real execution app → broker → sandbox container: `pytest` passed (exit 0), process uid 1000,
+  outbound network blocked, root filesystem read-only.
+- Hardened single container: healthy, uid 1000, UI only on 8080, worker API only on 8081.
+- Documented backup → verify → restore procedure run in the container: post-backup changes
+  rolled back, previous state preserved in `pre-restore-*`.
+- `pytest tests`: **207 passed, 0 skipped** (Docker daemon running, so the 11 real-container
+  sandbox tests ran). New: broker (16), templates and configuration examples (8), in-place restore.
+
+**Limitations:** the image was built without `git` here (no Debian mirror access); the default
+build installs it but that path was not exercised in this environment. Notebooks were never run on
+Kaggle/Colab; model ids, package versions and session limits are marked UNVERIFIED.
+
+**Next action:** commit; then CI workflows with pinned actions and secret/dependency scanning,
+then the documentation set and the self-audit.
+
+## 2026-12-21 — Task 7: CI, secret and dependency scanning, performance tests, internal self-audit
+
+**Objective:** continuous integration that cannot leak credentials or be hijacked through a pull
+request; local and CI secret scanning; dependency auditing; performance measurements; an internal
+security self-audit of the highest-risk code paths with regression tests for every finding.
+
+**Intended changes / relevant files:** `.github/workflows/ci.yml`, `scripts/secret_scan.py`,
+`.secret-scan-ignore`, `scripts/git-hooks/pre-commit`, `tests/e2e/package{,-lock}.json`,
+`tests/perf/`, `tests/security/test_authorization_matrix.py`, `backend/airag/api/middleware.py`,
+`backend/airag/api/routes_providers.py`, `backend/airag/config.py`.
+
+**Expected validation:** actionlint + shellcheck on the workflow; each CI job's script run locally
+where the environment allows; full suite green as root and the Docker tests as a non-root user;
+new security tests fail against the old code.
+
+**Changes:**
+
+- **CI** (`.github/workflows/ci.yml`): five jobs — lint + tests on Python 3.12 with the Docker
+  sandbox image built; tests on Python 3.11 in a digest-pinned `python:3.11-slim` container;
+  browser E2E with Playwright pinned by `tests/e2e/package-lock.json` (integrity hashes); secret
+  scan of tracked files and full history plus `pip-audit` and `npm audit`; application image
+  build with a hardened smoke test (read-only rootfs, cap-drop ALL, uid 1000, `git` present,
+  worker routes absent from the UI port). **No third-party actions at all** (checkout is plain
+  git), `permissions: contents: read`, no `pull_request_target`, no secrets used, token passed to
+  `git fetch` through `GIT_CONFIG_*` env for that command only (never written to `.git/config`
+  nor visible to steps that run repository code), concurrency cancellation, per-job timeouts.
+- **Secret scanner** (`scripts/secret_scan.py`): shares its patterns with runtime redaction;
+  also flags personal e-mail addresses; modes: tracked files, `--staged`, `--history`; masked
+  output; reviewed fingerprints in `.secret-scan-ignore` (two synthetic test fixtures).
+  Opt-in pre-commit hook `scripts/git-hooks/pre-commit` (`git config core.hooksPath scripts/git-hooks`).
+- **Dependabot not added** on purpose: once on `main` it opens pull requests by itself, and
+  creating pull requests needs the owner's approval. Recorded as an outstanding decision.
+- **Performance test** (`tests/perf/test_perf.py`, marker `perf`): 300-file corpus through the
+  HTTP API. Development container (4 vCPU): full index 1.7 s (2,250 chunks, ~170 files/s);
+  unchanged re-index 21 ms; 5 changed files 63 ms; search p95 keyword 8 ms / vector 5 ms /
+  hybrid 12 ms; one non-streamed chat turn with retrieval ~0.37 s (dominated by the simulated
+  provider's token delay); peak RSS 110 MB. **Not** a measurement of the target laptop.
+- `requires_git` skip marker: git-dependent tests now skip (instead of failing) where git is
+  absent, and a new test checks the API answers 503 "git is not installed" rather than 500.
+- Docker sandbox tests no longer assume root (`_own()` helper); verified as uid 1001 in the
+  docker group, like a GitHub runner.
+
+**Self-audit (internal; not an independent review).** Areas reviewed and the result:
+
+| Area | Result |
+|---|---|
+| Authorization on every identifier-bearing route | New matrix test drives all 64 identifier-bearing route/method pairs as a second user with valid bodies → **finding F1** |
+| Identifiers carried in request bodies (attachments, uploads, run project/patch, tasks, patch-from-message) | Owner-scoped; covered by a new test |
+| Host header / DNS rebinding | **Finding F2** |
+| Backup archive extraction | OK: regular files only, validated names, manifest-listed, size/duplicate checks, exclusive create |
+| Token and password comparisons | OK: constant time; unknown users hash a dummy password (no timing enumeration) |
+| Serving uploaded files | OK: only raster images inline (no SVG); everything else `attachment` + `nosniff` + CSP |
+| Model output → execution / patch application | OK: no server-side path executes or applies model output; model-originated executions start `pending_approval` |
+| Error responses | OK: generic 500, validation errors do not echo submitted values |
+| Privacy routing in multi-model runs | OK: existing pre-flight, no-implicit-fallback and `local_only` tests |
+
+- **F1 (low, fixed):** any logged-in user could call `POST /api/providers/{id}/health`, making the
+  server send probes to (possibly metered) cloud providers and resetting circuit-breaker state.
+  Now admin-only and audit-logged. The matrix test fails on the old code.
+- **F2 (medium, fixed):** the UI listener accepted any `Host` header. A web page using DNS
+  rebinding could reach the loopback-bound server's unauthenticated endpoints (login attempts
+  from the victim's browser, status, the static UI). Added `HostAllowlistMiddleware`: loopback
+  names + host of `public_base_url` + `allowed_hosts`; `"*"` disables it with a config warning.
+  The worker listener is unaffected (token-authenticated, not browser-facing). Docs and config
+  examples updated.
+
+**Tests executed:**
+
+- `actionlint` 1.7.7 with shellcheck: clean.
+- Locally emulated CI steps: anonymous checkout by SHA (nothing written to `.git/config`);
+  `docker compose config` with and without the sandbox profile; image build + hardened smoke
+  test (passed except the `git --version` step: this environment builds with `APT_PACKAGES=""`);
+  `npm ci` from the lockfile + browser test resolving Playwright from `tests/e2e/node_modules`
+  with the global path removed: passed; `npm audit`: 0 vulnerabilities.
+- Python 3.11.18 container: **172 passed, 30 skipped** (git and Docker absent in that image);
+  ruff `--target-version py311` clean.
+- Docker sandbox tests as non-root uid 1001: 11 passed.
+- Full suite as root with Docker: **219 passed, 0 skipped** (includes browser, Docker and perf).
+
+**Limitations:** the workflow has not run on GitHub yet — it will on the next push; first-run
+problems specific to the hosted runner (e.g. package availability) are possible.
+`StarletteDeprecationWarning` (test client and `httpx`) is a test-only warning.
+
+**Next action:** commit and push; watch the first CI run; then the Phase 9 documentation set and
+the readiness report.
+
+## 2026-12-21 — Task 8: Documentation set, readiness report, adapter test coverage
+
+**Objective:** produce the required documentation (status, architecture decisions, test results, known
+issues, security model, provider compatibility, hardware validation, handoff, licences, security policy,
+contributing, changelog, agent instructions) and the final readiness report, each claim checked
+against the code and recorded test runs.
+
+**Relevant files:** `docs/*.md`, `README.md`, `SECURITY.md`, `CONTRIBUTING.md`, `CHANGELOG.md`,
+`AGENTS.md`, `CLAUDE.md`, `tests/integration/test_openai_compatible.py`.
+
+**Expected validation:** every factual statement traced to code, configuration or a recorded run; all
+relative links resolve; full suite green.
+
+**Self-audit finding while documenting (coverage gap, fixed):** the README claimed the
+OpenAI-compatible adapter was "tested against mocked HTTP", but no test exercised it beyond
+configuration validation. Added `tests/integration/test_openai_compatible.py` (19 tests): request
+shape and auth header from a secret reference (extra headers cannot replace it), SSE parsing with
+trailing usage, HTTP error mapping (incl. no redirect following), mid-stream errors, cancellation,
+timeouts, connection errors, model discovery incl. Ollama tags, embeddings order/count, base URL
+validation, the full registry → adapter → loopback HTTP → chat API path, bounded retries only before
+output (and none after partial output, partial text kept), and image attachments sent only to providers
+that declare `vision` (others refused up front). No adapter bug was found; the gap was coverage.
+
+**Corrections made while checking drafts against the code:** sandbox default limits (2 GB / 2 CPUs,
+not 1 GB / 1 CPU); test counts per directory; the browser walk's actual 19 steps; deployment section
+numbers; and security-model wording (no `Referer` fallback; reports and exports are not redacted; the
+backup manifest is not signed; enrollment tokens are single-use by default, up to 50 uses).
+
+**Provider research status:** the Kaggle and Colab pages could not be fetched from this environment
+(DNS blocked); the documentation says so and marks every platform limit as UNVERIFIED secondary-source
+information.
+
+**Tests executed:** full suite in the dev container: **238 passed, 0 skipped** (Docker, browser, perf
+included); ruff clean; markdown link check: 20 files, 0 broken links.
+
+**CI:** run `50712432429` on `af52a02` green — 237 passed on Python 3.12 with Docker (plus the browser
+job), 196 passed / 31 skipped on Python 3.11, secret and dependency scans clean, image smoke test passed.
+
+**Limitations:** documentation describes the code at this commit.
+
+**Next action:** owner decisions and hardware validation (see `docs/HANDOFF.md`).

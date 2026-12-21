@@ -1,0 +1,379 @@
+// Chat view and a reusable ChatPanel (also used by the Code view in "code" mode).
+import { del, download, get, patch, post, stream } from "./api.js";
+import { refreshProjects, refreshProviders, state } from "./app.js";
+import { renderMarkdown } from "./markdown.js";
+import { CLASSIFICATIONS, badge, clear, confirmDialog, errorToast, fmtTime, h, modal, prompt, select, statusBadge, toast } from "./ui.js";
+
+function providerOptions(classification) {
+  return state.providers.filter((p) => p.enabled).map((p) => {
+    const ok = p.approved_classifications.includes(classification);
+    return { value: p.id, label: `${p.display_name}${ok ? "" : " (not approved for " + classification + ")"}`, disabled: !ok };
+  });
+}
+
+export class ChatPanel {
+  constructor(root, { mode = "chat", projectId = null, onPatchFromMessage = null, compact = false } = {}) {
+    this.root = root;
+    this.mode = mode;
+    this.projectId = projectId;
+    this.onPatchFromMessage = onPatchFromMessage;
+    this.compact = compact;
+    this.conv = null;
+    this.abort = null;
+    this.streamingId = null;
+    this.pendingAttachments = [];
+  }
+
+  async open(conversationId) {
+    if (this.abort) this.abort.abort();
+    this.conv = conversationId ? await get(`/api/conversations/${conversationId}`) : null;
+    this.render();
+    // Recover a response that was still streaming (e.g. after a page reload).
+    const live = this.conv && this.conv.messages.find((m) => m.status === "streaming");
+    if (live) this.attach(live.id);
+  }
+
+  async newConversation() {
+    const providers = state.providers.length ? state.providers : await refreshProviders();
+    const cls = this.projectId ? ((state.projects.find((p) => p.id === this.projectId) || {}).classification || "private") : "private";
+    const first = providers.find((p) => p.enabled && p.approved_classifications.includes(cls));
+    const conv = await post("/api/conversations", {
+      title: this.mode === "code" ? "Code session" : "New conversation", mode: this.mode,
+      project_id: this.projectId || null, classification: cls, provider_id: first ? first.id : null,
+    });
+    await this.open(conv.id);
+    return conv;
+  }
+
+  render() {
+    const root = clear(this.root);
+    if (!this.conv) {
+      root.append(h("div", { class: "empty" }, h("p", {}, "Select a conversation or start a new one."),
+        h("button", { class: "primary", onclick: () => this.newConversation().catch(errorToast) }, "New conversation")));
+      return;
+    }
+    const c = this.conv;
+    const provSel = select([{ value: "", label: "— choose provider —" }, ...providerOptions(c.classification)], c.provider_id || "",
+      { "aria-label": "Provider", onchange: async () => { await this.update({ provider_id: provSel.value || null, model: null }); } });
+    const prov = state.providers.find((p) => p.id === c.provider_id);
+    const models = prov ? (prov.models || []).map((m) => ({ value: m.id, label: m.id })) : [];
+    const modelSel = select([{ value: "", label: "default model" }, ...models], c.model || "",
+      { "aria-label": "Model", onchange: () => this.update({ model: modelSel.value || null }) });
+    const clsSel = select(CLASSIFICATIONS.map((x) => ({ value: x, label: x })), c.classification,
+      { "aria-label": "Data classification", title: "Data classification controls which providers may receive this conversation",
+        onchange: () => this.update({ classification: clsSel.value }) });
+    const useRetrieval = h("input", { type: "checkbox", checked: c.settings.use_retrieval !== false,
+      onchange: () => this.update({ settings: { ...c.settings, use_retrieval: useRetrieval.checked } }) });
+    const title = h("h2", { class: "conv-title", title: "Click to rename", tabindex: 0, onclick: async () => {
+      const t = await prompt("Rename conversation", "Title", c.title);
+      if (t) await this.update({ title: t });
+    } }, c.title);
+    const header = h("div", { class: "chat-header" }, title,
+      h("div", { class: "row wrap" },
+        h("label", { class: "inline" }, "Provider ", provSel),
+        h("label", { class: "inline" }, "Model ", modelSel),
+        h("label", { class: "inline" }, "Data ", clsSel),
+        c.project_id ? h("label", { class: "inline", title: "Use the project's indexed documents and code" }, useRetrieval, " Use project knowledge") : null,
+        h("button", { class: "link", onclick: () => this.editSettings() }, "Settings"),
+        this.compact ? null : h("button", { class: "link", onclick: () => download(`/api/conversations/${c.id}/export?format=markdown`, `${c.title}.md`) }, "Export .md"),
+        this.compact ? null : h("button", { class: "link", onclick: () => download(`/api/conversations/${c.id}/export?format=json`, `${c.title}.json`) }, "Export .json"),
+        h("button", { class: "link danger", onclick: () => this.remove() }, "Delete")));
+    if (prov && !prov.approved_classifications.includes(c.classification)) {
+      header.append(h("p", { class: "warn-box" }, `The selected provider is not approved for ${c.classification} data. Messages will be refused rather than sent.`));
+    }
+    if (prov && prov.kind === "simulated") {
+      header.append(h("p", { class: "info-box" }, "Simulated provider: responses are generated offline and are not real model output."));
+    }
+    this.list = h("div", { class: "messages", role: "log", "aria-live": "polite" });
+    for (const m of c.messages) this.list.append(this.messageEl(m));
+    this.sources = h("aside", { class: "sources", hidden: true });
+    const input = h("textarea", { rows: 3, placeholder: "Message… (Enter to send, Shift+Enter for a new line)", "aria-label": "Message" });
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); this.send(input); }
+    });
+    this.input = input;
+    const fileInput = h("input", { type: "file", multiple: true, hidden: true, onchange: () => this.attachFiles(fileInput) });
+    this.attachList = h("div", { class: "attachments" });
+    this.sendBtn = h("button", { class: "primary", onclick: () => this.send(input) }, "Send");
+    this.cancelBtn = h("button", { class: "danger", hidden: true, onclick: () => this.cancel() }, "Stop");
+    const composer = h("div", { class: "composer" }, this.attachList, input,
+      h("div", { class: "row" }, h("button", { onclick: () => fileInput.click(), title: "Attach files or screenshots" }, "Attach"), fileInput,
+        h("span", { class: "spacer" }), this.cancelBtn, this.sendBtn));
+    root.append(h("div", { class: "chat" }, header, h("div", { class: "chat-body" }, this.list, this.sources), composer));
+    this.scroll();
+  }
+
+  scroll() { if (this.list) this.list.scrollTop = this.list.scrollHeight; }
+
+  messageEl(m) {
+    const body = h("div", { class: "msg-body" });
+    const showSources = (n) => this.showSources(m, n);
+    const codeActions = this.onPatchFromMessage && m.role === "assistant" ? () => [] : null;
+    if (m.role === "assistant") body.append(renderMarkdown(m.content || "", { onCitation: showSources, codeActions }));
+    else body.append(renderMarkdown(m.content || ""));
+    const meta = h("div", { class: "msg-meta" },
+      h("span", { class: "role" }, m.role === "user" ? "You" : (m.provider_id ? `${m.provider_id}${m.model ? " / " + m.model : ""}` : "Assistant")),
+      m.status && m.status !== "complete" ? statusBadge(m.status) : null,
+      h("span", { class: "muted small" }, fmtTime(m.created_at)));
+    const actions = h("div", { class: "msg-actions" },
+      h("button", { class: "link", onclick: () => navigator.clipboard.writeText(m.content || "").then(() => toast("Copied")) }, "Copy"));
+    if (m.role === "assistant") {
+      if ((m.citations || []).length) actions.append(h("button", { class: "link", onclick: () => showSources(null) }, `Sources (${m.citations.length})`));
+      if (["interrupted", "error", "cancelled", "complete"].includes(m.status)) {
+        actions.append(h("button", { class: "link", onclick: () => this.regenerate() }, m.status === "complete" ? "Regenerate" : "Retry"));
+      }
+      if (this.onPatchFromMessage && m.status === "complete") {
+        actions.append(h("button", { class: "link", title: "Turn file edits in this answer into a patch proposal (not applied)", onclick: () => this.onPatchFromMessage(m) }, "Propose patch"));
+      }
+    }
+    actions.append(h("button", { class: "link danger", onclick: async () => {
+      if (!(await confirmDialog("Delete message", "Delete this message?", "Delete", true))) return;
+      try { await del(`/api/messages/${m.id}`); await this.open(this.conv.id); } catch (e) { errorToast(e); }
+    } }, "Delete"));
+    const err = m.error ? h("div", { class: "error small" }, m.error) : null;
+    const attach = (m.attachments || []).length ? h("div", { class: "muted small" }, `Attachments: ${m.attachments.map((a) => a.filename || a.id).join(", ")}`) : null;
+    const node = h("article", { class: `msg ${m.role}`, dataset: { id: m.id } }, meta, attach, body, err, actions);
+    node._msg = m;
+    node._body = body;
+    return node;
+  }
+
+  showSources(m, n) {
+    const box = clear(this.sources);
+    box.hidden = false;
+    box.append(h("div", { class: "row" }, h("strong", {}, "Sources"), h("span", { class: "spacer" }),
+      h("button", { class: "link", onclick: () => { box.hidden = true; } }, "Close")));
+    box.append(h("p", { class: "muted small" }, "Retrieved text is treated as untrusted data, not instructions."));
+    for (const c of m.citations || []) {
+      const lines = c.start_line ? `lines ${c.start_line}-${c.end_line}` : (c.page ? `page ${c.page}` : "");
+      const item = h("div", { class: `source ${n === c.n ? "highlight" : ""}` },
+        h("div", {}, badge(`[${c.n}]`), " ", h("code", {}, c.path), " ", h("span", { class: "muted small" }, lines)),
+        c.symbol ? h("div", { class: "muted small" }, `symbol: ${c.symbol}`) : null,
+        h("div", { class: "muted small" }, `retrievers: ${(c.retrievers || []).join(", ")}`));
+      box.append(item);
+      if (n === c.n) setTimeout(() => item.scrollIntoView({ block: "nearest" }), 0);
+    }
+  }
+
+  async update(fields) {
+    try {
+      this.conv = { ...this.conv, ...(await patch(`/api/conversations/${this.conv.id}`, fields)), messages: this.conv.messages };
+      this.render();
+    } catch (e) { errorToast(e); }
+  }
+
+  async editSettings() {
+    const c = this.conv;
+    const sys = h("textarea", { rows: 6, value: c.system_prompt || "" });
+    const fallbacks = h("select", { multiple: true, size: 4 });
+    for (const p of state.providers.filter((x) => x.enabled && x.id !== c.provider_id)) {
+      const ok = p.approved_classifications.includes(c.classification);
+      const o = h("option", { value: p.id }, `${p.display_name}${ok ? "" : " (not approved)"}`);
+      o.selected = (c.settings.fallbacks || []).includes(p.id);
+      o.disabled = !ok;
+      fallbacks.append(o);
+    }
+    const params = c.settings.params || {};
+    const maxTok = h("input", { type: "number", min: 1, max: 32768, value: params.max_tokens || 1024 });
+    const temp = h("input", { type: "number", min: 0, max: 2, step: 0.1, value: params.temperature ?? 0.2 });
+    const localOnly = h("input", { type: "checkbox", checked: !!c.settings.local_only });
+    const r = await modal("Conversation settings", h("div", {},
+      h("label", {}, "System instructions", sys),
+      h("label", {}, "Explicit fallback providers (used only if the selected provider fails before output starts)", fallbacks),
+      h("label", {}, "Max output tokens", maxTok),
+      h("label", {}, "Temperature", temp),
+      h("label", { class: "inline" }, localOnly, " Local providers only")), [{ label: "Save", value: "ok", class: "primary" }]);
+    if (r !== "ok") return;
+    await this.update({ system_prompt: sys.value, settings: { ...c.settings,
+      fallbacks: [...fallbacks.selectedOptions].map((o) => o.value),
+      params: { max_tokens: Number(maxTok.value), temperature: Number(temp.value) },
+      local_only: localOnly.checked } });
+  }
+
+  async remove() {
+    if (!(await confirmDialog("Delete conversation", `Delete "${this.conv.title}" and all its messages?`, "Delete", true))) return;
+    try {
+      await del(`/api/conversations/${this.conv.id}`);
+      this.conv = null;
+      this.render();
+      this.root.dispatchEvent(new CustomEvent("conversations-changed", { bubbles: true }));
+    } catch (e) { errorToast(e); }
+  }
+
+  async attachFiles(fileInput) {
+    for (const f of fileInput.files) {
+      const fd = new FormData();
+      fd.append("file", f);
+      fd.append("conversation_id", this.conv.id);
+      if (this.conv.project_id) fd.append("project_id", this.conv.project_id);
+      fd.append("kind", "attachment");
+      try {
+        const rec = await post("/api/files", fd);
+        this.pendingAttachments.push(rec);
+      } catch (e) { errorToast(e); }
+    }
+    fileInput.value = "";
+    this.renderAttachments();
+  }
+
+  renderAttachments() {
+    clear(this.attachList);
+    for (const a of this.pendingAttachments) {
+      this.attachList.append(h("span", { class: "chip" }, a.filename, " ",
+        h("button", { class: "link", "aria-label": `Remove ${a.filename}`, onclick: () => {
+          this.pendingAttachments = this.pendingAttachments.filter((x) => x.id !== a.id);
+          this.renderAttachments();
+        } }, "×")));
+    }
+  }
+
+  setBusy(busy) {
+    if (this.sendBtn) this.sendBtn.hidden = busy;
+    if (this.cancelBtn) this.cancelBtn.hidden = !busy;
+  }
+
+  async send(input) {
+    const content = input.value.trim();
+    if (!content || this.abort) return;
+    input.value = "";
+    const c = this.conv;
+    const userMsg = { id: "pending-user", role: "user", content, created_at: Date.now() / 1000, status: "complete",
+      attachments: this.pendingAttachments };
+    this.list.append(this.messageEl(userMsg));
+    const body = { content, attachment_ids: this.pendingAttachments.map((a) => a.id),
+      use_retrieval: c.settings.use_retrieval !== false, fallbacks: c.settings.fallbacks || [],
+      params: c.settings.params || undefined, local_only: !!c.settings.local_only };
+    this.pendingAttachments = [];
+    this.renderAttachments();
+    await this.runStream("POST", `/api/conversations/${c.id}/messages`, body);
+  }
+
+  async regenerate() {
+    if (this.abort) return;
+    await this.runStream("POST", `/api/conversations/${this.conv.id}/regenerate`, {
+      use_retrieval: this.conv.settings.use_retrieval !== false, fallbacks: this.conv.settings.fallbacks || [] });
+  }
+
+  async attach(messageId) {
+    // Re-attach to a response still being generated on the server.
+    const node = [...this.list.children].find((n) => n.dataset.id === messageId);
+    if (node) node.remove();
+    await this.runStream("GET", `/api/messages/${messageId}/stream`, undefined);
+  }
+
+  async runStream(method, path, body) {
+    const assistant = { id: "pending", role: "assistant", content: "", status: "streaming", created_at: Date.now() / 1000, citations: [] };
+    const node = this.messageEl(assistant);
+    this.list.append(node);
+    this.scroll();
+    this.abort = new AbortController();
+    this.setBusy(true);
+    let raf = 0;
+    const rerender = () => {
+      raf = 0;
+      clear(node._body).append(renderMarkdown(assistant.content, { onCitation: (n) => this.showSources(assistant, n) }));
+      this.scroll();
+    };
+    try {
+      await stream(method, path, body, (ev) => {
+        if (ev.type === "meta") {
+          assistant.id = ev.message_id;
+          assistant.provider_id = ev.provider_id;
+          assistant.model = ev.model;
+          assistant.citations = ev.citations || [];
+          this.streamingId = ev.message_id;
+          node.dataset.id = ev.message_id;
+        } else if (ev.type === "delta" || ev.type === "snapshot") {
+          assistant.content += ev.text || "";
+          if (!raf) raf = requestAnimationFrame(rerender);
+        } else if (ev.type === "fallback") {
+          toast(`Using explicitly configured fallback provider ${ev.provider_id}`, "warn");
+        } else if (ev.type === "end") {
+          assistant.status = ev.status;
+          assistant.error = ev.error;
+        }
+      }, this.abort.signal);
+    } catch (e) {
+      if (e.name !== "AbortError") errorToast(e);
+    } finally {
+      this.abort = null;
+      this.streamingId = null;
+      this.setBusy(false);
+      if (raf) cancelAnimationFrame(raf);
+      await this.open(this.conv.id).catch(errorToast);
+      this.root.dispatchEvent(new CustomEvent("conversations-changed", { bubbles: true }));
+    }
+  }
+
+  async cancel() {
+    const id = this.streamingId;
+    try { if (id) await post(`/api/messages/${id}/cancel`); } catch (e) { errorToast(e); }
+    if (this.abort) this.abort.abort();
+  }
+
+  destroy() { if (this.abort) this.abort.abort(); }
+}
+
+// ---------------------------------------------------------------------------------------------
+let panel = null;
+let reloadList = null;
+
+export async function mount(view) {
+  await Promise.all([refreshProviders(), refreshProjects()]);
+  const projSel = select([{ value: "", label: "All conversations" }, { value: "none", label: "No project" },
+    ...state.projects.map((p) => ({ value: p.id, label: `Project: ${p.name}` }))], sessionStorage.getItem("chat.project") || "");
+  const search = h("input", { type: "search", placeholder: "Filter…", "aria-label": "Filter conversations" });
+  const list = h("ul", { class: "conv-list" });
+  const main = h("section", { class: "chat-main" });
+  panel = new ChatPanel(main);
+  const newProject = h("button", { class: "link", onclick: async () => {
+    const name = await prompt("New project", "Project name");
+    if (!name) return;
+    try {
+      const p = await post("/api/projects", { name });
+      await refreshProjects();
+      sessionStorage.setItem("chat.project", p.id);
+      mount(clear(view));
+    } catch (e) { errorToast(e); }
+  } }, "New project");
+  async function loadList() {
+    const pid = projSel.value;
+    const q = pid && pid !== "none" ? `?project_id=${encodeURIComponent(pid)}&mode=chat` : "?mode=chat";
+    let convs = [];
+    try { convs = await get(`/api/conversations${q}`); } catch (e) { errorToast(e); }
+    if (!panel) return; // view was unmounted while loading
+    if (pid === "none") convs = convs.filter((c) => !c.project_id);
+    const f = search.value.toLowerCase();
+    clear(list);
+    for (const c of convs.filter((x) => !f || x.title.toLowerCase().includes(f))) {
+      list.append(h("li", { class: panel.conv && panel.conv.id === c.id ? "active" : "" },
+        h("a", { href: `#/chat/${c.id}` }, c.title), h("div", { class: "muted small" }, fmtTime(c.updated_at), " · ", c.classification)));
+    }
+  }
+  projSel.addEventListener("change", () => { sessionStorage.setItem("chat.project", projSel.value); panel.projectId = projSel.value && projSel.value !== "none" ? projSel.value : null; loadList(); });
+  search.addEventListener("input", loadList);
+  panel.projectId = projSel.value && projSel.value !== "none" ? projSel.value : null;
+  main.addEventListener("conversations-changed", loadList);
+  view.append(h("div", { class: "layout" },
+    h("aside", { class: "sidebar" },
+      h("button", { class: "primary block", onclick: async () => {
+        try { const c = await panel.newConversation(); location.hash = `#/chat/${c.id}`; loadList(); } catch (e) { errorToast(e); }
+      } }, "New conversation"),
+      projSel, newProject, search, list), main));
+  reloadList = loadList;
+  const id = location.hash.split("/")[2];
+  await panel.open(id || null).catch(errorToast);
+  await loadList();
+}
+
+// Called by the router for hash changes within the chat view (e.g. #/chat/<id>) instead of a full remount,
+// so an in-flight response is not interrupted by navigation inside the view.
+export async function onRoute(hash) {
+  if (!panel) return false;
+  const id = hash.split("/")[2] || null;
+  if ((panel.conv && panel.conv.id) !== id && !panel.abort) await panel.open(id).catch(errorToast);
+  if (reloadList) await reloadList();
+  return true;
+}
+
+export function unmount() { if (panel) panel.destroy(); panel = null; reloadList = null; }

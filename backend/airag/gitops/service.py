@@ -1,0 +1,406 @@
+"""Git integration with defensive configuration.
+
+Imported repositories are untrusted. Git can execute commands from repository
+configuration (``core.fsmonitor``, ``core.hooksPath``, hooks, ``filter.*``,
+``diff.*.textconv``, ``core.sshCommand``, ``include.path`` …). Mitigations:
+
+* every git invocation uses an isolated ``HOME``, ``GIT_CONFIG_NOSYSTEM``,
+  ``GIT_CONFIG_GLOBAL=/dev/null`` and ``-c`` overrides that disable hooks,
+  fsmonitor, pagers, editors, external diff and credential helpers;
+* ``.git/config`` is rewritten to a minimal safe form after clone/init and
+  verified before each operation (dangerous keys -> operation refused);
+* clones use HTTPS only, an allow-listed host, a public-IP check, no
+  redirects, no submodule recursion and an empty template directory;
+* the sandbox mounts ``.git`` read-only and the file API refuses ``.git``;
+* push requires explicit confirmation, refuses protected branches, and the
+  token is passed to that single git process via ``GIT_ASKPASS`` only.
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import ipaddress
+import os
+import re
+import socket
+import subprocess
+import tempfile
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlparse
+
+from ..config import Settings
+from ..workspace.service import WorkspaceService
+
+SAFE_OVERRIDES = [
+    "core.hooksPath=/dev/null",
+    "core.fsmonitor=false",
+    "core.untrackedCache=false",
+    "core.pager=cat",
+    "core.editor=true",
+    "core.sshCommand=false",
+    "credential.helper=",
+    "protocol.allow=never",
+    "protocol.https.allow=always",
+    "protocol.file.allow=never",
+    "protocol.ext.allow=never",
+    "http.followRedirects=false",
+    "submodule.recurse=false",
+    "safe.directory=*",
+    "init.defaultBranch=main",
+    "commit.gpgSign=false",
+    "tag.gpgSign=false",
+    "gc.auto=0",
+    "maintenance.auto=false",
+]
+
+DANGEROUS_KEY_PATTERNS = [
+    "core.fsmonitor", "core.hookspath", "core.sshcommand", "core.gitproxy", "core.editor", "core.pager",
+    "core.askpass", "core.worktree", "core.attributesfile", "core.excludesfile", "core.alternaterefscommand",
+    "filter.*", "diff.*.command", "diff.*.textconv", "diff.external", "merge.*.driver", "include.*",
+    "includeif.*", "credential.*", "uploadpack.*", "receive.*", "sequence.editor", "gpg.*", "http.*proxy*",
+    "http.sslcainfo", "http.sslverify", "url.*.insteadof", "url.*.pushinsteadof", "remote.*.uploadpack",
+    "remote.*.receivepack", "remote.*.proxy", "remote.*.vcs", "fetch.fsck*", "transfer.fsck*", "pager.*",
+    "alias.*", "sendemail.*", "instaweb.*", "web.browser", "browser.*", "mergetool.*", "difftool.*",
+    "status.*", "safe.*", "extensions.worktreeconfig",
+]
+
+
+class GitError(Exception):
+    def __init__(self, message: str, status: int = 400) -> None:
+        super().__init__(message)
+        self.message = message
+        self.status = status
+
+
+def _matches(key: str, patterns: list[str]) -> bool:
+    k = key.lower()
+    return any(fnmatch.fnmatch(k, p) for p in patterns)
+
+
+class GitService:
+    def __init__(self, settings: Settings, ws: WorkspaceService) -> None:
+        self.settings = settings
+        self.ws = ws
+        self._home = tempfile.mkdtemp(prefix="airag-git-home-")
+        self._template = tempfile.mkdtemp(prefix="airag-git-template-")
+
+    # -- low-level runner -----------------------------------------------------------------------
+    def _env(self, extra: dict[str, str] | None = None) -> dict[str, str]:
+        env = {
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+            "HOME": self._home,
+            "XDG_CONFIG_HOME": self._home,
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_TERMINAL_PROMPT": "0",
+            "GIT_ASKPASS": "/bin/false",
+            "SSH_ASKPASS": "/bin/false",
+            "GIT_SSH_COMMAND": "false",
+            "GIT_PROTOCOL_FROM_USER": "0",
+            "GIT_ALLOW_PROTOCOL": "https",
+            "GIT_OPTIONAL_LOCKS": "0",
+            "GIT_ATTR_NOSYSTEM": "1",
+            "GIT_NO_REPLACE_OBJECTS": "1",
+            "GIT_TEMPLATE_DIR": self._template,
+            "LANG": "C.UTF-8",
+            "LC_ALL": "C.UTF-8",
+        }
+        if self.settings.git_allow_local_remotes:
+            env["GIT_ALLOW_PROTOCOL"] = "https:file"
+        if extra:
+            env.update(extra)
+        return env
+
+    def _git(self, cwd: str | None, args: list[str], *, timeout: int = 60, extra_env: dict[str, str] | None = None,
+             check: bool = True, max_output: int = 2_000_000) -> str:
+        overrides = list(SAFE_OVERRIDES)
+        if self.settings.git_allow_local_remotes:
+            overrides = [o for o in overrides if not o.startswith("protocol.file.allow")] + ["protocol.file.allow=always"]
+        cmd = ["git"]
+        for o in overrides:
+            cmd += ["-c", o]
+        cmd += args
+        try:
+            p = subprocess.run(cmd, cwd=cwd, env=self._env(extra_env), capture_output=True, timeout=timeout,
+                               check=False, stdin=subprocess.DEVNULL)
+        except subprocess.TimeoutExpired as exc:
+            raise GitError("git operation timed out", 504) from exc
+        except FileNotFoundError as exc:
+            raise GitError("git is not installed on the server", 503) from exc
+        out = p.stdout[:max_output].decode("utf-8", "replace")
+        if check and p.returncode != 0:
+            err = p.stderr.decode("utf-8", "replace")[-800:]
+            raise GitError(f"git {args[0]} failed: {err.strip()}", 400)
+        return out
+
+    def _repo(self, project_id: str) -> str:
+        root = self.ws.ensure(project_id)
+        gd = Path(root) / ".git"
+        if gd.is_symlink() or (gd.exists() and not gd.is_dir()):
+            raise GitError(".git is not a directory (refusing to operate)", 400)
+        if not gd.is_dir():
+            raise GitError("workspace is not a git repository", 404)
+        self.verify_config(project_id)
+        return root
+
+    # -- config hardening ---------------------------------------------------------------------------
+    def config_entries(self, root: str) -> list[tuple[str, str]]:
+        out = self._git(root, ["config", "--local", "--no-includes", "--list", "-z"], check=False)
+        entries = []
+        for item in out.split("\x00"):
+            if not item:
+                continue
+            k, _, v = item.partition("\n")
+            entries.append((k, v))
+        return entries
+
+    def verify_config(self, project_id: str) -> None:
+        root = self.ws.root(project_id)
+        bad = [k for k, _ in self.config_entries(root) if _matches(k, DANGEROUS_KEY_PATTERNS)]
+        if bad:
+            raise GitError(f"repository configuration contains unsafe keys {sorted(set(bad))[:10]};"
+                           " use 'sanitize' to reset it", 409)
+        hooks = Path(root) / ".git" / "hooks"
+        if hooks.is_dir():
+            for h in hooks.iterdir():
+                if not h.name.endswith(".sample"):
+                    raise GitError("repository contains active hooks; use 'sanitize' to remove them", 409)
+
+    def sanitize(self, project_id: str) -> dict[str, Any]:
+        """Rewrite .git/config to a minimal safe config and remove hooks/info/attributes."""
+        root = self.ws.ensure(project_id)
+        gd = Path(root) / ".git"
+        if not gd.is_dir() or gd.is_symlink():
+            raise GitError("workspace is not a git repository", 404)
+        keep: list[tuple[str, str]] = []
+        for k, v in self.config_entries(root):
+            kl = k.lower()
+            if re.fullmatch(r"remote\.[a-z0-9._-]+\.(url|fetch|pushurl)", kl) or \
+               re.fullmatch(r"branch\.[^\s]+\.(remote|merge)", kl) or kl in ("user.name", "user.email"):
+                if kl.endswith(("url", "pushurl")) and not self._remote_url_ok(v):
+                    continue
+                keep.append((k, v))
+        lines = ["[core]", "\trepositoryformatversion = 0", "\tfilemode = true", "\tbare = false",
+                 "\tlogallrefupdates = true"]
+        cfg = gd / "config"
+        tmp = gd / "config.airag-tmp"
+        tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        os.replace(tmp, cfg)
+        for k, v in keep:
+            self._git(root, ["config", "--local", k, v], check=False)
+        removed = []
+        hooks = gd / "hooks"
+        if hooks.is_dir() and not hooks.is_symlink():
+            for h in hooks.iterdir():
+                if not h.name.endswith(".sample"):
+                    if h.is_dir() and not h.is_symlink():
+                        continue
+                    h.unlink()
+                    removed.append(h.name)
+        for p in (gd / "info" / "attributes", gd / "info" / "sparse-checkout"):
+            if p.exists() and not p.is_dir():
+                p.unlink()
+        return {"kept_keys": [k for k, _ in keep], "removed_hooks": removed}
+
+    # -- URL policy -----------------------------------------------------------------------------
+    def _remote_url_ok(self, url: str) -> bool:
+        try:
+            self.check_remote_url(url, resolve=False)
+            return True
+        except GitError:
+            return False
+
+    def check_remote_url(self, url: str, *, resolve: bool = True) -> str:
+        if self.settings.git_allow_local_remotes and (url.startswith("/") or url.startswith("file://")):
+            return url
+        p = urlparse(url)
+        if p.scheme != "https" or not p.hostname:
+            raise GitError("only https:// remote URLs are allowed")
+        if p.username or p.password:
+            raise GitError("credentials must not be embedded in remote URLs")
+        host = p.hostname.lower()
+        if host not in [h.lower() for h in self.settings.git_allowed_hosts]:
+            raise GitError(f"host {host!r} is not in git_allowed_hosts")
+        if resolve:
+            try:
+                infos = socket.getaddrinfo(host, 443, proto=socket.IPPROTO_TCP)
+            except OSError as exc:
+                raise GitError(f"cannot resolve {host}") from exc
+            for info in infos:
+                ip = ipaddress.ip_address(info[4][0])
+                if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast \
+                        or ip.is_unspecified:
+                    raise GitError(f"{host} resolves to a non-public address; refusing (SSRF protection)")
+        return url
+
+    # -- operations ------------------------------------------------------------------------------
+    def init(self, project_id: str) -> dict[str, Any]:
+        root = self.ws.ensure(project_id)
+        if (Path(root) / ".git").exists():
+            raise GitError("already a git repository", 409)
+        self._git(root, ["init", "-q", f"--template={self._template}"])
+        self.sanitize(project_id)
+        return self.status(project_id)
+
+    def clone(self, project_id: str, url: str, branch: str | None = None) -> dict[str, Any]:
+        root = self.ws.ensure(project_id)
+        if any(Path(root).iterdir()):
+            raise GitError("workspace must be empty to clone into it", 409)
+        self.check_remote_url(url)
+        args = ["clone", "--no-recurse-submodules", f"--template={self._template}", "--depth", "50",
+                "--no-tags", "-q"]
+        if branch:
+            if not re.fullmatch(r"[A-Za-z0-9._/-]{1,200}", branch) or branch.startswith("-"):
+                raise GitError("invalid branch name")
+            args += ["--branch", branch]
+        args += ["--", url, root]
+        self._git(None, args, timeout=600)
+        self.sanitize(project_id)
+        return self.status(project_id)
+
+    def status(self, project_id: str) -> dict[str, Any]:
+        root = self._repo(project_id)
+        out = self._git(root, ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=normal"])
+        branch, upstream, ahead, behind, head = None, None, 0, 0, None
+        files = []
+        for rec in out.split("\x00"):
+            if rec.startswith("# branch.head "):
+                branch = rec[len("# branch.head "):]
+            elif rec.startswith("# branch.oid "):
+                head = rec[len("# branch.oid "):]
+            elif rec.startswith("# branch.upstream "):
+                upstream = rec[len("# branch.upstream "):]
+            elif rec.startswith("# branch.ab "):
+                m = re.match(r"# branch.ab \+(\d+) -(\d+)", rec)
+                if m:
+                    ahead, behind = int(m.group(1)), int(m.group(2))
+            elif rec[:2] in ("1 ", "2 "):
+                parts = rec.split(" ")
+                files.append({"path": parts[-1], "xy": parts[1]})
+            elif rec.startswith("? "):
+                files.append({"path": rec[2:], "xy": "??"})
+        return {"branch": branch, "head": head, "upstream": upstream, "ahead": ahead, "behind": behind,
+                "files": files[:2000], "clean": not files}
+
+    def log(self, project_id: str, limit: int = 50) -> list[dict[str, Any]]:
+        root = self._repo(project_id)
+        out = self._git(root, ["log", f"-n{max(1, min(limit, 500))}", "--no-show-signature",
+                               "--format=%H%x1f%an%x1f%ae%x1f%at%x1f%s%x1e"], check=False)
+        commits = []
+        for rec in out.split("\x1e"):
+            rec = rec.strip()
+            if not rec:
+                continue
+            h, an, ae, at, s = (rec.split("\x1f") + [""] * 5)[:5]
+            commits.append({"sha": h, "author": an, "email": ae, "time": int(at or 0), "subject": s})
+        return commits
+
+    def branches(self, project_id: str) -> list[dict[str, Any]]:
+        root = self._repo(project_id)
+        out = self._git(root, ["for-each-ref", "--format=%(refname:short)%1f%(objectname)%1f%(HEAD)",
+                               "refs/heads"])
+        res = []
+        for line in out.splitlines():
+            name, sha, head = (line.split("\x1f") + ["", "", ""])[:3]
+            res.append({"name": name, "sha": sha, "current": head.strip() == "*",
+                        "protected": self.is_protected(name)})
+        return res
+
+    def diff(self, project_id: str, *, staged: bool = False, path: str | None = None) -> str:
+        root = self._repo(project_id)
+        args = ["diff", "--no-ext-diff", "--no-textconv", "--no-color"]
+        if staged:
+            args.append("--cached")
+        if path:
+            from ..workspace.safefs import normalize_rel
+
+            args += ["--", normalize_rel(path)]
+        return self._git(root, args)
+
+    def is_protected(self, branch: str) -> bool:
+        return any(fnmatch.fnmatch(branch, p) for p in self.settings.git_protected_branches)
+
+    def _valid_branch(self, name: str) -> str:
+        if not re.fullmatch(r"[A-Za-z0-9._/-]{1,200}", name) or name.startswith(("-", "/")) or ".." in name \
+                or name.endswith((".lock", "/", ".")):
+            raise GitError("invalid branch name")
+        return name
+
+    def create_branch(self, project_id: str, name: str, checkout: bool = True) -> dict[str, Any]:
+        root = self._repo(project_id)
+        name = self._valid_branch(name)
+        if checkout:
+            self._git(root, ["switch", "-c", name])
+        else:
+            self._git(root, ["branch", "--", name])
+        return self.status(project_id)
+
+    def checkout(self, project_id: str, name: str) -> dict[str, Any]:
+        root = self._repo(project_id)
+        name = self._valid_branch(name)
+        st = self.status(project_id)
+        if not st["clean"]:
+            raise GitError("working tree has uncommitted changes; commit or discard them first", 409)
+        self._git(root, ["switch", "--no-guess", name])
+        return self.status(project_id)
+
+    def commit(self, project_id: str, message: str, *, paths: list[str] | None = None, author_name: str = "",
+               author_email: str = "") -> dict[str, Any]:
+        root = self._repo(project_id)
+        if not message.strip() or len(message) > 10000:
+            raise GitError("commit message required (max 10000 chars)")
+        from ..workspace.safefs import normalize_rel
+
+        if paths:
+            self._git(root, ["add", "--", *[normalize_rel(p) for p in paths]])
+        else:
+            self._git(root, ["add", "-A"])
+        name = author_name or "airag user"
+        email = author_email or "airag@localhost.invalid"
+        env = {"GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": email, "GIT_COMMITTER_NAME": name,
+               "GIT_COMMITTER_EMAIL": email}
+        self._git(root, ["commit", "-q", "--no-verify", "-m", message], extra_env=env)
+        return {"commit": self.log(project_id, 1)[0], "status": self.status(project_id)}
+
+    def push(self, project_id: str, branch: str, *, confirm: bool, remote: str = "origin") -> dict[str, Any]:
+        if not confirm:
+            raise GitError("push requires explicit confirmation", 400)
+        root = self._repo(project_id)
+        branch = self._valid_branch(branch)
+        if self.is_protected(branch):
+            raise GitError(f"refusing to push to protected branch {branch!r}", 403)
+        if not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", remote):
+            raise GitError("invalid remote name")
+        url = self._git(root, ["remote", "get-url", "--", remote]).strip()
+        self.check_remote_url(url)
+        token = os.environ.get(self.settings.git_push_token_env, "")
+        extra: dict[str, str] = {}
+        askpass = None
+        if url.startswith("https://"):
+            if not token:
+                raise GitError(f"no push credential configured ({self.settings.git_push_token_env})", 400)
+            fd, askpass = tempfile.mkstemp(prefix="airag-askpass-", dir=self._home)
+            with os.fdopen(fd, "w") as fh:
+                fh.write('#!/bin/sh\ncase "$1" in\n  Username*) echo "x-access-token" ;;\n'
+                         '  *) printf "%s\\n" "$AIRAG_PUSH_TOKEN" ;;\nesac\n')
+            os.chmod(askpass, 0o700)
+            extra = {"GIT_ASKPASS": askpass, "AIRAG_PUSH_TOKEN": token}
+        try:
+            self._git(root, ["push", "--no-verify", "--", remote, f"refs/heads/{branch}:refs/heads/{branch}"],
+                      timeout=300, extra_env=extra)
+        finally:
+            if askpass:
+                os.unlink(askpass)
+        return {"ok": True, "remote": remote, "branch": branch}
+
+    def pr_draft(self, project_id: str, base: str, head: str) -> dict[str, Any]:
+        """Prepare (not create) pull-request text from commits between base and head."""
+        root = self._repo(project_id)
+        self._valid_branch(base)
+        self._valid_branch(head)
+        out = self._git(root, ["log", "--format=- %s", f"{base}..{head}", "--"], check=False)
+        stat = self._git(root, ["diff", "--no-ext-diff", "--no-textconv", "--stat", f"{base}...{head}", "--"],
+                         check=False)
+        return {"title": f"Changes from {head}", "body": f"## Commits\n\n{out}\n## Files\n\n```\n{stat}```\n",
+                "note": "Draft only. Creating the pull request requires a separate, explicit user action."}

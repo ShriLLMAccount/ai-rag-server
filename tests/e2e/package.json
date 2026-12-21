@@ -1,0 +1,9 @@
+{
+  "name": "airag-e2e",
+  "private": true,
+  "description": "Pinned Node.js dependencies for the browser end-to-end test (tests/e2e/ui_walk.cjs).",
+  "license": "MIT",
+  "dependencies": {
+    "playwright": "1.63.0"
+  }
+}

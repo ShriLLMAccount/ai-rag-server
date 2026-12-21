@@ -1,0 +1,206 @@
+"""Per-project workspace management (files under ``<data>/workspaces/<project_id>``)."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import stat
+from pathlib import Path
+from typing import Any
+
+from ..config import Settings
+from ..db import Database
+from . import safefs
+from .archives import ArchiveLimits, ImportReport, export_zip, import_archive
+from .safefs import PathError
+
+MAX_EDIT_BYTES = 5 * 1024 * 1024
+
+
+class WorkspaceError(Exception):
+    def __init__(self, message: str, status: int = 400) -> None:
+        super().__init__(message)
+        self.message = message
+        self.status = status
+
+
+def sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def is_binary(data: bytes) -> bool:
+    return b"\x00" in data[:8192]
+
+
+class WorkspaceService:
+    def __init__(self, db: Database, settings: Settings) -> None:
+        self.db = db
+        self.settings = settings
+        self.base = settings.workspaces_dir
+
+    def root(self, project_id: str) -> str:
+        if not project_id.startswith("p_") or not project_id[2:].isalnum():
+            raise WorkspaceError("invalid project id", 400)
+        return str(self.base / project_id)
+
+    def ensure(self, project_id: str) -> str:
+        r = self.root(project_id)
+        p = Path(r)
+        if p.is_symlink():
+            raise WorkspaceError("workspace root is a symlink", 500)
+        p.mkdir(mode=0o755, exist_ok=True)
+        return r
+
+    def quota_bytes(self) -> int:
+        return self.settings.sandbox.workspace_quota_mb * 1024 * 1024
+
+    # -- browsing ----------------------------------------------------------------------
+    def tree(self, project_id: str, sub: str = "", max_entries: int = 5000) -> list[dict[str, Any]]:
+        root = self.ensure(project_id)
+        try:
+            sub = safefs.normalize_rel(sub, allow_empty=True, allow_git=False) if sub else ""
+        except PathError as exc:
+            raise WorkspaceError(str(exc)) from exc
+        out = []
+        for rel, typ, st in safefs.walk(root, sub, max_entries=max_entries,
+                                        skip_dirs={".git", "node_modules", "__pycache__", ".venv"}):
+            if rel == ".git" or rel.startswith(".git/"):
+                if rel == ".git":
+                    out.append({"path": rel, "type": "dir", "size": 0, "mtime": st.st_mtime, "readonly": True})
+                continue
+            out.append({"path": rel, "type": typ, "size": st.st_size if typ == "file" else 0, "mtime": st.st_mtime,
+                        "executable": bool(st.st_mode & stat.S_IXUSR) if typ == "file" else False})
+        return out
+
+    def read(self, project_id: str, path: str) -> dict[str, Any]:
+        root = self.ensure(project_id)
+        try:
+            rel = safefs.normalize_rel(path)
+            data = safefs.read_file(root, rel, MAX_EDIT_BYTES)
+        except PathError as exc:
+            raise WorkspaceError(str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise WorkspaceError("file not found", 404) from exc
+        if is_binary(data):
+            return {"path": rel, "binary": True, "size": len(data), "sha256": sha256(data), "content": None}
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            return {"path": rel, "binary": True, "size": len(data), "sha256": sha256(data), "content": None}
+        return {"path": rel, "binary": False, "size": len(data), "sha256": sha256(data), "content": text}
+
+    def read_bytes(self, project_id: str, path: str, max_bytes: int = MAX_EDIT_BYTES) -> bytes:
+        root = self.ensure(project_id)
+        try:
+            return safefs.read_file(root, safefs.normalize_rel(path), max_bytes)
+        except PathError as exc:
+            raise WorkspaceError(str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise WorkspaceError("file not found", 404) from exc
+
+    def current_hash(self, project_id: str, path: str) -> str | None:
+        """SHA-256 of the file, or None if it does not exist."""
+        root = self.ensure(project_id)
+        try:
+            return sha256(safefs.read_file(root, safefs.normalize_rel(path), MAX_EDIT_BYTES * 4))
+        except FileNotFoundError:
+            return None
+        except PathError as exc:
+            raise WorkspaceError(str(exc)) from exc
+
+    def _check_quota(self, root: str, adding: int) -> None:
+        if safefs.tree_size(root) + adding > self.quota_bytes():
+            raise WorkspaceError("workspace storage quota exceeded", 507)
+
+    # -- editing (direct user edits) ------------------------------------------------------
+    def write(self, project_id: str, path: str, content: str | bytes, *, expected_sha256: str | None = None,
+              create: bool = True) -> dict[str, Any]:
+        root = self.ensure(project_id)
+        data = content.encode("utf-8") if isinstance(content, str) else content
+        if len(data) > MAX_EDIT_BYTES:
+            raise WorkspaceError("file too large for the editor", 413)
+        try:
+            rel = safefs.normalize_rel(path)
+            if expected_sha256 is not None:
+                cur = self.current_hash(project_id, rel)
+                if cur != expected_sha256:
+                    raise WorkspaceError("file changed since it was loaded (conflict)", 409)
+            elif not create and not safefs.exists(root, rel):
+                raise WorkspaceError("file not found", 404)
+            self._check_quota(root, len(data))
+            mode = 0o644
+            try:
+                st = safefs.lstat(root, rel)
+                if st.st_mode & stat.S_IXUSR:
+                    mode = 0o755
+            except FileNotFoundError:
+                pass
+            safefs.write_file(root, rel, data, mode=mode)
+        except PathError as exc:
+            raise WorkspaceError(str(exc)) from exc
+        return {"path": rel, "size": len(data), "sha256": sha256(data)}
+
+    def put_bytes(self, project_id: str, path: str, data: bytes, max_bytes: int) -> dict[str, Any]:
+        """Store an uploaded file (binary allowed) inside the workspace."""
+        root = self.ensure(project_id)
+        if len(data) > max_bytes:
+            raise WorkspaceError("file too large", 413)
+        try:
+            rel = safefs.normalize_rel(path)
+            self._check_quota(root, len(data))
+            safefs.write_file(root, rel, data)
+        except PathError as exc:
+            raise WorkspaceError(str(exc)) from exc
+        return {"path": rel, "size": len(data), "sha256": sha256(data)}
+
+    def mkdir(self, project_id: str, path: str) -> None:
+        root = self.ensure(project_id)
+        try:
+            safefs.mkdir(root, safefs.normalize_rel(path))
+        except PathError as exc:
+            raise WorkspaceError(str(exc)) from exc
+
+    def delete(self, project_id: str, path: str) -> None:
+        root = self.ensure(project_id)
+        try:
+            safefs.delete(root, safefs.normalize_rel(path))
+        except PathError as exc:
+            raise WorkspaceError(str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise WorkspaceError("not found", 404) from exc
+
+    def rename(self, project_id: str, src: str, dst: str) -> None:
+        root = self.ensure(project_id)
+        try:
+            safefs.rename(root, safefs.normalize_rel(src), safefs.normalize_rel(dst))
+        except PathError as exc:
+            raise WorkspaceError(str(exc)) from exc
+        except FileExistsError as exc:
+            raise WorkspaceError("destination exists", 409) from exc
+        except FileNotFoundError as exc:
+            raise WorkspaceError("not found", 404) from exc
+
+    # -- archives ----------------------------------------------------------------------
+    def import_archive(self, project_id: str, archive: Path, *, prefix: str = "", overwrite: bool = False
+                       ) -> ImportReport:
+        root = self.ensure(project_id)
+        s = self.settings
+        limits = ArchiveLimits(max_files=s.max_zip_files, max_total_bytes=s.max_zip_uncompressed_mb * 1024 * 1024,
+                               max_file_bytes=min(100, s.max_zip_uncompressed_mb) * 1024 * 1024,
+                               max_ratio=s.max_zip_ratio)
+        current = safefs.tree_size(root)
+        limits.max_total_bytes = min(limits.max_total_bytes, max(0, self.quota_bytes() - current))
+        return import_archive(root, archive, prefix=prefix, overwrite=overwrite, limits=limits)
+
+    def export(self, project_id: str, sub: str = "", include_git: bool = False):
+        root = self.ensure(project_id)
+        return export_zip(root, sub, include_git=include_git, max_total_bytes=self.quota_bytes() * 2)
+
+    def usage(self, project_id: str) -> dict[str, int]:
+        root = self.ensure(project_id)
+        return {"bytes": safefs.tree_size(root), "quota_bytes": self.quota_bytes()}
+
+    def host_path(self, project_id: str) -> str:
+        """Path of the workspace as seen by the Docker daemon (for bind mounts)."""
+        hr = self.settings.sandbox.host_workspace_root
+        return os.path.join(hr, project_id) if hr else self.root(project_id)

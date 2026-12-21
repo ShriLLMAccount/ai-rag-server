@@ -1,0 +1,158 @@
+"""SQLite persistence layer (WAL mode).
+
+Design notes:
+
+* One SQLite file holds all application state. WAL mode allows concurrent
+  readers with a single writer; ``busy_timeout`` absorbs short write waits.
+* Connections are cached per thread. FastAPI runs sync work in a thread pool
+  and async handlers on the event loop thread; each gets its own connection.
+* Write transactions use ``BEGIN IMMEDIATE`` so lock upgrades cannot deadlock.
+* Backups must use :meth:`Database.backup_to` (SQLite online backup API),
+  never a raw file copy of a live database.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import sqlite3
+import threading
+import time
+import uuid
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+
+def new_id(prefix: str = "") -> str:
+    return f"{prefix}{uuid.uuid4().hex}"
+
+
+def now() -> float:
+    return time.time()
+
+
+def dumps(value: Any) -> str:
+    return json.dumps(value, separators=(",", ":"), sort_keys=True, default=str)
+
+
+def loads(value: str | None, default: Any = None) -> Any:
+    if value is None or value == "":
+        return default
+    return json.loads(value)
+
+
+class Database:
+    def __init__(self, path: Path | str, *, timeout_s: float = 10.0) -> None:
+        self.path = str(path)
+        self.timeout_s = timeout_s
+        self._local = threading.local()
+        self._all: list[sqlite3.Connection] = []
+        self._lock = threading.Lock()
+        self._closed = False
+
+    # -- connection management -------------------------------------------
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(
+            self.path,
+            timeout=self.timeout_s,
+            isolation_level=None,  # explicit transaction control
+            check_same_thread=False,
+        )
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA synchronous=NORMAL")
+        conn.execute("PRAGMA foreign_keys=ON")
+        conn.execute(f"PRAGMA busy_timeout={int(self.timeout_s * 1000)}")
+        conn.execute("PRAGMA temp_store=MEMORY")
+        return conn
+
+    @property
+    def conn(self) -> sqlite3.Connection:
+        if self._closed:
+            raise RuntimeError("database is closed")
+        c = getattr(self._local, "conn", None)
+        if c is None:
+            c = self._connect()
+            self._local.conn = c
+            with self._lock:
+                self._all.append(c)
+        return c
+
+    def close(self) -> None:
+        self._closed = True
+        with self._lock:
+            for c in self._all:
+                with contextlib.suppress(Exception):
+                    c.close()
+            self._all.clear()
+        self._local = threading.local()
+
+    # -- transactions ------------------------------------------------------
+    @contextlib.contextmanager
+    def tx(self) -> Iterator[sqlite3.Connection]:
+        """Write transaction (BEGIN IMMEDIATE). Nested use joins the outer one."""
+        c = self.conn
+        depth = getattr(self._local, "depth", 0)
+        if depth > 0:
+            self._local.depth = depth + 1
+            try:
+                yield c
+            finally:
+                self._local.depth -= 1
+            return
+        c.execute("BEGIN IMMEDIATE")
+        self._local.depth = 1
+        try:
+            yield c
+        except BaseException:
+            self._local.depth = 0
+            with contextlib.suppress(Exception):
+                c.execute("ROLLBACK")
+            raise
+        else:
+            self._local.depth = 0
+            c.execute("COMMIT")
+
+    # -- helpers -----------------------------------------------------------
+    def execute(self, sql: str, params: Any = ()) -> sqlite3.Cursor:
+        if getattr(self._local, "depth", 0) > 0:
+            return self.conn.execute(sql, params)
+        with self.tx() as c:
+            return c.execute(sql, params)
+
+    def query(self, sql: str, params: Any = ()) -> list[sqlite3.Row]:
+        return self.conn.execute(sql, params).fetchall()
+
+    def one(self, sql: str, params: Any = ()) -> sqlite3.Row | None:
+        return self.conn.execute(sql, params).fetchone()
+
+    def scalar(self, sql: str, params: Any = (), default: Any = None) -> Any:
+        row = self.conn.execute(sql, params).fetchone()
+        return default if row is None else row[0]
+
+    def backup_to(self, dest: Path | str) -> None:
+        """WAL-consistent online backup using the SQLite backup API."""
+        dest_conn = sqlite3.connect(str(dest))
+        try:
+            src = self._connect()
+            try:
+                src.backup(dest_conn)
+            finally:
+                src.close()
+            dest_conn.execute("PRAGMA journal_mode=DELETE")
+        finally:
+            dest_conn.close()
+
+    def integrity_check(self) -> str:
+        return str(self.scalar("PRAGMA integrity_check", default="unknown"))
+
+
+def row_to_dict(row: sqlite3.Row | None, json_fields: tuple[str, ...] = ()) -> dict[str, Any] | None:
+    if row is None:
+        return None
+    d = dict(row)
+    for f in json_fields:
+        if f in d:
+            d[f] = loads(d[f], default=None)
+    return d
