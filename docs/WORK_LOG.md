@@ -453,3 +453,18 @@ loopback, 12 diagnostics; live local (real llama.cpp + nomic embeddings): 5 pass
 **Limitations.** Gemini/Ollama/OpenRouter fixtures follow documentation as remembered, not captures; no live external
 service contacted. `tools`/`json_mode` are deliberately reported as not implemented.
 **Next action.** Embedding profile/consistency, hybrid ranking, evaluation with real embeddings.
+
+### Task 3 — semantic retrieval, embedding consistency, evaluation (done)
+
+**Objective.** Genuine optional semantic embeddings without a heavy dependency; never compare incompatible vectors;
+safe interrupted re-embedding; explainable hybrid ranking; reproducible evaluation with a real embedding model.
+**Changes.** Migration `0002_embedding_profiles.sql` (per-document `embedding_key`, stored profile; backfill from RC2
+vectors); `EmbeddingProfile` (provider, model, revision, declared dimensions, normalisation, prefixes, truncation, text
+format → fingerprint in the vector key); document/query prefixes; vector validation (finite, consistent, declared and
+previously seen dimensions); per-document resumable re-embedding (the index names the new model only when every document
+is accounted for; partial indexes are never searched); `vector_coverage`; loud dimension/coverage notes in `vector_skipped`;
+weighted RRF, optional path/symbol boost, optional cosine floor (all default off); index route returns 502 with a
+resumable message instead of an unhandled 500 when the embedder fails; Tideline dataset + `scripts/eval_retrieval_semantic.py`.
+**Tests executed.** 16 consistency tests, 5 offline Tideline guard tests; evaluation run with real nomic-embed-text-v1.5.
+**Limitations.** Tiny synthetic datasets, one model, dev-container hardware; see SEMANTIC_RETRIEVAL_EVALUATION.md.
+**Next action.** End-to-end RAG with the real LLM + real embeddings; then notebooks, policy review, batch workflow.

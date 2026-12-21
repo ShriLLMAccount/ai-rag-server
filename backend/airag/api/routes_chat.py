@@ -18,6 +18,8 @@ from ..core.audit import audit
 from ..core.chat import ChatError, SendOptions
 from ..core.files import FileStore, UploadError
 from ..db import dumps, loads, new_id, now
+from ..providers.base import ProviderError
+from ..retrieval.embeddings import EmbeddingConsistencyError
 from .deps import current_user, get_ctx, owned_project
 
 router = APIRouter(prefix="/api", tags=["chat"])
@@ -498,9 +500,16 @@ async def index_project(project_id: str, request: Request, force: bool = False,
                         user: User = Depends(current_user)) -> dict:
     ctx = get_ctx(request)
     owned_project(ctx, user.id, project_id)
-    if force:
-        return await ctx.retrieval.reindex(project_id)
-    return await ctx.retrieval.index_project(project_id)
+    try:
+        if force:
+            return await ctx.retrieval.reindex(project_id)
+        return await ctx.retrieval.index_project(project_id)
+    except (ProviderError, EmbeddingConsistencyError) as exc:
+        # The embedding backend failed or answered with vectors that must not be stored. Say so plainly; keyword
+        # search over what is already indexed keeps working and a repeated index run resumes where this one stopped.
+        msg = exc.message if isinstance(exc, ProviderError) else str(exc)
+        raise HTTPException(status_code=502, detail={"message": f"indexing stopped: {msg[:300]}",
+                                                     "resumable": True}) from exc
 
 
 @router.get("/projects/{project_id}/index")

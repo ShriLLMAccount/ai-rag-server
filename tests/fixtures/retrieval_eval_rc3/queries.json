@@ -1,0 +1,297 @@
+[
+ {
+  "id": "kw-const",
+  "category": "exact keyword",
+  "query": "STALE_PING_SECONDS",
+  "expect": [
+   "src/tracking/location_updates.py"
+  ]
+ },
+ {
+  "id": "kw-func",
+  "category": "exact keyword",
+  "query": "apply_fuel_surcharge",
+  "expect": [
+   "src/billing/surcharge_rules.py"
+  ]
+ },
+ {
+  "id": "kw-func2",
+  "category": "exact keyword",
+  "query": "rotate_api_token",
+  "expect": [
+   "src/security/api_tokens.py"
+  ]
+ },
+ {
+  "id": "kw-class",
+  "category": "exact keyword",
+  "query": "SlidingWindowLimiter",
+  "expect": [
+   "src/security/rate_limiter.py"
+  ]
+ },
+ {
+  "id": "syn-late-pings",
+  "category": "synonyms / paraphrase",
+  "query": "ignore tracker messages that arrived too late",
+  "expect": [
+   "src/tracking/location_updates.py"
+  ]
+ },
+ {
+  "id": "syn-eta",
+  "category": "synonyms / paraphrase",
+  "query": "how long until the truck gets there",
+  "expect": [
+   "src/tracking/eta_estimator.py"
+  ]
+ },
+ {
+  "id": "syn-refund",
+  "category": "synonyms / paraphrase",
+  "query": "reimburse a customer for broken goods",
+  "expect": [
+   "src/billing/credit_notes.py"
+  ]
+ },
+ {
+  "id": "syn-hub",
+  "category": "synonyms / paraphrase",
+  "query": "pick the nearest warehouse with spare unloading space",
+  "expect": [
+   "src/routing/hub_selector.py"
+  ]
+ },
+ {
+  "id": "syn-throttle",
+  "category": "synonyms / paraphrase",
+  "query": "limit how many calls one client can make per minute",
+  "expect": [
+   "src/security/rate_limiter.py"
+  ]
+ },
+ {
+  "id": "syn-delete-old",
+  "category": "synonyms / paraphrase",
+  "query": "when does old shipment data get erased",
+  "expect": [
+   "src/storage/retention.py",
+   "docs/privacy_summary.md",
+   "config/tideline.toml"
+  ]
+ },
+ {
+  "id": "con-diesel",
+  "category": "conceptual terminology",
+  "query": "extra charge when petrol prices go up",
+  "expect": [
+   "src/billing/surcharge_rules.py"
+  ]
+ },
+ {
+  "id": "con-credentials",
+  "category": "conceptual terminology",
+  "query": "renew access keys for integration partners",
+  "expect": [
+   "src/security/api_tokens.py"
+  ]
+ },
+ {
+  "id": "con-stops",
+  "category": "conceptual terminology",
+  "query": "decide the visiting order for a delivery trip",
+  "expect": [
+   "src/routing/route_planner.py"
+  ]
+ },
+ {
+  "id": "nl-sms",
+  "category": "natural-language description",
+  "query": "code that texts the recipient when their package has been handed over",
+  "expect": [
+   "src/notify/sms_gateway.py"
+  ]
+ },
+ {
+  "id": "nl-flood",
+  "category": "natural-language description",
+  "query": "what stops a flood of calls from overloading the public interface",
+  "expect": [
+   "src/security/rate_limiter.py"
+  ]
+ },
+ {
+  "id": "nl-order",
+  "category": "natural-language description",
+  "query": "what determines the order of the stops on a run",
+  "expect": [
+   "src/routing/route_planner.py"
+  ]
+ },
+ {
+  "id": "cfg-ttl",
+  "category": "configuration lookup",
+  "query": "how long are partner credentials valid",
+  "expect": [
+   "config/tideline.toml",
+   "src/security/api_tokens.py"
+  ]
+ },
+ {
+  "id": "cfg-hops",
+  "category": "configuration lookup",
+  "query": "maximum number of hops in a run",
+  "expect": [
+   "config/tideline.toml",
+   "src/routing/route_planner.py"
+  ]
+ },
+ {
+  "id": "cfg-days",
+  "category": "configuration lookup",
+  "query": "how many days are shipment records kept",
+  "expect": [
+   "config/tideline.toml",
+   "src/storage/retention.py"
+  ]
+ },
+ {
+  "id": "cfg-sms",
+  "category": "configuration lookup",
+  "query": "text message provider timeout setting",
+  "expect": [
+   "config/tideline.toml"
+  ]
+ },
+ {
+  "id": "x-retention",
+  "category": "cross-file relationship",
+  "query": "which settings control data deletion and where are they used",
+  "expect": [
+   "config/tideline.toml",
+   "src/storage/retention.py",
+   "docs/privacy_summary.md"
+  ]
+ },
+ {
+  "id": "x-outage",
+  "category": "cross-file relationship",
+  "query": "how does a warehouse outage change where parcels are transferred",
+  "expect": [
+   "docs/runbook_depot_outage.md",
+   "src/routing/hub_selector.py"
+  ]
+ },
+ {
+  "id": "x-stale",
+  "category": "cross-file relationship",
+  "query": "what happens to a late position report and what configures the limit",
+  "expect": [
+   "src/tracking/location_updates.py",
+   "config/tideline.toml"
+  ]
+ },
+ {
+  "id": "sym-class",
+  "category": "code symbol identification",
+  "query": "class that throttles requests",
+  "expect": [
+   "src/security/rate_limiter.py"
+  ]
+ },
+ {
+  "id": "sym-planner",
+  "category": "code symbol identification",
+  "query": "RoutePlanner",
+  "expect": [
+   "src/routing/route_planner.py"
+  ]
+ },
+ {
+  "id": "sym-hub",
+  "category": "code symbol identification",
+  "query": "function that picks the transfer point",
+  "expect": [
+   "src/routing/hub_selector.py"
+  ]
+ },
+ {
+  "id": "cite-eta",
+  "category": "citation accuracy",
+  "query": "function that works out minutes remaining until arrival",
+  "expect": [
+   "src/tracking/eta_estimator.py"
+  ],
+  "line_contains": "def estimate_arrival"
+ },
+ {
+  "id": "cite-ttl",
+  "category": "citation accuracy",
+  "query": "token lifetime constant",
+  "expect": [
+   "src/security/api_tokens.py"
+  ],
+  "line_contains": "TOKEN_TTL_HOURS = 24"
+ },
+ {
+  "id": "cite-purge",
+  "category": "citation accuracy",
+  "query": "delete shipment entries older than the retention period",
+  "expect": [
+   "src/storage/retention.py"
+  ],
+  "line_contains": "def purge_expired_records"
+ },
+ {
+  "id": "excl-lunch",
+  "category": "unrelated documents",
+  "query": "what is for lunch on friday",
+  "expect": [
+   "docs/cafeteria_menu.md"
+  ],
+  "forbid": [
+   "src/routing/route_planner.py",
+   "src/security/rate_limiter.py",
+   "src/tracking/location_updates.py"
+  ]
+ },
+ {
+  "id": "excl-hotel",
+  "category": "unrelated documents",
+  "query": "how much can I claim for a hotel when travelling",
+  "expect": [
+   "docs/travel_expense_policy.md"
+  ],
+  "forbid": [
+   "src/billing/credit_notes.py",
+   "src/security/api_tokens.py"
+  ]
+ },
+ {
+  "id": "excl-parking",
+  "category": "unrelated documents",
+  "query": "where can visitors leave a car",
+  "expect": [
+   "docs/parking_rules.md"
+  ],
+  "forbid": [
+   "src/routing/hub_selector.py",
+   "src/tracking/eta_estimator.py"
+  ]
+ },
+ {
+  "id": "none-physics",
+  "category": "no relevant document",
+  "query": "quantum chromodynamics lattice renormalisation",
+  "expect": [],
+  "forbid_any": true
+ },
+ {
+  "id": "none-recipe",
+  "category": "no relevant document",
+  "query": "recipe for sourdough starter fermentation",
+  "expect": [],
+  "forbid_any": true
+ }
+]
