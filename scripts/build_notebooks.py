@@ -166,6 +166,27 @@ if not I_HAVE_REVIEWED_THE_TERMS:
 
 
 # ---------------------------------------------------------------------------------------------
+
+VERIFY_MODEL = '''
+# Model supply chain: models are fetched by an exact Hub commit, and the file hash is checked when you set it.
+import hashlib, re
+
+def require_revision(rev):
+    assert re.fullmatch(r"[0-9a-f]{40}", rev or ""), (
+        "set HF_REVISION to the 40-character commit of the model repository you reviewed (not a branch name)")
+
+def verify_model_file(path, expected_sha256):
+    if not expected_sha256:
+        print("WARNING: MODEL_SHA256 is empty: the file is trusted only because of the pinned revision")
+        return
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for block in iter(lambda: fh.read(1 << 24), b""):
+            h.update(block)
+    assert h.hexdigest() == expected_sha256.lower(), "model file checksum mismatch: do not run it"
+    print("model file checksum verified")
+'''
+
 # Kaggle GPU (2x T4)
 # ---------------------------------------------------------------------------------------------
 def kaggle_gpu() -> dict:
@@ -207,6 +228,8 @@ MODELS = {
 M = MODELS[MODEL_OPTION]
 VLLM_VERSION = ""          # pin a version you have checked supports T4 (sm_75); UNVERIFIED
 LLAMA_CPP_REF = ""         # pin a llama.cpp release tag; UNVERIFIED
+HF_REVISION = ""           # 40-hex commit of the model repository you reviewed (required)
+MODEL_SHA256 = ""          # optional but recommended for GGUF files: SHA-256 of the file you reviewed
 print(M)
 '''),
         code('''
@@ -224,20 +247,23 @@ else:
     subprocess.run(["cmake", "--build", "llama.cpp/build", "--target", "llama-server", "-j", "4"], check=True)
     subprocess.run([sys.executable, "-m", "pip", "install", "-q", "huggingface_hub"], check=True)
 '''),
+        code(VERIFY_MODEL),
         code('''
 # Start the inference server on 127.0.0.1:8000 (session-local only).
 import subprocess, sys
+require_revision(HF_REVISION)
 log = open("server.log", "w")
 if M["backend"] == "vllm":
     cmd = [sys.executable, "-m", "vllm.entrypoints.openai.api_server",
-           "--model", M["hf_repo"], "--served-model-name", M["served_name"],
+           "--model", M["hf_repo"], "--revision", HF_REVISION, "--served-model-name", M["served_name"],
            "--host", "127.0.0.1", "--port", "8000",
            "--tensor-parallel-size", "2", "--dtype", "half", "--quantization", "awq",
            "--max-model-len", str(M["max_model_len"]), "--gpu-memory-utilization", "0.92",
            "--disable-log-requests"]
 else:
     from huggingface_hub import hf_hub_download
-    path = hf_hub_download(M["hf_repo"], M["gguf_file"])
+    path = hf_hub_download(M["hf_repo"], M["gguf_file"], revision=HF_REVISION)
+    verify_model_file(path, MODEL_SHA256)
     cmd = ["llama.cpp/build/bin/llama-server", "-m", path, "--alias", M["served_name"],
            "--host", "127.0.0.1", "--port", "8000", "-c", str(M["ctx"]),
            "-ngl", "999", "--split-mode", "layer", "--tensor-split", "1,1", "--parallel", "1"]
@@ -271,7 +297,9 @@ HF_REPO = "Qwen/Qwen2.5-32B-Instruct"       # UNVERIFIED: confirm the repository
 SERVED_NAME = "qwen2.5-32b"
 MAX_MODEL_LEN = 8192
 VLLM_TPU_PACKAGE = ""   # the vLLM TPU distribution and version you verified, e.g. "vllm-tpu==<version>"
+HF_REVISION = ""        # 40-hex commit of the model repository you reviewed (required)
 '''),
+        code(VERIFY_MODEL),
         code('''
 import subprocess, sys
 assert VLLM_TPU_PACKAGE, "set VLLM_TPU_PACKAGE after checking the current vLLM TPU installation docs"
@@ -279,9 +307,10 @@ subprocess.run([sys.executable, "-m", "pip", "install", "-q", VLLM_TPU_PACKAGE],
 '''),
         code('''
 import subprocess, sys
+require_revision(HF_REVISION)
 log = open("server.log", "w")
 server = subprocess.Popen([sys.executable, "-m", "vllm.entrypoints.openai.api_server",
-                           "--model", HF_REPO, "--served-model-name", SERVED_NAME,
+                           "--model", HF_REPO, "--revision", HF_REVISION, "--served-model-name", SERVED_NAME,
                            "--host", "127.0.0.1", "--port", "8000",
                            "--tensor-parallel-size", "8", "--max-model-len", str(MAX_MODEL_LEN),
                            "--disable-log-requests"], stdout=log, stderr=subprocess.STDOUT)
@@ -317,7 +346,10 @@ GGUF_FILE = "<file>-Q4_K_M.gguf"
 SERVED_NAME = "colab-coder"
 CTX = 8192
 LLAMA_CPP_REF = ""                 # pin a llama.cpp release tag
+HF_REVISION = ""                   # 40-hex commit of the model repository you reviewed (required)
+MODEL_SHA256 = ""                  # optional but recommended: SHA-256 of the GGUF file you reviewed
 '''),
+        code(VERIFY_MODEL),
         code('''
 import subprocess, sys
 assert LLAMA_CPP_REF, "set LLAMA_CPP_REF"
@@ -330,7 +362,9 @@ subprocess.run([sys.executable, "-m", "pip", "install", "-q", "huggingface_hub"]
         code('''
 import subprocess
 from huggingface_hub import hf_hub_download
-path = hf_hub_download(HF_REPO, GGUF_FILE)
+require_revision(HF_REVISION)
+path = hf_hub_download(HF_REPO, GGUF_FILE, revision=HF_REVISION)
+verify_model_file(path, MODEL_SHA256)
 log = open("server.log", "w")
 server = subprocess.Popen(["llama.cpp/build/bin/llama-server", "-m", path, "--alias", SERVED_NAME,
                            "--host", "127.0.0.1", "--port", "8000", "-c", str(CTX), "-ngl", "999",
