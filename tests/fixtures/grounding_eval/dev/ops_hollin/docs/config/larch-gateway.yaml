@@ -1,0 +1,44 @@
+# Larch Gateway, production. Changes need a second pair of eyes from Team Bracken.
+
+server:
+  listen: 0.0.0.0:7420
+  max_body_mb: 3.5
+  keep_alive_s: 75
+  shutdown_grace_s: 20
+
+headers:
+  trace: X-Hollin-Trace
+  client: X-Hollin-Client
+
+upstreams:
+  ledger:
+    url: http://larch-ledger.hollin.example.invalid:7432
+    timeout_ms: 2400
+    retries: 0              # postings must not be repeated blindly
+  marlpit:
+    url: http://marlpit.hollin.example.invalid:5611
+    timeout_ms: 900
+    retries: 2
+
+breaker:
+  # Counts failures per upstream. While it is open, requests that need the upstream fail at once.
+  window_s: 30
+  failures_to_open: 35
+  open_for_s: 50
+  trial_requests: 3
+
+rate_limits:
+  # The numbers per plan live in the customer database, see api/limits.md. This is only the emergency brake.
+  global_per_s: 5200
+  store: memory
+
+logging:
+  level: info
+  access_log: true
+  access_log_retention_days: 45
+  mask_fields: [door_code, phone, email]
+
+features:
+  bulk_v2: true
+  label_preview: false
+  slow_start: false

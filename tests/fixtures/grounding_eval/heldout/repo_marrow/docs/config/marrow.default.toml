@@ -1,0 +1,55 @@
+# Marrow default configuration.
+#
+# The values here are the ones built into the daemon. Copy what you want to change to /etc/marrow/marrow.toml;
+# a file that repeats all defaults makes upgrades harder, because it pins values that may improve later.
+
+[strand]
+# A strand is closed and a new one opened when it would grow beyond this size.
+roll_mib = 48
+
+# Force the open strand to disk after this many frames. 1 is the safest and wears out SD cards fastest.
+sync_every = 64
+
+# Frames recorded while the station clock was off by more than this many seconds are marked.
+drift_limit_s = 20
+
+[compaction]
+# Compact when closed strands take up more than this share of the space used by ossicles ...
+trigger_ratio = 0.28
+
+# ... or when there are more than this many closed strands, whichever comes first.
+max_strands = 90
+
+# Leave a closed strand alone until it is this old, so that `marrow tail` keeps working on plain files for a while.
+min_age_minutes = 35
+
+# Compressor for ossicles: "zstd" or "none". Ossicles written with either stay readable.
+codec = "zstd"
+
+[graft]
+# Hub only. Pause between two rounds over all stations.
+interval_minutes = 25
+
+# Attempts per ossicle before the hub gives up on it until the next round.
+attempts = 6
+
+# First pause after a failed attempt; it doubles from there up to the cap.
+backoff_base_s = 0.8
+backoff_cap_s = 40.0
+
+# How long to wait for a station to answer one request.
+timeout_s = 12.5
+
+# Ossicles fetched at the same time from one station. Radio links rarely gain from more.
+parallel = 3
+
+[http]
+# Address the daemon answers on. The default is only reachable from the machine itself.
+bind = "127.0.0.1:7719"
+
+# Most frames returned by one request, whatever the caller asks for.
+page_limit = 150
+
+[splint]
+# A lease that was not renewed for this long may be taken over by another process.
+ttl_s = 45.0

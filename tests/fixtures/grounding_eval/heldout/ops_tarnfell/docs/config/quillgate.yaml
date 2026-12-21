@@ -1,0 +1,67 @@
+# quillgate - production configuration (fen-01, fen-02)
+# This file is for the public gateway only. The admin console keeps its settings in
+# its own repository.
+
+listen: 0.0.0.0:8440
+metrics_listen: 0.0.0.0:9440
+
+tls:
+  certificate_file: /etc/quillgate/tls/api.crt
+  key_file: /etc/quillgate/tls/api.key
+  minimum_version: "1.2"
+  # Renewed by the edge-renew job on bank-01, see the July 2025 postmortem.
+  reload_on_change: true
+
+limits:
+  # Per API key.
+  default_requests_per_minute: 120
+  partner_requests_per_minute: 900
+  burst: 35
+  max_body_mib: 3
+  max_header_kib: 16
+
+upstreams:
+  tidewell:
+    url: http://marl-01:7310
+    timeout_ms: 2200
+    keepalive: 32
+  tidemark:
+    # Rendering a table that is not cached takes a while.
+    url: http://marl-03:7420
+    timeout_ms: 4500
+    keepalive: 16
+  pellcache:
+    address: silt-03:6480
+    timeout_ms: 150
+    # On a cache timeout the key is looked up via the console API. Slow but correct.
+    on_timeout: fallthrough
+
+routes:
+  - path: /v2/levels
+    upstream: tidewell
+    cache_s: 0
+  - path: /v2/tables
+    upstream: tidemark
+    cache_s: 300
+  - path: /v2/reports
+    upstream: tidemark
+    cache_s: 0
+  - path: /v1/
+    # Three customers are still on v1. Do not remove without asking sales.
+    rewrite: /v2/
+    add_header:
+      X-Tarnfell-Sunset: "2026-03-31"
+
+errors:
+  # Codes shown to customers in the X-Tarnfell-Error header.
+  QG-401: unknown or disabled API key
+  QG-429: rate limit reached
+  QG-495: TLS problem between client and gateway
+  QG-504: upstream did not answer in time
+
+access_log:
+  path: /var/log/quillgate/access.log
+  rotate: daily
+  # 21 files = 21 days, then they are deleted.
+  keep_files: 21
+  redact: [authorization, x-api-key]

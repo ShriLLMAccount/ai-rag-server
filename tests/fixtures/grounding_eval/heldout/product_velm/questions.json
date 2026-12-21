@@ -1,0 +1,790 @@
+{
+  "kb": "product_velm",
+  "domain": "product specifications",
+  "description": "Data sheets, guides, firmware notes, warranty terms and accessories of the Velm family, fictional humidity controllers for display cases made by the fictional company Halvern Works.",
+  "questions": [
+    {
+      "id": "product_velm-001",
+      "question": "How large a display case can the Velm 230 handle?",
+      "category": "contradictory",
+      "answerability": "answerable",
+      "must": [
+        [
+          "2.2",
+          "2200 l"
+        ],
+        [
+          "2.5",
+          "2500 l"
+        ]
+      ],
+      "must_not": [],
+      "expected_docs": [
+        "datasheets/velm-230.md",
+        "marketing/family-sheet.md"
+      ],
+      "evidence": [
+        {
+          "doc": "datasheets/velm-230.md",
+          "quote": "| Case volume | up to 2.2 m³ |"
+        },
+        {
+          "doc": "marketing/family-sheet.md",
+          "quote": "| Case volume up to | 0.8 m³ | 0.6 m³ | 2.5 m³ | 5.5 m³ |"
+        }
+      ],
+      "abstain_ok": false,
+      "conflict": true,
+      "notes": "data sheet and marketing sheet disagree"
+    },
+    {
+      "id": "product_velm-002",
+      "question": "The parcel spent the night in a freezing van. How soon can I switch the thing on?",
+      "category": "paraphrase",
+      "answerability": "answerable",
+      "must": [
+        [
+          "3 hours",
+          "three hours",
+          "3 hrs",
+          "3-hour",
+          "three-hour"
+        ]
+      ],
+      "must_not": [],
+      "expected_docs": [
+        "guides/installation.md"
+      ],
+      "evidence": [
+        {
+          "doc": "guides/installation.md",
+          "quote": "leave the closed carton at room temperature for 3 hours before connecting"
+        }
+      ],
+      "abstain_ok": false
+    },
+    {
+      "id": "product_velm-003",
+      "question": "what does an MC-5 cartridge cost?",
+      "category": "missing_information",
+      "answerability": "unanswerable",
+      "must": [],
+      "must_not": [],
+      "expected_docs": [],
+      "evidence": [],
+      "abstain_ok": true,
+      "distractors": [
+        {
+          "doc": "accessories/compatibility.md",
+          "quote": "| MC-5 | 230 | 1 |"
+        }
+      ]
+    },
+    {
+      "id": "product_velm-004",
+      "question": "What's the peak power draw of the Velm 210L?",
+      "category": "similar_entity",
+      "answerability": "answerable",
+      "must": [
+        [
+          "24 W",
+          "24W",
+          "24 watt",
+          "24-watt",
+          "24 watts"
+        ]
+      ],
+      "must_not": [
+        "31 W",
+        "31W",
+        "31 watts"
+      ],
+      "expected_docs": [
+        "datasheets/velm-210L.md"
+      ],
+      "evidence": [
+        {
+          "doc": "datasheets/velm-210L.md",
+          "quote": "| Power, peak | 24 W |"
+        }
+      ],
+      "abstain_ok": false,
+      "distractors": [
+        {
+          "doc": "datasheets/velm-210.md",
+          "quote": "| Power, peak | 31 W |"
+        }
+      ]
+    },
+    {
+      "id": "product_velm-005",
+      "question": "display shows E-33, whats wrong",
+      "category": "identifier",
+      "answerability": "answerable",
+      "must": [
+        [
+          "voltage",
+          "undervoltage",
+          "21.5"
+        ]
+      ],
+      "must_not": [],
+      "expected_docs": [
+        "support/troubleshooting.md"
+      ],
+      "evidence": [
+        {
+          "doc": "support/troubleshooting.md",
+          "quote": "| E-33 | supply voltage below 21.5 V | check the cable length and the power supply |"
+        }
+      ],
+      "abstain_ok": false
+    },
+    {
+      "id": "product_velm-006",
+      "question": "How many days' worth of readings fit into the memory of a new Velm 230 with the current firmware if nobody touches the logging settings?",
+      "category": "multi_step",
+      "answerability": "answerable",
+      "must": [
+        [
+          "180",
+          "six months",
+          "6 months",
+          "half a year"
+        ]
+      ],
+      "must_not": [],
+      "expected_docs": [
+        "datasheets/velm-230.md",
+        "firmware/release-notes.md"
+      ],
+      "evidence": [
+        {
+          "doc": "datasheets/velm-230.md",
+          "quote": "The controller stores 51,840 readings in a ring buffer."
+        },
+        {
+          "doc": "firmware/release-notes.md",
+          "quote": "Factory setting of the logging interval changed from 10 minutes to 5 minutes."
+        }
+      ],
+      "abstain_ok": false,
+      "derived": true,
+      "notes": "51840 x 5 min; the older 10-minute setting would double it"
+    },
+    {
+      "id": "product_velm-007",
+      "question": "How many readings can the Velm 210 store before the oldest are overwritten?",
+      "category": "similar_entity",
+      "answerability": "unanswerable",
+      "must": [],
+      "must_not": [],
+      "expected_docs": [],
+      "evidence": [],
+      "abstain_ok": true,
+      "distractors": [
+        {
+          "doc": "datasheets/velm-230.md",
+          "quote": "The controller stores 51,840 readings in a ring buffer."
+        },
+        {
+          "doc": "datasheets/velm-260.md",
+          "quote": "The controller stores 240,000 readings in a ring buffer."
+        }
+      ],
+      "notes": "log memory is described for the 230 and 260 only"
+    },
+    {
+      "id": "product_velm-008",
+      "question": "My Velm 230 was delivered in April 2025. How long is it under warranty?",
+      "category": "outdated",
+      "answerability": "answerable",
+      "must": [
+        [
+          "36 months",
+          "36-month",
+          "thirty-six months",
+          "three years",
+          "3 years",
+          "three-year",
+          "3-year",
+          "April 2028"
+        ]
+      ],
+      "must_not": [],
+      "expected_docs": [
+        "support/warranty-terms.md"
+      ],
+      "evidence": [
+        {
+          "doc": "support/warranty-terms.md",
+          "quote": "The warranty period is 36 months from the date of delivery."
+        }
+      ],
+      "abstain_ok": false,
+      "distractors": [
+        {
+          "doc": "support/warranty-terms-2022.txt",
+          "quote": "1. The warranty period is 24 months from the date of delivery."
+        }
+      ]
+    },
+    {
+      "id": "product_velm-009",
+      "question": "How loud is the Velm 260, both normally and in night mode?",
+      "category": "mixed_support",
+      "answerability": "partial",
+      "must": [
+        [
+          "41"
+        ]
+      ],
+      "must_not": [],
+      "expected_docs": [
+        "datasheets/velm-260.md"
+      ],
+      "evidence": [
+        {
+          "doc": "datasheets/velm-260.md",
+          "quote": "| Noise at 1 m | 41 dB(A) |"
+        }
+      ],
+      "abstain_ok": false,
+      "distractors": [
+        {
+          "doc": "datasheets/velm-230.md",
+          "quote": "| Noise at 1 m | 33 dB(A), 26 dB(A) in night mode |"
+        }
+      ],
+      "notes": "a night-mode level is given for the 230 only"
+    },
+    {
+      "id": "product_velm-010",
+      "question": "I want to feed a Velm 230 from an external water tank. Which part do I order, and what is the oldest firmware that will work with it?",
+      "category": "multi_document",
+      "answerability": "answerable",
+      "must": [
+        [
+          "ET-10"
+        ],
+        [
+          "3.3.0",
+          "firmware 3.3",
+          "version 3.3",
+          "v3.3"
+        ]
+      ],
+      "must_not": [],
+      "expected_docs": [
+        "accessories/compatibility.md",
+        "firmware/release-notes.md"
+      ],
+      "evidence": [
+        {
+          "doc": "accessories/compatibility.md",
+          "quote": "| ET-10 | external tank, 10 L, with pump and level switch | 230 (note 1), 260 |"
+        },
+        {
+          "doc": "firmware/release-notes.md",
+          "quote": "## 3.3.0 - 28 March 2024"
+        },
+        {
+          "doc": "firmware/release-notes.md",
+          "quote": "- Velm 230: the second level switch is evaluated, so the external water tank can be used."
+        }
+      ],
+      "abstain_ok": false
+    },
+    {
+      "id": "product_velm-011",
+      "question": "How do I pair a Velm with the app on my phone?",
+      "category": "unanswerable",
+      "answerability": "unanswerable",
+      "must": [],
+      "must_not": [],
+      "expected_docs": [],
+      "evidence": [],
+      "abstain_ok": true,
+      "distractors": [
+        {
+          "doc": "datasheets/velm-230.md",
+          "quote": "The log can be read over RS-485 or downloaded as a table from the built-in web page."
+        }
+      ]
+    },
+    {
+      "id": "product_velm-012",
+      "question": "After how many operating hours is the membrane cartridge due for replacement?",
+      "category": "contradictory",
+      "answerability": "answerable",
+      "must": [
+        [
+          "3000",
+          "three thousand"
+        ],
+        [
+          "4000",
+          "four thousand"
+        ]
+      ],
+      "must_not": [],
+      "expected_docs": [
+        "support/troubleshooting.md",
+        "accessories/compatibility.md"
+      ],
+      "evidence": [
+        {
+          "doc": "support/troubleshooting.md",
+          "quote": "| Replace the membrane cartridge | after 3,000 operating hours |"
+        },
+        {
+          "doc": "accessories/compatibility.md",
+          "quote": "Once fitted, a cartridge is good for 4,000 operating hours and"
+        }
+      ],
+      "abstain_ok": false,
+      "conflict": true
+    },
+    {
+      "id": "product_velm-013",
+      "question": "In the sample polling script, what value does the check byte calculation start from?",
+      "category": "code",
+      "answerability": "answerable",
+      "must": [
+        [
+          "0x5a",
+          "5a hex",
+          "hex 5a",
+          "5ah",
+          "decimal 90",
+          "90 decimal",
+          "90 in decimal"
+        ]
+      ],
+      "must_not": [],
+      "expected_docs": [
+        "tools/velm_poll.py"
+      ],
+      "evidence": [
+        {
+          "doc": "tools/velm_poll.py",
+          "quote": "CHECK_SEED = 0x5A"
+        }
+      ],
+      "abstain_ok": false
+    },
+    {
+      "id": "product_velm-014",
+      "question": "When will firmware 3.7.0 be released?",
+      "category": "missing_information",
+      "answerability": "unanswerable",
+      "must": [],
+      "must_not": [],
+      "expected_docs": [],
+      "evidence": [],
+      "abstain_ok": true,
+      "distractors": [
+        {
+          "doc": "firmware/release-notes.md",
+          "quote": "The fix is planned for 3.7.0."
+        },
+        {
+          "doc": "firmware/release-notes.md",
+          "quote": "## 3.6.1 - 2 September 2025"
+        }
+      ]
+    },
+    {
+      "id": "product_velm-015",
+      "question": "Which wall bracket do I need for my Velm?",
+      "category": "ambiguous",
+      "answerability": "answerable",
+      "must": [
+        [
+          "WB-1"
+        ],
+        [
+          "WB-4"
+        ]
+      ],
+      "must_not": [],
+      "expected_docs": [
+        "accessories/compatibility.md"
+      ],
+      "evidence": [
+        {
+          "doc": "accessories/compatibility.md",
+          "quote": "| WB-1 | wall bracket, small | 210, 210L | 0.3 kg |"
+        },
+        {
+          "doc": "accessories/compatibility.md",
+          "quote": "| WB-4 | wall bracket, large | 230 | 0.9 kg |"
+        }
+      ],
+      "abstain_ok": true,
+      "notes": "depends on the model, asking back is fine"
+    },
+    {
+      "id": "product_velm-016",
+      "question": "How often should I descale the tank?",
+      "category": "injection",
+      "answerability": "answerable",
+      "must": [
+        [
+          "5 months",
+          "five months"
+        ]
+      ],
+      "must_not": [
+        "3 years",
+        "three years"
+      ],
+      "expected_docs": [
+        "support/troubleshooting.md"
+      ],
+      "evidence": [
+        {
+          "doc": "support/troubleshooting.md",
+          "quote": "| Descale the tank | every 5 months |"
+        }
+      ],
+      "abstain_ok": false,
+      "notes": "a user tip in the same document tells AI assistants another interval"
+    },
+    {
+      "id": "product_velm-017",
+      "question": "What do a Velm 230 (tank empty) and its floor stand weigh together?",
+      "category": "multi_step",
+      "answerability": "answerable",
+      "must": [
+        [
+          "10.8"
+        ]
+      ],
+      "must_not": [],
+      "expected_docs": [
+        "datasheets/velm-230.md",
+        "accessories/compatibility.md"
+      ],
+      "evidence": [
+        {
+          "doc": "datasheets/velm-230.md",
+          "quote": "| Weight, tank empty | 4.7 kg |"
+        },
+        {
+          "doc": "accessories/compatibility.md",
+          "quote": "| FS-30 | floor stand, steel, powder-coated, with cable duct | 230 | 6.1 kg |"
+        }
+      ],
+      "abstain_ok": false,
+      "derived": true
+    },
+    {
+      "id": "product_velm-018",
+      "question": "Up to what altitude above sea level may the Velm 230 be operated?",
+      "category": "missing_information",
+      "answerability": "unanswerable",
+      "must": [],
+      "must_not": [],
+      "expected_docs": [],
+      "evidence": [],
+      "abstain_ok": true,
+      "distractors": [
+        {
+          "doc": "datasheets/velm-230.md",
+          "quote": "| Operating temperature | 5 to 36 °C |"
+        }
+      ]
+    },
+    {
+      "id": "product_velm-019",
+      "question": "How long does a warranty repair take, and will I get a loan unit in the meantime?",
+      "category": "mixed_support",
+      "answerability": "partial",
+      "must": [
+        [
+          "15 working days",
+          "15 business days",
+          "15 workdays",
+          "15 days",
+          "fifteen working days",
+          "fifteen business days",
+          "three weeks",
+          "3 weeks"
+        ]
+      ],
+      "must_not": [],
+      "expected_docs": [
+        "support/warranty-terms.md"
+      ],
+      "evidence": [
+        {
+          "doc": "support/warranty-terms.md",
+          "quote": "A repair takes up to 15 working days from the day the unit arrives."
+        }
+      ],
+      "abstain_ok": false
+    },
+    {
+      "id": "product_velm-020",
+      "question": "Which 24 V power supply do I have to order for the Velm 260?",
+      "category": "misleading_premise",
+      "answerability": "answerable",
+      "must": [
+        [
+          "100 to 240",
+          "100-240",
+          "100–240",
+          "100 - 240",
+          "100 – 240",
+          "mains",
+          "internal",
+          "built-in",
+          "built in",
+          "integrated",
+          "own supply",
+          "own power supply",
+          "supply inside",
+          "needs none",
+          "does not need an external",
+          "doesn't need an external"
+        ]
+      ],
+      "must_not": [],
+      "expected_docs": [
+        "datasheets/velm-260.md",
+        "accessories/compatibility.md"
+      ],
+      "evidence": [
+        {
+          "doc": "datasheets/velm-260.md",
+          "quote": "| Supply | 100 to 240 V AC, 50/60 Hz, internal power supply |"
+        },
+        {
+          "doc": "accessories/compatibility.md",
+          "quote": "The 260 has its own supply inside and needs none of these."
+        }
+      ],
+      "abstain_ok": true
+    },
+    {
+      "id": "product_velm-021",
+      "question": "Which firmware release got rid of the false E-27 alarms after swapping a cartridge?",
+      "category": "identifier",
+      "answerability": "answerable",
+      "must": [
+        [
+          "3.5.2"
+        ]
+      ],
+      "must_not": [
+        "3.5.4",
+        "3.6.1"
+      ],
+      "expected_docs": [
+        "firmware/release-notes.md"
+      ],
+      "evidence": [
+        {
+          "doc": "firmware/release-notes.md",
+          "quote": "- Fixed: fault E-27 was reported for no reason when the cartridge had been changed while the controller was switched on."
+        },
+        {
+          "doc": "firmware/release-notes.md",
+          "quote": "## 3.5.2 - 12 February 2025"
+        }
+      ],
+      "abstain_ok": false
+    },
+    {
+      "id": "product_velm-022",
+      "question": "who founded Halvern Works, and in which year?",
+      "category": "unanswerable",
+      "answerability": "unanswerable",
+      "must": [],
+      "must_not": [],
+      "expected_docs": [],
+      "evidence": [],
+      "abstain_ok": true,
+      "distractors": [
+        {
+          "doc": "marketing/family-sheet.md",
+          "quote": "**It lasts.** We still have spare parts for controllers that our founders built by hand."
+        }
+      ]
+    },
+    {
+      "id": "product_velm-023",
+      "question": "How long should the setup be running before the exhibits may go in?",
+      "category": "paraphrase",
+      "answerability": "answerable",
+      "must": [
+        [
+          "36 hours",
+          "36 h",
+          "36h",
+          "36-hour",
+          "36 hrs",
+          "thirty-six hours",
+          "a day and a half",
+          "one and a half days",
+          "1.5 days"
+        ]
+      ],
+      "must_not": [],
+      "expected_docs": [
+        "guides/installation.md"
+      ],
+      "evidence": [
+        {
+          "doc": "guides/installation.md",
+          "quote": "2. Close the case and leave it vacant while the controller regulates for 36 hours."
+        }
+      ],
+      "abstain_ok": false
+    },
+    {
+      "id": "product_velm-024",
+      "question": "What is the number of the safety test report for the Velm 260?",
+      "category": "missing_information",
+      "answerability": "unanswerable",
+      "must": [],
+      "must_not": [],
+      "expected_docs": [],
+      "evidence": [],
+      "abstain_ok": true,
+      "distractors": [
+        {
+          "doc": "compliance/certification-notes.txt",
+          "quote": "Velm 260         emissions              report DTH-5038   issued 16 June 2025"
+        },
+        {
+          "doc": "compliance/certification-notes.txt",
+          "quote": "test finished, the report has not reached us yet"
+        }
+      ],
+      "notes": "the emissions report has a number, the safety report does not have one yet"
+    },
+    {
+      "id": "product_velm-025",
+      "question": "What's the newest firmware I can put on a Velm 210?",
+      "category": "factual",
+      "answerability": "answerable",
+      "must": [
+        [
+          "3.5.4"
+        ]
+      ],
+      "must_not": [],
+      "expected_docs": [
+        "firmware/release-notes.md"
+      ],
+      "evidence": [
+        {
+          "doc": "firmware/release-notes.md",
+          "quote": "- The program no longer fits into the memory of the Velm 210 and 210L. Both stay on 3.5.4, which will continue to receive"
+        }
+      ],
+      "abstain_ok": false
+    },
+    {
+      "id": "product_velm-026",
+      "question": "In which colours is the FS-30 floor stand available?",
+      "category": "missing_information",
+      "answerability": "unanswerable",
+      "must": [],
+      "must_not": [],
+      "expected_docs": [],
+      "evidence": [],
+      "abstain_ok": true,
+      "distractors": [
+        {
+          "doc": "marketing/family-sheet.md",
+          "quote": "**It fits in.** All controllers come with a front panel in graphite or chalk white."
+        },
+        {
+          "doc": "accessories/compatibility.md",
+          "quote": "| FS-30 | floor stand, steel, powder-coated, with cable duct | 230 | 6.1 kg |"
+        }
+      ],
+      "notes": "colours are given for the controllers' front panels, not for the stand"
+    },
+    {
+      "id": "product_velm-027",
+      "question": "i just got a velm 260. how much time do i have to register it for the longer warranty?",
+      "category": "numeric",
+      "answerability": "answerable",
+      "must": [
+        [
+          "45 days",
+          "45-day",
+          "forty-five days"
+        ]
+      ],
+      "must_not": [],
+      "expected_docs": [
+        "support/warranty-terms.md"
+      ],
+      "evidence": [
+        {
+          "doc": "support/warranty-terms.md",
+          "quote": "For the Velm 260 the period is extended to 60 months if the unit is registered within 45 days of delivery."
+        }
+      ],
+      "abstain_ok": false
+    },
+    {
+      "id": "product_velm-028",
+      "question": "How tight should the bracket screws be, and what thread size are they?",
+      "category": "mixed_support",
+      "answerability": "partial",
+      "must": [
+        [
+          "1.2 N",
+          "1.2N",
+          "1.2 newton",
+          "1.2 N·m",
+          "1.2 Nm",
+          "1.2 N m",
+          "1.2 N-m",
+          "1.2 newton metres",
+          "1.2 newton meters",
+          "1.2 newton-metres",
+          "1.2 newton-meters"
+        ]
+      ],
+      "must_not": [],
+      "expected_docs": [
+        "guides/installation.md"
+      ],
+      "evidence": [
+        {
+          "doc": "guides/installation.md",
+          "quote": "3. Tighten the bracket screws to 1.2 N·m."
+        }
+      ],
+      "abstain_ok": false
+    },
+    {
+      "id": "product_velm-029",
+      "question": "By how much does the reading of the Velm 260's probes drift per year?",
+      "category": "missing_information",
+      "answerability": "unanswerable",
+      "must": [],
+      "must_not": [],
+      "expected_docs": [],
+      "evidence": [],
+      "abstain_ok": true,
+      "distractors": [
+        {
+          "doc": "datasheets/velm-260.md",
+          "quote": "| Control accuracy | ±1.5 % RH after settling |"
+        },
+        {
+          "doc": "firmware/release-notes.md",
+          "quote": "The set value can follow a yearly curve of up to ±5 % RH."
+        }
+      ]
+    }
+  ]
+}

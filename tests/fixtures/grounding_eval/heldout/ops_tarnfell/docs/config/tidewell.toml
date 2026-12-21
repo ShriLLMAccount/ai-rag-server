@@ -1,0 +1,52 @@
+# tidewell - production configuration (marl-01)
+# Deployed by tfctl; edits on the host are overwritten.
+
+[server]
+listen = "0.0.0.0:7310"
+metrics_listen = "0.0.0.0:9310"
+graceful_stop_s = 40
+
+[buoys]
+# One poll per buoy. Going below 30 makes the carrier throttle us.
+poll_interval_s = 45
+# Was 5 until INC-0412. Corriemar's units answer slowly since their firmware change.
+read_timeout_s = 12
+max_retries = 7
+retry_backoff = "exponential"
+retry_backoff_base_ms = 400
+# Readings from the same buoy inside this window count as duplicates.
+dedupe_window_s = 90
+# Buoys that are on shore for the winter. Remove the entry when they go back in.
+muted = ["wrackholm-02"]
+
+[publish]
+queue_host = "silt-03"
+queue_port = 5910
+queue = "tide.raw"
+batch_size = 640
+flush_after_ms = 1500
+compression = "none"
+
+[spool]
+# Local disk buffer for when lanternq is away. The disk has 60 GiB, but it is shared with
+# the system journal, so leave some room.
+path = "/var/spool/tidewell"
+max_gib = 44
+warn_at_percent = 70
+
+[units]
+# Everything is stored metric. Converting to feet is tidemark's job.
+level = "mm"
+wind = "m/s"
+pressure = "hPa"
+
+[quality]
+# A reading outside these bounds is kept but flagged, never dropped.
+level_min_mm = -4200
+level_max_mm = 9800
+max_step_mm_per_min = 260
+
+[logging]
+level = "info"
+format = "json"
+sample_debug_every = 500

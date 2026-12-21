@@ -1,0 +1,46 @@
+VELM FAMILY - CERTIFICATION NOTES
+Internal, but may be passed on to customers who ask. Maintained by product compliance, Halvern Works.
+Last change: 11 August 2025
+
+1. TEST REPORTS
+
+Tests are carried out by Dunmarrow Test House. The reports are filed under the numbers below. The full text is sent out only
+after the customer has signed a confidentiality agreement.
+
+  Velm 210, 210L   safety and emissions   report DTH-4471   issued 3 February 2023
+  Velm 230         safety and emissions   report DTH-4602   issued 27 October 2023
+  Velm 260         safety                 test finished, the report has not reached us yet
+  Velm 260         emissions              report DTH-5038   issued 16 June 2025
+
+The 210L is covered by the report for the 210, because the electronics are identical. The different fan was looked at in an
+annex.
+
+2. EMISSION CLASS
+
+All models meet NCR-7 class B (homes and offices). With a supply cable of more than 30 m the measurements no longer apply.
+
+3. MATERIALS
+
+Museums ask about gases given off by plastics. Silicone hoses, felt lining and putty have passed the 28-day coupon test with
+silver, copper and lead. Test pieces are kept for five years in cabinet 12.
+
+The powder coating of the floor stand has not been tested, because the stand is outside the case.
+
+4. PLACES WHERE VELM MUST NOT BE USED
+
+- Rooms with a risk of explosion.
+- Operating theatres and other places where people are treated.
+- Outdoors, including roofed areas.
+- Vehicles and ships.
+
+5. LABELS
+
+The rating plate is on the back, next to the hose sockets. It shows model, order number, serial number, supply and protection
+class. The first two digits of the serial number are the year and the next two are the week of production. A unit without a
+rating plate must not be sold.
+
+6. OPEN POINTS
+
+- Translation of the safety notes into two more languages. Waiting for the agency.
+- New photograph of the rating plate for the 260.
+- Ask Dunmarrow whether the annex for the 210L has to be renewed after the change of the felt supplier.

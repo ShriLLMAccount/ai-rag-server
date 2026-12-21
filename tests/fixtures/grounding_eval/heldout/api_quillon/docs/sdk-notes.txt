@@ -1,0 +1,51 @@
+NOTES ON THE CLIENT LIBRARIES
+
+Two libraries are maintained by us, one for Python and one for TypeScript. They are generated from the same description
+of the interface but finished by hand, so they do not behave the same in every respect. The differences that people
+trip over are collected here.
+
+
+PYTHON (quillon-client, current version 2.6)
+
+    from quillon_client import Quillon
+
+    q = Quillon(key=os.environ["QUILLON_KEY"])
+    seal = q.seals.create(serial="HX-0093127", book="spring delivery")
+    for s in q.seals.iter_all(state="applied"):
+        print(s.serial, s.applied_to)
+
+  - Needs Python 3.10 or later. There is an async variant with the same methods, AsyncQuillon.
+  - iter_all() goes through all pages and asks for 100 objects at a time. list() returns a single page.
+  - Gives up on a request after 20 seconds without an answer. Change it with Quillon(timeout=...).
+  - Repeats failed requests up to 4 times (429 with Retry-After, 500, 503 and broken connections). It adds an
+    idempotency key to each POST by itself, unless you pass one.
+  - Errors are raised as QuillonError with the attributes code, status and request_id. RateLimited is a subclass.
+  - quillon_client.webhooks.verify(headers, body, secret) checks a signature. Give it bytes, not str.
+
+
+TYPESCRIPT (quillon-js, current version 2.4)
+
+    import { Quillon } from "quillon-js";
+
+    const q = new Quillon({ token: await tokenFromOurServer() });
+    await q.seals.forEachPage({ state: "applied" }, (page) => render(page.items));
+
+  - Works in browsers and in Node 20 or later.
+  - forEachPage() stops early if the callback returns false.
+  - Gives up on a request after 14 seconds. Change it with the option timeoutMs.
+  - Does not repeat anything by itself. In a browser, a person is usually waiting and should decide.
+  - Refuses to start with a workspace key when it notices that it runs in a browser. Use a delegated token there.
+  - verifyWebhook() is in the separate entry point quillon-js/server, so that it does not end up in your bundle.
+
+
+OTHER LANGUAGES
+
+  A customer maintains a client for Go. It covers seals and inspections. We link to it from the console, but we do not
+  test it and cannot help with it. For everything else, the interface is small enough to be used with a plain HTTP
+  library.
+
+
+VERSIONS
+
+  Both libraries follow semantic versioning on their own; 2.6 of one has nothing to do with 2.6 of the other. We support
+  the latest minor version of each. The 1.x libraries speak version 1 of the interface only.

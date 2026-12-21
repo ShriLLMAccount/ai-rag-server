@@ -1,0 +1,56 @@
+# One station and one hub on the same machine. We use this for demonstrations and, with the station part removed,
+# for the real hub.
+
+services:
+  station:
+    image: registry.example.invalid/marrow:0.19.2
+    command: ["marrow", "serve", "--root", "/data"]
+    restart: unless-stopped
+    environment:
+      MARROW_HTTP__BIND: "0.0.0.0:7719"
+      MARROW_STRAND__SYNC_EVERY: "64"
+      TZ: UTC
+    volumes:
+      - station-data:/data
+    ports:
+      - "17719:7719"
+    mem_limit: 384m
+    cpus: 0.75
+    healthcheck:
+      test: ["CMD", "marrow", "tail", "--count", "1", "low-saddle"]
+      interval: 40s
+      timeout: 6s
+      retries: 3
+
+  hub:
+    image: registry.example.invalid/marrow:0.19.2
+    command: ["marrow", "serve", "--root", "/data", "--hub"]
+    restart: unless-stopped
+    environment:
+      MARROW_HTTP__BIND: "0.0.0.0:7719"
+      # The link to Quarry Nine drops for a minute at a time in bad weather. Give it a longer run-up.
+      MARROW_GRAFT__ATTEMPTS: "11"
+      MARROW_GRAFT__PARALLEL: "2"
+      MARROW_STATIONS: "http://station:7719"
+      TZ: UTC
+    volumes:
+      - hub-data:/data
+      - ./hub.toml:/etc/marrow/marrow.toml:ro
+    ports:
+      - "17720:7719"
+    mem_limit: 1536m
+    depends_on:
+      station:
+        condition: service_healthy
+
+  dashboard:
+    image: registry.example.invalid/marrow-web:0.19.2
+    environment:
+      MARROW_API: "http://hub:7719"
+    ports:
+      - "17780:80"
+    mem_limit: 128m
+
+volumes:
+  station-data:
+  hub-data:
