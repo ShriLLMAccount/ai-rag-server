@@ -103,15 +103,14 @@ def build_context(settings: Settings) -> AppContext:
 
     retrieval = RetrievalService(db, settings.retrieval, settings.uploads_dir, settings.workspaces_dir)
     if settings.retrieval.embedder == "openai_compatible":
-        p = providers.get(settings.retrieval.embedding_provider)
-        if p is None:
+        if providers.get_config(settings.retrieval.embedding_provider) is None:
             log.warning("embedding provider %s not found; vector search disabled",
                         settings.retrieval.embedding_provider)
             retrieval.embedder = None
         else:
-            retrieval.embedder = ProviderEmbedder(p, settings.retrieval.embedding_model)
-            # Embedding text leaves the server only for classifications the provider is approved for.
-            retrieval.embedder_classifications = list(p.cfg.approved_classifications)
+            # Approvals are evaluated against the live provider configuration at every use.
+            retrieval.embedder = ProviderEmbedder(providers, settings.retrieval.embedding_provider,
+                                                  settings.retrieval.embedding_model)
     elif settings.retrieval.embedder == "none":
         retrieval.embedder = None
 

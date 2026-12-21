@@ -28,6 +28,8 @@ from .. import privacy
 from ..config import RetrievalSettings
 from ..core.redaction import REDACTED, is_secret_path, redact
 from ..db import Database, dumps, loads, new_id, now
+from ..providers.base import ProviderError
+from ..workspace import safefs
 from .chunking import chunk_document, estimate_tokens
 from .embeddings import Embedder, HashEmbedder, to_blob
 from .parsers import ParseError, ParseSkip, detect_language, parse_bytes
@@ -57,15 +59,12 @@ class SourceFile:
 
 
 def _load_gitignore(root: Path) -> list[str]:
-    p = root / ".gitignore"
     try:
-        st = os.lstat(p)
-    except OSError:
-        return []
-    if not stat.S_ISREG(st.st_mode) or st.st_size > 200_000:
+        raw = safefs.read_file(str(root), ".gitignore", 200_000)
+    except (OSError, safefs.PathError):
         return []
     pats = []
-    for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+    for line in raw.decode("utf-8", errors="replace").splitlines():
         line = line.strip()
         if not line or line.startswith("#") or line.startswith("!"):
             continue  # negations unsupported (approximation; documented)
@@ -91,36 +90,26 @@ def _ignored(rel: str, is_dir: bool, patterns: list[str]) -> bool:
 
 
 def walk_workspace(root: Path, extra_excludes: list[str], max_files: int = 50_000) -> Iterator[tuple[str, os.stat_result]]:
-    """Yield (relative_posix_path, lstat) for regular files, never following symlinks."""
+    """Yield (relative_posix_path, lstat) for regular files, never following symlinks.
+
+    The walk is fd-relative (``safefs.walk``): a directory swapped for a symlink while indexing cannot lead
+    outside the workspace.
+    """
     patterns = DEFAULT_EXCLUDED_GLOBS + _load_gitignore(root) + list(extra_excludes)
+
+    def prune(rel: str, is_dir: bool) -> bool:
+        if is_dir:
+            return rel.rsplit("/", 1)[-1] in DEFAULT_EXCLUDED_DIRS or _ignored(rel, True, patterns)
+        return _ignored(rel, False, patterns) or is_secret_path(rel)
+
     count = 0
-    stack = [""]
-    while stack:
-        rel_dir = stack.pop()
-        abs_dir = root / rel_dir if rel_dir else root
-        try:
-            entries = sorted(os.scandir(abs_dir), key=lambda e: e.name)
-        except OSError:
+    for rel, typ, st in safefs.walk(str(root), "", max_entries=max_files * 4, prune=prune):
+        if typ != "file":
             continue
-        for e in entries:
-            rel = f"{rel_dir}/{e.name}" if rel_dir else e.name
-            try:
-                st = e.stat(follow_symlinks=False)
-            except OSError:
-                continue
-            if stat.S_ISLNK(st.st_mode):
-                continue
-            if stat.S_ISDIR(st.st_mode):
-                if e.name in DEFAULT_EXCLUDED_DIRS or _ignored(rel, True, patterns):
-                    continue
-                stack.append(rel)
-            elif stat.S_ISREG(st.st_mode):
-                if _ignored(rel, False, patterns) or is_secret_path(rel):
-                    continue
-                count += 1
-                if count > max_files:
-                    return
-                yield rel, st
+        count += 1
+        if count > max_files:
+            return
+        yield rel, st
 
 
 def _read_regular_file(path: Path, max_bytes: int) -> bytes:
@@ -162,6 +151,17 @@ class RetrievalService:
         self.cache = VectorCache()
         self._locks: dict[str, asyncio.Lock] = {}
         self._sem = asyncio.Semaphore(max(1, settings.max_index_concurrency))
+
+    def embedder_allows(self, classification: str) -> bool:
+        """May text of this classification be sent to the *current* embedder right now?
+
+        Provider-backed embedders answer from the live provider configuration (so revoking an approval or
+        disabling the provider takes effect immediately); the built-in hash embedder never leaves the process.
+        """
+        allows = getattr(self.embedder, "allows", None)
+        if callable(allows):
+            return bool(allows(classification))
+        return classification in self.embedder_classifications
 
     # -- status ---------------------------------------------------------------
     def state(self, project_id: str) -> dict[str, Any]:
@@ -266,13 +266,24 @@ class RetrievalService:
             raise
         return {"status": "ok", **stats}
 
+    def _read_workspace_file(self, project_id: str, rel: str) -> bytes:
+        """Read a workspace file without following a symlink anywhere in its path (fd-relative)."""
+        try:
+            return safefs.read_file(str(self.workspaces_dir / project_id), rel, self.settings.max_file_bytes)
+        except safefs.PathError as exc:
+            msg = str(exc)
+            raise ParseSkip(msg if msg.startswith("file too large") else f"unsafe path skipped: {msg}") from exc
+
     async def _index_one(self, project_id: str, src: SourceFile, old: Any, force: bool, model_key: str) -> str:
         if (old is not None and not force and old["status"] in ("indexed", "skipped")
                 and old["size"] == src.size and abs(old["mtime"] - src.mtime) < 1e-6
                 and old["classification"] == src.classification):
             return "unchanged"
         try:
-            data = await asyncio.to_thread(_read_regular_file, src.abs_path, self.settings.max_file_bytes)
+            if src.source == "workspace":
+                data = await asyncio.to_thread(self._read_workspace_file, project_id, src.source_ref)
+            else:
+                data = await asyncio.to_thread(_read_regular_file, src.abs_path, self.settings.max_file_bytes)
         except ParseSkip as exc:
             self._upsert_doc(project_id, src, old, "skipped", str(exc), "", 0, "")
             return "skipped"
@@ -302,7 +313,7 @@ class RetrievalService:
             redactions += n
         vectors: list[list[float]] | None = None
         if self.embedder is not None and chunks:
-            if privacy.validate_classification(src.classification) in self.embedder_classifications:
+            if self.embedder_allows(privacy.validate_classification(src.classification)):
                 vectors = await self.embedder.embed([f"{src.path}\n{c.symbol}\n{c.text}" for c in chunks])
         with self.db.tx() as c:
             doc_id = self._upsert_doc(project_id, src, old, "indexed", None, sha, len(chunks), parsed.language,
@@ -365,11 +376,16 @@ class RetrievalService:
             keyword = await asyncio.to_thread(keyword_search, self.db, project_ids, query, top_k * 3)
             info["keyword"] = True
         if mode in ("hybrid", "vector") and self.embedder is not None and self.settings.hybrid:
-            if classification in self.embedder_classifications:
-                qv = (await self.embedder.embed([query]))[0]
-                vector = await asyncio.to_thread(vector_search, self.db, self.cache, project_ids, qv,
-                                                 self.embedder.key, top_k * 3)
-                info["vector"] = True
+            if self.embedder_allows(classification):
+                try:
+                    qv = (await self.embedder.embed([query]))[0]
+                except ProviderError as exc:
+                    # Never fall back to another provider; keyword search is local and still works.
+                    info["vector_skipped"] = f"embedding provider unavailable: {exc.code.value}"
+                else:
+                    vector = await asyncio.to_thread(vector_search, self.db, self.cache, project_ids, qv,
+                                                     self.embedder.key, top_k * 3)
+                    info["vector"] = True
             else:
                 info["vector_skipped"] = f"embedding provider not approved for {classification} data"
         if keyword and vector:

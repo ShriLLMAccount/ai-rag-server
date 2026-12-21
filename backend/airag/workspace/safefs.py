@@ -16,7 +16,7 @@ import secrets
 import shutil
 import stat
 import unicodedata
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import PurePosixPath
 
 O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
@@ -192,9 +192,12 @@ def rename(root: str, src: str, dst: str, *, overwrite: bool = False) -> None:
         os.rename(sn, dn, src_dir_fd=sfd, dst_dir_fd=dfd)
 
 
-def walk(root: str, rel: str = "", *, max_entries: int = 20000, skip_dirs: set[str] | None = None
-         ) -> Iterator[tuple[str, str, os.stat_result]]:
-    """Yield (relpath, type, stat) with type in file|dir|symlink|other; never follows symlinks."""
+def walk(root: str, rel: str = "", *, max_entries: int = 20000, skip_dirs: set[str] | None = None,
+         prune: Callable[[str, bool], bool] | None = None) -> Iterator[tuple[str, str, os.stat_result]]:
+    """Yield (relpath, type, stat) with type in file|dir|symlink|other; never follows symlinks.
+
+    ``prune(relpath, is_dir)`` returning True hides a file or directory (and everything below it).
+    """
     skip_dirs = skip_dirs or set()
     count = 0
     stack = [rel]
@@ -213,6 +216,9 @@ def walk(root: str, rel: str = "", *, max_entries: int = 20000, skip_dirs: set[s
             continue
         for name, st in entries:
             child = f"{cur}/{name}" if cur else name
+            if prune is not None and (stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode)) \
+                    and prune(child, stat.S_ISDIR(st.st_mode)):
+                continue
             count += 1
             if count > max_entries:
                 return

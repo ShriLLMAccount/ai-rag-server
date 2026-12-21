@@ -1,9 +1,5 @@
 # RC2 audit: regression tests whose finding is not fixed yet (strict xfail: they must FAIL until the fix lands).
 # Each fix commit deletes its lines. Format: <test function name or full name with [param]> <finding id>
-test_indexer_does_not_follow_directory_symlink_swapped_after_walk AUD-001
-test_embeddings_stop_when_provider_approval_is_revoked AUD-002
-test_query_embedding_stops_when_provider_approval_is_revoked AUD-002
-test_embeddings_stop_when_provider_is_disabled AUD-002
 test_provider_extra_headers_reject_credential_headers AUD-003
 test_provider_extra_headers_reject_secret_shaped_values AUD-003
 test_local_provider_ignores_environment_proxy_by_default AUD-004
