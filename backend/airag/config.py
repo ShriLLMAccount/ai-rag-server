@@ -70,6 +70,8 @@ class RetrievalSettings:
     embedding_provider: str = ""  # provider id when embedder == openai_compatible
     embedding_model: str = ""
     hash_dim: int = 256
+    # Upper bound for cached embedding matrices (float32). 100k chunks x 768 dims is ~300 MB.
+    vector_cache_mb: int = 512
     hybrid: bool = True
     max_index_concurrency: int = 1
     extra_excludes: list[str] = field(default_factory=list)

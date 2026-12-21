@@ -148,7 +148,7 @@ class RetrievalService:
         self.embedder: Embedder | None = embedder if embedder is not None else (
             HashEmbedder(settings.hash_dim) if settings.embedder == "hash" else None)
         self.embedder_classifications: list[str] = list(privacy.CLASSIFICATIONS)
-        self.cache = VectorCache()
+        self.cache = VectorCache(max_bytes=max(16, settings.vector_cache_mb) * 1024 * 1024)
         self._locks: dict[str, asyncio.Lock] = {}
         self._sem = asyncio.Semaphore(max(1, settings.max_index_concurrency))
 

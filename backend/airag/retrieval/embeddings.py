@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import math
 import re
@@ -33,24 +34,34 @@ def _split_identifier(tok: str) -> list[str]:
     return parts
 
 
-def hash_embed(text: str, dim: int = 256) -> list[float]:
-    vec = [0.0] * dim
-    tokens = _TOKEN.findall(text[:20000])
-    feats: list[str] = []
-    for t in tokens:
-        low = t.lower()
-        feats.append("w:" + low)
-        sub = _split_identifier(t)
-        if len(sub) > 1:
-            feats.extend("w:" + s for s in sub)
-        if len(low) >= 4:
-            feats.extend("g:" + low[i:i + 3] for i in range(len(low) - 2))
+@functools.lru_cache(maxsize=8192)
+def _token_slots(tok: str, dim: int) -> tuple[tuple[int, float], ...]:
+    """(vector index, signed weight) contributions of one token, in the order they are accumulated.
+
+    Memoised: identifiers and words repeat heavily in a corpus, and hashing/splitting them dominated indexing
+    time (about 70 % of a full index). The result is a pure function of (token, dim).
+    """
+    low = tok.lower()
+    feats: list[str] = ["w:" + low]
+    sub = _split_identifier(tok)
+    if len(sub) > 1:
+        feats.extend("w:" + s for s in sub)
+    if len(low) >= 4:
+        feats.extend("g:" + low[i:i + 3] for i in range(len(low) - 2))
+    out = []
     for f in feats:
         h = hashlib.blake2b(f.encode(), digest_size=8).digest()
         idx = int.from_bytes(h[:4], "little") % dim
         sign = 1.0 if h[4] & 1 else -1.0
-        weight = 1.0 if f.startswith("w:") else 0.5
-        vec[idx] += sign * weight
+        out.append((idx, sign * (1.0 if f.startswith("w:") else 0.5)))
+    return tuple(out)
+
+
+def hash_embed(text: str, dim: int = 256) -> list[float]:
+    vec = [0.0] * dim
+    for t in _TOKEN.findall(text[:20000]):
+        for idx, w in _token_slots(t, dim):
+            vec[idx] += w
     norm = math.sqrt(sum(v * v for v in vec))
     return [v / norm for v in vec] if norm else vec
 

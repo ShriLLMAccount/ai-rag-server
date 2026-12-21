@@ -82,32 +82,69 @@ def _row_hit(r: Any, score: float, source: str) -> Hit:
 
 
 class VectorCache:
-    def __init__(self, max_projects: int = 8) -> None:
+    """Per-project embedding matrices (float32, rows L2-normalised), bounded by total bytes.
+
+    Loading streams rows into one preallocated matrix and normalises it in place; building a list of blobs, a
+    ``vstack`` copy and a normalised copy needed ~3x the matrix size at peak (967 MB for 100k x 768-d). The most
+    recently loaded entry is always kept even if it alone exceeds ``max_bytes``.
+    """
+
+    def __init__(self, max_bytes: int = 512 * 1024 * 1024) -> None:
         self._cache: dict[tuple[str, str, int], tuple[np.ndarray, np.ndarray]] = {}
         self._lock = threading.Lock()
-        self.max_projects = max_projects
+        self.max_bytes = max_bytes
+
+    @property
+    def bytes_used(self) -> int:
+        with self._lock:
+            return sum(m.nbytes + i.nbytes for i, m in self._cache.values())
+
+    @staticmethod
+    def _load(db: Database, project_id: str, model_key: str) -> tuple[np.ndarray, np.ndarray]:
+        n = int(db.scalar("SELECT COUNT(*) FROM embeddings WHERE project_id = ? AND model_key = ?",
+                          (project_id, model_key), 0))
+        if n == 0:
+            return np.zeros(0, dtype=np.int64), np.zeros((0, 1), dtype=np.float32)
+        ids = np.empty(n, dtype=np.int64)
+        mat: np.ndarray | None = None
+        i = 0
+        cur = db.conn.execute("SELECT chunk_id, vector FROM embeddings WHERE project_id = ? AND model_key = ?",
+                              (project_id, model_key))
+        for chunk_id, blob in cur:
+            v = from_blob(blob)
+            if mat is None:
+                mat = np.empty((n, v.shape[0]), dtype=np.float32)
+            if i >= n or v.shape[0] != mat.shape[1]:
+                continue  # rows added during the scan, or an inconsistent vector: skip rather than fail
+            mat[i] = v
+            ids[i] = chunk_id
+            i += 1
+        if mat is None or i == 0:
+            return np.zeros(0, dtype=np.int64), np.zeros((0, 1), dtype=np.float32)
+        ids, mat = ids[:i], mat[:i]
+        for start in range(0, i, 16384):  # in place, in blocks: no full-size temporaries
+            blk = mat[start:start + 16384]
+            norms = np.sqrt(np.einsum("ij,ij->i", blk, blk))
+            norms[norms == 0] = 1.0
+            blk /= norms[:, None]
+        return ids, mat
 
     def get(self, db: Database, project_id: str, model_key: str, version: int) -> tuple[np.ndarray, np.ndarray]:
         key = (project_id, model_key, version)
         with self._lock:
             if key in self._cache:
                 return self._cache[key]
-        rows = db.query("SELECT chunk_id, vector FROM embeddings WHERE project_id = ? AND model_key = ?",
-                        (project_id, model_key))
-        if rows:
-            ids = np.fromiter((r["chunk_id"] for r in rows), dtype=np.int64, count=len(rows))
-            mat = np.vstack([from_blob(r["vector"]) for r in rows])
-            norms = np.linalg.norm(mat, axis=1, keepdims=True)
-            norms[norms == 0] = 1.0
-            mat = mat / norms
-        else:
-            ids, mat = np.zeros(0, dtype=np.int64), np.zeros((0, 1), dtype=np.float32)
+        ids, mat = self._load(db, project_id, model_key)
         with self._lock:
             for k in [k for k in self._cache if k[0] == project_id]:
                 del self._cache[k]
-            if len(self._cache) >= self.max_projects:
-                self._cache.pop(next(iter(self._cache)))
             self._cache[key] = (ids, mat)
+            total = sum(m.nbytes + i.nbytes for i, m in self._cache.values())
+            for k in [k for k in self._cache if k != key]:  # oldest first (dicts keep insertion order)
+                if total <= self.max_bytes:
+                    break
+                i_, m_ = self._cache.pop(k)
+                total -= m_.nbytes + i_.nbytes
         return ids, mat
 
     def invalidate(self, project_id: str) -> None:
