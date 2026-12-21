@@ -2,8 +2,8 @@
 
 A backup is a gzip-compressed tar archive containing:
 
-* ``manifest.json`` - format version, application version, schema migrations,
-  database integrity result, and the SHA-256 and size of every other member;
+* ``manifest.json`` (written last, from the bytes actually archived) - format version, application version,
+  schema migrations, database integrity result, and the SHA-256 and size of every other member;
 * ``data/airag.db`` - a WAL-consistent copy made with the SQLite online backup
   API (safe while the application is running);
 * ``data/uploads/``, ``data/patch-backups/`` and (optionally)
@@ -44,6 +44,7 @@ FORMAT_VERSION = 1
 MANIFEST = "manifest.json"
 DB_MEMBER = "data/airag.db"
 MAX_MEMBER_BYTES = 50 * 1024**3
+RESTORABLE_DIRS = frozenset({"uploads", "patch-backups", "workspaces"})
 
 
 class BackupError(Exception):
@@ -97,7 +98,48 @@ def _integrity(db_file: Path) -> str:
         conn.close()
 
 
-def create_backup(settings: Settings, out: Path | None = None, *, include_workspaces: bool = True) -> Path:
+class _HashingReader:
+    """File wrapper hashing exactly the bytes that are written into the archive (one pass)."""
+
+    def __init__(self, fh: Any) -> None:
+        self.fh = fh
+        self.h = hashlib.sha256()
+
+    def read(self, n: int = -1) -> bytes:
+        data = self.fh.read(n)
+        self.h.update(data)
+        return data
+
+
+def _add_file(tar: tarfile.TarFile, src: Path, arc: str) -> dict[str, Any] | None:
+    """Archive one regular file; the manifest entry describes the bytes actually archived.
+
+    The size comes from the already-open descriptor and the hash from the bytes read for the archive, so a file
+    that is modified while the backup runs still yields a self-consistent archive (a shrinking file aborts the
+    backup instead of producing a corrupt member).
+    """
+    try:
+        fd = os.open(src, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    except OSError:
+        return None  # vanished or became a symlink since it was listed
+    with os.fdopen(fd, "rb") as fh:
+        st = os.fstat(fh.fileno())
+        if not stat.S_ISREG(st.st_mode):
+            return None
+        ti = tarfile.TarInfo(arc)
+        ti.size = st.st_size
+        ti.mtime = int(st.st_mtime)
+        ti.mode = 0o700 if st.st_mode & stat.S_IXUSR else 0o600  # owner-only; executable bit preserved
+        reader = _HashingReader(fh)
+        try:
+            tar.addfile(ti, reader)
+        except OSError as exc:
+            raise BackupError(f"{arc} changed while it was being backed up; retry") from exc
+        return {"path": arc, "size": ti.size, "sha256": reader.h.hexdigest()}
+
+
+def create_backup(settings: Settings, out: Path | None = None, *, include_workspaces: bool = True,
+                  verify: bool = True) -> Path:
     settings.ensure_dirs()
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     if out is None:
@@ -107,6 +149,24 @@ def create_backup(settings: Settings, out: Path | None = None, *, include_worksp
         raise BackupError(f"{out} already exists")
     out.parent.mkdir(parents=True, exist_ok=True)
 
+    for attempt in (1, 2, 3):
+        try:
+            _write_archive(settings, out, stamp, include_workspaces)
+            break
+        except BackupError as exc:
+            if "changed while it was being backed up" not in str(exc) or attempt == 3:
+                raise
+    if verify:
+        try:
+            verify_backup(out)  # an archive that cannot be restored is worse than no archive
+        except BackupError:
+            with contextlib.suppress(OSError):
+                out.unlink()
+            raise
+    return out
+
+
+def _write_archive(settings: Settings, out: Path, stamp: str, include_workspaces: bool) -> None:
     with tempfile.TemporaryDirectory(prefix="airag-backup-", dir=settings.tmp_dir) as tmp:
         db_copy = Path(tmp) / "airag.db"
         db = Database(settings.db_path)
@@ -124,37 +184,27 @@ def create_backup(settings: Settings, out: Path | None = None, *, include_worksp
         if include_workspaces:
             members += list(_iter_tree(settings.workspaces_dir, "data/workspaces"))
 
-        files = []
-        for src, arc in members:
-            files.append({"path": arc, "size": src.stat().st_size, "sha256": _sha256_file(src)})
-        manifest = {
-            "format": FORMAT_VERSION,
-            "app_version": __version__,
-            "created_at": time.time(),
-            "created_at_utc": stamp,
-            "includes_workspaces": include_workspaces,
-            "schema_versions": _schema_versions(db_copy),
-            "db_integrity": integrity,
-            "files": files,
-        }
-        manifest_bytes = json.dumps(manifest, indent=2, sort_keys=True).encode()
-
         partial = out.with_name(out.name + ".partial")
         fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         try:
             with os.fdopen(fd, "wb") as raw, tarfile.open(fileobj=raw, mode="w:gz") as tar:
-                info = tarfile.TarInfo(MANIFEST)
+                files = [m for src, arc in members if (m := _add_file(tar, src, arc)) is not None]
+                manifest = {
+                    "format": FORMAT_VERSION,
+                    "app_version": __version__,
+                    "created_at": time.time(),
+                    "created_at_utc": stamp,
+                    "includes_workspaces": include_workspaces,
+                    "schema_versions": _schema_versions(db_copy),
+                    "db_integrity": integrity,
+                    "files": files,
+                }
+                manifest_bytes = json.dumps(manifest, indent=2, sort_keys=True).encode()
+                info = tarfile.TarInfo(MANIFEST)  # written last: it describes what was really archived
                 info.size = len(manifest_bytes)
                 info.mtime = int(time.time())
                 info.mode = 0o600
                 tar.addfile(info, io.BytesIO(manifest_bytes))
-                for (src, arc), meta in zip(members, files, strict=True):
-                    ti = tarfile.TarInfo(arc)
-                    ti.size = meta["size"]
-                    ti.mtime = int(src.stat().st_mtime)
-                    ti.mode = 0o600
-                    with open(src, "rb") as fh:
-                        tar.addfile(ti, fh)
                 raw.flush()
                 os.fsync(raw.fileno())
             os.replace(partial, out)
@@ -162,7 +212,6 @@ def create_backup(settings: Settings, out: Path | None = None, *, include_worksp
             with contextlib.suppress(OSError):
                 os.unlink(partial)
             raise
-    return out
 
 
 def _safe_member_name(name: str) -> str:
@@ -171,6 +220,8 @@ def _safe_member_name(name: str) -> str:
         raise BackupError(f"unsafe member name in archive: {name!r}")
     if name != MANIFEST and not name.startswith("data/"):
         raise BackupError(f"unexpected member in archive: {name!r}")
+    if name != MANIFEST and name != DB_MEMBER and p.parts[1] not in RESTORABLE_DIRS:
+        raise BackupError(f"unexpected member in archive: {name!r}")  # e.g. a crafted airag.db-wal
     return p.as_posix()
 
 
@@ -237,7 +288,7 @@ def verify_backup(archive: Path, *, _extract_to: Path | None = None) -> dict[str
                 dest_path = _extract_to / name
                 dest_path.parent.mkdir(parents=True, exist_ok=True)
                 dest = open(dest_path, "xb")
-                os.chmod(dest_path, 0o600)
+                os.chmod(dest_path, 0o700 if m.mode & stat.S_IXUSR else 0o600)
             elif name == DB_MEMBER:
                 dest = open(Path(tmp) / "airag.db", "xb")
             try:

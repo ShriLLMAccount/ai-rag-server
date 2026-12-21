@@ -1,9 +1,10 @@
 # Project status
 
-**Status: Experimental release candidate — development-environment tested, physical deployment and
-live-provider validation pending.**
+**Status: Hardened experimental release candidate — development-environment validated; independent external
+review and physical deployment validation pending; no live provider validated.**
 
-Version `0.1.0rc1`. Not production-ready. Built with substantial AI assistance; nothing here has had an
+Version `0.1.0rc2` (audit-hardened; the original implementation is `0.1.0rc1`, commit `821916d`; see
+[audit/RC2_READINESS_REPORT.md](audit/RC2_READINESS_REPORT.md)). Not production-ready. Built with substantial AI assistance; nothing here has had an
 independent (external) security review. See [KNOWN_ISSUES.md](KNOWN_ISSUES.md) before using it.
 
 ## How to read the evidence columns

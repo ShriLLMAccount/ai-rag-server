@@ -16,7 +16,7 @@ import secrets
 import shutil
 import stat
 import unicodedata
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import PurePosixPath
 
 O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
@@ -156,7 +156,20 @@ def write_file(root: str, rel: str, data: bytes, *, mode: int = 0o644, create_di
                 fh.flush()
                 os.fchmod(fh.fileno(), mode)
                 os.fsync(fh.fileno())
-            os.replace(tmp, n, src_dir_fd=dfd, dst_dir_fd=dfd)
+            if overwrite:
+                os.replace(tmp, n, src_dir_fd=dfd, dst_dir_fd=dfd)
+            else:
+                try:
+                    # Atomic "create only": link fails with EEXIST if anything appeared since the check above,
+                    # whereas rename would silently replace it.
+                    os.link(tmp, n, src_dir_fd=dfd, dst_dir_fd=dfd, follow_symlinks=False)
+                except (PermissionError, NotImplementedError, OSError) as exc:
+                    if isinstance(exc, FileExistsError) or getattr(exc, "errno", None) not in (errno.EPERM, errno.ENOTSUP,
+                                                                                               errno.EOPNOTSUPP):
+                        raise
+                    os.replace(tmp, n, src_dir_fd=dfd, dst_dir_fd=dfd)  # filesystem without hard links: best effort
+                    return
+                os.unlink(tmp, dir_fd=dfd)
         except BaseException:
             with contextlib.suppress(OSError):
                 os.unlink(tmp, dir_fd=dfd)
@@ -192,9 +205,12 @@ def rename(root: str, src: str, dst: str, *, overwrite: bool = False) -> None:
         os.rename(sn, dn, src_dir_fd=sfd, dst_dir_fd=dfd)
 
 
-def walk(root: str, rel: str = "", *, max_entries: int = 20000, skip_dirs: set[str] | None = None
-         ) -> Iterator[tuple[str, str, os.stat_result]]:
-    """Yield (relpath, type, stat) with type in file|dir|symlink|other; never follows symlinks."""
+def walk(root: str, rel: str = "", *, max_entries: int = 20000, skip_dirs: set[str] | None = None,
+         prune: Callable[[str, bool], bool] | None = None) -> Iterator[tuple[str, str, os.stat_result]]:
+    """Yield (relpath, type, stat) with type in file|dir|symlink|other; never follows symlinks.
+
+    ``prune(relpath, is_dir)`` returning True hides a file or directory (and everything below it).
+    """
     skip_dirs = skip_dirs or set()
     count = 0
     stack = [rel]
@@ -213,6 +229,9 @@ def walk(root: str, rel: str = "", *, max_entries: int = 20000, skip_dirs: set[s
             continue
         for name, st in entries:
             child = f"{cur}/{name}" if cur else name
+            if prune is not None and (stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode)) \
+                    and prune(child, stat.S_ISDIR(st.st_mode)):
+                continue
             count += 1
             if count > max_entries:
                 return

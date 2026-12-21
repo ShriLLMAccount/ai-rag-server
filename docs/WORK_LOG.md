@@ -394,3 +394,26 @@ job), 196 passed / 31 skipped on Python 3.11, secret and dependency scans clean,
 **Limitations:** documentation describes the code at this commit.
 
 **Next action:** owner decisions and hardware validation (see `docs/HANDOFF.md`).
+
+---
+
+## RC2 audit (2026-12-21) — fresh-context review, reliability engineering and hardening
+
+**Objective.** Independently verify baseline `821916d`, audit security/reliability/performance/provider/deployment, fix
+what is reproducible with fail-first tests, and produce a hardened 0.1.0rc2 on `claude/adoring-bardeen-cjsdo1`.
+**Where the detail lives:** `docs/audit/` (INITIAL_ASSESSMENT, FINDINGS, REMEDIATION_TRACKER, SECURITY_REVIEW,
+RELIABILITY_RESULTS, PERFORMANCE_*, PROVIDER_VALIDATION, RETRIEVAL_EVALUATION, RC2_READINESS_REPORT).
+
+**Changes.** 26 findings (AUD-001 … AUD-026) fixed, each with a test that failed on the baseline; memoised hash embeddings and a
+streaming byte-bounded vector cache; identifier-aware keyword queries; pinned/verified model downloads in notebooks; compose broker
+mount narrowed; version 0.1.0rc2; documentation updated (SECURITY_MODEL, KNOWN_ISSUES, TEST_RESULTS, HANDOFF, CHANGELOG, ADR-008…010).
+
+**Tests executed (dev container).** Baseline reproduced: 238 passed. RC2: **379 passed, 0 skipped** (Docker, browser, perf
+included). Container runs: hardened image, compose + sandbox broker, Debian 13 userland, Python 3.11 CI command, upgrade/rollback.
+Not run: GitHub Actions, physical hardware, live providers, GPU/TPU.
+
+**Limitations.** Same model family as the author (not independent); no live provider; Kaggle/Colab policies unreadable from the
+environment; performance numbers are from a cloud container; semantic retrieval untested.
+
+**Next action.** Owner decisions in RC2_READINESS_REPORT §8 (draft PR, isolation choice, provider approvals); then hardware
+validation section 0/A of HARDWARE_VALIDATION_REQUIRED.md; then a first live local provider.

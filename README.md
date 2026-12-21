@@ -1,7 +1,8 @@
 # ai-rag-server
 
-> **Experimental release candidate — development-environment tested, physical
-> deployment and live-provider validation pending.** This is an AI-assisted
+> **Experimental release candidate (0.1.0rc2, audit-hardened) — development-environment
+> validated, independent external review, physical deployment and live-provider
+> validation pending.** This is an AI-assisted
 > development effort. It has been tested in a development container and in CI
 > only. Physical-hardware deployment and live inference-provider integrations
 > have **not** been validated. Do not expose it to the public internet or trust

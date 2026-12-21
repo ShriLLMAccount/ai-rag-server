@@ -3,7 +3,47 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow semantic versioning.
 
-## [Unreleased] — 0.1.0rc1
+## [Unreleased] — 0.1.0rc2 (audit-hardened)
+
+Second release candidate: the result of a fresh-context, AI-assisted audit of 0.1.0rc1 (commit `821916d`). It is
+**not** an independent external audit. Details: `docs/audit/` (findings AUD-001 … AUD-026).
+
+### Security
+- Indexer reads workspace files fd-relative (no symlink swaps); embedding approvals are evaluated live (revoking
+  or disabling a provider takes effect immediately); `extra_headers` can no longer carry credentials; local
+  providers ignore environment proxies by default; push validates `pushurl` and scopes the askpass helper; git
+  refuses to run while a sandbox that could rewrite `.git` is active and uses explicit `--git-dir/--work-tree`;
+  address policy uses `not is_global` (CGNAT/Tailscale ranges, IPv4-mapped, NAT64) and git clone/push pin the
+  checked addresses; provider URLs reject metadata/link-local targets; sandbox executions are capped by file size
+  and watched against the workspace quota; login lock-out is per (username, client) with a high global ceiling,
+  successful logins no longer reset the IP-wide counter, password changes are throttled; review inputs are
+  redacted; tar archives cannot force unbounded decompression; compose broker mounts only `workspaces`.
+
+### Reliability
+- Streams ending without a finish marker are errors (were stored as complete answers); provider responses
+  (lines, error bodies, discovery/embedding bodies) and total output are bounded; disk-full is a clear 507;
+  `regenerate` can no longer lose the user's message; backups are consistent under concurrent writes, verified
+  after creation and preserve the executable bit; patch apply detects edits that slip in after the staleness check
+  and reports incomplete rollbacks honestly; the edit-block parser is linear; workflow budgets cannot be exceeded by
+  parallel steps; malformed `usage` can no longer break accounting; create-only writes are atomic.
+
+### Performance
+- Indexing about 40 % faster (memoised hash-embedding features, bit-identical output); vector-cache load for
+  100k × 768-d chunks peaks at 364 MB instead of 967 MB and is bounded by bytes (`retrieval.vector_cache_mb`).
+- Retrieval: adjacent query words are also tried as `snake_case`/concatenated identifiers (keyword success@1 0.61 → 0.83
+  on the synthetic evaluation set).
+
+### Changed / compatibility
+- Provider configurations with credential-looking `extra_headers` are rejected on save; older stored ones keep
+  loading but those headers are **not sent** (a warning is logged): use `api_key_ref`.
+- `trust_env_proxy` now defaults to `false` for `local`/`private_remote` providers (still `true` for `cloud`).
+- Setting `ssrf_allow_private_provider_urls` (never read) was removed; remove it from configuration files.
+- Worker notebooks require `HF_REVISION` (a 40-hex model commit) and verify `MODEL_SHA256` when set.
+- New settings: `chat_max_output_chars`, `retrieval.vector_cache_mb`. No schema migration; data created by 0.1.0rc1
+  opens unchanged and vice versa (verified).
+- Execution status `quota` and HTTP 507 are new outcomes.
+
+## 0.1.0rc1 (original implementation, commit 821916d)
 
 Experimental release candidate — development-environment tested, physical deployment and live-provider
 validation pending. Not published as a release.

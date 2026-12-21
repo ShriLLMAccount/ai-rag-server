@@ -31,6 +31,7 @@ from typing import Any
 
 from ..auth.tokens import generate_token, hash_token
 from ..db import Database, dumps, loads, new_id, now
+from ..providers.base import clean_usage
 
 log = logging.getLogger("airag.workers")
 
@@ -256,6 +257,7 @@ class JobBroker:
                usage: dict[str, Any] | None = None) -> dict[str, Any]:
         """Append chunks starting at sequence number ``seq`` (idempotent)."""
         t = now()
+        usage = clean_usage(usage)
         with self.db.tx() as c:
             j = self._owned_job(c, w, job_id, lease_id)
             if j["status"] != "leased":
@@ -281,6 +283,7 @@ class JobBroker:
 
     def complete(self, w: WorkerIdentity, job_id: str, lease_id: str, seq: int, chunks: list[str],
                  usage: dict[str, Any] | None, finish_reason: str = "stop") -> dict[str, Any]:
+        usage = clean_usage(usage)
         res = self.append(w, job_id, lease_id, seq, chunks, usage) if chunks else {"cancel": False}
         with self.db.tx() as c:
             j = self._owned_job(c, w, job_id, lease_id)

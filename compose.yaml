@@ -77,8 +77,14 @@ services:
     group_add:
       - "${DOCKER_GID:-65534}"
     volumes:
-      - ${AIRAG_HOST_DATA_DIR}:/data:ro
+      # Only the workspaces (read-only): the broker must not be able to read the database, uploads or backups.
+      - ${AIRAG_HOST_DATA_DIR}/workspaces:/data/workspaces:ro
       - /var/run/docker.sock:/var/run/docker.sock
+    # The image declares VOLUME /data; without this Docker would create an anonymous writable volume there on
+    # every container creation. The broker needs nothing in /data except the read-only workspaces mounted below it.
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+      - /data:size=1m,mode=0755
     # Not published on the host; reachable only from the app container on the compose network.
     expose: ["8090"]
     healthcheck:

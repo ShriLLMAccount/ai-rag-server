@@ -24,8 +24,9 @@ import time
 from typing import Any
 
 from .. import privacy
+from ..core.redaction import is_secret_path, redact
 from ..db import Database, dumps, loads, new_id, now
-from ..providers.base import ChatRequest, GenerationParams, ProviderError
+from ..providers.base import ChatRequest, GenerationParams, ProviderError, clean_usage
 from ..providers.registry import ProviderRegistry, RoutingError, RoutingPolicy
 from ..retrieval.chunking import estimate_tokens
 from .roles import FINDINGS_FORMAT, ROLE_PROMPTS, UNTRUSTED_NOTE
@@ -188,6 +189,9 @@ class Orchestrator:
             parts.append(str(target["text"]))
         if project_id and target.get("paths"):
             for p in list(target["paths"])[:200]:
+                if is_secret_path(str(p)):
+                    parts.append(f"<<<FILE {p}\n[excluded: looks like a credential file and is never sent to a model]\nFILE>>>")
+                    continue
                 try:
                     f = self.workspace.read(project_id, p)
                 except Exception as exc:
@@ -202,7 +206,9 @@ class Orchestrator:
                             (target["patch_id"], project_id))
             if r:
                 parts.append(f"<<<DIFF\n{r['diff_text']}\nDIFF>>>")
-        text = "\n\n".join(parts)
+        text, redactions = redact("\n\n".join(parts))
+        if redactions:
+            text += f"\n\n[{redactions} secret-looking value(s) were redacted before review]"
         budget_chars = max_tokens * 4
         if len(text) > budget_chars:
             text = text[:budget_chars] + "\n[input truncated to the configured context budget]"
@@ -379,12 +385,23 @@ class Orchestrator:
     def _usage(self, run_id: str) -> dict[str, Any]:
         return loads(self.db.scalar("SELECT usage_json FROM workflow_runs WHERE id = ?", (run_id,)), {})
 
+    def _reserve_request(self, run_id: str, max_requests: int) -> bool:
+        """Count one model request against the budget *before* it is made (atomic, so parallel steps cannot
+        all pass the check and overshoot)."""
+        with self.db.tx() as c:
+            u = loads(c.execute("SELECT usage_json FROM workflow_runs WHERE id=?", (run_id,)).fetchone()[0], {})
+            if u.get("model_requests", 0) >= max_requests:
+                return False
+            u["model_requests"] = u.get("model_requests", 0) + 1
+            c.execute("UPDATE workflow_runs SET usage_json=?, updated_at=? WHERE id=?", (dumps(u), now(), run_id))
+        return True
+
     def _bump_usage(self, run_id: str, usage: dict[str, Any]) -> None:
         with self.db.tx() as c:
             u = loads(c.execute("SELECT usage_json FROM workflow_runs WHERE id=?", (run_id,)).fetchone()[0], {})
-            u["model_requests"] = u.get("model_requests", 0) + 1
-            u["prompt_tokens"] = u.get("prompt_tokens", 0) + int(usage.get("prompt_tokens") or 0)
-            u["completion_tokens"] = u.get("completion_tokens", 0) + int(usage.get("completion_tokens") or 0)
+            usage = clean_usage(usage)
+            u["prompt_tokens"] = u.get("prompt_tokens", 0) + usage.get("prompt_tokens", 0)
+            u["completion_tokens"] = u.get("completion_tokens", 0) + usage.get("completion_tokens", 0)
             c.execute("UPDATE workflow_runs SET usage_json=?, updated_at=? WHERE id=?", (dumps(u), now(), run_id))
 
     async def _drive(self, run_id: str) -> None:
@@ -481,8 +498,7 @@ class Orchestrator:
                         budget: dict[str, Any], started: float, cancel: asyncio.Event) -> str:
         if cancel.is_set():
             return "cancelled"
-        usage = self._usage(run_id)
-        if usage.get("model_requests", 0) >= budget["max_model_requests"] or \
+        if self._usage(run_id).get("model_requests", 0) >= budget["max_model_requests"] or \
                 now() - started > budget["max_runtime_s"]:
             return "budget"
         messages = self._prompt(run_id, step, inp)
@@ -498,6 +514,10 @@ class Orchestrator:
             cands = self.providers.route(classification, RoutingPolicy(provider_id=step["provider_id"],
                                                                       model=step["model"]))
             cand = cands[0]
+            if not self._reserve_request(run_id, budget["max_model_requests"]):
+                self.db.execute("UPDATE workflow_steps SET status='pending', attempts=attempts-1 WHERE id=?",
+                                (step["id"],))
+                return "budget"
             req = ChatRequest(messages=messages, model=step["model"] or cand.model,
                               params=GenerationParams(max_tokens=2048, temperature=0.1),
                               classification=classification, request_id=step["id"])
@@ -506,8 +526,6 @@ class Orchestrator:
             self._bump_usage(run_id, use)
         except (ProviderError, RoutingError, TimeoutError) as exc:
             msg = getattr(exc, "message", None) or type(exc).__name__
-            if isinstance(exc, ProviderError):
-                self._bump_usage(run_id, {})
             attempts = int(self.db.scalar("SELECT attempts FROM workflow_steps WHERE id=?", (step["id"],), 1))
             if cancel.is_set():
                 self.db.execute("UPDATE workflow_steps SET status='cancelled', error=?, finished_at=? WHERE id=?",

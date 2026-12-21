@@ -24,8 +24,14 @@ from .base import (
     ProviderConfig,
     ProviderError,
     StreamEvent,
+    clean_usage,
 )
-from .openai_compatible import PRESETS, OpenAICompatibleProvider, validate_base_url
+from .openai_compatible import (
+    PRESETS,
+    OpenAICompatibleProvider,
+    validate_base_url,
+    validate_extra_headers,
+)
 from .simulated import SimulatedProvider
 
 log = logging.getLogger("airag.providers")
@@ -137,6 +143,7 @@ def validate_provider_config(cfg: ProviderConfig) -> ProviderConfig:
         if preset.get("native_tags"):
             cfg.config.setdefault("native_tags", True)
         cfg.base_url = validate_base_url(cfg.base_url, cfg.locality)
+    validate_extra_headers(cfg.config.get("extra_headers"))
     ref = str(cfg.config.get("api_key_ref", ""))
     if not is_valid_secret_ref(ref):
         raise ValueError("api_key_ref must be 'env:NAME' or 'file:/path' (never a literal key)")
@@ -328,7 +335,7 @@ class ProviderRegistry:
                 a.circuit_open_until = time.time() + self.circuit_cooldown_s
                 a.healthy = False
         day = datetime.now(UTC).strftime("%Y-%m-%d")
-        usage = usage or {}
+        usage = clean_usage(usage)
         self.db.execute(
             "INSERT INTO provider_usage(provider_id, day, requests, errors, prompt_tokens, completion_tokens,"
             " total_latency_ms) VALUES (?,?,1,?,?,?,?) ON CONFLICT(provider_id, day) DO UPDATE SET"
@@ -336,8 +343,8 @@ class ProviderRegistry:
             " prompt_tokens = prompt_tokens + excluded.prompt_tokens,"
             " completion_tokens = completion_tokens + excluded.completion_tokens,"
             " total_latency_ms = total_latency_ms + excluded.total_latency_ms",
-            (provider_id, day, 0 if ok else 1, int(usage.get("prompt_tokens") or 0),
-             int(usage.get("completion_tokens") or 0), int(latency_ms)),
+            (provider_id, day, 0 if ok else 1, usage.get("prompt_tokens", 0),
+             usage.get("completion_tokens", 0), int(latency_ms)),
         )
 
     def usage_today(self, provider_id: str) -> dict[str, Any]:

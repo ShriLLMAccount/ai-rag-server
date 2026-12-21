@@ -23,6 +23,8 @@ session_ttl_hours = 168
 session_idle_hours = 24
 login_max_failures = 5
 max_upload_mb = 50
+# Hard cap (characters) on one assistant message; a provider that streams more is cut off (status: interrupted).
+chat_max_output_chars = 1000000
 
 log_level = "INFO"
 log_json = true
@@ -43,6 +45,8 @@ context_token_budget = 3000
 # "hash" is a deterministic lexical embedder (NOT semantic). For semantic search set
 # embedder = "openai_compatible" and name an embedding-capable provider approved for your data.
 embedder = "hash"
+# Upper bound for cached embedding matrices (float32); 100k chunks x 768 dims is about 300 MB.
+vector_cache_mb = 512
 # embedding_provider = "local-llamacpp"
 # embedding_model = "example-embedding-model"
 

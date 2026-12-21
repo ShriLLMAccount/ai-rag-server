@@ -100,3 +100,4 @@ def sse_events(body: str) -> list[dict[str, Any]]:
             if line.startswith("data: "):
                 out.append(json.loads(line[6:]))
     return out
+

@@ -224,3 +224,27 @@ class Provider(abc.ABC):
 
     async def aclose(self) -> None:  # pragma: no cover - default no-op
         return None
+
+
+USAGE_KEYS = ("prompt_tokens", "completion_tokens", "total_tokens")
+
+
+def clean_usage(usage: Any) -> dict[str, int]:
+    """Reduce provider/worker-reported usage to bounded non-negative integers (never raises).
+
+    Usage numbers come from remote systems: strings, nested objects, negative or astronomically large values
+    must not break accounting or be persisted verbatim.
+    """
+    out: dict[str, int] = {}
+    if not isinstance(usage, dict):
+        return out
+    for k in USAGE_KEYS:
+        v = usage.get(k)
+        if isinstance(v, bool) or not isinstance(v, int | float):
+            continue
+        try:
+            n = int(v)
+        except (ValueError, OverflowError):  # nan / inf
+            continue
+        out[k] = max(0, min(n, 10**12))
+    return out

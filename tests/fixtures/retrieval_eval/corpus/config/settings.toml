@@ -1,0 +1,15 @@
+[billing]
+tax_rate = 0.21
+currency = "EUR"
+
+[auth]
+idle_timeout_minutes = 45
+min_password_length = 12
+
+[queue]
+max_retries = 5
+visibility_timeout_seconds = 90
+
+[notify]
+smtp_host = "smtp.example.invalid"
+max_send_attempts = 4

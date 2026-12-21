@@ -26,7 +26,7 @@ from typing import Any
 
 from .. import privacy
 from ..db import Database, dumps, loads, new_id, now
-from ..providers.base import ChatRequest, ErrorCode, GenerationParams, ProviderError
+from ..providers.base import ChatRequest, ErrorCode, GenerationParams, ProviderError, clean_usage
 from ..providers.registry import Candidate, ProviderRegistry, RoutingError, RoutingPolicy
 from ..retrieval.chunking import estimate_tokens
 from ..retrieval.parsers import ParseError, ParseSkip, parse_bytes
@@ -69,7 +69,7 @@ class SendOptions:
 class ChatService:
     def __init__(self, db: Database, providers: ProviderRegistry, retrieval: RetrievalService,
                  generations: GenerationRegistry, uploads_dir: Path, *, context_token_budget: int = 3000,
-                 log_prompts: bool = False) -> None:
+                 log_prompts: bool = False, max_output_chars: int = 1_000_000) -> None:
         self.db = db
         self.providers = providers
         self.retrieval = retrieval
@@ -77,6 +77,7 @@ class ChatService:
         self.uploads_dir = uploads_dir
         self.context_token_budget = context_token_budget
         self.log_prompts = log_prompts
+        self.max_output_chars = max_output_chars
 
     # -- recovery -------------------------------------------------------------------
     def mark_interrupted(self) -> int:
@@ -149,7 +150,10 @@ class ChatService:
         return parts, notes
 
     # -- send -------------------------------------------------------------------------
-    async def send(self, owner_id: str, conversation_id: str, content: str, opts: SendOptions) -> dict[str, Any]:
+    async def send(self, owner_id: str, conversation_id: str, content: str, opts: SendOptions, *,
+                   replace_message_ids: list[str] | None = None) -> dict[str, Any]:
+        """Send a user turn. ``replace_message_ids`` (regenerate) are deleted atomically with the insertion of
+        the new turn, and only after routing succeeded, so a rejected request never loses anything."""
         conv = self.get_conversation(owner_id, conversation_id)
         if not content.strip() and not opts.attachment_ids:
             raise ChatError("message is empty")
@@ -188,10 +192,10 @@ class ChatService:
             candidates = self.providers.route(classification, policy)
         except RoutingError as exc:
             # Persist the user message so nothing typed is lost, then report clearly.
-            self._insert_user_message(conversation_id, content, attachments)
+            if not replace_message_ids:  # (a regenerated turn is still stored; nothing was deleted yet)
+                self._insert_user_message(conversation_id, content, attachments)
             raise ChatError(exc.message, 409, {"reasons": exc.reasons, "classification": classification}) from exc
 
-        user_msg_id = self._insert_user_message(conversation_id, content, attachments)
         assistant_id = new_id("m_")
         t = now()
         first = candidates[0]
@@ -204,12 +208,16 @@ class ChatService:
             "attempts": [],
             "retrieval": retrieval_info,
         }
-        self.db.execute(
-            "INSERT INTO messages(id, conversation_id, role, content, status, provider_id, model, routing_json,"
-            " citations_json, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-            (assistant_id, conversation_id, "assistant", "", "streaming", first.provider.id, first.model,
-             dumps(routing), dumps(citations), t + 0.0001, t + 0.0001),
-        )
+        with self.db.tx():
+            for old_id in replace_message_ids or []:
+                self.db.execute("DELETE FROM messages WHERE id = ? AND conversation_id = ?", (old_id, conversation_id))
+            user_msg_id = self._insert_user_message(conversation_id, content, attachments)
+            self.db.execute(
+                "INSERT INTO messages(id, conversation_id, role, content, status, provider_id, model, routing_json,"
+                " citations_json, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                (assistant_id, conversation_id, "assistant", "", "streaming", first.provider.id, first.model,
+                 dumps(routing), dumps(citations), t + 0.0001, t + 0.0001),
+            )
         title_update = None
         if conv["title"] in ("", "New conversation"):
             title_update = (content.strip().splitlines() or ["New conversation"])[0][:80] or "New conversation"
@@ -310,12 +318,20 @@ class ChatService:
                             try:
                                 async for ev in cand.provider.stream_chat(req, gen.cancel):
                                     if ev.type == "delta" and ev.text:
+                                        room = self.max_output_chars - len(gen.text)
+                                        if len(ev.text) > room:
+                                            if room > 0:
+                                                await gen.emit({"type": "delta", "text": ev.text[:room]})
+                                            raise ProviderError(
+                                                ErrorCode.POLICY,
+                                                f"output limit of {self.max_output_chars} characters reached",
+                                                provider_id=cand.provider.id, retryable=False, started_output=True)
                                         await gen.emit({"type": "delta", "text": ev.text})
                                         if time.monotonic() - last_flush > 1.0:
                                             self._flush(gen)
                                             last_flush = time.monotonic()
                                     elif ev.type == "usage" and ev.usage:
-                                        usage = ev.usage
+                                        usage = clean_usage(ev.usage)
                                 break
                             except ProviderError as exc:
                                 if (exc.retryable and not exc.started_output and not gen.text and retries > 0
@@ -371,19 +387,20 @@ class ChatService:
                         (gen.text, now(), gen.message_id))
 
     async def regenerate(self, owner_id: str, conversation_id: str, opts: SendOptions) -> dict[str, Any]:
-        """Retry the last user turn: remove trailing failed assistant output and resend."""
+        """Retry the last user turn. Nothing is deleted unless the new turn is accepted (see ``send``)."""
         self.get_conversation(owner_id, conversation_id)
         hist = self.history(conversation_id)
         if not hist:
             raise ChatError("nothing to regenerate")
+        replace: list[str] = []
         while hist and hist[-1]["role"] == "assistant":
             if hist[-1]["status"] == "streaming":
                 raise ChatError("a response is still being generated", 409)
-            self.db.execute("DELETE FROM messages WHERE id = ?", (hist[-1]["id"],))
+            replace.append(hist[-1]["id"])
             hist.pop()
         if not hist or hist[-1]["role"] != "user":
             raise ChatError("no user message to regenerate from")
         last = hist[-1]
-        self.db.execute("DELETE FROM messages WHERE id = ?", (last["id"],))
+        replace.append(last["id"])
         opts.attachment_ids = [a["id"] for a in (last.get("attachments") or [])]
-        return await self.send(owner_id, conversation_id, last["content"], opts)
+        return await self.send(owner_id, conversation_id, last["content"], opts, replace_message_ids=replace)

@@ -131,3 +131,25 @@ caching actions.
 **Decision:** notebook templates are run by a person; no automation of account creation, launching,
 CAPTCHA, keepalive or quota handling. Workers exit when the notebook stops. **Why:** provider terms and
 the brief both rule out circumventing session or quota limits.
+
+## ADR-008 (RC2): git and sandbox executions are mutually exclusive when `.git` is not protected
+
+**Context.** The sandbox mounts `.git` read-only only if it exists when the container starts. Otherwise sandboxed code can
+create `.git/config` and swap it between our verification and git reading it; a `filter.*.clean` command then runs in the
+application (reproduced in under 0.1 s). **Decision.** While such an execution runs, git operations on that project (and
+`git init/clone`) answer 409, executions are refused while `init/clone` runs, and git always gets explicit
+`--git-dir/--work-tree`. **Alternatives considered.** A private git directory outside the workspace (stronger, larger
+change to the sandbox mount and backups); a per-project lock around every git call (does not stop the sandbox);
+neutralising filter drivers via `--attr-source` (attributes also come from `.git/info/attributes`). **Consequence.**
+Git is briefly unavailable in one situation (KNOWN_ISSUES 23).
+
+## ADR-009 (RC2): file access under a workspace always goes through `safefs`
+
+The indexer was the one component that read workspace files by absolute path (symlink swaps followed). All reads, walks
+and create-only writes now use fd-relative traversal. New code that touches workspace paths must do the same.
+
+## ADR-010 (RC2): provider approvals are evaluated at use time
+
+Anything that can send project text to a provider (chat, reviews, embeddings) must ask the registry about the *current*
+configuration; no approval, provider object or classification list is cached across requests.
+

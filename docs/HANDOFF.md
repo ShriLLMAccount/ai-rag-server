@@ -1,6 +1,10 @@
 # Handoff
 
-For the next person or agent picking this up. Last updated 2026-12-21.
+For the next person or agent picking this up. Last updated 2026-12-21 (RC2 audit).
+
+> **RC2:** branch `claude/adoring-bardeen-cjsdo1` (based exactly on `821916d`) is the audit-hardened 0.1.0rc2. Start with
+> [audit/RC2_READINESS_REPORT.md](audit/RC2_READINESS_REPORT.md); open decisions are listed there. The original
+> branch and PR #1 were not touched.
 
 ## Where things stand
 
@@ -8,8 +12,8 @@ For the next person or agent picking this up. Last updated 2026-12-21.
   Nothing has been merged, released or deployed, and no pull request exists.
 * Status: **experimental release candidate — development-environment tested, physical deployment and
   live-provider validation pending.** Details: [PROJECT_STATUS.md](PROJECT_STATUS.md).
-* Tests: 238 pass in the development container (Docker, browser and perf included); GitHub Actions CI is
-  green on the branch. Details: [TEST_RESULTS.md](TEST_RESULTS.md).
+* Tests: RC2 head: 379 pass in the development container (Docker, browser and perf included); the original 238
+  were reproduced on the baseline. GitHub Actions has **not** run on the RC2 branch yet (the original branch was green). Details: [TEST_RESULTS.md](TEST_RESULTS.md).
 * Work history with reasons: [WORK_LOG.md](WORK_LOG.md).
 
 ## Next actions, in order
@@ -24,7 +28,7 @@ For the next person or agent picking this up. Last updated 2026-12-21.
 4. **Notebook workers** only after reading the current Kaggle/Colab terms; then section B/C of the
    hardware validation page.
 5. Engineering follow-ups, by value:
-   * Close the git clone DNS TOCTOU (connect through a resolved, pinned address or a vetted proxy).
+   * ~~Close the git clone DNS TOCTOU~~ — done in RC2 for git (`http.curloptResolve`); provider URLs are validated by form only.
    * Optional semantic embeddings by default once a local embedding server is available.
    * Monaco editor behind a feature flag (contained to `frontend/static/js/code.js`).
    * Sign backup manifests (HMAC with a key outside the backup) if backups leave the machine.

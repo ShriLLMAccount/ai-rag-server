@@ -12,7 +12,30 @@ target laptop, a GPU, a TPU, or against a live inference provider.
 | Py3.11 container | `python:3.11-slim` (digest-pinned) inside the dev container and in CI; no git, no Docker inside. |
 | GitHub runner | `ubuntu-24.04` hosted runner, Python 3.12.3, Docker, non-root user `runner`. |
 
-## Latest results (2026-12-21)
+## RC2 audit results (2026-12-21, branch `claude/adoring-bardeen-cjsdo1`)
+
+Everything below ran in this session's development container (4 vCPU, Python 3.13.18, SQLite 3.53.1, Docker 29.9.3
+started inside it, cgroup v1/runc, headless Chromium). **Not run:** GitHub Actions for this branch, anything on the
+laptop, any live provider, GPU or TPU.
+
+| Run | Kind | Result |
+|---|---|---|
+| Baseline `821916d`, no Docker daemon | unit/integration/security/browser | 227 passed, 1 skipped (module skip hiding 11 sandbox tests) |
+| Baseline `821916d`, Docker + sandbox image | + real containers | **238 passed, 0 skipped** (79 s) — the previous report's figure, reproduced |
+| RC2 head, full suite | all of the above | **379 passed, 0 skipped** (105 s; unit 45, integration 197, security 135, e2e 1, perf 1) |
+| RC2 (intermediate working tree just before commit `0195f3f`, i.e. before the last small fixes) in a Debian 13 (trixie) container, Python 3.13, SQLite 3.46.1, no git/Docker inside | container, `-m "not docker and not browser"` | 316 passed, 39 skipped (git/Docker-dependent), 1 failure caused by my copy omitting `.env.example`; the targeted re-run of that file passed (8/8). Not a full re-run |
+| CI's Python 3.11 job command, run locally at commit `0195f3f` (digest-pinned image, Debian 13) | container | 317 passed, 39 skipped, 1 deselected |
+| Application image built from the Dockerfile (no git: Debian mirrors unreachable), run hardened | container | healthy; uid 1000; UI only on 8080, worker API only on 8081; restart persistence; backup/verify/restore with the documented commands; graceful stop 0.5 s, exit 0 |
+| Compose stack with the sandbox profile (app → broker → real sandbox container) | container | both healthy; execution completed as uid 1000; no orphan containers; broker mounts only `workspaces` (ro) |
+| Upgrade/rollback between `821916d` and RC2 on one data directory | in-process | `applied: none; schema version 1`; messages, index, vector search intact both ways |
+| `ruff check .`, `build_notebooks.py --check`, `secret_scan.py` (tree and history), `pip-audit --skip-editable`, `npm audit --package-lock-only` | static | clean / 0 findings / no known vulnerabilities / 0 vulnerabilities |
+
+**141 tests were added** (379 − 238): regression tests for AUD-001 … AUD-026 (each failed on the baseline before
+its fix; see `docs/audit/FINDINGS.md`), fault-injection tests, protocol-variant tests, the retrieval evaluation guard,
+hash-embedding stability and vector-cache memory tests, and notebook-verification tests.
+Performance numbers: `docs/audit/PERFORMANCE_COMPARISON.md`. Reliability matrix: `docs/audit/RELIABILITY_RESULTS.md`.
+
+## Original results (0.1.0rc1, 2026-12-21)
 
 ### Full suite — dev container, Python 3.13, Docker available
 

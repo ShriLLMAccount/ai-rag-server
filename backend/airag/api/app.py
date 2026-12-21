@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import logging
 import os
 from collections.abc import AsyncIterator
@@ -42,6 +43,16 @@ def _common(app: FastAPI) -> None:
         # Do not echo submitted values (could contain secrets); report locations only.
         errs = [{"loc": e.get("loc"), "msg": e.get("msg"), "type": e.get("type")} for e in exc.errors()][:20]
         return JSONResponse(status_code=422, content={"detail": errs})
+
+    @app.exception_handler(OSError)
+    async def _os_error(request: Request, exc: OSError) -> JSONResponse:
+        if exc.errno in (errno.ENOSPC, errno.EDQUOT):
+            # Disk full / quota: a clear, retryable condition for the operator, not an anonymous crash.
+            log.error("storage full on %s %s", request.method, request.url.path)
+            return JSONResponse(status_code=507, content={"detail": "the server's storage is full; free disk space"
+                                                                    " and retry (nothing was partially saved)"})
+        log.exception("unhandled OS error on %s %s", request.method, request.url.path)
+        return JSONResponse(status_code=500, content={"detail": "internal server error"})
 
     @app.exception_handler(Exception)
     async def _unhandled(request: Request, exc: Exception) -> JSONResponse:

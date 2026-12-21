@@ -34,18 +34,25 @@ def login(body: LoginBody, request: Request, response: Response) -> dict:
         # Prevents login CSRF (a foreign page logging the browser into another account).
         raise HTTPException(status_code=403, detail="cross-origin request rejected")
     ip = request_ip(request)
-    ukey = f"user:{body.username.strip().lower()}"
-    if ctx.login_limiter.blocked(f"ip:{ip}") or ctx.login_user_limiter.blocked(ukey):
-        retry = max(ctx.login_limiter.retry_after(f"ip:{ip}"), ctx.login_user_limiter.retry_after(ukey))
+    uname = body.username.strip().lower()
+    ukey = f"user:{uname}|ip:{ip}"   # strict limit: one username from one client
+    gkey = f"user:{uname}"           # high ceiling: one username from everywhere
+    if ctx.login_limiter.blocked(f"ip:{ip}") or ctx.login_user_limiter.blocked(ukey) \
+            or ctx.login_user_global_limiter.blocked(gkey):
+        retry = max(ctx.login_limiter.retry_after(f"ip:{ip}"), ctx.login_user_limiter.retry_after(ukey),
+                    ctx.login_user_global_limiter.retry_after(gkey))
         raise HTTPException(status_code=429, detail="too many failed login attempts; try again later",
                             headers={"Retry-After": str(retry)})
     user = ctx.auth.authenticate(body.username, body.password)
     if user is None:
         ctx.login_limiter.hit(f"ip:{ip}")
         ctx.login_user_limiter.hit(ukey)
+        ctx.login_user_global_limiter.hit(gkey)
         audit(ctx.db, f"ip:{ip}", "login_failed", "user", body.username[:64])
         raise HTTPException(status_code=401, detail="invalid username or password")
-    ctx.login_limiter.reset(f"ip:{ip}")
+    # Only this client's per-username counter is cleared. The IP-wide counter is not: resetting it on success
+    # would let anyone holding one valid account spray guesses at other usernames indefinitely.
+    ctx.login_user_limiter.reset(ukey)
     token, session = ctx.auth.create_session(user, client_ip=ip, user_agent=request.headers.get("user-agent", ""))
     response.set_cookie(
         ctx.settings.cookie_name, token, httponly=True, secure=ctx.settings.secure_cookies, samesite="strict",
@@ -73,8 +80,14 @@ def me(session: Session = Depends(current_session)) -> dict:
 @router.post("/password")
 def change_password(body: PasswordBody, request: Request, session: Session = Depends(current_session)) -> dict:
     ctx = get_ctx(request)
+    pkey = f"pw:{session.user.id}"  # same budget as login failures: a stolen session must not allow guessing
+    if ctx.login_user_limiter.blocked(pkey):
+        raise HTTPException(status_code=429, detail="too many failed attempts; try again later",
+                            headers={"Retry-After": str(ctx.login_user_limiter.retry_after(pkey))})
     if ctx.auth.authenticate(session.user.username, body.current_password) is None:
+        ctx.login_user_limiter.hit(pkey)
         raise HTTPException(status_code=403, detail="current password is incorrect")
+    ctx.login_user_limiter.reset(pkey)
     try:
         ctx.auth.set_password(session.user.username, body.new_password)
     except (PasswordPolicyError, AuthError) as exc:

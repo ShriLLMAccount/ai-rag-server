@@ -41,6 +41,9 @@ class AppContext:
     started: bool = False
     # Failed worker authentications per client IP (slows token guessing; tokens are 256-bit anyway).
     worker_auth_limiter: SlidingWindowLimiter = field(default_factory=lambda: SlidingWindowLimiter(30, 60))
+    # Ceiling on failed logins for one username from ALL sources (distributed guessing); the strict limit is per
+    # (username, client). Kept high so an anonymous party cannot lock the owner out.
+    login_user_global_limiter: SlidingWindowLimiter = field(default_factory=lambda: SlidingWindowLimiter(50, 300))
 
     # Late-bound services (set in build_context to avoid import cycles)
     workspace: Any = None
@@ -103,22 +106,21 @@ def build_context(settings: Settings) -> AppContext:
 
     retrieval = RetrievalService(db, settings.retrieval, settings.uploads_dir, settings.workspaces_dir)
     if settings.retrieval.embedder == "openai_compatible":
-        p = providers.get(settings.retrieval.embedding_provider)
-        if p is None:
+        if providers.get_config(settings.retrieval.embedding_provider) is None:
             log.warning("embedding provider %s not found; vector search disabled",
                         settings.retrieval.embedding_provider)
             retrieval.embedder = None
         else:
-            retrieval.embedder = ProviderEmbedder(p, settings.retrieval.embedding_model)
-            # Embedding text leaves the server only for classifications the provider is approved for.
-            retrieval.embedder_classifications = list(p.cfg.approved_classifications)
+            # Approvals are evaluated against the live provider configuration at every use.
+            retrieval.embedder = ProviderEmbedder(providers, settings.retrieval.embedding_provider,
+                                                  settings.retrieval.embedding_model)
     elif settings.retrieval.embedder == "none":
         retrieval.embedder = None
 
     generations = GenerationRegistry()
     chat = ChatService(db, providers, retrieval, generations, settings.uploads_dir,
                        context_token_budget=settings.retrieval.context_token_budget,
-                       log_prompts=settings.log_prompts)
+                       log_prompts=settings.log_prompts, max_output_chars=settings.chat_max_output_chars)
     ctx = AppContext(
         settings=settings,
         db=db,
@@ -129,7 +131,8 @@ def build_context(settings: Settings) -> AppContext:
         generations=generations,
         chat=chat,
         login_limiter=SlidingWindowLimiter(settings.login_max_failures, settings.login_window_s),
-        login_user_limiter=SlidingWindowLimiter(settings.login_max_failures * 2, settings.login_window_s),
+        login_user_limiter=SlidingWindowLimiter(settings.login_max_failures, settings.login_window_s),
+        login_user_global_limiter=SlidingWindowLimiter(settings.login_max_failures * 10, settings.login_window_s),
         api_limiter=SlidingWindowLimiter(settings.api_rate_per_minute, 60),
         worker_limiter=SlidingWindowLimiter(600, 60),  # per authenticated worker
     )
@@ -149,6 +152,7 @@ def _wire_optional(ctx: AppContext) -> None:
     ctx.workspace = WorkspaceService(ctx.db, s)
     ctx.patches = PatchService(ctx.db, ctx.workspace, s.patch_backups_dir)
     ctx.sandbox = make_sandbox_backend(s)
-    ctx.executions = ExecutionService(ctx.db, ctx.workspace, ctx.sandbox, s.sandbox)
     ctx.git = GitService(s, ctx.workspace)
+    ctx.executions = ExecutionService(ctx.db, ctx.workspace, ctx.sandbox, s.sandbox, git_busy=ctx.git.is_busy)
+    ctx.git.exec_active = ctx.executions.unprotected_running
     ctx.orchestrator = Orchestrator(ctx.db, ctx.providers, ctx.workspace, ctx.retrieval)

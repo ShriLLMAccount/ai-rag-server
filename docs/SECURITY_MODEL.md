@@ -1,8 +1,8 @@
 # Security model
 
 This describes what the application defends against, how, and where the defences stop. It reflects
-the code at version `0.1.0rc1`. It is the product of an internal self-audit only; no independent review
-has been done. Report vulnerabilities as described in [../SECURITY.md](../SECURITY.md).
+the code at version `0.1.0rc2` (after a second, fresh-context AI-assisted audit, see `docs/audit/`). Both reviews
+are internal to the AI-assisted process; no independent external review has been done. Report vulnerabilities as described in [../SECURITY.md](../SECURITY.md).
 
 ## Assets
 
@@ -120,6 +120,32 @@ has been done. Report vulnerabilities as described in [../SECURITY.md](../SECURI
   no secrets. See `.github/workflows/ci.yml`.
 * No telemetry: `opentelemetry-api` is installed only because FastAPI depends on it; no SDK or exporter
   is installed, and the application never configures one.
+
+## RC2 additions (see `docs/audit/SECURITY_REVIEW.md` for evidence)
+
+* **Files:** the indexer walks and reads workspaces through the fd-relative `safefs` helpers; a symlink anywhere in a
+  path is skipped. Create-only writes are atomic no-clobber. Tar archives are read through a bounded decompressor.
+* **Privacy routing for embeddings** is evaluated against the *current* provider configuration on every use
+  (approval revoked, provider disabled or deleted ⇒ no text is sent); an unavailable embedder degrades to local
+  keyword search and never falls back to another provider. Review/workflow inputs are redacted and credential-looking
+  files are excluded.
+* **Provider endpoints:** no provider URL may point at a link-local/metadata, unspecified or multicast address or a
+  metadata host name; `cloud` providers must not use loopback/private/CGNAT/`localhost` addresses (including
+  `2130706433`/`0x7f.1` spellings). Environment proxies are used only for `cloud` providers unless configured.
+  `extra_headers` cannot carry credentials. Responses (lines, bodies, total output, usage numbers) are bounded and
+  sanitised; a stream without a finish marker is an error, not an answer.
+* **Git:** every push URL (including `pushurl`) passes the host/address policy; clone/push connect to the addresses
+  that were validated (`http.curloptResolve`, git ≥ 2.37; older git ignores it); the askpass helper answers only
+  prompts naming an approved host; git always runs with explicit `--git-dir/--work-tree`; git operations are refused
+  while a sandbox execution that started without a read-only `.git` is running (and executions are refused while
+  `git init/clone` runs).
+* **Sandbox:** besides the limits above, `RLIMIT_FSIZE` equals the workspace quota and the broker kills an execution
+  whose workspace grows beyond the quota (status `quota`). The compose broker mounts only the workspaces read-only.
+* **Login:** failures are throttled per (username, client address) with a high ceiling per username; a successful
+  login clears only that client's per-username counter; password changes share the budget. Set
+  `AIRAG_TRUSTED_PROXIES` behind a tunnel/proxy (a start-up warning appears when `AIRAG_PUBLIC_BASE_URL` is set without it).
+* **Backups** are hashed in the same pass that archives them, verified after creation, restored only into the known
+  layout, and keep the owner-executable bit. The manifest is still unsigned.
 
 ## Known gaps (see [KNOWN_ISSUES.md](KNOWN_ISSUES.md))
 
