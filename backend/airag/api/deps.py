@@ -27,7 +27,7 @@ def request_ip(request: Request) -> str:
     return client_ip(request.scope.get("client"), headers, ctx.settings.trusted_proxies)
 
 
-def _origin_ok(request: Request, ctx: AppContext) -> bool:
+def origin_ok(request: Request, ctx: AppContext) -> bool:
     origin = request.headers.get("origin")
     if origin is None:
         # Non-browser clients and same-origin GET navigations may omit Origin;
@@ -55,7 +55,7 @@ def current_session(request: Request) -> Session:
         sent = request.headers.get("x-csrf-token", "")
         if not sent or not tokens_equal(sent, session.csrf_token):
             raise HTTPException(status_code=403, detail="CSRF token missing or invalid")
-        if not _origin_ok(request, ctx):
+        if not origin_ok(request, ctx):
             raise HTTPException(status_code=403, detail="cross-origin request rejected")
     key = f"api:{session.token_hash[:16]}"
     if not ctx.api_limiter.check_and_hit(key):

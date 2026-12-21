@@ -346,7 +346,7 @@ class ChatService:
         except asyncio.CancelledError:
             status = "interrupted"
             error = "generation task cancelled (shutdown)"
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             log.exception("generation failed")
             status, error = "error", f"internal: {type(exc).__name__}"
         finally:

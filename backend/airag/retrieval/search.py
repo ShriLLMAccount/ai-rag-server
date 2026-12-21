@@ -116,16 +116,22 @@ class VectorCache:
                 del self._cache[k]
 
 
+_KEYWORD_SQL = (
+    "SELECT c.id, c.document_id, c.project_id, c.path, c.text, c.start_line, c.end_line, c.symbol, c.kind,"
+    " c.metadata_json, d.classification, bm25(chunks_fts, 1.0, 0.6, 1.5) AS rank"
+    " FROM chunks_fts JOIN chunks c ON c.id = chunks_fts.rowid JOIN documents d ON d.id = c.document_id"
+    " WHERE chunks_fts MATCH ? AND c.project_id IN (@MARKS@) ORDER BY rank LIMIT ?"
+)
+
+
 def keyword_search(db: Database, project_ids: list[str], query: str, limit: int) -> list[Hit]:
     q = fts_query(query)
     if not q or not project_ids:
         return []
     marks = ",".join("?" * len(project_ids))
+    sql = _KEYWORD_SQL.replace("@MARKS@", marks)  # only "?" placeholders are inserted
     rows = db.query(
-        "SELECT c.id, c.document_id, c.project_id, c.path, c.text, c.start_line, c.end_line, c.symbol, c.kind,"
-        " c.metadata_json, d.classification, bm25(chunks_fts, 1.0, 0.6, 1.5) AS rank"
-        " FROM chunks_fts JOIN chunks c ON c.id = chunks_fts.rowid JOIN documents d ON d.id = c.document_id"
-        f" WHERE chunks_fts MATCH ? AND c.project_id IN ({marks}) ORDER BY rank LIMIT ?",
+        sql,
         (q, *project_ids, limit),
     )
     return [_row_hit(r, -float(r["rank"]), "keyword") for r in rows]

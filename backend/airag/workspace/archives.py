@@ -1,0 +1,265 @@
+"""Hardened archive import/export.
+
+Import (ZIP and TAR) validates every entry *before* writing anything:
+
+* rejects absolute paths, drive letters, ``..`` traversal, NUL/control chars
+* rejects symlinks, hard links, device files, FIFOs and sockets
+* rejects duplicate and case-colliding names
+* skips ``.git`` internals (a malicious ``.git/config`` could execute commands
+  via hooks/fsmonitor/filters when Git runs on the host)
+* enforces entry-count, total-size, per-file-size and compression-ratio limits,
+  and counts actually decompressed bytes (headers can lie)
+* strips setuid/setgid/sticky bits; only the owner-execute bit is preserved
+
+Export streams regular files only (no symlinks or special files).
+"""
+
+from __future__ import annotations
+
+import io
+import stat
+import tarfile
+import zipfile
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from . import safefs
+from .safefs import PathError
+
+
+class ArchiveError(ValueError):
+    pass
+
+
+@dataclass
+class ArchiveLimits:
+    max_files: int = 20000
+    max_total_bytes: int = 500 * 1024 * 1024
+    max_file_bytes: int = 100 * 1024 * 1024
+    max_ratio: int = 200
+
+
+@dataclass
+class ImportReport:
+    files: list[str] = field(default_factory=list)
+    dirs: list[str] = field(default_factory=list)
+    skipped: list[tuple[str, str]] = field(default_factory=list)
+    total_bytes: int = 0
+
+    def to_dict(self) -> dict[str, object]:
+        return {"files": len(self.files), "dirs": len(self.dirs), "total_bytes": self.total_bytes,
+                "skipped": [{"path": p, "reason": r} for p, r in self.skipped[:200]],
+                "skipped_count": len(self.skipped)}
+
+
+@dataclass
+class _Entry:
+    name: str
+    is_dir: bool
+    size: int
+    compressed: int
+    mode: int
+    ref: object
+
+
+def _clean_name(raw: str, prefix: str) -> str | None:
+    """Return a normalized destination path or None for .git entries."""
+    name = raw.replace("\\", "/")
+    if name.startswith("/") or (len(name) > 1 and name[1] == ":"):
+        raise ArchiveError(f"absolute path in archive: {raw!r}")
+    if any(part == ".." for part in name.split("/")):
+        raise ArchiveError(f"path traversal in archive: {raw!r}")
+    try:
+        rel = safefs.normalize_rel(name, allow_git=True)
+    except PathError as exc:
+        raise ArchiveError(f"invalid entry name {raw!r}: {exc}") from exc
+    if rel.split("/")[0] == ".git" or "/.git/" in f"/{rel}/":
+        return None
+    return f"{prefix}/{rel}" if prefix else rel
+
+
+def _zip_entries(zf: zipfile.ZipFile) -> list[_Entry]:
+    out = []
+    for info in zf.infolist():
+        if info.flag_bits & 0x1:
+            raise ArchiveError(f"encrypted entries are not supported: {info.filename!r}")
+        mode = (info.external_attr >> 16) & 0xFFFF
+        ftype = stat.S_IFMT(mode)
+        if ftype and ftype not in (stat.S_IFREG, stat.S_IFDIR):
+            kind = "symlink" if ftype == stat.S_IFLNK else "special file"
+            raise ArchiveError(f"archive contains a {kind}: {info.filename!r}")
+        out.append(_Entry(info.filename, info.is_dir(), info.file_size, info.compress_size, mode, info))
+    return out
+
+
+def _tar_entries(tf: tarfile.TarFile) -> list[_Entry]:
+    out = []
+    for m in tf.getmembers():
+        if m.issym() or m.islnk():
+            raise ArchiveError(f"archive contains a link: {m.name!r}")
+        if not (m.isfile() or m.isdir()):
+            raise ArchiveError(f"archive contains a special file: {m.name!r}")
+        out.append(_Entry(m.name, m.isdir(), m.size, m.size, m.mode, m))
+    return out
+
+
+def import_archive(root: str, archive_path: Path, *, prefix: str = "", overwrite: bool = False,
+                   limits: ArchiveLimits | None = None) -> ImportReport:
+    limits = limits or ArchiveLimits()
+    prefix = safefs.normalize_rel(prefix, allow_empty=True) if prefix else ""
+    report = ImportReport()
+    data = archive_path.open("rb")
+    try:
+        head = data.read(4)
+        data.seek(0)
+        if head.startswith(b"PK"):
+            container: zipfile.ZipFile | tarfile.TarFile = zipfile.ZipFile(data)
+            entries = _zip_entries(container)
+        else:
+            try:
+                container = tarfile.open(fileobj=data, mode="r:*")
+            except tarfile.TarError as exc:
+                raise ArchiveError("unsupported or corrupt archive (expected ZIP or TAR)") from exc
+            entries = _tar_entries(container)
+        if len(entries) > limits.max_files:
+            raise ArchiveError(f"archive has {len(entries)} entries (limit {limits.max_files})")
+        plan: list[tuple[_Entry, str]] = []
+        seen: set[str] = set()
+        seen_ci: set[str] = set()
+        declared = 0
+        for e in entries:
+            dest = _clean_name(e.name, prefix)
+            if dest is None:
+                report.skipped.append((e.name, ".git internals are not imported"))
+                continue
+            if dest in seen:
+                raise ArchiveError(f"duplicate entry: {e.name!r}")
+            if dest.lower() in seen_ci:
+                raise ArchiveError(f"case-insensitive name collision: {e.name!r}")
+            seen.add(dest)
+            seen_ci.add(dest.lower())
+            if not e.is_dir:
+                if e.size > limits.max_file_bytes:
+                    raise ArchiveError(f"entry too large: {e.name!r}")
+                if e.compressed > 0 and e.size > 1_000_000 and e.size / e.compressed > limits.max_ratio:
+                    raise ArchiveError(f"suspicious compression ratio (possible zip bomb): {e.name!r}")
+                declared += e.size
+                if declared > limits.max_total_bytes:
+                    raise ArchiveError("archive exceeds the total uncompressed size limit")
+                if not overwrite and safefs.exists(root, dest):
+                    raise ArchiveError(f"refusing to overwrite existing file: {dest}")
+            plan.append((e, dest))
+        # Directory/file conflicts within the plan (e.g. "a" file and "a/b").
+        files = {d for e, d in plan if not e.is_dir}
+        for _, d in plan:
+            parts = d.split("/")
+            for i in range(1, len(parts)):
+                if "/".join(parts[:i]) in files:
+                    raise ArchiveError(f"entry {d!r} conflicts with a file of the same name")
+        written: list[str] = []
+        total = 0
+        try:
+            for e, dest in plan:
+                if e.is_dir:
+                    safefs.mkdir(root, dest)
+                    report.dirs.append(dest)
+                    continue
+                buf = io.BytesIO()
+                with _open_member(container, e) as fh:
+                    while True:
+                        chunk = fh.read(1 << 20)
+                        if not chunk:
+                            break
+                        total += len(chunk)
+                        if buf.tell() + len(chunk) > limits.max_file_bytes or total > limits.max_total_bytes:
+                            raise ArchiveError("decompressed data exceeds limits (possible zip bomb)")
+                        buf.write(chunk)
+                mode = 0o755 if e.mode & stat.S_IXUSR else 0o644
+                safefs.write_file(root, dest, buf.getvalue(), mode=mode, overwrite=overwrite)
+                written.append(dest)
+                report.files.append(dest)
+        except BaseException:
+            for w in written:  # best-effort rollback of files created by this import
+                try:
+                    safefs.delete(root, w)
+                except (OSError, PathError):
+                    pass
+            raise
+        report.total_bytes = total
+        return report
+    except zipfile.BadZipFile as exc:
+        raise ArchiveError("corrupt ZIP archive") from exc
+    finally:
+        data.close()
+
+
+class _open_member:
+    def __init__(self, container: zipfile.ZipFile | tarfile.TarFile, e: _Entry) -> None:
+        self.container = container
+        self.e = e
+        self.fh: io.BufferedIOBase | None = None
+
+    def __enter__(self) -> io.BufferedIOBase:
+        if isinstance(self.container, zipfile.ZipFile):
+            self.fh = self.container.open(self.e.ref)  # type: ignore[arg-type]
+        else:
+            f = self.container.extractfile(self.e.ref)  # type: ignore[arg-type]
+            if f is None:
+                raise ArchiveError(f"cannot read entry {self.e.name!r}")
+            self.fh = f  # type: ignore[assignment]
+        assert self.fh is not None
+        return self.fh
+
+    def __exit__(self, *exc: object) -> None:
+        if self.fh is not None:
+            self.fh.close()
+
+
+def export_zip(root: str, sub: str = "", *, include_git: bool = False, max_total_bytes: int = 1 << 31
+               ) -> Iterator[bytes]:
+    """Yield a ZIP archive of regular files under ``sub`` (symlinks/specials skipped)."""
+    sub = safefs.normalize_rel(sub, allow_empty=True) if sub else ""
+
+    class _Sink(io.RawIOBase):
+        def __init__(self) -> None:
+            self.buf = bytearray()
+            self.pos = 0
+
+        def writable(self) -> bool:
+            return True
+
+        def write(self, b: bytes) -> int:  # type: ignore[override]
+            self.buf += b
+            self.pos += len(b)
+            return len(b)
+
+        def tell(self) -> int:
+            return self.pos
+
+        def flush(self) -> None:
+            pass
+
+    sink = _Sink()
+    total = 0
+    skip = set() if include_git else {".git"}
+    with zipfile.ZipFile(sink, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+        for rel, typ, st in safefs.walk(root, sub, max_entries=200_000, skip_dirs=skip):
+            if not include_git and (rel == ".git" or rel.startswith(".git/")):
+                continue
+            if typ != "file":
+                continue
+            total += st.st_size
+            if total > max_total_bytes:
+                raise ArchiveError("workspace too large to export")
+            data = safefs.read_file(root, rel, max_bytes=max(st.st_size, 1) + 1)
+            arc = rel[len(sub) + 1:] if sub else rel
+            zi = zipfile.ZipInfo(arc)
+            zi.compress_type = zipfile.ZIP_DEFLATED
+            zi.external_attr = ((0o755 if st.st_mode & stat.S_IXUSR else 0o644) | stat.S_IFREG) << 16
+            zf.writestr(zi, data)
+            if sink.buf:
+                yield bytes(sink.buf)
+                sink.buf.clear()
+    if sink.buf:
+        yield bytes(sink.buf)

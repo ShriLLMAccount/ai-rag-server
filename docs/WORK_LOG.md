@@ -37,3 +37,79 @@ security model, provider compatibility, plan), project skeleton.
   marked **unverified** and require human review before live use.
 
 **Result:** see subsequent entries.
+
+## 2026-12-20 — Task 2: Core application skeleton (committed `f64eaba`)
+
+**Changes:** configuration, SQLite (WAL, forward-only checksummed migrations,
+FTS5), authentication (scrypt, server-side sessions, CSRF), provider
+abstraction + simulated/OpenAI-compatible adapters, routing with explicit
+privacy approvals, generation registry (resumable SSE), chat service,
+retrieval (parsers, chunking, hash embeddings, FTS5 + vector + RRF),
+worker job broker, API routes, CLI.
+
+**Tests:** migration smoke test and an end-to-end TestClient smoke script
+(login → project → upload → index → search → streamed simulated chat with
+citations). Both passed. No automated test suite yet at this point.
+
+**Limitations:** UI was a placeholder; workspace/sandbox/git/orchestration not
+yet written.
+
+## 2026-12-20 — Task 3: Coding workspace, sandbox, git, orchestration, first test suite
+
+**Objective:** Implement Phase 5 (workspace files, archives, patches with
+approval, sandboxed execution, git) and Phase 6 (multi-model review
+orchestration), expose them through the API, and add unit, security and
+integration tests.
+
+**Intended changes:** `backend/airag/{workspace,sandbox,gitops,orchestration}/`,
+`api/routes_code.py`, `api/routes_workflows.py`, `sandbox/Dockerfile`,
+`tests/{unit,security,integration}/`.
+
+**Expected validation:** pytest (unit/security/integration), Docker-backed
+sandbox tests against real containers in the development container.
+
+**Changes made:**
+
+- Workspace: dir-fd based safe filesystem layer (no symlink following),
+  hardened ZIP/TAR import with rollback, streaming ZIP export, upload API.
+- Patches: proposal (edits / unified diffs / extraction from assistant
+  messages), drift detection by base SHA-256, atomic claim, backups,
+  rollback on failure, revert, and **startup recovery** of patches left in
+  `applying` by a crash (only restores files still holding the patch's bytes).
+- Sandbox: Docker Engine API client over the UNIX socket, container policy,
+  separate broker process, execution service with approval for
+  model-originated commands. Disabled by default.
+- Git: isolated environment and `-c` overrides, dangerous-config detection,
+  sanitize, https-only allow-listed remotes with public-IP check, guarded push.
+- Orchestration: workflow definitions, independent + cross-review stages,
+  budgets, checkpoints, resume/cancel, final report, handoff records.
+
+**Bugs found and fixed while testing (self-audit):**
+
+1. Execution request/approve endpoints were synchronous, so starting the
+   background run would fail in the threadpool (no event loop) → made async.
+2. Sandbox network requests were silently downgraded to `none` when network
+   was not allowed → now an explicit error.
+3. Output-truncation flag was not set when a single output chunk exceeded the
+   cap → fixed.
+4. Login endpoint lacked an Origin check (login CSRF) → added.
+5. Simulated providers ignored their declared locality, so remote-routing
+   privacy rules could not be exercised offline → locality respected.
+6. Git config listing followed `include.path` → `--no-includes`.
+7. Patch apply could leave a patch stuck in `applying` if backup creation
+   failed → now marked `failed`, nothing changed.
+
+**Tests executed:** `pytest tests` — 105 passed (unit, security, integration
+with an in-process fake sandbox). `pytest tests/integration/test_sandbox_docker.py`
+— 11 passed against real Docker containers (Docker 29.9.3 inside the
+development container; image `airag-sandbox:latest` built from
+`sandbox/Dockerfile`). These verify the configured container restrictions
+(non-root, no capabilities, no network, read-only rootfs, read-only `.git`,
+timeout, memory and pids limits, no socket/secrets inside). They do not prove
+containers are a perfect security boundary.
+
+**Remaining issues:** frontend UI, worker client and notebooks, backup/restore
+module, Docker/compose packaging, CI, remaining documentation.
+
+**Next action:** commit and push this milestone, then implement backups,
+worker client, the browser UI and packaging.

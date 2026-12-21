@@ -20,7 +20,7 @@ class RedactingFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         try:
             msg = record.getMessage()
-        except Exception:  # noqa: BLE001
+        except Exception:
             return True
         red, n = redact(msg)
         if n:
@@ -54,7 +54,7 @@ class RecentErrors(logging.Handler):
     def emit(self, record: logging.LogRecord) -> None:
         try:
             msg = redact(record.getMessage())[0][:500]
-        except Exception:  # noqa: BLE001
+        except Exception:
             msg = "<unformattable>"
         self.records.append({"ts": record.created, "level": record.levelname, "logger": record.name, "msg": msg})
 

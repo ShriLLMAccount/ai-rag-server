@@ -200,8 +200,10 @@ def cmd_reindex(args: argparse.Namespace) -> int:
     ctx = _ctx(args)
 
     async def run() -> None:
-        rows = ctx.db.query("SELECT id FROM projects" + (" WHERE id = ?" if args.project else ""),
-                            (args.project,) if args.project else ())
+        if args.project:
+            rows = ctx.db.query("SELECT id FROM projects WHERE id = ?", (args.project,))
+        else:
+            rows = ctx.db.query("SELECT id FROM projects")
         for r in rows:
             res = await ctx.retrieval.index_project(r["id"], force=args.force)
             print(r["id"], json.dumps(res))

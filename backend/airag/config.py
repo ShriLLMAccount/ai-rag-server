@@ -35,7 +35,7 @@ class SandboxSettings:
     # for the dedicated broker process) or "broker" (app -> broker over HTTP).
     backend: str = "disabled"
     broker_url: str = "http://sandbox-broker:8090"
-    broker_token_env: str = "AIRAG_SANDBOX_BROKER_TOKEN"
+    broker_token_env: str = "AIRAG_SANDBOX_BROKER_TOKEN"  # noqa: S105 - env var name
     docker_socket: str = "/var/run/docker.sock"
     image: str = "airag-sandbox:latest"
     allowed_images: list[str] = field(default_factory=lambda: ["airag-sandbox:latest"])
@@ -116,7 +116,7 @@ class Settings:
     job_queue_timeout_s: int = 120
     git_allowed_hosts: list[str] = field(default_factory=lambda: ["github.com"])
     git_allow_local_remotes: bool = False  # tests only
-    git_push_token_env: str = "AIRAG_GITHUB_TOKEN"
+    git_push_token_env: str = "AIRAG_GITHUB_TOKEN"  # noqa: S105 - env var name
     git_protected_branches: list[str] = field(default_factory=lambda: ["main", "master", "release/*"])
     ssrf_allow_private_provider_urls: bool = True  # local inference lives on private nets
     sandbox: SandboxSettings = field(default_factory=SandboxSettings)

@@ -11,8 +11,8 @@ from .. import __version__
 from ..auth.service import User
 from ..core import resources
 from ..core.logging import RECENT_ERRORS
-from ..db.migrate import current_version
 from ..db import loads
+from ..db.migrate import current_version
 from .deps import admin_user, get_ctx
 
 router = APIRouter(tags=["admin"])
@@ -25,7 +25,7 @@ def healthz(request: Request) -> dict:
     try:
         ctx.db.scalar("SELECT 1")
         ok = True
-    except Exception:  # noqa: BLE001
+    except Exception:
         ok = False
     return {"ok": ok, "version": __version__}
 

@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 from ..auth.passwords import PasswordPolicyError
 from ..auth.service import AuthError, Session
 from ..core.audit import audit
-from .deps import current_session, get_ctx, request_ip
+from .deps import current_session, get_ctx, origin_ok, request_ip
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -30,6 +30,9 @@ def auth_status(request: Request) -> dict:
 @router.post("/login")
 def login(body: LoginBody, request: Request, response: Response) -> dict:
     ctx = get_ctx(request)
+    if not origin_ok(request, ctx):
+        # Prevents login CSRF (a foreign page logging the browser into another account).
+        raise HTTPException(status_code=403, detail="cross-origin request rejected")
     ip = request_ip(request)
     ukey = f"user:{body.username.strip().lower()}"
     if ctx.login_limiter.blocked(f"ip:{ip}") or ctx.login_user_limiter.blocked(ukey):

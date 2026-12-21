@@ -138,7 +138,7 @@ def _parse_pdf(data: bytes, max_pages: int) -> ParsedDocument:
         for i, page in enumerate(reader.pages):
             try:
                 t = page.extract_text() or ""
-            except Exception:  # noqa: BLE001 - malformed page content
+            except Exception:
                 t = ""
             parts.append(f"\n\n[page {i + 1}]\n{t}")
         text = "".join(parts)
@@ -194,7 +194,7 @@ def parse_bytes(path: str, data: bytes, *, max_bytes: int, max_pdf_pages: int = 
         try:
             parser.feed(text)
             parser.close()
-        except Exception as exc:  # noqa: BLE001 - html.parser is tolerant but be safe
+        except Exception as exc:
             raise ParseError("malformed HTML") from exc
         return ParsedDocument(text=re.sub(r"\n{3,}", "\n\n", "".join(parser.parts)), language="html",
                               mime="text/html", title=parser.title.strip()[:200])

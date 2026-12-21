@@ -57,6 +57,10 @@ class AppContext:
             log.warning("marked %d interrupted message(s) after restart", n)
         self.retrieval.mark_interrupted()
         self.broker.recover_on_startup()
+        if self.patches is not None:
+            n = self.patches.recover_on_startup()
+            if n:
+                log.warning("recovered %d patch(es) interrupted while applying", n)
         if self.executions is not None:
             await self.executions.recover_on_startup()
         if self.orchestrator is not None:

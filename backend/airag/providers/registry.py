@@ -125,7 +125,9 @@ def validate_provider_config(cfg: ProviderConfig) -> ProviderConfig:
         raise ValueError(f"unknown provider kind {cfg.kind!r}")
     if cfg.kind == "worker_pool":
         cfg.locality = "worker_pool"
-    if cfg.kind == "simulated":
+    if cfg.kind == "simulated" and cfg.locality not in ("local", "private_remote", "cloud"):
+        # A simulated provider never sends data anywhere; its declared locality only exists so that
+        # routing and privacy rules can be exercised offline.
         cfg.locality = "local"
     cfg.approved_classifications = privacy.validate_approvals(cfg.approved_classifications, cfg.locality)
     if cfg.kind == "openai_compatible":
@@ -274,7 +276,7 @@ class ProviderRegistry:
             return a
         try:
             hs: HealthStatus = await asyncio.wait_for(p.health(), timeout=15)
-        except (TimeoutError, ProviderError, Exception) as exc:  # noqa: BLE001 - health must never raise
+        except (TimeoutError, ProviderError, Exception) as exc:
             hs = HealthStatus(ok=False, detail=f"health check failed: {type(exc).__name__}")
         a.healthy, a.detail, a.latency_ms, a.last_check = hs.ok, hs.detail, hs.latency_ms, time.time()
         if hs.models:
@@ -293,7 +295,7 @@ class ProviderRegistry:
             while True:
                 try:
                     await self.check_all()
-                except Exception:  # noqa: BLE001
+                except Exception:
                     log.exception("health loop error")
                 await asyncio.sleep(interval_s)
 

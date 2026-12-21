@@ -52,7 +52,7 @@ def load_average() -> list[float]:
 def dir_size(path: Path, max_entries: int = 200_000) -> int:
     total = 0
     n = 0
-    for root, dirs, files in os.walk(path, followlinks=False):
+    for root, _dirs, files in os.walk(path, followlinks=False):
         for f in files:
             n += 1
             if n > max_entries:

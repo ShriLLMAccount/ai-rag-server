@@ -388,7 +388,7 @@ class JobBroker:
             while True:
                 try:
                     self.reap()
-                except Exception:  # noqa: BLE001
+                except Exception:
                     log.exception("reaper error")
                 await asyncio.sleep(interval_s)
 
