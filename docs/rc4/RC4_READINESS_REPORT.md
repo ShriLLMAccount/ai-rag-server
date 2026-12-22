@@ -7,7 +7,14 @@ used, and nobody outside this project has audited it.
 
 ## 1. Summary
 
-@@SUMMARY@@
+RC4 makes answers traceable and reduces what is made up. It does not make small models answer more questions correctly.
+
+* **Reached:** every shown source number exists; strict mode showed no number or code that is missing from the documents; made-up answers fell by
+  more than half with two model families; the default search finds clearly more; 20 defects of RC3 are corrected.
+* **Missed:** strict mode was to keep right answers. It shows about a third of those that RC3 gave. The abstention target of 90 % was not
+  reached either (78 % and 63 %).
+* **So:** the default mode is *assisted*, which shows the whole answer and marks each statement. Strict suits uses in which a wrong answer
+  costs much more than none.
 
 ## How to read the evidence words
 
@@ -30,7 +37,8 @@ used, and nobody outside this project has audited it.
 | No answer in the documents | the model decides | strict: a stated reason; the draft never leaves the server |
 | Conflicts, outdated documents, hidden instructions | not noticed | noticed (within limits), shown |
 | Prompt size | fixed budget | fits the window of the selected model |
-@@COMPARE@@
+| Search in the default installation, recall@8 | 75 % | 85 % |
+| Tests | 571 | 1,377 |
 
 ## 3. Architecture changes
 
@@ -44,8 +52,11 @@ Reasons and alternatives: [GROUNDING_ARCHITECTURE.md](GROUNDING_ARCHITECTURE.md)
   from sensitive documents could go to a provider not approved for it in the next turn; long private keys were stored
   unredacted; a failed re-index lost the old index; prompts exceeded small windows; Ollama dropped the sources.
 * **54 in RC4 itself**, by three reviewers who had not written the code (agents of the same kind in separate contexts). The third
-  one showed that the check had been fitted to known examples; its special cases were replaced by one rule. On new statements built
-  to deceive, 14 of 92 wrong ones still passed (19 of 92 before the corrections of the last round).
+  one showed that the check had been fitted to known examples; its special cases were replaced by one rule.
+* **22 findings of a fourth reviewer** about the corrections made after the first held-out result; 19 corrected completely or mostly, the rest
+  documented. The most serious one was new: a condition ("as long as the plug is pulled") was cut off a confirmed sentence.
+* On statements built to deceive about new documents, 17 of 121 wrong ones still passed when the fourth reviewer first tried them, and 21 of
+  110 right ones were withheld. Expect rates of this order on your documents too.
 * **Three that were there since RC1 and showed up in repeated test runs**: a page drawn twice after quick navigation; a cancelled
   command stored as "completed"; provider errors stored as complete answers.
 
@@ -73,7 +84,29 @@ rules that treat both alike; a sample was graded again by hand. Definitions: [EV
 
 Full tables and raw results: [EVALUATION_RESULTS.md](EVALUATION_RESULTS.md), [results/](results/).
 
-@@RESULTS@@
+Real local inference, held-out questions, 4-bit models, the same model file, settings, documents and machine for both versions.
+Brackets: 95 % interval.
+
+| | SmolLM2-1.7B, RC3 | SmolLM2-1.7B, RC4 strict | Granite 4.0 Micro 3B, RC3 | Granite 4.0 Micro 3B, RC4 strict |
+|---|---|---|---|---|
+| made-up answer, nothing in the documents | 30 of 40 (75 %) | **7 of 40 (18 %)** [9, 32] | 13 of 24 (54 %) | **6 of 24 (25 %)** [12, 45] |
+| correct abstention | 3 of 40 (8 %) | **31 of 40 (78 %)** [62, 88] | 4 of 24 (17 %) | **15 of 24 (63 %)** [43, 79] |
+| right answer, documents have it | **22 of 72 (31 %)** [21, 42] | 7 of 72 (10 %) [5, 19] | **26 of 48 (54 %)** [40, 67] | 9 of 48 (19 %) [10, 32] |
+| declined although it is there | 2 of 62 (3 %) | 49 of 62 (79 %) | 1 of 43 (2 %) | 26 of 43 (60 %) |
+| right, of the answers given | 29 of 116 (25 %) | 9 of 29 (31 %) | 33 of 75 (44 %) | 14 of 31 (45 %) |
+| value that is in no document | 20 of 116 | 0 of 29 | 8 of 75 | 0 of 31 |
+| answers with a source | 6 of 116 | 29 of 29 | 63 of 75 | 31 of 31 |
+| source numbers that exist | 18 of 25 | 40 of 40 | 111 of 111 | 38 of 38 |
+| handled well overall | 32 of 120 (27 %) | 47 of 120 (39 %) | 37 of 80 (46 %) | 34 of 80 (43 %) |
+
+The held-out set was graded twice with SmolLM2, before and after a second round of corrections. The first result was 9 of 40 made up and 7 of
+72 right, so that round changed nothing that can be told from chance.
+
+Two blind readers (separate agent contexts) counted answers with an unsupported statement: 23 → 4 of 40 with SmolLM2 (first result) and 18 → 2 of 40 with
+Granite. They agreed with the automatic grades in 155 of 160 cases. So a wrong strict answer is mostly true but beside the point, a wrong
+answer of RC3 mostly false.
+
+@@ASSISTED@@
 
 ## 9. Real models
 
@@ -81,7 +114,14 @@ Full tables and raw results: [EVALUATION_RESULTS.md](EVALUATION_RESULTS.md), [re
 
 ## 10. Hallucination and abstention against the targets
 
-@@TARGETS@@
+| Target of the assignment | Result | Met? |
+|---|---|---|
+| at least 90 % correct abstention in strict mode | 78 % [62, 88] and 63 % [43, 79] | **no** |
+| at least 95 % valid source numbers | 78 of 78; ensured by code, not by the model | yes |
+| clearly fewer unsupported claims | made-up answers −58 points [−75, −40] and −29 points [−54, −4]; answers with an unsupported statement 23 → 4 and 18 → 2 of 40 | yes |
+| high retention of right answers | 7 against 22, and 9 against 26 | **no** |
+| retrieval not worse than RC3 | recall@8 +10 points (default), +3 points (embedding model) | yes |
+| no unreasonable cost | search a third slower, memory equal, check about 20 ms | yes |
 
 ## 11. Retrieval
 
@@ -107,8 +147,8 @@ search 76 ms instead of 57 ms, full index 22 s instead of 16.5 s, peak memory 15
 The ones that matter most ([all](KNOWN_LIMITATIONS.md)):
 
 1. "Confirmed" means that a passage says so. The passage can be wrong.
-2. The check compares facts and words; it does not understand them. It can be fooled, and it withholds some right answers.
-3. Below about 3B parameters, strict mode often declines although the documents have the answer.
+2. **Strict mode hides most right answers of small models.** It declined 79 % (1.7B) and 60 % (3B) of the questions the documents answer.
+3. The check compares facts and words; it does not understand them. It can be fooled: 17 of 121 statements built to deceive passed.
 4. English, invented and tidy documents only; small models only.
 5. Assisted mode marks doubtful statements but does not remove them.
 

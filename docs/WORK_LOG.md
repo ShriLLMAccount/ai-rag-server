@@ -518,11 +518,13 @@ Branch `claude/elegant-davinci-6vs6b0`, based on RC3 `ca37008`. The detailed log
 
 1. **Baseline.** RC3 suite reproduced (571 passed, 11 skipped); its two GitHub Actions runs read and found green.
 2. **Evaluation first.** 323 questions on eleven invented collections; the held-out part was written by separate contexts
-   and frozen by hash before the grounding code existed.
+   and frozen by hash before the grounding code existed. A second development set (90 questions, two collections) was added later.
 3. **Review of RC3.** 20 defects confirmed with tests that fail on RC3, all fixed (privacy of derived answers, keys split
    over chunks, prompts larger than the window, stop, re-index, citations).
 4. **Answer modes** general, assisted and strict; a check of every statement without a second model; evidence panel.
 5. **Retrieval** measured with hash vectors and with a real embedding model; only changes with a measurable gain kept.
 6. **Review of RC4** by three separate contexts in four rounds; 54 findings corrected before the held-out results were looked at.
-   After the third one, the special cases of the check were replaced by one rule (`grounding/binding.py`).
+   After the third one, the special cases of the check were replaced by one rule (`grounding/binding.py`). A fourth reviewer checked the
+   corrections made after the first held-out result: 22 findings, most of them corrected, the rest listed in
+   [rc4/INDEPENDENT_REVIEW.md](rc4/INDEPENDENT_REVIEW.md).
 7. **Measurements** with real local models, RC3 against RC4 on the same questions, and at 100 to 10,000 documents.

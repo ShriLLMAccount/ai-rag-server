@@ -4,7 +4,7 @@ import { badge, clear, h } from "./ui.js";
 export const MODES = [
   { value: "general", label: "General chat", hint: "Your documents are not used." },
   { value: "assisted", label: "Assisted", hint: "Uses your documents and the model's general knowledge. Statements found in the documents are marked." },
-  { value: "strict", label: "Strict", hint: "Only statements confirmed in your documents are shown." },
+  { value: "strict", label: "Strict", hint: "Only statements confirmed in your documents are shown. Expect fewer answers, above all from small models." },
 ];
 
 const REASONS = {

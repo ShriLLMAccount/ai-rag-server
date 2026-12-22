@@ -4,7 +4,19 @@ How it was measured and what the words mean: [EVALUATION_METHODOLOGY.md](EVALUAT
 [results/](results/). RC3 is commit `ca37008`; RC4 is named with each result. All model results come from **real local
 inference** (llama.cpp, 4-bit files, four CPU cores), none from simulation or an external service.
 
-<!-- SUMMARY --> _Measurement running._
+**In short.** Strict mode removes most made-up answers, and it removes most right ones as well:
+
+| Held-out questions, real local models | RC3 | RC4 strict |
+|---|---|---|
+| made-up answers to questions the documents do not answer, SmolLM2-1.7B | 30 of 40 (75 %) | **7 of 40 (18 %)** |
+| … Granite 4.0 Micro (3B) | 13 of 24 (54 %) | **6 of 24 (25 %)** |
+| right answers to questions the documents do answer, SmolLM2-1.7B | **22 of 72 (31 %)** | 7 of 72 (10 %) |
+| … Granite 4.0 Micro (3B) | **26 of 48 (54 %)** | 9 of 48 (19 %) |
+| numbers or codes that are in no document, both models | 28 of 191 answers | 0 of 60 answers |
+| source numbers that exist, both models | 129 of 136 | 78 of 78 |
+| recall@8 of retrieval, default installation | 75 % | **85 %** |
+
+The aim of keeping right answers was missed. Strict mode is therefore not the default.
 
 ## Retrieval alone
 
@@ -74,4 +86,113 @@ separate agent context, not a person, saw the expected answers, and could recogn
 This result led to a second round of corrections with new development questions; how that was kept apart from the held-out set is
 described in [EVALUATION_METHODOLOGY.md](EVALUATION_METHODOLOGY.md) ("Second look").
 
-<!-- ANSWERS --> _Second result: measurement running._
+## Answers, second held-out result
+
+The same 120 questions, model file and settings; RC4 is commit `f1408d7`, after the second round of corrections. 95 % intervals in
+brackets. Answers: [results/answers/second](results/answers/second), numbers: [results/answers_second.json](results/answers_second.json).
+
+| SmolLM2-1.7B | RC3 | RC4 strict, first | RC4 strict, second |
+|---|---|---|---|
+| **Not in the documents (40)** | | | |
+| correct abstention | 3 (8 %) [3, 20] | 29 (73 %) [57, 84] | **31 (78 %)** [62, 88] |
+| made-up answer (hallucination) | 30 (75 %) [60, 86] | 9 (23 %) [12, 38] | **7 (18 %)** [9, 32] |
+| declined but added something | 7 | 2 | 2 |
+| **In the documents (72)** | | | |
+| right answer | **22 (31 %)** [21, 42] | 7 (10 %) [5, 19] | 7 (10 %) [5, 19] |
+| wrong answer | 46 (64 %) | 8 (11 %) | 9 (13 %) |
+| refused although the answer was there (of 62) | 2 (3 %) | 50 (81 %) | 49 (79 %) [67, 87] |
+| **Partly in the documents (8)** | | | |
+| the part that is there answered | 7 | 2 | 2 |
+| the missing part declined | 1 | 8 | 8 |
+| **All answers given** | 116 | 31 | 29 |
+| right | 29 (25 %) | 9 (29 %) | 9 (31 %) |
+| with a number or code that is in no document | 20 (17 %) | 0 | 0 |
+| with at least one source | 6 (5 %) | 31 (100 %) | 29 (100 %) |
+| source numbers that exist | 18 of 25 (72 %) | 44 of 44 | 40 of 40 |
+| cited sources that hold the evidence | 1 of 3 | 17 of 28 (61 %) | 16 of 27 (59 %) |
+| sentence with a value that the cited source does not have | 16 of 17 | 0 of 25 | 0 of 21 |
+| **Handled well, all 120** | 32 (27 %) | 45 (38 %) | 47 (39 %) |
+
+RC4 (second) minus RC3 by question: made-up answers −58 points [−75, −40]; right answers −21 points [−32, −10]; handled well +13 points
+[0, +25].
+
+**The second round did not help here.** On the two development sets it raised the shown right answers from 9 to 15 of 56 (`dev2`, SmolLM2), from 21 to 26 of 56
+(`dev2`, Granite) and from 33 to 35 (`dev`, recorded drafts); on the held-out questions the number of right answers stayed at 7. The two fewer made-up answers are within noise.
+The corrections are right in themselves (each is a statement that was confirmed or withheld wrongly) but there are many such
+kinds, and correcting those of one collection says little about the next.
+
+### A second model family
+
+Granite 4.0 Micro (3B, 4 bit), 80 held-out questions (a smaller fixed subset: 48 answerable, 8 partly, 24 not), RC4 commit `f1408d7`.
+Numbers: [results/answers_granite.json](results/answers_granite.json).
+
+| Granite 4.0 Micro | RC3 | RC4 strict |
+|---|---|---|
+| correct abstention (24) | 4 (17 %) [7, 36] | **15 (63 %)** [43, 79] |
+| made-up answer (24) | 13 (54 %) [35, 72] | **6 (25 %)** [12, 45] |
+| declined but added something (24) | 7 | 3 |
+| right answer (48) | **26 (54 %)** [40, 67] | 9 (19 %) [10, 32] |
+| wrong answer (48) | 21 (44 %) | 8 (17 %) |
+| refused although the answer was there (of 43) | 1 (2 %) | 26 (60 %) [46, 74] |
+| the part that is there answered (8) | 7 | 5 |
+| the missing part declined (8) | 7 | 8 |
+| all answers given | 75 | 31 |
+| right, of these | 33 (44 %) [33, 55] | 14 (45 %) [29, 62] |
+| with a number or code that is in no document | 8 (11 %) | 0 |
+| with at least one source | 63 (84 %) | 31 (100 %) |
+| source numbers that exist | 111 of 111 | 38 of 38 |
+| cited sources that hold the evidence | 50 of 85 (59 %) | 24 of 26 (92 %) |
+| sentence with a value that the cited source does not have | 21 of 57 (37 %) | 0 of 26 |
+| **handled well, all 80** | 37 (46 %) | 34 (43 %) |
+
+RC4 minus RC3 by question: made-up answers −29 points [−54, −4]; right answers −35 points [−52, −19]; handled well −4 points [−19, +11].
+
+### Unsupported statements, by a reader
+
+The rules cannot tell whether a wrong answer is false or merely beside the point. Two readers (separate agent contexts, not people) therefore graded
+80 answers for each model, 40 per version, without knowing which version wrote them. They agreed with the rules in 79 and 76 of 80 cases.
+
+| Answers with at least one statement that the documents do not support | RC3 | RC4 strict |
+|---|---|---|
+| SmolLM2-1.7B (first result) | 23 of 40 | 4 of 40 |
+| Granite 4.0 Micro | 18 of 40 | 2 of 40 |
+| Granite, of the answers that were not refusals | 18 of 37 | 2 of 13 |
+
+For Granite the reader counted 26 unsupported statements in RC3's answers and 2 in RC4's. Of RC3's 20 wrong or mixed answers 13 were false, of RC4's 6 one. The rest
+was true but incomplete or beside the point. The reader was unsure about 7 grades; four of them were answers that gave one of two conflicting values without
+saying so (counted as wrong, two for each version). Counts: [results/blind_reader.json](results/blind_reader.json).
+
+### What these results mean
+
+* **Strict mode reaches its aim of not making things up better than RC3, at a high price.** With both models it removes more than half of the
+  made-up answers, every invented number or code, and every wrong pairing of a value and its source. With both models it also loses about two
+  of three right answers.
+* **An answer that strict mode shows is not more often the right one.** 45 % of them answer the question correctly with Granite, 44 %
+  did in RC3. What differs is the kind of mistake: a wrong strict answer is mostly a true sentence from the documents that does not
+  answer the question or only a part of it, with its source next to it; a wrong answer of RC3 is mostly false.
+* **The better the model, the smaller the gain.** Granite got 26 of 48 right without any check. The check then kept only 9 of the 26 right drafts,
+  and removed 15 of the 22 others. That is a weak separation.
+* So strict mode is for uses in which a wrong answer costs much more than none. It is not the default. The default (assisted) shows the
+  whole answer and marks each statement.
+
+### Tried after the second result, and not adopted
+
+The checking code was not changed any more after the second held-out result. These experiments were made with the development questions (91 right and 257 other
+drafts of two models) and 1,148 labelled statements of three reviewers, to see whether an easy gain was left:
+
+| Change | right drafts shown (91) | other drafts shown | wrong statements passed (541) | right ones withheld (607) |
+|---|---|---|---|---|
+| as it is | 70 | 35 | 13 | 70 |
+| less of the question must be covered (0.35 → 0.25) | 71 | 38 | 15 | 61 |
+| … (→ 0.15) | 72 | 46 | 18 | 56 |
+| half as many matching words needed | 71 | 36 | 14 | 69 |
+| no rule about which thing a value belongs to | 70 | 40 | 84 | 68 |
+| no comparison of negation, bounds and opposites | 71 | 35 | 86 | 67 |
+| no rule about names | 70 | 37 | 29 | 70 |
+
+No single rule is what costs the right answers. (The reviewers' statements were used for corrections before; the absolute numbers are therefore
+too good, the differences are what counts.)
+
+*Asking the same model whether its draft is stated in the two best passages* (one more request with a yes/no answer) did not separate
+right from wrong well enough: area under the curve .72 for Granite and .53, close to chance, for SmolLM2. As an additional filter with
+Granite it would have removed 8 of 14 wrong answers and 6 of 29 right ones. A larger model as judge may do better; that was not tried.

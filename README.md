@@ -12,8 +12,9 @@ A lightweight, self-hosted AI development platform that combines:
 - **Chat** with persistent conversations, streaming, citations and file attachments.
 - **Retrieval-augmented generation (RAG)** over project documents and code
   (SQLite FTS5 keyword search + local vector search, hybrid fusion), with three answer modes:
-  *general*, *assisted* (every statement is marked as confirmed or not) and *strict* (only what the
-  documents confirm is shown).
+  *general*, *assisted* (the default: every statement is marked as confirmed or not) and *strict* (only what the
+  documents confirm is shown; with small models that also hides many right answers, see the
+  [measurements](docs/rc4/EVALUATION_RESULTS.md)).
 - **A browser-based coding workspace** (file explorer, editor, diff/patch
   approval, isolated test execution, Git).
 - **Provider-agnostic inference**: a simulated offline provider,

@@ -150,6 +150,21 @@ results did not change by this (one wrong answer less).
 answers to yes/no questions. It stays.
 **Tests.** 1,377 passed, 2 expected failures (known gaps), Python 3.13.
 
+## 10. Second held-out result (code of commit `f1408d7`)
+
+**Objective.** Grade the held-out set once more, as the protocol says, and measure a second model family.
+**Result.** SmolLM2: made-up answers 7 of 40 (first result 9, RC3 30), right answers 7 of 72 (first result 7, RC3 22). Granite 4.0 Micro:
+made-up 6 of 24 (RC3 13), right 9 of 48 (RC3 26). The corrections of round two made no difference that can be told from chance, and none at
+all for Granite's right answers (the code of the first result gives the same 9).
+**What was looked at.** Totals, and how often each kind of reason was given for a withheld draft. Ten kinds share the losses; none has more
+than 3 of 18. No held-out question, answer or document was read.
+**Experiments with the development questions** (EVALUATION_RESULTS.md, "Tried after the second result"): switching single rules off, lower
+thresholds, asking the model itself whether its draft is stated. None gives back right answers without letting more wrong ones through.
+**Decision.** No third round. The held-out set has now been graded twice; tuning further would need new questions, and what was learned from
+three collections did not carry over to others. The interface and the README now say that strict mode answers less often.
+**Second blind reading** for Granite by another separate context: agreement with the rules in 76 of 80 cases; answers with an unsupported statement 18 of 40
+(RC3) and 2 of 40 (RC4).
+
 ## Tests of RC3 that expect something else now
 
 No test was removed. Four were changed because the behaviour changed on purpose:

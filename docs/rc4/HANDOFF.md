@@ -32,10 +32,12 @@ drafts in seconds.
 
 ## Rules for further work on grounding
 
-* Tune on `dev` only. The held-out split has now been measured; once somebody reads it or tunes against it, a new one is
-  needed. `heldout.sha256` notices changes, not reading.
+* Tune on `dev` and `dev2` only, and do not expect much of it: a day of corrections that raised the right answers there hardly moved the
+  held-out result. The held-out split has now been graded twice; for a further round of tuning a new one is needed. `heldout.sha256`
+  notices changes, not reading.
 * Test every change of the check with statements about documents it has not seen, and write them before running it. Fitted to known
-  examples it looked right (0 errors) while 70 of 143 new wrong statements passed.
+  examples it looked right (0 errors) while 70 of 143 new wrong statements passed. Let somebody else look for harm: the fourth review
+  found that a rule made to save right answers cut conditions off sentences.
 * A rule that lets one more right answer through usually lets wrong ones through as well. Look at both numbers.
 * Do not show a score. A share of matching words is not a probability.
 * The draft of a strict answer must never reach the browser, the database or a log. Tests in
