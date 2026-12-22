@@ -2,7 +2,7 @@
 import { download, get, post, put } from "./api.js";
 import { refreshProjects, refreshProviders, state } from "./app.js";
 import { renderMarkdown } from "./markdown.js";
-import { CLASSIFICATIONS, badge, clear, confirmDialog, errorToast, fmtTime, h, modal, select, statusBadge, toast } from "./ui.js";
+import { CLASSIFICATIONS, badge, clear, confirmDialog, drawing, errorToast, fmtTime, h, modal, select, statusBadge, toast } from "./ui.js";
 
 let timer = null;
 const SEV_KIND = { critical: "error", high: "error", medium: "warn", low: "info", info: "muted" };
@@ -11,7 +11,9 @@ const ROLES = ["planner", "implementer", "code_reviewer", "security_auditor", "t
 function stopPolling() { if (timer) clearTimeout(timer); timer = null; }
 
 export async function mount(view) {
+  const current = drawing(view);
   await Promise.all([refreshProjects(), refreshProviders()]);
+  if (!current()) return;
   const sub = (location.hash.split("/")[2] || "runs");
   const tabs = [["runs", "Review runs"], ["new", "Start review"], ["workflows", "Workflows"], ["tasks", "Handoff records"]];
   view.append(h("div", { class: "toolbar" }, ...tabs.map(([k, l]) => h("a", { href: `#/reviews/${k}`, class: `tab-link ${sub === k ? "active" : ""}` }, l))));

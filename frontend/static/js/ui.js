@@ -18,6 +18,15 @@ export function h(tag, attrs = {}, ...children) {
   return el;
 }
 
+const drawings = new WeakMap();
+/** For a view that loads data before it draws: returns a function that tells whether that is still wanted, or the view was
+ * left or drawn again meanwhile. */
+export function drawing(view) {
+  const id = {};
+  drawings.set(view, id);
+  return () => view.isConnected && drawings.get(view) === id;
+}
+
 export function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); return el; }
 
 export function toast(message, kind = "info", ms = 5000) {

@@ -133,7 +133,10 @@ def _blocks(text: str) -> list[str]:
 
 _KEY_BEGIN = re.compile(r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY(?: BLOCK)?-----[\s\S]*")
 _KEY_END = re.compile(r"[\s\S]*-----END (?:[A-Z0-9 ]+ )?PRIVATE KEY(?: BLOCK)?-----")
-_KEY_BODY = re.compile(r"(?:^[ \t]*[A-Za-z0-9+/]{60,76}[ \t]*\n){3,}(?:^[ \t]*[A-Za-z0-9+/]{1,76}={0,2}[ \t]*$)?", re.MULTILINE)
+# Full lines of a key and what may stand between them: line ends (also written as \\n), quotes, comment signs, commas, " + ".
+_KEY_GAP = r"(?:\\[nr]|[^A-Za-z0-9+/]|(?<=\s)\+(?=\s)|//(?=\s)){1,30}"
+_KEY_BODY = re.compile(rf"(?<![A-Za-z0-9+/])(?:[A-Za-z0-9+/]{{20,76}}{_KEY_GAP})?[A-Za-z0-9+/]{{60,76}}"
+                       rf"(?:{_KEY_GAP}[A-Za-z0-9+/]{{60,76}}){{2,}}(?:{_KEY_GAP}[A-Za-z0-9+/]{{20,76}}={{0,2}})?(?![A-Za-z0-9+/])")
 
 
 def redact_key_parts(text: str) -> str:
@@ -143,6 +146,25 @@ def redact_key_parts(text: str) -> str:
 
     text = redact(text)[0]
     return _KEY_BODY.sub(gone, _KEY_END.sub(gone, _KEY_BEGIN.sub(gone, text)))
+
+
+def redact_start(text: str, max_chars: int, *, margin: int = 10_000) -> tuple[str, bool]:
+    """The first ``max_chars`` characters of the redacted text, without redacting more of a long text than that takes.
+    Also returns whether this is all of it.
+
+    A piece that is cut off can end inside a key, which is then not recognised as one. So whatever follows an open key is
+    left out, and more is read until enough remains."""
+    size = max_chars + margin
+    while size < len(text):
+        cut = text.rfind("\n", 0, size)
+        piece = redact(text[:cut if cut > size - margin else size - 500])[0]
+        if key := _KEY_BEGIN.search(piece):
+            piece = piece[:key.start()]
+        if len(piece) >= max_chars:
+            return piece[:max_chars], False
+        size *= 2
+    whole = redact(text)[0]
+    return whole[:max_chars], len(whole) <= max_chars
 
 
 def redact(text: str) -> tuple[str, int]:

@@ -58,6 +58,20 @@ const EXPECTED = [/HTTP 401 GET .*\/api\/auth\/me$/, /Failed to load resource: .
     const [views, boxes] = [await page.locator('#view .layout').count(), await page.locator('#view textarea').count()];
     if (views !== 1 || boxes !== 1) throw new Error(`${views} chat layouts and ${boxes} message boxes`);
   });
+  await step('a request that hangs does not block the menu', async () => {
+    let release;
+    const held = new Promise((r) => { release = r; });
+    await page.route('**/api/projects', async (r) => { await held; await r.continue(); }, { times: 1 });
+    await page.evaluate(() => { location.hash = '#/code'; });
+    await page.waitForTimeout(300);
+    await page.evaluate(() => { location.hash = '#/reviews/new'; });
+    await page.waitForSelector('#view .tab-link.active', { timeout: 3000 });
+    release();
+    await page.waitForTimeout(300);
+    if (await page.locator('#view .code-area').count()) throw new Error('the view that was left has drawn itself');
+    await page.evaluate((id) => { location.hash = `#/chat/${id}`; }, CONVERSATION);
+    await page.waitForSelector('.chat textarea', { timeout: 5000 });
+  });
   await step('new project chat starts in assisted mode', async () => {
     const v = await page.inputValue('.chat select[aria-label="Answer mode"]');
     if (v !== 'assisted') throw new Error(`mode is ${v}`);

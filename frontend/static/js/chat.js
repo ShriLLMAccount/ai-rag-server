@@ -3,7 +3,7 @@ import { del, download, get, patch, post, stream } from "./api.js";
 import { refreshProjects, refreshProviders, state } from "./app.js";
 import { MODES, citationStates, renderEvidence, summary } from "./evidence.js";
 import { renderMarkdown } from "./markdown.js";
-import { CLASSIFICATIONS, clear, confirmDialog, errorToast, fmtTime, h, modal, prompt, select, statusBadge, toast } from "./ui.js";
+import { CLASSIFICATIONS, clear, confirmDialog, drawing, errorToast, fmtTime, h, modal, prompt, select, statusBadge, toast } from "./ui.js";
 
 function providerOptions(classification) {
   return state.providers.filter((p) => p.enabled).map((p) => {
@@ -27,7 +27,10 @@ export class ChatPanel {
 
   async open(conversationId) {
     if (this.abort) this.abort.abort();
-    this.conv = conversationId ? await get(`/api/conversations/${conversationId}`) : null;
+    const wanted = this.wanted = {}; // of two that overlap, the later one is shown, whichever arrives first
+    const conv = conversationId ? await get(`/api/conversations/${conversationId}`) : null;
+    if (this.wanted !== wanted) return;
+    this.conv = conv;
     this.render();
     // Recover a response that was still streaming (e.g. after a page reload).
     const live = this.conv && this.conv.messages.find((m) => m.status === "streaming");
@@ -325,7 +328,9 @@ let panel = null;
 let reloadList = null;
 
 export async function mount(view) {
+  const current = drawing(view);
   await Promise.all([refreshProviders(), refreshProjects()]);
+  if (!current()) return;
   const projSel = select([{ value: "", label: "All conversations" }, { value: "none", label: "No project" },
     ...state.projects.map((p) => ({ value: p.id, label: `Project: ${p.name}` }))], sessionStorage.getItem("chat.project") || "");
   const search = h("input", { type: "search", placeholder: "Filter…", "aria-label": "Filter conversations" });
@@ -347,7 +352,7 @@ export async function mount(view) {
     const q = pid && pid !== "none" ? `?project_id=${encodeURIComponent(pid)}&mode=chat` : "?mode=chat";
     let convs = [];
     try { convs = await get(`/api/conversations${q}`); } catch (e) { errorToast(e); }
-    if (!panel) return; // view was unmounted while loading
+    if (!panel || !current()) return;
     if (pid === "none") convs = convs.filter((c) => !c.project_id);
     const f = search.value.toLowerCase();
     clear(list);

@@ -52,7 +52,7 @@ from ..retrieval.search import Hit
 from ..retrieval.service import RetrievalService
 from .generation import Generation, GenerationRegistry
 from .prompt import Attachment, Prompt, build_prompt
-from .redaction import redact
+from .redaction import redact_start
 
 log = logging.getLogger("airag.chat")
 
@@ -134,30 +134,27 @@ class _Draft:
             await self.gen.emit({"type": "status", "stage": "drafting", "chars": len(self._text)})
 
 
-REDACTION_MARGIN = 10_000   # characters; longer than any private key
-
-
 class _TextCache:
     """Prepared attachment texts of recent turns, so that a follow-up does not parse and redact every file again."""
 
     def __init__(self, max_chars: int = 4_000_000) -> None:
-        self._max, self._items = max_chars, OrderedDict[str, tuple[int, str, int]]()
+        self._max, self._items = max_chars, OrderedDict[str, tuple[str, bool, int]]()
         self._lock = threading.Lock()  # prompts are built in worker threads
 
     def get(self, file_id: str, wanted: int) -> tuple[str, int] | None:
         """(first ``wanted`` characters, length of the whole text)"""
         with self._lock:
-            limit, text, total = self._items.get(file_id, (0, "", 0))
-            if not limit or (limit < wanted and len(text) >= limit):
+            text, complete, total = self._items.get(file_id, ("", False, 0))
+            if not complete and len(text) < wanted or file_id not in self._items:
                 return None
             self._items.move_to_end(file_id)
             return text[:wanted], total
 
-    def put(self, file_id: str, limit: int, text: str, total: int) -> None:
+    def put(self, file_id: str, text: str, complete: bool, total: int) -> None:
         with self._lock:
-            self._items[file_id] = (limit, text, total)
+            self._items[file_id] = (text, complete, total)
             self._items.move_to_end(file_id)
-            while len(self._items) > 1 and sum(len(t) for _, t, _ in self._items.values()) > self._max:
+            while len(self._items) > 1 and sum(len(t) for t, _, _ in self._items.values()) > self._max:
                 self._items.popitem(last=False)
 
 
@@ -256,10 +253,9 @@ class ChatService:
                 except (ParseSkip, ParseError) as exc:
                     out.append(Attachment(name, note=f"attachment {name} not readable: {exc}"))
                     continue
-                # The margin keeps a private key that begins before the cut whole, so that it is recognised.
-                text = redact(parsed.text[:max_chars + REDACTION_MARGIN])[0][:max_chars]
-                total = max(len(text), len(parsed.text) if len(parsed.text) > max_chars else 0)
-                self._attachment_texts.put(fid, max_chars, text, total)
+                text, complete = redact_start(parsed.text, max_chars)
+                total = len(text) if complete else max(len(parsed.text), len(text) + 1)
+                self._attachment_texts.put(fid, text, complete, total)
                 out.append(Attachment(name, text=text, total_chars=total, file_id=fid))
         return out
 
