@@ -43,6 +43,7 @@ from .quantities import (
     show_digits,
     sort_of,
     unit_given,
+    units_in,
     weekdays,
     without_values,
 )
@@ -73,6 +74,9 @@ COVER_ASSUMED = 0.75                # if the sentence repeats words of the quest
 MAX_NEW = 0.25                      # share of words in a sentence without facts that no source contains
 MAX_NEW_WITH_FACTS = 0.34
 MAX_RIVALS = 3000                   # other values of a document that one value is compared with
+_NOTHING = re.compile(r"(?:[-–—]|n/?a|none|no|never|not \w+(?: \w+)?|unnecessary)?", re.IGNORECASE)  # an empty table cell
+MAX_COLUMNS = 40  # of one table, for comparisons that take long
+_PERIODS = terms("hour day night week weekend month quarter year")
 _POINTS_BACK = re.compile(r"\W*(?:it|its|they|their|this|these|that|those|he|she|his|her)\b", re.IGNORECASE)
 # "Here are the details:", "Sources:", "In summary"
 _FILLER = re.compile(r"^(?:(?:here (?:is|are)|in summary|to summari[sz]e|based on|sources?|references?|answer|note)\b[^.!?]{0,80}:"
@@ -101,6 +105,11 @@ _PHRASE = re.compile(r"(?<![\w.])[A-Z][\w'’&-]*(?:[ \t]+(?:[A-Z][\w'’&-]*|\d
 _RULE = re.compile(r"\|?[\s:|-]*-[\s:|-]*")  # |---|---|
 MAX_FACTS = 60                      # numbers and names in one sentence; more is a table or noise and stays "uncertain"
 MAX_CLAIMS = 400                    # further sentences stay "uncertain"; long answers repeat themselves
+
+
+def _alike(a: str, b: str) -> bool:
+    """ "Lubrication" and "lubricated"."""
+    return min(len(a), len(b)) > 5 and a[:-2] == b[:len(a) - 2] and abs(len(a) - len(b)) < 4
 
 
 @dataclass
@@ -297,6 +306,9 @@ class Verifier:
         self._asked = self._tok(subject_text) - ASKING
         # "The 2.7 m oars": a size the sources know is part of the subject as well.
         self.sizes = {(n, u) for n, u in _sizes(question) if (n, u) in _sizes("\n".join(texts))}
+        self._units_of: dict[int, frozenset[tuple[str, float]]] = {}
+        # "What does 404 mean?"
+        self.codes = frozenset(re.findall(r"\b(?:what does|error|code|status|http)\s+(?:(?:error|code|status|http)\s+){0,2}(\d{3,5})\b", question, re.IGNORECASE))
         self._mentions: dict[tuple[str, ...], list[tuple[Source, Passage]]] = {}
         # The subject: names and codes from the question that the sources know. A number right after a name
         # ("Skerry 14") is part of the name.
@@ -399,8 +411,19 @@ class Verifier:
     def about_another(self, p: Passage) -> bool:
         """Is ``p`` about another code or number of a series than the question ("HL-4042" for "HL-4092")? Of names in
         general it says nothing: "Perran will ask for 1,250 pounds" can be about the company in the question."""
-        return any(not self._has_word(p.low, w) and self._rival(p, w, self.question.lower())
-                   for w in self.subject | self.variants if re.search(r"\d", w) and self._has_word(self._all_low, w))
+        if self.codes and self.codes.isdisjoint(numbers(f"{p.near} {p.head}")):
+            return True
+        asked = [w for w in self.subject | self.variants if re.search(r"\d", w) and self._has_word(self._all_low, w)]
+        return not any(self._has_word(p.low, w) for w in asked) and any(self._rival(p, w, self.question.lower()) for w in asked)
+
+    def of_other_name(self, p: Passage) -> bool:
+        """Does ``p`` state a measure of one name, while another passage states the same sort for the name in the question?
+        "How heavy is the Heron?": "The Plover weighs 58 kg." """
+        kinds = {sort_of(q) for q in self._quantities(p) if q.kind}
+        return bool(kinds) and any(
+            not self._has_word(p.low, w) and self._rival(p, w, self.question.lower())
+            and any(self._has_word(x.low, w) and kinds & {sort_of(q) for q in self._quantities(x)} for s in self.sources for x in s.passages)
+            for w in self.subject if not re.search(r"\d", w))
 
     def unbound(self, s: Source, p: Passage, said: _Said | None = None) -> list[str]:
         """Parts of the asked subject that the passage is not about: neither it nor its surroundings mention them, or they
@@ -594,10 +617,8 @@ class Verifier:
                 return f"source {s.n} gives {q.raw} for {other}"
         if not q.ranged and (column := self._wrong_column(p, q, said)):
             return f"source {s.n} gives {q.raw} for {column}"
-        # A currency is often given once for a whole document ("Prices are in dollars").
-        around = "\n".join(x.text for x in s.passages) if sort_of(q) == "money" else p.near
         if q.kind and not any(x.kind for x, _ in xs) and (
-                not unit_given(q, f"{around}\n{s.about}")
+                not unit_given(q, units_in(f"{p.text}\n{p.header}"), self._units(s) | units_in(self.question), f"{p.text} {p.head}")
                 or not q.per and sort_of(q) != "money" and all(x.per for x, _ in xs)):  # "6 requests per hour" are no 6 minutes
             return f"source {s.n} gives {q.raw} without a unit"
         dates = {w for w in words if w[0] == "^"}
@@ -623,6 +644,12 @@ class Verifier:
             why = next(y.raw for y, slot in rivals if slot is better)
         return f"source {s.n} gives {why} for this, not {q.raw}"
 
+    def _units(self, s: Source) -> frozenset[tuple[str, float]]:
+        """The units that a document names; often once for all its numbers ("Prices are in dollars")."""
+        if id(s) not in self._units_of:
+            self._units_of[id(s)] = units_in(f"{s.about}\n{s.text}")
+        return self._units_of[id(s)]
+
     def _about_another(self, s: Source, p: Passage, part: str, said: _Said, x: Quantity) -> str:
         """The passage begins with what it is about ("Lunch costs 6 euros"). Is that neither in the sentence nor in the
         question, while the sentence is about something that this passage does not mention but another one does?"""
@@ -633,7 +660,7 @@ class Verifier:
             return ""
         theirs = self._tok(p.cells[0][1]) if p.cells else subject(text)
         theirs = theirs - UNIT_WORDS or theirs  # HEARTBEAT_SECONDS = 15
-        mine = subject(part) or subject(said.text)
+        mine = (subject(part) or subject(said.text)) - UNIT_WORDS  # "33 pounds"
         if not theirs or not mine or theirs & (said.tokens | self._asked) or not mine & self._all_terms:
             return ""
         return "" if mine & (terms(text) | terms(f"{p.head} {p.header} {s.about}")) else " ".join(text.split()[:4]).strip(" |") + " …"
@@ -680,18 +707,27 @@ class Verifier:
         rivals = {i for i, xs in enumerate(cells) if i and (i in at or any(comparable(value, x) for x in xs))}
         if any(rhythm(p.cells[i][1]) for i in at) or re.search(r"\bevery\b", p.cells[at[-1]][1], re.IGNORECASE):
             rivals |= {i for i, (_, c) in enumerate(p.cells) if i and rhythm(c)}  # "every three months | every month"
-        return self._not_named(p, at, rivals, said.part(q)[0], said.text)
+        rivals |= {i for i, (_, c) in enumerate(p.cells) if i and _NOTHING.fullmatch(c.strip())}
+        part = said.part(q)[0]
+        mine, theirs = terms(part) & _PERIODS, [terms(p.cells[i][0]) & _PERIODS for i in at]
+        if mine and all(theirs) and not any(mine & t for t in theirs):  # "for a week" and the column "Weekend"
+            return p.cells[at[-1]][0]
+        return self._not_named(p, at, rivals, part, said.text)
 
     def _not_named(self, p: Passage, at: list[int], rivals: set[int], *texts: str) -> str:
         """The header of the columns ``at``, if a text (or else the question) names another one of ``rivals`` instead."""
         for text in (*texts, f"{self.question}\n{texts[-1]}"):
-            found = set()
+            found: set[int] = set()
+            have, nums = terms(text) | identifiers(text), numbers(text)
             for i in sorted(rivals, key=lambda i: -len(p.cells[i][0])):
                 h = p.cells[i][0]
-                ht, hn = terms(h), numbers(h)
-                if (ht or hn) and ht <= terms(text) and hn <= numbers(text):
+                ht, hn = terms(h) | identifiers(h), numbers(h)
+                if (ht or hn) and hn <= nums and all(x in have or any(_alike(x, y) for y in have) for x in ht):
                     found.add(i)  # "Meadow Plus" does not name the column "Meadow" as well
-                    text = re.sub(rf"\b{re.escape(h)}\b", " ", text, flags=re.IGNORECASE)
+                    text = re.sub(rf"(?<!\w){re.escape(h)}(?!\w)", " ", text, flags=re.IGNORECASE)
+                    have, nums = terms(text) | identifiers(text), numbers(text)
+                    if len(found) >= MAX_COLUMNS:
+                        break
             if found:
                 return "" if found & set(at) else p.cells[at[-1]][0]
         return ""
@@ -830,8 +866,9 @@ class Verifier:
             c.status, c.sources = UNSUPPORTED, []
             c.issues.append("the sources do not talk about this")
             return
+        here = frozenset().union(*(terms(f"{p.header} {p.text}") for _, p in used))
         assumed = sorted(w for w in (said.terms & self.q_terms) - self._all_terms - ASKING - _SAYS_LITTLE
-                         if not same_topic(w, self._all_terms))
+                         if not same_topic(w, self._all_terms) and not any(_alike(w, x) for x in here))
         if assumed and cover < COVER_ASSUMED and len(assumed) >= 0.2 * size:
             from_question += assumed
         else:  # "Which plan is the cheapest?": that needs a comparison, which is not made here
@@ -844,11 +881,18 @@ class Verifier:
         # Neither is one that says who somebody is ("the sculptor Edda Falk").
         tail |= {w for x in _DESCRIBED.findall(plain) for w in terms(x) & set(new)}
         # Nor is an added clause of which most is new ("..., which has a swimming pool, ...").
-        if not code and (aside := aside_of(plain)) and len(more := terms(aside.group(0)) & set(new)) * 2 > len(terms(aside.group(0)) - _SAYS_LITTLE):
-            tail |= more
+        if not code and (aside := aside_of(plain)):
+            added = terms(aside.group(0)) - _SAYS_LITTLE
+            have = frozenset().union(*(p.terms | terms(f"{p.head} {s.about}") for s, p in used)) | self.q_terms
+            if any(len(added - p.terms) * 2 < len(added) and (p.near_terms if refers_back(p.text) else p.terms) & (said.terms - added)
+                   for s in self.sources for p in s.passages):
+                have |= added  # another passage says it
+            if len(more := {w for w in added - have if not same_topic(w, have)}) * 2 > len(added):
+                tail |= more
         if tail or len(new) > (MAX_NEW_WITH_FACTS if facts else MAX_NEW) * size:
             doubt = "not in the sources: " + ", ".join(new[:4])
         elif not code and (other := self._stitched(said, used) or self._other_row(said, used)
+                                      or self._of_another_file(said, used)
                                       or self._said_of_another(said, used) or self._denied_elsewhere(said, used)):
             doubt = other
         elif not facts and not code and (loose := self._loose(said, used)):
@@ -863,7 +907,7 @@ class Verifier:
             doubt = other
         elif not code:
             # Of a table row, "no" in one column says nothing about the others.
-            stated = [f"{h}: {c}" for _, p in used for h, c in p.cells[1:]] + [p.text for _, p in used if not p.cells]
+            stated = [f"{h}: {c}" for _, p in used for h, c in p.cells[1:MAX_COLUMNS]] + [p.text for _, p in used if not p.cells]
             cell = next((h for _, p in used for h, c in p.cells[1:] if cell_disagrees(plain, h, c)), "")
             doubt = f"the table says otherwise in “{cell}”" if cell else contradiction(plain, " \n".join(stated)) or self._wrong_yes(yes, said)
         if doubt:
@@ -884,6 +928,10 @@ class Verifier:
         # Points of a list of which the sentence leaves out more than it takes: it is not about them.
         apart = [(s, p) for s, p in items if len(p.terms & about) * 2 < len(p.terms)]
         lists = re.search(r"[,;]|\band\b", said.low)
+        if lists and len(apart) > 1:  # each part of the sentence from one point: "The pump cost 90 pounds and half plots stay at 32."
+            pieces = [t for x in re.split(r"[,;]\s+(?:and\s+)?|\s+and\s+", said.text) if (t := terms(x) - _SAYS_LITTLE)]
+            if len(pieces) > 1 and all(len(t) > 1 and any(len(t - p.terms) * 3 <= len(t) for _, p in items) for t in pieces):
+                return ""
         if len(apart) > 1 or (apart and len(items) > 1 and not lists):
             return "it joins separate points of a list"
         for s, p in apart if not lists else ():
@@ -908,10 +956,21 @@ class Verifier:
                     return f"source {s.n} says this about something else"
         return ""
 
+    def _of_another_file(self, said: _Said, used: list[tuple[Source, Passage]]) -> str:
+        """The question is about the worker, the setting stands in the file of the gateway."""
+        if len(used) != 1 or used[0][0].is_prose:
+            return ""
+        s, p = used[0]
+        asked = (said.terms & self.q_terms) - terms(f"{s.about}\n{s.text}")
+        other = next((x for x in self.sources if x is not s and asked & terms(x.about)), None)
+        return f"source {s.n} does not mention {', '.join(sorted(asked & terms(other.about)))}" if other else ""
+
     def _other_row(self, said: _Said, used: list[tuple[Source, Passage]]) -> str:
         """Another row of the same table has the name that the sentence uses, the row relied on only a part of it:
         "Orwin ear drops" and "Orwin eye gel"."""
         for s, p in used if len(used) == 1 else ():
+            if (name := self._tok(p.cells[0][1]) if p.cells else frozenset()) and name <= said.tokens:
+                continue
             for i, (_, cell) in enumerate(p.cells):
                 mine = terms(cell)
                 if len(mine) < 2 or not mine & said.terms or mine <= said.terms:
@@ -930,7 +989,7 @@ class Verifier:
             why = [self._states_word(s, p, name, said) for s, p in used]
             if any(why) and "" not in why:
                 return next(w for w in why if w)
-        mine = subject(said.text)
+        mine = subject(said.text) - UNIT_WORDS
         if not mine:
             return ""
         values = frozenset().union(*(_marks(q) for q in said.numbers))
@@ -963,11 +1022,11 @@ class Verifier:
         mine, theirs = rhythm(plain), rhythm(" ".join(f"{p.text} {p.head} {p.header}" for _, p in used))
         for _, p in used if mine else ():
             often = {i: rhythm(c) for i, (_, c) in enumerate(p.cells)
-                     if i and (rhythm(c) or re.search(r"\bevery\b", c, re.IGNORECASE))}
+                     if i and (rhythm(c) or _NOTHING.fullmatch(c.strip()) or re.search(r"\bevery\b", c, re.IGNORECASE))}
             at = [i for i, r in often.items() if r & mine]
             if at and (column := self._not_named(p, at, set(often), plain)):
                 return f"the passage says this for {column}"
-        return f"the passage says how often: per {min(theirs)}, not per {min(mine)}" if mine and theirs and not mine & theirs else ""
+        return f"the passage says how often: every {min(theirs)}, not every {min(mine)}" if mine and theirs and not mine & theirs else ""
 
     def _denied_elsewhere(self, said: _Said, used: list[tuple[Source, Passage]]) -> str:
         """Another sentence of the document has all the words of this one and says the opposite, while the passages used

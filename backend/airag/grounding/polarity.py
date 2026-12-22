@@ -94,7 +94,11 @@ def _opposites(said: str, other: str) -> list[str]:
             m = mine.search(said)
             if m and not theirs.search(said) and theirs.search(other) and not mine.search(other):
                 out.append(m.group(0))
-    return out
+    there = {w.lower() for w in re.findall(r"[A-Za-z]{4,}", other)}
+    here = {w.lower() for w in re.findall(r"[A-Za-z]{4,}", said)}
+    # "paid" and "unpaid"; words with "un" that are no opposites are not found without it either
+    return out + [w for a, b in ((here, there), (there, here)) for w in sorted(a)
+                  if w.startswith("un") and len(w) > 5 and w != "unless" and w[2:] in b and w[2:] not in a and w not in b][:1]
 
 
 def _excepted(claim: str, source: str) -> str:
@@ -102,6 +106,7 @@ def _excepted(claim: str, source: str) -> str:
     if _denied(claim):
         return ""
     said = terms(claim)
+    said -= frozenset().union(*(terms(m.group(0)) for m in _EXCEPT.finditer(claim)))  # it names the exception itself
     for m in _EXCEPT.finditer(source):
         t = terms(m.group(1) or m.group(2) or m.group(3)) - terms(source[:m.start()] + source[m.end():])
         if t and t <= said:

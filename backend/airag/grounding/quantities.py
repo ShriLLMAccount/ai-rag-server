@@ -38,14 +38,14 @@ for _kind, _table in {
             _UNITS[_name] = (_kind, _factor)
 
 _FREE = r"(?<![A-Za-z0-9_.])"
-_CODE = re.compile(r"(?<![\w])[A-Za-z]+[-_][A-Za-z_-]*\d[\w.-]*|(?<![\w-])[A-Za-z]{2,}\d[\w.-]*")  # HL-4120, SF_317, RS232
+_CODE = re.compile(r"(?<![\w])[A-Za-z]{1,40}[-_][A-Za-z_-]{0,40}\d[\w.-]*|(?<![\w-])[A-Za-z]{2,40}\d[\w.-]*")  # HL-4120, SF_317, RS232
 _CLOCK = re.compile(_FREE + r"(\d{1,2})(?:[:.](\d\d))?\s?([ap])\.?\s?m\b\.?|" + _FREE
                     + r"(\d{1,2}):(\d\d)(?::\d\d)?(?![\d:])|\b(noon|midnight)\b", re.IGNORECASE)
 _MULTI = re.compile(_FREE + r"v?\d+(?:\.\d+){2,}|" + _FREE + r"\d+(?:[:/-]\d+)+(?![A-Za-z0-9_])")
 _NUMBER = re.compile(r"(?P<cur>[€£$¥])?\s?(?P<sign>(?<![\w.,)\]%°-])[-−](?=\d))?" + _FREE.replace("(?<!", "(?<!") +
                      r"(?P<n>\d+(?:\.\d+)?)(?:\s?(?P<scale>k|thousand|million|bn|billion)(?![A-Za-z0-9_]))?"
                      r"(?P<sep>[\s-]?\s?)(?P<unit>%|per cent\b|km/h|°\s?[CF]?|[€£$¥]|[A-Za-zµ]+)?", re.IGNORECASE)
-_ELIDED = re.compile(r"(?:,|\s+and|\s+or)\s+(?:[^\W\d]+\s+){1,4}(?:for|at|to|by|after|within|about|only|costs?|takes?)\s+")
+_ELIDED = re.compile(r"(?:,|\s{1,9}and|\s{1,9}or)\s{1,9}(?:[^\W\d]+\s{1,9}){1,4}(?:for|at|to|by|after|within|about|only|costs?|takes?)\s+")
 UNIT_WORDS = frozenset(stem(u) for u in _UNITS if len(u) > 2)
 _SMALLER = re.compile(r"\s*(?:,|and)?\s*")
 _HALF = re.compile(r"\bhalf an? (?P<unit>[A-Za-z]+)\b", re.IGNORECASE)
@@ -325,6 +325,8 @@ def quantities(text: str, hint: str = "") -> tuple[Quantity, ...]:
 
 def _hint_unit(hint: str) -> tuple[str, float] | None:
     """The unit in "Length (m)", "Price in EUR", "Weight kg"; a bare word such as "Day" is a name, not a unit."""
+    if re.search(r"\b(?:per|an?|each|every|half|full|whole|/)\s+[A-Za-z]+\s*$", hint, re.IGNORECASE):
+        return None  # "Price per day", "Full day"
     for w in re.findall(r"[([]\s*([^)\]]+?)\s*[)\]]|\bin\s+([A-Za-z%€£$]+)\s*$|\s([a-zµ%€£$]{1,3})\s*$|_([A-Za-z]+)\s*$", hint):
         name = next(x for x in w if x)
         if unit := _UNITS.get(name.lower()):
@@ -336,15 +338,24 @@ def _hint_unit(hint: str) -> tuple[str, float] | None:
     return None
 
 
-_RHYTHM = re.compile(r"\b(?:every|each)\s+(hour|day|night|morning|evening|week|month|quarter|year)\b"
+_RHYTHM = re.compile(r"\b(?:every|each)\s+(?:(?P<n>\d+|other|second|two|three|four|five|six|eight|ten|twelve)\s+)?"
+                     r"(hour|day|night|morning|evening|week|month|quarter|year)s?\b"
                      r"|\b(hour|dai|night|week|month|quarter|year|annual)(?:ly|ily)\b|\b(dai)ly\b", re.IGNORECASE)
 _SAME_RHYTHM = {"dai": "day", "night": "day", "morning": "day", "evening": "day", "annual": "year"}
+_EVERY = {"": 1, "other": 2, "second": 2, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "eight": 8, "ten": 10, "twelve": 12}
+_ROUND = {("hour", 24): ("day", 1), ("day", 7): ("week", 1), ("month", 3): ("quarter", 1), ("month", 12): ("year", 1), ("day", 14): ("week", 2)}
 
 
 def rhythm(text: str) -> frozenset[str]:
-    """How often: "hourly", "every night" -> hour, day."""
-    found = {next(x for x in m.groups() if x).lower() for m in _RHYTHM.finditer(text)}
-    return frozenset(_SAME_RHYTHM.get(w, w) for w in found)
+    """How often: "hourly", "every night" -> hour, day; "every two weeks", "every 14 days" -> 2 week."""
+    out = set()
+    for m in _RHYTHM.finditer(text):
+        unit = next(x for x in m.groups()[1:] if x).lower()
+        n = (m.group("n") or "").lower()
+        unit, times = _SAME_RHYTHM.get(unit, unit), _EVERY[n] if n in _EVERY else int(n)
+        unit, times = _ROUND.get((unit, times), (unit, times))
+        out.add(unit if times == 1 else f"{times} {unit}")
+    return frozenset(out)
 
 
 def is_year(q: Quantity) -> bool:
@@ -375,25 +386,33 @@ _SORT = {"free": "money", "months": "duration", "eur": "money", "gbp": "money", 
          "fahrenheit": "celsius", "degrees": "celsius"}
 
 
-# What a value is called when the unit is left out ("Weight | 84").
-_CALLED = {k: re.compile(rf"\b(?:{words})", re.IGNORECASE) for k, words in {
-    "mass": "weigh|mass|load|heavy", "length": "length|width|height|depth|long|wide|high|tall|deep|distance|size|diameter|bore|range",
-    "duration": "time|duration|period|timeout|delay|interval|age|old|long|expir|valid|every|delivery|retention|notice|wait|"
-                "child|kids|adult|young|senior|holiday|vacation|leave",
-    "money": "price|cost|fee|charge|rate|amount|budget|revenue|salary|pay|total|profit|sales|income|deposit|fare",
-    "celsius": "temperature|heat|cool|warm|cold", "data": "size|memory|storage|ram|disk|limit", "power": "power",
-    "voltage": "voltage", "loudness": "noise|loud|sound", "share": "share|rate|percentage|discount|margin|humidity",
-    "volume": "volume|capacity|content|tank", "speed": "speed|fast", "energy": "energy|capacity|battery",
-    "charge": "capacity|battery", "current": "current", "pressure": "pressure", "rotation": "speed", "frequency": "frequency|rate",
-}.items()}
+# Units that are commonly left out: "Minimum age: 18", "Annual leave: 28".
+_LEFT_OUT = {("months", 12): re.compile(r"\b(?:age[ds]?|old|young|adults?|child(?:ren)?|kids|pupils|seniors?|members|people|persons?|from|over|under)\b", re.IGNORECASE),
+             ("duration", 86400): re.compile(r"\b(?:holidays?|vacation|leave)\b", re.IGNORECASE)}
 
 
-def unit_given(q: Quantity, text: str) -> bool:
-    """Does ``text`` say that numbers in it can have the unit of ``q``: the unit itself, or what is measured?"""
-    sort, low = sort_of(q), text.lower()
-    if sort not in _CALLED or _CALLED[sort].search(low.replace("_", " ")):
+def units_in(text: str) -> frozenset[tuple[str, float]]:
+    """The units that a text names, as (kind, size). "Full day" and "per kg" say what a number is for, not its unit."""
+    text = re.sub(r"\b(?:per|an?|each|every|half|full|whole)\s+\w+", " ", text, flags=re.IGNORECASE)
+    return frozenset(_UNITS[w] for w in re.findall(r"[a-zµ]+|[%€£$¥]|°[cf]?", text.lower().replace("_", " ")) if w in _UNITS)
+
+
+def unit_given(q: Quantity, near: frozenset[tuple[str, float]], far: frozenset[tuple[str, float]], text: str) -> bool:
+    """May a number without a unit be read with the unit of ``q``? If units of this sort are named next to it (``near``), or
+    else anywhere in the document (``far``), it must be one of them ("All prices in pounds"). ``text``: the passage."""
+    if not isinstance(q.value, float | int) or q.raw in ("", "0"):
         return True
-    return any(_SORT.get(_UNITS[w][0], _UNITS[w][0]) == sort for w in re.findall(r"[a-zµ]+|[%€£$¥]|°[cf]?", low) if w in _UNITS)
+    try:
+        size = q.value / float(q.raw)
+    except ValueError:
+        return True
+    if any((k == q.kind or (q.kind, k) == ("age", "months")) and f == size * (12 if q.kind == "age" else 1) and usual.search(text) for (k, f), usual in _LEFT_OUT.items()):
+        return True
+    money = sort_of(q) == "money"
+    for units in (near, far):
+        if named := {(k, f) for k, f in units if _SORT.get(k, k) == sort_of(q)}:
+            return any(k == q.kind and (money or abs(f - size) < 1e-6 * size) for k, f in named)
+    return False
 
 
 def sort_of(q: Quantity) -> str:

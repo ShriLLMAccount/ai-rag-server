@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from typing import Any
 
 import pytest
@@ -315,3 +316,146 @@ def test_a_conflict_shows_table_rows_with_their_columns() -> None:
         readme="The Alder pump runs for up to 18 months on one set of batteries.",
         data="# Data sheet Alder pump\n\n| Feature | Alder pump | Birch pump |\n|---|---|---|\n| Battery life | 14 months | 22 months |\n"))
     assert report["conflicts"] and "Alder pump: 14 months" in text, (text, report)
+
+
+# -- found by the fourth review ---------------------------------------------------------------------------------------
+@pytest.mark.parametrize(("document", "question", "answer"), [
+    ("You can open the lid once the mains plug has been pulled.", "Can I open the lid?",
+     "Yes, you can open the lid, as long as electricity is disconnected."),
+    ("Children may use the drill if a parent is present.", "May children use the drill?",
+     "Children may use the drill, so long as their mum or dad supervises."),
+    ("Take 2 tablets a day after a meal.", "How many tablets do I take?",
+     "Take 2 tablets a day, making sure your stomach is not empty."),
+])
+def test_a_condition_is_not_cut_off(document: str, question: str, answer: str) -> None:
+    text, report = ask(question, answer, cite(rules=document))
+    assert report["outcome"] == "abstained", (text, report)
+
+
+def test_cutting_an_addition_keeps_the_marks_around_the_sentence_and_reports_every_cut() -> None:
+    text, _ = ask("How much does the tank hold?", "**The tank holds 3.5 litres, which suits most sculptors.**", cite(tank="The tank holds 3.5 litres."))
+    assert text == "**The tank holds 3.5 litres [1].**", text
+    colours = ("red", "blue", "green", "pink", "grey", "black", "white")
+    document = " ".join(f"The {c} lamp is {40 + i} cm tall." for i, c in enumerate(colours))
+    answer = " ".join(f"The {c} lamp is {40 + i} cm tall, which suits sculptors." for i, c in enumerate(colours))
+    text, report = ask("How tall are the lamps?", answer, cite(lamps=document))
+    assert "sculptors" not in text and len([w for w in report["withheld"] if w["text"].startswith("which suits")]) == 7, (text, report)
+
+
+@pytest.mark.parametrize(("document", "question", "answer"), [
+    ("The south pump runs at night. The north pump runs by day.", "Which pump runs at night, the north pump or the south pump?",
+     "The south pump runs at night."),
+    ("The default port is 7443.", "What is the default port: 7443 or 8443?", "The default port is 7443."),
+    ("Dogs may enter the garden when they are on a lead.", "May dogs enter the garden when they are on a lead?",
+     "Yes, dogs may enter the garden when they are on a lead."),
+])
+def test_an_answer_may_consist_of_the_words_of_the_question(document: str, question: str, answer: str) -> None:
+    text, report = ask(question, answer, cite(rules=document))
+    assert report["outcome"] == "answered", (text, report)
+
+
+@pytest.mark.parametrize(("one", "two", "question", "answer"), [
+    ("The hall has 120 seats and 4 exits.", "The hall has 120 seats and 9 lamps.", "How many seats does the hall have?", "The hall has 120 seats."),
+    ("Adults pay 9 euros, students 6 euros.", "Adults pay 9 euros, groups 7 euros.", "How much do adults pay?", "Adults pay 9 euros."),
+])
+def test_no_conflict_if_both_documents_give_the_same_answer(one: str, two: str, question: str, answer: str) -> None:
+    text, report = ask(question, answer, cite(one=one, two=two))
+    assert report["outcome"] == "answered" and not report["conflicts"], (text, report)
+
+
+@pytest.mark.parametrize(("document", "question", "answer"), [
+    ("The Heron weighs 84 kg. The Plover weighs 58 kg.", "How heavy is the Heron?", "The Plover weighs 58 kg."),
+    ("The Heron weighs 84 kg. The Plover weighs 58 kg. The Plover has two masts.", "I am buying the small Heron. How much does it weigh?",
+     "The Plover weighs 58 kg."),
+    ("The attic room costs 70 euros a night. The garden room costs 95 euros a night.",
+     "We booked the garden room for two nights. How much is the room per night?", "The attic room costs 70 euros a night."),
+    ("| Code | Meaning |\n|---|---|\n| 401 | The token has expired |\n| 403 | The token lacks the scope |\n", "What does 404 mean?",
+     "403 means that the token lacks the scope."),
+])
+def test_the_value_of_another_thing_is_no_answer(document: str, question: str, answer: str) -> None:
+    text, report = ask(question, answer, cite(list=document))
+    assert report["outcome"] == "abstained", (text, report)
+
+
+@pytest.mark.parametrize(("document", "question", "answer"), [
+    ("The client reads its token from the environment variable FERNLOG_TOKEN.", "Which environment variable holds the token?",
+     "The client reads its token from the environment variable FERNLOG_TOKEN."),
+    ("The environment variable MAX_JOBS defaults to 4.", "What is the default value of the environment variable MAX_JOBS?", "MAX_JOBS defaults to 4."),
+    ("The minimum stay in summer is two nights.", "How long is the minimum stay in summer?", "The minimum stay in summer is two nights."),
+    ("There are 37 names on the waiting list.", "How long is the waiting list?", "There are 37 names on the waiting list."),
+    ("The mill was built in 1950 and has 3 floors.", "How old is the mill?", "The mill was built in 1950 and has 3 floors."),
+    ("Minimum age: 18", "What is the minimum age?", "Minimum age: 18"),
+    ("The late fee is 2 % of the invoice.", "What is the late fee?", "The late fee is 2 % of the invoice."),
+    ("Store the glue at room temperature.", "At what temperature should the glue be stored?", "Store the glue at room temperature."),
+    ("The rate limiter is written in Rust.", "What is the rate limiter written in?", "The rate limiter is written in Rust."),
+    ("Replace the filter when the lamp turns red.", "When should I replace the filter?", "Replace the filter when the lamp turns red."),
+])
+def test_more_forms_of_an_answer_that_are_of_the_kind_asked_for(document: str, question: str, answer: str) -> None:
+    text, report = ask(question, answer, cite(notes=document))
+    assert report["outcome"] == "answered", (text, report)
+
+
+HIRE = "All prices in pounds.\n\n| Tool | Price per day | Price per week | Deposit |\n|---|---|---|---|\n| Tile cutter | 22 | 70 | 60 |\n"
+
+
+@pytest.mark.parametrize(("document", "question", "answer", "right"), [
+    (HIRE, "What is the deposit for the tile cutter?", "The deposit for the tile cutter is 60 pounds.", True),
+    (HIRE, "What is the deposit for the tile cutter?", "The deposit for the tile cutter is 60 euros.", False),
+    (HIRE, "How much is the tile cutter per day?", "The tile cutter costs 22 pounds per day.", True),
+    (HIRE, "How much is the tile cutter per day?", "The tile cutter costs 70 pounds per day.", False),
+    ("| Boat | Weight |\n|---|---|\n| Skerry 14 | 84 |\n", "How heavy is the Skerry 14?", "The Skerry 14 weighs 84 kg.", False),
+    ("| Setting | Value |\n|---|---|\n| Idle timeout (min) | 30 |\n", "What is the idle timeout?", "The idle timeout is 30 seconds.", False),
+    ("| Setting | Value |\n|---|---|\n| Idle timeout (min) | 30 |\n", "What is the idle timeout?", "The idle timeout is 30 minutes.", True),
+    ("Members over 65 pay half.", "Which members pay half?", "Members over 65 years pay half.", True),
+    ("The pressure is checked every two weeks.", "How often is the pressure checked?", "The pressure is checked weekly.", False),
+    ("The pressure is checked every two weeks.", "How often is the pressure checked?", "The pressure is checked every 14 days.", True),
+    ("| | D20 | D20 Plus |\n|---|---|---|\n| Warranty | 2 years | 5 years |\n", "What is the warranty on the D20?", "The D20 has a warranty of 5 years.", False),
+    ("| Part | Visual check | Lubrication |\n|---|---|---|\n| Battery | every two months | not needed |\n", "How often is the battery lubricated?",
+     "The battery is lubricated every two months.", False),
+    ("Parents can take 16 weeks of paid leave.", "How long is parental leave?", "Parents can take 16 weeks of unpaid leave.", False),
+])
+def test_units_and_rhythms_are_those_of_the_document(document: str, question: str, answer: str, right: bool) -> None:
+    text, report = ask(question, answer, cite(list=document))
+    assert (report["outcome"] == "answered") is right, (text, report)
+
+
+def test_an_addition_made_of_words_from_other_sentences_is_not_confirmed() -> None:
+    document = "Holiday requests are made in the Rota app. The office hours are 9:00 to 17:00. Paid work on Sundays is not planned."
+    text, report = ask("Which app do I use for holiday requests?", "Holiday requests are made in the Rota app, which also plans paid working hours.",
+                       cite(leave=document))
+    assert "plans" not in text and "Rota app [1]" in text, (text, report)
+
+
+def test_a_setting_of_one_program_is_not_that_of_another() -> None:
+    files = [{**c, "path": n} for c, n in zip(cite(a="retention_days: 45\n", b="threads = 4\n"), ("gateway.yaml", "worker.toml"), strict=True)]
+    text, report = ask("How long are the logs of the worker kept?", "The worker keeps its logs for 45 days.", files)
+    assert report["outcome"] == "abstained", (text, report)
+
+
+def test_two_points_of_a_list_can_be_summed_up_in_one_sentence() -> None:
+    minutes = ("1. Water. The new pump was installed on 2 June and cost 1,480 pounds. The committee will look at it every two weeks.\n"
+               "2. Rents. The yearly rent for a full plot rises in January. Half plots stay at 32 pounds.\n")
+    text, report = ask("What did the pump cost and what is the rent of half plots?", "The new pump cost 1,480 pounds and half plots stay at 32 pounds.",
+                       cite(minutes=minutes))
+    assert report["outcome"] == "answered", (text, report)
+
+
+def test_the_money_check_stays_fast_in_long_documents() -> None:
+    start = time.perf_counter()
+    ask("What is the fee?", "The fee is 5 euros.", cite(prices="# Prices\n\n" + "5\n\n" * 13_000))
+    assert time.perf_counter() - start < 10
+
+
+def test_a_very_wide_table_does_not_hold_up_the_answer() -> None:
+    columns = [f"{a}{b}{c}" for a in "bcdfghklmnprst" for b in "aeiou" for c in ("bak", "dol", "gim", "kur", "len", "mos", "nit", "pag", "ruf", "sev", "tob", "wik")]
+    table = f"| Row | {' | '.join(columns)} |\n|{'---|' * (len(columns) + 1)}\n| alpha | {' | '.join(['5'] * len(columns))} |\n"
+    start = time.perf_counter()
+    ask("What is babak of alpha?", f"The {' '.join(columns)} of alpha is 5.", cite(wide=table))
+    assert time.perf_counter() - start < 10
+
+
+def test_a_long_text_pasted_into_the_question_does_not_hold_up_the_answer() -> None:
+    start = time.perf_counter()
+    text, _ = ask("Here is my log:" + " \n" * 20_000 + " ".join(f"line{i}x" for i in range(5_000)) + ". How much does the tank hold?",
+                  "The tank holds 3.5 litres.", cite(tank="The tank holds 3.5 litres."))
+    assert time.perf_counter() - start < 10

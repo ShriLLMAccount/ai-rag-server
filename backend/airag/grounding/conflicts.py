@@ -18,6 +18,7 @@ from .text import STOP, identifiers, names, numbers, stem, terms
 COVER_FIRST, COVER_SECOND = 0.55, 0.4
 _ORDINAL = re.compile(r"^\s*\d{1,3}[.)]\s+")
 _VALUE = re.compile(r"(?<![\w.])\d[\d,.:]*\d|(?<![\w.])\d")
+_LIMIT = re.compile(r"\b(?:above|over|below|under|more than|less than|from|at least|exceeding)\s+([€$£]?\s?\d[\d,.]*\d|[€$£]?\s?\d)", re.IGNORECASE)
 _YEAR = re.compile(r"(?:19|20)\d\d")
 # Lengths of time are compared in minutes; months and years have no fixed length and keep their names.
 _MINUTES = {"second": 1 / 60, "sec": 1 / 60, "s": 1 / 60, "minute": 1, "min": 1, "hour": 60, "h": 60, "day": 1440,
@@ -51,10 +52,15 @@ def values(text: str) -> list[tuple[str, frozenset[str]]]:
 
 
 def disagree(a: str, b: str, asked: frozenset[str]) -> bool:
-    """Different numbers for the same thing. Numbers that both give are a common condition ("above 500 euros")."""
-    va, vb = values(a), values(b)
-    both = {x for x, _ in va} & {y for y, _ in vb} | asked
-    return any(lx & ly for x, lx in va for y, ly in vb if x not in both and y not in both)
+    """Different numbers for the same thing, and none for it that both give. A limit that both give ("for amounts above
+    500 euros") is not the value but the condition for it."""
+    known = asked | (_limits(a) & _limits(b))
+    pairs = [(x, y) for x, lx in values(a) for y, ly in values(b) if lx & ly and x not in known and y not in known]
+    return bool(pairs) and all(x != y for x, y in pairs)
+
+
+def _limits(text: str) -> frozenset[str]:
+    return frozenset().union(*(numbers(m.group(1)) for m in _LIMIT.finditer(text)))
 
 
 def _other_things(rel: Relevance, s1: Source, p1: Passage, s2: Source, p2: Passage) -> bool:

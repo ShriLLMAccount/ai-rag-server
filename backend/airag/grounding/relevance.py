@@ -23,12 +23,13 @@ _SHARE = re.compile(r"%|\bper ?cent\b|\bhalf\b|\bthirds?\b|\bquarters?\b", re.IG
 _WHEN = re.compile(r"\b(?:(?:mon|tues|wednes|thurs|fri|satur|sun)days?|january|february|march|april|may|june|july|august|"
                    r"september|october|november|december|daily|weekly|monthly|yearly|annually|always|never|immediately|"
                    r"noon|midnight|morning|evening|night)\b"
-                   r"|\b(?:after|before|during|until|once|as soon as) (?:an?|the|your|each|every|you|it|they|he|she)\b", re.IGNORECASE)
+                   r"|\b(?:first|second|third|fourth|fifth|sixth|seventh|last|next) (?:\w+ )?(?:day|week|month|quarter|year)\b"
+                   r"|\b(?:after|before|during|until|once|as soon as|whenever|when) (?:an?|the|your|each|every|you|it|they|he|she)\b", re.IGNORECASE)
 _TIME = re.compile(r"\b\d{1,2}[:h]\d\d\b|\b\d{1,2}(?:\.\d\d)? ?[ap]\.?m\b|\b(?:1\d|20)\d\d\b|\b\d{1,2}/\d{1,2}\b|"
                    r"\b\d{4}-\d\d-\d\d\b|\b\d{1,2}\.\d{1,2}\.\d{2,4}\b|\b\d{1,2}(?:st|nd|rd|th)\b|"
                    r"(?:\b|_)(?:seconds?|minutes?|mins?|hours?|days?|weeks?|months?|quarters?|years?|date|time|"
                    r"jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)\b", re.IGNORECASE)
-_IN_WORDS = re.compile(r"\b(?:(?<!\bnew )(?<!\bthe )(?<!\bthis )(?<!\bthat )(?<!\bother )one(?=[ -][a-z])|once|no|none|not|never|unlimited|every|hourly|daily|weekly|monthly|yearly|half|full)\b",
+_IN_WORDS = re.compile(r"\b(?:(?<!\bnew )(?<!\bthe )(?<!\bthis )(?<!\bthat )(?<!\bother )one(?=[ -][a-z])|(?:only|just) one|once|no|none|not|never|unlimited|every|hourly|daily|weekly|monthly|yearly|half|full)\b",
                        re.IGNORECASE)
 _COUNTED = re.compile(r"\bhow many ((?:[\w'-]+ ){0,4}?)(?:do|does|did|is|are|was|were|has|have|had|can|could|may|will|"
                       r"would|should|must|per|of|in|on|at|for|there|to|need)\b", re.IGNORECASE)
@@ -42,21 +43,26 @@ _HOW = re.compile(r"\bhow (?:old|heavy|far|fast|loud|warm|cold|hot|large|big|hig
 _MEASURES = (
     (re.compile(r"\bhow heavy\b|\bhow much (?:do|does|did|can|may|will|should) [^?]{0,60}\bweigh\b|\bwhat [^?]{0,40}\bweight\b"), {"mass"}),
     (re.compile(r"\bhow (?:tall|wide|deep)\b|\bhow far (?!in |back|ahead|along|behind|do i|do we)"), {"length", "duration"}),
-    (re.compile(r"\bhow old\b|\bwhat age\b|\b(?:minimum|maximum|lowest|highest) age\b"), {"duration", "age", "date"}),
-    (re.compile(r"\bhow long\b(?![^?]*\b(?:password|name|title|text|message|code|key|line|description|summary|essay|report)\b)"),
+    (re.compile(r"\bhow old\b|\bwhat age\b(?! (?:group|range|class))|\b(?:minimum|maximum|lowest|highest) age\b"), {"duration", "age", "date"}),
+    (re.compile(r"\bhow long\b(?![^?]*\b(?:password|\w*name|title|text|message|code|key|line|description|summary|essay|report|list|"
+                r"book|guide|manual|queue)\b)"),
      {"duration", "length", "date", "clock"}),
     (re.compile(r"\bhow loud\b"), {"loudness"}),
     (re.compile(r"\bhow (?:warm|cold|hot)\b|\b(?:what|which) temperature\b"), {"celsius"}),
 )
 _ASKS_CODE = re.compile(r"\b(?:what|which) (?:\w+ )?(?:(?:http|exit|response|return) (?:status|code)|status code)\b")
 _ASKS_VALUE = re.compile(r"\bwhat(?:'s| is| are| was)? (?:the )?(?:\w+ ){0,3}(?:time-?outs?|delay|interval|duration|limit|threshold|frequency|"
-                         r"speed|capacity|temperature|rate|height|length|width|depth|weight)\b")
+                         r"speed|capacity|temperature|rate|height|length|width|depth|weight)(?=\s*(?:$|[?.,;:()]|(?:of|for|in|on|at|when|after|before|"
+                         r"between|by default|to|per|and|or|with|if|during)\b))")
 _NO_LIMIT = re.compile(r"\b(?:unlimited|no (?:limit|maximum|minimum)|never|always|forever|indefinitely|permanent(?:ly)?|until|as long as|"
-                       r"overnight|immediately|at once|all (?:day|night|year)|the whole|weeks|months|years|days|hours|minutes)\b", re.IGNORECASE)
+                       r"overnight|immediately|at once|all (?:day|night|year)|the whole|weeks|months|years|days|hours|minutes|life-?time|"
+                       r"\w+ (?:nights|sessions|lessons|pages|stages|rounds|semesters|terms|shifts))\b", re.IGNORECASE)
+_DEGREE = re.compile(r"\b(?:room|body|ambient|outdoor) temperature\b|\bwalking (?:speed|pace)\b|\b(?:frozen|boiling|refrigerated)\b", re.IGNORECASE)
 _FREE = re.compile(r"\b(?:free|no charge|nothing|included)\b", re.IGNORECASE)
+_FEE = re.compile(r"\b(?:fees?|commission|surcharge|charges?|interest|tax(?:es)?|tip|penalty)\b")  # often a share of something
 _PRICE_WORD = re.compile(r"\b(?:prices?|costs?|fees?|fares?|charges?|rates?|usd|eur|gbp|chf|euros?|pounds?|dollars?)\b|[$€£¥]", re.IGNORECASE)
 _ASKS_ENV = re.compile(r"\b(?:what|which)\b[^?]{0,40}?\b(?:environment variable|env var)", re.IGNORECASE)
-_ENV_NAME = re.compile(r"(?<![\w./:-])[A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_]+(?![\w./:-])|(?<![\w./:-])[A-Z][A-Z0-9]{3,}(?![\w./:-])")
+_ENV_NAME = re.compile(r"(?<![\w./:-])[A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_]+(?![\w/:-]|\.\w)|(?<![\w./:-])[A-Z][A-Z0-9]{3,}(?![\w/:-]|\.\w)")
 MAX_PARTS = 3
 SCENE = 0.3  # weight of a word that only describes the situation: "The machine shows E-31. What should I do?"
 
@@ -90,34 +96,36 @@ def _measured(question: str, text: str, around: str, sorts: set[str]) -> bool:
     counts something ("84" in a table) may be one."""
     known = {q.raw for q in quantities(question)}
     found = [q for q in quantities(text, around) if q.raw not in known]
-    counted = any(q.counts or q.word for q in found)  # "three boats instead of two"
-    return any(sort_of(q) in sorts or (q.year and "date" in sorts) or not (q.kind or q.year or counted) for q in found)
+    digits = re.findall(r"\d+(?:\.\d+)?", text.replace(",", ""))  # "three boats instead of two": "two" is no bare number either
+    return any(sort_of(q) in sorts or (q.year and "date" in sorts) or not (q.kind or q.year or q.counts) and q.raw in digits
+               and not (q.per and "duration" in sorts) for q in found)  # "6 requests per hour" is no time
 
 
 def has_kind(question: str, text: str, around: str) -> bool:
     """Is there a value of the kind the question asks for in ``text`` (``around``: heading, table header, title)?"""
     q = question.lower()
     asked = numbers(question)
-    if _ASKS_ENV.search(question):
-        return any(x.lower() not in q for x in _ENV_NAME.findall(text))
+    if _ASKS_ENV.search(question) and not _ENV_NAME.search(question):
+        return _ENV_NAME.search(text) is not None
     for asks, sorts in _MEASURES:
         if asks.search(q):
             return _measured(question, text, around, sorts) or (
-                "duration" in sorts and _NO_LIMIT.search(text) is not None) or ("date" in sorts and _WHEN.search(text) is not None)
+                "duration" in sorts and _NO_LIMIT.search(text) is not None) or (
+                "celsius" in sorts and _DEGREE.search(text) is not None) or ("date" in sorts and _WHEN.search(text) is not None)
     if re.search(r"\b(?:what|which) (?:percentage|share|proportion)\b|\bhow many per ?cent\b", q):
         return _SHARE.search(text) is not None
     if re.search(r"\b(?:price|cost|costs|fee|fees|fare|how much (?:is|are|was|money|(?:do|does|did|must|should|will|would) "
                  r"[^?]{0,60}\b(?:pay|charge|spend|earn)))\b", q) and re.search(r"\b(?:how much|what|which)\b", q):
-        return _FREE.search(text) is not None or (_PRICE_WORD.search(f"{text}\n{around}") is not None
+        return _FREE.search(text) is not None or (_SHARE.search(text) is not None and _FEE.search(q) is not None) or (_PRICE_WORD.search(f"{text}\n{around}") is not None
                                                   and _measured(question, text, around, {"money"}))
     if _ASKS_CODE.search(q):
         return bool(numbers(text) - asked)
     if _ASKS_VALUE.search(q):
-        return bool(numbers(text) - asked) or _IN_WORDS.search(text) is not None or _NO_LIMIT.search(text) is not None
+        return bool(numbers(text) - asked) or any(x.search(text) for x in (_IN_WORDS, _NO_LIMIT, _DEGREE))
     if "phone number" in q or "telephone number" in q:
         return len(re.sub(r"\D", "", text)) >= 5
     if re.search(r"\bhow (?:many|much|long|often|old|heavy|far|fast|loud|warm|cold|hot|large|big|high|tall|wide|deep)\b|\bwhat (?:number|"
-                 r"amount|version|port|size|limit)\b|\bwhich (?:version|port|year)\b", q):
+                 r"amount|version|port|size|limit)\b|\bwhich (?:version|port|year|(?:\w+ )?size)\b", q):
         versions = {n for n in numbers(text) if n.count(".") > 1} if "version" not in q else set()
         if not (numbers(text) - asked - versions or _IN_WORDS.search(text)):
             return False
@@ -154,6 +162,14 @@ class Relevance:
         self.weight = {w: (math.log(1 + n / (1 + sum(1 for t in passages if not t.isdisjoint(self.forms[w])))) + 0.2)
                        * (SCENE if w in scene else 1.0) for w in self.words}
         self.question = question
+        self.scene = scene & self.words
+
+    def of_other_scene(self, text: frozenset[str], others: list[frozenset[str]]) -> bool:
+        """ "We booked the garden room. What is the price per night?": is one of ``others`` about the garden room, ``text`` not?"""
+        mine = {w for w in self.scene if self.forms[w] & text}
+        asked = {w for w in self.words - self.scene if self.forms[w] & text}
+        return bool(self.scene) and any(
+            mine < {w for w in self.scene if self.forms[w] & x} and asked <= {w for w in self.words if self.forms[w] & x} for x in others)
 
     def cover(self, own: frozenset[str], around: frozenset[str] = frozenset()) -> float:
         """0..1: weighted share of the question's words in ``own``; words only ``around`` it count 0.7."""

@@ -280,11 +280,23 @@ def is_follow_up(question: str) -> bool:
 
 
 # What can be cut off or out of a sentence without changing what the rest says.
-_ASIDE = re.compile(r",\s+(?:as|because|since|which|so(?: that)?|making|allowing|ensuring|meaning|helping|providing)\b[^,]*$", re.IGNORECASE)
+_ASIDE = re.compile(r",\s+(?:as|because|since|which|so(?: that)?|making|allowing|meaning|helping|providing)\b"
+                    r"(?:[^,]|,(?=\d)|,\s+(?:(?:and|or)\s+)?\w+(?=\W*$|,))*$", re.IGNORECASE)
+_BRACKETS = re.compile(r"\s*\([^()]{8,}\)(?=\W*$|[\s,;])")
 _INSERTED = re.compile(r",\s+(?:the|a|an|which|who|whose|also|formerly)\s[^,]{3,120},(?=\s+(?:is|are|was|were|has|have|had|costs?|weighs?|"
                        r"opens?|closes?|takes?|lasts?|needs?|starts?|ends?|must|may|can|will)\b)", re.IGNORECASE)
 
 
+# A part that says when, whether or how far the rest holds cannot be left out: "..., as long as the mains plug is pulled".
+CONDITION = re.compile(r"\b(?:(?:as|so) (?:long|soon|far|often|much) as|as (?:of|from)|(?:mak|ensur)\w+ (?:sure|that)|ensuring|provided|unless|until|if|when(?:ever)?|"
+                       r"whether|except|only|just|no|not|never|none|nothing|nobody|without|cannot|\w+n[’']t|must|should|"
+                       r"needs?|requires?|required|allowed|forbidden|(?:im)?possible|before|after|during|while|within|at (?:least|most)|"
+                       r"up to|limited)\b", re.IGNORECASE)
+
+
 def aside_of(text: str) -> re.Match[str] | None:
     """The added part of a sentence that can be left out: "The head of Alder, which sells boats, is Ada Quill"."""
-    return _ASIDE.search(text) or _INSERTED.search(text)
+    for pattern in (_BRACKETS, _ASIDE, _INSERTED):
+        if (m := pattern.search(text)) and not CONDITION.search(m.group(0)):
+            return m
+    return None

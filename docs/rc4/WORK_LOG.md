@@ -142,7 +142,13 @@ together, and an inserted clause of which no source knows anything passed. Corre
 The next 45 showed five: a changelog label ("Breaking:") was taken for what the line is about; `10_000` in code was not read as 10,000; a
 value was taken from the row of a similar item ("eye gel" for "ear drops"); "but the quote does not say …" was confirmed with the
 sentence before it; "How long do they last?" was compared with passages that contain "last".
-**Tests.** 1,335 passed, 2 expected failures (known gaps), Python 3.13.
+**Fourth review (a separate agent context).** Of 121 wrong or irrelevant statements about new documents, the corrected code still showed 17
+(before this round 18); of 110 right ones it withheld 21 (before 24). It named causes, some of them new in this round, among them a
+serious one: a cut-off condition. They were corrected; INDEPENDENT_REVIEW.md lists them, and what was left as it is. The development
+results did not change by this (one wrong answer less).
+**Threshold rechecked** with drafts of two models: 0.4 instead of 0.35 would remove two wrong answers and cost two right ones and some
+answers to yes/no questions. It stays.
+**Tests.** 1,377 passed, 2 expected failures (known gaps), Python 3.13.
 
 ## Tests of RC3 that expect something else now
 

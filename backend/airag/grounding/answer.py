@@ -20,13 +20,14 @@ from .draft import locate, read_draft
 from .evidence import Passage, Source, build_sources
 from .markers import strip_markers
 from .modes import ASSISTED, GENERAL, STRICT
-from .quantities import comparable, quantities
+from .quantities import comparable, quantities, sort_of
 from .relevance import Relevance, has_kind, split_question
 from .text import aside_of, identifiers, names, numbers, says_not_found, terms
 from .verify import NOT_A_CLAIM, SUPPORTED, UNCERTAIN, UNSUPPORTED, VERIFIER, Claim, Verifier, marker_states
 
 log = logging.getLogger("airag.grounding")
 
+MAX_QUESTION_CHARS = 4_000
 MAX_CHECKED_CHARS = 60_000   # longer answers are checked up to here; the rest is withheld (strict) or left unmarked
 # How much of the question (see ``relevance``) ... Chosen on the development split.
 COVER_ANSWER = 0.35          # ... the confirmed statements must cover to count as an answer
@@ -34,7 +35,7 @@ COVER_DECLINED = 0.6         # ... if the model also said that the sources do no
 COVER_COPIED = 0.45          # ... a passage copied by the model must cover to be quoted instead of an answer
 COVER_CURRENT = 0.6          # ... a current document must cover to outweigh one that calls itself outdated
 _PAST = re.compile(r"\b(?:old|older|previous(?:ly)?|former(?:ly)?|earlier|used to|originally|before|was|were|did|had|"
-                   r"history|historical)\b", re.IGNORECASE)
+                   r"history|historical)\b(?<!\bbefore)|\bbefore\b(?! (?:i|you|we|they|it|he|she|the|an?|my|your|our)\b)", re.IGNORECASE)
 
 REASONS = {
     "no_project": "This conversation is not part of a project, so there are no documents to answer from.",
@@ -157,7 +158,8 @@ def _compose(draft: str, claims: list[Claim]) -> str:
     return "".join(out).strip()
 
 
-_CLAUSE = re.compile(r"(?:,\s+(?:and|but|while|whereas|although)|;)\s+(?=\w+\s+\S+\s+\S+)", re.IGNORECASE)
+_CLAUSE = re.compile(r"(?:,\s+(?:and|but|while|whereas|although)|;)\s+(?=\S+\s+\S+\s+\S+)"
+                     r"(?!(?:only|not|never|just|if|unless|except|until|before|after|when|with|without|provided)\b)", re.IGNORECASE)
 
 
 def _capital(text: str) -> str:
@@ -171,23 +173,33 @@ def _separate_clauses(text: str, v: Verifier, relied_on: list[int]) -> tuple[str
 
     Of "It weighs 84 kg, as it is made of cedar" and "The head of Alder, the branch that sells boats, is Ada Quill" the added
     part cannot stand alone. If the rest is confirmed, the added part is left out; those are returned as well. Not a
-    condition ("..., if you book early"): without it the sentence says something else."""
+    condition ("..., as long as the plug is pulled"): without it the sentence says something else."""
+    def confirmed(sentence: str) -> bool:
+        found = {x.status for x in v.check(sentence, relied_on).claims}
+        return SUPPORTED in found and found <= {SUPPORTED, NOT_A_CLAIM}
+
     out, left_out = text, []
     for c in reversed(v.check(text, relied_on).claims):
         if c.status == NOT_A_CLAIM or "\n" in c.text or c.text.lstrip().startswith(("|", "```")):
             continue
-        plain = strip_markers(c.text)
+        plain = strip_markers(c.text).rstrip()
+        closing = plain[len(plain.rstrip("\"”'*_) ")):]
+        plain = plain.removesuffix(closing)
         parts = [f"{_capital(p).rstrip(' .')}." for p in _CLAUSE.split(plain) if p.strip(" .,;")]
         if c.status == SUPPORTED:  # "It floats, but the passage does not say how long."
-            if len(parts) > 1 and len({says_not_found(p) for p in parts}) > 1:
-                out = f"{out[:c.start]}{' '.join(parts)}{out[c.end:]}"
-        elif len(parts) > 1 and any(x.status == SUPPORTED for p in parts for x in v.check(p, relied_on).claims):
-            out = f"{out[:c.start]}{' '.join(parts)}{out[c.end:]}"
-        elif aside := aside_of(plain):
-            rest = f"{(plain[:aside.start()] + plain[aside.end():]).rstrip(' .')}."
-            if all(x.status == SUPPORTED for x in v.check(rest, relied_on).claims):
-                out = f"{out[:c.start]}{rest}{out[c.end:]}"
-                left_out.append(aside.group(0).strip(" ,."))
+            if len({says_not_found(p) for p in parts}) > 1:
+                out = f"{out[:c.start]}{' '.join(parts)}{closing}{out[c.end:]}"
+            continue
+        cut: list[str] = []
+        for i, part in enumerate(parts):
+            while not confirmed(parts[i]) and (aside := aside_of(parts[i])):
+                cut.append(aside.group(0).strip(" ,."))
+                parts[i] = f"{(parts[i][:aside.start()] + parts[i][aside.end():]).rstrip(' .')}."
+            if parts[i] != part and not confirmed(parts[i]):
+                parts[i] = part
+        if (len(parts) > 1 or cut) and any(confirmed(p) for p in parts):
+            out = f"{out[:c.start]}{' '.join(parts)}{closing}{out[c.end:]}"
+            left_out += [x for x in cut if not any(x in p for p in parts)]
     return out, left_out
 
 
@@ -200,6 +212,8 @@ def _prefer_current(question: str, claims: list[Claim], ranked: list[tuple[float
     old = [c for c in claims if c.status == SUPPORTED and all(s.outdated for s, _ in c.used)]
     if not old or _PAST.search(question):
         return None
+    # Also if the current passage does not show a value ("The deposit is paid at the desk"): what is known about it now is not
+    # what the old document says.
     covered = any(not s.outdated and sc >= COVER_CURRENT
                   for sc, s, _ in rank_passages(question, sources, earlier=earlier, any_kind=True))
     score_of = {id(p): sc for sc, _, p in ranked}
@@ -215,10 +229,31 @@ def _prefer_current(question: str, claims: list[Claim], ranked: list[tuple[float
     return instead
 
 
+def _of_another(v: Verifier, rel: Relevance, claims: list[Claim]) -> list[Claim]:
+    """Values of another thing than the one asked about, if the documents give the same sort of value for that one and no
+    statement is about it. "How heavy is the Heron?" - "The Plover weighs 58 kg." """
+    if any(v.subject & (names(t := strip_markers(c.text)) | identifiers(t) | {w.lower() for w in t.split()}) for c in claims):
+        return []
+    out = [c for c in claims if all(v.of_other_name(p) for _, p in c.used)]
+    for c in claims if rel.scene else ():
+        kinds = {sort_of(q) for q in quantities(strip_markers(c.text)) if q.kind}
+        others = [x.terms for s, p in c.used for y in v.sources for x in y.passages if x is not p
+                  and kinds & {sort_of(q) for q in quantities(x.text, x.header)}] if kinds else []
+        if c not in out and others and rel.of_other_scene(frozenset().union(*(p.terms for _, p in c.used)), others):
+            out.append(c)
+    return out
+
+
+_OPEN_QUESTION = re.compile(r"(?:^|[.!?:]\s+)\W*(?:(?:and|so|but|in|on|at|for|from|by|to|of|with)\s+)?"
+                            r"(?:what|which|who|whom|whose|when|where|why|how)\b[^.!]*$", re.IGNORECASE)
+
+
 def _only_repeats(question: str, text: str) -> bool:
-    """'A caller asks what E-17 means.' after 'A caller asks what E-17 means. What do I say?' is no answer."""
+    """'A caller asks what E-17 means.' after 'A caller asks what E-17 means. What do I say?' is no answer. Not for "May dogs
+    come in when it rains?" and "The north or the south pump?": there the words of the question are the answer."""
     said = strip_markers(text)
-    return re.search(r"\b(?:what|which|who|whom|whose|when|where|why|how)\b", question, re.IGNORECASE) is not None \
+    return _OPEN_QUESTION.search(question) is not None and re.search(r"\bor\b", question, re.IGNORECASE) is None \
+        and not re.match(r"\W*(?:yes|no)\b", said, re.IGNORECASE) \
         and terms(said) <= terms(question) and numbers(said) <= numbers(question) \
         and identifiers(said) <= identifiers(question) and names(said) <= names(question)
 
@@ -260,10 +295,14 @@ def _strict(question: str, raw: str, v: Verifier, sources: list[Source], report:
     context = f"{earlier}\n{question}" if len(parts) > 1 else earlier
     ranked = {q: rank_passages(q, sources, earlier=context) for q in parts}
     current = _prefer_current(question, check.claims, ranked[parts[0]], sources, earlier)
-    for c in check.with_status(SUPPORTED):
+    true = check.with_status(SUPPORTED)
+    for c in true:
         if all(v.about_another(p) for _, p in c.used) or _only_repeats(question, c.text):
             c.status = UNSUPPORTED
             c.issues.append("true according to the sources, but it does not answer the question")
+    for c in _of_another(v, Relevance(question, sources, earlier=earlier), check.with_status(SUPPORTED)):
+        c.status = UNSUPPORTED
+        c.issues.append("true according to the sources, but said of something else than asked")
     kept = check.with_status(SUPPORTED)
     declined = any(c.status == NOT_A_CLAIM and says_not_found(c.text) for c in check.claims)
     need = COVER_DECLINED if declined else COVER_ANSWER
@@ -292,11 +331,11 @@ def _strict(question: str, raw: str, v: Verifier, sources: list[Source], report:
     withheld = [c for c in check.claims if c.status not in (SUPPORTED, NOT_A_CLAIM)]
     report["withheld"] = [c.to_dict() for c in withheld[:20]] + [
         {"text": t, "status": UNCERTAIN, "issues": ["left out: only the rest of the sentence could be confirmed"]}
-        for t in left_out[:5]]
+        for t in left_out[:20]]
     if len(parts) > 1:
         report["parts"] = [{"question": q, "result": "answered" if q in answered else (
             "not_found" if q in open_parts else "quoted")} for q in parts]
-    reason = "off_topic" if kept and not shown else ("nothing_supported" if withheld else "model_abstained")
+    reason = "off_topic" if true and not shown else ("nothing_supported" if withheld else "model_abstained")
     if not shown and not quotes:
         text, base = abstain(reason)
         report.update({k: base[k] for k in ("outcome", "reason", "claims")})
@@ -355,6 +394,9 @@ def ground(mode: str, question: str, draft: str, citations: list[dict[str, Any]]
     t0 = time.monotonic()
     report: dict[str, Any] = {"mode": mode, "verifier": VERIFIER}
     text = draft
+    question = " ".join(question.split())
+    if len(question) > MAX_QUESTION_CHARS:  # with a long text pasted into it: what is asked stands before or after that
+        question = f"{question[:MAX_QUESTION_CHARS // 2]} {question[-MAX_QUESTION_CHARS // 2:]}"
     try:
         sources = build_sources(citations)
         v = Verifier(question, sources, earlier=earlier)

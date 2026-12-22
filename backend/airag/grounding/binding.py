@@ -37,6 +37,8 @@ _LABEL = re.compile(r"^(?:breaking(?: change)?|fixed|new|added|changed|removed|d
                     r"attention|caution|reminder|decision)\W{0,3}:\W*", re.IGNORECASE)
 _ADVERBIAL = re.compile(r"^(?:in|on|at|for|from|during|after|before|since|until|with|without|when|if|to|by|under|over|within|as|"
                         r"there|per|once|between|up|about|note)\b", re.IGNORECASE)
+_PRONOUN = re.compile(r"(?:it|they|this|these|that|those|he|she|we|you|i)\b", re.IGNORECASE)
+_LEADING_CODE = re.compile(r"[`\"]?((?=[\w-]*\d)[A-Za-z]+[-_]\w[\w-]*)[`\"]?(?=[\s,])")
 _KEY = re.compile(r"^([^:=|.]{2,60}?)\s?(?:[:=]\s|=)")
 _PROPER = re.compile(r"[A-Z][\w'’&-]*(?:\s+(?:[A-Z][\w'’&-]*|\d{1,4}[A-Za-z]?\b))+")
 
@@ -123,6 +125,10 @@ def subject(text: str) -> frozenset[str]:
         t = t[comma + 2:]
         if _ADVERBIAL.match(t):
             return frozenset()
+    if _PRONOUN.match(t):
+        return frozenset()
+    if code := _LEADING_CODE.match(t):  # "BT-115 weighs 43 kg"
+        return frozenset({code.group(1).lower()})
     if key := _KEY.match(t):
         return terms(key.group(1)) - ASKING
     if name := _PROPER.match(t):

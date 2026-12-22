@@ -20,8 +20,8 @@ from airag.grounding.text import numbers, says_not_found
 from airag.grounding.verify import SUPPORTED, Verifier
 
 WEIGHTS = "The Skerry 11 weighs 61 kg. The Skerry 14 weighs 84 kg."
-TABLE = "| Boat | Length | Weight |\n|---|---|---|\n| Skerry 11 | 3.90 | 61 |\n| Skerry 14 | 4.27 | 84 |"
-BARE_TABLE = "Boat | Length | Weight\n---|---|---\nSkerry 11 | 3.90 | 61\nSkerry 14 | 4.27 | 84"
+TABLE = "| Boat | Length (m) | Weight (kg) |\n|---|---|---|\n| Skerry 11 | 3.90 | 61 |\n| Skerry 14 | 4.27 | 84 |"
+BARE_TABLE = "Boat | Length in m | Weight in kg\n---|---|---\nSkerry 11 | 3.90 | 61\nSkerry 14 | 4.27 | 84"
 PEOPLE = "Ines Harrow runs the workshop. Peter Vance looks after the boats."
 HOURS = "The workshop opens at 8:30 and closes at 17:00."
 

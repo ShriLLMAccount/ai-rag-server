@@ -196,3 +196,42 @@ ended was recorded as "completed" with exit code 137. It is now "cancelled".
 Tests: `tests/unit/test_grounding_binding.py` and `tests/unit/test_grounding_statements.py` (with documents of their own; two
 known gaps are marked as expected failures), `tests/integration/test_rc4_third_review.py`,
 `tests/integration/test_executions.py`, `tests/e2e/grounding_walk.cjs`.
+
+# Fourth review: the corrections made with the development collections
+
+**Who and how.** A separate agent context, without the conversation that wrote the code, read the changes to the checking rules between
+`28b73a9` (the code of the first held-out result) and `b8b94ae`. It wrote 12 documents and 232 statements with their labels before it ran
+anything, and then 124 examples aimed at the new rules. It did not open the held-out questions.
+
+| 231 labelled statements | `28b73a9` | `b8b94ae` | after the corrections (**fitted**) |
+|---|---|---|---|
+| wrong or not an answer, but shown (of 121) | 18 | 17 | 9 |
+| right, but withheld (of 110) | 24 | 21 | 13 |
+
+The middle column is the independent result: on new documents the second round of corrections had changed almost nothing in total, and
+some of its rules did harm of their own. The last column only shows that the reported causes are gone.
+
+| Severity | Observed | Correction |
+|---|---|---|
+| High | Cutting an added clause also cut conditions: "Yes, you can open the lid, as long as electricity is disconnected" became "Yes, you can open the lid" and was shown as confirmed | A part that says when, whether or how far something holds is never cut; then the whole sentence is withheld |
+| High | "How heavy is the Heron?" was answered with "The Plover weighs 58 kg", "What does 404 mean?" with the meaning of 403 (older than this round) | If the documents give the same measure for the thing asked about, that of another thing is no answer |
+| High | A table in pounds confirmed "60 euros", `Idle timeout (min) \| 30` confirmed "30 seconds" | A unit must be named by the row, its header or else the document. "Weight \| 84" no longer confirms "84 kg"; the row is quoted instead |
+| Medium | "Every two weeks" confirmed "weekly" | The interval is compared with its number |
+| Medium | "The documents disagree" although both gave the same answer | No conflict if both give the value asked for |
+| Medium | Right answers withheld: "the north or the south pump?", "two nights", "37 names on the list", "2 % late fee", "at room temperature", a variable name at the end of a sentence, BT-115 at the start of one | Read as answers of the kind asked for |
+| Medium | A price table of 40,000 characters took more than 60 s to check, a table with 2,500 columns more than 40 s | About 1 s each |
+| Medium | A value of the column "D20 Plus" confirmed for "D20"; "not needed" in the column asked about did not count | Columns named by a code are recognised; an empty cell competes with the others |
+| Low | A cut left `**` or a bracket open; of more than five cuts the rest was not reported; an invented addition passed if its words occurred anywhere | Corrected |
+
+**Not changed.**
+
+* If a current document covers the question without showing a value, the value of an outdated one is still withheld. The reviewer would
+  show it with a note. A development question shows why not: there the current value stood in code that the search had not ranked as an answer.
+* Statements that are true but answer another question ("Groups of more than 10 must book ahead" for "What do groups pay?") can pass if
+  they share most words with the question. The rules know kinds of values, not intentions.
+* `keep_weeks = 8` still confirms "weekly", and a value given only by comparison ("rises from 54 to 60") can be confirmed for the wrong time.
+* Text made to be slow (40,000 characters of `AAAA-AAAA-…` in one passage) takes about 10 s. The check runs in a thread, and passages of
+  the index are far shorter.
+
+Tests: the last section of `tests/unit/test_grounding_answers.py`. Three tables in `tests/unit/test_grounding_facts.py` got units in their
+headers, because they expected "84 kg" to be confirmed by "Weight | 84".
