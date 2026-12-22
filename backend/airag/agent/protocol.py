@@ -483,6 +483,9 @@ def tool_help(names: list[str]) -> str:
     return "\n".join(out)
 
 
+AGENT_TOOLS = list(TOOLS)
+
+
 def native_tools(names: list[str]) -> list[dict[str, Any]]:
     """The same tools in the form that OpenAI-compatible servers expect."""
     return [

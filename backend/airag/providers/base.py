@@ -195,6 +195,9 @@ class ChatRequest:
     timeout_s: float | None = None
     # JSON schema the answer should follow. A wish, not a guarantee: the caller must cope with any text.
     response_schema: dict[str, Any] | None = None
+    # Functions the model may call (coding agent, and only for a provider with ``native_tools``). The adapter returns calls
+    # as text, one JSON object ``{"tool": …, "arguments": …}`` each; nothing is ever called by the adapter.
+    tools: list[dict[str, Any]] | None = None
 
 
 @dataclass
@@ -323,6 +326,7 @@ class Provider(abc.ABC):
     def __init__(self, cfg: ProviderConfig) -> None:
         self.cfg = cfg
         self.schema_refused: set[str] = set()  # models whose server rejected a request with a schema
+        self.tools_refused: set[str] = set()   # the same for tools
 
     @property
     def id(self) -> str:
@@ -330,6 +334,13 @@ class Provider(abc.ABC):
 
     def accepts_schema(self, model: str) -> bool:
         return bool(self.capabilities().structured_output) and model not in self.schema_refused
+
+    TOOL_REQUESTS = False   # the adapter knows how to send ``ChatRequest.tools``
+
+    def accepts_tools(self, model: str) -> bool:
+        """Off unless the operator set ``native_tools``: servers advertise tools for models that hardly manage them."""
+        want = self.cfg.model_settings(model).get("native_tools", self.cfg.config.get("native_tools", False))
+        return self.TOOL_REQUESTS and want is True and model not in self.tools_refused
 
     # Only capabilities the application actually implements may be declared by configuration. ``tools`` and
     # ``json_mode`` have no request path in the chat service, so a configuration that claims them is ignored.

@@ -216,9 +216,51 @@ def _model_info_from_entry(m: dict[str, Any]) -> ModelInfo | None:
                      max_output_tokens=out_tokens, free=free)
 
 
+class _ToolCalls:
+    """Puts the pieces of streamed tool calls together. Bounded; whatever is malformed is passed on as it is and refused by
+    the reader of the answer, which also validates every call."""
+
+    MAX_CALLS = 16
+    MAX_CHARS = 600_000
+
+    def __init__(self) -> None:
+        self.parts: dict[int, dict[str, Any]] = {}
+        self.chars = 0
+
+    def add(self, deltas: Any) -> None:
+        for d in deltas if isinstance(deltas, list) else []:
+            f = d.get("function") if isinstance(d, dict) else None
+            if not isinstance(f, dict):
+                continue
+            i = d.get("index", len(self.parts))
+            if not isinstance(i, int) or i not in self.parts and len(self.parts) >= self.MAX_CALLS:
+                continue
+            p = self.parts.setdefault(i, {"name": "", "arguments": []})
+            if isinstance(f.get("name"), str) and not p["name"]:
+                p["name"] = f["name"][:100]
+            args = f.get("arguments")
+            if isinstance(args, dict):   # some servers send an object instead of its text
+                args = json.dumps(args)
+            if isinstance(args, str) and self.chars + len(args) <= self.MAX_CHARS:
+                p["arguments"].append(args)
+                self.chars += len(args)
+
+    def text(self) -> str:
+        out = []
+        for _, p in sorted(self.parts.items()):
+            raw = "".join(p["arguments"])
+            try:
+                args = json.loads(raw or "{}")
+            except ValueError:
+                args = {"unreadable": raw[:200]}
+            out.append(json.dumps({"tool": p["name"], "arguments": args}, ensure_ascii=False))
+        return "\n" + "\n".join(out) if out else ""
+
+
 class OpenAICompatibleProvider(Provider):
     kind = "openai_compatible"
     SCHEMA_REQUESTS = True
+    TOOL_REQUESTS = True
 
     def __init__(self, cfg: ProviderConfig, *, transport: httpx.AsyncBaseTransport | None = None) -> None:
         super().__init__(cfg)
@@ -403,6 +445,8 @@ class OpenAICompatibleProvider(Provider):
         if req.response_schema:
             payload["response_format"] = {"type": "json_schema", "json_schema": {
                 "name": "answer", "strict": True, "schema": req.response_schema}}
+        if req.tools:
+            payload["tools"] = req.tools
         # Model-specific generation settings from configuration (non-secret).
         for k, v in (model_settings.get("generation") or {}).items():
             if self.free_only and k in ("models", "route", "provider", "transforms"):
@@ -416,6 +460,7 @@ class OpenAICompatibleProvider(Provider):
         started = False
         finished = False  # a finish_reason or [DONE] was seen: the server says the answer is complete
         finish_reason = "stop"
+        calls = _ToolCalls() if req.tools else None
         timeout = req.timeout_s or self.cfg.timeout_s
         try:
             async with self.client.stream(
@@ -452,6 +497,8 @@ class OpenAICompatibleProvider(Provider):
                         if text:
                             started = True
                             yield StreamEvent(type="delta", text=text)
+                        if calls is not None:
+                            calls.add(delta.get("tool_calls"))
                         if choice.get("finish_reason"):
                             # keep reading: a trailing usage chunk may follow
                             finish_reason = str(choice["finish_reason"])
@@ -470,6 +517,8 @@ class OpenAICompatibleProvider(Provider):
             if finish_reason == "content_filter":  # as for Gemini: a filtered answer is not a complete one
                 raise ProviderError(ErrorCode.POLICY, "the provider stopped the answer (content_filter)",
                                     provider_id=self.id, retryable=False, started_output=started)
+            if calls is not None and (text := calls.text()):
+                yield StreamEvent(type="delta", text=text)
             yield StreamEvent(type="done", finish_reason=finish_reason)
         except ProviderError:
             raise

@@ -29,7 +29,7 @@ from . import prompts, proposal, testing
 from .briefing import Briefing
 from .budget import Meter
 from .context import ContextTooSmall, build, data_block, room_for_input
-from .protocol import Answer, Call, parse_answer, read_object, strip_thinking
+from .protocol import AGENT_TOOLS, Answer, Call, native_tools, parse_answer, read_object, strip_thinking
 from .repomap import Graph, RepoMap, search_text
 from .states import ACTIVE, STOPPED, TERMINAL, State, StateConflict, event, transition
 from .workcopy import CopyError, WorkCopies
@@ -364,6 +364,7 @@ class Engine:
         answer_tokens: int,
         context: dict[str, Any],
         schema: dict[str, Any] | None = None,
+        tools: bool = False,
     ) -> tuple[str, str]:
         """One question to a model: counted, bounded, recorded. Returns the answer and why it ended."""
         limits = loads(run["budget_json"], {})
@@ -384,6 +385,7 @@ class Engine:
             if why := self.meter.reserve(run["id"], limits, est):
                 raise Stop("budget", f"{why}. What was done is kept; raise the limit to continue")
             use_schema = schema if schema and p.accepts_schema(cand.model) else None
+            use_tools = native_tools(AGENT_TOOLS) if tools and p.accepts_tools(cand.model) else None
             digest = hashlib.sha256(dumps(messages).encode()).hexdigest()[:16]
             step = self.begin(
                 run,
@@ -393,7 +395,7 @@ class Engine:
                 model=cand.model,
                 routing=cand.reason,
                 est_prompt_tokens=est,
-                context_json={**context, "request_sha256": digest, "schema": bool(use_schema)},
+                context_json={**context, "request_sha256": digest, "schema": bool(use_schema), "tools": bool(use_tools)},
             )
             info: dict[str, Any] = {}
             live = self.live[run["id"]] = {
@@ -414,6 +416,7 @@ class Engine:
                 classification=cls,
                 request_id=step,
                 response_schema=use_schema,
+                tools=use_tools,
                 params=GenerationParams(max_tokens=answer_tokens, temperature=0.1),
                 timeout_s=float(limits["request_timeout_s"]),
             )
@@ -438,6 +441,9 @@ class Engine:
                 self.end(step, "failed", error=f"{exc.code.value}: {redact(exc.message)[0][:500]}")
                 if use_schema and exc.code == ErrorCode.BAD_REQUEST and _SCHEMA_REFUSED.search(exc.message):
                     p.schema_refused.add(cand.model)  # asked for the same in words instead
+                    continue
+                if use_tools and exc.code == ErrorCode.BAD_REQUEST and "tool" in exc.message.lower():
+                    p.tools_refused.add(cand.model)  # the tools are described in the text as well
                     continue
                 if exc.code == ErrorCode.CONTEXT_LENGTH:
                     raise ContextTooSmall(est, 0) from exc
@@ -950,7 +956,12 @@ class Engine:
                 *self._fit(talk, room - built.used - estimate_tokens(system)),
             ]
             text, finish = await self.ask(
-                run, role, messages, answer_tokens=answer, context={**built.manifest(), "turn": _turn + 1}
+                run,
+                role,
+                messages,
+                answer_tokens=answer,
+                context={**built.manifest(), "turn": _turn + 1},
+                tools=limits["max_tool_calls"] > 0,
             )
             ans = parse_answer(text, known_paths=known, finish_reason=finish)
             reply = ""
