@@ -50,6 +50,14 @@ const EXPECTED = [/HTTP 401 GET .*\/api\/auth\/me$/, /Failed to load resource: .
   await page.goto(`${BASE}/#/chat/${CONVERSATION}`);
   await page.waitForSelector('.chat textarea', { timeout: 5000 });
 
+  await step('fast navigation draws one view only', async () => {
+    await page.evaluate(async (id) => {  // each change arrives while the view before it is still loading
+      for (const v of ['reviews', 'chat', `chat/${id}`]) { location.hash = `#/${v}`; await new Promise((r) => setTimeout(r, 5)); }
+    }, CONVERSATION);
+    await page.waitForTimeout(1500);
+    const [views, boxes] = [await page.locator('#view .layout').count(), await page.locator('#view textarea').count()];
+    if (views !== 1 || boxes !== 1) throw new Error(`${views} chat layouts and ${boxes} message boxes`);
+  });
   await step('new project chat starts in assisted mode', async () => {
     const v = await page.inputValue('.chat select[aria-label="Answer mode"]');
     if (v !== 'assisted') throw new Error(`mode is ${v}`);
@@ -116,6 +124,13 @@ const EXPECTED = [/HTTP 401 GET .*\/api\/auth\/me$/, /Failed to load resource: .
     await page.click(`${last} .grounding button:has-text("Details")`);
     await expect('.sources', 'named sources that do not exist');
   });
+  await step('assisted: every citation shows its own result', async () => {
+    await ask('Compare the Skerry 14 and the Skerry 11');
+    await expect(`${last} .msg-body`, '58 kg');
+    const got = await page.locator(`${last} .cite`).evaluateAll((els) => els.map((e) => e.className.replace('cite ', '')).join(' '));
+    if (got !== 'unconfirmed confirmed unconfirmed confirmed') throw new Error(`citations are marked: ${got}`);
+    if (await page.locator(`${last} code`).innerText() !== `row${await page.locator(`${last} .cite >> nth=0`).innerText()}`) throw new Error('code was changed');
+  });
   await step('general: no sources, no marks', async () => {
     await mode('general');
     await ask('Say hello');
@@ -129,6 +144,13 @@ const EXPECTED = [/HTTP 401 GET .*\/api\/auth\/me$/, /Failed to load resource: .
     await page.locator(first).locator('.grounding button').click();
     await expect('.sources', 'confirms a statement');
     if (await page.inputValue('.chat select[aria-label="Answer mode"]') !== 'general') throw new Error('the chosen mode was not kept');
+  });
+  await step('an index from an older version is announced and can be updated', async () => {
+    await page.goto(`${BASE}/#/code`);
+    await page.click('button[role=tab]:has-text("Index"), .tabs button:has-text("Index")');
+    await expect('.warn-box', 'indexed by an older version');
+    await page.click('button:has-text("Update index")');
+    await page.waitForSelector('.warn-box:has-text("older version")', { state: 'detached', timeout: 8000 });
   });
   await step('narrow screen', async () => {
     await page.setViewportSize({ width: 420, height: 900 });

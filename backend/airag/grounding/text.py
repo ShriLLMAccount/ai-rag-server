@@ -31,17 +31,22 @@ _TENS = {w: 10 * i for i, w in enumerate("twenty thirty forty fifty sixty sevent
 _WORDNUM = re.compile(rf"\b(?:({'|'.join(_TENS)})(?:[- ]({'|'.join(list(_ONES)[1:10])}))?|({'|'.join(_ONES)}))\b",
                       re.IGNORECASE)
 _GROUPED = re.compile(r"(?<![\d.,])\d{1,3}(?:[,\u00a0\u202f’']\d{3})+(?![\d])|(?<![\d.,])\d{1,3}(?: \d{3})+(?![\d.,])")
-_COMPOUND = re.compile(r"(?<![\w.])\d+(?:[.:/-]\d+)+(?![\w])")  # versions, dates, times, ranges, decimals
-_NUMBER = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s?(k|thousand|m|million|bn|billion)?(?![\w])", re.IGNORECASE)
-_UNIT_NUMBER = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)(?=[A-Za-zµ°%]{1,4}\b)")
-_SCALE = {"k": 1e3, "thousand": 1e3, "m": 1e6, "million": 1e6, "bn": 1e9, "billion": 1e9}
+_DECIMAL_COMMA = re.compile(r"(?<![\d,.])(\d+),(\d{1,2})(?![\d,]|\.\d)")  # 4,27 but not 1,2,3 or 2,314
+# Letters before a number make it part of a word ("B12"); scripts without spaces between words do not.
+_FREE = r"(?<![A-Za-z0-9_.])"
+_COMPOUND = re.compile(_FREE + r"\d+(?:[.:/-]\d+)+(?![A-Za-z0-9_])")  # versions, dates, times, ranges, decimals
+_NUMBER = re.compile(_FREE + r"(\d+(?:\.\d+)?)(?:\s?(k|thousand|million|bn|billion))?(?![A-Za-z0-9_])", re.IGNORECASE)
+_MILLIONS = re.compile(r"([€£$¥]\s?\d+(?:\.\d+)?)\s?m(?!\w)")   # £2.4m; elsewhere "m" is metres
+_UNIT_NUMBER = re.compile(_FREE + r"(\d+(?:\.\d+)?)(?=[A-Za-zµ°%]{1,4}(?![A-Za-z0-9_]))")
+_SCALE = {"k": 1e3, "thousand": 1e3, "million": 1e6, "bn": 1e9, "billion": 1e9}
+_ROUND_WORDS = re.compile(r"\b(?:(\d+)|a|one) (hundred|thousand)\b", re.IGNORECASE)
 _IDENT = re.compile(
     r"`([^`\n]{2,80})`"                                        # `anything quoted as code`
     r"|(?<![\w`-])(--[A-Za-z][\w-]+|[A-Za-z][\w]*(?:[._/:@-][\w]+)+(?:\(\))?)"  # flags, dotted, dashed, path-like
     r"|(?<![\w`])(?=\w{1,100}(?!\w))(\w*[a-z]\w*[A-Z]\w*|[A-Za-z]+_\w+|[A-Z]{2,}\d*|[A-Za-z]+\d+\w*)(?!\w)")
 _NAME = re.compile(r"(?<![\w`'’.-])([A-Z][a-zà-öø-ÿ]{2,}|[A-Z][a-z]?[A-Z]\w+)(?![\w`])")
 _WORD = re.compile(r"[^\W\d_]{2,}", re.UNICODE)
-_COMMON_CAPS = frozenset("""january february march april may june july august september october november december monday
+COMMON_CAPS = frozenset("""january february march april may june july august september october november december monday
 tuesday wednesday thursday friday saturday sunday the this that these those there here when where which what who how why
 yes no not and but for from with without please note first second third next then finally however therefore also since
 according based yes given""".split())
@@ -52,8 +57,18 @@ def _trim(x: float | str) -> str:
     return str(int(f)) if f == int(f) and abs(f) < 1e15 else repr(f).rstrip("0")
 
 
-def _ungroup(text: str) -> str:
-    return _GROUPED.sub(lambda m: re.sub(r"\D", "", m.group(0)), text)
+@functools.lru_cache(maxsize=8192)
+def plain_numbers(text: str) -> str:
+    """``text`` with numbers in one notation: ``2,314`` -> ``2314``, ``4,27`` -> ``4.27``, ``twenty-five`` -> ``25``."""
+    def word(m: re.Match[str]) -> str:
+        if m.group(1):
+            return str(_TENS[m.group(1).lower()] + (_ONES[m.group(2).lower()] if m.group(2) else 0))
+        return str(_ONES[m.group(3).lower()]) if m.group(3).lower() != "one" else m.group(0)  # mostly a pronoun
+
+    text = _GROUPED.sub(lambda m: re.sub(r"\D", "", m.group(0)), text)
+    text = _MILLIONS.sub(r"\1 million", _DECIMAL_COMMA.sub(r"\1.\2", text))
+    text = _WORDNUM.sub(word, text)
+    return _ROUND_WORDS.sub(lambda m: str(int(m.group(1) or 1) * (100 if m.group(2).lower() == "hundred" else 1000)), text)
 
 
 def _clock(raw: str) -> str:
@@ -63,7 +78,7 @@ def _clock(raw: str) -> str:
 @functools.lru_cache(maxsize=4096)
 def numbers(text: str) -> frozenset[str]:
     """Canonical numbers, versions, dates and times in ``text``."""
-    t = _ungroup(text)
+    t = plain_numbers(text)
     out: set[str] = set()
     for m in _COMPOUND.finditer(t):
         raw = m.group(0)
@@ -81,15 +96,8 @@ def numbers(text: str) -> frozenset[str]:
     for m in [*_NUMBER.finditer(t), *_UNIT_NUMBER.finditer(t)]:
         if any(a <= m.start() < b for a, b in spans):
             continue
-        out.add(_trim(m.group(1)))
         scale = m.group(2) if m.re is _NUMBER else None
-        if scale:
-            out.add(_trim(float(m.group(1)) * _SCALE[scale.lower()]))
-    for m in _WORDNUM.finditer(t):
-        n = _TENS[m.group(1).lower()] + (_ONES[m.group(2).lower()] if m.group(2) else 0) if m.group(1) else \
-            _ONES[m.group(3).lower()]
-        if n > 1:  # "one" is mostly a pronoun
-            out.add(str(n))
+        out.add(_trim(float(m.group(1)) * (_SCALE[scale.lower()] if scale else 1)))
     return frozenset(out)
 
 
@@ -116,7 +124,7 @@ def names(text: str) -> frozenset[str]:
         w = m.group(1)
         before = text[:m.start()].rstrip(" \t*_\"“(>#|-")
         starts_sentence = not before or before[-1] in ".!?:\n"
-        if w.lower() in _COMMON_CAPS or w.lower() in STOP or starts_sentence:
+        if w.lower() in COMMON_CAPS or w.lower() in STOP or starts_sentence:
             continue
         out.add(w.lower())
     return frozenset(out)
@@ -194,18 +202,41 @@ def sentences(text: str) -> list[tuple[int, int]]:
     return out
 
 
+_BREAK = re.compile(r"[,;:](?=\s)|[.!?](?=\s+[A-Z])|\n|\s[–-]\s|\b(?:and|but|while|whereas|although|because|unless)\b", re.IGNORECASE)
+
+
+@functools.lru_cache(maxsize=16384)
+def clauses(text: str) -> tuple[tuple[int, int], ...]:
+    """Spans between commas, "and", "but" ...: roughly, the parts of a sentence that each say one thing."""
+    out, pos = [], 0
+    for m in _BREAK.finditer(text):
+        out.append((pos, m.start()))
+        pos = m.end()
+    return (*out, (pos, len(text)))
+
+
+def clause_at(text: str, pos: int) -> tuple[int, int]:
+    return next(((a, b) for a, b in clauses(text) if a <= pos < b), (0, len(text)))
+
+
 # Ways to say "the sources do not answer this".
+# It has to be about the sources, or use a verb of reporting: "The guarantee does not cover the sails" is a statement.
+_WHERE = r"(?:sources?|documents?|documentation|passages?|excerpts?|context|text|files?|materials?|knowledge base)"
+_TELL = (r"(?:contain|mention|provide|specif(?:y|ie)|include|state|say|give|list|describe|address|answer|cover|disclose|indicate|"
+         r"reveal|report|record|tell|talk about|refer to|have|discuss)")
+_NOT = r"(?:(?:do(?:es)?|did|is|are|was|were|has|have|had|can|could)(?:\s+not|n[’']t)|can(?:[’']t|not))"
 _ABSTAIN = re.compile(
-    r"\b(?:(?:do(?:es)?|did|is|are|was|were|has|have|had|can|could)(?:\s+not|n[’']t)|can(?:[’']t|not))\s+"
-    r"(?:\w+\s+){0,3}?(?:contain|mention|"
-    r"provide|specif|include|state|say|give|list|describe|address|answer|cover|document|disclos|indicat|reveal|report|"
-    r"record|find|found|available|determin|known|have (?:any|enough|information))"
-    r"|\bcannot\s+(?:be\s+)?(?:find|found|determin|answer|confirm|say|tell|provid)"
-    r"|\b(?:no|any)\s+(?:\w+\s+){0,3}?(?:information|mention|details?|data|indication|record|evidence|reference|answer)\b"
-    r"|\bnot\s+(?:explicitly\s+|directly\s+|specifically\s+)?(?:mentioned|specified|provided|stated|included|found|"
-    r"available|given|listed|covered|documented|described|known|disclosed|recorded|in the (?:sources|documents))\b"
-    r"|\b(?:unable|impossible) to (?:find|determine|answer|say|tell)\b|\bI (?:do not|don[’']t) know\b|\bunknown\b"
-    r"|\bnothing (?:in|about)\b", re.IGNORECASE)
+    rf"\b{_WHERE}\b(?:,?\s+\w+){{0,10}}?\s+(?:{_NOT}\s+(?:\w+\s+){{0,2}}?{_TELL}|{_TELL}s?\s+(?:no|nothing)\b)"
+    rf"|\b(?:I|we)\s+(?:{_NOT}|could not)\s+(?:\w+\s+){{0,2}}?(?:know|find|answer|determine|confirm|say|tell|see)\b"
+    r"|\b(?:there\s+(?:is|was|are)\s+(?:no|not\s+any|not\s+enough)|there\s+(?:is|was|are)n[’']t\s+(?:any|enough)|there[’']s\s+no|"
+    r"(?:have|has|find|found|contains?|provides?|gives?)\s+(?:no|not\s+enough))\s+"
+    r"(?:\w+\s+){0,2}?(?:information|mention|details?|data|indication|record|evidence|reference|answer)\b"
+    r"|^\W*no\s+(?:\w+\s+){0,2}?(?:information|mention|details?|indication|record|evidence|reference|answer)\b"
+    rf"|(?:\bnot|n[’']t)\s+(?:explicitly\s+|directly\s+|specifically\s+)?(?:mentioned|specified|stated|documented|disclosed|"
+    rf"known|indicated|(?:\w+ed|found|given|available)\s+(?:in|by)\s+(?:the|these|any|this)\s+(?:\w+\s+){{0,2}}?{_WHERE})\b"
+    r"|\bcannot\s+be\s+(?:found|determined|answered|confirmed)\b|\b(?:unable|(?:im|not )possible) to (?:find|determine|answer|say|tell)\b"
+    r"|\b(?:is|are|remains?)\s+unknown\b"
+    rf"|\bnothing\s+(?:in|about)\b.{{0,40}}\b{_WHERE}\b|\b{_WHERE}\s+(?:say|state|mention)s?\s+nothing\b", re.IGNORECASE)
 
 
 def says_not_found(text: str) -> bool:
@@ -214,6 +245,10 @@ def says_not_found(text: str) -> bool:
 
 _REFERS_BACK = re.compile(r"\b(?:it|its|they|them|their|that|those|these|this|he|she|his|her|him|one|ones|same|(?<!is )(?<!are )there|else|"
                           r"instead|former|latter|previous|above)\b", re.IGNORECASE)
+
+
+def refers_back(text: str) -> bool:
+    return _REFERS_BACK.search(text) is not None
 
 
 _CONTINUES = re.compile(r"\W*(?:and|but|or|so|then|also|what about|how about|what if|why|since when|really|compared)\b",

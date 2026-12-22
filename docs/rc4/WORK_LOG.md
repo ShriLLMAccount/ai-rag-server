@@ -24,3 +24,35 @@ specification, then frozen by hash before any grounding code exists (EVALUATION_
 15 suspected defects were written as black-box tests and run against an untouched RC3 checkout; all 15 fail there
 (INDEPENDENT_REVIEW.md). One of them (event loop frozen during indexing) first looked like a false alarm because the
 probe was cancelled before it could record the gap; the corrected probe measured a 5.8 s freeze for one 4 MB file.
+
+All 15 were fixed, plus 5 found while fixing (commit `b4323ca`, 20 defects, each with a regression test).
+
+## 4. Grounding modes and evidence (commit `55e8a3a`)
+
+General, assisted and strict modes in backend, API and interface; claim-by-claim check without a second model; reports
+stored with the message (migration 0004). Tests: 717 passed before the commit.
+
+**Problem found with the real model:** SmolLM2 given numbered sources and the instruction to cite wrote correct sentences with
+wrong numbers, or repeated the source blocks. Decision: the model only drafts; the application checks, composes and cites.
+
+## 5. Tightening on the development split (commits `479b7db`, `3793396`)
+
+**Objective.** Fewer wrong and fewer needlessly withheld answers, judged only on `dev`.
+**Tried, with the result** (24 to 36 development questions each, SmolLM2):
+
+| Idea | Result |
+|---|---|
+| free text with markers instead of JSON | clearly worse |
+| list of up to three copied passages | slower, not better; dropped |
+| one copied passage, then the answer | kept |
+| quote the best-ranked passage when the draft fails | held the answer in 2 of 18 cases; dropped |
+| fusion weights 0.5–3, path boost 0.2–1.0, chunks of 900/1,200/2,600 characters, no overlap | differences within noise; defaults kept |
+| regular word forms in keyword search, hash vectors only fill up keyword results | recall@3 with hash vectors .545 → .659; kept |
+
+**Method.** Recorded drafts are checked again after each change (`replay`), so a change of the check is compared on
+identical model output. **Problems found this way and fixed:** sources split at line ends cut sentences in half; conflicts were
+found in 2 of 6 cases (now 4) because both passages had to use the question's words; "2.4 m" passed for a question about
+2.7 m; two-step evidence was withheld.
+**Tests.** 781 passed, 2 skipped (sandbox image not available here), browser walkthrough passed.
+**Provider review.** See MODEL_COMPATIBILITY.md. Fixed: two Gemini finish reasons, OpenRouter's `error` and `content_filter`
+endings (were stored as complete answers), Ollama's `think`.

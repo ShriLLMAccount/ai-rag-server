@@ -84,6 +84,11 @@ def _quote(s: Source, p: Passage) -> dict[str, Any]:
     return {"n": s.n, "quote": p.text.strip()[:300], "lines": s.lines(p)}
 
 
+def _line(quote: str) -> str:
+    """A passage to be shown inside a sentence or quotation block."""
+    return " ".join(quote.replace("\0", " ").split())
+
+
 def _notices(sources: list[Source], used: set[int]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for s in sources:
@@ -106,6 +111,19 @@ def _addresses(rel: Relevance, claims: list[Claim]) -> float:
     return rel.cover(own, terms(around) | identifiers(around))
 
 
+def _introduces(claims: list[Claim], i: int) -> bool:
+    """Is a confirmed statement left of what follows heading, introduction or table header ``i``?"""
+    table = claims[i].text.startswith("|")
+    for c in claims[i + 1:]:
+        if table and not c.text.startswith("|"):
+            return False
+        if c.status == SUPPORTED:
+            return True
+        if c.status == NOT_A_CLAIM and not c.text.startswith("|"):
+            return False
+    return False
+
+
 def _compose(draft: str, claims: list[Claim]) -> str:
     """The draft without withheld statements; every kept one carries the numbers of the sources that confirm it."""
     out: list[str] = []
@@ -118,16 +136,15 @@ def _compose(draft: str, claims: list[Claim]) -> str:
         if text in seen:
             continue
         if c.status == NOT_A_CLAIM:
-            follows = next((d for d in claims[i + 1:] if d.status != NOT_A_CLAIM), None)
             if says_not_found(c.text):
                 if not terms(text):
                     continue  # "The sources do not say this." next to statements that they do make
-            elif follows is None or follows.status != SUPPORTED:
+            elif not _introduces(claims, i):
                 continue  # an introduction or heading with nothing left under it
         elif not text.startswith("```"):
             seen.add(text)
             marks = "".join(f"[{n}]" for n in dict.fromkeys(x["n"] for x in c.sources))
-            m = re.search(r"[\s|]*[.!?:;]?[\"”)*_]*\s*$", text) if not text.startswith("|") else None
+            m = re.search(r"\s*\|\s*$" if text.startswith("|") else r"\s*[.!?:;]?[\"”)*_]*\s*$", text)
             text = f"{text[:m.start()]} {marks}{text[m.start():]}" if m else f"{text} {marks}"
         here = draft.count("\n", 0, c.start)
         sep = "" if not out else (" " if here == line_no else ("\n" if here == line_no + 1 else "\n\n"))
@@ -139,6 +156,11 @@ def _compose(draft: str, claims: list[Claim]) -> str:
 _CLAUSE = re.compile(r"(?:,\s+(?:and|but|while|whereas|although)|;)\s+(?=\w+\s+\S+\s+\S+)", re.IGNORECASE)
 
 
+def _capital(text: str) -> str:
+    """With a capital first letter, except for codes such as ``drain_interval``."""
+    return text[:1].upper() + text[1:] if re.match(r"[^\W\d_]+(?:[\s,]|$)", text) else text
+
+
 def _separate_clauses(text: str, v: Verifier, relied_on: list[int]) -> str:
     """Make sentences of the clauses of a sentence that is only partly confirmed ("It weighs 84 kg, and it costs 5
     euros."), so that a wrong half does not take the right one with it."""
@@ -147,7 +169,7 @@ def _separate_clauses(text: str, v: Verifier, relied_on: list[int]) -> str:
         parts = _CLAUSE.split(strip_markers(c.text)) if c.status not in (SUPPORTED, NOT_A_CLAIM) else []
         if len(parts) < 2 or "\n" in c.text or c.text.lstrip().startswith(("|", "```")):
             continue
-        parts = [f"{p[0].upper()}{p[1:].rstrip(' .')}." for p in parts]
+        parts = [f"{_capital(p).rstrip(' .')}." for p in parts if p.strip(" .,;")]
         if any(x.status == SUPPORTED for p in parts for x in v.check(p, relied_on).claims):
             out = f"{out[:c.start]}{' '.join(parts)}{out[c.end:]}"
     return out
@@ -223,23 +245,36 @@ def _strict(question: str, raw: str, v: Verifier, sources: list[Source], report:
     claims = v.check(out).claims
     states = marker_states(out, claims, known)
     report["claims"] = [c.to_dict() for c in claims]
+
+    def add(text: str, *cited: int) -> None:
+        """Text written by the application. Each NUL in it becomes one of ``cited``, confirmed because the text
+        only quotes them."""
+        nonlocal out
+        out += "\n\n" if out else ""
+        pieces = text.split("\0")
+        for i, piece in enumerate(pieces):
+            out += piece
+            if i < len(cited):
+                states.append([cited[i], "confirmed", len(out), len(out) + len(str(cited[i])) + 2])
+                out += f"[{cited[i]}]"
+
     for q, s, p in quotes:
         old = " (from a document that describes itself as not current)" if s.outdated else ""
         intro = (f"On “{q}”, the closest passage is{old}:" if len(parts) > 1 else
                  f"I can't confirm a direct answer from the project's documents. The closest passage is{old}:")
-        out += f"\n\n{intro}\n\n> {_quote(s, p)['quote']} [{s.n}]"
-        states.append([s.n, "confirmed"])
+        add(f"{intro}\n\n> {_line(_quote(s, p)['quote'])} \0", s.n)
     if open_parts and not (len(open_parts) == 1 and any(says_not_found(c.text) and terms(c.text) for c in claims)):
-        out += "\n\nThe passages found do not answer: " + "; ".join(f"“{q}”" for q in open_parts) + "."
+        add("The passages found do not answer: " + "; ".join(f"“{q}”" for q in open_parts) + ".")
     if shown and all(s.outdated for c in kept for s, _ in c.used):
-        n = kept[0].used[0][0].n
-        out += f"\n\nNote: this comes from a document that describes itself as not current [{n}]."
-        states.append([n, "confirmed"])
+        add("Note: this comes from a document that describes itself as not current \0.", kept[0].used[0][0].n)
+    if report["conflicts"]:
+        a, b = report["conflicts"][0]["sources"]
+        add(f"The documents disagree here: “{_line(a['quote'])}” \0, but “{_line(b['quote'])}” \0.", a["n"], b["n"])
     report["outcome"] = "quoted" if not shown else ("partial" if withheld or declined or quotes or open_parts else "answered")
     if not shown:
         report["reason"] = reason
     report["markers"]["states"] = states
-    return out.strip()
+    return out
 
 
 def ground(mode: str, question: str, draft: str, citations: list[dict[str, Any]], *, earlier: str = "",
@@ -258,9 +293,6 @@ def ground(mode: str, question: str, draft: str, citations: list[dict[str, Any]]
         report["conflicts"] = find_conflicts(question, sources, earlier=earlier)
         if mode == STRICT:
             text = _strict(question, draft, v, sources, report, earlier)
-            if report["outcome"] != "abstained" and report["conflicts"]:
-                text += _conflict_note(report["conflicts"])
-                report["markers"]["states"] += [[x["n"], "confirmed"] for x in report["conflicts"][0]["sources"]]
         else:
             check = v.check(draft[:MAX_CHECKED_CHARS])
             report["markers"] = check.markers
@@ -279,13 +311,6 @@ def ground(mode: str, question: str, draft: str, citations: list[dict[str, Any]]
             report = {"mode": ASSISTED, "outcome": "check_failed", "claims": [], "verifier": VERIFIER}
     report["ms"] = round((time.monotonic() - t0) * 1000, 1)
     return text, report
-
-
-def _conflict_note(conflicts: list[dict[str, Any]]) -> str:
-    if not conflicts:
-        return ""
-    a, b = conflicts[0]["sources"]
-    return (f"\n\nThe documents disagree here: “{a['quote']}” [{a['n']}], but “{b['quote']}” [{b['n']}].")
 
 
 def question_words(question: str) -> tuple[list[str], list[str]]:

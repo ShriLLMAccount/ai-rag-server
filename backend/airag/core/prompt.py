@@ -27,7 +27,8 @@ class Attachment:
     """One loaded attachment: ``text`` or ``image`` (a data URL), or neither with a ``note`` that says why."""
 
     filename: str
-    text: str = ""
+    text: str = ""      # its beginning, if the whole is longer than any prompt could hold
+    total_chars: int = 0  # length of the whole text (0: ``text`` is all)
     image: str = ""
     is_image: bool = False
     note: str = ""
@@ -46,16 +47,17 @@ class Prompt:
     info: dict[str, Any] = field(default_factory=dict)
 
 
-Loader = Callable[[list[dict[str, Any]], bool], list[Attachment]]
+Loader = Callable[[list[dict[str, Any]], bool, int], list[Attachment]]  # files, images wanted, characters at most
 
 
 def _attachment_block(a: Attachment, max_tokens: int, notes: list[str]) -> str:
     text = a.text
-    if estimate_tokens(text) > max_tokens:
-        keep = max(0, max_tokens * 4 - 200)
-        notes.append(f"attachment {a.filename} was truncated to its first {keep} of {len(text)} characters")
+    total = max(a.total_chars, len(text))
+    if estimate_tokens(text) > max_tokens or total > len(text):
+        keep = min(len(text), max(0, max_tokens * 4 - 200))
+        notes.append(f"attachment {a.filename} was truncated to its first {keep} of {total} characters")
         a.shown = text[:keep]
-        text = f"{a.shown}\n[truncated: {len(a.text) - keep} more characters did not fit]"
+        text = f"{a.shown}\n[truncated: {total - keep} more characters did not fit]"
     else:
         a.shown = text
     if a.n:
@@ -108,7 +110,7 @@ def build_prompt(*, system: str, history: list[dict[str, Any]], question: str, a
     free -= estimate_tokens(system) + estimate_tokens(question) + 8
 
     # 1. This turn's attachments: the user pointed at them explicitly.
-    current = load(attachments, vision) if attachments else []
+    current = load(attachments, vision, max(4000, free * 4)) if attachments else []
     parts: list[dict[str, Any]] = [{"type": "image_url", "image_url": {"url": a.image}} for a in current if a.image]
     notes += [a.note for a in current if a.note]
     if grounded:
@@ -144,7 +146,10 @@ def build_prompt(*, system: str, history: list[dict[str, Any]], question: str, a
     for m in kept:  # newest first: earlier attachments come along while there is room
         if not m["files"]:
             continue
-        loaded = load(m["files"], resend_images)
+        if free <= 400 and not (resend_images and free > IMAGE_TOKENS):
+            m["content"] += "\n\n(Notes: earlier attachments left out: no room)"
+            continue
+        loaded = load(m["files"], resend_images, max(4000, free * 4))
         images = [a for a in loaded if a.image and free > IMAGE_TOKENS]
         if images:  # "and what about the left half?" needs the most recent picture again
             parts += [{"type": "image_url", "image_url": {"url": a.image}} for a in images]

@@ -6,14 +6,15 @@ source that was really provided is decided here; whether that source says so is 
 
 from __future__ import annotations
 
+import bisect
 import re
 from dataclasses import dataclass
 
 # Code spans are skipped: ``row[1]`` in an example is an index, not a citation.
 _CODE = re.compile(r"```.*?(?:```|\Z)|`[^`\n]+`", re.DOTALL)
 _NUM = r"(?:source\s+|src\s+|#)?\d{1,3}"
-_MARKER = re.compile(rf"(?<![\w\])])\[\s*({_NUM}(?:\s*(?:,|;|-|–|and|&)\s*{_NUM})*)\s*\](?!\()"
-                     rf"|(?<=\])\[\s*({_NUM})\s*\](?!\()", re.IGNORECASE)
+# "84 kg[1]." is a citation, too; ``x[1]``, ``row[1] = 5``, ``args[1].name`` and ``f(x)[0]`` are not.
+_MARKER = re.compile(rf"(?<![_)])(?<!\b[A-Za-z])\[\s*({_NUM}(?:\s*(?:,|;|-|–|and|&)\s*{_NUM})*)\s*\](?!\(|\s*=|\.\w|\[\D)", re.IGNORECASE)
 # Things models write when they mean a citation but that name no source number.
 _MALFORMED = re.compile(r"\[(?:n|x|source|sources|citation|citation needed|ref|reference)\]"
                         r"|【\d[^】\n]{0,20}】|\[\s*\^\d{1,3}\s*\]|\[\s*\d{4,}\s*\]|\(source\s+\d{1,3}\)", re.IGNORECASE)
@@ -44,11 +45,13 @@ def _numbers(body: str) -> tuple[int, ...]:
 def find_markers(text: str) -> list[Marker]:
     """All citation markers outside code, in order. ``numbers`` is empty for malformed ones."""
     code = _code_spans(text)
+    starts = [a for a, _ in code]
 
     def in_code(pos: int) -> bool:
-        return any(a <= pos < b for a, b in code)
+        i = bisect.bisect_right(starts, pos) - 1
+        return i >= 0 and pos < code[i][1]
 
-    found = [Marker(m.start(), m.end(), _numbers(m.group(1) or m.group(2)), m.group(0))
+    found = [Marker(m.start(), m.end(), _numbers(m.group(1)), m.group(0))
              for m in _MARKER.finditer(text) if not in_code(m.start())]
     taken = {f.start for f in found}
     found += [Marker(m.start(), m.end(), (), m.group(0)) for m in _MALFORMED.finditer(text)

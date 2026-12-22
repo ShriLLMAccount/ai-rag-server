@@ -131,6 +131,20 @@ def _blocks(text: str) -> list[str]:
     return out
 
 
+_KEY_BEGIN = re.compile(r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY(?: BLOCK)?-----[\s\S]*")
+_KEY_END = re.compile(r"[\s\S]*-----END (?:[A-Z0-9 ]+ )?PRIVATE KEY(?: BLOCK)?-----")
+_KEY_BODY = re.compile(r"(?:^[ \t]*[A-Za-z0-9+/]{60,76}[ \t]*\n){3,}(?:^[ \t]*[A-Za-z0-9+/]{1,76}={0,2}[ \t]*$)?", re.MULTILINE)
+
+
+def redact_key_parts(text: str) -> str:
+    """Remove pieces of private keys from a text that was cut out of a larger one: beginning, end, or lines between."""
+    def gone(m: re.Match[str]) -> str:
+        return REDACTED + "\n" * m.group(0).count("\n")
+
+    text = redact(text)[0]
+    return _KEY_BODY.sub(gone, _KEY_END.sub(gone, _KEY_BEGIN.sub(gone, text)))
+
+
 def redact(text: str) -> tuple[str, int]:
     """Redact secret-looking substrings. Returns (text, number_of_redactions)."""
     name, pat = SECRET_PATTERNS[0]

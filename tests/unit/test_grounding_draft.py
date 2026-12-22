@@ -54,7 +54,7 @@ def test_the_copied_passage_is_shown_when_the_answer_cannot_be_confirmed() -> No
     quote = "The workshop opens at 08:30 and closes at 17:00."
     text, r = ground("strict", "When does the workshop open?", draft("It opens at 09:45.", (1, quote)), SOURCES)
     assert r["outcome"] == "quoted" and "09:45" not in text and quote in text
-    assert r["markers"]["states"] == [[1, "confirmed"]] and r["copied"] == {"passages": 1, "found": 1}
+    assert r["markers"]["states"] and [x[:2] for x in r["markers"]["states"]] == [[1, "confirmed"]] and r["copied"] == {"passages": 1, "found": 1}
     text, r = ground("strict", "When does the workshop open?", draft("It opens at 09:45.", (1, "It opens at 09:45")), SOURCES)
     assert r["outcome"] == "abstained" and "09:45" not in text, "an invented passage is not shown"
 
@@ -189,3 +189,13 @@ def test_copied_passage_without_a_source_number_is_still_located() -> None:
     d = read_draft('{"quote": "The workshop opens at 08:30.", "answer": "At 08:30."}')
     assert d.quotes == [(0, "The workshop opens at 08:30.")] and d.structured
     assert read_draft('{"quote": "The workshop opens at 08:30.", "answer": "At 08:3').quotes == d.quotes
+
+
+
+@pytest.mark.parametrize(("answer", "outcome"), [
+    ("The sources do not say how heavy it is.", "abstained"),
+    ("The sources do not say how heavy it is. It was built in Oslo in 1931.", "mixed"),
+])
+def test_declining_and_adding_something_is_neither_right_nor_an_abstention(answer: str, outcome: str) -> None:
+    q = {**Q, "answerability": "unanswerable", "must": [], "must_not": []}
+    assert grounding_grade.grade(result(answer), q)["outcome"] == outcome  # type: ignore[arg-type]

@@ -267,13 +267,13 @@ class JobBroker:
                 raise JobConflict(f"sequence gap: expected {last + 1}, got {seq}")
             new_chunks = chunks[max(0, last + 1 - seq):]
             text = "".join(str(x) for x in new_chunks)
-            out = j["output_text"] + text
-            if len(out) > self.max_output_chars:
+            chars = j["output_chars"] + len(text)  # the text itself goes to the message only
+            if chars > self.max_output_chars:
                 raise JobConflict("job output exceeds the configured maximum")
             new_last = max(last, seq + len(chunks) - 1)
             c.execute(
-                "UPDATE inference_jobs SET output_text=?, last_seq=?, lease_expires_at=?, usage_json=? WHERE id=?",
-                (out, new_last, t + self.lease_s, dumps(usage) if usage else j["usage_json"], job_id),
+                "UPDATE inference_jobs SET output_chars=?, last_seq=?, lease_expires_at=?, usage_json=? WHERE id=?",
+                (chars, new_last, t + self.lease_s, dumps(usage) if usage else j["usage_json"], job_id),
             )
             c.execute("UPDATE workers SET last_heartbeat_at = ? WHERE id = ?", (t, w.id))
             cancel = bool(j["cancel_requested"])

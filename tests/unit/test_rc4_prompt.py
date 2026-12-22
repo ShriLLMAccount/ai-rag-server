@@ -28,7 +28,7 @@ def _hit(i: int, text: str = "The heron count is 12. " * 20) -> Hit:
 def _build(**kw):
     args = {"system": "Be brief.", "history": [], "question": "How many herons?", "attachments": [], "hits": [],
             "window": 4096, "params": GenerationParams(max_tokens=256), "vision": False, "context_budget": 3000,
-            "load": lambda files, vision: [Attachment(f["filename"], text=f["text"]) for f in files]}
+            "load": lambda files, vision, max_chars: [Attachment(f["filename"], text=f["text"]) for f in files]}
     return build_prompt(**{**args, **kw})
 
 

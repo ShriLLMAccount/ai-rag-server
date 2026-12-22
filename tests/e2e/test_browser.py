@@ -75,6 +75,10 @@ def _scripted_model(req: ChatRequest) -> str:
     source = {m[1]: m[0] for m in re.findall(r'<source number="(\d+)" from="([\w-]+\.md)', text)}
     if "fail now" in question:
         raise ProviderError(ErrorCode.UNAVAILABLE, "scripted outage", retryable=False)
+    if "Compare" in question:  # citations written in every form that must not shift the result of the next one
+        n = source["boats.md"]
+        return (f"🚤 The Skerry 14 weighs 99 kg[{n}]. Set `row[{n}]` or row[{n}] = 5. The Skerry 14 weighs 84 kg [ {n} ]."
+                f"\n\n- The **Skerry 14 weighs 77 kg [source {n}]**.\n- The Skerry 11 weighs 58 kg [{n}].")
     if "Skerry 14" in question:
         return json.dumps({"evidence": [{"source": int(source["boats.md"]), "quote": "The Skerry 14 weighs 84 kg"}],
                            "answer": "The Skerry 14 weighs 84 kg. It was designed by Ada Kestrel in 1987."})
@@ -97,5 +101,6 @@ def test_grounding_walkthrough(tmp_path: Path) -> None:
     for path, text in DOCS.items():
         client.put(f"/api/projects/{pid}/files/content", json={"path": path, "content": text}).raise_for_status()
     client.post(f"/api/projects/{pid}/index").raise_for_status()
+    ctx.db.execute("UPDATE documents SET chunk_format = ''")  # as after an upgrade
     cid = client.post("/api/conversations", json={"project_id": pid, "provider_id": "llm"}).json()["id"]
     _walk(ctx, SCRIPT.with_name("grounding_walk.cjs"), tmp_path / "screenshots", CONVERSATION=cid)

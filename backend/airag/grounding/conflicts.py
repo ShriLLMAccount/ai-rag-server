@@ -56,6 +56,18 @@ def disagree(a: str, b: str, asked: frozenset[str]) -> bool:
     return bool(pairs) and all(x != y for x, y in pairs)
 
 
+def _other_things(rel: Relevance, s1: Source, p1: Passage, s2: Source, p2: Passage) -> bool:
+    """Two sentences built alike that differ in a word of the question speak of two things: "Reports are kept for 30 days"
+    and "Backups are kept for 90 days"."""
+    if len(p1.terms & p2.terms) < 0.5 * max(len(p1.terms), len(p2.terms)):
+        return False
+    for s, a, b in ((s2, p1, p2), (s1, p2, p1)):
+        lacks = [w for w in rel.words if not rel.forms[w].isdisjoint(a.terms) and rel.forms[w].isdisjoint(b.near_terms | terms(s.about))]
+        if lacks and b.terms - a.terms - rel.words:
+            return True
+    return False
+
+
 def find_conflicts(question: str, sources: list[Source], *, earlier: str = "") -> list[dict[str, Any]]:
     """Pairs of *different documents* that disagree about the asked value, at most three."""
     rel = Relevance(question, sources, earlier=earlier)
@@ -85,7 +97,7 @@ def find_conflicts(question: str, sources: list[Source], *, earlier: str = "") -
         if score < COVER_FIRST:
             break
         for _, s2, p2 in found[i + 1:]:
-            if disagree(p1.text, p2.text, asked):
+            if disagree(p1.text, p2.text, asked) and not _other_things(rel, s1, p1, s2, p2):
                 out.append({"sources": [{"n": s.n, "values": sorted(p.numbers - asked), "quote": p.text.strip()[:300],
                                          "lines": s.lines(p)} for s, p in ((s1, p1), (s2, p2))]})
     return out[:3]

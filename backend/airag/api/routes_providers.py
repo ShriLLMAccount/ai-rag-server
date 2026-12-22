@@ -208,7 +208,7 @@ def revoke_worker(worker_id: str, request: Request, user: User = Depends(admin_u
 def list_jobs(request: Request, status: str | None = None, user: User = Depends(admin_user)) -> list[dict]:
     ctx = get_ctx(request)
     sql = ("SELECT id, pool_id, message_id, model, classification, status, attempts, worker_id, last_seq, error,"
-           " created_at, started_at, finished_at, length(output_text) AS output_chars FROM inference_jobs")
+           " created_at, started_at, finished_at, output_chars FROM inference_jobs")
     params: list[Any] = []
     if status:
         sql += " WHERE status = ?"

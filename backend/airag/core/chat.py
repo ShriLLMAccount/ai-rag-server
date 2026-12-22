@@ -24,7 +24,9 @@ import base64
 import contextlib
 import logging
 import re
+import threading
 import time
+from collections import OrderedDict
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -132,6 +134,33 @@ class _Draft:
             await self.gen.emit({"type": "status", "stage": "drafting", "chars": len(self._text)})
 
 
+REDACTION_MARGIN = 10_000   # characters; longer than any private key
+
+
+class _TextCache:
+    """Prepared attachment texts of recent turns, so that a follow-up does not parse and redact every file again."""
+
+    def __init__(self, max_chars: int = 4_000_000) -> None:
+        self._max, self._items = max_chars, OrderedDict[str, tuple[int, str, int]]()
+        self._lock = threading.Lock()  # prompts are built in worker threads
+
+    def get(self, file_id: str, wanted: int) -> tuple[str, int] | None:
+        """(first ``wanted`` characters, length of the whole text)"""
+        with self._lock:
+            limit, text, total = self._items.get(file_id, (0, "", 0))
+            if not limit or (limit < wanted and len(text) >= limit):
+                return None
+            self._items.move_to_end(file_id)
+            return text[:wanted], total
+
+    def put(self, file_id: str, limit: int, text: str, total: int) -> None:
+        with self._lock:
+            self._items[file_id] = (limit, text, total)
+            self._items.move_to_end(file_id)
+            while len(self._items) > 1 and sum(len(t) for _, t, _ in self._items.values()) > self._max:
+                self._items.popitem(last=False)
+
+
 class ChatService:
     def __init__(self, db: Database, providers: ProviderRegistry, retrieval: RetrievalService,
                  generations: GenerationRegistry, uploads_dir: Path, *, context_token_budget: int = 3000,
@@ -144,6 +173,7 @@ class ChatService:
         self.context_token_budget = context_token_budget
         self.log_prompts = log_prompts
         self.max_output_chars = max_output_chars
+        self._attachment_texts = _TextCache()
 
     # -- recovery -------------------------------------------------------------------
     def mark_interrupted(self) -> int:
@@ -195,13 +225,18 @@ class ChatService:
             out.append(dict(r))
         return out
 
-    def _read_attachments(self, files: list[dict[str, Any]], vision: bool) -> list[Attachment]:
-        """Load attachment contents for a prompt. Earlier messages keep only id and name, so rows are looked up."""
+    def _read_attachments(self, files: list[dict[str, Any]], vision: bool, max_chars: int) -> list[Attachment]:
+        """Load attachment contents for a prompt. Earlier messages keep only id and name, so rows are looked up.
+
+        ``max_chars``: more than the prompt can hold is neither redacted nor kept."""
         out: list[Attachment] = []
         for f in files:
             name = f.get("filename") or "file"
             fid = str(f.get("id") or "")
             row = f if "storage_name" in f else self.db.one("SELECT * FROM files WHERE id = ?", (f.get("id"),))
+            if row is not None and (known := self._attachment_texts.get(fid, max_chars)) is not None:
+                out.append(Attachment(name, text=known[0], total_chars=known[1], file_id=fid))
+                continue
             try:
                 data = (self.uploads_dir / row["storage_name"]).read_bytes() if row is not None else None
             except OSError:
@@ -221,7 +256,11 @@ class ChatService:
                 except (ParseSkip, ParseError) as exc:
                     out.append(Attachment(name, note=f"attachment {name} not readable: {exc}"))
                     continue
-                out.append(Attachment(name, text=redact(parsed.text)[0], file_id=fid))
+                # The margin keeps a private key that begins before the cut whole, so that it is recognised.
+                text = redact(parsed.text[:max_chars + REDACTION_MARGIN])[0][:max_chars]
+                total = max(len(text), len(parsed.text) if len(parsed.text) > max_chars else 0)
+                self._attachment_texts.put(fid, max_chars, text, total)
+                out.append(Attachment(name, text=text, total_chars=total, file_id=fid))
         return out
 
     def _history_classification(self, history: list[dict[str, Any]]) -> list[str]:
@@ -231,10 +270,13 @@ class ChatService:
         data counts, not the conversation's own setting: lowering that is the user's explicit decision.
         """
         out: list[str] = []
+        had_files = False
         for m in history:
             routing = m.get("routing") or {}
-            derived = routing.get("data_classification") or (
-                routing.get("classification") if m.get("citations") else None)  # rows written before 0.1.0rc4
+            had_files = had_files or bool(m.get("attachments"))  # the files themselves may be deleted by now
+            derived = routing.get("data_classification")
+            if derived is None and "data_classification" not in routing and (m.get("citations") or had_files):
+                derived = routing.get("classification")  # rows written before 0.1.0rc4
             if derived in privacy.CLASSIFICATIONS:
                 out.append(derived)
             for a in m.get("attachments") or []:
@@ -276,13 +318,15 @@ class ChatService:
             raise ChatError("strict grounding is not available in code conversations")
         previous = next((m["content"] for m in reversed(history) if m["role"] == "user"), "")
         earlier = previous[:2000] if previous and is_follow_up(content) else ""
+        # The stored conversation setting always applies; a request can only tighten it.
+        local_only = opts.local_only or bool(conv["settings"].get("local_only"))
         hits: list[Hit] = []
         retrieval_info: dict[str, Any] = {}
         if project is not None and mode != GENERAL and content.strip():
             t0 = time.monotonic()
             hits, retrieval_info = await self.retrieval.search(
                 [project["id"]], f"{content}\n{earlier}" if earlier else content, top_k=opts.top_k,
-                classification=classification, mode=opts.retrieval_mode)
+                classification=classification, mode=opts.retrieval_mode, local_only=local_only)
             retrieval_info |= {"found": len(hits), "ms": round((time.monotonic() - t0) * 1000, 1)}
             if earlier:
                 retrieval_info["with_previous_question"] = True
@@ -293,8 +337,7 @@ class ChatService:
             provider_id=opts.provider_id or conv["provider_id"],
             model=opts.model or conv["model"],
             fallbacks=opts.fallbacks if opts.fallbacks is not None else conv["settings"].get("fallbacks", []),
-            # The stored conversation setting always applies; a request can only tighten it.
-            local_only=opts.local_only or bool(conv["settings"].get("local_only")) or classification == "local_only",
+            local_only=local_only or classification == "local_only",
             require=["vision"] if any(a["mime"] in IMAGE_MIMES for a in attachments) else [],
         )
         try:
@@ -315,7 +358,8 @@ class ChatService:
         turn = Turn(conv=conv, history=history, content=content, attachments=attachments, hits=hits, params=params,
                     classification=classification, candidates=candidates, grounding=mode, earlier=earlier)
         refusal = self._precheck(turn, project["id"] if project else None)
-        prompt = self._prompt(turn, first) if refusal is None else Prompt([], [], {})
+        # Reading and redacting attachments takes time, so not on the event loop.
+        prompt = await asyncio.to_thread(self._prompt, turn, first) if refusal is None else Prompt([], [], {})
         turn.routing = {
             "classification": classification,
             "data_classification": privacy.most_restrictive(data_classes) if data_classes else None,
@@ -326,6 +370,7 @@ class ChatService:
             "attempts": [],
             "retrieval": retrieval_info,
             "prompt": prompt.info,
+            "grounding": {"mode": mode, "earlier": earlier},
         }
         if refusal is not None:
             turn.routing |= {"provider_id": None, "model": None, "answered_by": "application"}
@@ -452,7 +497,7 @@ class ChatService:
             if gen.cancel.is_set():
                 break
             if idx > 0:
-                prompt = self._prompt(turn, cand)
+                prompt = await asyncio.to_thread(self._prompt, turn, cand)
                 await gen.emit({"type": "fallback", "provider_id": cand.provider.id, "model": cand.model,
                                 "citations": _stored(prompt.citations)})
             attempt = {"provider_id": cand.provider.id, "model": cand.model, "started": time.time()}
@@ -466,7 +511,7 @@ class ChatService:
                         raise
                     # Token counts are estimates. If the provider says the prompt is too long, try once with less.
                     attempt["context_retry"] = True
-                    prompt = self._prompt(turn, cand, int(prompt.info["estimated_tokens"] * 0.6))
+                    prompt = await asyncio.to_thread(self._prompt, turn, cand, int(prompt.info["estimated_tokens"] * 0.6))
                     await gen.emit({"type": "citations", "citations": _stored(prompt.citations)})
                     await self._generate(gen, turn, cand, prompt, draft)
             except ProviderError as exc:
@@ -591,7 +636,7 @@ class ChatService:
         return await self.send(owner_id, conversation_id, last["content"], opts, replace_message_ids=replace)
 
 
-_SCHEMA_REFUSED = re.compile(r"response_?format|json_?schema|schema|structured|grammar|\bformat\b|mime_?type", re.IGNORECASE)
+_SCHEMA_REFUSED = re.compile(r"response_?format|json_?schema|json_?validate|schema|structured|grammar|\bformat\b|mime_?type", re.IGNORECASE)
 MAX_STORED_EXCERPT = 20_000
 
 

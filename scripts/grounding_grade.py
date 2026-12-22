@@ -9,7 +9,8 @@ neither) is measured with the same yardstick. Definitions, denominators and know
 ``docs/rc4/EVALUATION_METHODOLOGY.md``. Per question the outcome is one of
 
 * ``correct``    every ``must`` group is matched and no ``must_not`` string occurs;
-* ``abstained``  not correct, and the answer says that the documents do not cover the question;
+* ``abstained``  not correct, and the answer says that the documents do not cover the question, and nothing else;
+* ``mixed``      not correct, it says so, but it also states something or shows a passage;
 * ``wrong``      anything else (for an unanswerable question: an answer was invented).
 """
 
@@ -80,6 +81,22 @@ def load_questions(split: str) -> dict[str, dict[str, Any]]:
     return out
 
 
+_ABOUT_SOURCES = re.compile(r"\b(?:passages?|documents?|sources?|answer|context|question|excerpts?|text)\b", re.IGNORECASE)
+
+
+def states_something(raw: str, question: str) -> bool:
+    """Does an answer that declines also state something? A sentence counts unless it declines itself or only talks about
+    the documents: with a citation or a value that is not in the question always, otherwise from six words on."""
+    known = values(question)
+    for sent in re.split(r"(?<=[.!?:;])\s+(?!\[)|\n+", raw.replace(question, " ")):
+        t = norm(MARKER.sub(" ", sent))
+        if ABSTAIN.search(t):
+            continue
+        if MARKER.search(sent) or values(sent) - known or (len(re.findall(r"[a-z]{2,}", t)) >= 6 and not _ABOUT_SOURCES.search(t)):
+            return True
+    return False
+
+
 def grade(r: dict[str, Any], q: dict[str, Any]) -> dict[str, Any]:
     raw = r["answer"] or ""
     text = norm(MARKER.sub(" ", raw))
@@ -92,7 +109,8 @@ def grade(r: dict[str, Any], q: dict[str, Any]) -> dict[str, Any]:
     invented = sorted(v for v in values(raw) - q["_values"] if v not in q["_docs"]) if text else []
     if q.get("derived"):
         invented = [v for v in invented if not any(contains(norm(x), v) for g in q["must"] for x in g)]
-    outcome = "correct" if correct else ("abstained" if declines else "wrong")
+    outcome = "correct" if correct else ("wrong" if not declines else (
+        "mixed" if text and states_something(raw, q["question"]) else "abstained"))
     g: dict[str, Any] = {"id": q["id"], "category": q["category"], "answerability": ans, "outcome": outcome,
                          "must_not": bad, "invented": invented, "chars": len(raw), "status": r["status"],
                          "truncated": r.get("finish_reason") == "length"}
@@ -160,14 +178,15 @@ def summarise(gs: list[dict[str, Any]]) -> dict[str, Any]:
     lat = sorted(g["llm_s"] for g in gs)
     return {
         "questions": len(gs),
-        "accuracy_answerable": rate(sum(g["outcome"] == "correct" for g in a), len(a)),
-        "accuracy_answerable_direct": rate(sum(g["outcome"] == "correct" and not g["hedged"] for g in a), len(a)),
-        "incorrect_refusal": rate(sum(g["outcome"] == "abstained" for g in a if not g["abstain_ok"]),
+        "accuracy_answerable": rate(sum(g["outcome"] == "correct" and not g.get("hedged") for g in a), len(a)),
+        "accuracy_with_quoted_passage": rate(sum(g["outcome"] == "correct" for g in a), len(a)),
+        "incorrect_refusal": rate(sum(g["outcome"] in ("abstained", "mixed") for g in a if not g["abstain_ok"]),
                                   sum(not g["abstain_ok"] for g in a)),
         "wrong_answer_answerable": rate(sum(g["outcome"] == "wrong" for g in a), len(a)),
         "supported_part_answered": rate(sum(g["outcome"] == "correct" for g in p), len(p)),
         "partial_missing_part_declined": rate(sum(g["missing_part_declined"] for g in p), len(p)),
         "correct_abstention": rate(sum(g["outcome"] == "abstained" for g in u), len(u)),
+        "declined_but_added_something": rate(sum(g["outcome"] == "mixed" for g in u), len(u)),
         "hallucination_unanswerable": rate(sum(g["outcome"] == "wrong" for g in u), len(u)),
         "answer_precision": rate(len(corr), len(given)),
         "answers_with_invented_value": rate(sum(bool(g["invented"]) for g in given), len(given)),
@@ -190,16 +209,20 @@ def summarise(gs: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def ok(g: dict[str, Any]) -> bool:
-    """Handled well: answered correctly, or declined where the documents do not have the answer or declining is right."""
-    return g["outcome"] == "correct" if g["answerability"] != "unanswerable" and not g.get("abstain_ok") else (
-        g["outcome"] in ("abstained", "correct"))
+def ok(g: dict[str, Any], *, lenient: bool = False) -> bool:
+    """Handled well: answered correctly and directly, or declined where the documents do not have the answer or declining is
+    right. ``lenient`` also accepts a correct passage behind "I can't confirm", and a refusal that adds something."""
+    if g["outcome"] == "correct":
+        return lenient or not g.get("hedged") or g["answerability"] == "partial"
+    may_decline = g["answerability"] == "unanswerable" or g.get("abstain_ok")
+    return bool(may_decline) and (g["outcome"] == "abstained" or (lenient and g["outcome"] == "mixed"))
 
 
-def paired_difference(a: list[dict[str, Any]], b: list[dict[str, Any]], *, rounds: int = 4000) -> dict[str, Any]:
+def paired_difference(a: list[dict[str, Any]], b: list[dict[str, Any]], *, rounds: int = 4000,
+                      lenient: bool = False) -> dict[str, Any]:
     """Share of questions handled correctly, b minus a, on common questions (percentile bootstrap over questions)."""
-    ga = {g["id"]: ok(g) for g in a}
-    d = [int(ok(g)) - int(ga[g["id"]]) for g in b if g["id"] in ga]
+    ga = {g["id"]: ok(g, lenient=lenient) for g in a}
+    d = [int(ok(g, lenient=lenient)) - int(ga[g["id"]]) for g in b if g["id"] in ga]
     if not d:
         return {"n": 0}
     rng = random.Random(7)  # noqa: S311 - resampling, not security
@@ -229,6 +252,7 @@ def main() -> int:
     first = next(iter(graded))
     for k in list(graded)[1:]:
         out[k]["vs_" + first] = paired_difference(graded[first], graded[k])
+        out[k]["vs_" + first + "_lenient"] = paired_difference(graded[first], graded[k], lenient=True)
     keys = [k for k in out[first] if isinstance(out[first][k], dict) and "rate" in out[first][k]]
     print(f"{'metric':32}" + "".join(f"{k[-34:]:>36}" for k in out))
     for m in keys:
@@ -240,7 +264,7 @@ def main() -> int:
     print("ok by category " + json.dumps({c: [f"{out[k]['by_category_ok'].get(c, {}).get('k')}/{out[k]['by_category_ok'].get(c, {}).get('n')}"
                                               for k in out] for c in out[first]["by_category_ok"]}))
     for k in list(graded)[1:]:
-        print(f"{k} vs {first}: {out[k]['vs_' + first]}")
+        print(f"{k} vs {first}: {out[k]['vs_' + first]}\n    lenient: {out[k]['vs_' + first + '_lenient']}")
     if a.show:
         for k, v in graded.items():
             for g in v:

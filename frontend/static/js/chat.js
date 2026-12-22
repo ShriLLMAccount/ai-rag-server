@@ -112,7 +112,7 @@ export class ChatPanel {
     const body = h("div", { class: "msg-body" });
     const showSources = (n) => this.showSources(m, n);
     const codeActions = this.onPatchFromMessage && m.role === "assistant" ? () => [] : null;
-    if (m.role === "assistant") body.append(renderMarkdown(m.content || "", { onCitation: showSources, codeActions, citationState: citationStates(m.grounding) }));
+    if (m.role === "assistant") body.append(renderMarkdown(m.content || "", { onCitation: showSources, codeActions, citationStates: citationStates(m.grounding) }));
     else body.append(renderMarkdown(m.content || ""));
     const meta = h("div", { class: "msg-meta" },
       h("span", { class: "role" }, m.role === "user" ? "You" : (m.provider_id ? `${m.provider_id}${m.model ? " / " + m.model : ""}`

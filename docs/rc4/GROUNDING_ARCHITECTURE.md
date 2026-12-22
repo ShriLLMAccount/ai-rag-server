@@ -27,7 +27,7 @@ checked when they arrive.
 question ─► search ─► can the project answer at all? ─ no ─► reason (no model call)
                               │ yes
                               ▼
-                 model writes a draft as JSON: {source, quote, answer}      kept in memory, never stored or sent
+                 model writes a draft as JSON: {quote, answer}              kept in memory, never stored or sent
                               ▼
                  locate the copied quote in the sources (whole words)
                               ▼
@@ -87,7 +87,8 @@ shown as an answer. A cancelled strict generation keeps no draft.
   what is missing.
 * **The application composes, the model drafts.** Asking a small model to "answer only from the sources" was not enough:
   see the assisted and RC3 rows of the results.
-* **One copied passage.** With a list of up to three, the 1.7B model copied unrelated ones, answered from those, and took
+* **One copied passage, without its number.** The application finds the copy in the sources itself. Asked for the number
+  first, the 1.7B model nearly always wrote 1. With a list of up to three, the 1.7B model copied unrelated ones, answered from those, and took
   longer. Tried on 24 development questions.
 * **No quoting of the best-ranked passage.** Tried and dropped: on the development split that passage held the answer in 2
   of 18 cases.

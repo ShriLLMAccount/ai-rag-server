@@ -60,7 +60,7 @@ REMINDER = {
     GENERAL: "",
     ASSISTED: "",
     STRICT: (
-        'Find the passage that answers the question. Reply in JSON: "source" is its number, "quote" is the sentence or'
-        ' table row copied from it, "answer" answers the question in one or two short sentences based on that quote.'
+        'Find the passage that answers the question. Reply in JSON: "quote" is the sentence or table row copied from it,'
+        ' "answer" answers the question in one or two short sentences based on that quote.'
     ),
 }

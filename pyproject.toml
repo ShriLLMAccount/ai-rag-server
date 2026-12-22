@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "airag"
-version = "0.1.0rc3"
+version = "0.1.0rc4"
 description = "Experimental self-hosted AI chat, RAG and coding platform with pluggable distributed inference (AI-assisted development; not production-ready)."
 readme = "README.md"
 license = { text = "MIT" }

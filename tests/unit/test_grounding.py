@@ -103,7 +103,7 @@ def test_marker_forms() -> None:
 def test_marker_states_say_whether_the_named_source_agrees() -> None:
     _, r = ground("assisted", "How heavy is the Skerry 14?",
                   "The Skerry 14 weighs 84 kg [1]. It is 4.27 m long [2]. It is blue [7].", SOURCES)
-    assert r["markers"]["states"] == [[1, "confirmed"], [2, "unconfirmed"], [7, "invalid"]]
+    assert [x[:2] for x in r["markers"]["states"]] == [[1, "confirmed"], [2, "unconfirmed"], [7, "invalid"]]
     assert r["markers"]["invalid"] == [7]
 
 

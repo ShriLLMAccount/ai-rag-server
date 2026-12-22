@@ -3,7 +3,37 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow semantic versioning.
 
-## [Unreleased] — 0.1.0rc3 (inference integration)
+## [Unreleased] — 0.1.0rc4 (grounded answers)
+
+Fourth release candidate, built on the exact RC3 commit `ca37008`. Focus: answers that can be traced to documents, and
+measuring how often they are right. Evidence and limits: `docs/rc4/`.
+
+### Added
+- **Answer modes** general, assisted and strict, per message, conversation and project. Strict shows only statements that a
+  retrieved passage confirms, otherwise the reason why there is no answer; its draft never leaves the server.
+- **Claim-by-claim check without a second model** (numbers, codes, names, table columns, negation, sizes, two-step evidence),
+  conflicts between documents, outdated documents, and text addressed to AI assistants, which never counts as evidence.
+- **Evidence panel**: retrieved and referenced sources are separate; statement, confirming passage and lines; what was
+  withheld and why; whether a cited document changed since. Stored with the message (migration 0004).
+- Structured output requests for OpenAI-compatible servers, Gemini and Ollama, with a fallback for servers that refuse them.
+- Evaluation set (323 questions, 11 synthetic collections, frozen held-out part) and tools: `scripts/grounding_run.py`,
+  `grounding_grade.py`, `grounding_retrieval.py`, `bench_scale.py`.
+
+### Fixed
+- 20 defects found in a review of RC3, each with a regression test (`docs/rc4/INDEPENDENT_REVIEW.md`). Among them:
+  text derived from sensitive documents could go to a provider that is not approved for it in the next turn; long private keys
+  were not redacted before indexing; a failed re-index lost the old index; prompts could exceed small context windows.
+- Answers that a provider ended with an error or a content filter were stored as complete.
+
+### Changed
+- Keyword search matches regular word forms. The default hash vectors only fill up keyword results; they no longer reorder
+  them. Embedding-model vectors are fused as before.
+- `use_retrieval` still works: `false` means general, `true` means assisted.
+- Migration 0004 is forward-only: make a backup before the upgrade.
+- **Index every project once after the upgrade.** That run rebuilds all chunks, because redaction and page numbers changed;
+  until then an old index keeps what RC3 stored, including long private keys it did not redact. Document ids are kept.
+
+## 0.1.0rc3 (inference integration)
 
 Third release candidate, built on the exact RC2 commit `ab501f8`. Focus: make real inference and real semantic retrieval
 work and measurable. Evidence and limits: `docs/rc3/`. Not an independent audit.

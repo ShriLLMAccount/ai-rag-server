@@ -27,7 +27,7 @@ from typing import Any
 
 from .. import privacy
 from ..config import RetrievalSettings
-from ..core.redaction import REDACTED, is_secret_path, redact
+from ..core.redaction import REDACTED, is_secret_path, redact, redact_key_parts
 from ..db import Database, dumps, loads, new_id, now
 from ..grounding.evidence import document_title, outdated_reason
 from ..providers.base import ProviderError
@@ -178,6 +178,11 @@ class RetrievalService:
         prof = getattr(self.embedder, "profile", None)
         return prof.describe() if prof is not None else {}
 
+    def _current(self, old: Any, model_key: str) -> bool:
+        """Were this document's stored chunks and vectors made with the present settings?"""
+        return self._embedding_ok(old, model_key) and (
+            old["status"] != "indexed" or old["chunk_format"] == self.chunking_key())
+
     def _embedding_ok(self, old: Any, model_key: str) -> bool:
         """Are this document's stored vectors current for the active embedder?"""
         if self.embedder is None or old["status"] != "indexed":
@@ -214,6 +219,7 @@ class RetrievalService:
         base["progress"] = loads(base.pop("progress_json", "{}"), {})
         base["documents"] = counts
         base["chunks"] = chunks
+        base["outdated_documents"] = self.outdated_documents([project_id])
         base["embedder"] = getattr(self.embedder, "key", None)
         base["embedder_semantic"] = bool(getattr(self.embedder, "semantic", False))
         base["embedding_profile"] = self.embedding_profile()
@@ -223,6 +229,11 @@ class RetrievalService:
             base["vector_coverage"] = {"documents_embedded": ok, "documents_total": total,
                                        "complete": ok == total and base.get("embedding_model_key") == self.embedder.key}
         return base
+
+    def outdated_documents(self, project_ids: list[str]) -> int:
+        """Documents whose chunks were built by an older version or with other settings; the next index run rebuilds them."""
+        return sum(int(self.db.scalar("SELECT COUNT(*) FROM documents WHERE status = 'indexed' AND project_id = ? AND"
+                                      " chunk_format != ?", (p, self.chunking_key()), 0)) for p in project_ids)
 
     def mark_interrupted(self) -> int:
         cur = self.db.execute("UPDATE index_state SET status = 'interrupted' WHERE status = 'indexing'")
@@ -264,12 +275,8 @@ class RetrievalService:
         classification = proj["classification"]
         model_key = getattr(self.embedder, "key", "")
         chunking = self.chunking_key()
-        prev = self.db.one("SELECT * FROM index_state WHERE project_id = ?", (project_id,))
-        built = loads(prev["embedding_profile_json"], {}) if prev else {}
-        if prev and built.get("chunking") not in (None, chunking):
-            force = True  # chunk layout changed: rebuild chunks and vectors together
-        # A changed embedding model does not force a full re-chunk: documents whose vectors are not current for the
-        # active embedder are re-embedded one by one (see _embedding_ok), which also lets an interrupted run resume.
+        # Nothing forces a full run: a document whose chunks have another layout or whose vectors are not current for the
+        # active embedder is rebuilt when its turn comes (see _current), so an interrupted run resumes where it stopped.
         self.db.execute(
             "INSERT INTO index_state(project_id, status, progress_json) VALUES (?, 'indexing', '{}')"
             " ON CONFLICT(project_id) DO UPDATE SET status='indexing', error=NULL",
@@ -338,7 +345,7 @@ class RetrievalService:
     async def _index_one(self, project_id: str, src: SourceFile, old: Any, force: bool, model_key: str) -> str:
         if (old is not None and not force and old["status"] in ("indexed", "skipped")
                 and old["size"] == src.size and abs(old["mtime"] - src.mtime) < 1e-6
-                and old["classification"] == src.classification and self._embedding_ok(old, model_key)):
+                and old["classification"] == src.classification and self._current(old, model_key)):
             return "unchanged"
         try:
             if src.source == "workspace":
@@ -353,7 +360,7 @@ class RetrievalService:
             return "errors"
         sha = hashlib.sha256(data).hexdigest()
         if (old is not None and not force and old["sha256"] == sha and old["status"] in ("indexed", "skipped")
-                and old["classification"] == src.classification and self._embedding_ok(old, model_key)):
+                and old["classification"] == src.classification and self._current(old, model_key)):
             self.db.execute("UPDATE documents SET mtime = ?, size = ?, updated_at = ? WHERE id = ?",
                             (src.mtime, src.size, now(), old["id"]))
             return "unchanged"
@@ -426,9 +433,9 @@ class RetrievalService:
                 c.execute(
                     "UPDATE documents SET path=?, size=?, mtime=?, sha256=?, status=?, error=?, chunk_count=?,"
                     " language=?, mime=?, title=?, classification=?, redactions=?, updated_at=?,"
-                    " embedding_key=?, index_version = index_version + 1 WHERE id = ?",
+                    " embedding_key=?, chunk_format=?, index_version = index_version + 1 WHERE id = ?",
                     (src.path, src.size, src.mtime, sha, status, error, n_chunks, language, mime, title,
-                     src.classification, redactions, t, embedding_key, doc_id),
+                     src.classification, redactions, t, embedding_key, self.chunking_key(), doc_id),
                 )
                 if status != "indexed":
                     c.execute("DELETE FROM chunks WHERE document_id = ?", (doc_id,))
@@ -437,9 +444,10 @@ class RetrievalService:
                 c.execute(
                     "INSERT INTO documents(id, project_id, source, source_ref, path, title, mime, language, size,"
                     " sha256, mtime, classification, status, error, chunk_count, redactions, created_at, updated_at,"
-                    " embedding_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    " embedding_key, chunk_format) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (doc_id, project_id, src.source, src.source_ref, src.path, title, mime, language, src.size, sha,
-                     src.mtime, src.classification, status, error, n_chunks, redactions, t, t, embedding_key),
+                     src.mtime, src.classification, status, error, n_chunks, redactions, t, t, embedding_key,
+                     self.chunking_key()),
                 )
         return doc_id
 
@@ -450,7 +458,9 @@ class RetrievalService:
 
     # -- retrieval --------------------------------------------------------------------
     async def search(self, project_ids: list[str], query: str, *, top_k: int | None = None,
-                     classification: str = "private", mode: str = "hybrid") -> tuple[list[Hit], dict[str, Any]]:
+                     classification: str = "private", mode: str = "hybrid",
+                     local_only: bool = False) -> tuple[list[Hit], dict[str, Any]]:
+        """``local_only``: do not send the question to an embedding provider outside this computer either."""
         top_k = top_k or self.settings.top_k
         info: dict[str, Any] = {"mode": mode, "vector": False, "keyword": False}
         keyword: list[Hit] = []
@@ -460,7 +470,9 @@ class RetrievalService:
             keyword = await asyncio.to_thread(keyword_search, self.db, project_ids, query, top_k * 3)
             info["keyword"] = True
         if mode in ("hybrid", "vector") and self.embedder is not None and st.hybrid:
-            if self.embedder_allows(classification):
+            if local_only and not self.embedder_allows("local_only"):
+                info["vector_skipped"] = "the embedding provider is not local, and this conversation uses local providers only"
+            elif self.embedder_allows(classification):
                 try:
                     embed_query = getattr(self.embedder, "embed_query", None)
                     qv = await embed_query(query) if callable(embed_query) else (await self.embedder.embed([query]))[0]
@@ -487,16 +499,24 @@ class RetrievalService:
         await asyncio.to_thread(self._describe, hits)
         info["embedder"] = getattr(self.embedder, "key", None)
         info["embedder_semantic"] = semantic
+        if n := self.outdated_documents(project_ids):
+            info["outdated_documents"] = n
         return hits, info
 
     def _describe(self, hits: list[Hit]) -> None:
         """Add what the beginning of each document says about the whole of it: its title and whether it is current."""
         ids = list({h.document_id for h in hits})
+        # Up to 0.1.0rc3 chunks were redacted one by one, so parts of a private key that spans two of them are still in
+        # an index from that time.
+        old = {r["id"] for r in self.db.query(
+            f"SELECT id FROM documents WHERE chunk_format = '' AND id IN ({','.join('?' * len(ids))})", ids)} if ids else set()  # noqa: S608
         heads = {r["document_id"]: r["text"] for r in self.db.query(
             f"SELECT document_id, text FROM chunks WHERE ordinal = 0 AND document_id IN ({','.join('?' * len(ids))})",  # noqa: S608
             ids)} if ids else {}
         for h in hits:
             head = heads.get(h.document_id, "")
+            if h.document_id in old:
+                h.text = redact_key_parts(h.text)
             h.title = h.title or document_title(head)
             h.outdated = outdated_reason(h.path, head)
 
@@ -517,7 +537,7 @@ class RetrievalService:
     def citation_states(self, citations: list[dict[str, Any]]) -> None:
         """Say for stored citations what became of the passage since: sets ``state`` (and ``now``, if it moved).
 
-        ``current`` the document is unchanged; ``moved`` the document changed but still has this exact passage;
+        ``current`` the document is unchanged; ``moved`` it changed or was renamed but still has this exact passage;
         ``changed`` it no longer has it; ``deleted`` the document is gone from the project; ``unknown`` the citation
         was stored before content hashes were kept (0.1.0rc3 and earlier).
         """
@@ -526,11 +546,14 @@ class RetrievalService:
 
         def document(c: dict[str, Any]) -> Any:
             """By id; a file that was removed and added again has a new id, so also by its path in the project."""
-            key = (c.get("document_id"), c.get("project_id"), c.get("path"))
+            key = (c.get("document_id"), c.get("project_id"), c.get("path"), c.get("document_sha256"))
             if key not in docs:
                 docs[key] = self.db.one(
                     "SELECT id, path, sha256 FROM documents WHERE status = 'indexed' AND (id = ? OR (project_id = ? AND"
-                    " path = ?)) ORDER BY id = ? DESC LIMIT 1", (*key, key[0]))
+                    " path = ?)) ORDER BY id = ? DESC LIMIT 1", (*key[:3], key[0])) or self.db.one(
+                    # A renamed file is a new document with the same content.
+                    "SELECT id, path, sha256 FROM documents WHERE status = 'indexed' AND project_id = ? AND sha256 = ?"
+                    " AND sha256 != '' LIMIT 1", (key[1], key[3] or ""))
             return docs[key]
 
         for c in citations:
@@ -542,7 +565,10 @@ class RetrievalService:
             elif not c.get("document_sha256"):
                 c["state"] = "unknown"
             elif d["sha256"] == c["document_sha256"]:
-                c["state"] = "current" if d["path"] == c.get("path") else "moved"
+                c["state"] = "current"
+                if d["path"] != c.get("path"):
+                    c |= {"state": "moved", "now": {"path": d["path"], "start_line": c.get("start_line"),
+                                                    "end_line": c.get("end_line")}}
             else:
                 if d["id"] not in hashes:
                     hashes[d["id"]] = {text_sha256(r["text"]): r for r in self.db.query(

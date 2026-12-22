@@ -16,15 +16,15 @@ from .evidence import Passage, Source
 from .text import terms
 
 MAX_QUOTE = 300
-# One passage, not a list: asked for several, a 1.7B model copied unrelated ones and answered from those.
+# One passage, not a list: asked for several, a 1.7B model copied unrelated ones and answered from those. No source
+# number: the application finds the copy itself, and the same model nearly always wrote 1 and then read source 1.
 SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
-        "source": {"type": "integer"},
         "quote": {"type": "string", "maxLength": MAX_QUOTE},
         "answer": {"type": "string", "maxLength": 2000},
     },
-    "required": ["source", "quote", "answer"], "additionalProperties": False,
+    "required": ["quote", "answer"], "additionalProperties": False,
 }
 _ECHO = re.compile(r"<source\b[^>\n]{0,400}>.*?(?:</source>|\Z)", re.DOTALL | re.IGNORECASE)
 _THINK = re.compile(r"^\s*<think(?:ing)?>.*?</think(?:ing)?>", re.DOTALL | re.IGNORECASE)
@@ -48,6 +48,18 @@ def _unescape(s: str) -> str:
 
 def read_draft(raw: str) -> Draft:
     """The answer and the copied passages in a model's reply. Accepts broken, truncated and plain-text replies."""
+    # JSON escapes can hold half of a surrogate pair, which no database or response can store.
+    draft = _read(raw)
+    draft.text = _storable(draft.text)
+    draft.quotes = [(n, _storable(q)) for n, q in draft.quotes]
+    return draft
+
+
+def _storable(s: str) -> str:
+    return s.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+
+
+def _read(raw: str) -> Draft:
     body = raw = _THINK.sub("", raw, count=1).strip()
     start = body.find("{")
     if start >= 0 and '"answer"' in body[start:]:

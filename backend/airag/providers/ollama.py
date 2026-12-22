@@ -126,7 +126,8 @@ class OllamaProvider(OpenAICompatibleProvider):
         """The window requested with ``num_ctx``. A model's *trained* length (``/api/show``) only caps it: loading a
         128k window because the model could do it would exhaust the memory of a personal computer."""
         ms = self.cfg.model_settings(model)
-        for v in (ms.get("num_ctx"), ms.get("context_length"), self.cfg.config.get("num_ctx")):
+        for v in (ms.get("num_ctx"), (ms.get("generation") or {}).get("num_ctx"), ms.get("context_length"),
+                  self.cfg.config.get("num_ctx")):
             if isinstance(v, int) and not isinstance(v, bool) and v > 0:
                 return v
         default = self.capabilities().max_context

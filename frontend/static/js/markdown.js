@@ -8,8 +8,13 @@ function text(t) { return document.createTextNode(t); }
 
 function el(tag, cls) { const e = document.createElement(tag); if (cls) e.className = cls; return e; }
 
+// Citations the server checked are replaced by these private-use characters around their index in `ctx.marks`, so that
+// each one is drawn with its own result, and nothing else is drawn as a citation.
+const MARK = /\uE000(\d+)\uE001/;
+
 const INLINE = [
-  { re: /`([^`\n]+)`/, make: (m) => { const c = el("code"); c.textContent = m[1]; return c; } },
+  { re: /`([^`\n]+)`/, make: (m, ctx) => { const c = el("code"); c.textContent = unmark(m[1], ctx); return c; } },
+  { re: MARK, make: (m, ctx) => marked(ctx.marks[Number(m[1])], ctx) },
   { re: /\*\*([^*\n][^*]*?)\*\*/, make: (m, ctx) => wrap("strong", m[1], ctx) },
   { re: /__([^_\n][^_]*?)__/, make: (m, ctx) => wrap("strong", m[1], ctx) },
   { re: /(?<![\w*])\*([^*\n]+)\*(?![\w*])/, make: (m, ctx) => wrap("em", m[1], ctx) },
@@ -21,7 +26,8 @@ const INLINE = [
 
 function wrap(tag, inner, ctx) { const e = el(tag); renderInline(inner, e, ctx); return e; }
 
-function link(label, url, ctx) {
+function link(label, rawUrl, ctx) {
+  const url = unmark(rawUrl, ctx);
   if (!SAFE_URL.test(url)) return text(`${label} (${url})`);
   const a = el("a");
   a.href = url;
@@ -36,16 +42,44 @@ const CITE_TITLES = {
   invalid: "The model named a source that does not exist",
 };
 
+/** Replace the checked citations (`[number, state, start, end]`, offsets in code points) by placeholders. */
+function withMarks(src, ctx) {
+  const chars = Array.from(src.replace(/[\uE000\uE001]/g, "\uFFFD"));
+  const marks = [];
+  let out = "";
+  let pos = 0;
+  for (const [n, state, start, end] of ctx.citationStates) {
+    const last = marks.at(-1);
+    if (last && last.start === start) { last.items.push([n, state]); continue; } // [1, 2]
+    if (start < pos || end > chars.length) continue;
+    out += `${chars.slice(pos, start).join("")}\uE000${marks.length}\uE001`;
+    marks.push({ start, items: [[n, state]], raw: chars.slice(start, end).join("") });
+    pos = end;
+  }
+  return { text: out + chars.slice(pos).join(""), marks };
+}
+
+/** Inside code and addresses a marker is just text. */
+function unmark(s, ctx) {
+  return ctx && ctx.marks ? s.replace(new RegExp(MARK, "g"), (_, i) => ctx.marks[Number(i)].raw) : s;
+}
+
+function marked(mark, ctx) {
+  const frag = document.createDocumentFragment();
+  for (const [n, state] of mark.items) frag.append(citation(n, ctx, state));
+  return frag;
+}
+
 function citations(list, ctx) {
+  if (ctx && ctx.marks) return text(`[${list}]`); // the server did not read this as a citation, for example `row[1]`
   const frag = document.createDocumentFragment();
   for (const n of list.split(/\s*[,;]\s*/)) frag.append(citation(n, ctx));
   return frag;
 }
 
-function citation(n, ctx) {
+/** `state`: whether this occurrence was confirmed; undefined while streaming and for answers that were never checked. */
+function citation(n, ctx, state) {
   if (!ctx || !ctx.onCitation) return text(`[${n}]`);
-  // Whether this occurrence was confirmed; undefined while streaming and for answers that were never checked.
-  const state = ctx.citationState ? ctx.citationState(Number(n)) : undefined;
   const b = el("button", state ? `cite ${state}` : "cite");
   b.type = "button";
   b.textContent = `[${n}]`;
@@ -78,9 +112,16 @@ function splitRow(line) {
   return s.split("|").map((c) => c.trim());
 }
 
-export function renderMarkdown(src, ctx = {}) {
+export function renderMarkdown(source, context = {}) {
+  let src = String(source || "");
+  let ctx = context;
+  if (ctx.citationStates && !ctx.marks) {
+    const m = withMarks(src, ctx);
+    src = m.text;
+    ctx = { ...ctx, marks: m.marks };
+  }
   const frag = document.createDocumentFragment();
-  const lines = String(src || "").replace(/\r\n?/g, "\n").split("\n");
+  const lines = src.replace(/\r\n?/g, "\n").split("\n");
   let i = 0;
   let para = [];
   const flushPara = () => {
@@ -101,7 +142,7 @@ export function renderMarkdown(src, ctx = {}) {
       i++;
       while (i < lines.length && !lines[i].trim().startsWith(marker)) { body.push(lines[i]); i++; }
       i++; // closing fence (or EOF while streaming)
-      frag.append(codeBlock(body.join("\n"), lang, ctx));
+      frag.append(codeBlock(unmark(body.join("\n"), ctx), lang, ctx));
       continue;
     }
     const hd = /^(#{1,6})\s+(.*)$/.exec(line);

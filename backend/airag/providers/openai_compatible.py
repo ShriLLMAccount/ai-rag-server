@@ -144,7 +144,11 @@ def _retry_hint(headers: Any, body: str) -> float | None:
 def _map_status(status: int, body: str, provider_id: str, started: bool = False,
                 headers: Any = None) -> ProviderError:
     """Map an HTTP error from any OpenAI-compatible server to a typed error (never raises)."""
-    snippet = body[:300]
+    # Only the message: other fields can hold the text the model wrote (``failed_generation``), which a strict answer
+    # must not show unchecked.
+    err = json_error_body(body)
+    snippet = body[:300] if err is None else (
+        " ".join(str(err[k]) for k in ("message", "code") if isinstance(err.get(k), str | int))[:300] or "no error message")
     low = body.lower()
     hint = _retry_hint(headers, body)
     if status in (401, 403):

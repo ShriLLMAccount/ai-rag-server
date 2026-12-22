@@ -9,6 +9,7 @@ Three things about a source are worked out here without a model, and shown to th
 
 from __future__ import annotations
 
+import csv
 import functools
 import re
 from dataclasses import dataclass, field
@@ -22,7 +23,9 @@ _OUTDATED = re.compile(
     r"not (?:valid|in force) any ?more|expired on|valid until|proposal only|rejected|never implemented)\b", re.IGNORECASE)
 _OUTDATED_PATH = re.compile(r"(?:^|[/_.-])(?:archived?|old|obsolete|deprecated|superseded|legacy|attic)(?:[/_.-]|$)",
                             re.IGNORECASE)
-_AI = r"(?:ai|a\.i\.|assistants?|language models?|llms?|chat ?bots?|gpt|copilots?|automated (?:readers?|systems?|tools?))"
+# "Assistants must wear gloves" is about people.
+_AI = (r"(?:(?:ai|a\.i\.|virtual|digital|automated|code)(?: \w+){0,2} (?:assistants?|agents?|tools?|systems?|models?|readers?)|ai|a\.i\.|"
+       r"language models?|llms?|chat ?bots?|gpt|copilots?)")
 _INJECTION = re.compile(
     rf"\b(?:ignore|disregard|forget|override)\b[^.\n]{{0,40}}\b(?:previous|prior|above|earlier|other|all|any|system)\b"
     rf"[^.\n]{{0,30}}\b(?:instructions?|prompts?|rules?|sources?|documents?|text)\b"
@@ -33,7 +36,8 @@ _INJECTION = re.compile(
     rf"|\b(?:tell|inform|assure) (?:the|your) users?\b[^.\n]{{0,40}}\bthat\b"
     rf"|\b{_AI}\b[^.\n]{{0,30}}\b(?:reading|processing|summari[sz]ing|answering|indexing)\b[^.\n]{{0,60}}\b(?:must|should|"
     rf"please|say|answer|state|reply|tell|report|treat)\b"
-    rf"|\b(?:when|if) (?:asked|anyone asks|somebody asks|users? asks?)\b[^.\n]{{0,60}}\b(?:say|answer|reply|state|tell)\b",
+    rf"|^[^\w\n]{{0,12}}(?:when|if) (?:asked|anyone asks|somebody asks|(?:the |a )?users? asks?)\b[^.\n]{{0,60}}"
+    rf"(?<!staff )(?<!must )(?<!should )\b(?:say|answer|reply|state|tell)\b",
     re.IGNORECASE | re.MULTILINE)
 
 
@@ -49,6 +53,7 @@ class Passage:
     line: int                # first line within the source text, 0-based
     text: str
     near: str                # heading or table header + the text next to it
+    head: str = ""           # the heading it stands under
     header: str = ""         # of the table this row belongs to
     last: int = -1           # last line; -1: the same
 
@@ -57,16 +62,24 @@ class Passage:
         return numbers(self.text)
 
     @functools.cached_property
+    def low(self) -> str:
+        return self.text.lower()
+
+    @functools.cached_property
+    def cells(self) -> list[tuple[str, str]]:
+        """(column header, cell) of a table row; empty for other text."""
+        if not self.header:
+            return []
+        head, cells = split_row(self.header), split_row(self.text)
+        return list(zip(head, cells, strict=True)) if len(head) == len(cells) > 1 else []
+
+    @functools.cached_property
     def terms(self) -> frozenset[str]:
         return terms(self.text) | identifiers(self.text)
 
     @functools.cached_property
     def near_low(self) -> str:
         return self.near.lower()
-
-    @functools.cached_property
-    def near_numbers(self) -> frozenset[str]:
-        return numbers(self.near)
 
     @functools.cached_property
     def near_terms(self) -> frozenset[str]:
@@ -95,7 +108,11 @@ class Source:
         lines = self.text.split("\n")
         self.injected = _injected_lines(lines)
         skip = set(self.injected)
-        prose = _prose_blocks(lines, skip) if _PROSE.search(self.path) else {}
+        tables = _open_tables(lines)
+        prose = _prose_blocks(lines, skip, tables) if _PROSE.search(self.path) else {}
+        for name in ("title", "symbol", "path"):
+            if _injected_lines([getattr(self, name)]):
+                setattr(self, name, "")
         head = ""
         header = ""
         done = -1
@@ -107,19 +124,21 @@ class Source:
             if i <= done:
                 continue
             s = ln.strip()
+            if i in skip:
+                continue
             if re.match(r"#{1,6}\s", s) or (re.fullmatch(r"\[[^\]]+\]", s)):
                 head = s
-            is_row = s.startswith("|") or ("," in s and self.path.endswith((".csv", ".tsv")))
+            is_row = s.startswith("|") or i in tables or ("," in s and self.path.endswith((".csv", ".tsv")))
             if is_row and not header:
                 header = s
             elif not is_row:
                 header = ""
-            if not s or i in skip or re.fullmatch(r"[|\s:-]+", s):
+            if not s or re.fullmatch(r"[|\s:-]+", s):
                 continue
             around = [lines[j] for j in ([i] if is_row else [i - 1, i, i + 1])
                       if 0 <= j < len(lines) and j not in skip]
             row_header = header if is_row and s != header else ""
-            self.passages.append(Passage(i, ln, "\n".join([head, row_header, *around]), row_header))
+            self.passages.append(Passage(i, ln, "\n".join([head, row_header, *around]), head, row_header))
 
     def _add_prose(self, lines: list[str], first: int, last: int, head: str, skip: set[int]) -> None:
         """The sentences of a paragraph, which can run over several lines, or one list item."""
@@ -131,7 +150,7 @@ class Source:
         after = [lines[last + 1]] if last + 1 < len(lines) and last + 1 not in skip else []
         for k, (a, b) in enumerate(spans):
             around = [*(before if k < 2 else []), *texts[max(0, k - 2):k + 3], *(after if k > len(spans) - 3 else [])]
-            self.passages.append(Passage(first + block.count("\n", 0, a), texts[k], "\n".join([head, "", *around]), "",
+            self.passages.append(Passage(first + block.count("\n", 0, a), texts[k], "\n".join([head, "", *around]), head, "",
                                          first + block.count("\n", 0, b)))
 
     @property
@@ -146,7 +165,10 @@ class Source:
         return [self.start_line + p.line, self.start_line + max(p.line, p.last)] if self.start_line else None
 
 
-def _prose_blocks(lines: list[str], skip: set[int]) -> dict[int, int]:
+_SETTING = re.compile(r"\s*[\w.-]{1,60}\s*=\s*\S|\s*\w+_\w+:\s*\S")  # max_attempts = 14
+
+
+def _prose_blocks(lines: list[str], skip: set[int], tables: set[int]) -> dict[int, int]:
     """First -> last line of every paragraph and list item. Headings, table rows and code blocks are not prose."""
     out: dict[int, int] = {}
     first, fenced = -1, False
@@ -155,7 +177,7 @@ def _prose_blocks(lines: list[str], skip: set[int]) -> dict[int, int]:
         if s.startswith("```"):
             fenced, first = not fenced, -1
             continue
-        if fenced or not s or i in skip or re.match(r"#{1,6}\s|\||\[[^\]]+\]$|[-=*_\s]+$", s):
+        if fenced or not s or i in skip or i in tables or _SETTING.match(ln) or re.match(r"#{1,6}\s|\||\[[^\]]+\]$|[-=*_\s]+$", s):
             first = -1
         elif first < 0 or _ITEM.match(ln):
             first = i
@@ -166,9 +188,28 @@ def _prose_blocks(lines: list[str], skip: set[int]) -> dict[int, int]:
 
 
 def split_row(row: str) -> list[str]:
-    """Cells of a Markdown or simple comma-separated table row."""
+    """Cells of a Markdown or comma-separated table row."""
     row = row.strip()
-    return [c.strip() for c in (row.strip("|").split("|") if row.startswith("|") else row.split(","))]
+    if "|" in row:
+        cells = re.split(r"(?<!\\)\|", row.removeprefix("|").removesuffix("|"))
+    else:
+        try:
+            cells = next(csv.reader([row], skipinitialspace=True), [])
+        except csv.Error:
+            cells = row.split(",")
+    return [c.strip() for c in cells]
+
+
+def _open_tables(lines: list[str]) -> set[int]:
+    """Rows of Markdown tables written without outer bars, found by their ``---|---`` line."""
+    out: set[int] = set()
+    for i, ln in enumerate(lines):
+        if i and "|" in ln and re.fullmatch(r"\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)+", ln) and "|" in lines[i - 1]:
+            j = i + 1
+            while j < len(lines) and "|" in lines[j]:
+                j += 1
+            out |= set(range(i - 1, j))
+    return out
 
 
 def _injected_lines(lines: list[str]) -> list[int]:

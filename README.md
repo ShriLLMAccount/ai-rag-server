@@ -1,17 +1,19 @@
 # ai-rag-server
 
-> **Experimental release candidate (0.1.0rc3, inference-integration) — development-environment
-> validated; one real local model (llama.cpp) has generated output through the whole application,
+> **Experimental release candidate (0.1.0rc4, grounded answers) — development-environment
+> validated; small real local models (llama.cpp) have generated output through the whole application,
 > but no external provider, no GPU/TPU/Kaggle/Colab session and no physical deployment has been
 > validated, and no independent review has taken place.** This is an AI-assisted development effort.
 > Do not expose it to the public internet or trust it with data you cannot afford to lose or leak.
-> RC3 status and evidence: [docs/rc3/RC3_READINESS_REPORT.md](docs/rc3/RC3_READINESS_REPORT.md).
+> Status and evidence: [docs/rc4/RC4_READINESS_REPORT.md](docs/rc4/RC4_READINESS_REPORT.md).
 
 A lightweight, self-hosted AI development platform that combines:
 
 - **Chat** with persistent conversations, streaming, citations and file attachments.
 - **Retrieval-augmented generation (RAG)** over project documents and code
-  (SQLite FTS5 keyword search + local vector search, hybrid fusion).
+  (SQLite FTS5 keyword search + local vector search, hybrid fusion), with three answer modes:
+  *general*, *assisted* (every statement is marked as confirmed or not) and *strict* (only what the
+  documents confirm is shown).
 - **A browser-based coding workspace** (file explorer, editor, diff/patch
   approval, isolated test execution, Git).
 - **Provider-agnostic inference**: a simulated offline provider,

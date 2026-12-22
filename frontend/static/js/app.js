@@ -81,7 +81,19 @@ export async function refreshProjects() {
   return state.projects;
 }
 
-async function route() {
+let running = null;
+let again = false;
+
+/** One navigation at a time: two that overlap would both clear the page first and then both fill it. */
+function route() {
+  if (running) { again = true; return running; }
+  running = (async () => {
+    try { do { again = false; await routeOnce(); } while (again); } finally { running = null; }
+  })();
+  return running;
+}
+
+async function routeOnce() {
   if (!state.user) return;
   const name = (location.hash.replace(/^#\/?/, "").split("/")[0]) || "chat";
   const loader = routes[name] || routes.chat;
@@ -90,7 +102,9 @@ async function route() {
     try { if (await currentView.onRoute(location.hash)) return; } catch (e) { errorToast(e); return; }
   }
   if (currentView && currentView.unmount) currentView.unmount();
-  const view = clear(document.getElementById("view"));
+  // Its own element: a view that is still loading when the user signs out must not add itself to the sign-in page.
+  const view = h("div", { class: "view" });
+  clear(document.getElementById("view")).append(view);
   try {
     const mod = await loader();
     currentView = mod;

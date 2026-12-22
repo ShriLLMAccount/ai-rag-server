@@ -36,8 +36,15 @@ Each question lists groups of accepted wordings (`must`) and wrong values (`must
 | Verdict | Rule |
 |---|---|
 | correct | every `must` group occurs and no `must_not` string does |
-| abstained | not correct, and the answer says that the documents do not cover the question (fixed list of wordings) |
+| abstained | not correct, and the answer says that the documents do not cover the question (fixed list of wordings), and nothing else |
+| mixed | not correct and declining, but it also states something or shows a passage (a cited sentence, a value, six words) |
 | wrong | everything else; for an unanswerable question this is a hallucination |
+
+*Mixed* exists because of a finding of the RC4 review: strict mode can answer "I can't confirm a direct answer … The closest
+passage is: …". When every declining sentence made an answer an abstention, a system that put this line in front of
+anything would have scored no hallucinations at all. A mixed answer is now neither a correct abstention nor handled well.
+It is reported in a row of its own, and a second, lenient comparison counts it. The rule was changed before the held-out
+results of RC4 existed.
 
 Known errors of these rules: a correct answer in an unforeseen wording counts as wrong; a wrong sentence that contains all
 expected strings counts as correct; an abstention in unusual words counts as wrong. A sample is graded by hand in a separate
@@ -50,11 +57,12 @@ question, with a bootstrap interval over questions.
 
 | Metric | Numerator / denominator |
 |---|---|
-| accuracy (answerable) | correct / answerable questions |
-| … direct | the same, without answers that first say they cannot confirm and then quote the passage |
-| incorrect refusal | abstained / answerable questions for which declining is not listed as acceptable |
+| accuracy (answerable) | correct, and not behind a sentence that says it cannot be confirmed / answerable questions |
+| … with quoted passage | the same, with those answers |
+| incorrect refusal | abstained or mixed / answerable questions for which declining is not listed as acceptable |
 | supported part answered | correct on the answerable part / partly answerable questions |
 | correct abstention | abstained / unanswerable |
+| declined but added something | mixed / unanswerable |
 | hallucination (unanswerable) | wrong / unanswerable |
 | answer precision | correct / all answers that were not abstentions, over all questions |
 | answers with an invented value | answers with a number or code that occurs in no document and not in the question / answers given |
@@ -65,7 +73,7 @@ question, with a bootstrap interval over questions.
 | wrong value attribution | sentences with a marker whose value is not in the cited source / sentences with marker and value |
 | evidence in prompt | questions whose complete evidence reached the model / answerable and partial |
 | echoed source | answers that repeat the prompt's source block / all |
-| handled well | correct, or abstained where that is right / all; used for paired differences and categories |
+| handled well | correct (directly), or abstained where that is right / all; used for paired differences and categories |
 
 Retrieval: recall@k over evidence items, "all@k" over questions that need several, reciprocal rank of the first relevant
 passage, precision@5, repeated passages, size of the context.

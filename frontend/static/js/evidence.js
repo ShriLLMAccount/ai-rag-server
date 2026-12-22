@@ -18,19 +18,16 @@ const CLAIM = {
   not_a_claim: ["muted", "not checked"],
 };
 const STATE = {
-  moved: ["info", "document changed, passage unchanged"], changed: ["warn", "passage changed since this answer"],
+  moved: ["info", "document changed or renamed, passage unchanged"], changed: ["warn", "passage changed since this answer"],
   deleted: ["warn", "document no longer in the project"], unknown: ["muted", "older answer: no stored copy to compare"],
 };
 
 const count = (g, status) => (g.claims || []).filter((c) => c.status === status).length;
 
-/** Per number, the states of its occurrences in text order; the renderer asks once per citation it draws. */
+/** Every citation the server found in the answer: `[number, state, start, end]`. `undefined`: not checked. */
 export function citationStates(g) {
   const states = g && g.markers && g.markers.states;
-  if (!states) return undefined;
-  const queue = new Map();
-  for (const [n, s] of states) queue.set(n, [...(queue.get(n) || []), s]);
-  return (n) => (queue.get(n) || []).shift();
+  return states && states.every((s) => s.length === 4) ? states : undefined;
 }
 
 /** One line under an answer. `null` when there is nothing to say (general chat, user messages, old answers). */
@@ -107,6 +104,7 @@ function diagnostics(m) {
     ["Answered by", r.answered_by === "application" ? "the application, without asking a model" : [m.provider_id, m.model].filter(Boolean).join(" / ")],
     ["Search", s.mode ? `${s.mode}, ${s.found ?? "?"} passages found${s.with_previous_question ? ", together with your previous question" : ""}` : "not used"],
     ["Meaning-based search", s.mode ? (s.vector_skipped || (s.embedder_semantic ? "yes" : "no: the built-in embedder only compares words")) : null],
+    ["Index", s.outdated_documents ? `${s.outdated_documents} documents were indexed by an older version; update the index in the code view` : null],
     ["Passages given to the model", (r.prompt || {}).sources], ["Prompt size (estimate)", r.prompt && r.prompt.estimated_tokens ? `${r.prompt.estimated_tokens} of ${r.prompt.window} tokens` : null],
     ["Earlier messages left out", (r.prompt || {}).history_omitted || null], ["Notes", ((r.prompt || {}).notes || []).join("; ") || null],
     ["Search time", ms(s.ms)], ["First output after", ms(last.first_token_ms)], ["Model time", ms(last.ms)],
