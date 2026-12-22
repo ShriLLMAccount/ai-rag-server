@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 Fourth release candidate, built on the exact RC3 commit `ca37008`. Focus: answers that can be traced to documents, and
 measuring how often they are right. Evidence and limits: `docs/rc4/`.
 
+**Measured with two small real models on held-out questions:** when the documents have no answer, strict mode makes one up in 10 of 77 and 6
+of 24 cases (RC3: 54 and 13). It also loses about three of five right answers, so *assisted* is the default.
+
 ### Added
 - **Answer modes** general, assisted and strict, per message, conversation and project. Strict shows only statements that a
   retrieved passage confirms, otherwise the reason why there is no answer; its draft never leaves the server.
@@ -27,7 +30,7 @@ measuring how often they are right. Evidence and limits: `docs/rc4/`.
 - Moving quickly between pages could draw the chat page twice, so that a button acted on the wrong copy (present since RC1).
 - After the first held-out result strict mode was corrected once more, with new development questions: an answer needs the kind of value
   that was asked for, a current document replaces an outdated one, sentences put together from unrelated passages are withheld, and a
-  confirmed statement no longer disappears with an unconfirmed addition. Both held-out results are in `docs/rc4/EVALUATION_RESULTS.md`.
+  confirmed statement no longer disappears with an unconfirmed addition. That did not raise the held-out result.
 - 54 findings that three separate-context reviews made in RC4 itself, corrected before the held-out results were looked at. Among them:
   part of a private key could be shown at the cut of a long attachment, a key without its end was not redacted, a hanging request
   blocked the menu, and a command cancelled while it ended was stored as completed.

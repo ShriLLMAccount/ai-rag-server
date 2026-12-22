@@ -19,8 +19,8 @@ matter is measured in [EVALUATION_RESULTS.md](EVALUATION_RESULTS.md).
    "anaesthesia"): the answer says that it cannot be confirmed, and the passage the model used stands first in the details.
 3. **Strict mode depends on the model more than on anything else.** The application can stop a wrong draft; it cannot turn
    it into a right one.
-   **Strict mode hides many right answers.** On held-out questions that the documents do answer, it declined 49 of 62 with a model of 1.7B
-   parameters and 26 of 43 with one of 3B. Of the right drafts of these models it showed 7 of 17 and 9 of 26. Larger models were not measured.
+   **Strict mode hides many right answers.** On held-out questions that the documents do answer, it declined 88 of 122 with a model of 1.7B
+   parameters and 26 of 43 with one of 3B. Of the right drafts of these models it showed 19 of 31 and 9 of 26. Larger models were not measured.
 4. **English only.** Stop words, number words, units, wordings of refusal and most patterns are English. Other languages
    are answered in assisted mode; strict mode will withhold more there. Not measured.
 5. **Conflicts** are found only between numbers for the same thing. Contradictions in words are not detected.

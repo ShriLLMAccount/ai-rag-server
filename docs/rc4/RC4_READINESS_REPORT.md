@@ -11,8 +11,8 @@ RC4 makes answers traceable and reduces what is made up. It does not make small 
 
 * **Reached:** every shown source number exists; strict mode showed no number or code that is missing from the documents; made-up answers fell by
   more than half with two model families; the default search finds clearly more; 20 defects of RC3 are corrected.
-* **Missed:** strict mode was to keep right answers. It shows about a third of those that RC3 gave. The abstention target of 90 % was not
-  reached either (78 % and 63 %).
+* **Missed:** strict mode was to keep right answers. It gives about two for every five that RC3 gave. The abstention target of 90 % was not
+  reached either (82 % and 63 %).
 * **So:** the default mode is *assisted*, which shows the whole answer and marks each statement. Strict suits uses in which a wrong answer
   costs much more than none.
 
@@ -89,37 +89,49 @@ Brackets: 95 % interval.
 
 | | SmolLM2-1.7B, RC3 | SmolLM2-1.7B, RC4 strict | Granite 4.0 Micro 3B, RC3 | Granite 4.0 Micro 3B, RC4 strict |
 |---|---|---|---|---|
-| made-up answer, nothing in the documents | 30 of 40 (75 %) | **7 of 40 (18 %)** [9, 32] | 13 of 24 (54 %) | **6 of 24 (25 %)** [12, 45] |
-| correct abstention | 3 of 40 (8 %) | **31 of 40 (78 %)** [62, 88] | 4 of 24 (17 %) | **15 of 24 (63 %)** [43, 79] |
-| right answer, documents have it | **22 of 72 (31 %)** [21, 42] | 7 of 72 (10 %) [5, 19] | **26 of 48 (54 %)** [40, 67] | 9 of 48 (19 %) [10, 32] |
-| declined although it is there | 2 of 62 (3 %) | 49 of 62 (79 %) | 1 of 43 (2 %) | 26 of 43 (60 %) |
-| right, of the answers given | 29 of 116 (25 %) | 9 of 29 (31 %) | 33 of 75 (44 %) | 14 of 31 (45 %) |
-| value that is in no document | 20 of 116 | 0 of 29 | 8 of 75 | 0 of 31 |
-| answers with a source | 6 of 116 | 29 of 29 | 63 of 75 | 31 of 31 |
-| source numbers that exist | 18 of 25 | 40 of 40 | 111 of 111 | 38 of 38 |
-| handled well overall | 32 of 120 (27 %) | 47 of 120 (39 %) | 37 of 80 (46 %) | 34 of 80 (43 %) |
+| questions | 239 | 239 | 80 | 80 |
+| made-up answer, nothing in the documents | 54 of 77 (70 %) | **10 of 77 (13 %)** [7, 22] | 13 of 24 (54 %) | **6 of 24 (25 %)** [12, 45] |
+| correct abstention | 8 of 77 (10 %) | **63 of 77 (82 %)** [72, 89] | 4 of 24 (17 %) | **15 of 24 (63 %)** [43, 79] |
+| right answer, documents have it | **44 of 138 (32 %)** [25, 40] | 17 of 138 (12 %) [8, 19] | **26 of 48 (54 %)** [40, 67] | 9 of 48 (19 %) [10, 32] |
+| declined although it is there | 6 of 122 (5 %) | 88 of 122 (72 %) | 1 of 43 (2 %) | 26 of 43 (60 %) |
+| right, of the answers given | 63 of 230 (27 %) | 26 of 66 (39 %) | 33 of 75 (44 %) | 14 of 31 (45 %) |
+| value that is in no document | 35 of 230 | 0 of 66 | 8 of 75 | 0 of 31 |
+| answers with a source | 13 of 230 | 66 of 66 | 63 of 75 | 31 of 31 |
+| source numbers that exist | 36 of 43 | 105 of 105 | 111 of 111 | 38 of 38 |
+| handled well overall | 69 (29 %) | **96 (40 %)** | 37 (46 %) | 34 (43 %) |
 
-The held-out set was graded twice with SmolLM2, before and after a second round of corrections. The first result was 9 of 40 made up and 7 of
-72 right, so that round changed nothing that can be told from chance.
+Two blind readers (separate agent contexts) counted answers with an unsupported statement: 23 → 4 of 40 with SmolLM2 (earlier code) and 18 → 2 of
+40 with Granite. They agreed with the automatic grades in 155 of 160 cases. So a wrong strict answer is mostly true but beside the
+point, a wrong answer of RC3 mostly false.
 
-Two blind readers (separate agent contexts) counted answers with an unsupported statement: 23 → 4 of 40 with SmolLM2 (first result) and 18 → 2 of 40 with
-Granite. They agreed with the automatic grades in 155 of 160 cases. So a wrong strict answer is mostly true but beside the point, a wrong
-answer of RC3 mostly false.
+120 of the questions were graded twice with SmolLM2, before and after a second round of corrections: 9 → 7 of 40 made up, 7 → 7 of 72 right. That
+round changed nothing that can be told from chance.
 
-@@ASSISTED@@
+**Assisted mode**, SmolLM2, 60 questions: 13 of 34 right (RC3: 8), 12 of 18 made up (RC3: 10); neither difference can be told from chance. It marks
+statements and does not prevent anything.
 
 ## 9. Real models
 
-@@MODELS@@
+All in llama.cpp (commit `f5e6915`), 4-bit files, four CPU cores, context 4,096, checked against the registry digests; none is in the repository
+([MODEL_COMPATIBILITY.md](MODEL_COMPATIBILITY.md)).
+
+| Model | Used for | Licence as shipped |
+|---|---|---|
+| SmolLM2-1.7B-Instruct | RC3 and RC4, held-out: strict (239 questions), assisted (60) | none in the image; Apache-2.0 according to the publisher |
+| Granite 4.0 Micro (3B) | RC3 and RC4, held-out: strict (80 questions) | licence text in the image |
+| Qwen3-1.7B | development checks only | none in the image |
+| nomic-embed-text-v1.5 | embeddings of all runs above | Apache-2.0, in the image |
+
+No external provider, no GPU and no model above 3B was used.
 
 ## 10. Hallucination and abstention against the targets
 
 | Target of the assignment | Result | Met? |
 |---|---|---|
-| at least 90 % correct abstention in strict mode | 78 % [62, 88] and 63 % [43, 79] | **no** |
-| at least 95 % valid source numbers | 78 of 78; ensured by code, not by the model | yes |
-| clearly fewer unsupported claims | made-up answers −58 points [−75, −40] and −29 points [−54, −4]; answers with an unsupported statement 23 → 4 and 18 → 2 of 40 | yes |
-| high retention of right answers | 7 against 22, and 9 against 26 | **no** |
+| at least 90 % correct abstention in strict mode | 82 % [72, 89] and 63 % [43, 79] | **no** |
+| at least 95 % valid source numbers | 143 of 143; ensured by code, not by the model | yes |
+| clearly fewer unsupported claims | made-up answers −57 points [−70, −44] and −29 points [−54, −4]; answers with an unsupported statement 23 → 4 and 18 → 2 of 40 | yes |
+| high retention of right answers | 17 against 44, and 9 against 26 | **no** |
 | retrieval not worse than RC3 | recall@8 +10 points (default), +3 points (embedding model) | yes |
 | no unreasonable cost | search a third slower, memory equal, check about 20 ms | yes |
 
@@ -136,18 +148,31 @@ No measure got worse.
 
 Container, not the target laptop ([PERFORMANCE_RESULTS.md](PERFORMANCE_RESULTS.md)). At 10,000 documents (40,000 passages):
 search 76 ms instead of 57 ms, full index 22 s instead of 16.5 s, peak memory 151 MB instead of 150 MB. 100,000 vectors of
-768 values: 332 MB peak in both (RC3 stated about 335 MB). @@LATENCY@@
+768 values: 332 MB peak in both (RC3 stated about 335 MB). A real 1.7B model on four CPU cores: complete answer after 13.9 s (RC3), 14.0 s (assisted) and
+12.0 s (strict), medians of ten questions; first text after 7.1, 7.3 and 12.0 s, because strict shows nothing before the check.
 
 ## 13. Tests
 
-@@TESTS@@
+All on the final checking code, in the development container; no test was skipped in the first three rows.
+
+| Kind | Result |
+|---|---|
+| unit, integration (loopback servers, real Docker sandbox), security; Python 3.13, 3.12 and 3.11 | 1,377 passed each, 2 expected failures (known gaps of the check) |
+| browser (headless Chromium, simulated provider) | 2 passed |
+| speed limits | 1 passed |
+| real local inference (`tests/live`, llama.cpp) | 4 passed, 4 skipped (three external or uninstalled services, one needs a server key) |
+| application image | built, healthy, no root |
+| GitHub Actions | five jobs passed on the pushed commits |
+| external providers, target laptop, GPU, notebooks | **not run** |
+
+RC3 had 571. No test was deleted; four changed on purpose ([WORK_LOG.md](WORK_LOG.md)).
 
 ## 14. Limitations
 
 The ones that matter most ([all](KNOWN_LIMITATIONS.md)):
 
 1. "Confirmed" means that a passage says so. The passage can be wrong.
-2. **Strict mode hides most right answers of small models.** It declined 79 % (1.7B) and 60 % (3B) of the questions the documents answer.
+2. **Strict mode hides most right answers of small models.** It declined 72 % (1.7B) and 60 % (3B) of the questions the documents answer.
 3. The check compares facts and words; it does not understand them. It can be fooled: 17 of 121 statements built to deceive passed.
 4. English, invented and tidy documents only; small models only.
 5. Assisted mode marks doubtful statements but does not remove them.

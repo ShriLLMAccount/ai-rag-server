@@ -44,6 +44,9 @@ was decided then, before any further result:
    first, because the decision to continue came from the first.
 4. If the second result is worse, it is reported too, and the reason for keeping or undoing the change is given.
 
+After the second result the rest of the 239 questions was run with the same, unchanged code, for narrower intervals. How often each type of
+reason was given for a withheld draft was counted again. The checking code was not changed after that.
+
 `scripts/grounding_retrieval.py` measures retrieval alone, without a language model.
 
 ## Grading
@@ -73,6 +76,7 @@ them and what the rules said, and `compare` counts the disagreements. The second
 person (see the results).
 
 ## Metrics
+
 
 "First held-out result" and "second held-out result" in the results refer to the procedure above. Every rate is reported with numerator, denominator and a 95 % Wilson interval. Differences between systems are paired by
 question, with a bootstrap interval over questions.

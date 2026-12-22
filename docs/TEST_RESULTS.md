@@ -20,13 +20,14 @@ external provider, GPU or TPU, a notebook platform.
 | Run | Kind | Result |
 |---|---|---|
 | RC3 `ca37008`, before any change | unit, integration, security, browser | 571 passed, 11 skipped (no sandbox image at that time) |
-| Commit `28b73a9`, Python 3.13 | unit, integration, security; the sandbox tests with real Docker containers | **1,274 passed, 2 expected failures, 0 skipped** |
-| the same, Python 3.12 | the same | 1,274 passed, 2 expected failures, 0 skipped |
-| the same, Python 3.11 | the same | 1,274 passed, 2 expected failures, 0 skipped |
+| Commit `5b9f345`, Python 3.13 | unit, integration, security; the sandbox tests with real Docker containers | **1,377 passed, 2 expected failures, 0 skipped** |
+| the same, Python 3.12 | the same | 1,377 passed, 2 expected failures, 0 skipped |
+| the same, Python 3.11 | the same | 1,377 passed, 2 expected failures, 0 skipped |
 | the same, headless Chromium | browser walkthroughs (2), one of them for the answer modes and the evidence panel | 2 passed |
 | the same, `tests/perf` | speed limits on this machine | 1 passed |
 | the same, `tests/live` against llama.cpp in the container (SmolLM2-1.7B, nomic-embed-text) | **real local inference** | 4 passed, 4 skipped (Gemini, OpenRouter and Ollama were not used; the local server had no key to test) |
-| the same, application image from the Dockerfile, read-only, no capabilities, no network | container | healthy as uid 1000 |
+| Application image from the Dockerfile (commit `ddaa842`), read-only, no capabilities, no network | container | healthy as uid 1000 |
+| GitHub Actions, commit `5b9f345` | GitHub runner: Python 3.12 with sandbox, Python 3.11, browser, image, audit | all five jobs passed |
 | Backup made with RC3, restored and opened with RC4 | in-process | messages readable, old citations shown as "not checked", index updated |
 | `ruff check .`, `build_notebooks.py --check`, `secret_scan.py` | static | clean |
 | Held-out questions with real local models | **real local inference** | [rc4/EVALUATION_RESULTS.md](rc4/EVALUATION_RESULTS.md) |

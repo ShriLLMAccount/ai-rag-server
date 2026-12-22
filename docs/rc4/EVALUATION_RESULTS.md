@@ -4,16 +4,18 @@ How it was measured and what the words mean: [EVALUATION_METHODOLOGY.md](EVALUAT
 [results/](results/). RC3 is commit `ca37008`; RC4 is named with each result. All model results come from **real local
 inference** (llama.cpp, 4-bit files, four CPU cores), none from simulation or an external service.
 
-**In short.** Strict mode removes most made-up answers, and it removes most right ones as well:
+**In short.** Strict mode removes most made-up answers, and more than half of the right ones as well:
 
 | Held-out questions, real local models | RC3 | RC4 strict |
 |---|---|---|
-| made-up answers to questions the documents do not answer, SmolLM2-1.7B | 30 of 40 (75 %) | **7 of 40 (18 %)** |
+| made-up answers to questions the documents do not answer, SmolLM2-1.7B | 54 of 77 (70 %) | **10 of 77 (13 %)** |
 | … Granite 4.0 Micro (3B) | 13 of 24 (54 %) | **6 of 24 (25 %)** |
-| right answers to questions the documents do answer, SmolLM2-1.7B | **22 of 72 (31 %)** | 7 of 72 (10 %) |
+| right answers to questions the documents do answer, SmolLM2-1.7B | **44 of 138 (32 %)** | 17 of 138 (12 %) |
 | … Granite 4.0 Micro (3B) | **26 of 48 (54 %)** | 9 of 48 (19 %) |
-| numbers or codes that are in no document, both models | 28 of 191 answers | 0 of 60 answers |
-| source numbers that exist, both models | 129 of 136 | 78 of 78 |
+| handled well overall, SmolLM2-1.7B | 69 of 239 (29 %) | **96 of 239 (40 %)** |
+| … Granite 4.0 Micro (3B) | 37 of 80 (46 %) | 34 of 80 (43 %) |
+| numbers or codes that are in no document, both models | 43 of 305 answers | 0 of 97 answers |
+| source numbers that exist, both models | 147 of 154 | 143 of 143 |
 | recall@8 of retrieval, default installation | 75 % | **85 %** |
 
 The aim of keeping right answers was missed. Strict mode is therefore not the default.
@@ -89,7 +91,7 @@ described in [EVALUATION_METHODOLOGY.md](EVALUATION_METHODOLOGY.md) ("Second loo
 ## Answers, second held-out result
 
 The same 120 questions, model file and settings; RC4 is commit `f1408d7`, after the second round of corrections. 95 % intervals in
-brackets. Answers: [results/answers/second](results/answers/second), numbers: [results/answers_second.json](results/answers_second.json).
+brackets. Numbers: [results/answers_second.json](results/answers_second.json). The answers are among those of all 239 questions below.
 
 | SmolLM2-1.7B | RC3 | RC4 strict, first | RC4 strict, second |
 |---|---|---|---|
@@ -121,10 +123,48 @@ RC4 (second) minus RC3 by question: made-up answers −58 points [−75, −40];
 The corrections are right in themselves (each is a statement that was confirmed or withheld wrongly) but there are many such
 kinds, and correcting those of one collection says little about the next.
 
+### All 239 held-out questions
+
+Afterwards RC3 and the unchanged final code of RC4 were run on the rest of the held-out set too. **This is the main result for SmolLM2-1.7B**;
+138 questions are answerable, 24 partly, 77 not. Answers: [results/answers/all](results/answers/all), numbers:
+[results/answers_all.json](results/answers_all.json).
+
+| SmolLM2-1.7B | RC3 | RC4 strict |
+|---|---|---|
+| correct abstention (77) | 8 (10 %) [5, 19] | **63 (82 %)** [72, 89] |
+| made-up answer (77) | 54 (70 %) [59, 79] | **10 (13 %)** [7, 22] |
+| declined but added something (77) | 15 (19 %) | 4 (5 %) |
+| right answer (138) | **44 (32 %)** [25, 40] | 17 (12 %) [8, 19] |
+| wrong answer (138) | 84 (61 %) [52, 69] | 20 (14 %) [10, 21] |
+| refused although the answer was there (of 122) | 6 (5 %) | 88 (72 %) [64, 79] |
+| the part that is there answered (24) | 17 (71 %) | 6 (25 %) |
+| the missing part declined (24) | 8 (33 %) | 22 (92 %) |
+| all answers given | 230 | 66 |
+| right, of these | 63 (27 %) [22, 34] | 26 (39 %) [28, 52] |
+| with a number or code that is in no document | 35 (15 %) | 0 |
+| with at least one source | 13 (6 %) | 66 (100 %) |
+| source numbers that exist | 36 of 43 (84 %) | 105 of 105 |
+| cited sources that hold the evidence | 2 of 18 | 58 of 85 (68 %) |
+| sentence with a value that the cited source does not have | 33 of 34 | 1 of 51 |
+| **handled well, all 239** | 69 (29 %) | **96 (40 %)** |
+
+RC4 minus RC3 by question: made-up answers −57 points [−70, −44]; right answers −20 points [−28, −12]; handled well **+11 points [+3, +20]**. If
+declining answers with an addition are counted for both, +6 points [−2, +15].
+
+*Where the right answers get lost.* The complete evidence was in the prompt for 139 of the 162 answerable or partly answerable questions. RC3
+answered 44 of the 138 answerable ones correctly. The strict draft, which must copy a passage first, was right for 31 before any check. The check let 19 of
+these 31 through and withheld 83 of the 106 wrong drafts. So about half of the loss comes from the form of the draft and half from the check.
+(The table counts direct answers. With quoted passages behind "I can't confirm a direct answer", 20 answers of strict mode are right.)
+
+The 1 of 51 sentences with a value that its source seems not to have is a passage quoted word for word; the grading rule misses a number in it because of
+formatting characters. The count was left as graded.
+
+Of the 120 questions that had been run before, all 120 answers of RC4 and 118 of RC3 were the same again.
+
 ### A second model family
 
 Granite 4.0 Micro (3B, 4 bit), 80 held-out questions (a smaller fixed subset: 48 answerable, 8 partly, 24 not), RC4 commit `f1408d7`.
-Numbers: [results/answers_granite.json](results/answers_granite.json).
+Answers: [results/answers/granite](results/answers/granite), numbers: [results/answers_granite.json](results/answers_granite.json).
 
 | Granite 4.0 Micro | RC3 | RC4 strict |
 |---|---|---|
@@ -147,6 +187,23 @@ Numbers: [results/answers_granite.json](results/answers_granite.json).
 
 RC4 minus RC3 by question: made-up answers −29 points [−54, −4]; right answers −35 points [−52, −19]; handled well −4 points [−19, +11].
 
+### Assisted mode
+
+SmolLM2-1.7B, 60 held-out questions (34 answerable, 8 partly, 18 not; another fixed subset). Assisted mode does not remove
+anything, so this shows the effect of the changed prompt. Numbers: [results/answers_assisted.json](results/answers_assisted.json).
+
+| | RC3 | RC4 assisted | RC4 strict |
+|---|---|---|---|
+| right answer (34) | 8 (24 %) [12, 40] | **13 (38 %)** [24, 55] | 2 (6 %) |
+| made-up answer (18) | 10 (56 %) [34, 75] | 12 (67 %) [44, 84] | 7 (39 %) |
+| answers with a number or code that is in no document | 10 of 55 (18 %) | 5 of 56 (9 %) | 0 of 22 |
+| handled well (60) | 20 | 22 | 17 |
+
+No difference between RC3 and assisted can be told from chance here (right answers +15 points [−3, +32]). The model itself wrote no source
+numbers; the application confirmed at least one statement in 33 of 56 answers and links it to its passage. **What the marks tell a reader:** of these 33
+answers 14 were right, of the 23 without a confirmed statement 6. So a mark helps a little. It says that a passage states this, not
+that the question is answered.
+
 ### Unsupported statements, by a reader
 
 The rules cannot tell whether a wrong answer is false or merely beside the point. Two readers (separate agent contexts, not people) therefore graded
@@ -164,16 +221,15 @@ saying so (counted as wrong, two for each version). Counts: [results/blind_reade
 
 ### What these results mean
 
-* **Strict mode reaches its aim of not making things up better than RC3, at a high price.** With both models it removes more than half of the
-  made-up answers, every invented number or code, and every wrong pairing of a value and its source. With both models it also loses about two
-  of three right answers.
-* **An answer that strict mode shows is not more often the right one.** 45 % of them answer the question correctly with Granite, 44 %
-  did in RC3. What differs is the kind of mistake: a wrong strict answer is mostly a true sentence from the documents that does not
-  answer the question or only a part of it, with its source next to it; a wrong answer of RC3 is mostly false.
-* **The better the model, the smaller the gain.** Granite got 26 of 48 right without any check. The check then kept only 9 of the 26 right drafts,
-  and removed 15 of the 22 others. That is a weak separation.
-* So strict mode is for uses in which a wrong answer costs much more than none. It is not the default. The default (assisted) shows the
-  whole answer and marks each statement.
+* **Strict mode makes much less up than RC3, at a high price.** With both models it removes more than half of the made-up answers and every
+  invented number or code. With both it also loses about three of five right answers.
+* **Whether that is a gain depends on the model.** With the 1.7B model, which is wrong more often than right, strict mode handles more questions
+  well. With the 3B model it does not: its shown answers are right as often as RC3's (45 % and 44 %), and there are fewer of them. The check kept only 9
+  of the 26 right drafts of that model and removed 15 of the 22 others.
+* **The kind of mistake changes.** A wrong strict answer is mostly a true sentence from the documents that does not answer the
+  question or only a part of it, with its source next to it; a wrong answer of RC3 is mostly false.
+* So strict mode is for uses in which a wrong answer costs much more than none. The default (assisted) shows the whole answer and marks
+  each statement.
 
 ### Tried after the second result, and not adopted
 

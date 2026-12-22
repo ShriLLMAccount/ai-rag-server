@@ -73,7 +73,18 @@ sources: 1.2 s for an answer of 8,000 characters full of names and numbers again
 
 ## Model time
 
-<!-- MODEL --> _Measurement running._
+SmolLM2-1.7B (4 bit) and nomic-embed-text in llama.cpp on the same four CPU cores, ten development questions, each asked to all three
+applications in changing order, nothing else running (`scripts/grounding_latency.py`, [results/latency.json](results/latency.json)):
+
+| | First text, median (longest) | Complete answer, median (longest) |
+|---|---|---|
+| RC3 | 7.1 s (17.0 s) | 13.9 s (33.2 s) |
+| RC4 assisted | 7.3 s (16.4 s) | 14.0 s (28.0 s) |
+| RC4 strict | 12.0 s (21.0 s) | **12.0 s** (21.0 s) |
+
+Strict mode shows nothing before its draft is complete and checked, so the first text comes about five seconds later. The complete answer
+comes a little earlier, because drafts are shorter. Reading the prompt takes most of the time before the first text in all three. Ten questions show the
+size of the effect, not small differences.
 
 ## Not measured
 

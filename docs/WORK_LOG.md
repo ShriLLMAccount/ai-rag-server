@@ -527,4 +527,6 @@ Branch `claude/elegant-davinci-6vs6b0`, based on RC3 `ca37008`. The detailed log
    After the third one, the special cases of the check were replaced by one rule (`grounding/binding.py`). A fourth reviewer checked the
    corrections made after the first held-out result: 22 findings, most of them corrected, the rest listed in
    [rc4/INDEPENDENT_REVIEW.md](rc4/INDEPENDENT_REVIEW.md).
-7. **Measurements** with real local models, RC3 against RC4 on the same questions, and at 100 to 10,000 documents.
+7. **Measurements** with real local models, RC3 against RC4 on the same questions, and at 100 to 10,000 documents. Strict mode made up far fewer
+   answers and lost about three of five right ones; the goal of keeping them was missed and is reported as missed
+   ([rc4/EVALUATION_RESULTS.md](rc4/EVALUATION_RESULTS.md)).
