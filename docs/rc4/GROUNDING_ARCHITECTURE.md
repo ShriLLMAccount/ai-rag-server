@@ -53,13 +53,13 @@ part of the answer, its Markdown export or the history of later turns.
 3. **The check** (`grounding/verify.py`), for each sentence:
    * Do its numbers, codes and names occur in the sources at all? An invented value fails here.
      What only the question says is no evidence either ("Does it close at 18:00?" – "Yes, at 18:00").
-   * Does one passage state each of them **about the same thing**? A value belongs to what its own sentence, list item, table
-     row and column name. The weight of the *Skerry 11* does not confirm a sentence about the *Skerry 14*, not even if both
-     stand in one line; a length does not confirm a weight; a question about the 2.7 m oars is not answered by the 2.4 m
-     ones. If another passage of the same document fits the sentence better and gives another value, that one counts.
-   * Quantities are compared with their unit: 14 days are 2 weeks, 45 seconds are not 45 minutes, 5 p.m. is 17:00, and
-     `£2.4 million`, `4,27 m` and `two hundred` are the numbers they mean (`quantities.py`).
-   * Does the sentence deny what the passage says, or turn a bound around ("under 16" / "over 16")? (`polarity.py`)
+   * Does one passage state each of them **about the same thing**? See the next section.
+   * Quantities are compared with their unit and what they are counted per: 14 days are 2 weeks, 45 seconds are not
+     45 minutes, "2 euros an hour" is not "2 euros a day", 5 p.m. is 17:00, and `£2.4 million`, `4,27 m` and
+     `two hundred` are the numbers they mean (`quantities.py`).
+   * Does the sentence deny what the passage says, or turn a limit around ("under 16" / "over 16")? Reversals are counted:
+     "over 10 MB is rejected" and "up to 10 MB is accepted" differ twice and agree (`polarity.py`).
+   * Does it add something after the value that no source mentions ("for 12 hours *in the fridge*")?
    * Evidence may take two steps ("HL-5032 comes from Larch Ledger", "Larch Ledger
      belongs to Team Sedge") if a full name or code links the passages; then both are cited.
    * Do the remaining words of the sentence occur around that passage?
@@ -75,6 +75,35 @@ part of the answer, its Markdown export or the history of later turns.
 
 There is **no second model call** and no regeneration loop. Everything after the draft is ordinary code; its cost is in
 [PERFORMANCE_RESULTS.md](PERFORMANCE_RESULTS.md).
+
+## What is a value about? One rule
+
+`grounding/binding.py`. A passage confirms a value or name in a sentence only if **no other statement of the same document,
+with another value, fits the sentence better**.
+
+```
+"Adults pay 12 euros and children pay 7 euros. Groups of ten pay 60 euros."
+
+value      its own words      also counts, half      sentence to check: "Children pay 12 euros."   words: children, pay
+12 euros   adults, pay                               matches: pay
+7 euros    children, pay      adults, 12             matches: children, pay   -> fits better, so 12 is refused
+60 euros   groups, ten, pay                          matches: pay
+```
+
+* The text around each value is cut where the next statement begins (full stop, semicolon, "and", comma). For a table cell
+  the own words are the row label and the column header. Heading, table header, title and what stands earlier in the
+  sentence count half; a neighbouring sentence only if the passage refers back to it ("It weighs …").
+* Values compete if one could be taken for the other: durations in any unit, all currencies, "free", clock times, and
+  numbers that count the same thing. Names compete with names of the same sort (people, places after "in", codes of one
+  pattern, numbered things such as *Skerry 11* and *Skerry 14*).
+* An equal fit is no reason to refuse.
+* A value that no longer holds ("50, was 20", "from 85 to 95") loses against the present one, unless the sentence says "previously".
+* Statements without numbers and names have no value to bind. There every word must stand in the statement itself, its heading
+  or what it refers back to; a word that only another sentence of the document has makes it uncertain.
+* If the sentence is about something that the passage does not mention and another passage does, the passage is no evidence.
+
+Before this rule there were special cases for tables, lists, parallel sentences and word order. The third review showed that
+each new sentence form needed another one; see [INDEPENDENT_REVIEW.md](INDEPENDENT_REVIEW.md).
 
 ## Outcomes
 

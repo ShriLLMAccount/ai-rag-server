@@ -31,14 +31,14 @@ needs seconds, neither is noticeable. Cost grows in proportion to the corpus.
 
 100,000 vectors of 768 values (the size of nomic-embed-text), searched completely each time:
 
-| | Matrix alone | Process before loading | Peak memory | First search (loads the matrix) | Later searches p50 |
+| | Matrix alone | Fresh process before loading | **Peak memory** | First search (loads the matrix) | Later searches p50 |
 |---|---|---|---|---|---|
-| RC3 | 307 MB | 97 MB | 390 MB | 0.46 s | 5–7 ms |
-| RC4 | 307 MB | 88 MB | 382 MB | 0.46 s | 5–7 ms |
+| RC3 | 307 MB | 33 MB | **332 MB** | 0.46 s | 5–7 ms |
+| RC4 | 307 MB | 33 MB | **332 MB** | 0.46 s | 5–7 ms |
 
-RC3's documents state a peak of about 335 MB for this case. Measured as the peak of the whole process it is **390 MB for RC3
-and 382 MB for RC4**; loading the matrix adds 293 MB in both. Nothing got worse, but plan with about 0.4 GB. The cache is
-limited by `retrieval.vector_cache_mb`.
+RC3's statement of about 335 MB is confirmed, and RC4 needs the same. (The raw file shows 382 to 390 MB: there the test data
+was generated in the same process first.) The running application adds its own 80 MB or so. The cache is limited by
+`retrieval.vector_cache_mb`.
 
 ## What the application adds to a chat turn
 
@@ -59,7 +59,17 @@ RC3's worst case, a 4.2 MB file, other requests waited 5.8 s; now 0.04 s (INDEPE
 
 ## The check of an answer
 
-<!-- CHECK --> _Measurement running._
+Processor time for 168 recorded drafts of the development questions (median 2,750 characters of sources), nothing cached. The machine
+was busy with a model, which processor time does not count.
+
+| | half of the drafts | 95 % | slowest |
+|---|---|---|---|
+| strict | 19 ms | 33 ms | 44 ms |
+| assisted | 17 ms | 28 ms | 43 ms |
+
+That is well under 1 % of the time a small model needs for the answer. It grows with the length of the answer times that of the
+sources: 1.2 s for an answer of 8,000 characters full of names and numbers against eight passages of the usual size, 4 s for four tables of
+8,000 characters each. It runs in a thread, so other requests are not held up.
 
 ## Model time
 

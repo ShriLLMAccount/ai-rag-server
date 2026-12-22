@@ -118,4 +118,81 @@ Tests: `tests/integration/test_rc4_second_review.py`, `tests/e2e/grounding_walk.
 
 The reviewer also checked and found sound: cancelling a strict answer, normal strict notebook import, migration of an RC3
 database, the old `use_retrieval` switch, classification of RC4 answers, fallback, regenerate, and (by reading) the
-escaping of model output. Not covered: screen readers, and restoring an RC3 backup in RC4.
+escaping of model output. Not covered: screen readers. Restoring an RC3 backup in RC4 was not covered either and was tried
+afterwards: a backup written by the RC3 code was verified, restored and opened by RC4; its messages were readable, their
+citations showed "unknown", and one document was reported as outdated until it was indexed again.
+
+# Third review: the corrections of the second one
+
+A new agent context (again a **separate-context review** by an agent of the same kind) reviewed commit `6cce701`. It wrote
+its own examples: 143 statements with one wrong detail and 183 right ones about small documents it made up.
+
+| | shown although wrong | withheld although right |
+|---|---|---|
+| before the second review's corrections (`3793396`) | 116 of 143 | – |
+| after them (`6cce701`) | 70 of 143 | 51 of 183 |
+
+So the corrections had fixed the examples of the second review and sentences like them, not the problem. The reviewer named
+seven groups that still passed: names in parallel sentences, values in different units, statements put together from two
+rows, two values in one sentence told apart only by the neighbouring word, a missing subject, "per …", and incomplete
+limits ("greater than"); and one group of right statements that were withheld ("No, Python 3.8 is no longer supported").
+
+**Correction.** The special cases were removed and replaced by one rule (GROUNDING_ARCHITECTURE.md, "What is a value about?").
+With it, 1 of the 143 wrong statements is shown and 25 of the 183 right ones are withheld; on the 168 recorded development
+drafts the number of correct answers shown is unchanged (33 of 40) and one invented answer less is shown. These numbers say
+little about new examples, because the rule was developed with these. Therefore two further checks:
+
+1. The author wrote 56 wrong and 56 right statements about eight new documents. First run: 5 wrong ones shown, 15 right ones
+   withheld (the code before: 20 and 17).
+2. The same reviewer wrote 85 wrong and 86 right statements about 14 further documents before reading the new code.
+
+| First run on statements nobody had worked with | wrong ones shown | right ones withheld |
+|---|---|---|
+| before the third review (`6cce701`, `0d05897`): the author's 56 + 56 | 20 of 56 | 17 of 56 |
+| with the rule (`38aa0fe`): the author's 56 + 56 | 5 of 56 | 15 of 56 |
+| before (`0d05897`): the reviewer's 85 + 86 | 29 of 85 | 22 of 86 |
+| with the rule (`38aa0fe`): the reviewer's 85 + 86 | 14 of 85 | 21 of 86 |
+| with the rule (`38aa0fe`): 92 + 92 by the author after that round | 19 of 92 | 16 of 92 |
+| after correcting the reviewer's groups: the same 92 + 92 | 14 of 92 | 14 of 92 |
+
+**What this means.** The rule halved the wrong statements that pass, but on new documents **about one invented wrong
+statement in seven still passed**. These statements were built to deceive (right words, one wrong detail) and say nothing about how
+often a model writes one; that is what the held-out run measures. After these runs the groups found were corrected.
+Of the statements above, two wrong ones still pass, 14 of the reviewer's 86 and 9 of the author's 148 right ones are still withheld.
+That is no estimate for new statements. (The 92 were written in two halves, 51 and 41; each was first run on the code as it was then.)
+
+Groups of the second round and what was done:
+
+| Observed | Correction |
+|---|---|
+| `admin_api: false` was split at the colon, so "the admin API is enabled" was confirmed | A key and its value are one statement; keys of a YAML file know what they are inside of |
+| "6 percent more than" and "6 percent less than" were not compared; "cheques are not", "neither … nor", "but no …", ", not with milk" were missed | Compared; a clause that ends in "are not" takes its verb from the one before |
+| "Status 429 and 503" counted as two statements | Values that are only listed share their part of the sentence |
+| A year could come from any neighbouring sentence; years before 1900 were plain numbers | Only as "when" next to another confirmed value; recognised after "in", "since" … |
+| Words borrowed from another sentence ("water from the red taps"), if no number was involved | Such words must stand in the statement itself, its heading or what it refers back to |
+| "(was 20)", "from 85 to 95" | The former value does not count as the present one |
+| "1 h 40 min", "twice a day", "half a tablet", "for five years, the battery for two", `price_eur` were not understood | Read as values with their unit |
+| "file" and "files", "role" and "roles" had different stems | Fixed. This alone had withheld right statements since the first version |
+| Lines laid out with spaces ("Every day   08:30 - 16:00") were read as running text | Each line is a statement under the line above the block |
+| The check took up to 20 s for four long tables | 3.8 s; about 1.2 s for the usual amount of dense text |
+| A long run of blanks in an answer took more than 30 s; a number of 400 digits stopped the check | Both handled in milliseconds |
+| The import of a batch result checked the answer on the event loop | Runs in a thread |
+| C6, High (privacy): a short file with the beginning of a private key and no end was shown completely | The key text is removed, the rest stays |
+| A large text that only mentions a key header was read completely (2.9 s) | Only as much as is shown |
+
+Other findings of the third review, all corrected:
+
+| Id | Severity | Observed | Correction |
+|---|---|---|---|
+| C1 | High (privacy) | The visible start of an attachment was cut *before* the last redaction step moved text up, so part of a private key could be shown at the cut | `redaction.redact_start` reads on until enough redacted text remains |
+| C2 | Medium | A shortened attachment text was cached as if it were complete | The cache stores whether it is complete |
+| C3 | Medium (privacy) | Pieces of keys in quotes, comments or on one line with `\n` were not removed from an old index | Recognised in these notations |
+| C4 | Medium | Since the second review navigations wait for each other: a request that hangs blocked the menu | Navigations overlap; the newest wins, and an older one no longer draws |
+| C5 | Low | `[text [1]](ftp://…)` showed raw placeholder characters | The label is drawn normally |
+
+Found while testing the corrections with real Docker containers, present since RC1: a command cancelled in the moment its container
+ended was recorded as "completed" with exit code 137. It is now "cancelled".
+
+Tests: `tests/unit/test_grounding_binding.py` and `tests/unit/test_grounding_statements.py` (with documents of their own; two
+known gaps are marked as expected failures), `tests/integration/test_rc4_third_review.py`,
+`tests/integration/test_executions.py`, `tests/e2e/grounding_walk.cjs`.

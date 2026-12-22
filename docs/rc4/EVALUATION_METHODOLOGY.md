@@ -24,6 +24,14 @@ and post-processing are used. The model server, model file, quantisation, temper
 output limit (400) are the same for both. The recording proxy in between stores the model's responses, so a changed check
 can be measured on identical drafts.
 
+**Subsets.** A run of all 239 held-out questions takes more than an hour per model and version on the machine used. Where a
+subset was run, `--subset N` takes the same questions for every configuration: N questions in proportion to the
+collections and to answerable / partly / unanswerable, chosen with a fixed seed (20261221) before any held-out answer of RC4 existed.
+
+**After a correction.** The third review changed the checking code while held-out runs were going on. The prompts did not
+change, so the model's drafts were kept and only the check was repeated with the final code. No held-out result of the
+earlier code was looked at, and none guided the change; the examples came from the reviewer and from the development split.
+
 `scripts/grounding_retrieval.py` measures retrieval alone, without a language model.
 
 ## Grading
@@ -47,8 +55,10 @@ It is reported in a row of its own, and a second, lenient comparison counts it. 
 results of RC4 existed.
 
 Known errors of these rules: a correct answer in an unforeseen wording counts as wrong; a wrong sentence that contains all
-expected strings counts as correct; an abstention in unusual words counts as wrong. A sample is graded by hand in a separate
-context to estimate how often this happens (see the results).
+expected strings counts as correct; an abstention in unusual words counts as wrong. A sample is therefore graded a second
+time without these rules: `scripts/grounding_blind.py sample` mixes answers of all configurations, hides which one wrote
+them and what the rules said, and `compare` counts the disagreements. The second grader was a separate agent context, not a
+person (see the results).
 
 ## Metrics
 

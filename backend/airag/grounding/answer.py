@@ -144,8 +144,10 @@ def _compose(draft: str, claims: list[Claim]) -> str:
         elif not text.startswith("```"):
             seen.add(text)
             marks = "".join(f"[{n}]" for n in dict.fromkeys(x["n"] for x in c.sources))
-            m = re.search(r"\s*\|\s*$" if text.startswith("|") else r"\s*[.!?:;]?[\"”)*_]*\s*$", text)
-            text = f"{text[:m.start()]} {marks}{text[m.start():]}" if m else f"{text} {marks}"
+            end = len(text.rstrip("|" if text.startswith("|") else '"”)*_'))  # the numbers go before the full stop
+            end -= text[:end].endswith((".", "!", "?", ":", ";")) and not text.startswith("|")
+            end = len(text[:end].rstrip())
+            text = f"{text[:end]} {marks}{text[end:]}"
         here = draft.count("\n", 0, c.start)
         sep = "" if not out else (" " if here == line_no else ("\n" if here == line_no + 1 else "\n\n"))
         out.append(sep + text)

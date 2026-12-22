@@ -523,5 +523,6 @@ Branch `claude/elegant-davinci-6vs6b0`, based on RC3 `ca37008`. The detailed log
    over chunks, prompts larger than the window, stop, re-index, citations).
 4. **Answer modes** general, assisted and strict; a check of every statement without a second model; evidence panel.
 5. **Retrieval** measured with hash vectors and with a real embedding model; only changes with a measurable gain kept.
-6. **Review of RC4** by two separate contexts; 28 findings corrected before the held-out measurement.
+6. **Review of RC4** by three separate contexts in four rounds; 54 findings corrected before the held-out results were looked at.
+   After the third one, the special cases of the check were replaced by one rule (`grounding/binding.py`).
 7. **Measurements** with real local models, RC3 against RC4 on the same questions, and at 100 to 10,000 documents.

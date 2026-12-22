@@ -42,10 +42,12 @@ not been verified.
 | Area | Status |
 | --- | --- |
 | Chat, persistence, auth, browser UI | Implemented; automated tests incl. headless-browser walkthrough |
-| Local RAG (FTS5 + hash vectors) | Implemented; hash embeddings are lexical, **not semantic** |
+| Local RAG (FTS5 + hash vectors) | Implemented; hash embeddings are lexical, **not semantic**; an embedding model is optional |
+| Checked answers (assisted, strict) | Implemented; measured with small real local models on synthetic documents ([results](docs/rc4/EVALUATION_RESULTS.md)) |
 | Worker-pool protocol | Implemented; tested with the real worker client and a fake inference server |
 | Kaggle / Colab workers | Templates only — **never run, live use unverified** |
-| OpenAI-compatible adapter | Implemented; tested against mocked HTTP and a local fake server only |
+| OpenAI-compatible adapter | Implemented; real local llama.cpp server; every other server only mocked |
+| Gemini and Ollama adapters | Implemented; **mocked only** |
 | Coding sandbox (Docker via broker) | Experimental, **disabled by default**; isolation tests pass in containers |
 | CI | Lint, tests (Python 3.11/3.12), Docker, browser, image, secret + dependency scans |
 | Physical MacBook deployment | **Not validated** |

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -61,7 +62,8 @@ async def import_result(job_id: str, request: Request, user: User = Depends(curr
         if len(raw) > batch.MAX_RESULT_BYTES + 1:
             raise HTTPException(status_code=413, detail="result file is too large")
     try:
-        res = batch.import_result(ctx.db, user.id, job_id, raw)
+        # In a thread: checking a long answer against its sources takes a while.
+        res = await asyncio.to_thread(batch.import_result, ctx.db, user.id, job_id, raw)
     except batch.BatchError as exc:
         audit(ctx.db, user.id, "batch_result_rejected", "batch_job", job_id, reason=exc.message[:120])
         raise _err(exc) from exc

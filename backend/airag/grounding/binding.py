@@ -20,13 +20,16 @@ from .text import ASKING, STOP, stem, terms
 # Function words that decide what a value is about, although they are no content words.
 _TELLING = re.compile(r"\b(?:first|last|before|after|since|until|without|during|other|only|(?<!per )(?<!a )(?<!\d )second|third|fourth|"
                       r"previous|next|later)\b", re.IGNORECASE)
+_FORMER = re.compile(r"\(\s*(?:was|were|had been)\b|\b(?:formerly|previously|originally|used to|instead of|no longer|until now|"
+                     r"(?<!years )(?<!year )(?<!-)old)\b|\bbefore\W*$", re.IGNORECASE)     # "now 50 (was 20)"
 _WIDE = 0.5                 # weight of a word that is only in the surroundings
 _FITS_MOST = 0.75           # share of the sentence another statement must match if it lacks a word that this one has
 _CLEARLY = 1.5              # and by which factor it must match better
 
 # Between two values: where does the part about the first one end?
 _ENDS = [re.compile(x, re.IGNORECASE) for x in (
-    r"[.;|\n]", r",\s*(?:and|or|but|while|whereas|then)\b", r"\b(?:and|or|but|while|whereas|then)\b|,|\s[–-]\s")]
+    r"[.;|\n]|\((?![^)]*\))", r",\s*(?:and|or|but|while|whereas|then)\b", r"\b(?:and|or|but|while|whereas|then)\b|,|\s[–-]\s")]
+_LISTED = re.compile(r"\s*(?:,|,?\s*(?:and|or|&))\s*", re.IGNORECASE)  # "status 429 and 503"
 _AUX = re.compile(r"\b(?:is|are|was|were|has|have|had|can|cannot|could|must|may|will|should|shall|does|do|did)\b", re.IGNORECASE)
 _LEADING = re.compile(r"^(?:\W|\d+[.)]\s|(?:and|or|but|while|whereas|then|yes|no|so)\b)+", re.IGNORECASE)
 _ADVERBIAL = re.compile(r"^(?:in|on|at|for|from|during|after|before|since|until|with|without|when|if|to|by|under|over|within|as|"
@@ -43,7 +46,8 @@ class Slot(NamedTuple):
 def tokens(text: str) -> frozenset[str]:
     """Content words, days of the week (as numbers, so that "Mon-Fri" includes Tuesday) and telling function words."""
     telling = {w.lower() for w in _TELLING.findall(re.sub(r"(?i)\b(?:afterwards?|thereafter)\b", "after", text))}
-    return terms(text) | {f"@{d}" for d in weekdays(text)} | {f"~{w}" for w in telling}
+    former = {"~former"} if _FORMER.search(text) else set()
+    return terms(text) | {f"@{d}" for d in weekdays(text)} | {f"~{w}" for w in telling} | former
 
 
 def segments(text: str, spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
@@ -52,7 +56,8 @@ def segments(text: str, spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
     cuts: list[int | None] = []
     for (_, end), (start, _) in zip(spans, spans[1:], strict=False):
         between = text[end:max(start, end)]
-        cuts.append(next((end + m.start() for m in (p.search(between) for p in _ENDS) if m), None))
+        cuts.append(None if _LISTED.fullmatch(between) else
+                    next((end + m.start() for m in (p.search(between) for p in _ENDS) if m), None))
     if not spans:
         return []
     last = text.find("\n", spans[-1][1])
@@ -84,6 +89,8 @@ def beats(rival: Slot, mine: Slot, said: frozenset[str], asked: frozenset[str]) 
     a, b = every & mine.wide, every & rival.wide
     if a < b and (b - a) & rival.own & said:
         return True  # it matches all that ``mine`` matches and more
+    if a <= b and "~former" in mine.own - said - rival.own:
+        return True  # "from 85 to 95 euros": the 85 no longer holds
     if a <= b:
         return score(rival, every) > score(mine, every)
     return len(said) > 1 and len(said & rival.wide) >= _FITS_MOST * len(said) \
@@ -92,6 +99,15 @@ def beats(rival: Slot, mine: Slot, said: frozenset[str], asked: frozenset[str]) 
 
 def beaten(mine: Slot, rivals: Iterable[Slot], said: frozenset[str], asked: frozenset[str]) -> Slot | None:
     return next((r for r in rivals if beats(r, mine, said, asked)), None) if said or asked else None
+
+
+_CHANGED = re.compile(r"\b(?:up|down|rose|risen?|fell|fallen|falls?|increas\w+|decreas\w+|chang\w+|rais\w+|reduc\w+|cut|gr[eo]w\w*|dropp?\w*|"
+                      r"extend\w+|shorten\w+|mov\w+|went|goes|lower\w+)\b[^.;\n]{0,40}\bfrom\s*$", re.IGNORECASE)
+
+
+def was_changed(before: str) -> bool:
+    """Does a text end so that the next value is one that no longer holds ("The rent goes up from")?"""
+    return _CHANGED.search(before[-80:]) is not None
 
 
 def subject(text: str) -> frozenset[str]:

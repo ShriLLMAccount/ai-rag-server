@@ -131,6 +131,10 @@ def _blocks(text: str) -> list[str]:
     return out
 
 
+# A key without its end: the header, the lines about its encryption, and the key text that follows.
+_OPEN_GAP = r"(?:\\[nr]|[^A-Za-z0-9+/]|(?<=\s)\+(?=\s)|//(?=\s)){1,30}"
+_OPEN_KEY = re.compile(rf"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY(?: BLOCK)?-----(?:\s*[\w-]+: [^\n]{{0,200}}\n){{0,5}}"
+                       rf"(?:{_OPEN_GAP}[A-Za-z0-9+/]{{20,}}={{0,2}})+(?:{_OPEN_GAP}[A-Za-z0-9+/]{{1,19}}={{0,2}}\s*\Z)?")
 _KEY_BEGIN = re.compile(r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY(?: BLOCK)?-----[\s\S]*")
 _KEY_END = re.compile(r"[\s\S]*-----END (?:[A-Z0-9 ]+ )?PRIVATE KEY(?: BLOCK)?-----")
 # Full lines of a key and what may stand between them: line ends (also written as \\n), quotes, comment signs, commas, " + ".
@@ -152,13 +156,13 @@ def redact_start(text: str, max_chars: int, *, margin: int = 10_000) -> tuple[st
     """The first ``max_chars`` characters of the redacted text, without redacting more of a long text than that takes.
     Also returns whether this is all of it.
 
-    A piece that is cut off can end inside a key, which is then not recognised as one. So whatever follows an open key is
-    left out, and more is read until enough remains."""
+    Redaction shortens the text, so more is read until enough remains. A key that the end of the piece cuts in two is
+    recognised by its beginning."""
     size = max_chars + margin
     while size < len(text):
         cut = text.rfind("\n", 0, size)
         piece = redact(text[:cut if cut > size - margin else size - 500])[0]
-        if key := _KEY_BEGIN.search(piece):
+        if key := _KEY_BEGIN.search(piece, max(0, len(piece) - 200)):  # too little of it is left to recognise it
             piece = piece[:key.start()]
         if len(piece) >= max_chars:
             return piece[:max_chars], False
@@ -172,7 +176,13 @@ def redact(text: str) -> tuple[str, int]:
     name, pat = SECRET_PATTERNS[0]
     assert name == "private_key"
     # Keep the block's line count so line numbers after it stay true.
-    text, count = pat.subn(lambda m: REDACTED + "\n" * m.group(0).count("\n"), text)
+    # Up to the last end of a key only: every beginning without an end would be searched to the end of the text.
+    last = text.rfind("-----END ") + 100
+    head, count = pat.subn(lambda m: REDACTED + "\n" * m.group(0).count("\n"), text[:last]) if last > 99 else (text[:last], 0)
+    text = head + text[last:]
+    if "PRIVATE KEY" in text:
+        text, n = _OPEN_KEY.subn(lambda m: REDACTED + "\n" * m.group(0).count("\n"), text)
+        count += n
     if len(text) <= _BLOCK_CHARS:
         text, n = _redact_block(text)
         return text, count + n

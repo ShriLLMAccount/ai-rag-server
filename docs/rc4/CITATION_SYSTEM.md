@@ -52,8 +52,8 @@ still there, with its present lines); `changed` (the passage is gone); `deleted`
 
 ## Limits
 
-* The check compares facts and words. It can confirm a sentence that reuses a passage's words but twists its meaning (roles
-  swapped within one sentence, "from 17:00 to 08:30" for "from 08:30 to 17:00"), and does not recognise a correct paraphrase in completely different words (shown as *uncertain*).
+* The check compares facts and words. It can confirm a sentence that reuses a passage's words but twists its meaning, and does
+  not recognise a correct paraphrase in completely different words (shown as *uncertain*).
 * Assisted mode marks statements from general knowledge as *not found in the documents*. That is not a verdict on their truth.
 * Conflicts are found only between numbers that count the same thing, in passages that both match the question. On the
   development split that finds 4 of 6; contradictions in words, or between a date and a duration, are not noticed.

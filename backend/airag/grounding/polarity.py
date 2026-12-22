@@ -18,19 +18,27 @@ _LIMITS = re.compile(r"\b(?:no|not) (?:less|fewer|more|later|longer|older|younge
 _EXCEED = re.compile(r"\b(?:not|never|cannot|\w+n[’']t|no)\s+(?:\w+\s+){0,2}?(?:exceed\w*|(?:be\s+)?(?:more|less|larger|older|longer) than|over|above|"
                      r"under|below)\b", re.IGNORECASE)
 # Words that deny without a "not".
-_DENIES = re.compile(r"\b(?:forbid\w*|forbidden|prohibit\w*|banned|refus\w+|reject\w*|declin\w+|exclud\w+|except|unable|impossible|"
+_DENIES = re.compile(r"\b(?:forbid\w*|forbidden|prohibit\w*|banned|refus\w+|reject\w*|declin\w+|exclud\w+|except(?:ed)?|unable|impossible|"
                      r"un(?:available|supported|necessary)|lacks?|false|disabl\w*|inactiv\w*|optional\w*|voluntary|"
-                     r"closed|non(?=-)|(?:is|are|was|were|be|to|set|switched|turned|stays?|remains?) off)\b|=\s*(?:no|off)\b", re.IGNORECASE)
+                     r"closed|non(?=-)|(?:is|are|was|were|be|to|set|switched|turned|stays?|remains?) off)\b|[=:]\s*off\b", re.IGNORECASE)
+_PAIR = re.compile(r"^(\W*[\w .-]{2,60}?)\s?[:=]\s?(?=[\"']?[\w✓✔✅✗✘❌–—-]+[\"']?\s*$)", re.MULTILINE)  # admin_api: false
 _NOTHING_DENIED = re.compile(r"\bnot only\b|^\W*(?:no|yes)\s*[,.;:!–-]\s*|\bwithout (?:any )?(?:charge|cost|fees?|payment)\b"
                               r"|,\s*(?:and\s+)?not\s+(?:\w+\s+){0,2}?[€£$]?\d", re.IGNORECASE)
 _UNTOLD = ASKING | terms("size limit level hour day week month year second minute euro")  # shared by unrelated clauses
 _CELL = re.compile(r"(?P<yes>yes|true|on|✓|✔|✅|x)|(?P<no>no|none|false|off|never|not included|✗|✘|❌|[-–—])", re.IGNORECASE)
-_EXCEPT = re.compile(r"\b(?:but not|except(?: for)?|excluding|apart from|other than)\s+([^.;,\n]{3,80})", re.IGNORECASE)
+_EXCEPT = re.compile(r"\b(?:but not|except(?: for)?|excluding|apart from|other than)\s+([^.;,\n]{3,80})"
+                     r"|\b(?:but|and|though|or) (?:no|without)\s+((?:an?\s+|any\s+)?[\w-]+)"
+                     r"|,\s*(?:and\s+)?not\s+((?!only\b|(?:\w+\s+){0,2}?[€£$]?\d)[^.;,\n]{3,80})", re.IGNORECASE)
+_NEITHER = re.compile(r"\bneither\b([^.;\n]{1,80}?),?\s+nor\b", re.IGNORECASE)
+_VERB = re.compile(r"\b(?:is|are|was|were|do|does|did|has|have|can|may|must|will|should)\b", re.IGNORECASE)
+_ELLIPSIS = re.compile(rf"{_VERB.pattern}(?:\s+not|n[’']t)?\W*$", re.IGNORECASE)
 # "Do not cut it before it is cold" is "cut it after it is cold".
 _NOT_BEFORE = re.compile(r"\b(?:not|never|cannot|\w+n[’']t)\b(?P<x>[^.;\n]{0,80}?)\b(?:before|until)\b(?!\s+(?:\w+\s+)?\d)", re.IGNORECASE)
 # Before a number these are part of the limit, which is compared with the value.
 _AT_NUMBER = re.compile(r"\b(?:before|prior to|after|following|since|until|till|by|from|(?:larger|longer|higher|smaller|shorter|lower|earlier|later)"
                         r" than)\s+(?=(?:[\w€£$]+\s+){0,2}?[€£$]?\d)", re.IGNORECASE)
+_COMPARED = re.compile(r"\d\s*(?:%|[\w€£$]+)\s+(?:(?P<up>more|higher|greater|larger|longer|heavier|taller|faster|later|older|above|up)|"
+                       r"(?P<down>less|fewer|lower|smaller|shorter|lighter|slower|earlier|younger|below|down))\b", re.IGNORECASE)
 _OPPOSITES = [tuple(re.compile(rf"\b(?:{x})\b", re.IGNORECASE) for x in pair) for pair in (
     (r"before|prior to", r"after|afterwards|following|since"),
     (r"r[io]se[sn]?|rising|increas\w+|gr[eo]w\w*|went up|(?:higher|heavier|longer|larger)(?! than)",
@@ -38,6 +46,7 @@ _OPPOSITES = [tuple(re.compile(rf"\b(?:{x})\b", re.IGNORECASE) for x in pair) fo
     (r"first|earliest", r"last|latest"),
     (r"add(?:s|ed|ing)?|introduc\w+", r"remov\w+|drop(?:s|ped)?|discontinu\w+|delet\w+"),
     (r"every|all|always|any", r"first|last|some|most|sometimes|often|usually|few"),
+    (r"anywhere|everywhere|any(?:one|body|time)|every(?:one|body)|always|all|any|every", r"only"),
     (r"opens|opened|opening", r"closes|closing|close"),
     (r"arriv\w+", r"depart\w*|leaves?"),
 )]
@@ -52,6 +61,20 @@ _TOPICS = [frozenset(stem(w) for w in x.split()) for x in (
 
 def same_topic(word: str, known: frozenset[str] | set[str]) -> bool:
     return any(word in t and t & known for t in _TOPICS)
+
+
+def _parts(text: str) -> list[tuple[frozenset[str], str]]:
+    """The words and the text of every clause. "Cards are accepted, cheques are not": the second one means "are not accepted"."""
+    out: list[tuple[frozenset[str], str]] = []
+    said: frozenset[str] = frozenset()
+    for a, b in clauses(text):
+        t = terms(text[a:b])
+        if out and _ELLIPSIS.search(text[a:b]):
+            t |= said
+        elif verb := _VERB.search(text[a:b]):
+            said = terms(text[a + verb.end():b])
+        out.append((t, text[a:b]))
+    return out
 
 
 def _plain(text: str) -> str:
@@ -80,7 +103,7 @@ def _excepted(claim: str, source: str) -> str:
         return ""
     said = terms(claim)
     for m in _EXCEPT.finditer(source):
-        t = terms(m.group(1)) - terms(source[:m.start()] + source[m.end():])
+        t = terms(m.group(1) or m.group(2) or m.group(3)) - terms(source[:m.start()] + source[m.end():])
         if t and t <= said:
             return "the passage excludes this"
     return ""
@@ -118,8 +141,12 @@ def reversals(said: str, other: str) -> int:
 
 
 def _other_limit(claim: str, source: str) -> str:
-    """ "over 16" where the passage says "under 16"."""
+    """ "over 16" where the passage says "under 16", "6 percent less than" where it says "6 percent more than"."""
     theirs = quantities(source)
+    for m in _COMPARED.finditer(claim):
+        ways = {x.lastgroup for x in _COMPARED.finditer(source) if x.group(0).split()[0] == m.group(0).split()[0]}
+        if ways and m.lastgroup not in ways:
+            return f"“{m.group(0)}” is not what the passage says"
     for q in quantities(claim):
         limits = [x.limit for x in theirs if same(q, x)]
         if q.limit and limits and all(x and x != q.limit for x in limits):
@@ -130,9 +157,11 @@ def _other_limit(claim: str, source: str) -> str:
 def contradiction(claim: str, source: str) -> str:
     """Why ``claim`` seems to say the opposite of ``source``, or an empty string."""
     limit = _other_limit(claim, source)
+    source = _PAIR.sub(r"\1 = ", source)
     if mixed := _excepted(claim, source) or _mixed_up(claim, source):
         return mixed
-    parts = [(terms(source[a:b]), source[a:b]) for a, b in clauses(source)]
+    claim, source = (_NEITHER.sub(lambda m: f"not{m.group(1)}, not", x) for x in (claim, source))
+    parts = _parts(source)
     for a, b in clauses(claim):
         said = claim[a:b]
         t = terms(said) - _UNTOLD

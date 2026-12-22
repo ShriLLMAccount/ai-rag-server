@@ -45,6 +45,11 @@ _MULTI = re.compile(_FREE + r"v?\d+(?:\.\d+){2,}|" + _FREE + r"\d+(?:[:/-]\d+)+(
 _NUMBER = re.compile(r"(?P<cur>[€£$¥])?\s?(?P<sign>(?<![\w.,)\]%°-])[-−](?=\d))?" + _FREE.replace("(?<!", "(?<!") +
                      r"(?P<n>\d+(?:\.\d+)?)(?:\s?(?P<scale>k|thousand|million|bn|billion)(?![A-Za-z0-9_]))?"
                      r"(?P<sep>[\s-]?\s?)(?P<unit>%|per cent\b|km/h|°\s?[CF]?|[€£$¥]|[A-Za-zµ]+)?", re.IGNORECASE)
+_ELIDED = re.compile(r"(?:,|\s+and|\s+or)\s+(?:[^\W\d]+\s+){1,4}(?:for|at|to|by|after|within|about|only|costs?|takes?)\s+")
+UNIT_WORDS = frozenset(stem(u) for u in _UNITS if len(u) > 2)
+_SMALLER = re.compile(r"\s*(?:,|and)?\s*")
+_HALF = re.compile(r"\bhalf an? (?P<unit>[A-Za-z]+)\b", re.IGNORECASE)
+_IN_YEAR = re.compile(r"\b(?:in|since|until|till|from|by|before|after|around|about|year|early|late|to|and|between)\s+$", re.IGNORECASE)
 _ONE = re.compile(r"\bone (?P<unit>[A-Za-z]+)\b", re.IGNORECASE)
 _SCALE = {"k": 1e3, "thousand": 1e3, "million": 1e6, "bn": 1e9, "billion": 1e9}
 _NOT_COUNTED = frozenset("""more less fewer other another another's ago long old time times later earlier each per or and to of in
@@ -81,11 +86,12 @@ class Quantity:
     per: str = ""        # "60 requests per minute", "400 euros a day": the word after "per"
     limit: str = ""      # "up" for "at least 5", "over 5", "after 11:00"; "down" for "at most 5", "until 11:00"
     counts: bool = False # ``word`` is what is counted ("five attempts"), not a label before the number
+    year: bool = False   # "built in 1890"
     ranged: bool = False # one end of "from 9:00 to 17:00", "between 10 and 12"
 
 
 def _canon(x: float) -> str:
-    return str(int(x)) if x == int(x) and abs(x) < 1e15 else f"{x:.10g}"
+    return str(int(x)) if abs(x) < 1e15 and x == int(x) else f"{x:.10g}"  # (a number of 400 digits is infinite)
 
 
 UNIT = "|".join(re.escape(u) for u in sorted(_UNITS, key=len, reverse=True))
@@ -187,6 +193,22 @@ def readable(text: str) -> str:
 def _finish(found: list[Quantity], text: str, hint: str) -> tuple[Quantity, ...]:
     """In the order of the text, with what stands around each value."""
     found.sort(key=lambda q: q.span)
+    for i, (a, b) in enumerate(zip(found, found[1:], strict=False)):  # "from 85 to 95 pounds"
+        if b.kind and not (a.kind or a.word or a.mild) and isinstance(a.value, float) and isinstance(b.value, float) \
+                and re.fullmatch(r"[\d.]*[1-9][\d.]*", b.raw) and re.fullmatch(r"\s*(?:to|or|and|[-–])\s*[€£$¥]?", text[a.span[1]:b.span[0]]):
+            found[i] = replace(a, kind=b.kind, value=round(a.value * b.value / float(b.raw), 9))
+    i = 0
+    while i + 1 < len(found):  # "1 h 40 min", "2 hours and 15 minutes"
+        a, b = found[i], found[i + 1]
+        if a.kind == b.kind == "duration" and a.word == b.word == "" and _SMALLER.fullmatch(text[a.span[1]:b.span[0]]) \
+                and a.value >= 3600 and b.value < 3600:  # type: ignore[operator]
+            found[i:i + 2] = [replace(a, value=round(a.value + b.value, 9), raw=f"{a.raw}:{b.raw}", span=(a.span[0], b.span[1]))]  # type: ignore[operator]
+        i += 1
+    for i, (a, b) in enumerate(zip(found, found[1:], strict=False)):  # "covered for five years, the battery for two."
+        if a.kind in ("duration", "months", "mass", "length", "eur", "gbp", "usd", "share") and not (b.kind or b.word or b.mild) \
+                and isinstance(a.value, float) and isinstance(b.value, float) and re.fullmatch(r"[\d.]*[1-9][\d.]*", a.raw) \
+                and _ELIDED.fullmatch(text[a.span[1]:b.span[0]]) and re.match(r"\s*(?:[.,;)]|$)", text[b.span[1]:]):
+            found[i + 1] = replace(b, kind=a.kind, value=round(b.value * a.value / float(a.raw), 9))
     ranged = {i for i, (a, b) in enumerate(zip(found, found[1:], strict=False)) if a.kind == b.kind
               and re.fullmatch(r"\s*(?:to|until|till|through|and|[-–])\s*(?:\w+day,?\s*)?[€£$¥]?", text[a.span[1]:b.span[0]])}
     return tuple(replace(q, per=_per(text[q.span[1]:q.span[1] + 60]), ranged=i in ranged or i - 1 in ranged,
@@ -284,20 +306,26 @@ def quantities(text: str, hint: str = "") -> tuple[Quantity, ...]:
         counted = word if word.isalpha() and word not in STOP and word not in _NOT_COUNTED and m.group("sep") is not None else ""
         before = re.search(r"([A-Za-z]+)[\s\"'`]*(?:[:=]\s*[\"']?|\s)$", t[max(0, m.start() - 40):m.start()]) if not counted else None
         label = counted or (before.group(1).lower() if before and before.group(1).lower() not in STOP else "")
+        old = 1000 <= x < 1900 and x == int(x) and not counted and _IN_YEAR.search(t[max(0, m.start() - 20):m.start("n")])
         out.append(Quantity(x, "", stem(label) if label else "", _canon(x), False, (start, end),
-                            counts=bool(re.search("[^s]s$", counted))))
+                            counts=bool(re.search("[^s]s$", counted)), year=bool(old)))
     for m in _ONE.finditer(t):
         w = m.group("unit").lower()
         kind, factor = _UNITS.get(w, ("", 1.0))
         if kind or (w not in STOP and w not in _NOT_COUNTED):
             out.append(Quantity(factor, kind, "" if kind else stem(w), "1", not kind,
                                 (m.start(), m.end() if kind else m.start() + 3)))
+    for m in _HALF.finditer(t):
+        w = m.group("unit").lower()
+        kind, factor = _UNITS.get(w, ("", 1.0))
+        if kind or (w not in STOP and w not in _NOT_COUNTED):
+            out.append(Quantity(0.5 * factor, kind, "" if kind else stem(w), "0.5", False, m.span()))
     return _finish(out, full, hint)
 
 
 def _hint_unit(hint: str) -> tuple[str, float] | None:
     """The unit in "Length (m)", "Price in EUR", "Weight kg"; a bare word such as "Day" is a name, not a unit."""
-    for w in re.findall(r"[([]\s*([^)\]]+?)\s*[)\]]|\bin\s+([A-Za-z%€£$]+)\s*$|\s([a-zµ%€£$]{1,3})\s*$", hint):
+    for w in re.findall(r"[([]\s*([^)\]]+?)\s*[)\]]|\bin\s+([A-Za-z%€£$]+)\s*$|\s([a-zµ%€£$]{1,3})\s*$|_([A-Za-z]+)\s*$", hint):
         name = next(x for x in w if x)
         if unit := _UNITS.get(name.lower()):
             return unit
@@ -308,8 +336,20 @@ def _hint_unit(hint: str) -> tuple[str, float] | None:
     return None
 
 
+_RHYTHM = re.compile(r"\b(?:every|each)\s+(hour|day|night|morning|evening|week|month|quarter|year)\b"
+                     r"|\b(hour|dai|night|week|month|quarter|year|annual)(?:ly|ily)\b|\b(dai)ly\b", re.IGNORECASE)
+_SAME_RHYTHM = {"dai": "day", "night": "day", "morning": "day", "evening": "day", "annual": "year"}
+
+
+def rhythm(text: str) -> frozenset[str]:
+    """How often: "hourly", "every night" -> hour, day."""
+    found = {next(x for x in m.groups() if x).lower() for m in _RHYTHM.finditer(text)}
+    return frozenset(_SAME_RHYTHM.get(w, w) for w in found)
+
+
 def is_year(q: Quantity) -> bool:
-    return q.kind == "" and isinstance(q.value, float) and 1900 <= q.value <= 2099 and q.value == int(q.value)
+    """1900 to 2099, or an earlier one after a word such as "in"."""
+    return q.kind == "" and isinstance(q.value, float) and (1900 <= q.value <= 2099 or q.year) and q.value == int(q.value)
 
 
 def same(claim: Quantity, source: Quantity, source_terms: frozenset[str] = frozenset()) -> bool:

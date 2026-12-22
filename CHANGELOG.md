@@ -25,7 +25,9 @@ measuring how often they are right. Evidence and limits: `docs/rc4/`.
   were not redacted before indexing; a failed re-index lost the old index; prompts could exceed small context windows.
 - Answers that a provider ended with an error or a content filter were stored as complete.
 - Moving quickly between pages could draw the chat page twice, so that a button acted on the wrong copy (present since RC1).
-- 28 defects that two separate reviews found in RC4 itself, corrected before the held-out measurement.
+- 54 findings that three separate-context reviews made in RC4 itself, corrected before the held-out results were looked at. Among them:
+  part of a private key could be shown at the cut of a long attachment, a key without its end was not redacted, a hanging request
+  blocked the menu, and a command cancelled while it ended was stored as completed.
 
 ### Changed
 - Keyword search matches regular word forms. The default hash vectors only fill up keyword results; they no longer reorder

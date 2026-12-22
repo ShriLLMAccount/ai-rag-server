@@ -113,13 +113,16 @@ class Source:
         self.injected = _injected_lines(lines)
         skip = set(self.injected)
         tables = _open_tables(lines)
-        prose = _prose_blocks(lines, skip, tables) if self.is_prose else {}
+        columns = _columns(lines) if self.is_prose else {}
+        prose = _prose_blocks(lines, skip, tables | columns.keys()) if self.is_prose else {}
         for name in ("title", "symbol", "path"):
             if _injected_lines([getattr(self, name)]):
                 setattr(self, name, "")
         head = ""
         header = ""
         done = -1
+        nested: list[tuple[int, str]] = []  # YAML: (indentation, key) of what the line is inside of
+        yaml = self.path.endswith((".yaml", ".yml"))
         for i, ln in enumerate(lines):
             if i in prose:
                 self._add_prose(lines, i, prose[i], head, skip)
@@ -130,7 +133,14 @@ class Source:
             s = ln.strip()
             if i in skip:
                 continue
-            if re.match(r"#{1,6}\s", s) or (re.fullmatch(r"\[[^\]]+\]", s)):
+            if yaml and s:
+                deep = len(ln) - len(ln.lstrip())
+                nested = [x for x in nested if x[0] < deep]
+                head = " ".join(k for _, k in nested)
+                if re.fullmatch(r"[\w.\"'-]+:", s):
+                    nested.append((deep, s))
+                    continue
+            elif re.match(r"#{1,6}\s", s) or (re.fullmatch(r"\[[^\]]+\]", s)):
                 head = s
             is_row = s.startswith("|") or i in tables or ("," in s and self.path.endswith((".csv", ".tsv")))
             if is_row and not header:
@@ -142,7 +152,8 @@ class Source:
             around = [lines[j] for j in ([i] if is_row else [i - 1, i, i + 1])
                       if 0 <= j < len(lines) and j not in skip]
             row_header = header if is_row and s != header else ""
-            self.passages.append(Passage(i, ln, "\n".join([head, row_header, *around]), head, row_header))
+            over = f"{head} {columns[i]}".strip() if i in columns else head
+            self.passages.append(Passage(i, ln, "\n".join([over, row_header, *around]), over, row_header))
 
     def _add_prose(self, lines: list[str], first: int, last: int, head: str, skip: set[int]) -> None:
         """The sentences of a paragraph, which can run over several lines, or one list item."""
@@ -152,7 +163,10 @@ class Source:
         texts = [re.sub(r"\s*\n\s*", " ", block[a:b]).strip() for a, b in spans]
         before = [lines[first - 1]] if first and first - 1 not in skip else []
         after = [lines[last + 1]] if last + 1 < len(lines) and last + 1 not in skip else []
+        topic = _TOPIC.match(texts[0]) if len(texts) > 1 else None
         for k, (a, b) in enumerate(spans):
+            if k == 1 and topic:
+                head = f"{head} {topic.group(1)}".strip()
             around = [*(before if k < 2 else []), *texts[max(0, k - 2):k + 3], *(after if k > len(spans) - 3 else [])]
             self.passages.append(Passage(first + block.count("\n", 0, a), texts[k], "\n".join([head, "", *around]), head, "",
                                          first + block.count("\n", 0, b)))
@@ -169,6 +183,7 @@ class Source:
         return [self.start_line + p.line, self.start_line + max(p.line, p.last)] if self.start_line else None
 
 
+_TOPIC = re.compile(r"\W*(\w[^:.!?\n]{1,40}):\s")  # "Aloe: likes full sun. Water every three weeks."
 _SETTING = re.compile(r"\s*[\w.-]{1,60}\s*=\s*\S|\s*\w+_\w+:\s*\S")  # max_attempts = 14
 
 
@@ -213,6 +228,24 @@ def _open_tables(lines: list[str]) -> set[int]:
             while j < len(lines) and "|" in lines[j]:
                 j += 1
             out |= set(range(i - 1, j))
+    return out
+
+
+def _columns(lines: list[str]) -> dict[int, str]:
+    """Lines of paragraphs that are laid out with spaces ("Every day     08:30 - 16:00"), each with the line that stands over
+    them. Every such line is a statement of its own; read as running text, the times of one would belong to the next."""
+    out: dict[int, str] = {}
+    i = 0
+    while i < len(lines):
+        j = i
+        while j < len(lines) and lines[j].strip():
+            j += 1
+        block = range(i, j)
+        if sum(1 for k in block if re.search(r"\S {3,}\S", lines[k])) > 1:
+            deep = [len(lines[k]) - len(lines[k].lstrip()) for k in block]
+            over = lines[i].strip() if len(deep) > 1 and deep[0] < min(deep[1:]) else ""
+            out |= {k: over if k > i else "" for k in block}
+        i = max(j, i + 1)
     return out
 
 

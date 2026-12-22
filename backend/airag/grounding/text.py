@@ -57,6 +57,9 @@ def _trim(x: float | str) -> str:
     return str(int(f)) if f == int(f) and abs(f) < 1e15 else repr(f).rstrip("0")
 
 
+_TWICE = re.compile(r"\b(?:two|2) times(?=\s+(?:an?|per|every|each)\b)", re.IGNORECASE)
+
+
 @functools.lru_cache(maxsize=8192)
 def plain_numbers(text: str) -> str:
     """``text`` with numbers in one notation: ``2,314`` -> ``2314``, ``4,27`` -> ``4.27``, ``twenty-five`` -> ``25``."""
@@ -65,6 +68,7 @@ def plain_numbers(text: str) -> str:
             return str(_TENS[m.group(1).lower()] + (_ONES[m.group(2).lower()] if m.group(2) else 0))
         return str(_ONES[m.group(3).lower()]) if m.group(3).lower() != "one" else m.group(0)  # mostly a pronoun
 
+    text = _TWICE.sub("twice", text)
     text = _GROUPED.sub(lambda m: re.sub(r"\D", "", m.group(0)), text)
     text = _MILLIONS.sub(r"\1 million", _DECIMAL_COMMA.sub(r"\1.\2", text))
     text = _WORDNUM.sub(word, text)
@@ -149,19 +153,22 @@ def stem(w: str) -> str:
         return w[:-3] + "y"
     if len(w) > 8 and w.endswith(("able", "ible")):  # refundable, refunded
         return w[:-4]
+    if w.endswith(("oval", "ival", "ewal", "usal", "osal")):  # approval, approved
+        return w[:-2]
     for suf in ("ings", "ing", "edly", "ed", "ments", "ment", "ations", "ation", "es", "ly", "s"):
         if w.endswith(suf) and len(w) - len(suf) >= 3 and not (suf == "s" and w.endswith("ss")):
             base = w[: -len(suf)]
             if len(base) > 3 and base[-1] == base[-2] and base[-1] not in "aeiouls":
                 base = base[:-1]
             return base.removesuffix("e") if len(base) > 3 else base
-    return w.removesuffix("e") if len(w) > 4 else w
+    return w.removesuffix("e") if len(w) > 3 else w
 
 
 @functools.lru_cache(maxsize=16384)
 def terms(text: str) -> frozenset[str]:
     """Stemmed content words, with snake_case and camelCase split."""
     spaced = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", text).replace("_", " ")
+    spaced = re.sub(r"(?i)\b(min|max)\b", r"\1imum", spaced)  # min_version
     return frozenset(stem(w) for w in _WORD.findall(spaced) if w.lower() not in STOP and len(w) > 2)
 
 
@@ -248,7 +255,7 @@ def says_not_found(text: str) -> bool:
     return bool(_ABSTAIN.search(text))
 
 
-_REFERS_BACK = re.compile(r"\b(?:it|its|they|them|their|that|those|these|this|he|she|his|her|him|one|ones|same|(?<!is )(?<!are )there|else|"
+_REFERS_BACK = re.compile(r"\b(?:it|its|they|them|their|that|those|these|this|he|she|his|her|him|ones|(?:the|this|that|each|other|larger|smaller|newer|older) one|same|(?<!is )(?<!are )there|else|"
                           r"instead|former|latter|previous|above)\b", re.IGNORECASE)
 
 

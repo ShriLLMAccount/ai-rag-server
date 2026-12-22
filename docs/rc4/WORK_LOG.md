@@ -72,3 +72,34 @@ held-out split. **Areas.** Grounding rules (reviewer A), application, providers,
 
 **Effect on recorded development drafts** (168): shown right answers 34 → 33, shown wrong answers 20 → 18.
 **Tests.** 880 passed, 2 skipped (sandbox image not available here), both browser walkthroughs passed.
+
+## 7. Speed, memory and the real container (commits `cbfc398`, `0d05897`)
+
+**Objective.** RC3 against RC4 at 100 to 10,000 documents, long conversations, parallel chats and 100,000 vectors
+(PERFORMANCE_RESULTS.md); all tests on Python 3.11, 3.12 and 3.13, with real Docker containers for the sandbox.
+**Problem found.** One run on 3.11 failed: a command cancelled while its container was ending was stored as "completed" with exit
+code 137. The race exists since RC1. Fixed, with a test that forces the order of events.
+**Correction to an earlier figure.** The first measurement of 100,000 vectors (382–390 MB) included the program that generated
+them. In a fresh process it is 332 MB for both versions, which confirms the figure in the RC3 report.
+
+## 8. Third review and a new binding rule (commits `7341a10`, `38aa0fe`)
+
+**Objective.** Have the corrections of the second review checked with examples that nobody had worked with.
+**Result.** 12 findings (INDEPENDENT_REVIEW.md, "Third review"). The important one: 70 of the reviewer's 143 wrong statements were
+confirmed. The rules had been fitted to known examples.
+**Decision.** No thirteenth special case. One rule for what a value is about (`grounding/binding.py`), then fresh examples:
+5 of 56 wrong statements passed (20 with the special cases).
+**Second round.** The reviewer wrote 171 statements about new documents: 14 of 85 wrong ones passed (29 before). Its groups were
+corrected in general form, then 184 more statements were written: 14 of 92 wrong ones passed (19 before the corrections). So on new
+documents about one deliberately wrong statement in seven gets through. Those groups were corrected as well; after that no
+further sample was taken, and the held-out run decides.
+**Changed our mind.** Splitting at every semicolon was tried and dropped: "Entry is free for children; adults pay 4 euros" needs
+both halves. "Twice" as the number 2 was tried and dropped: "once a week, on Sundays" is right where the document says "on Sundays".
+**Also fixed.** A stemming error that kept "file" and "files" apart; the check is about twice as fast as before the round.
+**Effect on recorded development drafts** (168): shown right answers 33 as before, shown wrong ones 18 → 17.
+**Tests.** 1,274 passed and 2 expected failures (known gaps) on Python 3.13, both browser walkthroughs passed. The browser step for
+hanging requests never finishes on the old code (stopped after 300 s).
+**Problems on the way.** The first version was quadratic for hostile text (over 6 s, now below 1 s for 40,000 characters) and
+withheld lists of values in another order; both are tests now.
+**Effect on the 168 recorded development drafts:** shown right answers 33 → 33, shown wrong answers 18 → 17.
+**Tests.** 1,067 passed, both browser walkthroughs passed.

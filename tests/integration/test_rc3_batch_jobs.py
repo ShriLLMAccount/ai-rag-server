@@ -6,6 +6,8 @@ notebook-side script. Not run in a Kaggle or Colab notebook.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
 import re
 import time
@@ -94,6 +96,25 @@ def test_a_job_can_be_imported_only_once(app_ctx: Any, tmp_path: Path) -> None:
     again = client.post(f"/api/batch/jobs/{jid}/result", content=result, headers=h)
     assert again.status_code == 409 and "already imported" in again.json()["detail"]
     assert client.get(f"/api/batch/jobs/{jid}/file").status_code == 410      # no longer downloadable either
+
+
+def test_an_import_does_not_hold_up_other_requests(app_ctx: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The answer is checked against its sources during the import, which must not run on the event loop."""
+    client, ctx = app_ctx
+    _provider(ctx, ["public"])
+    _, body = _export(client)
+    jid = _job_id(body)
+    result = json.dumps(_run_notebook(tmp_path, client.get(f"/api/batch/jobs/{jid}/file").text))
+    original, on_loop = batch.import_result, []
+
+    def watched(*args: Any) -> Any:
+        with contextlib.suppress(RuntimeError):
+            on_loop.append(asyncio.get_running_loop())
+        return original(*args)
+
+    monkeypatch.setattr(batch, "import_result", watched)
+    assert client.post(f"/api/batch/jobs/{jid}/result", content=result).status_code == 200
+    assert on_loop == []
 
 
 def test_the_import_cannot_be_raced(app_ctx: Any, tmp_path: Path) -> None:

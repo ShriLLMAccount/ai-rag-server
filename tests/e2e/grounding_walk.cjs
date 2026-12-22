@@ -65,8 +65,11 @@ const EXPECTED = [/HTTP 401 GET .*\/api\/auth\/me$/, /Failed to load resource: .
     await page.evaluate(() => { location.hash = '#/code'; });
     await page.waitForTimeout(300);
     await page.evaluate(() => { location.hash = '#/reviews/new'; });
-    await page.waitForSelector('#view .tab-link.active', { timeout: 3000 });
-    release();
+    try {
+      await page.waitForSelector('#view .tab-link.active', { timeout: 3000 });
+    } finally {
+      release(); // otherwise closing the browser waits for this request for ever
+    }
     await page.waitForTimeout(300);
     if (await page.locator('#view .code-area').count()) throw new Error('the view that was left has drawn itself');
     await page.evaluate((id) => { location.hash = `#/chat/${id}`; }, CONVERSATION);

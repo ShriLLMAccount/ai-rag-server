@@ -9,7 +9,7 @@ For the next person or agent. Status and next step: [CURRENT_STATE.md](CURRENT_S
 | Topic | Code | Document |
 |---|---|---|
 | answer modes, precheck, drafting, streaming | `backend/airag/core/chat.py`, `core/prompt.py`, `grounding/modes.py` | [GROUNDING_ARCHITECTURE.md](GROUNDING_ARCHITECTURE.md) |
-| draft → checked answer | `grounding/answer.py` (start here: `ground`), `draft.py`, `verify.py`, `quantities.py`, `polarity.py`, `relevance.py` | the same |
+| draft → checked answer | `grounding/answer.py` (start here: `ground`), `draft.py`, `verify.py`, `binding.py` (what a value is about), `quantities.py`, `polarity.py`, `relevance.py` | the same |
 | sources, sentences, outdated, injected text | `grounding/evidence.py`, `conflicts.py`, `text.py` | [CITATION_SYSTEM.md](CITATION_SYSTEM.md) |
 | evidence panel | `frontend/static/js/evidence.js`, `chat.js` | the same |
 | evaluation | `scripts/grounding_*.py`, `tests/fixtures/grounding_eval/` | [EVALUATION_METHODOLOGY.md](EVALUATION_METHODOLOGY.md) |
@@ -34,6 +34,8 @@ drafts in seconds.
 
 * Tune on `dev` only. The held-out split has now been measured; once somebody reads it or tunes against it, a new one is
   needed. `heldout.sha256` notices changes, not reading.
+* Test every change of the check with statements about documents it has not seen, and write them before running it. Fitted to known
+  examples it looked right (0 errors) while 70 of 143 new wrong statements passed.
 * A rule that lets one more right answer through usually lets wrong ones through as well. Look at both numbers.
 * Do not show a score. A share of matching words is not a probability.
 * The draft of a strict answer must never reach the browser, the database or a log. Tests in

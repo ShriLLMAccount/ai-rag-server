@@ -23,8 +23,9 @@ _MONEY = re.compile(r"[$€£¥]|\b(?:pounds?|euros?|dollars?|pence|cents?|franc
 _SHARE = re.compile(r"%|\bper ?cent\b|\bhalf\b|\bthirds?\b|\bquarters?\b", re.IGNORECASE)
 _WHEN = re.compile(r"\b(?:(?:mon|tues|wednes|thurs|fri|satur|sun)days?|january|february|march|april|may|june|july|august|"
                    r"september|october|november|december|daily|weekly|monthly|yearly|annually|always|never|immediately|"
-                   r"noon|midnight|morning|evening|night)\b", re.IGNORECASE)
-_TIME = re.compile(r"\b\d{1,2}[:h]\d\d\b|\b\d{1,2}(?:\.\d\d)? ?[ap]\.?m\b|\b(?:19|20)\d\d\b|\b\d{1,2}/\d{1,2}\b|"
+                   r"noon|midnight|morning|evening|night)\b"
+                   r"|\b(?:after|before|during|until|once|as soon as) (?:an?|the|your|each|every|you|it|they|he|she)\b", re.IGNORECASE)
+_TIME = re.compile(r"\b\d{1,2}[:h]\d\d\b|\b\d{1,2}(?:\.\d\d)? ?[ap]\.?m\b|\b(?:1\d|20)\d\d\b|\b\d{1,2}/\d{1,2}\b|"
                    r"\b\d{4}-\d\d-\d\d\b|\b\d{1,2}\.\d{1,2}\.\d{2,4}\b|\b\d{1,2}(?:st|nd|rd|th)\b|"
                    r"(?:\b|_)(?:seconds?|minutes?|mins?|hours?|days?|weeks?|months?|quarters?|years?|date|time|"
                    r"jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)\b", re.IGNORECASE)
@@ -36,6 +37,7 @@ _SPLIT = re.compile(r"(?:,\s*(?:and\s+)?|\s+and\s+|[?;]\s+(?:and\s+)?)(?=(?:(?:i
                     r"(?:what|which|who|whom|whose|when|where|why|how)\b)", re.IGNORECASE)
 _ASKS = re.compile(r"(?:[\w'-]+\s+){0,3}?(?:what|which|who|whom|whose|when|where|why|how|is|are|was|were|do|does|did|can|"
                    r"could|may|must|should|will|has|have)\b", re.IGNORECASE)
+_HOW = re.compile(r"\bhow (?:old|heavy|far|fast|loud|warm|cold|hot|large|big|high|tall|wide|deep)\b", re.IGNORECASE)
 MAX_PARTS = 3
 
 
@@ -77,7 +79,8 @@ def has_kind(question: str, text: str, around: str) -> bool:
             return thing in terms(f"{text}\n{around}") or thing in ASKING or len(thing) < 3
         return True
     if re.search(r"\b(?:when|what (?:time|date|year|day)|until when|by when|which day)\b", q):
-        return _WHEN.search(text) is not None or (bool(numbers(text) - asked) and _TIME.search(text) is not None)
+        some = numbers(text) - asked or _IN_WORDS.search(text)
+        return _WHEN.search(text) is not None or (bool(some) and _TIME.search(text) is not None)
     return True
 
 
@@ -87,7 +90,7 @@ class Relevance:
     def __init__(self, question: str, sources: list[Source], *, earlier: str = "") -> None:
         # Codes ("SF-317") say most about what is asked.
         codes = {w for w in identifiers(question) if re.search(r"[A-Za-z]", w) and re.search(r"\d", w)}
-        self.words = (terms(question) - ASKING) | codes or (terms(earlier) - ASKING)
+        self.words = (terms(_HOW.sub(" ", question)) - ASKING) | codes or (terms(earlier) - ASKING)
         passages = [p.near_terms | terms(s.about) for s in sources for p in s.passages]
         n = len(passages)
         known = frozenset().union(*passages)

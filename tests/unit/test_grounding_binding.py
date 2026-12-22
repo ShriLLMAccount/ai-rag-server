@@ -12,7 +12,7 @@ import pytest
 
 from airag.grounding.binding import Slot, beats, segments, subject
 from airag.grounding.evidence import build_sources
-from airag.grounding.quantities import quantities, readable
+from airag.grounding.quantities import Quantity, quantities, readable, rhythm, same
 from airag.grounding.verify import SUPPORTED, Verifier
 
 GARDEN = ("The greenhouse is heated to 18 degrees in winter. The seed store is kept at 6 degrees. Tomatoes are sown "
@@ -247,7 +247,54 @@ def test_each_value_gets_its_part_of_the_sentence() -> None:
 
 
 @pytest.mark.parametrize(("text", "about"), [
-    ("Overdue books cost 20 cents a day.", {"overdu", "book"}), ("- max_attempts = 14", {"max", "attempt"}), ("In May it rains.", set()),
-    ("The south gate is closed.", {"south", "gate"}), ("Ines Harrow runs the workshop.", {"ine", "harrow"})])
+    ("Overdue books cost 20 cents a day.", {"overdu", "book"}), ("- max_attempts = 14", {"attempt"}), ("In May it rains.", set()),
+    ("The south gate is closed.", {"south", "gat"}), ("Ines Harrow runs the workshop.", {"ine", "harrow"})])
 def test_subject(text: str, about: set[str]) -> None:
     assert subject(text) == about
+
+
+@pytest.mark.parametrize(("text", "value", "kind"), [
+    ("1 h 40 min", 6000, "duration"), ("2 hours and 15 minutes", 8100, "duration"), ("half an hour", 1800, "duration"), ("half a year", 6, "months"),
+    ("half a tablet", 0.5, "")])
+def test_values_in_several_words(text: str, value: float, kind: str) -> None:
+    assert [(q.value, q.kind) for q in quantities(f"It takes {text}.")] == [(value, kind)]
+
+
+@pytest.mark.parametrize(("text", "kinds"), [
+    ("The fee rises from 85 to 95 pounds.", ["gbp", "gbp"]), ("The hull is covered for five years, the sails for two.", ["months", "months"]),
+    ("It weighs 5 kg and has 3 doors.", ["mass", ""]), ("The box weighs 5 kg and has 3.", ["mass", ""])])
+def test_a_unit_that_is_said_once_holds_for_both(text: str, kinds: list[str]) -> None:
+    assert [q.kind for q in quantities(text)] == kinds
+
+
+def test_years_before_1900() -> None:
+    built, closed = quantities("Built in 1788 and closed in 1911.")
+    assert (built.year, built.raw, closed.raw) == (True, "1788", "1911")
+    assert not quantities("It weighs 1788 grams.")[0].year and not quantities("in 1788 boxes")[0].year
+
+
+def test_how_often() -> None:
+    assert rhythm("hourly, every night, each year") == {"hour", "day", "year"} and not rhythm("20 cents a day")
+
+
+def test_the_unit_can_stand_in_the_name_of_a_column() -> None:
+    price: Quantity = quantities("40.00", "price_eur")[0]
+    assert price.kind == "eur" and same(quantities("40 euros")[0], price)
+
+
+def test_keys_of_a_yaml_file_belong_to_what_they_are_inside_of() -> None:
+    text = "cache:\n  enabled: false\n  store:\n    path: /tmp/x\nport: 80\n"
+    source = build_sources([{"n": 1, "document_id": "d", "path": "a.yaml", "title": "", "text": text, "start_line": 1}])[0]
+    assert [(p.head, p.text.strip()) for p in source.passages] == [
+        ("cache:", "enabled: false"), ("cache: store:", "path: /tmp/x"), ("", "port: 80")]
+
+
+def test_lines_laid_out_with_spaces_are_separate_statements() -> None:
+    text = ("Summer season\n  Every day        06:45 - 20:15\n  Mondays          from 11:00\n\n"
+            "Winter season\n  Every day        08:30 - 16:00\n  Christmas        closed\n\nAn ordinary\nparagraph.")
+    source = build_sources([{"n": 1, "document_id": "d", "path": "hours.txt", "title": "", "text": text, "start_line": 1}])[0]
+    assert [p.head for p in source.passages] == ["", "Summer season", "Summer season", "", "Winter season", "Winter season", ""]
+    assert source.passages[-1].text == "An ordinary paragraph."
+    check = Verifier("When does it close?", [source]).check
+    assert check("In winter it is open until 16:00 every day.").claims[0].status == SUPPORTED
+    assert check("In summer it is open until 16:00 every day.").claims[0].status != SUPPORTED

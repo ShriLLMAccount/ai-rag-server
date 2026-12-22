@@ -19,15 +19,17 @@ from __future__ import annotations
 
 import bisect
 import re
+from collections import Counter
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from .binding import Slot, beaten, segments, subject, tokens
+from .binding import Slot, beaten, beats, segments, subject, tokens, was_changed
 from .evidence import Passage, Source
 from .markers import find_markers, strip_markers
 from .polarity import cell_disagrees, contradiction, reversals, same_topic
 from .quantities import (
     UNIT,
+    UNIT_WORDS,
     Date,
     Quantity,
     comparable,
@@ -36,6 +38,7 @@ from .quantities import (
     per_words,
     quantities,
     readable,
+    rhythm,
     same,
     show_digits,
     weekdays,
@@ -86,8 +89,9 @@ _PEOPLE = frozenset("""employees users customers guests visitors members people 
 everyone drivers players readers developers administrators admins managers owners parents patients clients""".split())
 # Words that name no topic: "the limit is 5 MB", "it takes 3 days". What they say is in the value.
 _SAYS_LITTLE = frozenset(stem(w) for w in """maximum minimum limit size amount number total rate value duration period length
-sum time cost costs price take takes last lasts set equal equals allow allowed require required need needed available possible
+sum time cost costs price take takes last lasts set equal equals allow allowed require required need needed available possible default
 """.split())
+_DESCRIBED = re.compile(r"\b(?:[Tt]he|[Aa]n?|[Oo]ur|[Tt]heir|[Ii]ts)\s+((?:[a-z][\w-]*\s+){1,3})(?=[A-Z][a-z])")
 _TIME_WORDS = frozenset(stem(w) for w in "hour hourly day daily week weekly month monthly year yearly annual annually annum".split())
 _PHRASE = re.compile(r"(?<![\w.])[A-Z][\w'’&-]*(?:[ \t]+(?:[A-Z][\w'’&-]*|\d{1,4}[A-Za-z]?\b(?![.,:]\d)))*")
 _RULE = re.compile(r"\|?[\s:|-]*-[\s:|-]*")  # |---|---|
@@ -198,6 +202,24 @@ def _marks(q: Quantity) -> frozenset[str]:
     return frozenset({f"#{q.raw}", f"#{q.raw}:{q.limit}"} if q.limit else {f"#{q.raw}"})
 
 
+def _statements(text: str) -> list[str]:
+    """A passage can be a list item with several sentences. A semicolon separates statements as well, and so does a comma
+    between two of the same build ("the walnut loaf contains nuts, the seeded loaf contains sesame")."""
+    out: list[str] = []
+    for t in re.split(r"(?<=[.;])\s+(?=\S+\s+\S+\s+\S)", text):
+        parts = re.split(r",\s+(?:(?:and|but|while|whereas)\s+)?", t)
+        for i, x in enumerate(parts):
+            if i and not (len(terms(x)) > 2 and len(terms(x) & terms(parts[i - 1])) > 1):
+                out[-1] += f", {x}"
+            elif x.strip():
+                out.append(x)
+    return out or [text]
+
+
+_SUPERLATIVE = re.compile(r"\b(?!guest|request|test|rest|west|forest|interest|harvest|chest|quest|nest|pest|vest|honest|modest)[a-z]{2,}est\b|\b(?:most|least)\b",
+                          re.IGNORECASE)
+
+
 def _sizes(text: str) -> set[tuple[str, str]]:
     return {(n, m.group(2).lower()) for m in _SIZE.finditer(text) for n in numbers(m.group(1))}
 
@@ -250,11 +272,17 @@ class Verifier:
         self._own_of: dict[int, str] = {}
         self._slots_of: dict[int, list[tuple[Quantity, Slot]]] = {}
         self._names_of: dict[int, list[tuple[str, tuple[str, ...], Slot]]] = {}
+        self._keys_of: dict[int, set[str]] = {}
+        self._checked: dict[tuple[str, tuple[int, ...]], tuple[Any, ...]] = {}
+        self._sorted: dict[tuple[str, tuple[str, ...]], list[tuple[str, Slot]]] = {}
         self._whole_of: dict[int, frozenset[str]] = {}
         self._document: dict[str, list[tuple[Source, Passage]]] = {}
         self._others: dict[tuple[str, Quantity], list[tuple[Quantity, Slot]]] = {}
         self._known = [q for s in sources for p in s.passages for q in self._quantities(p)]
         self._known += [q for s in sources for q in self.quantities(f"{s.title} . {s.symbol}")]
+
+        # In how many passages a word stands: "showers" tells more than "hut" about where to look.
+        self._found_in = Counter(w for s in sources for p in s.passages for w in p.terms)
 
         self.q_numbers = self.quantities(asked)
         self._q_raw = set(numbers(asked))
@@ -406,6 +434,10 @@ class Verifier:
         for i, (q, (a, b)) in enumerate(zip(qs, segments(shown, [q.span for q in qs]), strict=True)):
             near = frozenset().union(*(m for j, m in enumerate(marks) if j != i and a <= qs[j].span[0] < b))
             own = self._tok(rest[a:b]) | near
+            if a and len(terms(rest[a:q.span[0]])) < 2:  # "Backups are written at 01:15 and kept for 35 days": who or what?
+                own |= subject(rest[rest.rfind(";", 0, a) + 1:a])
+            if was_changed(rest[a:q.span[0]]):
+                own |= {"~former"}
             # What stands before the part counts for it, too ("9 hours, or 14 in eco mode"), what follows does not.
             before = self._tok(rest[:a]).union(*(m for j, m in enumerate(marks) if qs[j].span[0] < a))
             out.append((q, Slot(own, own | before | around)))
@@ -489,6 +521,14 @@ class Verifier:
                                    for p in x.passages if not p.text.lstrip().startswith("#")]
         return self._document[key]
 
+    def _other_names(self, s: Source, sort: tuple[str, ...]) -> list[tuple[str, Slot]]:
+        """All names of one sort in the document, wherever they stand."""
+        key = (s.document_id or s.path or str(s.n), sort)
+        if key not in self._sorted:
+            self._sorted[key] = [(n, slot) for x, y in self._same_document(s) for n, k, slot in self._name_slots(x, y)
+                                 if k[-len(sort):] == sort][:MAX_RIVALS]
+        return self._sorted[key]
+
     def _agrees(self, q: Quantity, x: Quantity, s: Source, p: Passage) -> bool:
         """The same quantity, including what it is counted per."""
         if not same(q, x, p.terms):
@@ -503,16 +543,39 @@ class Verifier:
                                  if comparable(q, y) and not self._agrees(q, y, x, p)][:MAX_RIVALS]
         return self._others[key]
 
+    @staticmethod
+    def _keys(q: Quantity) -> set[str]:
+        """Two quantities that are the same, or almost, have one of these in common. Most passages have none of them,
+        which is quicker to see than to compare every value with every other."""
+        if isinstance(q.value, Date):
+            return {f"month {q.value.month}"}
+        if isinstance(q.value, str):
+            return {q.raw, q.value}
+        factor = {"cent": 0.01}.get(q.kind, 1.0)
+        return {q.raw, f"{q.value * factor:.5g}"}
+
+    def _passage_keys(self, s: Source, p: Passage) -> set[str]:
+        if id(p) not in self._keys_of:
+            found = (*self._quantities(p), *self.quantities(f"{p.header}\n{p.head}"))
+            years = {str(x.value.year) for x in found if isinstance(x.value, Date)}
+            self._keys_of[id(p)] = years.union(numbers(f"{p.near} {s.about}"), *(self._keys(x) for x in found))
+        return self._keys_of[id(p)]
+
     # -- does this passage state it? ------------------------------------------------------------------------------
     def _states_number(self, s: Source, p: Passage, q: Quantity, said: _Said) -> str | None:
         """None: the passage does not have this quantity. "": it states it. Otherwise: why it does not."""
+        if self._keys(q).isdisjoint(self._passage_keys(s, p)):
+            return None
         have = self._slots(s, p)
         xs = [(x, slot) for x, slot in have if self._agrees(q, x, s, p)]
         if not xs:
             if other := next((x for x, _ in have if x.per and same(q, x, p.terms)), None):
                 return f"source {s.n} gives {q.raw} per {other.per}"
             context = numbers(f"{p.head} {p.header} {s.about}")
-            year = is_year(q) and (q.raw in numbers(p.near) or any(isinstance(x.value, Date) and str(x.value.year) == q.raw for x, _ in have))
+            # The year of a neighbouring sentence only tells when something else was so ("In 2022 it sold 400").
+            year = is_year(q) and (any(isinstance(x.value, Date) and str(x.value.year) == q.raw for x, _ in have) or (
+                q.raw in numbers(p.near) and refers_back(p.text)
+                and any(not is_year(o) and any(same(o, x, p.terms) for x, _ in have) for o in said.numbers)))
             named = not q.kind and q.raw in context or any(same(q, x) for x in self.quantities(f"{p.header}\n{p.head}"))
             return "" if year or named else None
         part, words = said.part(q)
@@ -553,6 +616,7 @@ class Verifier:
         if not p.cells and refers_back(" ".join(text.split()[:4])):
             return ""
         theirs = self._tok(p.cells[0][1]) if p.cells else subject(text)
+        theirs = theirs - UNIT_WORDS or theirs  # HEARTBEAT_SECONDS = 15
         mine = subject(part) or subject(said.text)
         if not theirs or not mine or theirs & (said.tokens | self._asked) or not mine & self._all_terms:
             return ""
@@ -560,6 +624,8 @@ class Verifier:
 
     def _states_word(self, s: Source, p: Passage, w: str, said: _Said) -> str | None:
         """The same for a name or code."""
+        if w not in self._own(s, p) and w not in p.near_low:
+            return None
         clause = said.clause_of(w)
         if not self._has_word(self._own(s, p), w):
             # The line of code next to a name belongs to it, a sentence only if it says so ("It weighs 84 kg").
@@ -575,15 +641,13 @@ class Verifier:
         if not mine:
             whole = self._tok(p.text) | frozenset().union(*(_marks(q) for q in self._quantities(p)))
             mine = [Slot(whole, whole | self._around(s, p))]
-        rivals = [(n, slot) for x, y in self._same_document(s) for n, k, slot in self._name_slots(x, y)
-                  if k[-len(sort):] == sort and not self._has_word(n, name) and not self._has_word(name, n)
-                  and not self._has_word(clause.lower(), n)][:MAX_RIVALS]
-        why = ""
+        low, why = clause.lower(), ""
         for m in mine:
-            better = beaten(m, (slot for _, slot in rivals), words, frozenset())
-            if better is None:
+            better = next((n for n, slot in self._other_names(s, sort) if beats(slot, m, words, frozenset()) and not (
+                self._has_word(n, name) or self._has_word(name, n) or self._has_word(low, n))), "")
+            if not better:
                 return ""
-            why = next(n for n, slot in rivals if slot is better)
+            why = better
         return f"source {s.n} says this about {why}, not about {w}"
 
     def _wrong_column(self, p: Passage, q: Quantity, said: _Said) -> str:
@@ -645,7 +709,8 @@ class Verifier:
                         problems.append(f"source {s.n} does not state this about {', '.join(miss)}")
                         continue
                 rank = (3.0 * len(got_n) + 2.0 * len(got_w) + (0.75 if s.n in cited else 0.0)
-                        + len(said.terms & (p.near_terms | about)) / n + 0.5 * len(said.terms & p.terms) / n)
+                        + len(said.terms & (p.near_terms | about)) / n
+                        + 0.5 * sum(1 + 0.5 / self._found_in[w] for w in said.terms & p.terms) / n)
                 if best is None or rank > best[0]:
                     best = (rank, s, p, got_n, got_w)
         return best[1:] if best else None
@@ -750,17 +815,23 @@ class Verifier:
         doubt = ""
         new = sorted(w for w in said.terms - self._all_terms - self.q_terms - _SAYS_LITTLE if not same_topic(w, self._all_terms))
         # After the last value a new word is no other way to say it, but a detail ("rest for 12 hours in the fridge").
-        tail = terms(without_values(plain, said.numbers)[said.numbers[-1].span[1]:]) & set(new) if said.numbers and not code else ()
+        tail = terms(without_values(plain, said.numbers)[said.numbers[-1].span[1]:]) & set(new) if said.numbers and not code else set()
+        # Neither is one that says who somebody is ("the sculptor Edda Falk").
+        tail |= {w for x in _DESCRIBED.findall(plain) for w in terms(x) & set(new)}
         if tail or len(new) > (MAX_NEW_WITH_FACTS if facts else MAX_NEW) * size:
             doubt = "not in the sources: " + ", ".join(new[:4])
-        elif not code and (other := self._said_of_another(said, used)):
+        elif not code and (other := self._said_of_another(said, used) or self._denied_elsewhere(said, used)):
             doubt = other
+        elif not facts and not code and (loose := self._loose(said, used)):
+            doubt = "said of something else: " + ", ".join(loose[:4])
         elif from_question:
             doubt = "taken from the question or added, not from the sources: " + ", ".join(from_question[:4])
         elif cover < (COVER_WITH_FACTS if facts else COVER_WITHOUT_FACTS):
             doubt = "only part of this sentence matches the sources"
         elif days:
             doubt = "the passage names other days"
+        elif not code and (other := self._other_degree(plain, used)):
+            doubt = other
         elif not code:
             # Of a table row, "no" in one column says nothing about the others.
             stated = [f"{h}: {c}" for _, p in used for h, c in p.cells[1:]] + [p.text for _, p in used if not p.cells]
@@ -804,6 +875,44 @@ class Verifier:
                 return f"source {s.n} says this about “{' '.join(p.text.split()[:4]).strip(' |')} …”"
         return ""
 
+    @staticmethod
+    def _other_degree(plain: str, used: list[tuple[Source, Passage]]) -> str:
+        """ "Every hour" where the passage says "every night"; "the oldest" where the statement is about the largest."""
+        most = {w.lower() for w in _SUPERLATIVE.findall(plain)}
+        for _, p in used if most else ():
+            best = max(_statements(p.text), key=lambda t: len(terms(t) & terms(plain)))
+            others = {w.lower() for w in _SUPERLATIVE.findall(best)}
+            if others and not others & most:
+                return f"the passage says this about the {min(others)}"
+        mine, theirs = rhythm(plain), rhythm(" ".join(f"{p.text} {p.head} {p.header}" for _, p in used))
+        return f"the passage says how often: per {min(theirs)}, not per {min(mine)}" if mine and theirs and not mine & theirs else ""
+
+    def _denied_elsewhere(self, said: _Said, used: list[tuple[Source, Passage]]) -> str:
+        """Another sentence of the document has all the words of this one and says the opposite, while the passages used
+        do not have them all: "You can return items within 30 days. Earrings cannot be returned." """
+        words = said.terms - _SAYS_LITTLE
+        if len(words) < 2 or any(words <= p.terms for _, p in used):
+            return ""
+        for x, _ in used:
+            for s, p in self._same_document(x):
+                if words <= p.terms and not p.cells and any(words <= terms(t) and reversals(said.text, t) % 2 for t in _statements(p.text)):
+                    return f"source {s.n} says otherwise in “{' '.join(p.text.split()[:4])} …”"
+        return ""
+
+    def _loose(self, said: _Said, used: list[tuple[Source, Passage]]) -> list[str]:
+        """Words that only other statements have, although nothing says that they belong together. (A statement such as
+        "It is marked with yellow signs" belongs to what stands before it.)"""
+        own = _SAYS_LITTLE
+        for s, p in used:
+            if not s.is_prose or p.cells:
+                return []
+            parts = _statements(p.text)
+            i = max(range(len(parts)), key=lambda i: len(terms(parts[i]) & said.terms))
+            own |= terms(parts[i]) | identifiers(parts[i]) | terms(f"{p.head} {s.about}")
+            if refers_back(parts[i]):
+                own |= terms(p.near.partition(p.text)[0]) | terms(" ".join(parts[:i]))
+        return sorted((said.terms - own) & self._all_terms)
+
     def _whole(self, s: Source, p: Passage) -> frozenset[str]:
         """All words and values of a passage with its heading and title."""
         if id(p) not in self._whole_of:
@@ -837,7 +946,7 @@ class Verifier:
         known = {s.n for s in self.sources}
         named = [n for n in relied_on or [] if n in known and not find_markers(answer)]
         claims: list[Claim] = []
-        done: dict[tuple[str, tuple[int, ...]], Claim] = {}  # models that loop repeat the same sentences
+        done: set[tuple[str, tuple[int, ...]]] = set()  # models that loop repeat the same sentences
         spans = sentences(answer)
         for i, (a, b) in enumerate(spans):
             text = answer[a:b]
@@ -852,12 +961,12 @@ class Verifier:
                 c.issues.append("says that the sources do not cover something")
             else:
                 key = (c.text, tuple(c.cited))
-                if key in done:
-                    d = done[key]
-                    c.status, c.sources, c.issues, c.used = d.status, d.sources, d.issues, d.used
-                elif len(done) < MAX_CLAIMS:
-                    self.check_claim(c)
-                    done[key] = c
+                if key in done or len(done) < MAX_CLAIMS:
+                    done.add(key)
+                    if key not in self._checked:
+                        self.check_claim(c)
+                        self._checked[key] = (c.status, c.sources, c.issues, c.used)
+                    c.status, c.sources, c.issues, c.used = (x if isinstance(x, str) else list(x) for x in self._checked[key])
                 else:
                     c.status, c.issues = UNCERTAIN, ["not checked: the answer is too long"]
             claims.append(c)
