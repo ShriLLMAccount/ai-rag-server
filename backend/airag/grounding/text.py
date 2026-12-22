@@ -47,7 +47,7 @@ _IDENT = re.compile(
 _NAME = re.compile(r"(?<![\w`'’.-])([A-Z][a-zà-öø-ÿ]{2,}|[A-Z][a-z]?[A-Z]\w+)(?![\w`])")
 _WORD = re.compile(r"[^\W\d_]{2,}", re.UNICODE)
 COMMON_CAPS = frozenset("""january february march april may june july august september october november december monday
-tuesday wednesday thursday friday saturday sunday the this that these those there here when where which what who how why
+tuesday wednesday thursday friday saturday sunday mondays tuesdays wednesdays thursdays fridays saturdays sundays the this that these those there here when where which what who how why
 yes no not and but for from with without please note first second third next then finally however therefore also since
 according based yes given""".split())
 
@@ -276,3 +276,14 @@ def is_follow_up(question: str) -> bool:
     n = len(terms(question))
     return n == 0 or (n < 5 and _CONTINUES.match(question) is not None) or (
         n < 7 and _REFERS_BACK.search(question) is not None)
+
+
+# What can be cut off or out of a sentence without changing what the rest says.
+_ASIDE = re.compile(r",\s+(?:as|because|since|which|so(?: that)?|making|allowing|ensuring|meaning|helping|providing)\b[^,]*$", re.IGNORECASE)
+_INSERTED = re.compile(r",\s+(?:the|a|an|which|who|whose|also|formerly)\s[^,]{3,120},(?=\s+(?:is|are|was|were|has|have|had|costs?|weighs?|"
+                       r"opens?|closes?|takes?|lasts?|needs?|starts?|ends?|must|may|can|will)\b)", re.IGNORECASE)
+
+
+def aside_of(text: str) -> re.Match[str] | None:
+    """The added part of a sentence that can be left out: "The head of Alder, which sells boats, is Ada Quill"."""
+    return _ASIDE.search(text) or _INSERTED.search(text)

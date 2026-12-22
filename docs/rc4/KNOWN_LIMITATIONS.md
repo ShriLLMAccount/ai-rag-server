@@ -10,8 +10,12 @@ matter is measured in [EVALUATION_RESULTS.md](EVALUATION_RESULTS.md).
    wrong detail) about new documents, 14 passed on the first run; see [INDEPENDENT_REVIEW.md](INDEPENDENT_REVIEW.md), third review. Known
    examples that still pass: "Students pay 60 euros" where the document says "members pay 60 euros, students half of that", and
    "plot 12 is free" next to "Plot 7 is free from March; plot 12 has been given away". An answer that is true but beside the point passes
-   if it shares enough words with the question. The check withholds correct answers that are worded very differently from the source or
-   that need common knowledge ("midnight falls into the quiet hours").
+   if it shares enough words with the question. A value can be confirmed for the wrong thing if the question names that thing and the passage
+   does not ("a consultation costs 29.50 euros" from a table of monthly plan prices); a rule against it withheld more right answers than
+   wrong ones.
+   The check withholds correct answers that are worded very differently from the source or that need common knowledge ("midnight falls
+   into the quiet hours"). The same goes for questions in other words than the documents ("pick up" / "lift", "put under" /
+   "anaesthesia"): the answer says that it cannot be confirmed, and the passage the model used stands first in the details.
 3. **Strict mode depends on the model more than on anything else.** The application can stop a wrong draft; it cannot turn
    it into a right one. With a model below about 3B parameters many answerable questions end in "I can't answer this".
 4. **English only.** Stop words, number words, units, wordings of refusal and most patterns are English. Other languages

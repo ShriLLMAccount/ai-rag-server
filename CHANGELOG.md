@@ -16,7 +16,7 @@ measuring how often they are right. Evidence and limits: `docs/rc4/`.
 - **Evidence panel**: retrieved and referenced sources are separate; statement, confirming passage and lines; what was
   withheld and why; whether a cited document changed since. Stored with the message (migration 0004).
 - Structured output requests for OpenAI-compatible servers, Gemini and Ollama, with a fallback for servers that refuse them.
-- Evaluation set (323 questions, 11 synthetic collections, frozen held-out part) and tools: `scripts/grounding_run.py`,
+- Evaluation set (413 questions, 13 synthetic collections, frozen held-out part) and tools: `scripts/grounding_run.py`,
   `grounding_grade.py`, `grounding_retrieval.py`, `bench_scale.py`.
 
 ### Fixed
@@ -25,6 +25,9 @@ measuring how often they are right. Evidence and limits: `docs/rc4/`.
   were not redacted before indexing; a failed re-index lost the old index; prompts could exceed small context windows.
 - Answers that a provider ended with an error or a content filter were stored as complete.
 - Moving quickly between pages could draw the chat page twice, so that a button acted on the wrong copy (present since RC1).
+- After the first held-out result strict mode was corrected once more, with new development questions: an answer needs the kind of value
+  that was asked for, a current document replaces an outdated one, sentences put together from unrelated passages are withheld, and a
+  confirmed statement no longer disappears with an unconfirmed addition. Both held-out results are in `docs/rc4/EVALUATION_RESULTS.md`.
 - 54 findings that three separate-context reviews made in RC4 itself, corrected before the held-out results were looked at. Among them:
   part of a private key could be shown at the cut of a long attachment, a key without its end was not redacted, a hanging request
   blocked the menu, and a command cancelled while it ended was stored as completed.

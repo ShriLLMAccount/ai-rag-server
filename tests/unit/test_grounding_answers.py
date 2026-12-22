@@ -243,3 +243,41 @@ def test_a_setting_called_retention_can_contradict_a_text_that_says_kept() -> No
     _, report = ask("For how many days are raw records kept?", "Raw records are kept for 60 days.", cite(
         about="Raw records are kept for 60 days.", settings="storage:\n  raw_records_retention_days: 90\n"))
     assert report["conflicts"], report
+
+
+STAFF = """# Who does what
+
+| Role | Name | Branch |
+|---|---|---|
+| Head of branch | Dr Nerys Quill | Aldermouth |
+| Head of branch | Dr Tomas Brandreth | Birchport |
+
+Open from Monday to Friday. Aldermouth closes at 16:30 on Wednesday.
+"""
+MINUTES = "# Minutes of 4 June\n\n## New kiln for Aldermouth\n\nDr Quill showed two offers for the new kiln.\n"
+
+
+def test_an_inserted_clause_does_not_separate_what_belongs_together() -> None:
+    question = "Who is the head of the branch that gets the new kiln?"
+    text, report = ask(question, "The head of Aldermouth, the branch that receives the new kiln, is Dr Nerys Quill.", cite(
+        minutes=MINUTES, staff=STAFF))
+    assert report["outcome"] == "answered" and "Dr Nerys Quill [2]." in text, (text, report)
+    text, report = ask(question, "The head of Aldermouth, which has a swimming pool, is Dr Nerys Quill.", cite(
+        minutes=MINUTES, staff=STAFF))
+    assert "The head of Aldermouth is Dr Nerys Quill [2]." in text and report["outcome"] == "partial", (text, report)
+    assert any("swimming pool" in w["text"] for w in report["withheld"]), report
+    text, report = ask(question, "The head of Aldermouth, the branch that receives the new kiln, is Dr Tomas Brandreth.", cite(
+        minutes=MINUTES, staff=STAFF))
+    assert "Brandreth" not in text, (text, report)
+
+
+def test_days_in_the_plural_are_days_and_not_names() -> None:
+    text, report = ask("When does Aldermouth close on Wednesdays?", "Aldermouth closes at 16:30 on Wednesdays.", cite(staff=STAFF))
+    assert report["outcome"] == "answered", (text, report)
+
+
+def test_the_details_show_the_passage_the_model_had_copied_first() -> None:
+    text, report = ask("May my rabbit skip breakfast before it is put under?", "No, a rabbit should have breakfast.", cite(
+        staff=STAFF, surgery="# Before an operation\n\nRabbits are never fasted. Dogs get no food after 20:00.\n"),
+        quote="Rabbits are never fasted.")
+    assert report["outcome"] == "abstained" and report["closest"][0]["quote"] == "Rabbits are never fasted.", (text, report)

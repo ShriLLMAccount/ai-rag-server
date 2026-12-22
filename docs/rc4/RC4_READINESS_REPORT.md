@@ -65,7 +65,7 @@ confidence number is shown, because none would be calibrated.
 
 ## 7. Data and method
 
-323 questions about eleven invented collections; 239 of them held out, written by other contexts, frozen by hash before the
+413 questions about thirteen invented collections; 239 of them held out, written by other contexts, frozen by hash before the
 grounding code existed. Same model file, settings, documents and machine for both versions. Grading is automatic, by fixed
 rules that treat both alike; a sample was graded again by hand. Definitions: [EVALUATION_METHODOLOGY.md](EVALUATION_METHODOLOGY.md).
 

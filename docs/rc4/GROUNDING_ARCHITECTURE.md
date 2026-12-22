@@ -139,6 +139,9 @@ shown as an answer. A cancelled strict generation keeps no draft.
   longer. Tried on 24 development questions.
 * **No quoting of the best-ranked passage.** Tried and dropped: on the development split that passage held the answer in 2
   of 18 cases.
+* **The copied passage is not shown as the answer** when the answer could not be confirmed; it stands first under "closest passages" in the
+  details. On the development drafts it held the answer in 5 of 7 cases with the 3B model, but only in 4 of 32 with the 1.7B model, which
+  also copies something for questions that the documents do not answer.
 * **No scores for users.** Shares of matching words are compared with thresholds; they are not probabilities and are not
   displayed as such.
 

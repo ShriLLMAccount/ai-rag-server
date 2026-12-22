@@ -136,7 +136,10 @@ right from wrong among the withheld statements (area under the curve 0.55 for th
 right ones).
 **What this cannot repair.** The model's own draft was right for 16 of the 56 answerable questions of `dev2`. Questions in other
 words than the documents ("bunny", "put under") are still declined, although a statement about them was confirmed.
-**Tests.** 1,327 passed, 2 expected failures (known gaps), Python 3.13.
+**Checked with a second model.** The first 25 drafts of Granite 4.0 (3B) for `dev2`, all for answerable questions, were right in 12 cases and showed four more
+causes: "Dr Quill" and "Dr Nerys Quill" were taken for two people, "Wednesdays" for a name, an inserted clause separated what belongs
+together, and an inserted clause of which no source knows anything passed. Corrected, with tests.
+**Tests.** 1,330 passed, 2 expected failures (known gaps), Python 3.13.
 
 ## Tests of RC3 that expect something else now
 

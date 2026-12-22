@@ -50,6 +50,7 @@ from .text import (
     ASKING,
     COMMON_CAPS,
     STOP,
+    aside_of,
     clauses,
     identifiers,
     names,
@@ -659,7 +660,8 @@ class Verifier:
         low, why = clause.lower(), ""
         for m in mine:
             better = next((n for n, slot in self._other_names(s, sort) if beats(slot, m, words, frozenset()) and not (
-                self._has_word(n, name) or self._has_word(name, n) or self._has_word(low, n))), "")
+                self._has_word(n, name) or self._has_word(name, n) or self._has_word(low, n)
+                or set(n.split()) <= set(name.split()))), "")  # "Dr Quill", "Dr Nerys Quill"
             if not better:
                 return ""
             why = better
@@ -841,6 +843,9 @@ class Verifier:
         tail = terms(without_values(plain, said.numbers)[said.numbers[-1].span[1]:]) & set(new) if said.numbers and not code else set()
         # Neither is one that says who somebody is ("the sculptor Edda Falk").
         tail |= {w for x in _DESCRIBED.findall(plain) for w in terms(x) & set(new)}
+        # Nor is an added clause of which most is new ("..., which has a swimming pool, ...").
+        if not code and (aside := aside_of(plain)) and len(more := terms(aside.group(0)) & set(new)) * 2 > len(terms(aside.group(0)) - _SAYS_LITTLE):
+            tail |= more
         if tail or len(new) > (MAX_NEW_WITH_FACTS if facts else MAX_NEW) * size:
             doubt = "not in the sources: " + ", ".join(new[:4])
         elif not code and (other := self._stitched(said, used) or self._said_of_another(said, used) or self._denied_elsewhere(said, used)):

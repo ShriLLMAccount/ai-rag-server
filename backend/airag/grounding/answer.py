@@ -22,8 +22,8 @@ from .markers import strip_markers
 from .modes import ASSISTED, GENERAL, STRICT
 from .quantities import comparable, quantities
 from .relevance import Relevance, has_kind, split_question
-from .text import identifiers, names, numbers, says_not_found, terms
-from .verify import NOT_A_CLAIM, SUPPORTED, UNSUPPORTED, VERIFIER, Claim, Verifier, marker_states
+from .text import aside_of, identifiers, names, numbers, says_not_found, terms
+from .verify import NOT_A_CLAIM, SUPPORTED, UNCERTAIN, UNSUPPORTED, VERIFIER, Claim, Verifier, marker_states
 
 log = logging.getLogger("airag.grounding")
 
@@ -166,33 +166,32 @@ def _compose(draft: str, claims: list[Claim]) -> str:
 _CLAUSE = re.compile(r"(?:,\s+(?:and|but|while|whereas|although)|;)\s+(?=\w+\s+\S+\s+\S+)", re.IGNORECASE)
 
 
-_ASIDE = re.compile(r",\s+(?:as|because|since|which|so(?: that)?|(?=making|allowing|ensuring|meaning|helping|providing))\s*\b(?=[^,]*$)",
-                    re.IGNORECASE)
-
-
 def _capital(text: str) -> str:
     """With a capital first letter, except for codes such as ``drain_interval``."""
     return text[:1].upper() + text[1:] if re.match(r"[^\W\d_]+(?:[\s,]|$)", text) else text
 
 
-def _separate_clauses(text: str, v: Verifier, relied_on: list[int]) -> str:
+def _separate_clauses(text: str, v: Verifier, relied_on: list[int]) -> tuple[str, list[str]]:
     """Make sentences of the clauses of a sentence that is only partly confirmed ("It weighs 84 kg, and it costs 5
-    euros."), so that a wrong half does not take the right one with it. An added reason or consequence ("..., as it is
-    made of cedar", "..., which makes it easy to carry") is set apart as well. Not a condition: that changes the meaning."""
-    out = text
+    euros."), so that a wrong half does not take the right one with it.
+
+    Of "It weighs 84 kg, as it is made of cedar" and "The head of Alder, the branch that sells boats, is Ada Quill" the added
+    part cannot stand alone. If the rest is confirmed, the added part is left out; those are returned as well. Not a
+    condition ("..., if you book early"): without it the sentence says something else."""
+    out, left_out = text, []
     for c in reversed(v.check(text, relied_on).claims):
         if c.status in (SUPPORTED, NOT_A_CLAIM) or "\n" in c.text or c.text.lstrip().startswith(("|", "```")):
             continue
-        parts = _CLAUSE.split(strip_markers(c.text))
-        aside = _ASIDE.search(strip_markers(c.text)) if len(parts) < 2 else None
-        if aside:
-            parts = [aside.string[:aside.start()], aside.string[aside.end():]]
-        if len(parts) < 2:
-            continue
-        parts = [f"{_capital(p).rstrip(' .')}." for p in parts if p.strip(" .,;")]
-        if any(x.status == SUPPORTED for p in parts for x in v.check(p, relied_on).claims):
+        plain = strip_markers(c.text)
+        parts = [f"{_capital(p).rstrip(' .')}." for p in _CLAUSE.split(plain) if p.strip(" .,;")]
+        if len(parts) > 1 and any(x.status == SUPPORTED for p in parts for x in v.check(p, relied_on).claims):
             out = f"{out[:c.start]}{' '.join(parts)}{out[c.end:]}"
-    return out
+        elif aside := aside_of(plain):
+            rest = f"{(plain[:aside.start()] + plain[aside.end():]).rstrip(' .')}."
+            if all(x.status == SUPPORTED for x in v.check(rest, relied_on).claims):
+                out = f"{out[:c.start]}{rest}{out[c.end:]}"
+                left_out.append(aside.group(0).strip(" ,."))
+    return out, left_out
 
 
 def _prefer_current(question: str, claims: list[Claim], ranked: list[tuple[float, Source, Passage]], sources: list[Source],
@@ -251,7 +250,7 @@ def _strict(question: str, raw: str, v: Verifier, sources: list[Source], report:
     copied = [(n, locate(q, n, sources)) for n, q in draft.quotes]
     chosen = [(s, p) for _, found in copied if found for s in [found[0]] for p in found[1]]
     relied_on = list(dict.fromkeys(s.n for s, _ in chosen))
-    written = _separate_clauses(draft.text, v, relied_on)
+    written, left_out = _separate_clauses(draft.text, v, relied_on)
     check = v.check(written, relied_on)
     known = {s.n for s in sources}
     report["markers"] = check.markers
@@ -294,7 +293,9 @@ def _strict(question: str, raw: str, v: Verifier, sources: list[Source], report:
         c.status = UNSUPPORTED
         c.issues.append("true according to the sources, but it does not answer the question")
     withheld = [c for c in check.claims if c.status not in (SUPPORTED, NOT_A_CLAIM)]
-    report["withheld"] = [c.to_dict() for c in withheld[:20]]
+    report["withheld"] = [c.to_dict() for c in withheld[:20]] + [
+        {"text": t, "status": UNCERTAIN, "issues": ["left out: only the rest of the sentence could be confirmed"]}
+        for t in left_out[:5]]
     if len(parts) > 1:
         report["parts"] = [{"question": q, "result": "answered" if q in answered else (
             "not_found" if q in open_parts else "quoted")} for q in parts]
@@ -302,7 +303,9 @@ def _strict(question: str, raw: str, v: Verifier, sources: list[Source], report:
     if not shown and not quotes:
         text, base = abstain(reason)
         report.update({k: base[k] for k in ("outcome", "reason", "claims")})
-        report["closest"] = [_quote(s, p) for _, s, p in ranked[parts[0]][:2]]
+        # For the details: first what the model had copied, which knows more words for a thing than the ranking does.
+        near = chosen[:1] + [(s, p) for _, s, p in ranked[parts[0]][:2]]
+        report["closest"] = [_quote(s, p) for i, (s, p) in enumerate(near) if all(p is not x for _, x in near[:i])]
         return text
 
     out = _compose(written, check.claims) if shown else ""
@@ -340,7 +343,7 @@ def _strict(question: str, raw: str, v: Verifier, sources: list[Source], report:
     if report["conflicts"]:
         a, b = report["conflicts"][0]["sources"]
         add(f"The documents disagree here: “{_line(a['quote'])}” \0, but “{_line(b['quote'])}” \0.", a["n"], b["n"])
-    report["outcome"] = "quoted" if not shown else ("partial" if withheld or declined or quotes or open_parts else "answered")
+    report["outcome"] = "quoted" if not shown else ("partial" if withheld or left_out or declined or quotes or open_parts else "answered")
     if not shown:
         report["reason"] = reason
     report["markers"]["states"] = states
