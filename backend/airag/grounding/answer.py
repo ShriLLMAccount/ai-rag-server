@@ -166,6 +166,10 @@ def _compose(draft: str, claims: list[Claim]) -> str:
 _CLAUSE = re.compile(r"(?:,\s+(?:and|but|while|whereas|although)|;)\s+(?=\w+\s+\S+\s+\S+)", re.IGNORECASE)
 
 
+_ASIDE = re.compile(r",\s+(?:as|because|since|which|so(?: that)?|(?=making|allowing|ensuring|meaning|helping|providing))\s*\b(?=[^,]*$)",
+                    re.IGNORECASE)
+
+
 def _capital(text: str) -> str:
     """With a capital first letter, except for codes such as ``drain_interval``."""
     return text[:1].upper() + text[1:] if re.match(r"[^\W\d_]+(?:[\s,]|$)", text) else text
@@ -173,11 +177,17 @@ def _capital(text: str) -> str:
 
 def _separate_clauses(text: str, v: Verifier, relied_on: list[int]) -> str:
     """Make sentences of the clauses of a sentence that is only partly confirmed ("It weighs 84 kg, and it costs 5
-    euros."), so that a wrong half does not take the right one with it."""
+    euros."), so that a wrong half does not take the right one with it. An added reason or consequence ("..., as it is
+    made of cedar", "..., which makes it easy to carry") is set apart as well. Not a condition: that changes the meaning."""
     out = text
     for c in reversed(v.check(text, relied_on).claims):
-        parts = _CLAUSE.split(strip_markers(c.text)) if c.status not in (SUPPORTED, NOT_A_CLAIM) else []
-        if len(parts) < 2 or "\n" in c.text or c.text.lstrip().startswith(("|", "```")):
+        if c.status in (SUPPORTED, NOT_A_CLAIM) or "\n" in c.text or c.text.lstrip().startswith(("|", "```")):
+            continue
+        parts = _CLAUSE.split(strip_markers(c.text))
+        aside = _ASIDE.search(strip_markers(c.text)) if len(parts) < 2 else None
+        if aside:
+            parts = [aside.string[:aside.start()], aside.string[aside.end():]]
+        if len(parts) < 2:
             continue
         parts = [f"{_capital(p).rstrip(' .')}." for p in parts if p.strip(" .,;")]
         if any(x.status == SUPPORTED for p in parts for x in v.check(p, relied_on).claims):
@@ -215,6 +225,25 @@ def _only_repeats(question: str, text: str) -> bool:
     return re.search(r"\b(?:what|which|who|whom|whose|when|where|why|how)\b", question, re.IGNORECASE) is not None \
         and terms(said) <= terms(question) and numbers(said) <= numbers(question) \
         and identifiers(said) <= identifiers(question) and names(said) <= names(question)
+
+
+def _nameless_rows(question: str, claims: list[Claim]) -> list[tuple[Source, Passage]]:
+    """Table rows of which a statement gives one cell only, while neither it nor the question says which row it is:
+    "list all paired scales" is what a command does, not the command."""
+    def words(text: str) -> frozenset[str]:
+        return terms(text) | identifiers(text) | numbers(text)
+
+    asked = words(question)
+    out: list[tuple[Source, Passage]] = []
+    for c in claims:
+        said = words(strip_markers(c.text))
+        for s, p in c.used[:1] if len(c.used) == 1 else ():
+            cells = [words(x) for _, x in p.cells]
+            at = max(range(len(cells)), key=lambda i: len(cells[i] & said), default=0)
+            if cells and cells[at] & said and not any(t and (t <= asked or t <= said) for i, t in enumerate(cells) if i != at) \
+                    and not terms(p.cells[at][0]) & said and all(p is not x for _, x in out):
+                out.append((s, p))
+    return out[:2]
 
 
 def _strict(question: str, raw: str, v: Verifier, sources: list[Source], report: dict[str, Any], earlier: str) -> str:
@@ -302,6 +331,8 @@ def _strict(question: str, raw: str, v: Verifier, sources: list[Source], report:
             intro = ("An answer was drafted from a document that describes itself as not current. The current one says"
                      + (f" on “{q}”:" if len(parts) > 1 else ":"))
         add(f"{intro}\n\n> {_readable(p)} \0", s.n)
+    for s, p in _nameless_rows(question, kept) if shown else ():
+        add(f"> {_readable(p)} \0", s.n)
     if open_parts and not (len(open_parts) == 1 and any(says_not_found(c.text) and terms(c.text) for c in claims)):
         add("The passages found do not answer: " + "; ".join(f"“{q}”" for q in open_parts) + ".")
     if shown and all(s.outdated for c in kept for s, _ in c.used):

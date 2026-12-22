@@ -63,13 +63,18 @@ part of the answer, its Markdown export or the history of later turns.
    * Evidence may take two steps ("HL-5032 comes from Larch Ledger", "Larch Ledger
      belongs to Team Sedge") if a full name or code links the passages; then both are cited.
    * Do the remaining words of the sentence occur around that passage?
+   * Do the passages belong together? Two points of a list, a title of another document, or "It takes six minutes" about something else
+     do not confirm a sentence together.
+   * Is the unit in the document? "15" in a stock table does not confirm "15 days"; "6 requests per hour" does not confirm "6 minutes".
    * Correct calculations written out in the answer (`61 + 84 = 145`) count if the inputs are in the sources.
    * Lines in documents that address an AI assistant are never evidence.
 4. **Does it answer?** (`grounding/relevance.py`) A sentence can be true and beside the point. The confirmed sentences must
    contain a value of the kind asked for and cover enough of the question's words. "How heavy" needs a mass, "what does it cost"
-   money or "free", "which environment variable" a name of that form; a number without a unit counts, because tables name the unit elsewhere. Codes weigh
-   most; words that only set the scene ("The machine shows E-31. What should I do?") weigh little. A sentence that repeats the question,
-   or a table row about another code, is no answer. Questions with several parts are judged part by part, and unanswered parts are named.
+   money or "free", "what is the timeout" a number, "which environment variable" a name of that form; a number without a unit counts,
+   because tables name the unit elsewhere. Codes weigh most; words that only set the scene ("The machine shows E-31. What should I
+   do?") weigh little. A sentence that repeats the question, or a table row about another code, is no answer. Questions with several
+   parts are judged part by part, and unanswered parts are named. An answer that is one cell of a table is shown with its row if
+   neither it nor the question says which row it is.
 5. **Conflicts and age.** (`grounding/conflicts.py`) Two current documents that give different numbers for the asked thing
    are both quoted ("port 8417" and "port = 8471", "within 6 weeks" and "up to 30 days"). A
    statement that only a document supports which calls itself outdated is withheld if a current one covers the question about as

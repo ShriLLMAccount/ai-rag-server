@@ -42,7 +42,7 @@ _INJECTION = re.compile(
 
 
 _PROSE = re.compile(r"(?:^|\.(?:md|markdown|txt|text|rst|adoc|html?|pdf|docx|odt|eml))$", re.IGNORECASE)
-_ITEM = re.compile(r"\s*(?:[-*+•]|\d{1,3}[.)])\s+\S")
+ITEM = re.compile(r"\s*(?:[-*+•]|\d{1,3}[.)])\s+\S")
 MAX_ITEM = 400               # longer list items are split into sentences
 
 
@@ -158,7 +158,7 @@ class Source:
     def _add_prose(self, lines: list[str], first: int, last: int, head: str, skip: set[int]) -> None:
         """The sentences of a paragraph, which can run over several lines, or one list item."""
         block = "\n".join(lines[first:last + 1])
-        item = _ITEM.match(block) is not None and len(block) <= MAX_ITEM
+        item = ITEM.match(block) is not None and len(block) <= MAX_ITEM
         spans = [(0, len(block))] if item else sentences(block.replace("\n", " "))
         texts = [re.sub(r"\s*\n\s*", " ", block[a:b]).strip() for a, b in spans]
         before = [lines[first - 1]] if first and first - 1 not in skip else []
@@ -198,7 +198,7 @@ def _prose_blocks(lines: list[str], skip: set[int], tables: set[int]) -> dict[in
             continue
         if fenced or not s or i in skip or i in tables or _SETTING.match(ln) or re.match(r"#{1,6}\s|\||\[[^\]]+\]$|[-=*_\s]+$", s):
             first = -1
-        elif first < 0 or _ITEM.match(ln):
+        elif first < 0 or ITEM.match(ln):
             first = i
             out[i] = i
         else:

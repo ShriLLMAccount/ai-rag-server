@@ -24,7 +24,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from .binding import Slot, beaten, beats, segments, subject, tokens, was_changed
-from .evidence import Passage, Source
+from .evidence import ITEM, Passage, Source
 from .markers import find_markers, strip_markers
 from .polarity import cell_disagrees, contradiction, reversals, same_topic
 from .quantities import (
@@ -72,6 +72,7 @@ COVER_ASSUMED = 0.75                # if the sentence repeats words of the quest
 MAX_NEW = 0.25                      # share of words in a sentence without facts that no source contains
 MAX_NEW_WITH_FACTS = 0.34
 MAX_RIVALS = 3000                   # other values of a document that one value is compared with
+_POINTS_BACK = re.compile(r"\W*(?:it|its|they|their|this|these|that|those|he|she|his|her)\b", re.IGNORECASE)
 # "Here are the details:", "Sources:", "In summary"
 _FILLER = re.compile(r"^(?:(?:here (?:is|are)|in summary|to summari[sz]e|based on|sources?|references?|answer|note)\b[^.!?]{0,80}:"
                      r"|in summary|sources?|references?|answer|note)$", re.IGNORECASE)
@@ -594,7 +595,9 @@ class Verifier:
             return f"source {s.n} gives {q.raw} for {column}"
         # A currency is often given once for a whole document ("Prices are in dollars").
         around = "\n".join(x.text for x in s.passages) if sort_of(q) == "money" else p.near
-        if q.kind and not any(x.kind for x, _ in xs) and not unit_given(q, f"{around}\n{s.about}"):
+        if q.kind and not any(x.kind for x, _ in xs) and (
+                not unit_given(q, f"{around}\n{s.about}")
+                or not q.per and sort_of(q) != "money" and all(x.per for x, _ in xs)):  # "6 requests per hour" are no 6 minutes
             return f"source {s.n} gives {q.raw} without a unit"
         dates = {w for w in words if w[0] == "^"}
         if dates and q.kind != "date" and not is_year(q):
@@ -840,7 +843,7 @@ class Verifier:
         tail |= {w for x in _DESCRIBED.findall(plain) for w in terms(x) & set(new)}
         if tail or len(new) > (MAX_NEW_WITH_FACTS if facts else MAX_NEW) * size:
             doubt = "not in the sources: " + ", ".join(new[:4])
-        elif not code and (other := self._said_of_another(said, used) or self._denied_elsewhere(said, used)):
+        elif not code and (other := self._stitched(said, used) or self._said_of_another(said, used) or self._denied_elsewhere(said, used)):
             doubt = other
         elif not facts and not code and (loose := self._loose(said, used)):
             doubt = "said of something else: " + ", ".join(loose[:4])
@@ -865,6 +868,39 @@ class Verifier:
         wrong = [n for n in c.cited if n not in {s.n for s, _ in used}]
         if wrong and facts:
             c.issues.append("supported by a different source than the one cited: " + ", ".join(map(str, wrong)))
+
+    @staticmethod
+    def _stitched(said: _Said, used: list[tuple[Source, Passage]]) -> str:
+        """Is the sentence put together from passages that have nothing to do with each other?"""
+        about = (said.terms - _SAYS_LITTLE - UNIT_WORDS) | identifiers(said.text)
+        docs = [s.document_id or s.path or str(s.n) for s, _ in used]
+        items = [(s, p) for s, p in used if ITEM.match(p.text) and not p.cells and s.is_prose]
+        # Points of a list of which the sentence leaves out more than it takes: it is not about them.
+        apart = [(s, p) for s, p in items if len(p.terms & about) * 2 < len(p.terms)]
+        lists = re.search(r"[,;]|\band\b", said.low)
+        if len(apart) > 1 or (apart and len(items) > 1 and not lists):
+            return "it joins separate points of a list"
+        for s, p in apart if not lists else ():
+            rest = about - p.terms - terms(f"{p.head} {s.about}")
+            if any(len(rest & x.terms) > 1 for x in s.passages if x is not p and x.head == p.head and ITEM.match(x.text)):
+                return "it joins separate points of a list"
+        if len(used) < 2:
+            return ""
+        for i, (s, p) in enumerate(used):
+            text = p.text.lstrip()
+            if text.startswith("#") and not p.cells and docs.count(docs[i]) == 1 and s.is_prose:
+                return f"of source {s.n} only a heading fits"
+            if _POINTS_BACK.match(text):  # "It takes about six minutes": what does?
+                before = s.passages[:next(k for k, x in enumerate(s.passages) if x is p)]
+                known = p.terms | terms(f"{p.head} {s.symbol}")
+                while before:
+                    known |= before[-1].terms
+                    if not _POINTS_BACK.match(before.pop().text):
+                        break
+                # What the whole document is about connects nothing.
+                if (own := about - terms(f"{s.path} {s.title}")) and not known & own:
+                    return f"source {s.n} says this about something else"
+        return ""
 
     def _said_of_another(self, said: _Said, used: list[tuple[Source, Passage]]) -> str:
         """The passage is about what the sentence is about, but the rest of the sentence is said of something else:

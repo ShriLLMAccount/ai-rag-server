@@ -163,3 +163,83 @@ def test_a_condition_that_both_documents_give_does_not_hide_a_conflict() -> None
         prices="Deposit: for a wedding above 500 euros we take 150 euros when the date is booked.",
         terms="For a wedding above 500 euros, a deposit of 100 euros is due when the date is booked."))
     assert report["conflicts"] and "150" in text and "100" in text, (text, report)
+
+
+PUMP = """# Tidewell pump
+
+Every pump request needs a token.
+
+## Priming
+
+Sets the pressure of the pump to zero. The valve must be open. A pump accepts at most 6 priming requests per hour.
+
+## New software
+
+`tidectl push` sends the software by cable. It takes about six minutes, and the lamp stays off while it runs.
+
+## Changes in 2.4
+
+- Fixed: the daily means were wrong after the change to summer time.
+- Fixed: the pump lost its settings when the battery was changed at night. Reported by Nerys Quill.
+"""
+MANUAL = "# Handbook for the pumps T-10 and T-20, Tidewell Receiver\n\nPlease keep this handbook.\n"
+VERSIONS = "# Problems\n\nInstall the newest software first. The current software versions are 2.3 for the T-10 and 2.5 for the T-20.\n"
+
+
+@pytest.mark.parametrize(("question", "answer"), [
+    ("How long does priming take?", "Priming takes about six minutes to set the pressure of the pump to zero."),
+    ("Who reported the wrong daily means after the change to summer time?",
+     "Nerys Quill reported the wrong daily means after the change to summer time."),
+    ("Which software version does the Tidewell Receiver need?",
+     "The Tidewell Receiver needs the software version 2.3 for the T-10 and 2.5 for the T-20."),
+])
+def test_passages_about_different_things_do_not_confirm_a_sentence_together(question: str, answer: str) -> None:
+    text, report = ask(question, answer, cite(pump=PUMP, manual=MANUAL, problems=VERSIONS))
+    assert report["outcome"] != "answered" and answer.rstrip(".") not in text, (text, report)
+
+
+def test_what_belongs_together_is_still_confirmed_from_several_places() -> None:
+    for question, answer in (
+            ("How long does it take to send new software to the pump?", "Sending the software by cable takes about six minutes."),
+            ("Who reported that the pump lost its settings?", "Nerys Quill reported that the pump lost its settings when the battery was changed."),
+            ("Which software versions are current?", "The current software versions are 2.3 for the T-10 and 2.5 for the T-20.")):
+        text, report = ask(question, answer, cite(pump=PUMP, manual=MANUAL, problems=VERSIONS))
+        assert report["outcome"] == "answered", (text, report)
+
+
+COMMANDS = """| Command | What it does |
+|---|---|
+| `tidectl pumps` | list all paired pumps with their last report |
+| `tidectl save` | write a copy of the database now |
+"""
+
+
+def test_a_table_answer_says_which_row_it_comes_from() -> None:
+    text, report = ask("Is there a command to see all paired pumps?", "List all paired pumps with their last report.", cite(commands=COMMANDS))
+    assert report["outcome"] == "answered" and "> Command: `tidectl pumps`" in text, (text, report)
+    text, report = ask("What does `tidectl save` do?", "It writes a copy of the database now.", cite(commands=COMMANDS))
+    assert report["outcome"] == "answered" and ">" not in text, (text, report)
+
+
+def test_an_added_reason_does_not_take_a_confirmed_statement_with_it() -> None:
+    text, report = ask("How heavy is the Tern?", "The Tern weighs 31 kg, as it is made of steel from Sheffield.", cite(bike=BIKE))
+    assert "The Tern weighs 31 kg [1]." in text and "Sheffield" not in text and report["outcome"] == "partial", (text, report)
+    text, report = ask("How heavy is the Tern?", "The Tern weighs 31 kg, if you leave the motor out.", cite(bike=BIKE))
+    assert "31 kg [1]" not in text, (text, report)          # a condition cannot be left out
+
+
+@pytest.mark.parametrize(("question", "text", "yes"), [
+    ("What happens when the door is open?", "The machine shows E-47.", True),     # "when" asks nothing here
+    ("What is the timeout for sending a report?", "QUIET_TO", False),
+    ("What is the timeout for sending a report?", "It is 20 seconds.", True),
+    ("Which HTTP status does it return?", "It returns a JSON object.", False),
+    ("Which HTTP status does it return?", "It returns 503.", True),
+])
+def test_more_kinds_of_values(question: str, text: str, yes: bool) -> None:
+    assert has_kind(question, text, "") is yes
+
+
+def test_a_setting_called_retention_can_contradict_a_text_that_says_kept() -> None:
+    _, report = ask("For how many days are raw records kept?", "Raw records are kept for 60 days.", cite(
+        about="Raw records are kept for 60 days.", settings="storage:\n  raw_records_retention_days: 90\n"))
+    assert report["conflicts"], report

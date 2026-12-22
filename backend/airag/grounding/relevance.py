@@ -47,6 +47,9 @@ _MEASURES = (
     (re.compile(r"\bhow loud\b"), {"loudness"}),
     (re.compile(r"\bhow (?:warm|cold|hot)\b|\b(?:what|which) temperature\b"), {"celsius"}),
 )
+_ASKS_CODE = re.compile(r"\b(?:what|which) (?:\w+ )?(?:(?:http|exit|response|return) (?:status|code)|status code)\b")
+_ASKS_VALUE = re.compile(r"\bwhat(?:'s| is| are| was)? (?:the )?(?:\w+ ){0,3}(?:time-?outs?|delay|interval|duration|limit|threshold|frequency|"
+                         r"speed|capacity|temperature|rate|height|length|width|depth|weight)\b")
 _NO_LIMIT = re.compile(r"\b(?:unlimited|no (?:limit|maximum|minimum)|never|always|forever|indefinitely|permanent(?:ly)?|until|as long as|"
                        r"overnight|immediately|at once|all (?:day|night|year)|the whole|weeks|months|years|days|hours|minutes)\b", re.IGNORECASE)
 _FREE = re.compile(r"\b(?:free|no charge|nothing|included)\b", re.IGNORECASE)
@@ -106,6 +109,10 @@ def has_kind(question: str, text: str, around: str) -> bool:
                  r"[^?]{0,60}\b(?:pay|charge|spend|earn)))\b", q) and re.search(r"\b(?:how much|what|which)\b", q):
         return _FREE.search(text) is not None or (_PRICE_WORD.search(f"{text}\n{around}") is not None
                                                   and _measured(question, text, around, {"money"}))
+    if _ASKS_CODE.search(q):
+        return bool(numbers(text) - asked)
+    if _ASKS_VALUE.search(q):
+        return bool(numbers(text) - asked) or _IN_WORDS.search(text) is not None or _NO_LIMIT.search(text) is not None
     if "phone number" in q or "telephone number" in q:
         return len(re.sub(r"\D", "", text)) >= 5
     if re.search(r"\bhow (?:many|much|long|often|old|heavy|far|fast|loud|warm|cold|hot|large|big|high|tall|wide|deep)\b|\bwhat (?:number|"
@@ -118,7 +125,9 @@ def has_kind(question: str, text: str, around: str) -> bool:
             thing = stem(counted.group(1).split()[-1])
             return thing in terms(f"{text}\n{around}") or thing in ASKING or len(thing) < 3
         return True
-    if re.search(r"\b(?:when|what (?:time|date|year|day)|until when|by when|which day)\b", q):
+    # Not "What happens when the door is open?"
+    if re.search(r"(?:^|[.!?,;:]\s|\b(?:and|until|till|by|since|from|or) )when\b|\bwhen (?:is|are|was|were|do|does|did|will|can|could|should|"
+                 r"may|must|has|have|had|would|shall)\b|\b(?:what (?:time|date|year|day)|which day)\b", q):
         some = numbers(text) - asked or _IN_WORDS.search(text)
         return _WHEN.search(text) is not None or (bool(some) and _TIME.search(text) is not None)
     return True

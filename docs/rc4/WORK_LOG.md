@@ -104,6 +104,40 @@ withheld lists of values in another order; both are tests now.
 **Effect on the 168 recorded development drafts:** shown right answers 33 → 33, shown wrong answers 18 → 17.
 **Tests.** 1,067 passed, both browser walkthroughs passed.
 
+## 9. First held-out result and a second look (commits `535a7be` to `0adedf4` and the next one)
+
+**Objective.** Measure RC3 and RC4 with SmolLM2-1.7B on 120 held-out questions, then deal with what it shows.
+**Result.** Made-up answers fell from 30 to 9 of 40, but right answers from 22 to 7 of 72 (EVALUATION_RESULTS.md, "first held-out
+result"). So a goal of strict mode was missed: right answers were not kept.
+**Decision.** The rules for a second look were written down before any new result (EVALUATION_METHODOLOGY.md): causes are searched only
+with development questions, prompts stay as they are, both held-out results are reported.
+**New data.** A separate context wrote `dev2`: a group of veterinary practices and a hive scale with software, 90 questions.
+
+| Collection of `dev2`, SmolLM2 | right answers shown (answerable) | wrong or mixed | unanswerable, not declined |
+|---|---|---|---|
+| veterinary practices, code of the first result | 5 of 28 | 3 | 2 of 14 |
+| the same after its causes were corrected | 7 of 28 | 0 | 1 of 14 |
+| hive scale, code of the first result | 4 of 28 | 7 | 5 of 14 |
+| hive scale, corrected with the first collection only: **unseen** | 5 of 28 | 5 | 5 of 14 |
+| the same after its own causes were corrected | 8 of 28 | 4 | 1 of 14 |
+
+The unseen row is the honest one: most of what was corrected with one collection did not matter for the next. The last row is fitted.
+**Corrected, in general form, each with examples of its own as tests:** an answer needs the measure asked for (a mass for "how heavy", a
+number for "what is the timeout"); a table row about another code is no answer; "every month" and "every three months" belong to their
+columns; a bare number does not confirm a unit the document never gives, and "6 requests per hour" does not confirm "6 minutes"; two
+points of a list, or a title of another document, do not confirm a sentence together; "What happens when …" does not ask for a time; a
+condition that both documents share no longer hides a conflict.
+**So that right answers are kept:** an added reason ("…, as it is made of steel") is cut off instead of withholding the whole sentence (a
+condition is not cut off); a cell of a table is shown with its row if nobody said which row it is; the current document's value replaces
+an outdated one.
+**Tried and dropped.** Other thresholds for how much of a question must be covered (0.35 stays); less weight for words of the question
+that no passage has: one more right answer for two more wrong ones; similarity of embeddings instead of words: it did not separate
+right from wrong among the withheld statements (area under the curve 0.55 for the statement, 0.77 for its passage, with only four
+right ones).
+**What this cannot repair.** The model's own draft was right for 16 of the 56 answerable questions of `dev2`. Questions in other
+words than the documents ("bunny", "put under") are still declined, although a statement about them was confirmed.
+**Tests.** 1,327 passed, 2 expected failures (known gaps), Python 3.13.
+
 ## Tests of RC3 that expect something else now
 
 No test was removed. Four were changed because the behaviour changed on purpose:

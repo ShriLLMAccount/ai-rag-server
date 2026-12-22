@@ -137,7 +137,7 @@ def names(text: str) -> frozenset[str]:
 # Questions ask "how heavy", tables say "weight": pairs that no suffix rule connects.
 _SAME = {"heavy": "weigh", "weight": "weigh", "weighs": "weigh", "length": "long", "height": "high", "tall": "high",
          "width": "wide", "depth": "deep", "costs": "price", "cost": "price", "paid": "pay", "sold": "sell",
-         "bought": "buy", "held": "hold", "kept": "keep", "built": "build", "led": "lead", "left": "leave",
+         "bought": "buy", "held": "hold", "kept": "keep", "retention": "keep", "retain": "keep", "retained": "keep", "retains": "keep", "built": "build", "led": "lead", "left": "leave",
          "began": "begin", "written": "write", "wrote": "write", "chosen": "choose", "chose": "choose", "sent": "send", "spoken": "speak", "spoke": "speak", "given": "give",
          "taken": "take", "fell": "fall", "fallen": "fall", "rose": "rise", "risen": "rise", "grew": "grow", "grown": "grow"}
 
