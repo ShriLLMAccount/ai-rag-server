@@ -59,6 +59,18 @@ def test_no_room_for_sources_is_said_instead_of_passed_over() -> None:
     assert p.citations == [] and any("sources were left out" in n for n in p.info["notes"])
 
 
+def test_an_assisted_question_with_sources_ends_with_what_to_do_not_with_the_sources() -> None:
+    """Small models continue what stands last: without this line they began by copying a source block."""
+    last = _build(grounding="assisted", hits=[_hit(1)]).messages[-1]["content"]
+    assert last.index("</source>") < last.index("Question: How many herons?") < last.index("Do not repeat the sources.")
+    assert "sentence" not in last[last.index("How many herons?"):]  # no limit on the length: code is asked for as well
+    with_file = _build(grounding="assisted", attachments=[{"filename": "a.txt", "text": "Twelve herons."}]).messages[-1]["content"]
+    assert "Do not repeat the sources." in str(with_file)
+    # Nothing to copy, nothing to say.
+    assert _build(grounding="assisted").messages[-1]["content"] == "How many herons?"
+    assert "Do not repeat" not in _build(grounding="general", hits=[_hit(1)]).messages[-1]["content"]
+
+
 def test_attachment_budget_is_shared_and_shortening_is_visible_to_model_and_user() -> None:
     files = [{"filename": "small.txt", "text": "tiny"}, {"filename": "big.txt", "text": "B" * 60_000}]
     p = _build(attachments=files)

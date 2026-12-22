@@ -55,10 +55,14 @@ INSTRUCTIONS = {
         " source."
     ),
 }
-# Repeated after the question, where small models take most notice of it.
+# Stands after the question, where small models take most notice of it. Without it the 1.7B model of the evaluation began
+# every fourth assisted answer by copying a whole source. No limit on the length: assisted mode also writes code.
 REMINDER = {
     GENERAL: "",
-    ASSISTED: "",
+    ASSISTED: (
+        "Answer the request above in your own words, based on the sources where they help. Be as brief as it allows."
+        " Do not repeat the sources."
+    ),
     STRICT: (
         'Find the passage that answers the question. Reply in JSON: "quote" is the sentence or table row copied from it,'
         ' "answer" answers the question in one or two short sentences based on that quote.'

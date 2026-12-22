@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..grounding.markers import strip_markers
-from ..grounding.modes import GENERAL, INSTRUCTIONS, REMINDER
+from ..grounding.modes import GENERAL, INSTRUCTIONS, REMINDER, STRICT
 from ..providers.base import GenerationParams
 from ..retrieval.chunking import estimate_tokens
 from ..retrieval.search import Hit
@@ -100,7 +100,7 @@ def build_prompt(*, system: str, history: list[dict[str, Any]], question: str, a
         system = f"{system}\n\n{INSTRUCTIONS[grounding]}"
     if hint:
         question = f"{question}\n\n({hint})"
-    if REMINDER[grounding]:
+    if REMINDER[grounding] and (hits or attachments or grounding == STRICT):
         question = f"{question}\n\n{REMINDER[grounding]}"
     own_citations: list[dict[str, Any]] = []  # attachments that serve as sources
     next_n = 1
