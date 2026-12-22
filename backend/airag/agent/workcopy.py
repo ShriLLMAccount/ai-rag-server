@@ -9,7 +9,9 @@ project. They are not listed, not indexed and removed with the run.
 
 from __future__ import annotations
 
+import contextlib
 import logging
+import os
 import shutil
 from pathlib import Path
 from typing import Any
@@ -44,6 +46,22 @@ class CopyError(Exception):
         self.message = message
 
 
+def remove_tree(root: Path) -> bool:
+    """Delete a directory in which a test run may have left directories without write permission. Never follows links."""
+    try:
+        shutil.rmtree(root)
+    except FileNotFoundError:
+        pass
+    except OSError:
+        for base, dirs, _ in os.walk(root):  # does not enter linked directories
+            for p in (base, *(os.path.join(base, d) for d in dirs)):
+                if not os.path.islink(p):
+                    with contextlib.suppress(OSError):
+                        os.chmod(p, 0o700)
+        shutil.rmtree(root, ignore_errors=True)
+    return not root.exists()
+
+
 class WorkCopies:
     def __init__(self, db: Database, ws: WorkspaceService, *, max_files: int, max_mb: int) -> None:
         self.db = db
@@ -74,8 +92,8 @@ class WorkCopies:
         root = Path(self.ws.root(project_id))
         if root.is_symlink():
             raise CopyError("the directory of the copy is a symlink")
-        if root.exists():
-            shutil.rmtree(root)
+        if not remove_tree(root):
+            raise CopyError("the files of an earlier copy belong to another system user and cannot be deleted")
         return self.ws.ensure(project_id)
 
     def create(self, run: dict[str, Any]) -> dict[str, Any]:
@@ -133,12 +151,16 @@ class WorkCopies:
 
     def fresh_test_copy(self, run: dict[str, Any]) -> str:
         """An empty directory filled from the working copy: nothing that earlier test runs left behind survives."""
-        pid = run.get("test_copy_id")
-        if not pid or not self.db.one("SELECT 1 FROM projects WHERE id=? AND kind='agent_copy'", (pid,)):
+        pid, dst = run.get("test_copy_id"), ""
+        if pid and self.db.one("SELECT 1 FROM projects WHERE id=? AND kind='agent_copy'", (pid,)):
+            with contextlib.suppress(CopyError):  # what the sandbox's user wrote may not be ours to delete
+                dst = self._clear(pid)
+        if not dst:
             pid = self._new_project(run, "Test copy")
             self.db.execute("UPDATE agent_runs SET test_copy_id=? WHERE id=?", (pid, run["id"]))
             run["test_copy_id"] = pid
-        src, dst = self.ws.ensure(run["copy_id"]), self._clear(pid)
+            dst = self._clear(pid)
+        src = self.ws.ensure(run["copy_id"])
         files = [rel for rel, typ, _ in safefs.walk(src, max_entries=self.max_files * 6) if typ == "file"]
         for rel, data, problem in safefs.copy_files(src, dst, files, self.max_bytes):
             if data is None:
@@ -184,25 +206,23 @@ class WorkCopies:
         return bool(run["copy_id"]) and Path(self.ws.root(run["copy_id"])).is_dir()
 
     def empty(self, run: dict[str, Any]) -> None:
-        """Delete the files and the map of both copies, but keep the record of the patches."""
-        for pid in (run.get("copy_id"), run.get("test_copy_id")):
-            if not pid or self.db.scalar("SELECT kind FROM projects WHERE id=?", (pid,)) != "agent_copy":
-                continue
-            shutil.rmtree(self.ws.root(pid), ignore_errors=True)
+        """Delete the files and the map of the copies, but keep the record of the patches."""
+        for pid in self._of(run["id"]):
+            remove_tree(Path(self.ws.root(pid)))
             for r in self.db.query("SELECT id FROM patches WHERE project_id=?", (pid,)):
                 shutil.rmtree(self.ws.settings.patch_backups_dir / r["id"], ignore_errors=True)
             for table in ("repo_refs", "repo_symbols", "repo_files"):
                 self.db.execute(f"DELETE FROM {table} WHERE project_id=?", (pid,))  # noqa: S608 - fixed names
 
+    def _of(self, run_id: str) -> list[str]:
+        """The scratch copies of a run; their description is the run's id."""
+        q = "SELECT id FROM projects WHERE kind='agent_copy' AND description=?"
+        return [r["id"] for r in self.db.query(q, (run_id,))]
+
     def remove(self, run: dict[str, Any]) -> None:
-        for pid in (run.get("copy_id"), run.get("test_copy_id")):
-            if not pid:
-                continue
-            row = self.db.one("SELECT kind FROM projects WHERE id=?", (pid,))
-            if row is not None and row["kind"] != "agent_copy":
-                raise CopyError("refusing to delete a project that is not a scratch copy")
+        for pid in self._of(run["id"]):
             patches = [r["id"] for r in self.db.query("SELECT id FROM patches WHERE project_id=?", (pid,))]
-            shutil.rmtree(self.ws.root(pid), ignore_errors=True)
+            remove_tree(Path(self.ws.root(pid)))
             for p in patches:
                 shutil.rmtree(self.ws.settings.patch_backups_dir / p, ignore_errors=True)
             self.db.execute("DELETE FROM projects WHERE id=? AND kind='agent_copy'", (pid,))
@@ -210,10 +230,9 @@ class WorkCopies:
     def remove_orphans(self) -> int:
         """Scratch projects whose run no longer exists (a deletion that was interrupted)."""
         rows = self.db.query(
-            "SELECT id FROM projects WHERE kind='agent_copy' AND id NOT IN (SELECT copy_id FROM agent_runs WHERE copy_id"
-            " IS NOT NULL) AND id NOT IN (SELECT test_copy_id FROM agent_runs WHERE test_copy_id IS NOT NULL)"
+            "SELECT id FROM projects WHERE kind='agent_copy' AND description NOT IN (SELECT id FROM agent_runs)"
         )
         for r in rows:
-            shutil.rmtree(self.ws.root(r["id"]), ignore_errors=True)
+            remove_tree(Path(self.ws.root(r["id"])))
             self.db.execute("DELETE FROM projects WHERE id=? AND kind='agent_copy'", (r["id"],))
         return len(rows)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+from typing import Any
 
 import pytest
 
@@ -250,3 +251,33 @@ async def test_a_missing_working_copy_is_noticed(h: Harness) -> None:
     shutil.rmtree(h.ctx.workspace.root(h.agent.row(h.user, run["id"])["copy_id"]))
     with pytest.raises(AgentError, match="working copy of this run no longer exists"):
         h.decide(run)
+
+
+async def test_a_test_copy_that_cannot_be_deleted_is_replaced(h: Harness, monkeypatch: Any) -> None:
+    """The sandbox writes as its own user; without the same user id the application cannot delete such files."""
+    import shutil
+
+    from airag.agent import workcopy
+
+    h.model(PLAN, FIX)
+    run = await h.settle(h.create(h.project()))
+    run = await h.go(run, command=TEST_COMMAND, run_baseline=True)
+    row = h.agent.row(h.user, run["id"])
+    old, real = row["test_copy_id"], shutil.rmtree
+
+    def refuse(path: Any, *a: Any, **kw: Any) -> None:
+        if str(path).endswith(old):
+            if not kw.get("ignore_errors"):
+                raise PermissionError(13, "Permission denied")
+            return
+        real(path, *a, **kw)
+
+    monkeypatch.setattr(workcopy.shutil, "rmtree", refuse)
+    run = await h.go(run, run_tests=True, command=TEST_COMMAND)
+    assert run["state"] == "AWAITING_FINAL_APPROVAL" and run["result"]["verified"]
+    assert h.agent.row(h.user, run["id"])["test_copy_id"] != old
+    monkeypatch.undo()
+    h.agent.cancel(h.user, run["id"])
+    h.agent.delete(h.user, run["id"])
+    assert h.ctx.db.scalar("SELECT COUNT(*) FROM projects WHERE kind='agent_copy'") == 0
+    assert not (h.ctx.settings.workspaces_dir / old).exists()
