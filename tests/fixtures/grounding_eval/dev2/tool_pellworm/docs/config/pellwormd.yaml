@@ -1,0 +1,47 @@
+# Configuration of pellwormd, as written by `pellctl init` (version 3.4.1).
+# Restart the service after changes. Unknown keys stop the start with a message.
+
+server:
+  host: 127.0.0.1        # use 0.0.0.0 only behind a firewall
+  port: 8471             # API and dashboard
+  metrics_port: 8479     # plain text counters, no token; 0 switches it off
+
+radio:
+  device: /dev/pellworm-stick
+  channel: 3             # 1 to 8; change it if a neighbour uses Pellworm too
+
+storage:
+  path: /var/lib/pellworm/readings.db
+  raw_retention_days: 90
+  hourly_retention_days: 730
+  vacuum: weekly
+
+backup:
+  enabled: true
+  time: "02:40"
+  directory: /var/backups/pellworm
+  keep_copies: 14        # the oldest copy is deleted first
+
+alerts:
+  swarm_drop_kg: 1.8     # loss of weight that counts as a swarm ...
+  swarm_window_minutes: 20   # ... within this time
+  heat_limit_c: 38.5
+  low_battery_percent: 15
+  quiet_from: 22         # full hours, local time
+  quiet_to: 6
+  mail:
+    enabled: false
+    smtp_host: mail.example.invalid
+    smtp_port: 587
+    sender: hives@example.invalid
+    recipients: []
+
+dashboard:
+  language: en
+  weight_unit: kg        # kg or lb
+  start_page: overview
+
+log:
+  level: info            # debug, info, warning, error
+  file: /var/log/pellworm/pellwormd.log
+  max_size_mb: 20

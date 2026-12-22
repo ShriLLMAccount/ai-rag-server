@@ -175,7 +175,7 @@ def terms(text: str) -> frozenset[str]:
 # Words that say what kind of answer is expected, not what it is about.
 ASKING = frozenset(stem(w) for w in """number amount percentage percent share name kind type date time price cost many
 long much call mean value exactly please tell explain describe list find show help question answer happen maximum
-minimum""".split())
+minimum instead""".split())
 _FENCE = re.compile(r"```.*?(?:```|\Z)", re.DOTALL)
 _ABBREV = r"(?<!\be\.g)(?<!\bi\.e)(?<!\betc)(?<!\bapprox)(?<!\bNo)(?<!\bvs)(?<!\bDr)(?<!\bMr)(?<!\bMs)(?<!\bSt)(?<!\bp\.m)(?<!\ba\.m)"
 # A sentence ends at punctuation, including citation markers written after it: "It is 12. [1] The next ..."

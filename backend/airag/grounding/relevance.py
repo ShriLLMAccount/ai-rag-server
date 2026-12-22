@@ -16,10 +16,9 @@ import math
 import re
 
 from .evidence import Source
-from .text import ASKING, identifiers, numbers, stem, terms
+from .quantities import quantities, sort_of
+from .text import ASKING, identifiers, numbers, sentences, stem, terms
 
-_MONEY = re.compile(r"[$€£¥]|\b(?:pounds?|euros?|dollars?|pence|cents?|francs?|crowns?|usd|eur|gbp|chf|free|no charge|"
-                    r"prices?|costs?|fees?|fares?)\b", re.IGNORECASE)
 _SHARE = re.compile(r"%|\bper ?cent\b|\bhalf\b|\bthirds?\b|\bquarters?\b", re.IGNORECASE)
 _WHEN = re.compile(r"\b(?:(?:mon|tues|wednes|thurs|fri|satur|sun)days?|january|february|march|april|may|june|july|august|"
                    r"september|october|november|december|daily|weekly|monthly|yearly|annually|always|never|immediately|"
@@ -29,7 +28,7 @@ _TIME = re.compile(r"\b\d{1,2}[:h]\d\d\b|\b\d{1,2}(?:\.\d\d)? ?[ap]\.?m\b|\b(?:1
                    r"\b\d{4}-\d\d-\d\d\b|\b\d{1,2}\.\d{1,2}\.\d{2,4}\b|\b\d{1,2}(?:st|nd|rd|th)\b|"
                    r"(?:\b|_)(?:seconds?|minutes?|mins?|hours?|days?|weeks?|months?|quarters?|years?|date|time|"
                    r"jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)\b", re.IGNORECASE)
-_IN_WORDS = re.compile(r"\b(?:one|once|no|none|not|never|unlimited|every|hourly|daily|weekly|monthly|yearly|half|full)\b",
+_IN_WORDS = re.compile(r"\b(?:(?<!\bnew )(?<!\bthe )(?<!\bthis )(?<!\bthat )(?<!\bother )one(?=[ -][a-z])|once|no|none|not|never|unlimited|every|hourly|daily|weekly|monthly|yearly|half|full)\b",
                        re.IGNORECASE)
 _COUNTED = re.compile(r"\bhow many ((?:[\w'-]+ ){0,4}?)(?:do|does|did|is|are|was|were|has|have|had|can|could|may|will|"
                       r"would|should|must|per|of|in|on|at|for|there|to|need)\b", re.IGNORECASE)
@@ -38,7 +37,25 @@ _SPLIT = re.compile(r"(?:,\s*(?:and\s+)?|\s+and\s+|[?;]\s+(?:and\s+)?)(?=(?:(?:i
 _ASKS = re.compile(r"(?:[\w'-]+\s+){0,3}?(?:what|which|who|whom|whose|when|where|why|how|is|are|was|were|do|does|did|can|"
                    r"could|may|must|should|will|has|have)\b", re.IGNORECASE)
 _HOW = re.compile(r"\bhow (?:old|heavy|far|fast|loud|warm|cold|hot|large|big|high|tall|wide|deep)\b", re.IGNORECASE)
+# What a question measures -> the sorts of quantity that can answer it.
+_MEASURES = (
+    (re.compile(r"\bhow heavy\b|\bhow much (?:do|does|did|can|may|will|should) [^?]{0,60}\bweigh\b|\bwhat [^?]{0,40}\bweight\b"), {"mass"}),
+    (re.compile(r"\bhow (?:tall|wide|deep)\b|\bhow far (?!in |back|ahead|along|behind|do i|do we)"), {"length", "duration"}),
+    (re.compile(r"\bhow old\b|\bwhat age\b|\b(?:minimum|maximum|lowest|highest) age\b"), {"duration", "age", "date"}),
+    (re.compile(r"\bhow long\b(?![^?]*\b(?:password|name|title|text|message|code|key|line|description|summary|essay|report)\b)"),
+     {"duration", "length", "date", "clock"}),
+    (re.compile(r"\bhow loud\b"), {"loudness"}),
+    (re.compile(r"\bhow (?:warm|cold|hot)\b|\b(?:what|which) temperature\b"), {"celsius"}),
+)
+_NO_LIMIT = re.compile(r"\b(?:unlimited|no (?:limit|maximum|minimum)|never|always|forever|indefinitely|permanent(?:ly)?|until|as long as|"
+                       r"overnight|immediately|at once|all (?:day|night|year)|the whole|weeks|months|years|days|hours|minutes)\b", re.IGNORECASE)
+_FREE = re.compile(r"\b(?:free|no charge|nothing|included)\b", re.IGNORECASE)
+_PRICE_WORD = re.compile(r"\b(?:prices?|costs?|fees?|fares?|charges?|rates?|usd|eur|gbp|chf|euros?|pounds?|dollars?)\b|[$€£¥]", re.IGNORECASE)
+_CODED = re.compile(r"\b(?:what|which)\b[^?]{0,30}?\b(?P<env>environment variable|env var)|\b(?:what|which) (?:is the (?:name of the )?)?(?:command|"
+                    r"option|flag|switch|setting|parameter|config(?:uration)? key|function|method|class|endpoint|header|error code)\b", re.IGNORECASE)
+_ENV_NAME = re.compile(r"(?<![\w./:-])[A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_]+(?![\w./:-])|(?<![\w./:-])[A-Z][A-Z0-9]{3,}(?![\w./:-])")
 MAX_PARTS = 3
+SCENE = 0.3  # weight of a word that only describes the situation: "The machine shows E-31. What should I do?"
 
 
 def split_question(question: str) -> list[str]:
@@ -56,16 +73,42 @@ def split_question(question: str) -> list[str]:
     return out if 1 < len(out) <= MAX_PARTS else [question.strip()]
 
 
+def _scene(question: str) -> frozenset[str]:
+    """Words that only occur in sentences that ask nothing, next to one that does."""
+    parts = [question[a:b] for a, b in sentences(question)]
+    asking = [p for p in parts if p.rstrip(" \"'”)").endswith("?")]
+    if not asking or len(asking) == len(parts):
+        return frozenset()
+    return frozenset().union(*(terms(p) for p in parts if p not in asking)) - terms(" ".join(asking))
+
+
+def _measured(question: str, text: str, around: str, sorts: set[str]) -> bool:
+    """Has ``text`` a quantity of one of these sorts that is not in the question? A number that neither has a unit nor
+    counts something ("84" in a table) may be one."""
+    known = {q.raw for q in quantities(question)}
+    found = [q for q in quantities(text, around) if q.raw not in known]
+    counted = any(q.counts or q.word for q in found)  # "three boats instead of two"
+    return any(sort_of(q) in sorts or (q.year and "date" in sorts) or not (q.kind or q.year or counted) for q in found)
+
+
 def has_kind(question: str, text: str, around: str) -> bool:
     """Is there a value of the kind the question asks for in ``text`` (``around``: heading, table header, title)?"""
     q = question.lower()
     asked = numbers(question)
+    if m := _CODED.search(question):
+        if m.group("env"):
+            return any(x.lower() not in q for x in _ENV_NAME.findall(text))
+        return bool(identifiers(text) - identifiers(question)) or "`" in text or '"' in text
+    for asks, sorts in _MEASURES:
+        if asks.search(q):
+            return _measured(question, text, around, sorts) or (
+                "duration" in sorts and _NO_LIMIT.search(text) is not None) or ("date" in sorts and _WHEN.search(text) is not None)
     if re.search(r"\b(?:what|which) (?:percentage|share|proportion)\b|\bhow many per ?cent\b", q):
         return _SHARE.search(text) is not None
     if re.search(r"\b(?:price|cost|costs|fee|fees|fare|how much (?:is|are|was|money|(?:do|does|did|must|should|will|would) "
                  r"[^?]{0,60}\b(?:pay|charge|spend|earn)))\b", q) and re.search(r"\b(?:how much|what|which)\b", q):
-        return _MONEY.search(f"{text}\n{around}") is not None and bool(numbers(text) - asked or re.search(
-            r"\b(?:free|no charge|nothing|included)\b", text, re.IGNORECASE))
+        return _FREE.search(text) is not None or (_PRICE_WORD.search(f"{text}\n{around}") is not None
+                                                  and _measured(question, text, around, {"money"}))
     if "phone number" in q or "telephone number" in q:
         return len(re.sub(r"\D", "", text)) >= 5
     if re.search(r"\bhow (?:many|much|long|often|old|heavy|far|fast|loud|warm|cold|hot|large|big|high|tall|wide|deep)\b|\bwhat (?:number|"
@@ -88,8 +131,8 @@ class Relevance:
     """Scores texts against one question; the weights come from the passages that were retrieved for it."""
 
     def __init__(self, question: str, sources: list[Source], *, earlier: str = "") -> None:
-        # Codes ("SF-317") say most about what is asked.
-        codes = {w for w in identifiers(question) if re.search(r"[A-Za-z]", w) and re.search(r"\d", w)}
+        # Codes ("SF-317", "drain_interval") say most about what is asked.
+        codes = {w for w in identifiers(question) if re.search(r"[A-Za-z]", w) and re.search(r"[\d_]", w)}
         self.words = (terms(_HOW.sub(" ", question)) - ASKING) | codes or (terms(earlier) - ASKING)
         passages = [p.near_terms | terms(s.about) for s in sources for p in s.passages]
         n = len(passages)
@@ -97,8 +140,9 @@ class Relevance:
         # "thunderstorm" and "thunder" are the same thing here, "port" and "portable" are not.
         self.forms = {w: {w} | {t for t in known if min(len(t), len(w)) >= 5 and (t.startswith(w) or w.startswith(t))}
                       for w in self.words}
-        self.weight = {w: math.log(1 + n / (1 + sum(1 for t in passages if not t.isdisjoint(self.forms[w])))) + 0.2
-                       for w in self.words}
+        scene = _scene(question) - codes
+        self.weight = {w: (math.log(1 + n / (1 + sum(1 for t in passages if not t.isdisjoint(self.forms[w])))) + 0.2)
+                       * (SCENE if w in scene else 1.0) for w in self.words}
         self.question = question
 
     def cover(self, own: frozenset[str], around: frozenset[str] = frozenset()) -> float:

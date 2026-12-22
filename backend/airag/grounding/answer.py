@@ -20,8 +20,9 @@ from .draft import locate, read_draft
 from .evidence import Passage, Source, build_sources
 from .markers import strip_markers
 from .modes import ASSISTED, GENERAL, STRICT
+from .quantities import comparable, quantities
 from .relevance import Relevance, has_kind, split_question
-from .text import identifiers, names, says_not_found, terms
+from .text import identifiers, names, numbers, says_not_found, terms
 from .verify import NOT_A_CLAIM, SUPPORTED, UNSUPPORTED, VERIFIER, Claim, Verifier, marker_states
 
 log = logging.getLogger("airag.grounding")
@@ -59,7 +60,8 @@ def abstain(reason: str, *, missing: list[str] | None = None, mode: str = STRICT
     return text, report
 
 
-def rank_passages(question: str, sources: list[Source], *, earlier: str = "") -> list[tuple[float, Source, Passage]]:
+def rank_passages(question: str, sources: list[Source], *, earlier: str = "", any_kind: bool = False,
+                  ) -> list[tuple[float, Source, Passage]]:
     """Passages that could answer the question, best first, with their cover (see ``relevance``).
 
     A passage must be about the names and codes in the question and have the kind of value it asks for. Lines that
@@ -75,7 +77,7 @@ def rank_passages(question: str, sources: list[Source], *, earlier: str = "") ->
             if re.match(r"\s*#{1,6}\s", p.text) or p.text.rstrip().endswith("?"):
                 continue
             score = rel.cover(p.terms, p.near_terms | about)
-            if score > 0 and not v.unbound(s, p) and has_kind(question, p.text, f"{p.header}\n{s.about}"):
+            if score > 0 and not v.unbound(s, p) and (any_kind or has_kind(question, p.text, f"{p.header}\n{s.about}")):
                 out.append((score, s, p))
     return sorted(out, key=lambda x: (x[1].outdated != "", -x[0], x[1].n))
 
@@ -87,6 +89,12 @@ def _quote(s: Source, p: Passage) -> dict[str, Any]:
 def _line(quote: str) -> str:
     """A passage to be shown inside a sentence or quotation block."""
     return " ".join(quote.replace("\0", " ").split())
+
+
+def _readable(p: Passage) -> str:
+    """The passage as one line; a table row with the names of its columns, without which it says nothing."""
+    row = "; ".join(f"{h}: {c}" if h else c for h, c in p.cells if c)
+    return _line(row[:400] or p.text.strip()[:300])
 
 
 def _notices(sources: list[Source], used: set[int]) -> list[dict[str, Any]]:
@@ -177,16 +185,36 @@ def _separate_clauses(text: str, v: Verifier, relied_on: list[int]) -> str:
     return out
 
 
-def _prefer_current(question: str, claims: list[Claim], ranked: list[tuple[float, Source, Passage]]) -> None:
-    """Withhold a statement that only a document says which calls itself outdated, if a current one covers the question.
+def _prefer_current(question: str, claims: list[Claim], ranked: list[tuple[float, Source, Passage]], sources: list[Source],
+                    earlier: str) -> tuple[Source, Passage] | None:
+    """Withhold a statement that only a document says which calls itself outdated, if a current one covers the question
+    about as well. Returns the passage of the current one, if it has the same sort of value.
 
     Not when the question is about the past ("What was the limit before 2024?")."""
-    if _PAST.search(question) or not ranked or ranked[0][1].outdated or ranked[0][0] < COVER_CURRENT:
-        return
-    for c in claims:
-        if c.status == SUPPORTED and all(s.outdated for s, _ in c.used):
-            c.status = UNSUPPORTED
+    old = [c for c in claims if c.status == SUPPORTED and all(s.outdated for s, _ in c.used)]
+    if not old or _PAST.search(question):
+        return None
+    covered = any(not s.outdated and sc >= COVER_CURRENT
+                  for sc, s, _ in rank_passages(question, sources, earlier=earlier, any_kind=True))
+    score_of = {id(p): sc for sc, _, p in ranked}
+    instead = None
+    for c in old:
+        values = quantities(strip_markers(c.text))
+        theirs = max(score_of.get(id(p), 0.0) for _, p in c.used)
+        new = next(((s, p) for sc, s, p in ranked if not s.outdated and sc >= max(COVER_ANSWER, theirs)
+                    and any(comparable(a, b) for a in values for b in quantities(p.text, p.header))), None)
+        if new or covered:
+            c.status, instead = UNSUPPORTED, instead or new
             c.issues.append(f"only source {c.used[0][0].n} says this, and it describes itself as not current")
+    return instead
+
+
+def _only_repeats(question: str, text: str) -> bool:
+    """'A caller asks what E-17 means.' after 'A caller asks what E-17 means. What do I say?' is no answer."""
+    said = strip_markers(text)
+    return re.search(r"\b(?:what|which|who|whom|whose|when|where|why|how)\b", question, re.IGNORECASE) is not None \
+        and terms(said) <= terms(question) and numbers(said) <= numbers(question) \
+        and identifiers(said) <= identifiers(question) and names(said) <= names(question)
 
 
 def _strict(question: str, raw: str, v: Verifier, sources: list[Source], report: dict[str, Any], earlier: str) -> str:
@@ -206,7 +234,11 @@ def _strict(question: str, raw: str, v: Verifier, sources: list[Source], report:
     parts = split_question(question)
     context = f"{earlier}\n{question}" if len(parts) > 1 else earlier
     ranked = {q: rank_passages(q, sources, earlier=context) for q in parts}
-    _prefer_current(question, check.claims, ranked[parts[0]])
+    current = _prefer_current(question, check.claims, ranked[parts[0]], sources, earlier)
+    for c in check.with_status(SUPPORTED):
+        if all(v.about_another(p) for _, p in c.used) or _only_repeats(question, c.text):
+            c.status = UNSUPPORTED
+            c.issues.append("true according to the sources, but it does not answer the question")
     kept = check.with_status(SUPPORTED)
     declined = any(c.status == NOT_A_CLAIM and says_not_found(c.text) for c in check.claims)
     need = COVER_DECLINED if declined else COVER_ANSWER
@@ -221,6 +253,8 @@ def _strict(question: str, raw: str, v: Verifier, sources: list[Source], report:
         # A passage that the model copied, if it is about the question. Quoting whatever covers the question's words
         # best was tried and dropped: on the development split that passage held the answer in 2 of 18 cases.
         mine = [(s, p) for sc, s, p in ranked[q] if any(p is x for _, x in chosen) and sc >= COVER_COPIED]
+        if current and q == parts[0]:
+            mine.insert(0, current)
         if mine:
             quotes.append((q, *mine[0]))
         else:
@@ -264,7 +298,7 @@ def _strict(question: str, raw: str, v: Verifier, sources: list[Source], report:
         old = " (from a document that describes itself as not current)" if s.outdated else ""
         intro = (f"On “{q}”, the closest passage is{old}:" if len(parts) > 1 else
                  f"I can't confirm a direct answer from the project's documents. The closest passage is{old}:")
-        add(f"{intro}\n\n> {_line(_quote(s, p)['quote'])} \0", s.n)
+        add(f"{intro}\n\n> {_readable(p)} \0", s.n)
     if open_parts and not (len(open_parts) == 1 and any(says_not_found(c.text) and terms(c.text) for c in claims)):
         add("The passages found do not answer: " + "; ".join(f"“{q}”" for q in open_parts) + ".")
     if shown and all(s.outdated for c in kept for s, _ in c.used):

@@ -375,10 +375,15 @@ _SORT = {"free": "money", "months": "duration", "eur": "money", "gbp": "money", 
          "fahrenheit": "celsius", "degrees": "celsius"}
 
 
+def sort_of(q: Quantity) -> str:
+    """The kind without the difference between units: "money", "duration" ..."""
+    return _SORT.get(q.kind, q.kind)
+
+
 def comparable(a: Quantity, b: Quantity) -> bool:
     """Could one have been taken for the other? The same sort of measure, or a number for the same thing."""
     if a.kind or b.kind:
-        return _SORT.get(a.kind, a.kind) == _SORT.get(b.kind, b.kind)
+        return sort_of(a) == sort_of(b)
     if is_year(a) or is_year(b):
         return is_year(a) and is_year(b)
     return not a.word or not b.word or a.word == b.word

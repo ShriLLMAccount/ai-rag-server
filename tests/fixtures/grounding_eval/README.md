@@ -5,6 +5,7 @@ for measuring retrieval, answers, citations and abstention separately. Method, m
 `docs/rc4/EVALUATION_METHODOLOGY.md`.
 
 * `dev/` - may be read and tuned against.
+* `dev2/` - the same, written later by another separate context, to look for causes that `dev/` does not show.
 * `heldout/` - **frozen before the RC4 grounding code was written** (`heldout.sha256`; a test checks it). Written by
   separate agent contexts that saw only this specification, not the implementation. Do not tune against it, do not
   read individual failures to fix them, and do not edit it: a corrected version must be a new, separately named set.

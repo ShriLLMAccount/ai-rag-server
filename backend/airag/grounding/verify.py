@@ -392,6 +392,12 @@ class Verifier:
         return next((o for o in sorted(others) if not any(self._has_word(said, w) for w in o.split())
                      or " " in word and not self._has_word(said, o)), "")
 
+    def about_another(self, p: Passage) -> bool:
+        """Is ``p`` about another code or number of a series than the question ("HL-4042" for "HL-4092")? Of names in
+        general it says nothing: "Perran will ask for 1,250 pounds" can be about the company in the question."""
+        return any(not self._has_word(p.low, w) and self._rival(p, w, self.question.lower())
+                   for w in self.subject | self.variants if re.search(r"\d", w) and self._has_word(self._all_low, w))
+
     def unbound(self, s: Source, p: Passage, said: _Said | None = None) -> list[str]:
         """Parts of the asked subject that the passage is not about: neither it nor its surroundings mention them, or they
         do and the passage itself names something else of that sort. If the claim names some of them, only those count."""
@@ -702,7 +708,10 @@ class Verifier:
                         problems.append(why)
                 if (todo or words) and not got_n and not got_w:
                     continue
-                if (got_n or got_w) and (miss := self.unbound(s, p, said)):
+                miss = self.unbound(s, p, said)
+                if miss and not (got_n or got_w):  # only words: about what the sentence itself names, if it names something
+                    miss = [w for w in miss if self._has_word(said.low, w)]
+                if miss:
                     if link := self._bridge(p, said.text, miss):
                         bridges[id(p)] = link
                     else:

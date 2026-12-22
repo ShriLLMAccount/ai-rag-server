@@ -1,0 +1,32 @@
+code,item,category,unit,thornfield,thornford,quillbrook,reorder_level,storage,supplier,remark
+HV-1001,Tarvimol 20 mg tablets (pain relief),medicine,box of 50,41,19,26,20,room temperature,Vennholt Pharma,
+HV-1002,Tarvimol 80 mg tablets (pain relief),medicine,box of 50,23,11,17,10,room temperature,Vennholt Pharma,large dogs only
+HV-1003,Nibrasol oral suspension 100 ml (antibiotic),medicine,bottle,28,13,16,12,fridge,Vennholt Pharma,shake before use
+HV-1004,Nibrasol injection 50 ml (antibiotic),medicine,vial,34,8,22,10,fridge,Vennholt Pharma,Thornford below reorder level
+HV-1005,Oskelin ear drops 10 ml,medicine,bottle,37,21,12,15,room temperature,Larkmoor Supplies,Quillbrook below reorder level
+HV-1006,Oskelin eye gel 5 g,medicine,tube,18,14,9,8,room temperature,Larkmoor Supplies,batch expires end of August 2025
+HV-1007,Quenlora sedative 20 ml,controlled medicine,vial,12,0,0,6,locked cabinet,Vennholt Pharma,Thornfield only
+HV-1008,Velmardin anaesthetic 250 ml,medicine,bottle,15,6,0,4,room temperature,Vennholt Pharma,for vaporiser type B
+HV-1009,Felquora wormer cat,medicine,strip of 8,62,44,31,25,room temperature,Larkmoor Supplies,
+HV-1010,Felquora wormer dog,medicine,strip of 8,58,39,47,25,room temperature,Larkmoor Supplies,
+HV-1011,Ticktarn collar small,medicine,piece,33,27,24,15,room temperature,Larkmoor Supplies,up to 10 kg
+HV-1012,Ticktarn collar large,medicine,piece,29,16,38,15,room temperature,Larkmoor Supplies,above 10 kg
+HV-2001,Vaccine dog combined,vaccine,dose,96,52,48,40,fridge,Vennholt Pharma,
+HV-2002,Vaccine cat combined,vaccine,dose,88,61,36,40,fridge,Vennholt Pharma,Quillbrook below reorder level
+HV-2003,Vaccine rabbit combined,vaccine,dose,32,45,18,15,fridge,Vennholt Pharma,comes in packs of 10
+HV-3001,Syringe 2 ml,consumable,box of 100,54,31,40,20,room temperature,Dressel & Tove,
+HV-3002,Syringe 5 ml,consumable,box of 100,49,28,43,20,room temperature,Dressel & Tove,
+HV-3003,Syringe 20 ml,consumable,box of 50,22,14,35,10,room temperature,Dressel & Tove,
+HV-3004,Gloves size S,consumable,box of 100,66,42,25,30,room temperature,Dressel & Tove,Quillbrook below reorder level
+HV-3005,Gloves size M,consumable,box of 100,71,47,53,30,room temperature,Dressel & Tove,
+HV-3006,Gloves size L,consumable,box of 100,38,33,57,30,room temperature,Dressel & Tove,
+HV-3011,Recovery collar small,consumable,piece,26,20,11,10,room temperature,Larkmoor Supplies,neck 18-24 cm
+HV-3012,Recovery collar medium,consumable,piece,24,17,13,10,room temperature,Larkmoor Supplies,neck 25-33 cm
+HV-3013,Recovery collar large,consumable,piece,19,12,14,10,room temperature,Larkmoor Supplies,neck 34-45 cm
+HV-3020,Self-adhesive bandage 5 cm,consumable,roll,83,64,72,40,room temperature,Dressel & Tove,
+HV-3021,Self-adhesive bandage 10 cm,consumable,roll,77,41,90,40,room temperature,Dressel & Tove,
+HV-3030,Blood tube red cap,consumable,rack of 50,30,15,19,10,room temperature,Dressel & Tove,
+HV-3031,Blood tube violet cap,consumable,rack of 50,27,18,16,10,room temperature,Dressel & Tove,
+HV-4001,Kidney diet cat dry 2 kg,diet,bag,20,25,7,8,room temperature,Larkmoor Supplies,Quillbrook below reorder level
+HV-4002,Recovery diet tin 200 g,diet,tin,120,85,60,50,room temperature,Larkmoor Supplies,
+HV-4003,Rabbit critical-care powder 140 g,diet,bag,16,22,5,6,room temperature,Larkmoor Supplies,Quillbrook below reorder level

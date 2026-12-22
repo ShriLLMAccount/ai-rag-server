@@ -1,0 +1,39 @@
+# Factory settings of the scales. `pellctl pair` sends them to a new scale.
+# Values set for one scale in the dashboard win over this file.
+# Maintainer: Idris Fenwold
+
+schema = 4
+
+[common]
+pair_hold_s = 5            # button time for pairing
+reset_hold_s = 12          # button time for the factory reset
+led_brightness = 40        # percent
+temperature_unit = "c"
+
+[pw20]
+sample_interval_s = 300    # measure
+report_interval_s = 900    # send; several measurements travel in one report
+max_load_kg = 120
+overload_warning_kg = 110
+tx_power_dbm = 10
+low_battery_percent = 15
+
+[pw20.filter]
+settle_ms = 800
+samples = 8
+
+[pw20x]
+sample_interval_s = 120
+report_interval_s = 600
+max_load_kg = 200
+overload_warning_kg = 185
+tx_power_dbm = 14
+low_battery_percent = 15
+
+[pw20x.filter]
+settle_ms = 1100           # the bigger plate swings longer
+samples = 12
+
+[pw20x.probe]
+enabled = true             # the external temperature probe on the cable
+interval_s = 600

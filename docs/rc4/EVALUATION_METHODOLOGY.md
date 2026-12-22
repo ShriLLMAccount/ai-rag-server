@@ -2,11 +2,12 @@
 
 ## Data
 
-323 questions about eleven invented organisations and code bases (`tests/fixtures/grounding_eval`), 16 categories.
+413 questions about thirteen invented organisations and code bases (`tests/fixtures/grounding_eval`), 16 categories.
 
 | Split | Questions | Answerable | Partly answerable | Unanswerable | Use |
 |---|---|---|---|---|---|
 | `dev` (3 collections) | 84 | 48 | 9 | 27 | read, tuned against: prompts, thresholds, ranking |
+| `dev2` (2 collections) | 90 | 56 | 6 | 28 | read, used after the first held-out result (see "Second look") |
 | `heldout` (8 collections) | 239 | 138 | 24 | 77 | measured once per released configuration, never read |
 
 The held-out split was written by separate agent contexts that had the specification but not the implementation, and was
