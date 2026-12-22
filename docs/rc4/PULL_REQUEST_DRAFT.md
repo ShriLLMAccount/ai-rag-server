@@ -1,4 +1,6 @@
-# Proposed pull request (not opened)
+# Text of the pull request
+
+> **Update 2026-12-22:** opened as a draft with this text: https://github.com/ShriLLMAccount/ai-rag-server/pull/4
 
 **Title:** RC4: grounded answers with checked citations, measured against RC3
 

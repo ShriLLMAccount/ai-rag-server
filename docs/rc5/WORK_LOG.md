@@ -62,3 +62,60 @@ project's tests), browser: a complete task with a wrong first change, failing te
 Complete suite on Python 3.13 in the development container: only the two known "hostile text" tests fail (entry 1).
 
 **Next.** Review by several models, batch notebooks, native tool calls, evaluation of the repository map.
+
+**Afterwards.** GitHub Actions failed for this commit in the job with the Docker sandbox: files that the tests create in the test copy
+belong to the container's user, and a runner that is not root could not delete them. Now rights are repaired where possible, and otherwise
+the next execution gets a new test copy. Reproduced here as an ordinary user before and after the correction.
+
+## 4. Review, notebooks, native tool calls, ranking of files
+
+**Review** (`agent/review.py`). The finished change goes through the existing orchestrator with a workflow written for this run. Reviewers
+answer independently first; a second stage in which they judge each other exists only if two different models take part. The application
+looks up every quoted line in the files: findings without such evidence are listed as unproven. The same model twice is reported as one
+opinion. An absent or slow reviewer ends as "not reviewed by ..." and never blocks the run. Selected findings can be sent back as work.
+
+**Notebooks.** A run can use the provider for manual batch files: the step waits, the page offers the job file and takes the result file.
+
+**Native tool calls.** The model's structured tool calls are read if an OpenAI-compatible provider is configured with `native_tools: true`.
+Off by default, because servers differ and the text form works with all of them.
+
+**Ranking of files** (`scripts/eval_repomap.py`, results in `results/repomap*.json`). 36 questions "where would this change be made?": 24 about
+this repository at RC4 (12 for development, 12 held out) and 12 about an unrelated library, written before the ranking was run on it.
+Share of questions whose wanted file is among the first 1 / 3 / 5 / 10:
+
+| | this repository, development | this repository, held out | other library |
+|---|---|---|---|
+| RC4 search | .33 / .50 / .67 / .67 | .17 / .42 / .58 / .92 | .67 / .83 / .92 / .92 |
+| map, first version | .17 / .50 / .58 / .67 | .17 / .42 / .42 / .50 | not run |
+| map, final | .50 / .75 / .75 / .92 | .50 / .75 / .83 / .83 | .67 / 1.0 / 1.0 / 1.0 |
+
+**Read this with care.** The held-out questions about this repository had been looked at before the ranking was changed, so only the last column was
+blind, and one further change followed after it (prompted by a unit test, not by these questions). With 12 questions, one is worth 8 points.
+
+**Memory.** The test command that worked is remembered as a verified fact, tied to the hash of the file that configures the tests. When that
+file changes, the fact is marked as outdated and no longer suggested.
+
+## 5. Open points of RC4
+
+**Cost of hostile text** (entry 1). Patterns now match at a position instead of on a copy of the rest, and text without letters is not searched
+for words. Worst case here 1.4 to 2.1 s instead of 3.4 to 6.7 s; the limit of 4 s is unchanged. All 79,317 values read from 29,964 texts are the
+same as with RC4.
+
+**The two expected failures.** Both had general causes, and are now ordinary tests:
+
+* *An amount given by another one* ("members pay 60 euros, students half of that"). Such an amount is now a value of its own with its own part of the
+  sentence. The 60 euros no longer reach the students, and a statement about students is contradicted by it.
+* *A numbered thing written small* ("Plot 7 is free; plot 12 is not"). If a noun names numbered things with a capital, it does so without as well.
+
+27 statements about 8 other documents were written before the correction (wrong ones shown: 4 of 11 before, 0 after), 27 about 6 more after it (9 of 12 before, 3 on
+the first run, 1 now). Two of these remain as expected failures. On 663 quotes and distractors of RC4's three evaluation sets, no verdict changed.
+
+**Strict mode** is called experimental where it is chosen, above the conversation, and next to each answer.
+
+**Search.** RC4 looks up each word in up to five forms, and the ranking function visits every form for every match, also forms that no document contains.
+Those are now left out before ranking. **Indexing.** Five hand-overs to a worker thread per document became two, and the vectors are normalised by NumPy.
+1,239 searches (keyword, vector, both) over all evaluation collections give exactly the same passages and scores. Figures: PERFORMANCE_RESULTS.md.
+
+**Documents.** The RC4 documents said that the pull request was not open. They now carry a dated note with that and the owner's decisions.
+
+**Next.** Milestone 5: the coding benchmark.

@@ -22,6 +22,9 @@ the large vector collections (`6cce701`; that code did not change afterwards).
 | 10,000 (40,000) | RC3 | 23.1 s | 0.48 s | 0.63 s | 66 / 94 ms | 30/s | 93 MB | 150 MB |
 | | RC4 | 29.7 s | 0.56 s | 0.48 s | 105 / 128 ms | 22/s | 93 MB | 153 MB |
 
+> **Update 2026-12-22 (RC5):** both causes were found and corrected without changing a single search result; see
+> [../rc5/PERFORMANCE_RESULTS.md](../rc5/PERFORMANCE_RESULTS.md).
+
 **RC4 indexes about a third slower; from 1,000 documents on it searches 20 to 60 % slower.** (An earlier run with commit `6cce701`, while the container was
 faster, gave 57 and 76 ms for a search in 10,000 documents, and 16.5 and 22.0 s for indexing them.) Search: each question word is also looked up in its
 regular forms ("closes" for "close"), which is what raised recall with hash vectors (EVALUATION_RESULTS.md). Indexing: a

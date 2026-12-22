@@ -4,7 +4,7 @@ import { badge, clear, h } from "./ui.js";
 export const MODES = [
   { value: "general", label: "General chat", hint: "Your documents are not used." },
   { value: "assisted", label: "Assisted", hint: "Uses your documents and the model's general knowledge. Statements found in the documents are marked." },
-  { value: "strict", label: "Strict", hint: "Only statements confirmed in your documents are shown. Expect fewer answers, above all from small models." },
+  { value: "strict", label: "Strict (experimental)", hint: "Only statements confirmed in your documents are shown. The check compares words and facts, it does not understand them: right answers are often withheld, above all from small models, and a wrong one can pass." },
 ];
 
 const REASONS = {
@@ -53,7 +53,7 @@ export function summary(m, onOpen) {
   const [kind, label, detail] = states[g.outcome] || ["muted", g.outcome, ""];
   const disagree = (g.conflicts || []).length > 0;
   return h("div", { class: "grounding small", dataset: { outcome: g.outcome } },
-    badge(`${g.mode === "strict" ? "Strict" : "Assisted"}: ${label}`, disagree && kind === "ok" ? "warn" : kind), h("span", { class: "muted" }, detail),
+    badge(`${g.mode === "strict" ? "Strict (experimental)" : "Assisted"}: ${label}`, disagree && kind === "ok" ? "warn" : kind), h("span", { class: "muted" }, detail),
     disagree ? badge("documents disagree", "warn") : null,
     old ? badge("uses an outdated document", "warn") : null,
     h("button", { class: "link", onclick: onOpen }, "Details"));

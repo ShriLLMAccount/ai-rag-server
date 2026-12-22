@@ -60,17 +60,21 @@ def _forms(word: str) -> list[str]:
     return list(dict.fromkeys(out))
 
 
-def _term(word: str) -> str:
-    """The FTS5 expression for one word: its forms, or for long words everything that begins like them, so that
+def _term(word: str) -> list[str]:
+    """The FTS5 phrases for one word: its forms, or for long words everything that begins like them, so that
     ``segments`` also finds ``segment_max_bytes``."""
     forms = _forms(word)
     root = min(forms, key=len)
     if len(root) >= PREFIX_MIN and root.isalpha():
-        return f'"{root}"*'
-    return " OR ".join(f'"{f}"' for f in forms)
+        return [f'"{root}"*']
+    return [f'"{f}"' for f in forms]
 
 
 def fts_query(text: str, max_terms: int = 24, max_joins: int = 16) -> str:
+    return " OR ".join(fts_phrases(text, max_terms, max_joins))
+
+
+def fts_phrases(text: str, max_terms: int = 24, max_joins: int = 16) -> list[str]:
     """Build a safe FTS5 MATCH expression (quoted terms OR-ed together).
 
     Each word is searched with its regular forms (``_term``). Adjacent words are also tried joined (``smtp host`` ->
@@ -80,14 +84,16 @@ def fts_query(text: str, max_terms: int = 24, max_joins: int = 16) -> str:
     FTS operators.
     """
     words = [t for t in _FTS_TOKEN.findall(text.lower()) if t]
-    terms = []
+    terms: list[str] = []
     seen = set()
+    n_words = 0
     for t in words:
         if len(t) < 2 or t in _STOP or t in seen:
             continue
         seen.add(t)
-        terms.append(_term(t))
-        if len(terms) >= max_terms:
+        terms += _term(t)
+        n_words += 1
+        if n_words >= max_terms:
             break
     joins: list[str] = []
     for n in (2, 3):
@@ -99,7 +105,7 @@ def fts_query(text: str, max_terms: int = 24, max_joins: int = 16) -> str:
                 if cand not in seen:
                     seen.add(cand)
                     joins.append('"' + cand.replace('"', "") + '"')
-    return " OR ".join(terms + joins[:max_joins]) if terms else ""
+    return terms + joins[:max_joins] if terms else []
 
 
 @dataclass
@@ -225,25 +231,28 @@ class VectorCache:
                 del self._cache[k]
 
 
+# The best ones first, then their text: sorting the matches together with their text took time in proportion to it.
 _KEYWORD_SQL = (
-    "SELECT c.id, c.document_id, c.project_id, c.path, c.text, c.start_line, c.end_line, c.symbol, c.kind,"
-    " c.metadata_json, d.classification, d.title, d.sha256, bm25(chunks_fts, 1.0, 0.6, 1.5) AS rank"
-    " FROM chunks_fts JOIN chunks c ON c.id = chunks_fts.rowid JOIN documents d ON d.id = c.document_id"
+    "SELECT c.id, bm25(chunks_fts, 1.0, 0.6, 1.5) AS rank FROM chunks_fts JOIN chunks c ON c.id = chunks_fts.rowid"
     " WHERE chunks_fts MATCH ? AND c.project_id IN (@MARKS@) ORDER BY rank LIMIT ?"
 )
 
 
 def keyword_search(db: Database, project_ids: list[str], query: str, limit: int) -> list[Hit]:
-    q = fts_query(query)
-    if not q or not project_ids:
+    # Ranking looks at every phrase for every match, so forms and joined words that the index does not contain are left out.
+    # They could not match anything; the order of the results is the same.
+    # (Looking up a beginning costs as much as using it, so these stay.)
+    phrases = [p for p in fts_phrases(query) if project_ids and (
+        p.endswith("*") or db.one("SELECT 1 FROM chunks_fts WHERE chunks_fts MATCH ? LIMIT 1", (p,)))]
+    if not phrases:
         return []
     marks = ",".join("?" * len(project_ids))
     sql = _KEYWORD_SQL.replace("@MARKS@", marks)  # only "?" placeholders are inserted
-    rows = db.query(
-        sql,
-        (q, *project_ids, limit),
-    )
-    return [_row_hit(r, -float(r["rank"]), "keyword") for r in rows]
+    rank = {r["id"]: -float(r["rank"]) for r in db.query(sql, (" OR ".join(phrases), *project_ids, limit))}
+    if not rank:
+        return []
+    rows = {r["id"]: r for r in db.query(f"{_CHUNK_SQL} WHERE c.id IN ({','.join('?' * len(rank))})", tuple(rank))}
+    return [_row_hit(rows[i], score, "keyword") for i, score in rank.items() if i in rows]
 
 
 def vector_coverage(db: Database, project_id: str, model_key: str) -> tuple[int, int]:

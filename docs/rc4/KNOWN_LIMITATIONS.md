@@ -1,5 +1,8 @@
 # Known limitations of RC4
 
+> **Update 2026-12-22 (RC5):** the two examples in point 2 ("students half of that", "plot 12") are corrected for the general case; what is
+> left of them, and the limits of the agent, is in [../rc5/KNOWN_LIMITATIONS.md](../rc5/KNOWN_LIMITATIONS.md).
+
 Limits that existed before and still apply are in [../KNOWN_ISSUES.md](../KNOWN_ISSUES.md). How often the limits below
 matter is measured in [EVALUATION_RESULTS.md](EVALUATION_RESULTS.md).
 

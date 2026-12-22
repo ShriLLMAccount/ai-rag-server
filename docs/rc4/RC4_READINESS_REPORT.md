@@ -1,5 +1,10 @@
 # RC4 readiness report
 
+> **Update 2026-12-22 (written during RC5):** the draft pull request is open: https://github.com/ShriLLMAccount/ai-rag-server/pull/4
+> (head `fc3209a`, base RC3), all five GitHub Actions jobs passed for the push and the pull request. The owner decided: assisted mode stays
+> the default; general chat stays; strict mode stays optional and is labelled experimental; semantic embeddings stay optional; no model
+> weights are distributed; the test on the physical laptop is postponed. The text below is as it was when RC4 was finished.
+
 **Status: experimental release candidate (`0.1.0rc4`), not production-ready.** Built with substantial AI assistance. Answers
 can now be traced to documents, and how often they are right was measured with small real local models on invented
 documents. No external provider, accelerator, notebook platform, real document collection or physical machine has been
