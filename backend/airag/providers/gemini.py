@@ -4,9 +4,9 @@ Why a native adapter next to the OpenAI-compatibility endpoint: the native API h
 model discovery with token limits, usage metadata, structured safety/finish reasons and ``RetryInfo`` in rate-limit
 errors, none of which the compatibility layer reports faithfully.
 
-EVIDENCE LEVEL: the request and response shapes below were written from the public API reference as remembered
-by the author. ``ai.google.dev`` could not be fetched from the development environment and no API key was
-available, so **no live Gemini request has ever been made**. Tests use fixtures of that shape (mocked / loopback);
+EVIDENCE LEVEL: field names, methods and finish reasons were compared with Google's published API description
+(discovery document of ``generativelanguage`` ``v1beta``, revision 20261221) and with the requests the official
+``google-genai`` 3.12.0 package builds. No API key was available, so **no live Gemini request has ever been made**. Tests use fixtures of that shape (mocked / loopback);
 ``scripts/validate_provider.py`` lets an operator run the same checks against the real service. Model names,
 free-tier availability and quotas change: nothing here hard-codes a model as available.
 
@@ -46,9 +46,11 @@ _MODEL_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _DATA_URL = re.compile(r"^data:(image/[a-z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)$", re.IGNORECASE)
 MAX_EMBED_BATCH = 100  # documented per-request limit of batchEmbedContents
 
-# finishReason values that mean "the model stopped normally" / "ran out of tokens"; anything else is a refusal or
-# a filter and must not be presented to the user as a complete answer.
-_FINISH_OK = {"STOP": "stop", "MAX_TOKENS": "length", "FINISH_REASON_UNSPECIFIED": "stop"}
+# finishReason values that mean "the model stopped normally" / "ran out of tokens" (CONTINUATION: the limit of one
+# request); anything else is a refusal, a filter or a failure and must not be presented as a complete answer.
+_FINISH_OK = {"STOP": "stop", "MAX_TOKENS": "length", "CONTINUATION": "length", "FINISH_REASON_UNSPECIFIED": "stop"}
+_FINISH_FAILED = {"MALFORMED_RESPONSE", "MALFORMED_FUNCTION_CALL", "UNEXPECTED_TOOL_CALL", "TOO_MANY_TOOL_CALLS",
+                  "MISSING_THOUGHT_SIGNATURE"}
 
 
 def _bare_model(model: str) -> str:
@@ -63,6 +65,13 @@ def _quota_is_daily(details: list[Any]) -> bool:
             if isinstance(v, dict) and "perday" in str(v.get("quotaId", "")).lower().replace("_", ""):
                 return True
     return False
+
+
+def _supported_schema(schema: Any) -> Any:
+    """Without the keywords the API does not document as supported (string lengths)."""
+    if isinstance(schema, dict):
+        return {k: _supported_schema(v) for k, v in schema.items() if k not in ("maxLength", "minLength")}
+    return schema
 
 
 def map_gemini_error(status: int, body: str, provider_id: str, *, started: bool = False,
@@ -234,6 +243,9 @@ class GeminiProvider(OpenAICompatibleProvider):
             gen["stopSequences"] = req.params.stop[:5]  # the API accepts at most five
         if req.params.seed is not None:
             gen["seed"] = req.params.seed
+        if req.response_schema:
+            gen["responseMimeType"] = "application/json"
+            gen["responseJsonSchema"] = _supported_schema(req.response_schema)
         payload: dict[str, Any] = {"contents": contents, "generationConfig": gen}
         if system:
             payload["systemInstruction"] = system
@@ -292,7 +304,8 @@ class GeminiProvider(OpenAICompatibleProvider):
                                 finish_reason = _FINISH_OK[fr]
                             else:
                                 raise ProviderError(
-                                    ErrorCode.POLICY, f"the provider stopped the answer ({fr})", provider_id=self.id,
+                                    ErrorCode.INTERNAL if fr in _FINISH_FAILED else ErrorCode.POLICY,
+                                    f"the provider stopped the answer ({fr})", provider_id=self.id,
                                     retryable=False, started_output=started)
             if not finished:
                 if started:

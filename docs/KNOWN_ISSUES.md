@@ -98,7 +98,8 @@ Status: experimental release candidate. Ordered roughly by impact. "Security" it
     answer comes from retrieval and says nothing about whether the answer is true. A prompt tweak that looked better made
     the model echo its prompt and invent a source and was reverted
     ([rc3/REAL_INFERENCE_RESULTS.md](rc3/REAL_INFERENCE_RESULTS.md)). Use a larger model, calibrate `retrieval.min_vector_score`,
-    and treat answers as unverified.
+    and treat answers as unverified. *(RC4: strict mode withholds what the documents do not confirm; see
+    [rc4/EVALUATION_RESULTS.md](rc4/EVALUATION_RESULTS.md) for how often that works.)*
 30. **Semantic retrieval was evaluated on two tiny synthetic corpora with one small model** (34 and 19 queries). The
     margin over keyword search is visible at rank 1 / MRR, not a benchmark. Nearest-neighbour search always returns
     results; without a calibrated cosine floor irrelevant queries still show sources.
@@ -112,7 +113,11 @@ Status: experimental release candidate. Ordered roughly by impact. "Security" it
     result that passes the checks. Imported text is untrusted model output and is never executed or applied.
 34. **Provider-embedding indexes built by RC2 are rebuilt once** after upgrading (new key format); until every document is
     re-embedded, vector search is off for that project and keyword search is unaffected.
-35. **`tools` and structured output are not implemented** in the chat path and are reported as such; the Gemini/Ollama
-    adapters do not use safety-setting or thinking-budget controls.
+35. **`tools` is not implemented** in the chat path and is reported as such; the Gemini/Ollama adapters do not use
+    safety-setting or thinking-budget controls. *(RC4: structured output is used for strict mode only.)*
 36. The dev llama.cpp binary used for validation was built with `-march=native` (AVX-512) and the evaluation ran on a cloud
     CPU: speeds say nothing about the target laptop.
+
+## Added by RC4
+
+37. Limits of the answer modes, the evidence check and the evaluation: [rc4/KNOWN_LIMITATIONS.md](rc4/KNOWN_LIMITATIONS.md).

@@ -1,0 +1,32 @@
+# tidewell-replay - production configuration (marl-02)
+# Started by hand, runs one job and then idles. See the ingest runbook for when to use it.
+
+[server]
+listen = "0.0.0.0:7313"
+metrics_listen = "0.0.0.0:9313"
+
+[source]
+# Reads the archive tables in harrowdb, always from the replica.
+db_host = "silt-02"
+db_port = 5532
+# Archive scans are slow. Do not copy the value from tidewell.
+read_timeout_s = 50
+max_retries = 2
+
+[job]
+batch_size = 2500
+pause_between_batches_ms = 800
+# Older readings are in cold storage and need a manual import first.
+max_age_days = 21
+# A replay competes with live traffic, so refuse to start while the queue is behind.
+refuse_if_lag_above = 3000
+
+[publish]
+queue_host = "silt-03"
+queue_port = 5910
+queue = "tide.raw"
+mark_as_replayed = true
+
+[logging]
+level = "info"
+format = "json"

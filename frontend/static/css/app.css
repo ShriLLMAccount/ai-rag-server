@@ -83,6 +83,7 @@ table.grid th { background: var(--panel-2); font-weight: 600; }
 .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; background: var(--muted); }
 .dot.up { background: var(--ok); } .dot.down { background: var(--error); }
 #view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.view { display: contents; }
 .toolbar { display: flex; align-items: center; gap: 8px; padding: 6px 14px; border-bottom: 1px solid var(--border); background: var(--panel); flex-wrap: wrap; }
 .toolbar select { max-width: 280px; }
 .tab-link { text-decoration: none; padding: 4px 10px; border-radius: var(--radius); color: var(--text); }
@@ -121,6 +122,16 @@ table.grid th { background: var(--panel-2); font-weight: 600; }
 .codebar { display: flex; gap: 6px; align-items: center; justify-content: flex-end; padding: 2px 6px; border-bottom: 1px solid var(--border); font-size: 12px; }
 .codeblock pre { padding: 8px 10px; overflow-x: auto; white-space: pre; }
 .cite { padding: 0 4px; font-size: 11px; vertical-align: super; line-height: 1; border-radius: 4px; }
+.cite.confirmed { color: var(--ok); border-color: currentColor; }
+.cite.unconfirmed { color: var(--warn); border-color: currentColor; border-style: dashed; }
+.cite.invalid { color: var(--error); border-color: currentColor; text-decoration: line-through; }
+.grounding { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 4px; }
+.sources { max-height: 45vh; overflow: auto; padding: 0 16px; }
+.sources summary { cursor: pointer; padding: 4px 0; }
+.claim { padding: 5px 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.claim blockquote { border-left: 3px solid var(--border); margin: 3px 0 3px 4px; padding-left: 8px; color: var(--muted); }
+.diag { border-collapse: collapse; } .diag th { text-align: left; font-weight: 500; color: var(--muted); padding: 1px 12px 1px 0; vertical-align: top; }
+.snippet { white-space: pre-wrap; }
 .sources { border-top: 1px dashed var(--border); margin-top: 6px; padding-top: 6px; font-size: 13px; }
 .source { padding: 6px 0; border-bottom: 1px solid var(--border); }
 .source.highlight { background: color-mix(in srgb, var(--accent) 10%, transparent); }

@@ -1,0 +1,24 @@
+# Example settings as installed on the Farrow Bank buoys.
+# Every key is optional. What is missing here falls back to the value built into the program.
+
+[spool]
+directory = "/var/lib/sablefin/spool"
+# segment_max_bytes = 6291456
+# max_segments = 48
+on_full = "drop_oldest"      # or "reject" on the bench, where losing old data hides mistakes
+fsync_every = 25
+
+[relay]
+profile = "gullwing"         # see relay-profiles.yaml
+batch_size = 180             # the Farrow Bank radio copes badly with larger bursts
+flush_interval_s = 17
+# mirror_url = "https://mirror.sablefin.example.invalid"
+
+[health]
+enabled = true
+bind = "127.0.0.1"
+# port = 8471                # this is the default
+
+[logging]
+level = "warning"            # "info" fills the flash in about three months
+format = "short"

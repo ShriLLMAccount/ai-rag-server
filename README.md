@@ -1,17 +1,20 @@
 # ai-rag-server
 
-> **Experimental release candidate (0.1.0rc3, inference-integration) — development-environment
-> validated; one real local model (llama.cpp) has generated output through the whole application,
+> **Experimental release candidate (0.1.0rc4, grounded answers) — development-environment
+> validated; small real local models (llama.cpp) have generated output through the whole application,
 > but no external provider, no GPU/TPU/Kaggle/Colab session and no physical deployment has been
 > validated, and no independent review has taken place.** This is an AI-assisted development effort.
 > Do not expose it to the public internet or trust it with data you cannot afford to lose or leak.
-> RC3 status and evidence: [docs/rc3/RC3_READINESS_REPORT.md](docs/rc3/RC3_READINESS_REPORT.md).
+> Status and evidence: [docs/rc4/RC4_READINESS_REPORT.md](docs/rc4/RC4_READINESS_REPORT.md).
 
 A lightweight, self-hosted AI development platform that combines:
 
 - **Chat** with persistent conversations, streaming, citations and file attachments.
 - **Retrieval-augmented generation (RAG)** over project documents and code
-  (SQLite FTS5 keyword search + local vector search, hybrid fusion).
+  (SQLite FTS5 keyword search + local vector search, hybrid fusion), with three answer modes:
+  *general*, *assisted* (the default: every statement is marked as confirmed or not) and *strict* (only what the
+  documents confirm is shown; with small models that also hides many right answers, see the
+  [measurements](docs/rc4/EVALUATION_RESULTS.md)).
 - **A browser-based coding workspace** (file explorer, editor, diff/patch
   approval, isolated test execution, Git).
 - **Provider-agnostic inference**: a simulated offline provider,
@@ -40,10 +43,12 @@ not been verified.
 | Area | Status |
 | --- | --- |
 | Chat, persistence, auth, browser UI | Implemented; automated tests incl. headless-browser walkthrough |
-| Local RAG (FTS5 + hash vectors) | Implemented; hash embeddings are lexical, **not semantic** |
+| Local RAG (FTS5 + hash vectors) | Implemented; hash embeddings are lexical, **not semantic**; an embedding model is optional |
+| Checked answers (assisted, strict) | Implemented; measured with small real local models on synthetic documents ([results](docs/rc4/EVALUATION_RESULTS.md)) |
 | Worker-pool protocol | Implemented; tested with the real worker client and a fake inference server |
 | Kaggle / Colab workers | Templates only — **never run, live use unverified** |
-| OpenAI-compatible adapter | Implemented; tested against mocked HTTP and a local fake server only |
+| OpenAI-compatible adapter | Implemented; real local llama.cpp server; every other server only mocked |
+| Gemini and Ollama adapters | Implemented; **mocked only** |
 | Coding sandbox (Docker via broker) | Experimental, **disabled by default**; isolation tests pass in containers |
 | CI | Lint, tests (Python 3.11/3.12), Docker, browser, image, secret + dependency scans |
 | Physical MacBook deployment | **Not validated** |

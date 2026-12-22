@@ -1,0 +1,312 @@
+{
+ "questions": 10,
+ "model": "smollm2",
+ "systems": {
+  "rc3": {
+   "first_text_s": {
+    "median": 8.25,
+    "max": 16.72
+   },
+   "complete_s": {
+    "median": 15.86,
+    "max": 36.99
+   },
+   "runs": [
+    {
+     "id": "repo_sablefin-008",
+     "first_text_s": 7.74,
+     "complete_s": 19.04,
+     "status": "complete",
+     "prompt_tokens": 1388,
+     "completion_tokens": 140,
+     "chars": 542
+    },
+    {
+     "id": "mixed_brackwater-025",
+     "first_text_s": 16.72,
+     "complete_s": 18.56,
+     "status": "complete",
+     "prompt_tokens": 2334,
+     "completion_tokens": 19,
+     "chars": 61
+    },
+    {
+     "id": "mixed_brackwater-012",
+     "first_text_s": 7.3,
+     "complete_s": 11.0,
+     "status": "complete",
+     "prompt_tokens": 1319,
+     "completion_tokens": 51,
+     "chars": 236
+    },
+    {
+     "id": "repo_sablefin-011",
+     "first_text_s": 5.99,
+     "complete_s": 35.96,
+     "status": "complete",
+     "prompt_tokens": 1064,
+     "completion_tokens": 400,
+     "chars": 1076
+    },
+    {
+     "id": "mixed_brackwater-028",
+     "first_text_s": 8.79,
+     "complete_s": 10.57,
+     "status": "complete",
+     "prompt_tokens": 1371,
+     "completion_tokens": 22,
+     "chars": 71
+    },
+    {
+     "id": "repo_sablefin-006",
+     "first_text_s": 8.91,
+     "complete_s": 13.15,
+     "status": "complete",
+     "prompt_tokens": 1483,
+     "completion_tokens": 50,
+     "chars": 248
+    },
+    {
+     "id": "repo_sablefin-025",
+     "first_text_s": 8.76,
+     "complete_s": 36.99,
+     "status": "complete",
+     "prompt_tokens": 1345,
+     "completion_tokens": 329,
+     "chars": 1520
+    },
+    {
+     "id": "repo_sablefin-014",
+     "first_text_s": 7.49,
+     "complete_s": 27.3,
+     "status": "complete",
+     "prompt_tokens": 1226,
+     "completion_tokens": 244,
+     "chars": 884
+    },
+    {
+     "id": "mixed_brackwater-020",
+     "first_text_s": 6.34,
+     "complete_s": 7.64,
+     "status": "complete",
+     "prompt_tokens": 1120,
+     "completion_tokens": 19,
+     "chars": 35
+    },
+    {
+     "id": "ops_hollin-022",
+     "first_text_s": 9.24,
+     "complete_s": 10.61,
+     "status": "complete",
+     "prompt_tokens": 1508,
+     "completion_tokens": 17,
+     "chars": 65
+    }
+   ]
+  },
+  "assisted": {
+   "first_text_s": {
+    "median": 8.34,
+    "max": 17.4
+   },
+   "complete_s": {
+    "median": 12.67,
+    "max": 37.93
+   },
+   "runs": [
+    {
+     "id": "repo_sablefin-008",
+     "first_text_s": 8.8,
+     "complete_s": 12.9,
+     "status": "complete",
+     "prompt_tokens": 1464,
+     "completion_tokens": 52,
+     "chars": 205
+    },
+    {
+     "id": "mixed_brackwater-025",
+     "first_text_s": 17.4,
+     "complete_s": 19.44,
+     "status": "complete",
+     "prompt_tokens": 2604,
+     "completion_tokens": 20,
+     "chars": 77
+    },
+    {
+     "id": "mixed_brackwater-012",
+     "first_text_s": 6.93,
+     "complete_s": 10.63,
+     "status": "complete",
+     "prompt_tokens": 1418,
+     "completion_tokens": 52,
+     "chars": 265
+    },
+    {
+     "id": "repo_sablefin-011",
+     "first_text_s": 6.99,
+     "complete_s": 37.93,
+     "status": "complete",
+     "prompt_tokens": 1213,
+     "completion_tokens": 400,
+     "chars": 1452
+    },
+    {
+     "id": "mixed_brackwater-028",
+     "first_text_s": 6.92,
+     "complete_s": 8.62,
+     "status": "complete",
+     "prompt_tokens": 1296,
+     "completion_tokens": 22,
+     "chars": 71
+    },
+    {
+     "id": "repo_sablefin-006",
+     "first_text_s": 9.57,
+     "complete_s": 12.44,
+     "status": "complete",
+     "prompt_tokens": 1500,
+     "completion_tokens": 36,
+     "chars": 144
+    },
+    {
+     "id": "repo_sablefin-025",
+     "first_text_s": 9.64,
+     "complete_s": 16.66,
+     "status": "complete",
+     "prompt_tokens": 1452,
+     "completion_tokens": 83,
+     "chars": 416
+    },
+    {
+     "id": "repo_sablefin-014",
+     "first_text_s": 7.87,
+     "complete_s": 13.93,
+     "status": "complete",
+     "prompt_tokens": 1294,
+     "completion_tokens": 69,
+     "chars": 313
+    },
+    {
+     "id": "mixed_brackwater-020",
+     "first_text_s": 6.23,
+     "complete_s": 8.42,
+     "status": "complete",
+     "prompt_tokens": 1176,
+     "completion_tokens": 28,
+     "chars": 74
+    },
+    {
+     "id": "ops_hollin-022",
+     "first_text_s": 9.98,
+     "complete_s": 11.22,
+     "status": "complete",
+     "prompt_tokens": 1527,
+     "completion_tokens": 17,
+     "chars": 64
+    }
+   ]
+  },
+  "strict": {
+   "first_text_s": {
+    "median": 12.57,
+    "max": 18.95
+   },
+   "complete_s": {
+    "median": 12.57,
+    "max": 18.95
+   },
+   "runs": [
+    {
+     "id": "repo_sablefin-008",
+     "first_text_s": 14.88,
+     "complete_s": 14.88,
+     "status": "complete",
+     "prompt_tokens": 1440,
+     "completion_tokens": 88,
+     "chars": 153
+    },
+    {
+     "id": "mixed_brackwater-025",
+     "first_text_s": 18.95,
+     "complete_s": 18.95,
+     "status": "complete",
+     "prompt_tokens": 2580,
+     "completion_tokens": 35,
+     "chars": 113
+    },
+    {
+     "id": "mixed_brackwater-012",
+     "first_text_s": 11.33,
+     "complete_s": 11.33,
+     "status": "complete",
+     "prompt_tokens": 1394,
+     "completion_tokens": 40,
+     "chars": 153
+    },
+    {
+     "id": "repo_sablefin-011",
+     "first_text_s": 10.36,
+     "complete_s": 10.36,
+     "status": "complete",
+     "prompt_tokens": 1189,
+     "completion_tokens": 60,
+     "chars": 153
+    },
+    {
+     "id": "mixed_brackwater-028",
+     "first_text_s": 13.2,
+     "complete_s": 13.2,
+     "status": "complete",
+     "prompt_tokens": 1272,
+     "completion_tokens": 75,
+     "chars": 113
+    },
+    {
+     "id": "repo_sablefin-006",
+     "first_text_s": 11.65,
+     "complete_s": 11.65,
+     "status": "complete",
+     "prompt_tokens": 1476,
+     "completion_tokens": 36,
+     "chars": 153
+    },
+    {
+     "id": "repo_sablefin-025",
+     "first_text_s": 15.65,
+     "complete_s": 15.65,
+     "status": "complete",
+     "prompt_tokens": 1428,
+     "completion_tokens": 76,
+     "chars": 153
+    },
+    {
+     "id": "repo_sablefin-014",
+     "first_text_s": 12.3,
+     "complete_s": 12.3,
+     "status": "complete",
+     "prompt_tokens": 1270,
+     "completion_tokens": 51,
+     "chars": 113
+    },
+    {
+     "id": "mixed_brackwater-020",
+     "first_text_s": 12.41,
+     "complete_s": 12.41,
+     "status": "complete",
+     "prompt_tokens": 1152,
+     "completion_tokens": 87,
+     "chars": 113
+    },
+    {
+     "id": "ops_hollin-022",
+     "first_text_s": 12.73,
+     "complete_s": 12.73,
+     "status": "complete",
+     "prompt_tokens": 1503,
+     "completion_tokens": 45,
+     "chars": 153
+    }
+   ]
+  }
+ }
+}

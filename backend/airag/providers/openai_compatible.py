@@ -144,7 +144,11 @@ def _retry_hint(headers: Any, body: str) -> float | None:
 def _map_status(status: int, body: str, provider_id: str, started: bool = False,
                 headers: Any = None) -> ProviderError:
     """Map an HTTP error from any OpenAI-compatible server to a typed error (never raises)."""
-    snippet = body[:300]
+    # Only the message: other fields can hold the text the model wrote (``failed_generation``), which a strict answer
+    # must not show unchecked.
+    err = json_error_body(body)
+    snippet = body[:300] if err is None else (
+        " ".join(str(err[k]) for k in ("message", "code") if isinstance(err.get(k), str | int))[:300] or "no error message")
     low = body.lower()
     hint = _retry_hint(headers, body)
     if status in (401, 403):
@@ -214,6 +218,7 @@ def _model_info_from_entry(m: dict[str, Any]) -> ModelInfo | None:
 
 class OpenAICompatibleProvider(Provider):
     kind = "openai_compatible"
+    SCHEMA_REQUESTS = True
 
     def __init__(self, cfg: ProviderConfig, *, transport: httpx.AsyncBaseTransport | None = None) -> None:
         super().__init__(cfg)
@@ -395,6 +400,9 @@ class OpenAICompatibleProvider(Provider):
             payload["seed"] = req.params.seed
         if stream and self.cfg.config.get("stream_usage", True):
             payload["stream_options"] = {"include_usage": True}
+        if req.response_schema:
+            payload["response_format"] = {"type": "json_schema", "json_schema": {
+                "name": "answer", "strict": True, "schema": req.response_schema}}
         # Model-specific generation settings from configuration (non-secret).
         for k, v in (model_settings.get("generation") or {}).items():
             if self.free_only and k in ("models", "route", "provider", "transforms"):
@@ -456,6 +464,12 @@ class OpenAICompatibleProvider(Provider):
                                         " the answer", provider_id=self.id, retryable=False, started_output=True)
                 raise ProviderError(ErrorCode.UNAVAILABLE, "the provider closed the stream without an answer",
                                     provider_id=self.id, retryable=True, started_output=False)
+            if finish_reason == "error":  # OpenRouter: the model behind it failed; what arrived is not an answer
+                raise ProviderError(ErrorCode.INTERNAL, "the provider reported an error while answering",
+                                    provider_id=self.id, retryable=False, started_output=started)
+            if finish_reason == "content_filter":  # as for Gemini: a filtered answer is not a complete one
+                raise ProviderError(ErrorCode.POLICY, "the provider stopped the answer (content_filter)",
+                                    provider_id=self.id, retryable=False, started_output=started)
             yield StreamEvent(type="done", finish_reason=finish_reason)
         except ProviderError:
             raise

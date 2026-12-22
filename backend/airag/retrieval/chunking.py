@@ -28,9 +28,10 @@ class Chunk:
 
 
 def estimate_tokens(text: str) -> int:
-    # Rough heuristic (~4 chars/token for English and code). Real tokenizers vary
-    # by model; budgets keep a safety margin for this reason.
-    return max(1, (len(text) + 3) // 4)
+    # Rough heuristic: ~4 characters per token for English and code, about one token per character for scripts such
+    # as Chinese or Japanese. Real tokenizers vary by model; budgets keep a safety margin for this reason.
+    wide = 0 if text.isascii() else sum(1 for ch in text if ord(ch) > 0x2E7F)
+    return max(1, (len(text) - wide + 3) // 4 + wide)
 
 
 def _window(lines: list[str], start: int, end: int, max_chars: int, overlap_chars: int,
@@ -208,10 +209,19 @@ def chunk_document(text: str, language: str, max_chars: int, overlap: int) -> li
     if language in CODE_LANGS:
         return chunk_code(text, language, max_chars, overlap)
     if language == "pdf":
-        chunks = _window(text.split("\n"), 0, text.count("\n") + 1, max_chars, overlap, kind="page")
+        lines = text.split("\n")
+        chunks = _window(lines, 0, len(lines), max_chars, overlap, kind="page")
+        pages, page = [], 0
+        for ln in lines:
+            m = re.fullmatch(r"\[page (\d+)\]", ln)
+            page = int(m.group(1)) if m else page
+            pages.append(page)
         for c in chunks:
-            m = re.search(r"\[page (\d+)\]", c.text)
-            if m:
-                c.metadata["page"] = int(m.group(1))
+            # The page of the first line that carries text, and the last page the chunk reaches into.
+            span = [i for i in range(c.start_line - 1, c.end_line) if lines[i].strip()
+                    and not re.fullmatch(r"\[page \d+\]", lines[i])] or [c.start_line - 1]
+            c.metadata["page"] = pages[span[0]] or 1
+            if pages[span[-1]] > c.metadata["page"]:
+                c.metadata["page_end"] = pages[span[-1]]
         return chunks
     return _window(text.split("\n"), 0, text.count("\n") + 1, max_chars, overlap, kind="text")

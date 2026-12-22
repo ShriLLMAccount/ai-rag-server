@@ -1,0 +1,58 @@
+[build-system]
+requires = ["hatchling>=1.21"]
+build-backend = "hatchling.build"
+
+[project]
+name = "marrow"
+version = "0.19.2"
+description = "Append-only strands, compact ossicles and pull replication for unattended field stations"
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "MPL-2.0" }
+keywords = ["append-only", "compaction", "replication", "field station"]
+dependencies = [
+    "zstandard>=0.22",
+    "uvloop>=0.19; sys_platform == 'linux'",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "pytest-cov>=5.0",
+    "mypy>=1.9",
+    "hypothesis>=6.98",
+]
+
+[project.scripts]
+marrow = "marrow.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["marrow"]
+exclude = ["marrow/_vendor/*/tests"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["check_*.py"]
+addopts = "-ra --strict-markers"
+markers = [
+    "slow: writes more than 100 MB",
+    "radio: needs the link simulator",
+]
+
+[tool.mypy]
+strict = true
+files = ["marrow"]
+
+[[tool.mypy.overrides]]
+module = "marrow._vendor.*"
+ignore_errors = true
+
+[tool.coverage.run]
+branch = false
+source = ["marrow"]
+omit = ["marrow/_vendor/*", "marrow/_version.py"]
+
+[tool.coverage.report]
+fail_under = 83
+show_missing = true
+skip_covered = true

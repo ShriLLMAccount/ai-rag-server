@@ -1,0 +1,32 @@
+# Marlpost, production.
+
+[service]
+port = 7455
+workers = 4                      # each worker is one process with its own connection to the provider
+drain_on_stop_s = 30
+
+[queue]
+group = "marlpost"
+topics = ["parcel.stored", "parcel.waiting", "parcel.returned"]
+fetch = 50
+
+[text]
+provider = "quennock"
+send_rate_per_s = 35             # per worker, agreed with the provider
+max_attempts = 16
+first_pause_s = 20
+longest_pause_s = 900
+sender = "HOLLIN"
+
+[mail]
+relay = "mail.hollin.example.invalid"
+from = "notices@hollin.example.invalid"
+batch = 25
+
+[quiet]
+start = "21:30"
+end = "07:15"
+clock = "locker"                 # not the server's clock
+
+[dedupe]
+window_min = 15

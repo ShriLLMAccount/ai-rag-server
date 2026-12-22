@@ -59,6 +59,11 @@ class ParsedDocument:
     title: str = ""
     pages: int | None = None
 
+    @property
+    def has_source_lines(self) -> bool:
+        """Do lines of ``text`` correspond to lines of the file? Not for text extracted from HTML, DOCX or PDF."""
+        return self.language not in ("html", "docx", "pdf")
+
 
 def detect_language(path: str) -> str:
     p = PurePosixPath(path)

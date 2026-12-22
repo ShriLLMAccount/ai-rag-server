@@ -81,23 +81,32 @@ export async function refreshProjects() {
   return state.projects;
 }
 
+let navigation = 0;
+
+/** Show the view the address names. Navigations may overlap: the newest one wins, and an older one that is still waiting
+ * for the server neither blocks it nor draws into it, because every view has an element of its own. */
 async function route() {
   if (!state.user) return;
+  const mine = ++navigation;
   const name = (location.hash.replace(/^#\/?/, "").split("/")[0]) || "chat";
   const loader = routes[name] || routes.chat;
   for (const a of document.querySelectorAll("#nav a")) a.classList.toggle("active", a.dataset.route === name);
   if (currentView && currentRoute === name && currentView.onRoute) {
     try { if (await currentView.onRoute(location.hash)) return; } catch (e) { errorToast(e); return; }
+    if (mine !== navigation) return;
   }
   if (currentView && currentView.unmount) currentView.unmount();
-  const view = clear(document.getElementById("view"));
+  currentView = null;
+  const view = h("div", { class: "view" });
+  clear(document.getElementById("view")).append(view);
   try {
     const mod = await loader();
+    if (mine !== navigation || !view.isConnected) return;
     currentView = mod;
     currentRoute = name;
     await mod.mount(view, location.hash);
   } catch (e) {
-    errorToast(e);
+    if (view.isConnected) errorToast(e);
   }
 }
 

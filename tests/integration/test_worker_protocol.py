@@ -67,7 +67,13 @@ def test_model_matching(broker) -> None:
     assert _claim(broker, w2) is not None
 
 
-def test_lease_fencing_and_idempotent_append(broker) -> None:
+def test_lease_fencing_and_idempotent_append(broker, monkeypatch) -> None:
+    sent: list[tuple[str, dict]] = []
+    monkeypatch.setattr(broker, "_publish", lambda job_id, ev: sent.append((job_id, ev)))
+
+    def received() -> str:
+        return "".join(ev["text"] for job_id, ev in sent if job_id == jid and ev["type"] == "delta")
+
     w, _ = _worker(broker)
     jid = _submit(broker)
     job = _claim(broker, w)
@@ -75,7 +81,7 @@ def test_lease_fencing_and_idempotent_append(broker) -> None:
     broker.append(w, jid, job["lease_id"], 0, ["a", "b"])
     broker.append(w, jid, job["lease_id"], 0, ["a", "b"])  # duplicate retry: ignored
     broker.append(w, jid, job["lease_id"], 1, ["b", "c"])  # overlapping retry
-    assert broker.db.scalar("SELECT output_text FROM inference_jobs WHERE id=?", (jid,)) == "abc"
+    assert received() == "abc"
     with pytest.raises(JobConflict):
         broker.append(w, jid, job["lease_id"], 10, ["gap"])
     with pytest.raises(JobConflict):
@@ -85,7 +91,10 @@ def test_lease_fencing_and_idempotent_append(broker) -> None:
         broker.append(other, jid, job["lease_id"], 3, ["x"])  # another worker
     res = broker.complete(w, jid, job["lease_id"], 3, ["d"], {"completion_tokens": 4})
     assert res["status"] == "completed"
-    assert broker.db.scalar("SELECT output_text FROM inference_jobs WHERE id=?", (jid,)) == "abcd"
+    assert received() == "abcd"
+    # The job keeps the length only: an answer that is not checked yet must not be readable there.
+    row = broker.db.one("SELECT output_text, output_chars FROM inference_jobs WHERE id=?", (jid,))
+    assert (row["output_text"], row["output_chars"]) == ("", 4)
 
 
 def test_output_size_cap(broker) -> None:

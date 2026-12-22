@@ -1,11 +1,11 @@
 # Project status
 
-**Status: Experimental inference-enabled release candidate — a real local model (llama.cpp) and a real embedding model
-have run through the application; no external provider, accelerator session or physical deployment has been validated;
-no independent review.**
+**Status: Experimental release candidate with grounded answers — small real local models (llama.cpp) and a real embedding
+model have run through the application and were measured; no external provider, accelerator session or physical deployment
+has been validated; no independent review.**
 
-Version `0.1.0rc3` (built on the audit-hardened `0.1.0rc2`, commit `ab501f8`; the original implementation is `0.1.0rc1`,
-commit `821916d`; see [rc3/RC3_READINESS_REPORT.md](rc3/RC3_READINESS_REPORT.md) and
+Version `0.1.0rc4` (built on `0.1.0rc3`, commit `ca37008`; before that `0.1.0rc2`, `ab501f8`, and `0.1.0rc1`, `821916d`;
+see [rc4/RC4_READINESS_REPORT.md](rc4/RC4_READINESS_REPORT.md), [rc3/RC3_READINESS_REPORT.md](rc3/RC3_READINESS_REPORT.md) and
 [audit/RC2_READINESS_REPORT.md](audit/RC2_READINESS_REPORT.md)). Not production-ready. Built with substantial AI assistance; nothing here has had an
 independent (external) security review. See [KNOWN_ISSUES.md](KNOWN_ISSUES.md) before using it.
 
@@ -32,6 +32,7 @@ Every "tested" claim below refers to runs recorded in [TEST_RESULTS.md](TEST_RES
 | Markdown + code highlighting (no `innerHTML`), citations, attachments | Yes | Browser (incl. XSS probe) | — |
 | Provider availability indicators, structured errors, explicit fallback | Yes | Integration (simulated + fake HTTP) | Real providers |
 | RAG ingestion: text, Markdown, code, PDF (pypdf), repository indexing with symbols | Yes | Unit/integration | Large real-world corpora |
+| Answer modes (general, assisted, strict), claim check, evidence panel, conflicts, state of cited documents | Yes (RC4) | Unit/integration, browser, **real local models** ([rc4/EVALUATION_RESULTS.md](rc4/EVALUATION_RESULTS.md)) | Larger models, other languages, real documents |
 | Keyword (SQLite FTS5), vector, hybrid (RRF) retrieval; incremental re-index; deletion; project isolation | Yes | Unit/integration, perf (dev container) | Semantic quality (see next row) |
 | Embeddings | Hash embeddings (lexical, **not semantic**, default); optional provider embeddings (OpenAI-compatible, Ollama, Gemini) with an embedding profile (model, revision, dimensions, prefixes) so incompatible vectors are never compared; resumable re-embedding | Hash: unit/integration. Provider: integration + loopback; **real model (nomic-embed-text-v1.5): evaluated, single model, tiny synthetic corpora** ([rc3/SEMANTIC_RETRIEVAL_EVALUATION.md](rc3/SEMANTIC_RETRIEVAL_EVALUATION.md)) | Large repositories, other models, the target laptop |
 | Secret redaction before indexing and logging | Yes | Unit/integration | — |

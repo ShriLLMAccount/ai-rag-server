@@ -1,0 +1,48 @@
+# Limits per plan. The console shows the current use next to each of them.
+# Numbers are per workspace unless a comment says otherwise.
+
+updated: 2026-06-18
+
+plans:
+  reed:
+    requests_per_minute: 420
+    burst: 60                       # extra requests allowed within one second
+    seals_per_month: 15000
+    seal_overage:
+      allowed: false                # further seals are refused with QLN-3002
+    inspection_retention_days: 400
+    photo_storage_gb: 25
+    webhook_endpoints: 15
+    delegated_tokens_active: 150
+    audit_log_days: 90
+
+  reed_plus:
+    requests_per_minute: 1900
+    burst: 240
+    seals_per_month: 120000
+    seal_overage:
+      allowed: true
+      up_to_percent: 20             # of seals_per_month, billed per seal; after that QLN-3002
+    inspection_retention_days: 1095
+    photo_storage_gb: 400
+    webhook_endpoints: 60
+    delegated_tokens_active: 2500
+    audit_log_days: 730
+
+sandbox:
+  # The sandbox ignores the plan. It is meant for trying things out, not for load tests.
+  requests_per_minute: 35
+  seals_per_month: 2000
+  webhook_endpoints: 4
+  wiped: every Monday, 04:00 UTC
+
+common:
+  body_kb: 512                      # JSON bodies that you send, photos have their own limit
+  labels_per_seal: 16
+  keys_per_workspace: 20
+  batch_seals: 250
+
+notes:
+  - Limits per minute are counted in a sliding window, not per clock minute.
+  - Answers carry Quillon-Limit-Remaining. It is an estimate when you send from several machines at once.
+  - The monthly quota starts again on the first of the month at 00:00 UTC, whatever your billing date is.

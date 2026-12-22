@@ -1,0 +1,28 @@
+code,item,place,in_stock,reorder_below,unit_price_gbp,counted_on
+BW-1101,"Oar, spruce, 2.4 m",Boathouse rack A,34,12,46.00,2025-04-28
+BW-1102,"Oar, spruce, 2.7 m",Boathouse rack A,19,12,52.50,2025-04-28
+BW-1103,"Oar, ash, 2.4 m",Boathouse rack A,15,8,58.00,2025-04-28
+BW-1110,"Rowlock, bronze, pair",Drawer 4,22,40,17.80,2025-04-28
+BW-1111,"Rowlock, nylon, pair",Drawer 4,63,40,4.90,2025-04-28
+BW-1120,"Mooring rope, 12 mm, 50 m reel",Boathouse rack C,11,5,38.75,2025-04-28
+BW-1121,"Mooring rope, 16 mm, 50 m reel",Boathouse rack C,7,5,61.20,2025-04-28
+BW-1130,"Fender, small",Boathouse rack C,48,20,9.60,2025-04-28
+BW-2201,"Life jacket, child",Slipway hut,56,30,33.00,2025-04-30
+BW-2202,"Life jacket, adult M",Slipway hut,47,35,41.50,2025-04-30
+BW-2203,"Life jacket, adult L",Slipway hut,38,35,41.50,2025-04-30
+BW-2204,"Life jacket, adult XL",Slipway hut,16,10,44.00,2025-04-30
+BW-2210,"Throw line, 20 m",Slipway hut,14,10,18.25,2025-04-30
+BW-2215,"Hand signal lamp",Slipway hut,6,4,27.90,2025-04-30
+BW-3101,"Larch plank, 18 mm, 4 m",Timber store,72,40,31.40,2025-05-02
+BW-3102,"Oak rib blank",Timber store,130,80,6.70,2025-05-02
+BW-3103,"Copper nail, 40 mm, 1 kg",Drawer 9,25,10,29.00,2025-05-02
+BW-3104,"Epoxy resin, 5 kg tin",Paint cupboard,13,18,88.00,2025-05-02
+BW-3105,"Marine varnish, 1 l",Paint cupboard,29,15,24.60,2025-05-02
+BW-3106,"Hull paint, white, 2.5 l",Paint cupboard,12,6,49.90,2025-05-02
+BW-3107,"Hull paint, green, 2.5 l",Paint cupboard,9,6,49.90,2025-05-02
+BW-4101,"Pool test strips, box of 100",Plant room,21,10,12.30,2025-05-05
+BW-4102,"Filter sand, 25 kg",Plant room,44,20,11.00,2025-05-05
+BW-4103,"Lane rope, 25 m",Plant room,8,6,140.00,2025-05-05
+BW-4110,"Swim float, foam",Poolside box,37,25,5.40,2025-05-05
+BW-4111,"Locker key with band",Front desk,163,150,7.10,2025-05-05
+BW-4120,"Volunteer shirt, blue, assorted",Office,58,30,8.80,2025-05-05

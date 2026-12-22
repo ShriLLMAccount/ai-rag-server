@@ -6,7 +6,7 @@ import asyncio
 import json
 import re
 import shutil
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
@@ -18,6 +18,7 @@ from ..core.audit import audit
 from ..core.chat import ChatError, SendOptions
 from ..core.files import FileStore, UploadError
 from ..db import dumps, loads, new_id, now
+from ..grounding.modes import MODES, STRICT
 from ..providers.base import ProviderError
 from ..retrieval.embeddings import EmbeddingConsistencyError
 from .deps import current_user, get_ctx, owned_project
@@ -49,13 +50,22 @@ def _check_classification(value: str) -> str:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-_ALLOWED_PROJECT_SETTINGS = {"index_excludes", "default_provider", "default_model", "fallbacks", "test_command"}
+def _check_grounding(value: Any) -> str:
+    if value not in MODES:
+        raise HTTPException(status_code=400, detail=f"grounding must be one of {', '.join(MODES)}")
+    return str(value)
+
+
+_ALLOWED_PROJECT_SETTINGS = {"index_excludes", "default_provider", "default_model", "fallbacks", "test_command",
+                             "default_grounding"}
 
 
 def _clean_project_settings(s: dict[str, Any]) -> dict[str, Any]:
     out = {k: v for k, v in s.items() if k in _ALLOWED_PROJECT_SETTINGS}
     if "index_excludes" in out:
         out["index_excludes"] = [str(x)[:200] for x in list(out["index_excludes"])[:100]]
+    if out.get("default_grounding") is not None:
+        out["default_grounding"] = _check_grounding(out["default_grounding"])
     if "fallbacks" in out:
         out["fallbacks"] = [str(x)[:64] for x in list(out["fallbacks"])[:8]]
     if "test_command" in out:
@@ -167,8 +177,13 @@ class ConversationPatch(BaseModel):
     settings: dict[str, Any] | None = None
 
 
-def _clean_conv_settings(s: dict[str, Any]) -> dict[str, Any]:
+def _clean_conv_settings(s: dict[str, Any], mode: str) -> dict[str, Any]:
     out: dict[str, Any] = {}
+    if s.get("grounding") is not None:
+        out["grounding"] = _check_grounding(s["grounding"])
+        if mode == "code" and out["grounding"] == STRICT:
+            raise HTTPException(status_code=400, detail="strict grounding is not available in code conversations:"
+                                                        " proposed changes are new text, not statements about sources")
     if "fallbacks" in s:
         out["fallbacks"] = [str(x)[:64] for x in list(s["fallbacks"])[:8]]
     if "params" in s and isinstance(s["params"], dict):
@@ -217,7 +232,7 @@ def create_conversation(body: ConversationBody, request: Request, user: User = D
         " model, settings_json, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
         (cid, user.id, body.project_id, body.mode, body.title.strip() or "New conversation",
          _check_classification(body.classification), body.system_prompt, body.provider_id, body.model,
-         dumps(_clean_conv_settings(body.settings)), t, t),
+         dumps(_clean_conv_settings(body.settings, body.mode)), t, t),
     )
     return _conv_out(ctx.db.one("SELECT * FROM conversations WHERE id = ?", (cid,)))
 
@@ -230,6 +245,8 @@ def get_conversation(conversation_id: str, request: Request, user: User = Depend
     except ChatError as exc:
         raise HTTPException(status_code=exc.status, detail=exc.message) from exc
     conv["messages"] = ctx.chat.history(conversation_id)
+    ctx.retrieval.citation_states([c for m in conv["messages"] for c in m.get("citations") or []])
+    conv["grounding"] = ctx.chat.mode_of(conv)
     return conv
 
 
@@ -255,12 +272,13 @@ def update_conversation(conversation_id: str, body: ConversationPatch, request: 
     if "model" in body.model_fields_set:
         fields["model"] = body.model or None
     if body.settings is not None:
-        fields["settings_json"] = dumps({**conv["settings"], **_clean_conv_settings(body.settings)})
+        fields["settings_json"] = dumps({**conv["settings"], **_clean_conv_settings(body.settings, conv["mode"])})
     if fields:
         sets = ", ".join(f"{k} = ?" for k in fields)
         ctx.db.execute(f"UPDATE conversations SET {sets}, updated_at = ? WHERE id = ?",  # noqa: S608 - fixed keys
                        (*fields.values(), now(), conversation_id))
-    return _conv_out(ctx.db.one("SELECT * FROM conversations WHERE id = ?", (conversation_id,)))
+    out = _conv_out(ctx.db.one("SELECT * FROM conversations WHERE id = ?", (conversation_id,)))
+    return {**out, "grounding": ctx.chat.mode_of(out)}
 
 
 @router.delete("/conversations/{conversation_id}")
@@ -307,7 +325,8 @@ class SendBody(BaseModel):
     provider_id: str | None = None
     model: str | None = Field(default=None, max_length=200)
     fallbacks: list[str] | None = None
-    use_retrieval: bool = True
+    grounding: Literal["general", "assisted", "strict"] | None = None  # null: the conversation's setting
+    use_retrieval: bool | None = None  # the older switch; false means grounding "general"
     retrieval_mode: str = Field(default="hybrid", pattern="^(hybrid|keyword|vector)$")
     top_k: int | None = Field(default=None, ge=1, le=50)
     params: dict[str, Any] | None = None
@@ -327,6 +346,7 @@ async def _stream_generation(ctx: Any, message_id: str, from_event: int = 0) -> 
         if r is not None:
             yield _sse({"type": "snapshot", "text": r["content"]})
             yield _sse({"type": "end", "status": r["status"], "error": r["error"],
+                        "grounding": loads(r["grounding_json"], None),
                         "provider_id": r["provider_id"], "model": r["model"]})
         return
     async for ev in gen.subscribe(from_event):
@@ -335,7 +355,7 @@ async def _stream_generation(ctx: Any, message_id: str, from_event: int = 0) -> 
 
 def _opts(body: SendBody) -> SendOptions:
     return SendOptions(provider_id=body.provider_id, model=body.model, fallbacks=body.fallbacks,
-                       use_retrieval=body.use_retrieval, retrieval_mode=body.retrieval_mode, top_k=body.top_k,
+                       grounding=body.grounding, use_retrieval=body.use_retrieval, retrieval_mode=body.retrieval_mode, top_k=body.top_k,
                        params=body.params, local_only=body.local_only, attachment_ids=body.attachment_ids)
 
 
@@ -355,8 +375,9 @@ async def _respond(ctx: Any, res: dict[str, Any], stream: bool) -> Any:
         gen = ctx.generations.get(res["message_id"])
         if gen and gen.task:
             await asyncio.shield(gen.task)
-        r = ctx.db.one("SELECT content, status, error FROM messages WHERE id = ?", (res["message_id"],))
-        return {**res, "content": r["content"], "status": r["status"], "error": r["error"]}
+        r = ctx.db.one("SELECT content, status, error, grounding_json FROM messages WHERE id = ?", (res["message_id"],))
+        return {**res, "content": r["content"], "status": r["status"], "error": r["error"],
+                "grounding_report": loads(r["grounding_json"], None)}
     return StreamingResponse(_stream_generation(ctx, res["message_id"]), media_type="text/event-stream",
                              headers={"X-Accel-Buffering": "no"})
 

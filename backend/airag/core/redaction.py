@@ -109,10 +109,90 @@ def _assignment_sub(m: re.Match[str]) -> str:
     return f"{m.group(1)}{m.group(2)}{m.group(3)}{REDACTED}{m.group(5)}"
 
 
+_BLOCK_CHARS = 200_000
+
+
+def _blocks(text: str) -> list[str]:
+    """Split a long text at line ends. A regular-expression pass holds the interpreter lock until it returns, so
+    one pass over megabytes would stall every other request. No cut is made next to ``:`` or ``=``: the assignment
+    pattern may continue on the next line."""
+    out: list[str] = []
+    pos = 0
+    while len(text) - pos > _BLOCK_CHARS:
+        cut = text.find("\n", pos + _BLOCK_CHARS)
+        while cut != -1 and (text[max(pos, cut - 200):cut].rstrip()[-1:] in (":", "=")
+                             or text[cut:cut + 200].lstrip()[:1] in (":", "=")):
+            cut = text.find("\n", cut + 1)
+        if cut == -1:
+            break
+        out.append(text[pos:cut])
+        pos = cut
+    out.append(text[pos:])
+    return out
+
+
+# A key without its end: the header, the lines about its encryption, and the key text that follows.
+_OPEN_GAP = r"(?:\\[nr]|[^A-Za-z0-9+/]|(?<=\s)\+(?=\s)|//(?=\s)){1,30}"
+_OPEN_KEY = re.compile(rf"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY(?: BLOCK)?-----(?:\s*[\w-]+: [^\n]{{0,200}}\n){{0,5}}"
+                       rf"(?:{_OPEN_GAP}[A-Za-z0-9+/]{{20,}}={{0,2}})+(?:{_OPEN_GAP}[A-Za-z0-9+/]{{1,19}}={{0,2}}\s*\Z)?")
+_KEY_BEGIN = re.compile(r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY(?: BLOCK)?-----[\s\S]*")
+_KEY_END = re.compile(r"[\s\S]*-----END (?:[A-Z0-9 ]+ )?PRIVATE KEY(?: BLOCK)?-----")
+# Full lines of a key and what may stand between them: line ends (also written as \\n), quotes, comment signs, commas, " + ".
+_KEY_GAP = r"(?:\\[nr]|[^A-Za-z0-9+/]|(?<=\s)\+(?=\s)|//(?=\s)){1,30}"
+_KEY_BODY = re.compile(rf"(?<![A-Za-z0-9+/])(?:[A-Za-z0-9+/]{{20,76}}{_KEY_GAP})?[A-Za-z0-9+/]{{60,76}}"
+                       rf"(?:{_KEY_GAP}[A-Za-z0-9+/]{{60,76}}){{2,}}(?:{_KEY_GAP}[A-Za-z0-9+/]{{20,76}}={{0,2}})?(?![A-Za-z0-9+/])")
+
+
+def redact_key_parts(text: str) -> str:
+    """Remove pieces of private keys from a text that was cut out of a larger one: beginning, end, or lines between."""
+    def gone(m: re.Match[str]) -> str:
+        return REDACTED + "\n" * m.group(0).count("\n")
+
+    text = redact(text)[0]
+    return _KEY_BODY.sub(gone, _KEY_END.sub(gone, _KEY_BEGIN.sub(gone, text)))
+
+
+def redact_start(text: str, max_chars: int, *, margin: int = 10_000) -> tuple[str, bool]:
+    """The first ``max_chars`` characters of the redacted text, without redacting more of a long text than that takes.
+    Also returns whether this is all of it.
+
+    Redaction shortens the text, so more is read until enough remains. A key that the end of the piece cuts in two is
+    recognised by its beginning."""
+    size = max_chars + margin
+    while size < len(text):
+        cut = text.rfind("\n", 0, size)
+        piece = redact(text[:cut if cut > size - margin else size - 500])[0]
+        if key := _KEY_BEGIN.search(piece, max(0, len(piece) - 200)):  # too little of it is left to recognise it
+            piece = piece[:key.start()]
+        if len(piece) >= max_chars:
+            return piece[:max_chars], False
+        size *= 2
+    whole = redact(text)[0]
+    return whole[:max_chars], len(whole) <= max_chars
+
+
 def redact(text: str) -> tuple[str, int]:
     """Redact secret-looking substrings. Returns (text, number_of_redactions)."""
+    name, pat = SECRET_PATTERNS[0]
+    assert name == "private_key"
+    # Keep the block's line count so line numbers after it stay true.
+    # Up to the last end of a key only: every beginning without an end would be searched to the end of the text.
+    last = text.rfind("-----END ") + 100
+    head, count = pat.subn(lambda m: REDACTED + "\n" * m.group(0).count("\n"), text[:last]) if last > 99 else (text[:last], 0)
+    text = head + text[last:]
+    if "PRIVATE KEY" in text:
+        text, n = _OPEN_KEY.subn(lambda m: REDACTED + "\n" * m.group(0).count("\n"), text)
+        count += n
+    if len(text) <= _BLOCK_CHARS:
+        text, n = _redact_block(text)
+        return text, count + n
+    parts = [_redact_block(b) for b in _blocks(text)]
+    return "".join(p for p, _ in parts), count + sum(n for _, n in parts)
+
+
+def _redact_block(text: str) -> tuple[str, int]:
     count = 0
-    for name, pat in SECRET_PATTERNS:
+    for name, pat in SECRET_PATTERNS[1:]:
         if name == "assignment":
             def _sub(m: re.Match[str]) -> str:
                 nonlocal count

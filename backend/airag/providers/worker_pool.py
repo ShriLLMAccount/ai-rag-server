@@ -78,7 +78,7 @@ class WorkerPoolProvider(Provider):
         try:
             async with self.broker.subscribe(job_id) as q:
                 # Re-check in case the job changed before we subscribed.
-                row = self.broker.db.one("SELECT status, output_text FROM inference_jobs WHERE id = ?", (job_id,))
+                row = self.broker.db.one("SELECT status FROM inference_jobs WHERE id = ?", (job_id,))
                 if row and row["status"] == "leased":
                     leased = True
                 while True:

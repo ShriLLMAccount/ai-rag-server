@@ -6,6 +6,10 @@ official Kaggle and Colab documentation and terms were **not** read. Statements 
 below come from secondary search results and are marked **UNVERIFIED**. Read each provider's current
 terms, usage policies and limits yourself before connecting it, and record what you checked.
 
+> **RC3 and RC4** tested `openai_compatible` against a real llama.cpp server with several local models. That, and the
+> comparison of every adapter with the providers' current official documentation, is in
+> [rc4/MODEL_COMPATIBILITY.md](rc4/MODEL_COMPATIBILITY.md). It is newer than this page. No external service has been used.
+
 ## Evidence levels
 
 | Level | Meaning |

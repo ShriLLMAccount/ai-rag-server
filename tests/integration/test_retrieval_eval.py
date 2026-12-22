@@ -7,6 +7,7 @@ query building, ranking or citation lines is caught. They do NOT assert semantic
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -50,7 +51,7 @@ def test_query_builder_adds_identifier_joins_and_stays_quoted() -> None:
     q = fts_query("send with retry")
     assert '"send_with_retry"' in q and '"sendwithretry"' in q  # across a stop word
     q = fts_query('x" OR NEAR(a b) *')
-    assert all(part.strip().startswith('"') and part.strip().endswith('"') for part in q.split(" OR "))
+    assert all(re.fullmatch(r'"[^"]+"\*?', part.strip()) for part in q.split(" OR "))  # "word" or "beginning"*
     assert fts_query("   ") == "" and fts_query("a") == ""
 
 

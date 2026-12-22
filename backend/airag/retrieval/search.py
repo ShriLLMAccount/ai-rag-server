@@ -25,14 +25,59 @@ _STOP = {
 }
 
 
+PREFIX_MIN = 6  # shorter beginnings are shared by unrelated words (claim / claimed_amount, car / carrier)
+
+
+def _forms(word: str) -> list[str]:
+    """The word and its regular English forms: ``closing`` -> close, closes, closed, closing. The index stores whole
+    words; forms that do not exist cost nothing."""
+    if len(word) < 3 or not word.isascii() or not word.isalpha():
+        return [word]
+    base = word
+    if word.endswith("ies") and len(word) > 4:
+        base = word[:-3] + "y"
+    elif word.endswith(("sses", "shes", "ches", "xes")):
+        base = word[:-2]
+    elif word.endswith("s") and not word.endswith(("ss", "us", "is")):
+        base = word[:-1]
+    else:
+        for suffix in ("ing", "ed"):
+            if word.endswith(suffix) and len(word) - len(suffix) >= 3:
+                base = word[:-len(suffix)]
+    bases = [base]
+    if base != word and word.endswith(("ing", "ed")):
+        bases.append(base + "e")                                    # closing -> close
+        if len(base) > 3 and base[-1] == base[-2]:
+            bases.append(base[:-1])                                 # stopping -> stop
+    out = [word]
+    for b in bases:
+        if b.endswith("e"):
+            out += [b, b + "s", b + "d", b[:-1] + "ing"]
+        elif b.endswith("y") and b[-2:-1] not in "aeiou":
+            out += [b, b[:-1] + "ies", b[:-1] + "ied", b + "ing"]
+        else:
+            out += [b, b + ("es" if b.endswith(("s", "sh", "ch", "x")) else "s"), b + "ed", b + "ing"]
+    return list(dict.fromkeys(out))
+
+
+def _term(word: str) -> str:
+    """The FTS5 expression for one word: its forms, or for long words everything that begins like them, so that
+    ``segments`` also finds ``segment_max_bytes``."""
+    forms = _forms(word)
+    root = min(forms, key=len)
+    if len(root) >= PREFIX_MIN and root.isalpha():
+        return f'"{root}"*'
+    return " OR ".join(f'"{f}"' for f in forms)
+
+
 def fts_query(text: str, max_terms: int = 24, max_joins: int = 16) -> str:
     """Build a safe FTS5 MATCH expression (quoted terms OR-ed together).
 
-    Besides the words themselves, adjacent words are also tried joined (``smtp host`` -> ``smtp_host`` and
-    ``smtphost``, ``send with retry`` -> ``send_with_retry``). The index tokenizer keeps ``_`` inside tokens and
-    does not split camelCase, so an identifier such as ``smtp_host`` or ``InvoiceCalculator`` is a single token
-    that a natural-language query never matches otherwise. Every term is quoted: query text cannot inject FTS
-    operators.
+    Each word is searched with its regular forms (``_term``). Adjacent words are also tried joined (``smtp host`` ->
+    ``smtp_host`` and ``smtphost``, ``send with retry`` -> ``send_with_retry``): the index tokenizer keeps ``_``
+    inside tokens and does not split camelCase, so an identifier such as ``smtp_host`` or ``InvoiceCalculator`` is a
+    single token that a natural-language query never matches otherwise. Every term is quoted: query text cannot inject
+    FTS operators.
     """
     words = [t for t in _FTS_TOKEN.findall(text.lower()) if t]
     terms = []
@@ -41,7 +86,7 @@ def fts_query(text: str, max_terms: int = 24, max_joins: int = 16) -> str:
         if len(t) < 2 or t in _STOP or t in seen:
             continue
         seen.add(t)
-        terms.append('"' + t.replace('"', "") + '"')
+        terms.append(_term(t))
         if len(terms) >= max_terms:
             break
     joins: list[str] = []
@@ -72,31 +117,40 @@ class Hit:
     score: float
     sources: dict[str, float] = field(default_factory=dict)
     metadata: dict[str, Any] = field(default_factory=dict)
+    title: str = ""
+    document_sha256: str = ""
+    outdated: str = ""  # why the document says about itself that it is not current
 
     def citation(self) -> dict[str, Any]:
+        """The stored record of this passage. ``chunk_id`` changes with every re-index of the document; the document
+        id, its content hash and the excerpt (added by ``assemble_context``) are what stays meaningful."""
         return {
             "chunk_id": self.chunk_id,
             "document_id": self.document_id,
+            "document_sha256": self.document_sha256,
             "project_id": self.project_id,
             "path": self.path,
+            "title": self.title,
             "start_line": self.start_line,
             "end_line": self.end_line,
             "symbol": self.symbol,
             "score": round(self.score, 5),
             "retrievers": sorted(self.sources),
             "page": self.metadata.get("page"),
+            "outdated": self.outdated,
         }
 
 
 _CHUNK_SQL = (
     "SELECT c.id, c.document_id, c.project_id, c.path, c.text, c.start_line, c.end_line, c.symbol, c.kind,"
-    " c.metadata_json, d.classification FROM chunks c JOIN documents d ON d.id = c.document_id"
+    " c.metadata_json, d.classification, d.title, d.sha256 FROM chunks c JOIN documents d ON d.id = c.document_id"
 )
 
 
 def _row_hit(r: Any, score: float, source: str) -> Hit:
     return Hit(r["id"], r["document_id"], r["project_id"], r["path"], r["text"], r["start_line"], r["end_line"],
-               r["symbol"], r["kind"], r["classification"], score, {source: score}, loads(r["metadata_json"], {}))
+               r["symbol"], r["kind"], r["classification"], score, {source: score}, loads(r["metadata_json"], {}),
+               r["title"], r["sha256"])
 
 
 class VectorCache:
@@ -173,7 +227,7 @@ class VectorCache:
 
 _KEYWORD_SQL = (
     "SELECT c.id, c.document_id, c.project_id, c.path, c.text, c.start_line, c.end_line, c.symbol, c.kind,"
-    " c.metadata_json, d.classification, bm25(chunks_fts, 1.0, 0.6, 1.5) AS rank"
+    " c.metadata_json, d.classification, d.title, d.sha256, bm25(chunks_fts, 1.0, 0.6, 1.5) AS rank"
     " FROM chunks_fts JOIN chunks c ON c.id = chunks_fts.rowid JOIN documents d ON d.id = c.document_id"
     " WHERE chunks_fts MATCH ? AND c.project_id IN (@MARKS@) ORDER BY rank LIMIT ?"
 )

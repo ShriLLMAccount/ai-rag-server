@@ -3,7 +3,7 @@ import { ApiError, del, download, get, post, put, readSSE, api } from "./api.js"
 import { refreshProjects, refreshProviders, state } from "./app.js";
 import { ChatPanel } from "./chat.js";
 import { highlightInto } from "./highlight.js";
-import { badge, clear, confirmDialog, errorToast, fmtBytes, fmtTime, h, modal, prompt, select, statusBadge, toast } from "./ui.js";
+import { badge, clear, confirmDialog, drawing, errorToast, fmtBytes, fmtTime, h, modal, prompt, select, statusBadge, toast } from "./ui.js";
 
 let ctx = null;
 
@@ -462,6 +462,7 @@ class CodeView {
     body.append(
       h("p", {}, "Status: ", statusBadge(st.status), ` · ${st.chunks} chunks · embedder ${st.embedder || "none"}`),
       st.embedder_semantic === false ? h("p", { class: "info-box small" }, "The active embedder is a deterministic hash embedder (lexical, not semantic). Configure an embedding provider for semantic search.") : null,
+      st.outdated_documents ? h("p", { class: "warn-box small" }, `${st.outdated_documents} documents were indexed by an older version or with other settings. Search still works; "Update index" rebuilds them.`) : null,
       st.error ? h("p", { class: "error" }, st.error) : null,
       h("div", { class: "row" },
         h("button", { class: "primary", onclick: async () => { try { const r = await post(`/api/projects/${this.pid}/index`); toast(`Indexed ${r.indexed}, unchanged ${r.unchanged}, skipped ${r.skipped}, errors ${r.errors}`, "ok"); this.renderPanel(); } catch (e) { errorToast(e); } } }, "Update index"),
@@ -485,7 +486,9 @@ export function diffView(text) {
 }
 
 export async function mount(view) {
+  const current = drawing(view);
   await Promise.all([refreshProviders(), refreshProjects()]);
+  if (!current()) return;
   const stored = sessionStorage.getItem("code.project");
   const pid = (state.projects.find((p) => p.id === stored) || state.projects[0] || {}).id;
   const sel = select(state.projects.map((p) => ({ value: p.id, label: p.name })), pid, { "aria-label": "Project" });

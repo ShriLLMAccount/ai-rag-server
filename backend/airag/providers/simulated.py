@@ -77,14 +77,15 @@ class SimulatedProvider(Provider):
         mode = self.cfg.config.get("mode", "echo")
         user_msgs = [m for m in req.messages if m.get("role") == "user"]
         last = _content_text(user_msgs[-1]["content"]) if user_msgs else ""
-        system = "\n".join(_content_text(m["content"]) for m in req.messages if m.get("role") == "system")
         if mode == "lorem":
             h = int(hashlib.sha256(last.encode()).hexdigest(), 16)
             n = 20 + h % 40
             return " ".join(_LOREM[(h + i) % len(_LOREM)] for i in range(n)) + "."
         if mode == "review":
             return self._review_response(req, last)
-        citations = sorted(set(re.findall(r"\[(\d{1,3})\]\s*source:", system)))
+        citations = sorted(set(re.findall(r'^<source number="(\d{1,3})"', last, re.MULTILINE)))
+        if citations:  # retrieved sources stand in front of the question
+            last = last.rpartition("\n\nQuestion: ")[2]
         lines = [
             "**Simulated response** (no real model was called).",
             "",

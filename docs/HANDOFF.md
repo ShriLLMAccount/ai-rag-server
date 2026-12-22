@@ -1,36 +1,30 @@
 # Handoff
 
-For the next person or agent picking this up. Last updated 2026-12-21 (RC3).
-
-> **RC3:** this branch is `0.1.0rc3` on top of the audit-hardened RC2 (`ab501f8`). Start with
-> [rc3/RC3_READINESS_REPORT.md](rc3/RC3_READINESS_REPORT.md). RC2 and the original branch were not touched.
+For the next person or agent picking this up. Last updated 2026-12-22 (RC4).
 
 ## Where things stand
 
-* **RC3 (this branch, `claude/zen-volta-w0iqkz`)** is built on the exact RC2 commit `ab501f8`. Start with
-  [rc3/RC3_READINESS_REPORT.md](rc3/RC3_READINESS_REPORT.md); the work history is in [WORK_LOG.md](WORK_LOG.md) (section "RC3").
-  RC1 (`claude/sharp-hypatia-8a9to6`, PR #1) and RC2 (`claude/adoring-bardeen-cjsdo1`, PR #2) were not touched; nothing
-  has been merged, released or deployed; the RC3 draft PR has **not** been opened (it waits for the owner).
-* Status: **experimental inference-enabled release candidate.** One real local model (llama.cpp, SmolLM2-1.7B) and one
-  real embedding model (nomic-embed-text-v1.5) ran through the whole application; **no external provider, Kaggle/Colab
-  session, GPU/TPU or the target laptop was ever used.** Details: [PROJECT_STATUS.md](PROJECT_STATUS.md).
-* Tests: dev container 572 passed / 10 skipped (Python 3.13 and 3.11); GitHub Actions has not run on RC3.
-  [TEST_RESULTS.md](TEST_RESULTS.md).
+* **RC4 (branch `claude/elegant-davinci-6vs6b0`, version `0.1.0rc4`)** is built on the exact RC3 commit `ca37008`. Start with
+  [rc4/HANDOFF.md](rc4/HANDOFF.md) and [rc4/RC4_READINESS_REPORT.md](rc4/RC4_READINESS_REPORT.md).
+* Earlier candidates, untouched: RC1 `claude/sharp-hypatia-8a9to6` (PR #1), RC2 `claude/adoring-bardeen-cjsdo1` (PR #2), RC3
+  `claude/zen-volta-w0iqkz` (PR #3). Nothing has been merged, released or deployed. The RC4 pull request waits for the owner.
+* Status: **experimental release candidate.** Small real local models ran through the whole application and were measured;
+  **no external provider, Kaggle/Colab session, GPU/TPU or the target laptop was ever used.** Details:
+  [PROJECT_STATUS.md](PROJECT_STATUS.md), tests: [TEST_RESULTS.md](TEST_RESULTS.md).
 
 ## Next actions, in order
 
-1. **Owner decisions**: open the RC3 draft PR against `claude/adoring-bardeen-cjsdo1` (proposed configuration in the
-   readiness report); read the Kaggle/Colab terms ([rc3/PROVIDER_POLICY_REVIEW.md](rc3/PROVIDER_POLICY_REVIEW.md)); decide
-   which providers may receive which data classes.
+1. **Owner decisions**: see the readiness report, "Decisions for the owner".
 2. **Validate one external provider** with `scripts/validate_provider.py` (Gemini or Ollama first; OpenRouter with
    `--free-only`), then the opt-in `tests/live` tests. Record results in TEST_RESULTS.md under "live".
 3. **Hardware validation** on the target laptop ([HARDWARE_VALIDATION_REQUIRED.md](HARDWARE_VALIDATION_REQUIRED.md)): rebuild
-   llama.cpp without `-march=native`, repeat `scripts/real_inference_smoke.py` there.
-4. **First notebook run** only after the terms are read: smallest catalogue model, `MODE = "batch"`
+   llama.cpp without `-march=native`, repeat `scripts/real_inference_smoke.py` and `scripts/bench_scale.py` there.
+4. **Strict mode with a larger model and real documents** of your own, in a private copy of the question format
+   (`tests/fixtures/grounding_eval/README.md`).
+5. **First notebook run** only after the terms are read: smallest catalogue model, `MODE = "batch"`
    ([rc3/BATCH_WORKFLOW.md](rc3/BATCH_WORKFLOW.md)); record hardware, estimate vs reality, timings.
-5. Engineering follow-ups: sharded GGUF download in the notebooks; calibrate `retrieval.min_vector_score` per embedding
-   model on real data; larger/other embedding models; an answer-grounding strategy that does not make small models echo
-   their prompt (see KNOWN_ISSUES 29); Monaco behind a flag; signed backup manifests.
+6. Engineering follow-ups: sharded GGUF download in the notebooks; `retrieval.min_vector_score` per embedding model;
+   keyword statistics per project; Monaco behind a flag; signed backup manifests.
 
 ## Running things
 

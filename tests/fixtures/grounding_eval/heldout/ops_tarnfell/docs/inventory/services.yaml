@@ -1,0 +1,115 @@
+# Tarnfell Tide Services - service inventory
+#
+# Source of truth for names, ports and ownership. The hosts files and the firewall
+# templates are generated from this file, so please keep it valid and keep it boring.
+# Last full review: 2025-08-14
+schema: 4
+
+defaults:
+  environment: production
+  health_interval_s: 20
+  log_driver: journal
+  restart: on-failure
+
+tiers:
+  1: customer-facing, or feeds something customer-facing within minutes
+  2: customers notice within a working day
+  3: internal only
+
+services:
+  - name: quillgate
+    summary: public API gateway, terminates TLS for the harbour customers
+    port: 8440
+    metrics_port: 9440
+    hosts: [fen-01, fen-02]
+    owner: edge
+    tier: 1
+    health: /healthz
+    depends_on: [tidewell, tidemark, pellcache]
+
+  - name: quillgate-admin
+    summary: internal console for API keys and customer plans
+    # Not a second gateway, whatever the name suggests. Never expose it.
+    port: 8446
+    hosts: [fen-03]
+    owner: edge
+    tier: 3
+    health: /healthz
+    depends_on: [harrowdb]
+
+  - name: tidewell
+    summary: ingest, polls the buoys and publishes raw readings
+    port: 7310
+    metrics_port: 9310
+    hosts: [marl-01]
+    owner: ingest
+    tier: 1
+    health: /-/alive
+    depends_on: [lanternq]
+
+  - name: tidewell-replay
+    summary: re-publishes archived readings after an ingest gap
+    # Split out of tidewell in 2024. Handed to forecast because they are the only
+    # ones who ever ask for a replay.
+    port: 7313
+    metrics_port: 9313
+    hosts: [marl-02]
+    owner: forecast
+    tier: 2
+    health: /-/alive
+    depends_on: [lanternq, harrowdb]
+
+  - name: tidemark
+    summary: renders tide tables and the PDF harbour reports
+    port: 7420
+    metrics_port: 9420
+    hosts: [marl-03]
+    owner: forecast
+    tier: 2
+    health: /status
+    depends_on: [harrowdb, pellcache]
+
+  - name: harrowdb
+    summary: relational database, one primary and one streaming replica
+    version: "6.3"
+    port: 5532
+    hosts: [silt-01, silt-02]
+    owner: platform
+    tier: 1
+    health: tcp
+    alias: db.tarnfell.example.invalid
+
+  - name: pellcache
+    summary: shared cache for rendered tables and API key lookups
+    version: "2.11"
+    port: 6480
+    hosts: [silt-03]
+    owner: platform
+    tier: 2
+    health: tcp
+
+  - name: lanternq
+    summary: message queue between ingest and everything downstream
+    port: 5910
+    hosts: [silt-03]
+    owner: platform
+    tier: 1
+    health: tcp
+    queues: [tide.raw, tide.clean, report.jobs]
+
+  - name: mooringwatch
+    summary: metrics, dashboards and paging
+    version: "1.19"
+    port: 9140
+    hosts: [bank-01]
+    owner: platform
+    tier: 1
+    health: /ready
+
+retired:
+  - name: ebbtable
+    replaced_by: tidemark
+    removed: 2024-02-06
+  - name: tidewell-legacy
+    replaced_by: tidewell
+    removed: 2023-10-30

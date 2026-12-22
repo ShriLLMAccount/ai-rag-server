@@ -12,6 +12,30 @@ target laptop, a GPU, a TPU, or against a live inference provider.
 | Py3.11 container | `python:3.11-slim` (digest-pinned) inside the dev container and in CI; no git, no Docker inside. |
 | GitHub runner | `ubuntu-24.04` hosted runner, Python 3.12.3, Docker, non-root user `runner`. |
 
+## RC4 results (2026-12-22, branch `claude/elegant-davinci-6vs6b0`)
+
+In a development container (4 vCPU, 16 GB, Docker started inside it) and on GitHub. **Not run:** anything on the target laptop, any
+external provider, GPU or TPU, a notebook platform.
+
+| Run | Kind | Result |
+|---|---|---|
+| RC3 `ca37008`, before any change | unit, integration, security, browser | 571 passed, 11 skipped (no sandbox image at that time) |
+| Commit `d6ee9bf`, Python 3.13 | unit, integration, security; the sandbox tests with real Docker containers | **1,378 passed, 2 expected failures, 0 skipped** |
+| the same, Python 3.12 | the same | 1,378 passed, 2 expected failures, 0 skipped |
+| the same, Python 3.11 | the same | 1,378 passed, 2 expected failures, 0 skipped |
+| the same, headless Chromium | browser walkthroughs (2), one of them for the answer modes and the evidence panel | 2 passed |
+| the same, `tests/perf` | speed limits on this machine | 1 passed |
+| the same, `tests/live` against llama.cpp in the container (SmolLM2-1.7B, nomic-embed-text) | **real local inference** | 4 passed, 4 skipped (Gemini, OpenRouter and Ollama were not used; the local server had no key to test) |
+| the same, application image from the Dockerfile, read-only, no capabilities, no network | container | healthy as uid 1000 |
+| GitHub Actions, commit `71133ce` | GitHub runner: Python 3.12 with sandbox, Python 3.11, browser, image, audit | all five jobs passed |
+| Backup made with RC3, restored and opened with RC4 | in-process | messages readable, old citations shown as "unknown", index updated |
+| `ruff check .`, `build_notebooks.py --check`, `secret_scan.py` | static | clean |
+| Held-out questions with real local models | **real local inference** | [rc4/EVALUATION_RESULTS.md](rc4/EVALUATION_RESULTS.md) |
+
+The two expected failures are wrong statements that the check still confirms
+([rc4/KNOWN_LIMITATIONS.md](rc4/KNOWN_LIMITATIONS.md), 2); the tests fail the day this changes. No test of RC3 was deleted. Tests of RC3 whose expected
+values changed on purpose are listed at the end of [rc4/WORK_LOG.md](rc4/WORK_LOG.md).
+
 ## RC2 audit results (2026-12-21, branch `claude/adoring-bardeen-cjsdo1`)
 
 Everything below ran in this session's development container (4 vCPU, Python 3.13.18, SQLite 3.53.1, Docker 29.9.3

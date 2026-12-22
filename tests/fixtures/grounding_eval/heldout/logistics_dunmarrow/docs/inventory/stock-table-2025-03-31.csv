@@ -1,0 +1,52 @@
+sku,description,site,class,supplier,unit,on_hand,allocated,avg_daily_demand,unit_cost_gbp,location
+DM-1105,Wheat flour type 550 10 kg,KEL,A,Brindlecote Mills,bag,2140,655,118,6.35,A-04
+DM-1108,Wheat flour wholemeal 10 kg,KEL,B,Brindlecote Mills,bag,604,120,31,6.90,A-06
+DM-1112,Rye flour 10 kg,KEL,C,Brindlecote Mills,bag,188,22,7,7.15,A-07
+DM-1130,Pancake mix 1 kg x10,KEL,B,Brindlecote Mills,case,412,96,24,14.20,A-11
+DM-1131,Waffle mix 1 kg x10,KEL,C,Brindlecote Mills,case,97,10,5,14.60,A-12
+DM-2214,Oat flakes 500 g x20,KEL,A,Brindlecote Mills,case,1036,240,63,11.05,B-02
+DM-2217,Oat flakes fine 500 g x20,KEL,B,Brindlecote Mills,case,385,75,19,11.05,B-03
+DM-2240,Muesli with berries 750 g x10,KEL,B,Brindlecote Mills,case,291,66,17,21.40,B-09
+DM-3302,Black tea breakfast 100 bags x12,KEL,A,Hexley & Daughters,case,876,198,41,24.80,C-01
+DM-3305,Peppermint tea 50 bags x12,KEL,B,Hexley & Daughters,case,330,54,13,18.30,C-02
+DM-3310,Rosehip tea 50 bags x12,KEL,C,Hexley & Daughters,case,142,8,4,17.95,C-02
+DM-3341,Cocoa powder 1 kg x6,KEL,B,Hexley & Daughters,case,208,31,9,33.10,C-07
+DM-3360,Fruit drops tin 200 g x18,KEL,B,Hexley & Daughters,case,266,40,12,26.55,C-10
+DM-3362,Liquorice wheels 150 g x18,KEL,C,Hexley & Daughters,case,119,15,3,23.70,C-10
+DM-4402,Strawberry jam 340 g x12,KEL,A,Oakhollow Preserves,case,1522,410,58,10.75,D-01
+DM-4405,Blackcurrant jam 340 g x12,KEL,B,Oakhollow Preserves,case,540,84,21,11.20,D-02
+DM-4409,Apricot jam 340 g x12,KEL,B,Oakhollow Preserves,case,498,101,23,11.35,D-03
+DM-4417,Damson preserve 340 g x12,KEL,A,Oakhollow Preserves,case,1384,297,46,11.90,D-05
+DM-4420,Plum chutney 280 g x12,KEL,C,Oakhollow Preserves,case,176,12,6,13.40,D-06
+DM-4433,Onion relish 280 g x12,KEL,C,Oakhollow Preserves,case,203,18,8,12.95,D-07
+DM-4471,Quince jelly 340 g x12,KEL,B,Oakhollow Preserves,case,618,73,18,13.20,D-08
+DM-4480,Portion jam assorted 25 g x140,KEL,A,Oakhollow Preserves,case,1960,720,94,16.45,D-12
+DM-5020,Rapeseed oil 1 l x12,KEL,A,Marrowfen Oils,case,744,189,37,22.60,E-02
+DM-5031,Rapeseed oil 5 l,KEL,B,Marrowfen Oils,can,512,77,20,9.85,E-04
+DM-5044,Cider vinegar 1 l x12,KEL,C,Marrowfen Oils,case,154,20,5,15.10,E-06
+DM-5047,Spirit vinegar 10 l,KEL,C,Marrowfen Oils,can,133,9,4,6.20,E-06
+DM-6101,Paper towels folded x3000,KEL,A,Tessaly Paper,case,1712,388,49,19.90,N-03
+DM-6120,Napkins white 33 cm x2000,KEL,A,Tessaly Paper,case,1290,335,44,17.25,N-05
+DM-6122,Napkins bordeaux 33 cm x2000,KEL,B,Tessaly Paper,case,356,60,11,18.90,N-06
+DM-6135,Table runner 40 cm x24 m,KEL,C,Tessaly Paper,roll,82,6,2,8.75,N-08
+DM-6150,Cake cartons 28 cm x100,KEL,B,Tessaly Paper,case,274,45,10,21.30,N-10
+DM-6188,Parchment sheets x500,KEL,B,Tessaly Paper,case,319,52,14,24.15,N-11
+DM-7301,Tumblers 20 cl x24,KEL,B,Calderwisp Glass,case,407,66,15,28.40,P-01
+DM-7305,Tumblers 25 cl x24,KEL,A,Calderwisp Glass,case,690,150,27,29.60,P-02
+DM-7311,Carafe 1 l x6,KEL,C,Calderwisp Glass,case,146,24,5,31.75,P-04
+DM-7318,Preserving jars 500 ml x12,KEL,C,Calderwisp Glass,case,225,30,6,19.05,P-06
+DM-7340,Sugar shaker x12,KEL,C,Calderwisp Glass,case,58,0,1,27.90,P-07
+DM-8110,Butter portions 10 g x500,KEL,A,Sundermoss Dairy,case,164,71,38,41.20,ANX-1
+DM-8114,Coffee cream 10 ml x240,KEL,B,Sundermoss Dairy,case,97,33,21,15.85,ANX-2
+DM-8110,Butter portions 10 g x500,FNQ,A,Sundermoss Dairy,case,288,140,62,41.20,1-07
+DM-8112,Butter salted 250 g x20,FNQ,A,Sundermoss Dairy,case,215,98,45,52.30,1-08
+DM-8120,Hill cheese wheel 5 kg,FNQ,B,Sundermoss Dairy,piece,76,19,9,48.60,1-12
+DM-8123,Cheese slices 1 kg x8,FNQ,A,Sundermoss Dairy,case,183,80,33,58.90,1-13
+DM-8130,Whipping cream 1 l x10,FNQ,B,Sundermoss Dairy,case,91,42,25,36.75,1-15
+DM-9004,Frozen raspberries 2.5 kg x4,FNQ,B,Brackenby Fruit,case,340,55,16,44.10,2-02
+DM-9006,Frozen bilberries 2.5 kg x4,FNQ,C,Brackenby Fruit,case,128,12,4,51.80,2-03
+DM-9021,Frozen butter croissants x60,FNQ,A,Brackenby Fruit,case,505,210,57,27.45,2-06
+DM-9025,Frozen plum pastries x48,FNQ,B,Brackenby Fruit,case,232,47,18,30.20,2-07
+DM-9310,Praline assortment 1 kg x6,FNQ,B,Hexley & Daughters,case,187,36,11,64.50,3-01
+DM-9314,Dark chocolate bars 100 g x40,FNQ,A,Hexley & Daughters,case,361,122,29,49.95,3-02
+DM-9318,Milk chocolate hearts 5 g x800,FNQ,B,Hexley & Daughters,case,208,44,13,38.80,3-04

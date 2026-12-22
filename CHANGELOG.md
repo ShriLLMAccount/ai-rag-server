@@ -3,7 +3,49 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow semantic versioning.
 
-## [Unreleased] — 0.1.0rc3 (inference integration)
+## [Unreleased] — 0.1.0rc4 (grounded answers)
+
+Fourth release candidate, built on the exact RC3 commit `ca37008`. Focus: answers that can be traced to documents, and
+measuring how often they are right. Evidence and limits: `docs/rc4/`.
+
+**Measured with two small real models on held-out questions:** when the documents have no answer, strict mode makes one up in 10 of 77 and 6
+of 24 cases (RC3: 54 and 13). It also loses about three of five right answers, so *assisted* is the default.
+
+### Added
+- **Answer modes** general, assisted and strict, per message, conversation and project. Strict shows only statements that a
+  retrieved passage confirms, otherwise the reason why there is no answer; the statements it withholds appear only in the details.
+- **Claim-by-claim check without a second model** (numbers, codes, names, table columns, negation, sizes, two-step evidence),
+  conflicts between documents, outdated documents, and text addressed to AI assistants, which never counts as evidence.
+- **Evidence panel**: retrieved and referenced sources are separate; statement, confirming passage and lines; what was
+  withheld and why; whether a cited document changed since. Stored with the message (migration 0004).
+- Structured output requests for OpenAI-compatible servers, Gemini and Ollama, with a fallback for servers that refuse them.
+- Evaluation set (413 questions, 13 synthetic collections, frozen held-out part) and tools: `scripts/grounding_run.py`,
+  `grounding_grade.py`, `grounding_retrieval.py`, `bench_scale.py`.
+
+### Fixed
+- 20 defects found in a review of RC3, each with a regression test (`docs/rc4/INDEPENDENT_REVIEW.md`). Among them:
+  text derived from sensitive documents could go to a provider that is not approved for it in the next turn; long private keys
+  were not redacted before indexing; a failed re-index lost the old index; prompts could exceed small context windows.
+- Answers that a provider ended with an error or a content filter were stored as complete.
+- Assisted mode: small models often began their answer by copying a whole source. The prompt now ends with what to do.
+- Moving quickly between pages could draw the chat page twice, so that a button acted on the wrong copy (present since RC1).
+- After the first held-out result strict mode was corrected once more, with new development questions: an answer needs the kind of value
+  that was asked for, a current document replaces an outdated one, sentences put together from unrelated passages are withheld, and a
+  confirmed statement no longer disappears with an unconfirmed addition. That did not raise the held-out result.
+- 54 findings that three separate-context reviewers made in RC4 itself, corrected before the held-out results were looked at. Among them:
+  part of a private key could be shown at the cut of a long attachment, a key without its end was not redacted, a hanging request
+  blocked the menu, and a command cancelled while it ended was stored as completed.
+
+### Changed
+- Keyword search matches regular word forms. The default hash vectors only fill up keyword results; they no longer reorder
+  them. Embedding-model vectors are fused as before.
+- `use_retrieval` still works: `false` means general, `true` means assisted.
+- Migrations 0004 and 0005 are forward-only: make a backup before the upgrade. A backup made with RC3 can be restored in RC4.
+- The text of finished worker and batch jobs is no longer kept in the job table; it is only in the message. 0005 empties the old ones.
+- **Index every project once after the upgrade.** That run rebuilds all chunks, because redaction and page numbers changed;
+  until then an old index keeps what RC3 stored, including long private keys it did not redact. Document ids are kept.
+
+## 0.1.0rc3 (inference integration)
 
 Third release candidate, built on the exact RC2 commit `ab501f8`. Focus: make real inference and real semantic retrieval
 work and measurable. Evidence and limits: `docs/rc3/`. Not an independent audit.

@@ -27,6 +27,7 @@ from .base import (
 
 class BatchExportProvider(Provider):
     kind = "batch_export"
+    deferred = True
 
     def __init__(self, cfg: ProviderConfig, db: Database) -> None:
         super().__init__(cfg)

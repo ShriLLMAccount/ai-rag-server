@@ -4,8 +4,8 @@ Why native instead of Ollama's OpenAI-compatible ``/v1``: the compatibility laye
 (``num_ctx``). Ollama then silently truncates a prompt that is longer than its default window, which for retrieval-
 augmented prompts means the retrieved sources are dropped without any error. The native API accepts ``options.num_ctx``.
 
-EVIDENCE LEVEL: shapes written from the public Ollama API documentation as remembered by the author. The Ollama
-binary could not be obtained in the development environment (``ollama.com`` is blocked), so **no live Ollama
+EVIDENCE LEVEL: field names were compared with the request and response types of the official ``ollama`` 0.6.5 Python
+package. The Ollama binary could not be obtained in the development environment (``ollama.com`` is blocked), so **no live Ollama
 request has ever been made**; tests use fixtures (mocked and loopback). ``scripts/validate_provider.py`` lets an
 operator run the staged checks against a real Ollama.
 
@@ -122,6 +122,18 @@ class OllamaProvider(OpenAICompatibleProvider):
         caps.sources["usage_reporting"] = "adapter"
         return caps
 
+    def context_window(self, model: str) -> int:
+        """The window requested with ``num_ctx``. A model's *trained* length (``/api/show``) only caps it: loading a
+        128k window because the model could do it would exhaust the memory of a personal computer."""
+        ms = self.cfg.model_settings(model)
+        for v in (ms.get("num_ctx"), (ms.get("generation") or {}).get("num_ctx"), ms.get("context_length"),
+                  self.cfg.config.get("num_ctx")):
+            if isinstance(v, int) and not isinstance(v, bool) and v > 0:
+                return v
+        default = self.capabilities().max_context
+        known = self._known.get(model)
+        return min(default, known.context_length) if known and known.context_length else default
+
     # -- discovery ------------------------------------------------------------------
     async def _discover(self) -> list[ModelInfo]:
         status, data = await self._get_json(f"{self.base_url}/api/tags")
@@ -174,11 +186,9 @@ class OllamaProvider(OpenAICompatibleProvider):
         ms = self.cfg.model_settings(req.model)
         opts: dict[str, Any] = {"num_predict": min(req.params.max_tokens, int(ms.get("max_output_tokens", 32768))),
                                 "temperature": req.params.temperature}
-        # The context window is the whole point of the native API: send it whenever it is known, so the server
-        # never silently truncates a long (retrieval-augmented) prompt to its own default.
-        num_ctx = ms.get("num_ctx") or ms.get("context_length") or self.cfg.config.get("num_ctx")
-        if isinstance(num_ctx, int) and not isinstance(num_ctx, bool) and num_ctx > 0:
-            opts["num_ctx"] = num_ctx
+        # The context window is the whole point of the native API: always send the one the prompt was built for, so
+        # the server never silently truncates a long (retrieval-augmented) prompt to its own default.
+        opts["num_ctx"] = self.context_window(req.model)
         if req.params.top_p is not None:
             opts["top_p"] = req.params.top_p
         if req.params.stop:
@@ -186,7 +196,8 @@ class OllamaProvider(OpenAICompatibleProvider):
         if req.params.seed is not None:
             opts["seed"] = req.params.seed
         for k, v in (ms.get("generation") or {}).items():
-            opts.setdefault(k, v)
+            if k != "think":
+                opts.setdefault(k, v)
         return opts
 
     async def stream_chat(self, req: ChatRequest, cancel: asyncio.Event) -> AsyncIterator[StreamEvent]:
@@ -194,6 +205,11 @@ class OllamaProvider(OpenAICompatibleProvider):
                                    "stream": True, "options": self._options(req)}
         if self.cfg.config.get("keep_alive") is not None:
             payload["keep_alive"] = self.cfg.config["keep_alive"]
+        think = (self.cfg.model_settings(req.model).get("generation") or {}).get("think")
+        if think is not None:  # not one of the "options": a separate field of the request
+            payload["think"] = think
+        if req.response_schema:
+            payload["format"] = req.response_schema
         started = finished = False
         finish_reason = "stop"
         usage: dict[str, Any] = {}

@@ -64,6 +64,7 @@ class ExecutionService:
         self._sem = asyncio.Semaphore(max(1, settings.max_concurrent))
         self._live: dict[str, _Live] = {}
         self._tasks: dict[str, asyncio.Task[None]] = {}
+        self._cancelled: set[str] = set()  # cancel was asked for while the command ran
 
     @property
     def enabled(self) -> bool:
@@ -206,6 +207,9 @@ class ExecutionService:
                         exit_code = ev.get("exit_code")
                         truncated = truncated or bool(ev.get("truncated"))
                         error = ev.get("error")
+                        # The end of the killed container can be seen before cancel() gets to cancel this task.
+                        if exec_id in self._cancelled and exit_code != 0:
+                            status, error = "cancelled", "cancelled"
                     elif ev.get("type") == "started":
                         self.db.execute("UPDATE executions SET container_id=? WHERE id=?", (ev.get("container"), exec_id))
         except SandboxUnavailable as exc:
@@ -226,6 +230,7 @@ class ExecutionService:
             await live.push({"type": "end", "status": status, "exit_code": exit_code, "error": error,
                              "truncated": truncated})
             self._tasks.pop(exec_id, None)
+            self._cancelled.discard(exec_id)
 
             async def _forget() -> None:
                 await asyncio.sleep(300)
@@ -237,6 +242,8 @@ class ExecutionService:
     async def cancel(self, project_id: str, exec_id: str, user_id: str) -> dict[str, Any]:
         self.get(project_id, exec_id)
         task = self._tasks.get(exec_id)
+        if task is not None:
+            self._cancelled.add(exec_id)
         await self.backend.kill(exec_id)
         if task is not None:
             task.cancel()

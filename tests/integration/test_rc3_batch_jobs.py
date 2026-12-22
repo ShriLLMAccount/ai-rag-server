@@ -6,6 +6,8 @@ notebook-side script. Not run in a Kaggle or Colab notebook.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
 import re
 import time
@@ -94,6 +96,25 @@ def test_a_job_can_be_imported_only_once(app_ctx: Any, tmp_path: Path) -> None:
     again = client.post(f"/api/batch/jobs/{jid}/result", content=result, headers=h)
     assert again.status_code == 409 and "already imported" in again.json()["detail"]
     assert client.get(f"/api/batch/jobs/{jid}/file").status_code == 410      # no longer downloadable either
+
+
+def test_an_import_does_not_hold_up_other_requests(app_ctx: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The answer is checked against its sources during the import, which must not run on the event loop."""
+    client, ctx = app_ctx
+    _provider(ctx, ["public"])
+    _, body = _export(client)
+    jid = _job_id(body)
+    result = json.dumps(_run_notebook(tmp_path, client.get(f"/api/batch/jobs/{jid}/file").text))
+    original, on_loop = batch.import_result, []
+
+    def watched(*args: Any) -> Any:
+        with contextlib.suppress(RuntimeError):
+            on_loop.append(asyncio.get_running_loop())
+        return original(*args)
+
+    monkeypatch.setattr(batch, "import_result", watched)
+    assert client.post(f"/api/batch/jobs/{jid}/result", content=result).status_code == 200
+    assert on_loop == []
 
 
 def test_the_import_cannot_be_raced(app_ctx: Any, tmp_path: Path) -> None:
@@ -249,8 +270,10 @@ def test_the_exported_job_contains_the_context_the_chat_pipeline_assembled(app_c
                                                   "model": "qwen-test", "classification": "public"}).json()["id"]
     body = client.post(f"/api/conversations/{cid}/messages", json={"content": "zebra-falcon?", "stream": False}).json()
     job = json.loads(client.get(f"/api/batch/jobs/{_job_id(body)}/file").text)
-    system = job["input"]["messages"][0]["content"]
-    assert "zebra-falcon is blue" in system and "UNTRUSTED" in system
+    # Since 0.1.0rc4 the sources stand in front of the question instead of in the system message (measured to work
+    # better with small models, and document text no longer has the system message's authority).
+    system, user = (job["input"]["messages"][i]["content"] for i in (0, -1))
+    assert "zebra-falcon is blue" in user and "UNTRUSTED" in user and "zebra-falcon" not in system
     assert job["classification"] == "public"
 
 
@@ -276,3 +299,26 @@ def test_a_malicious_result_is_stored_as_text_only(app_ctx: Any, tmp_path: Path)
     assert ctx.db.scalar("SELECT COUNT(*) FROM executions", (), 0) == 0                    # nothing was run or queued
     assert json.loads(ctx.db.scalar("SELECT usage_json FROM messages WHERE id = (SELECT message_id FROM batch_jobs"
                                     " WHERE id=?)", (jid,)))["total_tokens"] <= 10**12
+
+
+def test_an_imported_strict_answer_gets_the_same_check_as_a_direct_one(app_ctx: Any) -> None:
+    client, ctx = app_ctx
+    _provider(ctx, ["public"])
+    pid = client.post("/api/projects", json={"name": "p", "classification": "public",
+                                             "settings": {"default_grounding": "strict"}}).json()["id"]
+    client.put(f"/api/projects/{pid}/files/content", json={"path": "a.md", "content": "The mast is 9 metres high.\n"})
+    client.post(f"/api/projects/{pid}/index")
+    cid, body = _export(client, content="How high is the mast?", project=pid)
+    assert body["grounding_report"]["outcome"] == "pending"
+    jid = _job_id(body)
+    job = json.loads(client.get(f"/api/batch/jobs/{jid}/file").text)
+    out = {"text": json.dumps({"evidence": [], "answer": "The mast is 9 metres high. It was built in 1987."}),
+           "finish_reason": "stop"}
+    result = {"format": batch.RESULT_FORMAT, "job_id": jid, "input_digest": job["input_digest"], "nonce": job["result_nonce"],
+              "output": out, "usage": {}, "worker": {}}
+    result["result_digest"] = batch.result_digest(jid, job["input_digest"], job["result_nonce"], out, {})
+    r = client.post(f"/api/batch/jobs/{jid}/result", content=json.dumps(result))
+    assert r.status_code == 200, r.text
+    m = client.get(f"/api/conversations/{cid}").json()["messages"][-1]
+    assert m["content"] == "The mast is 9 metres high [1]." and m["grounding"]["outcome"] == "partial"
+    assert "1987" in m["grounding"]["withheld"][0]["text"]

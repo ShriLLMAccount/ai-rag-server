@@ -133,3 +133,25 @@ def test_restart_marks_running_as_interrupted(app_ctx) -> None:
                                                               "u", "{}", now()))
     client.portal.call(ctx.executions.recover_on_startup)
     assert ctx.db.scalar("SELECT status FROM executions WHERE id=?", (eid,)) == "interrupted"
+
+
+def test_cancel_is_reported_as_cancelled_when_the_end_is_seen_first(client, fake: FakeBackend) -> None:
+    """Killing the container ends the command. If that end arrived before kill() returned, the execution was stored as
+    completed with exit code 137 (seen with real Docker on a busy machine)."""
+    ended = asyncio.Event()
+
+    async def run(spec: Any) -> AsyncIterator[dict[str, Any]]:
+        yield {"type": "started", "container": "fake"}
+        await ended.wait()
+        yield {"type": "exit", "status": "completed", "exit_code": 137}
+
+    async def kill(execution_id: str) -> None:
+        ended.set()
+        await asyncio.sleep(0.05)
+
+    fake.run, fake.kill = run, kill  # type: ignore[method-assign,assignment]
+    pid = _pid(client)
+    eid = client.post(f"/api/projects/{pid}/executions", json={"command": "sleep 60"}).json()["id"]
+    client.post(f"/api/projects/{pid}/executions/{eid}/cancel")
+    d = _wait(client, pid, eid)
+    assert (d["status"], d["exit_code"]) == ("cancelled", 137)

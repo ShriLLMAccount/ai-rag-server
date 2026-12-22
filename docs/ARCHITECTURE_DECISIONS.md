@@ -179,3 +179,22 @@ missing documents in RRF).
 (`batch_export` provider), one bounded run in a session the operator starts, a result file imported once. Worker mode remains,
 behind an explicit terms flag. **Consequences.** The result cannot be authenticated (a notebook holds no secret): it is
 treated as untrusted model output. Latency is human-in-the-loop by design.
+
+## ADR-014 (RC4): the application decides what a grounded answer says; the model only drafts
+
+**Context.** Told to answer only from numbered sources and to cite them, small models invent values, cite the wrong number or
+repeat the prompt. An interface that lists retrieved sources next to such an answer makes it look supported. **Decision.** In
+strict mode the draft stays on the server. Ordinary code compares each statement with the passages, places the citations
+itself and shows only what is confirmed, otherwise the reason. Assisted mode uses the same check only to mark the text.
+**Rejected:** a second model as judge (doubles latency on the target machine, no more reliable at that size); regenerating
+until a check passes (unbounded cost, and rewards answers that happen to pass); similarity scores shown as confidence (not
+calibrated). **Consequences.** Verdicts are explainable and repeatable, but literal: correct answers in very different words are
+withheld. Limits: `rc4/KNOWN_LIMITATIONS.md`.
+
+## ADR-015 (RC4): evidence is stored with the answer
+
+**Context.** Documents change after an answer was given; a chunk id from RC3 pointed nowhere after a re-index.
+**Decision.** A message keeps the excerpt as the model saw it, the document's id and content hash, and the full report of the
+check. The state of a cited document (current, moved, changed, deleted) is worked out when a conversation is opened.
+**Consequences.** Messages take a few kilobytes more, and deleting a document does not delete excerpts in old answers; delete
+the conversation as well if that matters.
