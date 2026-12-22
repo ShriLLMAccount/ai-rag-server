@@ -802,9 +802,10 @@ class Graph:
 
         for p in self.role:
             name = p.rsplit("/", 1)[-1]
-            if re.search(rf"(?<![\w/.-]){re.escape(p)}(?![\w/-])", text):
+            # The plain test first: a pattern per file has to be compiled, which adds up in a large project.
+            if p in text and re.search(rf"(?<![\w/.-]){re.escape(p)}(?![\w/-])", text):
                 add(p, 30, "named in the task")
-            elif len(name) > 4 and re.search(rf"(?<![\w.-]){re.escape(name)}(?![\w-])", text):
+            elif len(name) > 4 and name in text and re.search(rf"(?<![\w.-]){re.escape(name)}(?![\w-])", text):
                 add(p, 12, "file name in the task")
         for ident in list(idents)[:40]:
             hits = self.db.query(

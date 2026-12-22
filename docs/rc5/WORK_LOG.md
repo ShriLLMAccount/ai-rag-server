@@ -119,3 +119,25 @@ Those are now left out before ranking. **Indexing.** Five hand-overs to a worker
 **Documents.** The RC4 documents said that the pull request was not open. They now carry a dated note with that and the owner's decisions.
 
 **Next.** Milestone 5: the coding benchmark.
+
+## 6. Coding benchmark, first part; failures around a run
+
+**Benchmark** (`scripts/coding_eval.py`, `tests/fixtures/coding_eval/`). 42 invented tasks (18 development, 24 held out and frozen by a hash before any model saw
+one). Each has acceptance tests that the agent never gets. The runner uses the application itself and approves everything, which is why it exists only as a
+script for temporary projects. A server that returns the prepared solutions, and one that makes a mistake first, were used to test the runner itself.
+That showed at once that several applications on one Docker engine remove each other's sandbox containers at start (a known design: one engine, one
+application); the runner switches that clean-up off.
+
+**Failures.** New tests in `test_agent_faults.py`: broken connection in the middle of an answer, a database that refuses to write once or for longer, a worker that
+disappears before and after its first words, a sandbox that is gone, a working copy altered from outside, the same task sent twice. Three corrections came from them:
+
+* A remote request that broke off after its first words was sent again by itself, although the same case after a restart waits for a person. Now both wait.
+* If not even the stop of a run could be stored (full disk), the run would have started again at once, without end. It now rests for 30 seconds.
+* A form that was sent twice because the first answer got lost created two runs. The form now carries a key.
+
+**Speed.** `scripts/bench_agent.py` measures what the agent costs without a model. Two quick finds: counting the changed lines of a small edit in a file of 5,000
+lines took over a second (now the equal beginning and end are skipped), and ranking compiled a pattern for every file.
+
+**Documents.** AGENT_STATE_MACHINE, TOOL_INTERFACE, APPROVAL_MODEL, PROJECT_MEMORY.
+
+**Next.** Results with real models; engineering review of the whole difference to RC4.

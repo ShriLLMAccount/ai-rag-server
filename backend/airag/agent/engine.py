@@ -11,6 +11,7 @@ import contextlib
 import hashlib
 import logging
 import re
+import sqlite3
 import time
 from collections.abc import Callable
 from dataclasses import replace
@@ -41,6 +42,7 @@ MAX_TURNS = 10  # answers of a model within one step
 MAX_BAD_ANSWERS = 3  # of them unusable
 MAX_RETRIES = 2  # of one request, if the provider says that trying again makes sense
 READ_LINES = 400
+HOLD_S = 30
 _SCHEMA_REFUSED = re.compile(r"schema|response_format|structured|grammar|json|format", re.IGNORECASE)
 
 
@@ -87,6 +89,7 @@ class Engine:
         self.max_concurrent = max_concurrent
         self._running: dict[str, asyncio.Task[None]] = {}
         self._stop: dict[str, asyncio.Event] = {}
+        self._hold: dict[str, float] = {}  # runs whose state could not be stored: not before this time (monotonic)
         self.replayed: set[str] = set()  # runs whose last answer was given before (notebook providers)
         self._wake = asyncio.Event()
         self._task: asyncio.Task[None] | None = None
@@ -127,7 +130,7 @@ class Engine:
             f"SELECT id FROM agent_runs WHERE state IN ({marks}) ORDER BY updated_at LIMIT 50",  # noqa: S608
             tuple(sorted(ACTIVE)),
         ):
-            if free > 0 and r["id"] not in self._running:
+            if free > 0 and r["id"] not in self._running and self._hold.get(r["id"], 0) <= time.monotonic():
                 self._running[r["id"]] = asyncio.get_running_loop().create_task(self.drive(r["id"]))
                 free -= 1
 
@@ -146,10 +149,17 @@ class Engine:
 
     def recover_on_startup(self) -> int:
         """Nothing runs yet. Every step that was in progress has an unknown outcome and is marked as such."""
-        lost = self.db.query("SELECT * FROM agent_steps WHERE status='running'")
+        n = self._lost_steps("the application was restarted")
+        self.copies.remove_orphans()
+        return n
+
+    def _lost_steps(self, what: str, run_id: str = "") -> int:
+        """Steps that nobody works on any more. ``run_id``: only of this run."""
+        where, args = ("status='running' AND run_id=?", (run_id,)) if run_id else ("status='running'", ())
+        lost = self.db.query(f"SELECT * FROM agent_steps WHERE {where}", args)  # noqa: S608
         self.db.execute(
-            "UPDATE agent_steps SET status='interrupted', finished_at=?, error='the application was restarted' WHERE status='running'",
-            (now(),),
+            f"UPDATE agent_steps SET status='interrupted', finished_at=?, error=? WHERE {where}",  # noqa: S608
+            (now(), what, *args),
         )
         for s in lost:
             run = self.load(s["run_id"])
@@ -159,7 +169,7 @@ class Engine:
                 self.db,
                 run["id"],
                 "interrupted",
-                f"the application was restarted while {s['provider_id']} was answering",
+                f"{what} while {s['provider_id']} was answering",
             )
             cfg = self.providers.get_config(s["provider_id"] or "")
             if cfg is None or cfg.locality != "local":
@@ -169,10 +179,8 @@ class Engine:
                     run,
                     S.PAUSED,
                     code="restarted",
-                    reason=f"the application was restarted while {s['provider_id']} was answering."
-                    " Continue to send the request again",
+                    reason=f"{what} while {s['provider_id']} was answering. Continue to send the request again",
                 )
-        self.copies.remove_orphans()
         return len(lost)
 
     # -- one run -----------------------------------------------------------------------------------------------------
@@ -196,6 +204,8 @@ class Engine:
             S.REVIEWING: self._reviewing,
         }
         try:
+            if self._hold.pop(run_id, None) is not None:
+                self._lost_steps("the state of the run could not be stored", run_id)
             while True:
                 run = self.load(run_id)
                 if run is None or run["state"] not in ACTIVE:
@@ -236,6 +246,11 @@ class Engine:
                 finally:
                     if self.load(run_id) is not None:
                         self.meter.add(run_id, active_s=round(time.monotonic() - t0, 3))
+        except sqlite3.Error:
+            # Not even the stop could be written down (a full disk, for example). The run keeps its last stored state; trying
+            # again at once would only fail again, and would ask the model again each time.
+            log.exception("the state of agent run %s could not be stored; next attempt in %d s", run_id, HOLD_S)
+            self._hold[run_id] = time.monotonic() + HOLD_S
         finally:
             self._running.pop(run_id, None)
             self._stop.pop(run_id, None)
@@ -447,7 +462,10 @@ class Engine:
                     continue
                 if exc.code == ErrorCode.CONTEXT_LENGTH:
                     raise ContextTooSmall(est, 0) from exc
-                wait = retry_delay(exc) if exc.retryable else None
+                # An answer that broke off was already worked on (and perhaps charged). As after a restart, only a local model
+                # is asked again without a decision.
+                again = exc.retryable and not (exc.started_output and p.cfg.locality != "local")
+                wait = retry_delay(exc) if again else None
                 if wait is None or retries <= 0:
                     raise Stop(
                         "rate_limited" if exc.code == ErrorCode.RATE_LIMITED else "provider",

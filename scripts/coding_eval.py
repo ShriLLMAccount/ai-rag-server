@@ -135,7 +135,8 @@ class Bench:
     def __init__(self, task: Task, a: argparse.Namespace) -> None:
         self.task, self.a = task, a
         self.tmp = Path(tempfile.mkdtemp(prefix="airag-coding-"))
-        self.seen: dict[str, Any] = {"approvals": 0, "asked": 0, "answered": False, "restarts": 0, "stops": []}
+        self.trace: list[Any] = []  # for reading afterwards what the model said; not part of the result
+        self.seen: dict[str, Any] = {"approvals": 0, "asked": 0, "answered": False, "restarts": 0, "stops": [], "warnings": []}
 
     async def open(self) -> None:
         from airag.config import load_settings
@@ -245,7 +246,9 @@ class Bench:
                 else:
                     opt = {"command": t.test, "run_baseline": True, "ignore_questions": True}
             elif approval["kind"] == "patch":
-                opt = {"run_tests": True, "command": t.test}
+                # A person would look closely at a warning. The benchmark accepts everything, so that mistakes show in the result.
+                self.seen["warnings"] += [w["code"] for w in approval.get("warnings") or approval.get("data", {}).get("warnings", [])]
+                opt = {"run_tests": True, "command": t.test, "acknowledge": True}
             service.decide(self.user, rid, approval["id"], decision=decision, digest=approval["digest"], note=note, **opt)
             if t.head.get("restart") and approval["kind"] == "plan" and decision == "approve" and not self.seen["restarts"]:
                 while service.get(self.user, rid)["state"] == "TESTING":  # the tests before the change
@@ -266,6 +269,8 @@ class Bench:
         db, rid = self.ctx.db, run["id"]
         kinds = {r["kind"]: r["n"] for r in db.query("SELECT type AS kind, COUNT(*) AS n FROM agent_events WHERE run_id=? GROUP BY type", (rid,))}
         tools = db.query("SELECT message AS text FROM agent_events WHERE run_id=? AND type='answer_refused'", (rid,))
+        self.trace = [dict(r) for r in db.query(
+            "SELECT seq, phase, kind, status, prompt_tokens, completion_tokens, output_text, detail_json, error FROM agent_steps WHERE run_id=? ORDER BY seq", (rid,))]
         return {
             "state": run["state"], "reason_code": run["reason_code"], "reason": run["reason"][:500], "applied": bool(run["result"].get("applied")),
             "claims_verified": bool(run["result"].get("verified")) and run["state"] == "COMPLETED",
@@ -306,8 +311,10 @@ class Bench:
             if ans.changes or asked or "QUESTION" not in text:
                 break
             asked += 1
+            self.trace.append(text)
             messages += [{"role": "assistant", "content": text}, {"role": "user", "content": self.answer()}]
         self.seen["asked"] = asked
+        self.trace.append(text)
         checked = proposal.check(ans.changes, lambda p: self.ctx.patches.current_text(self.pid, p), proposal.Boundaries()) if ans.changes else None
         errors = [*ans.errors, *(checked.errors if checked else ["no change in the answer"])]
         if ans.truncated:
@@ -395,6 +402,7 @@ def outcome(r: dict[str, Any]) -> str:
 async def one(t: Task, a: argparse.Namespace) -> dict[str, Any]:
     b = Bench(t, a)
     t0 = time.monotonic()
+    facts: dict[str, Any]
     await b.open()
     try:
         await b.ctx.startup(background=False)
@@ -406,6 +414,8 @@ async def one(t: Task, a: argparse.Namespace) -> dict[str, Any]:
          "seconds": round(time.monotonic() - t0, 1), **b.seen, **facts,
          "peak_mb": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024)}
     r["outcome"] = outcome(r)
+    with Path(a.out).with_suffix(".trace").open("a") as f:
+        f.write(json.dumps({"id": t.id, "outcome": r["outcome"], "trace": b.trace}, ensure_ascii=False) + "\n")
     return r
 
 
@@ -419,13 +429,19 @@ def run(a: argparse.Namespace) -> int:
     done = {json.loads(line)["id"] for line in out.read_text().splitlines()} if out.exists() else set()
     only = {x for x in a.only.split(",") if x}
     todo = [t for t in tasks(a.split) if t.id not in done and (not only or t.id in only or t.id.split("-", 2)[1] in only)]
+    failed: list[str] = []
     for i, t in enumerate(todo, 1):
-        r = asyncio.run(one(t, a))
+        try:
+            r = asyncio.run(one(t, a))
+        except Exception as exc:  # an error of the application or of this script; tried again by the next call
+            failed.append(t.id)
+            print(f"[{i}/{len(todo)}] {t.id}: no result, {type(exc).__name__}: {str(exc)[:300]}", flush=True)
+            continue
         with out.open("a") as f:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
         print(f"[{i}/{len(todo)}] {t.id}: {r['outcome']} ({r['state']} {r['reason_code']}), {r['requests']} requests, {r['repairs']} corrections,"
               f" {r['seconds']:.0f} s{', unnecessary: ' + ', '.join(r['unnecessary']) if r['unnecessary'] else ''}", flush=True)
-    return 0
+    return 1 if failed else 0
 
 
 # -- table ----------------------------------------------------------------------------------------------------------------

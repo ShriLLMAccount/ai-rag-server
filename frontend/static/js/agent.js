@@ -136,6 +136,8 @@ export async function newRunForm(box, { projectId = "", onCreated, files = [] })
   drawModels();
   const limits = limitsEditor(config.defaults);
 
+  // Sent with the task: if the answer to a request is lost and the form is sent again, no second run is created.
+  const key = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
   const submit = async (e) => {
     e.preventDefault();
     if (!proj.value) { toast("Choose a project.", "warn"); return; }
@@ -144,7 +146,7 @@ export async function newRunForm(box, { projectId = "", onCreated, files = [] })
       const run = await post(`/api/projects/${proj.value}/agent/runs`, {
         request: request.value, kind: kind.value, spec: spec.value, criteria: lines(criteria), restrictions: lines(restrictions), files: lines(relevant),
         allowed_paths: lines(allowed), protected_paths: lines(guarded), test_command: command.value, roles: roles.get(), budget: limits.get(),
-        edit_format: format.value, skip_planning: quick.checked,
+        edit_format: format.value, skip_planning: quick.checked, key,
         review: { enabled: reviewOn.checked, reviewers: reviewers.map((r) => r.get()).filter(Boolean) },
       });
       onCreated(run);

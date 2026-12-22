@@ -235,6 +235,11 @@ def _definitions(text: str) -> set[str]:
 
 def changed_lines(old: str | None, new: str | None) -> tuple[int, int]:
     a, b = (old or "").splitlines(), (new or "").splitlines()
+    # Most changes are small and in one place; aligning thousands of equal lines around them takes seconds.
+    n = min(len(a), len(b))
+    start = next((i for i in range(n) if a[i] != b[i]), n)
+    end = next((i for i in range(n - start) if a[-1 - i] != b[-1 - i]), n - start)
+    a, b = a[start : len(a) - end], b[start : len(b) - end]
     if len(a) * len(b) > 40_000_000:  # large files: count without aligning them
         x, y = set(a), set(b)
         return sum(1 for ln in b if ln not in x), sum(1 for ln in a if ln not in y)

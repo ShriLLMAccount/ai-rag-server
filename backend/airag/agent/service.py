@@ -433,7 +433,9 @@ class AgentService:
         edit_format: str = "auto",
         skip_planning: bool = False,
         review: dict[str, Any] | None = None,
+        key: str = "",
     ) -> dict[str, Any]:
+        """``key``: chosen by the caller for this one task. The same task with the same key (a repeated request) returns the run that exists."""
         if not self.settings.enabled:
             raise AgentError("coding agents are disabled on this server (agent.enabled = false)", 503)
         request = request.strip()
@@ -464,12 +466,21 @@ class AgentService:
             "edit_format": edit_format,
             "skip_planning": bool(skip_planning),
             "review": self._review_options(project["classification"], review, roles),
+            **({"key": key} if key else {}),
         }
         if not request:
             request = f"Carry out the imported specification{f': {title}' if title else ''}."
         title = " ".join((title or request.splitlines()[0]).split())[:120]
         rid, t = new_id("ar_"), now()
-        with self.db.tx() as c:
+        sha = hashlib.sha256(spec.encode()).hexdigest() if spec else ""
+        with self._lock, self.db.tx() as c:
+            known = key and c.execute(
+                "SELECT id FROM agent_runs WHERE owner_id=? AND project_id=? AND request_text=? AND spec_sha256=?"
+                " AND json_extract(options_json, '$.key')=?",
+                (user_id, project["id"], request, sha, key),
+            ).fetchone()
+            if known:
+                return self.get(user_id, known["id"])
             c.execute(
                 "INSERT INTO agent_runs(id, owner_id, project_id, title, kind, classification, state, request_text, spec_text, spec_sha256, options_json,"
                 " budget_json, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -483,7 +494,7 @@ class AgentService:
                     S.CREATED,
                     request,
                     spec,
-                    hashlib.sha256(spec.encode()).hexdigest() if spec else "",
+                    sha,
                     dumps(opts),
                     dumps(limits),
                     t,

@@ -80,6 +80,7 @@ class RunBody(Strict):
     edit_format: Literal["auto", "whole", "blocks"] = "auto"
     skip_planning: bool = False
     review: ReviewBody = Field(default_factory=ReviewBody)
+    key: str = Field(default="", max_length=64)  # the same key again returns the run that exists already
 
 
 @router.post("/projects/{project_id}/agent/runs")
