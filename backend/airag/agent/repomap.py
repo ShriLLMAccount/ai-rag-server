@@ -642,6 +642,26 @@ COMMON = frozenset(
 )
 
 
+# What a request says about the kind of file it is about.
+_CUES = {
+    "test": re.compile(r"\b(?:regression )?tests?\b|\bcoverage\b", re.I),
+    "docs": re.compile(r"\b(?:document(?:ation)?|docs?|readme|changelog|guide|explain|describe)\b", re.I),
+    "config": re.compile(r"\b(?:configur\w+|settings? files?|example|environment|dependenc\w+|workflow|pipeline)\b", re.I),
+}
+
+
+def stem(word: str) -> str:
+    """Enough to make "hashed" and "hash", "retries" and "retry", "failures" and "failure" the same word."""
+    w = word.lower()
+    if len(w) > 4 and w.endswith("ies"):
+        return w[:-3] + "y"
+    for end in ("ing", "ed", "es", "s"):
+        if w.endswith(end) and len(w) - len(end) >= 3 and not w.endswith("ss"):
+            w = w[: -len(end)]
+            break
+    return w[:-1] if len(w) > 4 and w.endswith("e") else w
+
+
 class Graph:
     """Imports between the files of one project, resolved to paths."""
 
@@ -654,6 +674,7 @@ class Graph:
         self.role = {r["path"]: r["role"] for r in rows}
         self.language = {r["path"]: r["language"] for r in rows}
         self._words = {r["path"]: r["words"] for r in rows}
+        self._stems: dict[str, tuple[set[str], set[str], set[str]]] | None = None
         self._modules: dict[str, list[str]] = defaultdict(list)
         self._names: dict[str, list[str]] = defaultdict(list)
         for p in self.role:
@@ -719,6 +740,46 @@ class Graph:
         }
         return sorted(direct | named, key=lambda p: (p not in named, p not in direct, p))
 
+    def _fields(self) -> dict[str, tuple[set[str], set[str], set[str]]]:
+        """Stems of a file's path, of the names it defines, and of all its words."""
+        if self._stems is None:
+            names: dict[str, set[str]] = defaultdict(set)
+            for r in self.db.query(
+                "SELECT DISTINCT path, name FROM repo_symbols WHERE project_id=? AND kind!='key'", (self.project_id,)
+            ):
+                names[r["path"]] |= {stem(x) for x in _PART.findall(r["name"]) if len(x) > 2}
+            self._stems = {
+                p: ({stem(x) for x in _PART.findall(p) if len(x) > 2}, names[p], {stem(w) for w in words.split()})
+                for p, words in self._words.items()
+            }
+        return self._stems
+
+    def _similar(self, words: set[str], text: str) -> dict[str, tuple[float, list[str]]]:
+        """How much a file has in common with the task: rare words count more, words in its path and in the names it defines
+        more than words anywhere, and long files, in which every word occurs, less."""
+        files = self._fields()
+        want = {stem(w): w for w in sorted(words)}
+        n = len(files) or 1
+        df = [Counter(w for f in files.values() for w in want.keys() & f[i]) for i in range(3)]
+        mean = [sum(len(f[i]) for f in files.values()) / n or 1 for i in range(3)]
+        cues = {r for r, rx in _CUES.items() if rx.search(text)}
+        out = {}
+        for p, (path, names, body) in files.items():
+            common = want.keys() & (path | names | body)
+            if not common:
+                continue
+            s = 0.0
+            for w in common:
+                for i, weight in enumerate((0.8, 0.5, 1.0)):
+                    field_words = (path, names, body)[i]
+                    if w in field_words:
+                        size = 0.4 + 0.6 * len(field_words) / mean[i]
+                        s += weight * math.log(1 + n / (1 + df[i][w])) / (1 + (1.2 if i else 0.3) * size)
+            role = self.role[p]
+            s *= (1.5 if role in cues else 0.5) if role in _CUES else 1.0 if role == "source" else 0.3
+            out[p] = (2 * s, [want[w] for w in sorted(common, key=lambda w: df[2][w])[:4]])
+        return out
+
     def rank(self, text: str, limit: int = 12) -> list[tuple[str, float, str]]:
         """Files that a task is probably about: ``(path, score, why)``. Names and paths in the task count most, then rare
         words, then the neighbours of what was found."""
@@ -755,21 +816,14 @@ class Graph:
                     (8 if r["kind"] in ("function", "class", "method") else 4) / max(1, len(hits)) ** 0.5,
                     f"defines {ident}",
                 )
-        n = len(self._words) or 1
-        bags = {p: set(w.split()) for p, w in self._words.items()}
-        df = Counter(w for b in bags.values() for w in words & b)
-        for p, b in bags.items():
-            common = words & b
-            if common:
-                s = sum(math.log(1 + n / df[w]) for w in common) / (1 + math.log(1 + len(b)) / 4)
-                s *= {"docs": 0.5, "config": 0.4, "other": 0.3, "test": 0.8}.get(self.role[p], 1.0)
-                add(p, s, "shares words with the task: " + ", ".join(sorted(common, key=lambda w: df[w])[:4]))
+        for p, (s, shared) in self._similar(words, text).items():
+            add(p, s, "shares words with the task: " + ", ".join(shared))
         best = sorted(score, key=lambda p: (-score[p], p))[:5]
         for p in best:
-            for t in self.tests_for(p)[:3]:
-                add(t, 0.5 * score[p], f"tests {p}")
+            for t in self.tests_for(p)[:3]:  # comes along with the file, but not before it
+                add(t, max(0.0, 0.5 * score[p] - score[t]), f"tests {p}")
             for t in sorted(self.imports.get(p, ()))[:8]:
-                add(t, 0.15 * score[p], f"used by {p}")
+                add(t, max(0.0, 0.3 * score[p] - score[t]), f"used by {p}")
         return [(p, round(score[p], 2), why[p]) for p in sorted(score, key=lambda p: (-score[p], p))[:limit]]
 
 

@@ -38,6 +38,9 @@ MAX_TEXT = 4000
 MAX_ENTRIES = 2000
 
 
+TESTS_RUN_WITH = "The tests run with: "
+
+
 class MemoryStoreError(ValueError):
     pass
 
@@ -158,6 +161,15 @@ class ProjectMemory:
                 )
                 changed += 1
         return changed
+
+    def test_command(self, project_id: str) -> str:
+        """The command with which the tests of this project passed last, if nothing it depends on has changed since."""
+        r = self.db.one(
+            "SELECT text FROM project_memory WHERE project_id=? AND kind='command' AND status='active' AND provenance IN ('user','verified')"
+            " AND text LIKE ? ORDER BY provenance='user' DESC, updated_at DESC LIMIT 1",
+            (project_id, TESTS_RUN_WITH + "%"),
+        )
+        return r["text"][len(TESTS_RUN_WITH) :].strip() if r else ""
 
     def select(self, project_id: str, about: str, budget_tokens: int) -> list[dict[str, Any]]:
         """Trusted, current entries for one request: conventions and requirements first, then what shares words with ``about``."""

@@ -619,9 +619,10 @@ class Engine:
         opts = loads(run["options_json"], {})
         if not opts.get("test_command"):
             paths = [f["path"] for f in self.repo.files(run["copy_id"])]
-            opts["suggested_command"] = testing.suggest_command(
-                paths, lambda p: self.briefing.text_of(run["copy_id"], p) or ""
-            )
+            await asyncio.to_thread(self.briefing.refresh_memory, run["project_id"])
+            opts["suggested_command"] = self.briefing.memory.test_command(
+                run["project_id"]
+            ) or testing.suggest_command(paths, lambda p: self.briefing.text_of(run["copy_id"], p) or "")
             self.db.execute("UPDATE agent_runs SET options_json=? WHERE id=?", (dumps(opts), run["id"]))
             run["options_json"] = dumps(opts)
         self.end(step, "done", detail_json=facts)

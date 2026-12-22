@@ -9,7 +9,7 @@ import pytest
 from airag.agent.memory import MemoryStoreError
 from airag.agent.repomap import analyze, search_text
 from airag.agent.workcopy import CopyError
-from fixtures.agent_harness import CALC, Harness
+from fixtures.agent_harness import CALC, FIX, PLAN, Harness
 
 SHOP = {
     "shop/__init__.py": "",
@@ -165,3 +165,35 @@ def test_entries_become_stale_with_their_file_and_can_be_corrected_and_deleted(h
 def test_memory_keeps_no_secrets(h: Harness) -> None:
     e = h.agent.memory.add(h.project()["id"], "decision", f'token = "{FAKE_TOKEN}"', "user")
     assert "ghp_" not in e["text"]
+
+
+async def test_the_command_that_worked_is_remembered_until_the_test_setup_changes(h: Harness) -> None:
+    h.model(PLAN, FIX, PLAN, PLAN)
+    project = h.project({**CALC, "pyproject.toml": "[tool.pytest.ini_options]\naddopts = ''\n"})
+    command = "python -m pytest -q tests/test_prices.py"
+    run = await h.go(await h.settle(h.create(project)), command=command)
+    run = await h.go(run, run_tests=True, command=command)
+    h.decide(run)
+    second = await h.settle(h.create(project, "Rename total"))
+    assert second["approval"]["data"]["command"] == command  # proposed, still for a person to approve
+    h.agent.cancel(h.user, second["id"])
+    h.ctx.workspace.write(project["id"], "pyproject.toml", "[tool.pytest.ini_options]\naddopts = '-x'\n")
+    third = await h.settle(h.create(project, "Rename total again"))
+    assert third["approval"]["data"]["command"] != command
+    entry = next(e for e in h.agent.memory.list(project["id"]) if e["kind"] == "command")
+    assert entry["status"] == "stale" and entry["source_path"] == "pyproject.toml"
+
+
+def test_words_in_other_forms_and_the_kind_of_file_guide_the_search(h: Harness) -> None:
+    files = {
+        "shop/passwords.py": "def compute(secret):\n    return secret\n",
+        "shop/orders.py": "def total(items):\n    # hash of the order\n    return sum(items)\n",
+        "tests/test_passwords.py": "from shop.passwords import compute\n\n\ndef test_compute():\n    assert compute(1) == 1\n",
+        "docs/passwords.md": "# Passwords\n\nHow a password is stored.\n",
+    }
+    project = h.project(files)
+    h.agent.repo.update(project["id"])
+    graph = h.agent.repo.graph(project["id"])
+    assert graph.rank("The password should be computed with more rounds.")[0][0] == "shop/passwords.py"
+    assert graph.rank("Add tests for empty passwords.")[0][0] == "tests/test_passwords.py"
+    assert graph.rank("Describe in the documentation which passwords are allowed.")[0][0] == "docs/passwords.md"

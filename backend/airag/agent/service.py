@@ -34,7 +34,7 @@ from . import spec as specs
 from .briefing import Briefing
 from .budget import BudgetError, Meter
 from .engine import Engine
-from .memory import ProjectMemory
+from .memory import TESTS_RUN_WITH, ProjectMemory
 from .prompts import ROLE_FALLBACK, ROLE_NAMES
 from .repomap import RepoMap
 from .review import AgentReview
@@ -1021,8 +1021,20 @@ class AgentService:
         )
         last = Result.from_dict(result.get("last_result"))
         if last is not None and last.ok:
+            # Valid until the file that sets up the tests changes.
+            setup = next(
+                (p for p in ("pyproject.toml", "pytest.ini", "setup.cfg", "package.json", "Makefile", "go.mod", "Cargo.toml")
+                 if self.briefing.text_of(pid, p) is not None), "",
+            )
             self.memory.add(
-                pid, "command", f"The tests run with: {last.command}", "verified", run_id=run["id"], created_by="app"
+                pid,
+                "command",
+                TESTS_RUN_WITH + last.command,
+                "verified",
+                run_id=run["id"],
+                created_by="app",
+                source_path=setup,
+                source_sha256=(self.ws.current_hash(pid, setup) or "") if setup else "",
             )
         for r in self.db.query(
             "SELECT text FROM agent_notes WHERE run_id=? AND kind='failed_attempt' ORDER BY created_at LIMIT 5",
