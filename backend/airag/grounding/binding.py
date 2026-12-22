@@ -32,6 +32,9 @@ _ENDS = [re.compile(x, re.IGNORECASE) for x in (
 _LISTED = re.compile(r"\s*(?:,|,?\s*(?:and|or|&))\s*", re.IGNORECASE)  # "status 429 and 503"
 _AUX = re.compile(r"\b(?:is|are|was|were|has|have|had|can|cannot|could|must|may|will|should|shall|does|do|did)\b", re.IGNORECASE)
 _LEADING = re.compile(r"^(?:\W|\d+[.)]\s|(?:and|or|but|while|whereas|then|yes|no|so)\b)+", re.IGNORECASE)
+# "Breaking: the default port is ..." is about the port.
+_LABEL = re.compile(r"^(?:breaking(?: change)?|fixed|new|added|changed|removed|deprecated|security|improved|note|important|warning|tip|hint|"
+                    r"attention|caution|reminder|decision)\W{0,3}:\W*", re.IGNORECASE)
 _ADVERBIAL = re.compile(r"^(?:in|on|at|for|from|during|after|before|since|until|with|without|when|if|to|by|under|over|within|as|"
                         r"there|per|once|between|up|about|note)\b", re.IGNORECASE)
 _KEY = re.compile(r"^([^:=|.]{2,60}?)\s?(?:[:=]\s|=)")
@@ -112,7 +115,7 @@ def was_changed(before: str) -> bool:
 
 def subject(text: str) -> frozenset[str]:
     """The words that a sentence, list item or setting is about, if it says so at its beginning; otherwise empty."""
-    t = _LEADING.sub("", text)
+    t = _LABEL.sub("", _LEADING.sub("", text))
     if _ADVERBIAL.match(t):
         comma = t.find(", ", 0, 90)
         if comma == -1:

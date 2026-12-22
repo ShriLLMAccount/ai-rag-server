@@ -99,6 +99,6 @@ def find_conflicts(question: str, sources: list[Source], *, earlier: str = "") -
             break
         for _, s2, p2 in found[i + 1:]:
             if disagree(p1.text, p2.text, asked) and not _other_things(rel, s1, p1, s2, p2):
-                out.append({"sources": [{"n": s.n, "values": sorted(p.numbers - asked), "quote": p.text.strip()[:300],
+                out.append({"sources": [{"n": s.n, "values": sorted(p.numbers - asked), "quote": p.text.strip()[:300], "text": p.readable,
                                          "lines": s.lines(p)} for s, p in ((s1, p1), (s2, p2))]})
     return out[:3]

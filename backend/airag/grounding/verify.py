@@ -848,7 +848,8 @@ class Verifier:
             tail |= more
         if tail or len(new) > (MAX_NEW_WITH_FACTS if facts else MAX_NEW) * size:
             doubt = "not in the sources: " + ", ".join(new[:4])
-        elif not code and (other := self._stitched(said, used) or self._said_of_another(said, used) or self._denied_elsewhere(said, used)):
+        elif not code and (other := self._stitched(said, used) or self._other_row(said, used)
+                                      or self._said_of_another(said, used) or self._denied_elsewhere(said, used)):
             doubt = other
         elif not facts and not code and (loose := self._loose(said, used)):
             doubt = "said of something else: " + ", ".join(loose[:4])
@@ -905,6 +906,21 @@ class Verifier:
                 # What the whole document is about connects nothing.
                 if (own := about - terms(f"{s.path} {s.title}")) and not known & own:
                     return f"source {s.n} says this about something else"
+        return ""
+
+    def _other_row(self, said: _Said, used: list[tuple[Source, Passage]]) -> str:
+        """Another row of the same table has the name that the sentence uses, the row relied on only a part of it:
+        "Orwin ear drops" and "Orwin eye gel"."""
+        for s, p in used if len(used) == 1 else ():
+            for i, (_, cell) in enumerate(p.cells):
+                mine = terms(cell)
+                if len(mine) < 2 or not mine & said.terms or mine <= said.terms:
+                    continue
+                for x in s.passages:
+                    if x is not p and x.header == p.header and len(x.cells) == len(p.cells):
+                        theirs = terms(x.cells[i][1])
+                        if len(theirs) > 1 and theirs <= said.terms and not mine & said.terms - theirs:
+                            return f"source {s.n} says this about {cell}"
         return ""
 
     def _said_of_another(self, said: _Said, used: list[tuple[Source, Passage]]) -> str:

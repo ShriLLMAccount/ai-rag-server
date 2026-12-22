@@ -281,3 +281,37 @@ def test_the_details_show_the_passage_the_model_had_copied_first() -> None:
         staff=STAFF, surgery="# Before an operation\n\nRabbits are never fasted. Dogs get no food after 20:00.\n"),
         quote="Rabbits are never fasted.")
     assert report["outcome"] == "abstained" and report["closest"][0]["quote"] == "Rabbits are never fasted.", (text, report)
+
+
+def test_a_label_is_not_what_a_line_is_about() -> None:
+    text, report = ask("Which port does the service listen on by default?", "The service listens on port 8471 by default.", cite(
+        changelog="# 3.0\n\n* Breaking: the default port is 8471 instead of 8080, which was taken on most computers.\n",
+        api="# API of the service\n\nThe service only listens on the local network. It answers 429 if you ask too often.\n"))
+    assert report["outcome"] == "answered" and "8471" in text, (text, report)
+
+
+def test_numbers_written_as_in_code_are_the_same_numbers() -> None:
+    code = [{**cite(limits="drop_g: int = 10_000\nwindow_s: int = 60\n")[0], "path": "limits.py"}]
+    text, report = ask("What is the value of drop_g?", "The value of drop_g is 10,000.", code)
+    assert report["outcome"] == "answered", (text, report)
+
+
+def test_a_row_about_a_similar_name_is_no_evidence() -> None:
+    table = "| Code | Item | Remark |\n|---|---|---|\n| B-1 | Orwin ear drops | below reorder level |\n| B-2 | Orwin eye gel | expires in August 2025 |\n"
+    text, report = ask("When do the Orwin ear drops expire?", "The Orwin ear drops expire in August 2025.", cite(stock=table))
+    assert report["outcome"] != "answered" and "drops expire" not in text, (text, report)
+    text, report = ask("When does the Orwin eye gel expire?", "The Orwin eye gel expires in August 2025.", cite(stock=table))
+    assert report["outcome"] == "answered", (text, report)
+
+
+def test_a_remark_that_something_is_missing_is_not_a_confirmed_statement() -> None:
+    text, report = ask("How heavy is the Tern and what does it cost?", "The Tern weighs 31 kg, but the passage does not say what it costs.",
+                       cite(bike=BIKE))
+    assert "The Tern weighs 31 kg [1]." in text and "costs [" not in text and report["outcome"] == "partial", (text, report)
+
+
+def test_a_conflict_shows_table_rows_with_their_columns() -> None:
+    text, report = ask("How long do the batteries of the Alder pump last?", "The batteries of the Alder pump last up to 18 months.", cite(
+        readme="The Alder pump runs for up to 18 months on one set of batteries.",
+        data="# Data sheet Alder pump\n\n| Feature | Alder pump | Birch pump |\n|---|---|---|\n| Battery life | 14 months | 22 months |\n"))
+    assert report["conflicts"] and "Alder pump: 14 months" in text, (text, report)

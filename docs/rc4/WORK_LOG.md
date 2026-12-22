@@ -139,7 +139,10 @@ words than the documents ("bunny", "put under") are still declined, although a s
 **Checked with a second model.** The first 25 drafts of Granite 4.0 (3B) for `dev2`, all for answerable questions, were right in 12 cases and showed four more
 causes: "Dr Quill" and "Dr Nerys Quill" were taken for two people, "Wednesdays" for a name, an inserted clause separated what belongs
 together, and an inserted clause of which no source knows anything passed. Corrected, with tests.
-**Tests.** 1,330 passed, 2 expected failures (known gaps), Python 3.13.
+The next 45 showed five: a changelog label ("Breaking:") was taken for what the line is about; `10_000` in code was not read as 10,000; a
+value was taken from the row of a similar item ("eye gel" for "ear drops"); "but the quote does not say …" was confirmed with the
+sentence before it; "How long do they last?" was compared with passages that contain "last".
+**Tests.** 1,335 passed, 2 expected failures (known gaps), Python 3.13.
 
 ## Tests of RC3 that expect something else now
 

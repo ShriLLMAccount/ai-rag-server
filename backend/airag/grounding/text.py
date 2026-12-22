@@ -30,7 +30,8 @@ _ONES = {w: i for i, w in enumerate(
 _TENS = {w: 10 * i for i, w in enumerate("twenty thirty forty fifty sixty seventy eighty ninety".split(), 2)}
 _WORDNUM = re.compile(rf"\b(?:({'|'.join(_TENS)})(?:[- ]({'|'.join(list(_ONES)[1:10])}))?|({'|'.join(_ONES)}))\b",
                       re.IGNORECASE)
-_GROUPED = re.compile(r"(?<![\d.,])\d{1,3}(?:[,\u00a0\u202f’']\d{3})+(?![\d])|(?<![\d.,])\d{1,3}(?: \d{3})+(?![\d.,])")
+_GROUPED = re.compile(r"(?<![\d.,])\d{1,3}(?:[,\u00a0\u202f’']\d{3})+(?![\d])|(?<![\d.,])\d{1,3}(?: \d{3})+(?![\d.,])"
+                      r"|(?<![\w.,])\d{1,3}(?:_\d{3})+(?!\w)")  # 10_000 in code
 _DECIMAL_COMMA = re.compile(r"(?<![\d,.])(\d+),(\d{1,2})(?![\d,]|\.\d)")  # 4,27 but not 1,2,3 or 2,314
 # Letters before a number make it part of a word ("B12"); scripts without spaces between words do not.
 _FREE = r"(?<![A-Za-z0-9_.])"
@@ -233,7 +234,7 @@ def clause_at(text: str, pos: int) -> tuple[int, int]:
 
 # Ways to say "the sources do not answer this".
 # It has to be about the sources, or use a verb of reporting: "The guarantee does not cover the sails" is a statement.
-_WHERE = r"(?:sources?|documents?|documentation|passages?|excerpts?|context|text|files?|materials?|knowledge base)"
+_WHERE = r"(?:sources?|documents?|documentation|passages?|excerpts?|quot(?:e|ation)s?|context|text|files?|materials?|knowledge base)"
 _TELL = (r"(?:contain|mention|provide|specif(?:y|ie)|include|state|say|give|list|describe|address|answer|cover|disclose|indicate|"
          r"reveal|report|record|tell|talk about|refer to|have|discuss)")
 _NOT = r"(?:(?:do(?:es)?|did|is|are|was|were|has|have|had|can|could)(?:\s+not|n[’']t)|can(?:[’']t|not))"

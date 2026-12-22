@@ -36,6 +36,7 @@ _SPLIT = re.compile(r"(?:,\s*(?:and\s+)?|\s+and\s+|[?;]\s+(?:and\s+)?)(?=(?:(?:i
                     r"(?:what|which|who|whom|whose|when|where|why|how)\b)", re.IGNORECASE)
 _ASKS = re.compile(r"(?:[\w'-]+\s+){0,3}?(?:what|which|who|whom|whose|when|where|why|how|is|are|was|were|do|does|did|can|"
                    r"could|may|must|should|will|has|have)\b", re.IGNORECASE)
+_LASTS = re.compile(r"\bhow long\b[^?.]*\b(last|take|run)s?(?: for)?\s*[?.]?\s*$", re.IGNORECASE)
 _HOW = re.compile(r"\bhow (?:old|heavy|far|fast|loud|warm|cold|hot|large|big|high|tall|wide|deep)\b", re.IGNORECASE)
 # What a question measures -> the sorts of quantity that can answer it.
 _MEASURES = (
@@ -139,7 +140,10 @@ class Relevance:
     def __init__(self, question: str, sources: list[Source], *, earlier: str = "") -> None:
         # Codes ("SF-317", "drain_interval") say most about what is asked.
         codes = {w for w in identifiers(question) if re.search(r"[A-Za-z]", w) and re.search(r"[\d_]", w)}
-        self.words = (terms(_HOW.sub(" ", question)) - ASKING) | codes or (terms(earlier) - ASKING)
+        said = _HOW.sub(" ", question)
+        if m := _LASTS.search(said):  # "How long does it last?": the verb only asks for the time
+            said = said[:m.start(1)]
+        self.words = (terms(said) - ASKING) | codes or (terms(earlier) - ASKING)
         passages = [p.near_terms | terms(s.about) for s in sources for p in s.passages]
         n = len(passages)
         known = frozenset().union(*passages)

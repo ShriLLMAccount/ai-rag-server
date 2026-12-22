@@ -91,12 +91,6 @@ def _line(quote: str) -> str:
     return " ".join(quote.replace("\0", " ").split())
 
 
-def _readable(p: Passage) -> str:
-    """The passage as one line; a table row with the names of its columns, without which it says nothing."""
-    row = "; ".join(f"{h}: {c}" if h else c for h, c in p.cells if c)
-    return _line(row[:400] or p.text.strip()[:300])
-
-
 def _notices(sources: list[Source], used: set[int]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for s in sources:
@@ -180,11 +174,14 @@ def _separate_clauses(text: str, v: Verifier, relied_on: list[int]) -> tuple[str
     condition ("..., if you book early"): without it the sentence says something else."""
     out, left_out = text, []
     for c in reversed(v.check(text, relied_on).claims):
-        if c.status in (SUPPORTED, NOT_A_CLAIM) or "\n" in c.text or c.text.lstrip().startswith(("|", "```")):
+        if c.status == NOT_A_CLAIM or "\n" in c.text or c.text.lstrip().startswith(("|", "```")):
             continue
         plain = strip_markers(c.text)
         parts = [f"{_capital(p).rstrip(' .')}." for p in _CLAUSE.split(plain) if p.strip(" .,;")]
-        if len(parts) > 1 and any(x.status == SUPPORTED for p in parts for x in v.check(p, relied_on).claims):
+        if c.status == SUPPORTED:  # "It floats, but the passage does not say how long."
+            if len(parts) > 1 and len({says_not_found(p) for p in parts}) > 1:
+                out = f"{out[:c.start]}{' '.join(parts)}{out[c.end:]}"
+        elif len(parts) > 1 and any(x.status == SUPPORTED for p in parts for x in v.check(p, relied_on).claims):
             out = f"{out[:c.start]}{' '.join(parts)}{out[c.end:]}"
         elif aside := aside_of(plain):
             rest = f"{(plain[:aside.start()] + plain[aside.end():]).rstrip(' .')}."
@@ -333,16 +330,16 @@ def _strict(question: str, raw: str, v: Verifier, sources: list[Source], report:
         if current and p is current[1]:
             intro = ("An answer was drafted from a document that describes itself as not current. The current one says"
                      + (f" on “{q}”:" if len(parts) > 1 else ":"))
-        add(f"{intro}\n\n> {_readable(p)} \0", s.n)
+        add(f"{intro}\n\n> {_line(p.readable)} \0", s.n)
     for s, p in _nameless_rows(question, kept) if shown else ():
-        add(f"> {_readable(p)} \0", s.n)
+        add(f"> {_line(p.readable)} \0", s.n)
     if open_parts and not (len(open_parts) == 1 and any(says_not_found(c.text) and terms(c.text) for c in claims)):
         add("The passages found do not answer: " + "; ".join(f"“{q}”" for q in open_parts) + ".")
     if shown and all(s.outdated for c in kept for s, _ in c.used):
         add("Note: this comes from a document that describes itself as not current \0.", kept[0].used[0][0].n)
     if report["conflicts"]:
         a, b = report["conflicts"][0]["sources"]
-        add(f"The documents disagree here: “{_line(a['quote'])}” \0, but “{_line(b['quote'])}” \0.", a["n"], b["n"])
+        add(f"The documents disagree here: “{_line(a['text'])}” \0, but “{_line(b['text'])}” \0.", a["n"], b["n"])
     report["outcome"] = "quoted" if not shown else ("partial" if withheld or left_out or declined or quotes or open_parts else "answered")
     if not shown:
         report["reason"] = reason

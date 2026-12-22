@@ -73,6 +73,12 @@ class Passage:
         head, cells = split_row(self.header), split_row(self.text)
         return list(zip(head, cells, strict=True)) if len(head) == len(cells) > 1 else []
 
+    @property
+    def readable(self) -> str:
+        """A table row with the names of its columns, without which it says nothing; other text as it is."""
+        row = "; ".join(f"{h}: {c}" if h else c for h, c in self.cells if c)
+        return row[:400] or self.text.strip()[:300]
+
     @functools.cached_property
     def terms(self) -> frozenset[str]:
         return terms(self.text) | identifiers(self.text)
