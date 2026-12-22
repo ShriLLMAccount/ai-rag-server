@@ -48,7 +48,8 @@ _IDENT = re.compile(
 _NAME = re.compile(r"(?<![\w`'’.-])([A-Z][a-zà-öø-ÿ]{2,}|[A-Z][a-z]?[A-Z]\w+)(?![\w`])")
 _WORD = re.compile(r"[^\W\d_]{2,}", re.UNICODE)
 COMMON_CAPS = frozenset("""january february march april may june july august september october november december monday
-tuesday wednesday thursday friday saturday sunday mondays tuesdays wednesdays thursdays fridays saturdays sundays the this that these those there here when where which what who how why
+tuesday wednesday thursday friday saturday sunday mondays tuesdays wednesdays thursdays
+fridays saturdays sundays the this that these those there here when where which what who how why
 yes no not and but for from with without please note first second third next then finally however therefore also since
 according based yes given""".split())
 
@@ -138,8 +139,10 @@ def names(text: str) -> frozenset[str]:
 # Questions ask "how heavy", tables say "weight": pairs that no suffix rule connects.
 _SAME = {"heavy": "weigh", "weight": "weigh", "weighs": "weigh", "length": "long", "height": "high", "tall": "high",
          "width": "wide", "depth": "deep", "costs": "price", "cost": "price", "paid": "pay", "sold": "sell",
-         "bought": "buy", "held": "hold", "kept": "keep", "retention": "keep", "retain": "keep", "retained": "keep", "retains": "keep", "built": "build", "led": "lead", "left": "leave",
-         "began": "begin", "written": "write", "wrote": "write", "chosen": "choose", "chose": "choose", "sent": "send", "spoken": "speak", "spoke": "speak", "given": "give",
+         "bought": "buy", "held": "hold", "kept": "keep", "retention": "keep", "retain": "keep",
+         "retained": "keep", "retains": "keep", "built": "build", "led": "lead", "left": "leave",
+         "began": "begin", "written": "write", "wrote": "write", "chosen": "choose", "chose": "choose", "sent": "send",
+         "spoken": "speak", "spoke": "speak", "given": "give",
          "taken": "take", "fell": "fall", "fallen": "fall", "rose": "rise", "risen": "rise", "grew": "grow", "grown": "grow"}
 
 
@@ -256,7 +259,8 @@ def says_not_found(text: str) -> bool:
     return bool(_ABSTAIN.search(text))
 
 
-_REFERS_BACK = re.compile(r"\b(?:it|its|they|them|their|that|those|these|this|he|she|his|her|him|ones|(?:the|this|that|each|other|larger|smaller|newer|older) one|same|(?<!is )(?<!are )there|else|"
+_REFERS_BACK = re.compile(r"\b(?:it|its|they|them|their|that|those|these|this|he|she|his|her|him|ones|"
+                           r"(?:the|this|that|each|other|larger|smaller|newer|older) one|same|(?<!is )(?<!are )there|else|"
                           r"instead|former|latter|previous|above)\b", re.IGNORECASE)
 
 
@@ -288,7 +292,8 @@ _INSERTED = re.compile(r",\s+(?:the|a|an|which|who|whose|also|formerly)\s[^,]{3,
 
 
 # A part that says when, whether or how far the rest holds cannot be left out: "..., as long as the mains plug is pulled".
-CONDITION = re.compile(r"\b(?:(?:as|so) (?:long|soon|far|often|much) as|as (?:of|from)|(?:mak|ensur)\w+ (?:sure|that)|ensuring|provided|unless|until|if|when(?:ever)?|"
+CONDITION = re.compile(r"\b(?:(?:as|so) (?:long|soon|far|often|much) as|as (?:of|from)|"
+                       r"(?:mak|ensur)\w+ (?:sure|that)|ensuring|provided|unless|until|if|when(?:ever)?|"
                        r"whether|except|only|just|no|not|never|none|nothing|nobody|without|cannot|\w+n[’']t|must|should|"
                        r"needs?|requires?|required|allowed|forbidden|(?:im)?possible|before|after|during|while|within|at (?:least|most)|"
                        r"up to|limited)\b", re.IGNORECASE)

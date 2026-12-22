@@ -29,7 +29,8 @@ _TIME = re.compile(r"\b\d{1,2}[:h]\d\d\b|\b\d{1,2}(?:\.\d\d)? ?[ap]\.?m\b|\b(?:1
                    r"\b\d{4}-\d\d-\d\d\b|\b\d{1,2}\.\d{1,2}\.\d{2,4}\b|\b\d{1,2}(?:st|nd|rd|th)\b|"
                    r"(?:\b|_)(?:seconds?|minutes?|mins?|hours?|days?|weeks?|months?|quarters?|years?|date|time|"
                    r"jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)\b", re.IGNORECASE)
-_IN_WORDS = re.compile(r"\b(?:(?<!\bnew )(?<!\bthe )(?<!\bthis )(?<!\bthat )(?<!\bother )one(?=[ -][a-z])|(?:only|just) one|once|no|none|not|never|unlimited|every|hourly|daily|weekly|monthly|yearly|half|full)\b",
+_IN_WORDS = re.compile(r"\b(?:(?<!\bnew )(?<!\bthe )(?<!\bthis )(?<!\bthat )(?<!\bother )one(?=[ -][a-z])|(?:only|just) one|"
+                       r"once|no|none|not|never|unlimited|every|hourly|daily|weekly|monthly|yearly|half|full)\b",
                        re.IGNORECASE)
 _COUNTED = re.compile(r"\bhow many ((?:[\w'-]+ ){0,4}?)(?:do|does|did|is|are|was|were|has|have|had|can|could|may|will|"
                       r"would|should|must|per|of|in|on|at|for|there|to|need)\b", re.IGNORECASE)
@@ -52,7 +53,8 @@ _MEASURES = (
 )
 _ASKS_CODE = re.compile(r"\b(?:what|which) (?:\w+ )?(?:(?:http|exit|response|return) (?:status|code)|status code)\b")
 _ASKS_VALUE = re.compile(r"\bwhat(?:'s| is| are| was)? (?:the )?(?:\w+ ){0,3}(?:time-?outs?|delay|interval|duration|limit|threshold|frequency|"
-                         r"speed|capacity|temperature|rate|height|length|width|depth|weight)(?=\s*(?:$|[?.,;:()]|(?:of|for|in|on|at|when|after|before|"
+                         r"speed|capacity|temperature|rate|height|length|width|depth|weight)"
+                         r"(?=\s*(?:$|[?.,;:()]|(?:of|for|in|on|at|when|after|before|"
                          r"between|by default|to|per|and|or|with|if|during)\b))")
 _NO_LIMIT = re.compile(r"\b(?:unlimited|no (?:limit|maximum|minimum)|never|always|forever|indefinitely|permanent(?:ly)?|until|as long as|"
                        r"overnight|immediately|at once|all (?:day|night|year)|the whole|weeks|months|years|days|hours|minutes|life-?time|"
@@ -116,7 +118,8 @@ def has_kind(question: str, text: str, around: str) -> bool:
         return _SHARE.search(text) is not None
     if re.search(r"\b(?:price|cost|costs|fee|fees|fare|how much (?:is|are|was|money|(?:do|does|did|must|should|will|would) "
                  r"[^?]{0,60}\b(?:pay|charge|spend|earn)))\b", q) and re.search(r"\b(?:how much|what|which)\b", q):
-        return _FREE.search(text) is not None or (_SHARE.search(text) is not None and _FEE.search(q) is not None) or (_PRICE_WORD.search(f"{text}\n{around}") is not None
+        return _FREE.search(text) is not None or (
+            _SHARE.search(text) is not None and _FEE.search(q) is not None) or (_PRICE_WORD.search(f"{text}\n{around}") is not None
                                                   and _measured(question, text, around, {"money"}))
     if _ASKS_CODE.search(q):
         return bool(numbers(text) - asked)

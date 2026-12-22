@@ -77,6 +77,7 @@ MAX_RIVALS = 3000                   # other values of a document that one value 
 _NOTHING = re.compile(r"(?:[-–—]|n/?a|none|no|never|not \w+(?: \w+)?|unnecessary)?", re.IGNORECASE)  # an empty table cell
 MAX_COLUMNS = 40  # of one table, for comparisons that take long
 _PERIODS = terms("hour day night week weekend month quarter year")
+_NUMERIC_CODE = re.compile(r"\b(?:what does|error|code|status|http)\s+(?:(?:error|code|status|http)\s+){0,2}(\d{3,5})\b", re.IGNORECASE)
 _POINTS_BACK = re.compile(r"\W*(?:it|its|they|their|this|these|that|those|he|she|his|her)\b", re.IGNORECASE)
 # "Here are the details:", "Sources:", "In summary"
 _FILLER = re.compile(r"^(?:(?:here (?:is|are)|in summary|to summari[sz]e|based on|sources?|references?|answer|note)\b[^.!?]{0,80}:"
@@ -229,7 +230,8 @@ def _statements(text: str) -> list[str]:
     return out or [text]
 
 
-_SUPERLATIVE = re.compile(r"\b(?!guest|request|test|rest|west|forest|interest|harvest|chest|quest|nest|pest|vest|honest|modest)[a-z]{2,}est\b|\b(?:most|least)\b",
+_SUPERLATIVE = re.compile(r"\b(?!guest|request|test|rest|west|forest|interest|harvest|chest|quest|nest|pest|vest|honest|modest)"
+                          r"[a-z]{2,}est\b|\b(?:most|least)\b",
                           re.IGNORECASE)
 
 
@@ -308,7 +310,7 @@ class Verifier:
         self.sizes = {(n, u) for n, u in _sizes(question) if (n, u) in _sizes("\n".join(texts))}
         self._units_of: dict[int, frozenset[tuple[str, float]]] = {}
         # "What does 404 mean?"
-        self.codes = frozenset(re.findall(r"\b(?:what does|error|code|status|http)\s+(?:(?:error|code|status|http)\s+){0,2}(\d{3,5})\b", question, re.IGNORECASE))
+        self.codes = frozenset(_NUMERIC_CODE.findall(question))
         self._mentions: dict[tuple[str, ...], list[tuple[Source, Passage]]] = {}
         # The subject: names and codes from the question that the sources know. A number right after a name
         # ("Skerry 14") is part of the name.

@@ -125,7 +125,8 @@ _TIMES = {w: k for k, names in {"second": "second", "minute": "minute", "hour": 
                                 "year": "year yearly annual annually annum"}.items() for w in names.split()}
 _TIME = "|".join(sorted(_TIMES, key=len, reverse=True))
 _PER = re.compile(rf"(?:(?:\s+(?!and\b|or\b|but\b|per\b)[A-Za-z-]+){{0,3}}?\s+per\s+|\s?/\s?)(?P<any>[A-Za-z]+)"
-                  rf"|(?:\s+(?!and\b|or\b|but\b|on\b|in\b|for\b)[A-Za-z-]+){{0,2}}?\s+(?:an?|each|every)\s+(?P<time>{_TIME})\b|\s+(?P<adverb>hourly|daily|nightly|weekly|monthly|quarterly|yearly|annually)\b",
+                  rf"|(?:\s+(?!and\b|or\b|but\b|on\b|in\b|for\b)[A-Za-z-]+){{0,2}}?\s+(?:an?|each|every)\s+(?P<time>{_TIME})\b"
+                  r"|\s+(?P<adverb>hourly|daily|nightly|weekly|monthly|quarterly|yearly|annually)\b",
                   re.IGNORECASE)
 _PER_WORD = re.compile(rf"\b(?:{_TIME})\b", re.IGNORECASE)
 _THAN_UP = r"(?:more|greater|larger|bigger|longer|higher|heavier|older|later|wider|taller|deeper|faster|warmer) than"
@@ -202,7 +203,8 @@ def _finish(found: list[Quantity], text: str, hint: str) -> tuple[Quantity, ...]
         a, b = found[i], found[i + 1]
         if a.kind == b.kind == "duration" and a.word == b.word == "" and _SMALLER.fullmatch(text[a.span[1]:b.span[0]]) \
                 and a.value >= 3600 and b.value < 3600:  # type: ignore[operator]
-            found[i:i + 2] = [replace(a, value=round(a.value + b.value, 9), raw=f"{a.raw}:{b.raw}", span=(a.span[0], b.span[1]))]  # type: ignore[operator]
+            found[i:i + 2] = [replace(a, value=round(a.value + b.value, 9), raw=f"{a.raw}:{b.raw}",  # type: ignore[operator]
+                                       span=(a.span[0], b.span[1]))]
         i += 1
     for i, (a, b) in enumerate(zip(found, found[1:], strict=False)):  # "covered for five years, the battery for two."
         if a.kind in ("duration", "months", "mass", "length", "eur", "gbp", "usd", "share") and not (b.kind or b.word or b.mild) \
@@ -387,8 +389,10 @@ _SORT = {"free": "money", "months": "duration", "eur": "money", "gbp": "money", 
 
 
 # Units that are commonly left out: "Minimum age: 18", "Annual leave: 28".
-_LEFT_OUT = {("months", 12): re.compile(r"\b(?:age[ds]?|old|young|adults?|child(?:ren)?|kids|pupils|seniors?|members|people|persons?|from|over|under)\b", re.IGNORECASE),
-             ("duration", 86400): re.compile(r"\b(?:holidays?|vacation|leave)\b", re.IGNORECASE)}
+_LEFT_OUT = {
+    ("months", 12): re.compile(r"\b(?:age[ds]?|old|young|adults?|child(?:ren)?|kids|pupils|seniors?|members|people|persons?|"
+                               r"from|over|under)\b", re.IGNORECASE),
+    ("duration", 86400): re.compile(r"\b(?:holidays?|vacation|leave)\b", re.IGNORECASE)}
 
 
 def units_in(text: str) -> frozenset[tuple[str, float]]:
@@ -406,7 +410,8 @@ def unit_given(q: Quantity, near: frozenset[tuple[str, float]], far: frozenset[t
         size = q.value / float(q.raw)
     except ValueError:
         return True
-    if any((k == q.kind or (q.kind, k) == ("age", "months")) and f == size * (12 if q.kind == "age" else 1) and usual.search(text) for (k, f), usual in _LEFT_OUT.items()):
+    unit = ("months", 12) if q.kind == "age" else (q.kind, size)
+    if unit in _LEFT_OUT and _LEFT_OUT[unit].search(text):
         return True
     money = sort_of(q) == "money"
     for units in (near, far):

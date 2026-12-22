@@ -18,7 +18,8 @@ from .text import STOP, identifiers, names, numbers, stem, terms
 COVER_FIRST, COVER_SECOND = 0.55, 0.4
 _ORDINAL = re.compile(r"^\s*\d{1,3}[.)]\s+")
 _VALUE = re.compile(r"(?<![\w.])\d[\d,.:]*\d|(?<![\w.])\d")
-_LIMIT = re.compile(r"\b(?:above|over|below|under|more than|less than|from|at least|exceeding)\s+([€$£]?\s?\d[\d,.]*\d|[€$£]?\s?\d)", re.IGNORECASE)
+_LIMIT = re.compile(r"\b(?:above|over|below|under|more than|less than|from|at least|exceeding)\s+"
+                    r"([€$£]?\s?\d[\d,.]*\d|[€$£]?\s?\d)", re.IGNORECASE)
 _YEAR = re.compile(r"(?:19|20)\d\d")
 # Lengths of time are compared in minutes; months and years have no fixed length and keep their names.
 _MINUTES = {"second": 1 / 60, "sec": 1 / 60, "s": 1 / 60, "minute": 1, "min": 1, "hour": 60, "h": 60, "day": 1440,
