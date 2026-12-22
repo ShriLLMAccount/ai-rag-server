@@ -164,7 +164,7 @@ const EXPECTED = [/HTTP 401 GET .*\/api\/auth\/me$/, /Failed to load resource: .
   });
   await step('an index from an older version is announced and can be updated', async () => {
     await page.goto(`${BASE}/#/code`);
-    await page.click('button[role=tab]:has-text("Index"), .tabs button:has-text("Index")');
+    await page.click('.tabs button:has-text("Search")');
     await expect('.warn-box', 'indexed by an older version');
     await page.click('button:has-text("Update index")');
     await page.waitForSelector('.warn-box:has-text("older version")', { state: 'detached', timeout: 8000 });

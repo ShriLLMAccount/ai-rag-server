@@ -46,3 +46,19 @@ restart.
 left out here (two of them fail on this machine at RC4 as well, see entry 1; planned for milestone 4).
 
 **Next.** Routes, the browser interface, and one complete run in a browser with the Docker sandbox.
+
+## 3. API and browser workflow
+
+**What.** `api/routes_agent.py` (runs, decisions, repository map, text search, project memory). A new area "Agent" in the browser:
+dashboard, form with specification import, one page per run, project memory. In the code workspace: several open files, an agent tab
+beside the editor, differences in the middle, an output area below, find a file (Ctrl+P), exact text search, light and dark theme.
+
+**Choices.** The page asks for the state every 1.2 seconds while the agent works; a run does not depend on an open page. Accepting a
+change and running its tests is one click whose button says both; there is no way to approve in advance. The request body of a new run
+refuses unknown fields, so an "auto approve" option cannot be added by accident.
+
+**Tests.** API 6, authorisation matrix extended to every new route, upgrade of an RC4 database, Docker sandbox 3 (a real container ran the
+project's tests), browser: a complete task with a wrong first change, failing tests and a correction; the two older browser walks.
+Complete suite on Python 3.13 in the development container: only the two known "hostile text" tests fail (entry 1).
+
+**Next.** Review by several models, batch notebooks, native tool calls, evaluation of the repository map.

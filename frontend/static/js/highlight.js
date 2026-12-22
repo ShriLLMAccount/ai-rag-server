@@ -8,15 +8,17 @@ const KW = {
   java: "abstract assert boolean break byte case catch char class const continue default do double else enum extends final finally float for if implements import instanceof int interface long native new null package private protected public return short static super switch synchronized this throw throws transient true false try void volatile while",
   c: "auto break case char const continue default do double else enum extern float for goto if inline int long register return short signed sizeof static struct switch typedef union unsigned void volatile while class namespace template typename public private protected virtual nullptr true false new delete",
   bash: "if then else elif fi for while do done case esac in function return local export readonly set unset echo exit",
+  yaml: "true false null yes no on off",
+  toml: "true false",
   sql: "select from where insert into values update set delete create table index view drop alter add join left right inner outer on group by order having limit offset as and or not null is in like primary key foreign references",
 };
 const ALIAS = { py: "python", javascript: "js", jsx: "js", mjs: "js", typescript: "ts", tsx: "ts", golang: "go", rs: "rust",
-  cpp: "c", "c++": "c", h: "c", hpp: "c", cs: "java", kotlin: "java", sh: "bash", shell: "bash", zsh: "bash", console: "bash" };
+  cpp: "c", "c++": "c", h: "c", hpp: "c", cs: "java", kotlin: "java", sh: "bash", shell: "bash", zsh: "bash", console: "bash", yml: "yaml", ini: "toml", cfg: "toml" };
 const SETS = {};
 for (const [k, v] of Object.entries(KW)) SETS[k] = new Set(v.split(" "));
 
 function lineComment(lang) {
-  return { python: "#", bash: "#", sql: "--" }[lang] || (lang ? "//" : null);
+  return { python: "#", bash: "#", yaml: "#", toml: "#", sql: "--" }[lang] || (lang ? "//" : null);
 }
 
 export function highlightInto(codeEl, code, langRaw) {

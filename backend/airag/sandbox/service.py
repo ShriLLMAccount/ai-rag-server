@@ -250,6 +250,13 @@ class ExecutionService:
         audit(self.db, user_id, "execution_cancelled", "execution", exec_id)
         return self.get(project_id, exec_id)
 
+    def live_output(self, exec_id: str) -> str | None:
+        """What a command has printed so far; None when it is over (the output is then in the database)."""
+        live = self._live.get(exec_id)
+        if live is None or live.done:
+            return None
+        return "".join(ev["data"] for ev in live.events if ev.get("type") == "output")
+
     async def wait(self, exec_id: str, timeout: float = 600) -> None:
         task = self._tasks.get(exec_id)
         if task is not None:

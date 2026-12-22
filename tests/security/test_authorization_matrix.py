@@ -39,6 +39,10 @@ BODIES: dict[tuple[str, str], dict] = {
     ("POST", "/api/projects/{project_id}/git/push"): {"branch": "main", "confirm": True},
     ("POST", "/api/workflow-runs/{run_id}/resume"): {},
     ("PUT", "/api/tasks/{task_id}"): {"objective": "pwned"},
+    ("POST", "/api/projects/{project_id}/agent/runs"): {"request": "pwned", "roles": {"default": {"provider_id": "simulated"}}},
+    ("POST", "/api/agent/runs/{run_id}/decision"): {"approval_id": "aa_x", "digest": "x", "decision": "approve"},
+    ("POST", "/api/projects/{project_id}/memory"): {"kind": "decision", "text": "pwned"},
+    ("PATCH", "/api/projects/{project_id}/memory/{entry_id}"): {"text": "pwned"},
     ("PUT", "/api/providers/{provider_id}"): {"kind": "simulated", "enabled": True},
     ("POST", "/worker-api/v1/jobs/{job_id}/events"): {"lease_id": "l_12345678", "seq": 0, "chunks": ["x"]},
     ("POST", "/worker-api/v1/jobs/{job_id}/complete"): {"lease_id": "l_12345678", "seq": 0},
@@ -47,6 +51,10 @@ BODIES: dict[tuple[str, str], dict] = {
 QUERY: dict[tuple[str, str], dict] = {
     ("GET", "/api/projects/{project_id}/files/content"): {"path": "a.txt"},
     ("GET", "/api/projects/{project_id}/git/pr-draft"): {"base": "main", "head": "feature"},
+    ("GET", "/api/projects/{project_id}/map/file"): {"path": "a.txt"},
+    ("GET", "/api/projects/{project_id}/map/symbol"): {"name": "a"},
+    ("GET", "/api/projects/{project_id}/find"): {"q": "original"},
+    ("GET", "/api/agent/runs/{run_id}/proposed-file"): {"path": "a.txt"},
 }
 ADMIN_ONLY = re.compile(r"^/api/(providers|workers)/")
 WORKER_API = re.compile(r"^/worker-api/")
@@ -79,6 +87,11 @@ def world(app_ctx):
         "patch_id": patch["id"], "exec_id": "x_does_not_matter", "run_id": run["id"], "task_id": task["id"],
         "provider_id": "simulated", "enrollment_id": "we_x", "worker_id": "w_x", "job_id": "j_x",
     }
+    agent = client_a.post(f"/api/projects/{pid}/agent/runs",
+                          json={"request": "change a.txt", "roles": {"default": {"provider_id": "simulated"}}}).json()
+    ids["agent_run_id"], ids["step_id"] = agent["id"], "as_x"
+    ids["entry_id"] = client_a.post(f"/api/projects/{pid}/memory",
+                                    json={"kind": "decision", "text": "use sqlite"}).json()["id"]
     ctx.auth.create_user("bob", TEST_PASSWORD, is_admin=False)
     return client_a, ctx, ids
 
@@ -113,7 +126,8 @@ def test_other_users_cannot_reach_any_identified_resource(world) -> None:
             if name not in ids:
                 unknown.append(f"{method} {template}: no fixture for {{{name}}}")
                 break
-            url = url.replace("{" + name + "}", ids[name])
+            value = ids["agent_run_id"] if name == "run_id" and "/agent/" in template else ids[name]
+            url = url.replace("{" + name + "}", value)
         else:
             kwargs: dict = {}
             if (method, template) in BODIES:
@@ -144,6 +158,10 @@ def test_other_users_cannot_reach_any_identified_resource(world) -> None:
     assert ctx.db.one("SELECT status FROM workflow_runs WHERE id=?", (ids["run_id"],))["status"] == status_before["run"]
     assert ctx.db.one("SELECT objective FROM task_records WHERE id=?", (ids["task_id"],))["objective"] == "ship it"
     assert ctx.providers.get_config("simulated") is not None
+    agent = ctx.db.one("SELECT state, rev FROM agent_runs WHERE id=?", (ids["agent_run_id"],))
+    assert (agent["state"], agent["rev"]) == ("CREATED", 0)
+    assert ctx.db.scalar("SELECT COUNT(*) FROM agent_runs") == 1
+    assert [r["text"] for r in ctx.db.query("SELECT text FROM project_memory")] == ["use sqlite"]
 
 
 def test_body_references_to_other_users_objects_are_refused(world) -> None:

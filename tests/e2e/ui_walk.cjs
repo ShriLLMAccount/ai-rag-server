@@ -113,14 +113,53 @@ const EXPECTED = [/HTTP 401 GET .*\/api\/auth\/me$/, /HTTP 404 GET .*\/git\/stat
     await page.waitForSelector('.side-panel >> text=Initial commit', { timeout: 5000 });
   });
   await step('code: index + search', async () => {
-    await page.click('.tabs button:has-text("Index")');
+    await page.click('.tabs button:has-text("Search")');
     await page.click('.side-panel button:has-text("Update index")');
     await page.waitForSelector('.toast.ok >> text=Indexed', { timeout: 10000 });
     await page.waitForSelector('.side-panel >> text=chunks', { timeout: 5000 });
     await page.waitForTimeout(300);
-    await page.fill('.side-panel input[type=search]', 'add');
-    await page.click('.side-panel button:has-text("Search")');
+    await page.fill('.side-panel input[aria-label="Search"]', 'add');
+    await page.keyboard.press('Enter');
     await page.waitForSelector('.side-panel .source', { timeout: 5000 });
+  });
+  await step('code: find text, open at the line, several open files', async () => {
+    await page.fill('.side-panel input[aria-label="Text in files"]', 'return a');
+    await page.keyboard.press('Enter');
+    await page.click('.side-panel .hit a:has-text("src/app.py:2")');
+    const chosen = await page.$eval('textarea.editor', (t) => t.value.slice(t.selectionStart, t.selectionEnd));
+    if (chosen.trim() !== 'return a + b') throw new Error('selected: ' + chosen);
+    await page.click('button[title="New file"]');
+    await page.fill('.modal input', 'notes.md');
+    await page.click('.modal button.primary');
+    await page.waitForSelector('.file-tab.active:has-text("notes.md")');
+    await page.click('textarea.editor');
+    await page.keyboard.type('unsaved words');
+    await page.click('.file-tab button:has-text("app.py")');
+    await page.waitForSelector('.file-tab:has-text("● notes.md")');
+    if (!(await page.inputValue('textarea.editor')).startsWith('def add')) throw new Error('wrong file is shown');
+    await page.click('#nav a[data-route=reviews]');
+    await page.click('#nav a[data-route=code]');
+    await page.click('.file-tab button:has-text("notes.md")');
+    if ((await page.inputValue('textarea.editor')) !== 'unsaved words') throw new Error('unsaved text was lost');
+    await page.keyboard.press('Control+p');
+    await page.keyboard.type('app');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.file-tab.active:has-text("app.py")');
+    await page.click('.file-tab:has-text("notes.md") .close');
+    await page.click('.modal button:has-text("Discard")');
+    await page.waitForSelector('.file-tab:has-text("notes.md")', { state: 'detached' });
+  });
+  await step('theme: light, dark, auto; kept after a reload', async () => {
+    const bg = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    await page.click('#btn-theme');
+    const light = await bg();
+    await page.click('#btn-theme');
+    const dark = await bg();
+    if (light === dark) throw new Error('light and dark look the same');
+    await page.reload();
+    await page.waitForSelector('#topbar:not([hidden])');
+    if ((await bg()) !== dark) throw new Error('the choice was not kept');
+    await page.click('#btn-theme');
   });
   await step('reviews: start run', async () => {
     await page.click('#nav a[data-route=reviews]');

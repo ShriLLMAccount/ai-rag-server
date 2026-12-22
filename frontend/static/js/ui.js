@@ -27,6 +27,9 @@ export function drawing(view) {
   return () => view.isConnected && drawings.get(view) === id;
 }
 
+/** Replace the content of an element. Unlike ``append``, this leaves out null and false instead of writing them. */
+export function fill(el, ...children) { clear(el).append(...h("div", {}, ...children).childNodes); return el; }
+
 export function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); return el; }
 
 export function toast(message, kind = "info", ms = 5000) {

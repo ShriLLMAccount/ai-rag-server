@@ -22,6 +22,7 @@ from airag.api.app import create_app
 from airag.core.context import build_context
 from airag.providers.base import ChatRequest, ErrorCode, ProviderError
 from conftest import TEST_PASSWORD, make_settings
+from fixtures.agent_harness import FIX, PLAN, WRONG, Harness
 from fixtures.scripted_provider import install
 from fixtures.servers import LiveServer
 
@@ -104,3 +105,15 @@ def test_grounding_walkthrough(tmp_path: Path) -> None:
     ctx.db.execute("UPDATE documents SET chunk_format = ''")  # as after an upgrade
     cid = client.post("/api/conversations", json={"project_id": pid, "provider_id": "llm"}).json()["id"]
     _walk(ctx, SCRIPT.with_name("grounding_walk.cjs"), tmp_path / "screenshots", CONVERSATION=cid)
+
+
+@pytest.mark.skipif(not _playwright_available(), reason="Node.js Playwright is not available")
+def test_agent_walkthrough(tmp_path: Path) -> None:
+    """The model answers from a script. The project's tests run directly on this machine, in a temporary directory."""
+    ctx = build_context(make_settings(tmp_path))
+    ctx.auth.create_user("admin", TEST_PASSWORD, is_admin=True)
+    h = Harness(ctx)
+    h.model(PLAN, WRONG, FIX.replace("return price - percent", "return price * percent"), PLAN,
+            PLAN.replace("discounted subtracts the number instead of a percentage", "the second plan"), first_token_delay_s=0.5)
+    h.project()
+    _walk(ctx, SCRIPT.with_name("agent_walk.cjs"), tmp_path / "screenshots")

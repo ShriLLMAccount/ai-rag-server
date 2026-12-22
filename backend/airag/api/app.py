@@ -77,6 +77,7 @@ def create_app(ctx: AppContext, *, manage_lifecycle: bool = True, background: bo
 
     from . import (
         routes_admin,
+        routes_agent,
         routes_auth,
         routes_batch,
         routes_chat,
@@ -92,6 +93,7 @@ def create_app(ctx: AppContext, *, manage_lifecycle: bool = True, background: bo
     app.include_router(routes_admin.router)
     app.include_router(routes_code.router)
     app.include_router(routes_workflows.router)
+    app.include_router(routes_agent.router)
     if ctx.settings.worker_api_on_main:
         from . import routes_worker
 

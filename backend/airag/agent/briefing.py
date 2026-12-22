@@ -99,7 +99,19 @@ class Briefing:
                 )
         return parts
 
+    def refresh_memory(self, project_id: str) -> None:
+        """Entries that name a file are marked when that file is no longer the same."""
+
+        def hash_of(path: str) -> str | None:
+            try:
+                return self.ws.current_hash(project_id, path)
+            except (WorkspaceError, OSError):
+                return None
+
+        self.memory.refresh(project_id, hash_of)
+
     def memories(self, run: dict[str, Any], about: str, tokens: int) -> list[Part]:
+        self.refresh_memory(run["project_id"])
         rows = self.memory.select(run["project_id"], about, tokens)
         if not rows:
             return []

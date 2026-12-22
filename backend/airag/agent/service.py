@@ -195,6 +195,7 @@ class AgentService:
                 "started_at",
                 "finished_at",
                 "rev",
+                "item_id",
             )
         }
         out["pause_requested"] = bool(r["pause_requested"])
@@ -213,6 +214,17 @@ class AgentService:
         out["live"] = self.engine.live.get(r["id"])
         out["next"] = report.next_action(out)
         return out
+
+    def waiting(self, user_id: str) -> int:
+        """Runs that cannot go on without the user (paused ones were stopped on purpose and do not count)."""
+        states = (*WAITING, S.BLOCKED)
+        return self.db.scalar(
+            f"SELECT COUNT(*) FROM agent_runs WHERE owner_id=? AND state IN ({','.join('?' * len(states))})",  # noqa: S608
+            (user_id, *states),
+        )
+
+    def brief(self, user_id: str, run_id: str) -> dict[str, Any]:
+        return self._short(self.row(user_id, run_id))
 
     def list_runs(
         self, user_id: str, project_id: str | None = None, *, limit: int = 100, offset: int = 0
@@ -233,12 +245,18 @@ class AgentService:
                 (r["id"],),
             )
             d["steps"] = {"total": counts["n"], "done": counts["done"] or 0, "verified": counts["verified"] or 0}
+            d["files"] = self.db.scalar(
+                "SELECT COUNT(*) FROM agent_base_files WHERE run_id=? AND content IS NOT NULL", (r["id"],)
+            )
+            main = loads(r["options_json"], {}).get("roles", {}).get("default", {})
+            d["model"] = " / ".join(x for x in (main.get("provider_id"), main.get("model")) if x)
             out.append(d)
         return out
 
     def get(self, user_id: str, run_id: str) -> dict[str, Any]:
         r = self.row(user_id, run_id)
         d = self._short(r)
+        d["project_name"] = self.db.scalar("SELECT name FROM projects WHERE id=?", (r["project_id"],))
         d["request_text"] = r["request_text"]
         d["spec"] = {"sha256": r["spec_sha256"], "chars": len(r["spec_text"])} if r["spec_text"] else None
         d["options"] = loads(r["options_json"], {})
@@ -274,6 +292,11 @@ class AgentService:
         if a["kind"] == "patch":
             p = self.patches.get(run["copy_id"], a["subject_id"])
             d["patch"] = {k: p[k] for k in ("id", "title", "description", "files", "diff_text", "status")}
+            new = {f["path"]: f["new_content"] for f in self._patch_files(run["copy_id"], p["id"])}
+            for f in d["patch"]["files"]:
+                old = self.briefing.text_of(run["copy_id"], f["path"])
+                f["diff"] = unified_diff(f["path"], old, new.get(f["path"]))
+                f["lines"] = proposal.changed_lines(old, new.get(f["path"]))
             d["needs_confirmation"] = sorted({w["code"] for w in d["data"].get("warnings", [])} & MUST_CONFIRM)
         if a["kind"] == "final":
             d["drift"] = self.copies.drift(run, [f["path"] for f in d["data"].get("files", [])])
@@ -314,6 +337,38 @@ class AgentService:
             d["execution"] = dict(e) if e else None
         return d
 
+    def proposed_text(self, user_id: str, run_id: str, path: str) -> dict[str, Any]:
+        """The complete text of one file in the change that waits for a decision, so that the user can edit it."""
+        run = self.row(user_id, run_id)
+        a = self.db.one(
+            "SELECT subject_id FROM agent_approvals WHERE run_id=? AND status='pending' AND kind='patch'", (run_id,)
+        )
+        for f in self._patch_files(run["copy_id"], a["subject_id"]) if a else []:
+            if f["path"] == path and f["new_content"] is not None:
+                return {"path": path, "content": f["new_content"]}
+        raise AgentError("this file is not part of a change that waits for a decision", 404)
+
+    def output(self, user_id: str, run_id: str) -> dict[str, Any]:
+        """What the present or last test run printed, also while it still runs."""
+        self.row(user_id, run_id)
+        s = self.db.one(
+            "SELECT s.id, s.status, s.started_at, s.finished_at, e.id AS exec_id, e.output, e.exit_code, e.status AS result"
+            " FROM agent_steps s JOIN executions e ON e.id=s.subject_id WHERE s.run_id=? AND s.kind='execute' ORDER BY s.seq DESC LIMIT 1",
+            (run_id,),
+        )
+        if s is None:
+            return {"step_id": None, "output": "", "running": False}
+        live = self.executions.live_output(s["exec_id"])
+        return {
+            "step_id": s["id"],
+            "running": s["finished_at"] is None,
+            "output": s["output"] if live is None else live,
+            "exit_code": s["exit_code"],
+            "status": s["result"],
+            "started_at": s["started_at"],
+            "finished_at": s["finished_at"],
+        }
+
     def diff(self, user_id: str, run_id: str) -> dict[str, Any]:
         """All approved changes of a run against the project as it was when the run began."""
         run = self.row(user_id, run_id)
@@ -322,7 +377,12 @@ class AgentService:
         changes = self.engine.total_changes(run)
         return {
             "files": [
-                {"path": c["path"], "op": _op(c), "lines": proposal.changed_lines(c["old"], c["new"])}
+                {
+                    "path": c["path"],
+                    "op": _op(c),
+                    "lines": proposal.changed_lines(c["old"], c["new"]),
+                    "diff": unified_diff(c["path"], c["old"], c["new"]),
+                }
                 for c in changes
             ],
             "diff_text": "".join(unified_diff(c["path"], c["old"], c["new"]) for c in changes),

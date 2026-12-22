@@ -6,9 +6,9 @@ Updated: 2026-12-22. Branch: `claude/stoic-lamport-7bolsc` (assigned by the envi
 | Milestone | State |
 |---|---|
 | 0. Baseline verified, plan written | done |
-| 1. Agent core: states, working copy, protocol, tests, repair, recovery | in progress |
-| 2. API and browser workflow | open |
-| 3. Repository map, context, budgets, memory, roles, review | open |
+| 1. Agent core: states, working copy, protocol, tests, repair, recovery | done |
+| 2. API and browser workflow | done |
+| 3. Repository map, context, budgets, memory, roles, review | in progress |
 | 4. RC4 issues (grounding, search and indexing speed, documents) | open |
 | 5. Coding benchmark and real models | open |
 | 6. Reliability, performance, engineering review, release documents | open |
