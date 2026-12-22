@@ -24,12 +24,15 @@ measuring how often they are right. Evidence and limits: `docs/rc4/`.
   text derived from sensitive documents could go to a provider that is not approved for it in the next turn; long private keys
   were not redacted before indexing; a failed re-index lost the old index; prompts could exceed small context windows.
 - Answers that a provider ended with an error or a content filter were stored as complete.
+- Moving quickly between pages could draw the chat page twice, so that a button acted on the wrong copy (present since RC1).
+- 28 defects that two separate reviews found in RC4 itself, corrected before the held-out measurement.
 
 ### Changed
 - Keyword search matches regular word forms. The default hash vectors only fill up keyword results; they no longer reorder
   them. Embedding-model vectors are fused as before.
 - `use_retrieval` still works: `false` means general, `true` means assisted.
-- Migration 0004 is forward-only: make a backup before the upgrade.
+- Migrations 0004 and 0005 are forward-only: make a backup before the upgrade. A backup made with RC3 can be restored in RC4.
+- The text of finished worker and batch jobs is no longer kept in the job table; it is only in the message. 0005 empties the old ones.
 - **Index every project once after the upgrade.** That run rebuilds all chunks, because redaction and page numbers changed;
   until then an old index keeps what RC3 stored, including long private keys it did not redact. Document ids are kept.
 
