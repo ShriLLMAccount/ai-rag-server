@@ -22,6 +22,7 @@ from ..providers.base import ChatRequest, ErrorCode, GenerationParams, ProviderE
 from ..providers.registry import Candidate, ProviderRegistry, RoutingError, RoutingPolicy
 from ..retrieval.chunking import estimate_tokens
 from ..sandbox.service import ExecutionError, ExecutionService
+from ..workers import batch
 from ..workspace.patches import PatchError, PatchService
 from ..workspace.service import WorkspaceError, WorkspaceService
 from . import prompts, proposal, testing
@@ -86,6 +87,7 @@ class Engine:
         self.max_concurrent = max_concurrent
         self._running: dict[str, asyncio.Task[None]] = {}
         self._stop: dict[str, asyncio.Event] = {}
+        self.replayed: set[str] = set()  # runs whose last answer was given before (notebook providers)
         self._wake = asyncio.Event()
         self._task: asyncio.Task[None] | None = None
         self._loop_ref: asyncio.AbstractEventLoop | None = None
@@ -206,9 +208,12 @@ class Engine:
                 t0 = time.monotonic()
                 try:
                     await handlers[State(run["state"])](run)
+                    self._settle_notebook(run_id)
                 except (StateConflict, Interrupted):
                     pass  # decided elsewhere; look at the new state
                 except Stop as exc:
+                    if exc.code != "notebook":
+                        self._settle_notebook(run_id)
                     with contextlib.suppress(StateConflict):
                         transition(
                             self.db, self.load(run_id) or run, S.BLOCKED, code=exc.code, reason=exc.reason, **exc.data
@@ -319,6 +324,10 @@ class Engine:
         self.db.execute("UPDATE agent_runs SET work_json=? WHERE id=?", (dumps(work), run["id"]))
         run["work_json"] = dumps(work)
 
+    def set_result(self, run: dict[str, Any], result: dict[str, Any]) -> None:
+        self.db.execute("UPDATE agent_runs SET result_json=? WHERE id=?", (dumps(result), run["id"]))
+        run["result_json"] = dumps(result)
+
     # -- models ------------------------------------------------------------------------------------------------------
     def candidate(self, run: dict[str, Any], role: str) -> Candidate:
         """The provider for a role, exactly as configured for the run. Nothing else is ever tried."""
@@ -360,6 +369,9 @@ class Engine:
         limits = loads(run["budget_json"], {})
         cand = self.candidate(run, role)
         p = cand.provider
+        if p.deferred:
+            return self._ask_notebook(run, role, cand, messages, answer_tokens, context, limits)
+        self.replayed.discard(run["id"])
         stop = self._stop[run["id"]]
         est = sum(estimate_tokens(m["content"]) + 4 for m in messages)
         cls = self.db.scalar(
@@ -455,6 +467,126 @@ class Engine:
             )
             return text, str(info.get("finish_reason") or "stop").lower()
 
+    def _ask_notebook(
+        self,
+        run: dict[str, Any],
+        role: str,
+        cand: Candidate,
+        messages: list[dict[str, str]],
+        answer_tokens: int,
+        context: dict[str, Any],
+        limits: dict[str, Any],
+    ) -> tuple[str, str]:
+        """A provider that a person serves by hand: write a job file, stop, and go on when its result was imported.
+
+        The work of a state then starts again from its beginning. Requests are built from stored facts only, so the same requests
+        come out, and those that were answered already get their stored answer.
+        """
+        p = cand.provider
+        params = GenerationParams(max_tokens=answer_tokens, temperature=0.1)
+        digest = hashlib.sha256(dumps([messages, p.id, cand.model, answer_tokens]).encode()).hexdigest()[:16]
+        step = self.db.one(
+            "SELECT * FROM agent_steps WHERE run_id=? AND kind='model' AND status IN ('waiting','answered')"
+            " AND json_extract(context_json, '$.request_sha256')=? ORDER BY seq DESC LIMIT 1",
+            (run["id"], digest),
+        )
+        if step is not None and step["status"] == "answered":
+            self.replayed.add(run["id"])
+            return step["output_text"], loads(step["detail_json"], {}).get("finish_reason", "stop")
+        if step is not None:
+            job = self.db.one(
+                "SELECT j.id, j.status, j.expires_at, m.content, m.usage_json, m.routing_json FROM batch_jobs j"
+                " JOIN messages m ON m.id=j.message_id WHERE j.id=?",
+                (step["subject_id"],),
+            )
+            if job is not None and job["status"] == "imported":
+                self.replayed.discard(run["id"])
+                finish = str(loads(job["routing_json"], {}).get("finish_reason") or "stop").lower()
+                est = step["est_prompt_tokens"]
+                got = self.meter.settle(
+                    run["id"], loads(job["usage_json"], {}), est, estimate_tokens(job["content"])
+                )
+                self.end(
+                    step["id"],
+                    "answered",
+                    output_text=job["content"][:200_000],
+                    prompt_tokens=got[0],
+                    completion_tokens=got[1],
+                    detail_json={"finish_reason": finish},
+                )
+                return job["content"], finish
+            if job is not None and job["status"] == "exported" and job["expires_at"] > now():
+                raise Stop("notebook", "the result of the exported job is not imported yet", job_id=job["id"])
+            self.end(step["id"], "failed", error="the job expired before a result was imported")
+        est = sum(estimate_tokens(m["content"]) + 4 for m in messages)
+        if why := self.meter.reserve(run["id"], limits, est):
+            raise Stop("budget", f"{why}. What was done is kept; raise the limit to continue")
+        t = now()
+        with self.db.tx() as c:
+            row = c.execute(
+                "SELECT id FROM conversations WHERE mode='agent' AND title=? AND owner_id=?",
+                (run["id"], run["owner_id"]),
+            ).fetchone()
+            cid = row["id"] if row else new_id("c_")
+            if row is None:  # never listed; it only carries the jobs of this run
+                c.execute(
+                    "INSERT INTO conversations(id, owner_id, project_id, mode, title, classification, created_at, updated_at)"
+                    " VALUES (?,?,?,'agent',?,?,?,?)",
+                    (cid, run["owner_id"], run["project_id"], run["id"], run["classification"], t, t),
+                )
+            mid = new_id("m_")
+            c.execute(
+                "INSERT INTO messages(id, conversation_id, role, status, provider_id, model, created_at, updated_at)"
+                " VALUES (?,?,'assistant','complete',?,?,?,?)",
+                (mid, cid, p.id, cand.model, t, t),
+            )
+            try:
+                job = batch.create_job(
+                    self.db,
+                    owner_id=run["owner_id"],
+                    conversation_id=cid,
+                    message_id=mid,
+                    provider_id=p.id,
+                    model=cand.model,
+                    messages=messages,
+                    params=params.to_dict(),
+                    classification=run["classification"],
+                    ttl_hours=float(p.cfg.config.get("export_ttl_hours", 24)),
+                )
+            except batch.BatchError as exc:
+                raise Stop("provider", exc.message, provider_id=p.id) from exc
+            self.begin(
+                run,
+                "model",
+                status="waiting",
+                role=role,
+                provider_id=p.id,
+                model=cand.model,
+                routing=cand.reason,
+                subject_id=job["job_id"],
+                est_prompt_tokens=est,
+                context_json={**context, "request_sha256": digest, "schema": False},
+            )
+        raise Stop(
+            "notebook",
+            f"{p.id} is served by hand: run the prepared job in your notebook and import its result",
+            job_id=job["job_id"],
+        )
+
+    def _settle_notebook(self, run_id: str) -> None:
+        """A state's work is over: its answers are not used again, and jobs that nobody needs any more cannot be imported."""
+        with self.db.tx() as c:
+            c.execute("UPDATE agent_steps SET status='done' WHERE run_id=? AND status='answered'", (run_id,))
+            c.execute(
+                "UPDATE batch_jobs SET status='cancelled' WHERE status='exported' AND id IN"
+                " (SELECT subject_id FROM agent_steps WHERE run_id=? AND status='waiting')",
+                (run_id,),
+            )
+            c.execute(
+                "UPDATE agent_steps SET status='cancelled', error='not needed any more', finished_at=? WHERE run_id=? AND status='waiting'",
+                (now(), run_id),
+            )
+
     def window(self, run: dict[str, Any], role: str) -> tuple[int, int]:
         """Estimated tokens for the input and for the answer of one request."""
         cand = self.candidate(run, role)
@@ -493,6 +625,9 @@ class Engine:
 
     async def _planning(self, run: dict[str, Any]) -> None:
         opts = loads(run["options_json"], {})
+        if run["kind"] == "review":  # nothing is written; the approval is about who receives which files
+            self._propose_plan(run, self._review_plan(run, opts), source="app", reason="a review changes no file")
+            return
         if opts.get("skip_planning"):
             self._propose_plan(run, self._simple_plan(run), source="app", reason="one step, as you asked")
             return
@@ -579,6 +714,17 @@ class Engine:
             "assumptions": [],
             "questions": [],
         }
+
+    def _review_plan(self, run: dict[str, Any], opts: dict[str, Any]) -> dict[str, Any]:
+        files = opts.get("files") or [p for p, _, _ in self.repo.graph(run["copy_id"]).rank(run["request_text"])]
+        self.db.execute(
+            "UPDATE agent_runs SET options_json=? WHERE id=?", (dumps({**opts, "files": files}), run["id"])
+        )
+        who = ", ".join(
+            sorted({" / ".join(x for x in (r["provider_id"], r.get("model")) if x) for r in opts["review"]["reviewers"]})
+        )
+        text = f"{who} will read these files and report what they find: {', '.join(files) or 'none'}. No file is changed."
+        return {"understanding": text, "steps": [], "acceptance": [], "assumptions": [], "questions": []}
 
     def _check_plan(
         self, value: dict[str, Any], known: set[str], opts: dict[str, Any]
@@ -738,7 +884,8 @@ class Engine:
         )
         system = prompts.system(
             role,
-            tools=limits["max_tool_calls"] > 0,
+            # A request for a file would cost a person one more round through the notebook.
+            tools=limits["max_tool_calls"] > 0 and not self.candidate(run, role).provider.deferred,
             whole_files=whole,
             rules=self.briefing.rules(run, opts, repair=repair),
         )
@@ -795,7 +942,7 @@ class Engine:
         opts, limits = loads(run["options_json"], {}), loads(run["budget_json"], {})
         talk: list[dict[str, str]] = []
         shown = {p.ref: p.sha256 for p in built.included if p.kind == "file" and p.mode == "complete"}
-        bad, last_errors, insisted = 0, "", False
+        bad, last_errors, insisted, guarded = 0, "", False, False
         for _turn in range(MAX_TURNS):
             messages = [
                 {"role": "system", "content": system},
@@ -818,11 +965,12 @@ class Engine:
                     insist=insisted,
                     already=already,
                 )
-                if run["kind"] in ("feature", "bugfix", "refactor", "performance") and role in (
-                    "repairer",
-                    "implementer",
+                if (
+                    not guarded
+                    and run["kind"] in ("feature", "bugfix", "refactor", "performance")
+                    and role in ("repairer", "implementer")
                 ):
-                    self._guard_tests(run, checked)
+                    guarded = self._guard_tests(run, checked)
                 if not checked.errors and not ans.errors:
                     self._propose_patch(run, item, ans, checked)
                     return
@@ -847,7 +995,8 @@ class Engine:
                 errors = "; ".join(ans.errors)
                 reply = f"This could not be used: {errors}. Follow the answer format exactly."
             bad += 1
-            event(self.db, run["id"], "answer_refused", errors[:600], role=role)
+            if run["id"] not in self.replayed:
+                event(self.db, run["id"], "answer_refused", errors[:600], role=role)
             if bad >= MAX_BAD_ANSWERS or (bad > 1 and errors == last_errors and not insisted):
                 raise Stop(
                     "unusable_answers",
@@ -888,7 +1037,7 @@ class Engine:
     def _already(self, run: dict[str, Any]) -> dict[str, tuple[int, int]]:
         return {c["path"]: proposal.changed_lines(c["old"], c["new"]) for c in self.total_changes(run)}
 
-    def _guard_tests(self, run: dict[str, Any], checked: proposal.Checked) -> None:
+    def _guard_tests(self, run: dict[str, Any], checked: proposal.Checked) -> bool:
         """Weakening a test that existed before the run is sent back once; if it is proposed again, a person sees a warning."""
         weak = [w["text"] for w in checked.warnings if w["code"] == "weakened_test"]
         base = {
@@ -896,13 +1045,11 @@ class Engine:
             for r in self.db.query("SELECT path FROM agent_base_files WHERE run_id=? AND sha256!=''", (run["id"],))
         }
         weak = [w for w in weak if w.split(":", 1)[0] in base]
-        if weak and not self.db.one(
-            "SELECT 1 FROM agent_events WHERE run_id=? AND type='answer_refused' AND message LIKE '%existing test%'",
-            (run["id"],),
-        ):
+        if weak:
             checked.errors.append(
                 f"this weakens an existing test ({weak[0]}). Correct the program instead; if the test itself is wrong, use report_blocker"
             )
+        return bool(weak)
 
     def _propose_patch(
         self, run: dict[str, Any], item: dict[str, Any], ans: Answer, checked: proposal.Checked
@@ -1394,6 +1541,7 @@ class Engine:
             or loads(run["work_json"], {}).get("closed")
         ):
             return
+        self._settle_notebook(run_id)
         if run["copy_id"]:
             texts = [(c["new"], run_id, c["path"]) for c in self.total_changes(run)]
             unchanged = (

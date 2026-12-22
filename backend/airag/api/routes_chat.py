@@ -215,6 +215,8 @@ def list_conversations(request: Request, project_id: str | None = None, mode: st
     if mode:
         sql += " AND mode = ?"
         params.append(mode)
+    else:
+        sql += " AND mode != 'agent'"   # carries the notebook jobs of an agent run, shown there
     rows = ctx.db.query(sql + " ORDER BY updated_at DESC LIMIT 500", params)
     return [_conv_out(r) for r in rows]
 

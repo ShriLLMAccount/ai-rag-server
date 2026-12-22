@@ -162,6 +162,7 @@ class Orchestrator:
         self._wake = asyncio.Event()
         self._running: dict[str, asyncio.Task[None]] = {}
         self._cancel: dict[str, asyncio.Event] = {}
+        self._loop_ref: asyncio.AbstractEventLoop | None = None
 
     # -- workflows -----------------------------------------------------------------------------
     def ensure_builtin(self, owner_id: str | None = None) -> str:
@@ -219,12 +220,13 @@ class Orchestrator:
 
     def create_run(self, owner_id: str, workflow_id: str, *, project_id: str | None, title: str,
                    target: dict[str, Any], instructions: str = "", budget: dict[str, Any] | None = None,
-                   classification: str | None = None) -> dict[str, Any]:
+                   classification: str | None = None, definition: dict[str, Any] | None = None) -> dict[str, Any]:
+        """``definition``: stages for this run only, in place of those stored with the workflow."""
         wf = self.db.one("SELECT * FROM workflows WHERE id = ? AND (owner_id = ? OR builtin = 1)",
                          (workflow_id, owner_id))
         if wf is None:
             raise WorkflowError("workflow not found", 404)
-        definition = validate_definition(loads(wf["definition_json"], {}))
+        definition = validate_definition(definition or loads(wf["definition_json"], {}))
         if budget:
             definition["budget"].update({k: v for k, v in budget.items() if k in definition["budget"]})
             definition = validate_definition(definition)
@@ -314,8 +316,9 @@ class Orchestrator:
         self.get_run(owner_id, run_id)
         self.db.execute("UPDATE workflow_runs SET cancel_requested = 1, updated_at = ? WHERE id = ?", (now(), run_id))
         ev = self._cancel.get(run_id)
-        if ev:
-            ev.set()
+        if ev and self._loop_ref is not None:  # called in a worker thread; the event belongs to the loop
+            with contextlib.suppress(RuntimeError):  # the loop has ended, and the review with it
+                self._loop_ref.call_soon_threadsafe(ev.set)
         r = self.db.one("SELECT status FROM workflow_runs WHERE id = ?", (run_id,))
         if r and r["status"] in ("pending", "paused", "budget_exhausted"):
             self._finish(run_id, "cancelled", None)
@@ -405,6 +408,7 @@ class Orchestrator:
             c.execute("UPDATE workflow_runs SET usage_json=?, updated_at=? WHERE id=?", (dumps(u), now(), run_id))
 
     async def _drive(self, run_id: str) -> None:
+        self._loop_ref = asyncio.get_running_loop()
         cancel = self._cancel.setdefault(run_id, asyncio.Event())
         try:
             run = self.db.one("SELECT * FROM workflow_runs WHERE id = ?", (run_id,))

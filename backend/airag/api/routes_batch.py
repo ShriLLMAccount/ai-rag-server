@@ -68,4 +68,5 @@ async def import_result(job_id: str, request: Request, user: User = Depends(curr
         audit(ctx.db, user.id, "batch_result_rejected", "batch_job", job_id, reason=exc.message[:120])
         raise _err(exc) from exc
     audit(ctx.db, user.id, "batch_result_imported", "batch_job", job_id, chars=res["chars"])
-    return res
+    run = await asyncio.to_thread(ctx.agent.notebook_answered, user.id, job_id) if ctx.agent is not None else None
+    return {**res, "agent_run_id": run}

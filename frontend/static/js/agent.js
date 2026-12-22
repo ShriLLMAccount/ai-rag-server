@@ -1,5 +1,5 @@
 // Coding agent: dashboard, new runs with specification import, one run (decisions, progress, tests, history), project memory.
-import { del, download, get, patch, post } from "./api.js";
+import { del, download, get, patch, post, postText } from "./api.js";
 import { refreshAgentBadge, refreshProjects, refreshProviders, state } from "./app.js";
 import { fileDiffs } from "./diff.js";
 import { badge, clear, confirmDialog, drawing, errorToast, fill, fmtTime, h, modal, select, toast } from "./ui.js";
@@ -196,7 +196,7 @@ export class RunPanel {
     this.drawHead();
     this.drawNow();
     this.drawSide();
-    const key = [this.run.state, this.run.reason_code, this.run.approval && this.run.approval.id, this.run.pause_requested].join("|");
+    const key = [this.run.state, this.run.reason_code, this.run.approval && this.run.approval.id, this.run.notebook && this.run.notebook.id, this.run.pause_requested].join("|");
     if (key !== this.key) { // a form that is being filled in stays as it is while only numbers change
       this.key = key;
       this.drawDecision();
@@ -347,6 +347,10 @@ export class RunPanel {
     const command = h("input", { value: a.data.command || "", placeholder: "python -m pytest -q", "aria-label": "Test command" });
     const baseline = h("input", { type: "checkbox", disabled: !a.data.can_execute });
     const note = area("", { rows: 2, "aria-label": "Remark", placeholder: "Remark for the model (optional)" });
+    if (r.kind === "review") {
+      return h("section", { class: "card decision" }, h("h3", {}, "Start this review?"), h("p", {}, p.understanding),
+        h("div", { class: "row" }, h("button", { class: "primary", onclick: () => this.decide("approve", { command: "" }) }, "Start the review")), h("p", { class: "muted small" }, "To review other files, cancel this run and name them in a new one."));
+    }
     return h("section", { class: "card decision" }, h("h3", {}, "Is this the right plan?"),
       p.source === "app" ? h("p", { class: "info-box small" }, `This simple plan was made by the application, not by a model${r.reason ? `: ${r.reason}` : ""}.`) : null,
       p.understanding ? said("The model understands the task as (not checked)", p.understanding) : null,
@@ -450,13 +454,21 @@ export class RunPanel {
       this.refuse("final", "Something is missing"));
   }
 
-  reviewBox() {
+  reviewBox(choose = true) {
     const rev = this.run.result.review;
     if (!rev) return null;
-    const findings = this.run.notes.filter((n) => n.kind === "finding");
+    const findings = this.run.notes.filter((n) => n.kind === "finding").map((n) => [n, h("input", { type: "checkbox", "aria-label": "Select this finding" })]);
+    const kind = { confirmed: "error", defect: "warn", assumption: "warn", tests: "info", disputed: "muted", no_evidence: "muted" };
     return h("details", { open: findings.length > 0 }, h("summary", {}, `Review: ${findings.length} finding(s)`),
-      rev.text ? h("p", { class: "muted small" }, rev.text) : null,
-      h("ul", { class: "small" }, ...findings.map((n) => h("li", {}, badge(n.data.category || "finding", n.data.severe ? "error" : "info"), n.text))));
+      h("p", { class: "muted small" }, rev.text, " Findings are statements of models. Check them before you act on them."),
+      h("ul", { class: "plain small" }, ...findings.map(([n, box]) => h("li", {}, choose ? box : null, " ", badge(n.data.label, kind[n.data.category] || ""), badge(n.data.severity), n.text,
+        n.data.evidence ? h("div", { class: "muted" }, h("code", {}, n.data.evidence), n.data.quoted ? "" : " (this text was not found in the files)") : null,
+        h("div", { class: "muted" }, `found by ${n.data.by.join(", ") || "the second look only"}`, n.data.confirmed_by.length ? `; confirmed by ${n.data.confirmed_by.join(", ")}` : "", n.data.disputed_by.length ? `; disputed by ${n.data.disputed_by.join(", ")}` : "")))),
+      choose && findings.length ? h("button", { onclick: () => {
+        const picked = findings.filter(([, b]) => b.checked).map(([n]) => `- ${n.text}`);
+        if (!picked.length) { toast("Select at least one finding.", "warn"); return; }
+        this.decide("reject", { note: `Correct these findings of the review:\n${picked.join("\n")}` });
+      } }, "Let the agent work on the selected findings") : null);
   }
 
   stoppedCard() {
@@ -473,6 +485,7 @@ export class RunPanel {
       const same = JSON.stringify(chosen) === JSON.stringify(r.options.roles);
       this.act("/resume", { action, note: hint.value, budget: limits.get(), roles: same ? {} : chosen, answers: question && answer.value.trim() ? { [question.id]: answer.value } : {} });
     };
+    if (code === "notebook" && r.notebook) return this.notebookCard(roles, go);
     return h("section", { class: `card decision ${r.state === "PAUSED" ? "" : "stopped"}` }, h("h3", {}, r.state === "PAUSED" ? "Paused" : "The run stopped"),
       h("p", {}, r.reason), question && code === "question" ? h("label", {}, question.text, answer) : null, this.lastTest("Last test run"),
       code === "question" ? null : hint,
@@ -484,12 +497,32 @@ export class RunPanel {
         withStep ? h("button", { onclick: () => go("skip") }, "Leave this step out") : null));
   }
 
+  notebookCard(roles, go) {
+    const job = this.run.notebook;
+    const file = h("input", { type: "file", accept: ".json,application/json", "aria-label": "Result file" });
+    const done = job.status === "imported" || job.status === "expired";
+    return h("section", { class: "card decision" }, h("h3", {}, "Your notebook has the next turn"),
+      done ? h("p", {}, job.status === "expired" ? "The job expired. Continue to prepare a new one." : "The result is imported.") : h("ol", { class: "small" },
+        h("li", {}, h("a", { class: "button", href: `/api/batch/jobs/${job.id}/file`, download: `${job.id}.job.json` }, "Download the job file")),
+        h("li", {}, `Run it with airag_batch.py in a notebook that you start yourself (model ${job.model}). It expires ${fmtTime(job.expires_at)}.`),
+        h("li", {}, "Import the result file: ", file)),
+      h("p", { class: "muted small" }, "The job file contains the task and the source files of this request, and no credentials."),
+      h("details", {}, h("summary", {}, "Use another model instead"), roles.el),
+      h("div", { class: "row wrap" },
+        done ? null : h("button", { class: "primary", onclick: async () => {
+          if (!file.files[0]) { toast("Choose the result file first.", "warn"); return; }
+          try { await postText(`/api/batch/jobs/${job.id}/result`, await file.files[0].text()); toast("Imported. The run goes on.", "ok"); await this.load(); } catch (e) { errorToast(e); }
+        } }, "Import the result"),
+        h("button", { class: done ? "primary" : "", onclick: () => go("continue") }, done ? "Continue" : "Continue with the selected model")));
+  }
+
   finishedCard() {
     const r = this.run;
     if (r.state === "CANCELLED") return h("section", { class: "card decision" }, h("h3", {}, "Cancelled"), h("p", {}, "The project was not changed."));
     if (r.state === "FAILED") return h("section", { class: "card decision stopped" }, h("h3", {}, "Failed"), h("p", {}, r.reason));
     return h("section", { class: "card decision done" }, h("h3", {}, r.result.applied ? "Applied to the project" : r.result.patch_id ? "Stored as a patch proposal" : "Closed without a change"),
       h("p", {}, r.result.verified ? `Verified: ${r.result.tests_text}.` : `Not verified: ${r.result.tests_text}.`),
+      this.reviewBox(false),
       r.result.patch_id ? h("p", { class: "muted small" }, "You find the patch under Code → Patches. There you can ", r.result.applied ? "revert it." : "apply it.") : null);
   }
 

@@ -32,6 +32,7 @@ BLOCKED = {
     "execution_failed": "Check the sandbox, then continue; or keep the change untested.",
     "copy_failed": "Correct the problem, then continue.",
     "restarted": "Continue.",
+    "notebook": "Run the prepared job in your notebook, then import its result here.",
     "paused": "Continue when you are ready.",
 }
 

@@ -17,6 +17,7 @@ from ..core.redaction import redact
 from ..db import Database, dumps, loads, new_id, now
 from ..providers.registry import ProviderRegistry, RoutingError, RoutingPolicy
 from ..sandbox.service import ExecutionService
+from ..workers import batch
 from ..workspace import safefs
 from ..workspace.patches import (
     MAX_EDIT_BYTES,
@@ -36,6 +37,7 @@ from .engine import Engine
 from .memory import ProjectMemory
 from .prompts import ROLE_FALLBACK, ROLE_NAMES
 from .repomap import RepoMap
+from .review import AgentReview
 from .states import ACTIVE, STOPPED, TERMINAL, WAITING, State, StateConflict, event, transition
 from .testing import Result
 from .workcopy import CopyError, WorkCopies
@@ -92,7 +94,8 @@ class AgentService:
             retrieval=retrieval,
             max_concurrent=settings.max_concurrent,
         )
-        self.orchestrator = orchestrator
+        if orchestrator is not None:
+            self.engine.review = AgentReview(orchestrator, settings.review_timeout_minutes)
         self._lock = threading.RLock()
 
     # -- life cycle ---------------------------------------------------------------------------------------------------
@@ -276,6 +279,12 @@ class AgentService:
         ]
         a = self.db.one("SELECT * FROM agent_approvals WHERE run_id=? AND status='pending'", (run_id,))
         d["approval"] = self._approval(r, dict(a)) if a else None
+        job = self.db.one(
+            "SELECT j.* FROM agent_steps s JOIN batch_jobs j ON j.id=s.subject_id WHERE s.run_id=? AND s.status='waiting'"
+            " ORDER BY s.seq DESC LIMIT 1",
+            (run_id,),
+        )
+        d["notebook"] = batch.public_view(job) if job else None
         d["left_out"] = [
             dict(x)
             for x in self.db.query(
@@ -443,6 +452,8 @@ class AgentService:
             limits = budgets.validate(budget, budgets.defaults(self.settings))
         except BudgetError as exc:
             raise AgentError(str(exc)) from exc
+        if kind == "review":
+            review = {**(review or {}), "enabled": True}
         opts = {
             "roles": roles,
             "restrictions": _texts(restrictions),
@@ -507,10 +518,8 @@ class AgentService:
                     f"{want['provider_id']} cannot be used for {classification} data: {exc.reasons.get(want['provider_id'], exc.message)}",
                     409,
                 ) from exc
-            if getattr(cand.provider, "deferred", False):
-                raise AgentError(
-                    f"{want['provider_id']} answers through exported notebooks and cannot drive an agent run"
-                )
+            if role == "reviewer" and cand.provider.deferred:
+                raise AgentError(f"{want['provider_id']} is served by hand and cannot be used for a review")
             out[role] = {"provider_id": want["provider_id"], "model": cand.model}
         if need_default and "default" not in out:
             raise AgentError("choose a model for the run")
@@ -522,10 +531,12 @@ class AgentService:
         if not review or not review.get("enabled"):
             return {"enabled": False}
         reviewers = []
-        for r in (review.get("reviewers") or [{**(roles.get("reviewer") or roles["default"])}])[:4]:
+        default = roles.get("reviewer") or roles["default"]
+        for r in (review.get("reviewers") or [default])[:4]:
             reviewers.append(
-                self.check_roles(classification, {"reviewer": r}, need_default=False).get("reviewer")
-                or roles["default"]
+                self.check_roles(
+                    classification, {"reviewer": r if r.get("provider_id") else default}, need_default=False
+                )["reviewer"]
             )
         return {"enabled": True, "reviewers": reviewers}
 
@@ -1064,6 +1075,8 @@ class AgentService:
             else:
                 raise AgentError("the run is changing too quickly; try again", 409)
         self.engine.interrupt(run_id)
+        if self.engine.review is not None:
+            self.engine.review.cancel(run)
         self.engine.close(run_id)
         self.engine.wake()
         return self.get(user_id, run_id)
@@ -1166,6 +1179,18 @@ class AgentService:
         self.engine.wake()
         return self.get(user_id, run_id)
 
+    def notebook_answered(self, user_id: str, job_id: str) -> str | None:
+        """The result of a job was imported. If a run waits for exactly this, it goes on. Returns the run's id."""
+        r = self.db.one(
+            "SELECT r.id FROM agent_steps s JOIN agent_runs r ON r.id=s.run_id WHERE s.subject_id=? AND s.status='waiting'"
+            " AND r.owner_id=? AND r.state='BLOCKED' AND r.reason_code='notebook'",
+            (job_id, user_id),
+        )
+        if r is None:
+            return None
+        self.resume(user_id, r["id"])
+        return str(r["id"])
+
     def take_over(self, user_id: str, run_id: str) -> dict[str, Any]:
         """Bring files that the user changed in the project since the run began into the working copy, keeping both sides."""
         with self._lock:
@@ -1248,7 +1273,9 @@ class AgentService:
         audit(self.db, user_id, "agent_run_deleted", "agent_run", run_id)
 
     def _remove(self, run: dict[str, Any]) -> None:
-        self.db.execute("DELETE FROM agent_runs WHERE id=?", (run["id"],))
+        with self.db.tx() as c:
+            c.execute("DELETE FROM conversations WHERE mode='agent' AND title=?", (run["id"],))
+            c.execute("DELETE FROM agent_runs WHERE id=?", (run["id"],))
         self.copies.remove(run)
 
     def remove_project_runs(self, project_id: str) -> None:
