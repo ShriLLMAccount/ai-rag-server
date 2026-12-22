@@ -89,6 +89,30 @@ class RetrievalSettings:
 
 
 @dataclass
+class AgentSettings:
+    """Defaults for coding agent runs. Every limit can be changed per run (see docs/rc5/APPROVAL_MODEL.md)."""
+
+    enabled: bool = True
+    max_concurrent: int = 1            # runs that work at the same time; runs that wait for a person do not count
+    max_requests: int = 40
+    max_input_tokens: int = 600_000
+    max_output_tokens: int = 120_000
+    max_minutes: int = 240
+    request_timeout_s: int = 1200      # a small model on a CPU needs minutes for one answer
+    max_repairs: int = 3
+    max_files: int = 20
+    max_changed_lines: int = 1500
+    max_tool_calls: int = 60
+    context_tokens: int = 0            # 0: the context window that the provider reports or has configured
+    answer_tokens: int = 4096
+    test_timeout_s: int = 300
+    test_memory_mb: int = 1024
+    max_project_files: int = 20_000    # a larger project is refused instead of being copied partly
+    max_project_mb: int = 300
+    review_timeout_minutes: int = 30
+
+
+@dataclass
 class Settings:
     data_dir: Path = Path("./data")
     host: str = "127.0.0.1"
@@ -138,6 +162,7 @@ class Settings:
     git_protected_branches: list[str] = field(default_factory=lambda: ["main", "master", "release/*"])
     sandbox: SandboxSettings = field(default_factory=SandboxSettings)
     retrieval: RetrievalSettings = field(default_factory=RetrievalSettings)
+    agent: AgentSettings = field(default_factory=AgentSettings)
     # Resource guidance (bytes). Used for warnings, not hard enforcement.
     memory_target_mb: int = 6144
 
@@ -313,6 +338,13 @@ def validate_settings(s: Settings) -> list[str]:
         errors.append("retrieval.embedding_dim must be >= 0 and embedding_max_chars >= 200")
     if s.retrieval.chunk_overlap_chars >= s.retrieval.chunk_chars:
         errors.append("retrieval.chunk_overlap_chars must be smaller than chunk_chars")
+    if s.agent.max_concurrent < 1 or s.agent.max_project_files < 1 or s.agent.max_project_mb < 1:
+        errors.append("agent.max_concurrent, max_project_files and max_project_mb must be at least 1")
+    from .agent.budget import BudgetError, defaults, validate  # here, because that module reads this one
+    try:
+        validate(defaults(s.agent), {})
+    except BudgetError as exc:
+        errors.append(f"agent: {exc}")
     if s.session_idle_hours > s.session_ttl_hours:
         errors.append("session_idle_hours cannot exceed session_ttl_hours")
     if s.max_upload_mb <= 0 or s.max_request_body_mb < s.max_upload_mb:

@@ -21,6 +21,7 @@ import json
 import re
 import shutil
 from collections.abc import Iterator
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -218,6 +219,212 @@ def extract_edits(text: str) -> tuple[dict[str, str | None], list[dict[str, Any]
     return edits, diffs
 
 
+# ---------------------------------------------------------------------------
+# Change blocks with search/replace (coding agents)
+# ---------------------------------------------------------------------------
+@dataclass
+class EditBlock:
+    path: str
+    kind: str                                   # write | edit | delete
+    content: str = ""
+    edits: list[tuple[str, str]] = field(default_factory=list)
+    error: str = ""
+
+
+_OPEN = re.compile(r"^[ \t`*]*<<<[ \t]*(FILE|EDIT|DELETE)[ \t:]+([^<>\n]{1,500}?)[ \t]*(?:>>>)?[ \t`*]*$")
+_CLOSE = re.compile(r"^[ \t`]*(?:<<<[ \t]*)?(?:(?:END[ _]?)?(?:FILE|EDIT)|END)[ \t]*>>>[ \t`]*$")
+_SEARCH = re.compile(r"^[ \t]*<{5,9}[ \t]*(?:SEARCH|ORIGINAL|OLD|HEAD)\b.*$")
+_SPLIT = re.compile(r"^[ \t]*={5,9}[ \t]*$")
+_REPLACE = re.compile(r"^[ \t]*>{5,9}[ \t]*(?:REPLACE|UPDATED|NEW)\b.*$")
+_FENCE_LINE = re.compile(r"^[ \t]*(```+|~~~+)[ \t]*[\w+.:/#-]*[ \t]*$")
+_PATH_LINE = re.compile(r"^[ \t#*`>-]*(?:File:?[ \t]*)?[`*\"]*((?:[\w@.+-]+/)*[\w@.+-]+)[`*\":]*[ \t]*$", re.I)
+
+
+def change_blocks(text: str) -> tuple[list[EditBlock], str, str]:
+    """``<<<FILE``, ``<<<EDIT`` and ``<<<DELETE`` blocks of a model's answer, in one pass over its lines.
+
+    Returns the blocks, the text around them, and the path of a last block that has no end mark ("" if there is none).
+    A block also ends where the next one begins. Search/replace parts with a file name on the line above and without the
+    ``<<<EDIT`` around them are understood, too.
+    """
+    blocks: list[EditBlock] = []
+    rest: list[str] = []
+    cur: EditBlock | None = None
+    body: list[str] = []
+    loose = False
+
+    def finish() -> None:
+        nonlocal cur, body, loose
+        if cur is not None:
+            if cur.kind == "write":
+                cur.content = _file_text(cur.path, body)
+            else:
+                cur.edits, cur.error = _search_replace(body)
+            blocks.append(cur)
+        cur, body, loose = None, [], False
+
+    for ln in text.splitlines():
+        m = _OPEN.match(ln) if "<<<" in ln else None
+        if m:
+            finish()
+            kind, path = m.group(1), m.group(2).strip().strip("`\"'")
+            if kind == "DELETE":
+                blocks.append(EditBlock(path, "delete"))
+            else:
+                cur = EditBlock(path, "write" if kind == "FILE" else "edit")
+        elif cur is not None and not loose:
+            if ">>>" in ln and _CLOSE.match(ln):
+                finish()
+            else:
+                body.append(ln)
+        elif loose:
+            body.append(ln)
+            if _REPLACE.match(ln):
+                path = cur.path if cur else ""
+                finish()
+                rest.append(path)              # the next part may follow without repeating the name
+        elif _SEARCH.match(ln):
+            name = next((x for x in reversed(rest[-3:]) if x.strip() and not _FENCE_LINE.match(x)), "")
+            if p := _PATH_LINE.match(name):
+                cur, body, loose = EditBlock(p.group(1), "edit"), [ln], True
+            else:
+                rest.append(ln)
+        else:
+            rest.append(ln)
+    unfinished = cur.path if cur is not None else ""
+    finish()
+    merged: list[EditBlock] = []
+    for b in blocks:                            # several edits of one file are one change
+        if b.kind == "edit" and merged and merged[-1].kind == "edit" and merged[-1].path == b.path:
+            merged[-1].edits += b.edits
+            merged[-1].error = merged[-1].error or b.error
+        else:
+            merged.append(b)
+    return merged, "\n".join(rest), unfinished
+
+
+def _file_text(path: str, body: list[str]) -> str:
+    """The lines of a file; without the code fence that many models put around them."""
+    lines = list(body)
+    while lines and not lines[0].strip():
+        lines.pop(0)
+    tail = len(lines)
+    while tail and not lines[tail - 1].strip():
+        tail -= 1
+    if tail >= 2 and _FENCE_LINE.match(lines[0]) and lines[tail - 1].strip() in ("```", "~~~"):
+        info = lines[0].strip().strip("`~").strip().lower()
+        if not path.lower().endswith((".md", ".markdown", ".mdx")) or info in ("markdown", "md"):
+            lines = lines[1:tail - 1]
+    return "\n".join(lines).rstrip("\n") + "\n" if lines else ""
+
+
+def _search_replace(body: list[str]) -> tuple[list[tuple[str, str]], str]:
+    edits: list[tuple[str, str]] = []
+    old: list[str] = []
+    new: list[str] = []
+    where = ""
+    for ln in body:
+        if where == "" and _SEARCH.match(ln):
+            old, new, where = [], [], "old"
+        elif where == "old" and _SPLIT.match(ln):
+            where = "new"
+        elif where == "new" and (_REPLACE.match(ln) or _SEARCH.match(ln)):
+            edits.append(("\n".join(old), "\n".join(new)))
+            old, new, where = [], [], "" if _REPLACE.match(ln) else "old"
+        elif where == "old":
+            old.append(ln)
+        elif where == "new":
+            new.append(ln)
+    if where == "new":
+        edits.append(("\n".join(old), "\n".join(new)))
+    elif where == "old":
+        return edits, "a SEARCH part has no ======= line and no replacement"
+    return edits, "" if edits else "an EDIT block needs <<<<<<< SEARCH, ======= and >>>>>>> REPLACE lines"
+
+
+def apply_edits(original: str, edits: list[tuple[str, str]]) -> tuple[str, list[str]]:
+    """Replace each ``find`` by its replacement. Raises ``PatchError`` unless it names exactly one place.
+
+    If the exact text is not there, lines are compared without trailing white space, then with a common difference in
+    indentation (which is applied to the replacement as well). Such cases are returned as notes for the reviewer.
+    """
+    text, notes = original, []
+    for n, (find, replace) in enumerate(edits, 1):
+        label = f"edit {n}" if len(edits) > 1 else "the edit"
+        if not find.strip():
+            if text.strip():
+                raise PatchError(f"{label}: the text to search for is empty; quote the lines to change")
+            text = replace if not replace or replace.endswith("\n") else replace + "\n"
+            continue
+        if find == replace:
+            continue
+        count = text.count(find)
+        if count == 1 and _whole_lines(text, find):
+            text = text.replace(find, replace, 1)
+            continue
+        lines = text.split("\n")
+        want, put = find.strip("\n").split("\n"), replace.strip("\n").split("\n") if replace.strip("\n") else []
+        for how in (lambda s: s, str.rstrip, str.strip):
+            key = [how(x) for x in want]
+            have = [how(x) for x in lines]
+            at = [i for i in range(len(lines) - len(key) + 1) if have[i] == key[0] and have[i:i + len(key)] == key]
+            if at:
+                break
+        if not at and count == 1:              # part of a line
+            text = text.replace(find, replace, 1)
+            continue
+        if not at:
+            raise PatchError(f"{label}: these lines are not in the file: {_quote(want)}", 409)
+        if len(at) > 1:
+            raise PatchError(f"{label}: these lines occur {len(at)} times (lines {', '.join(str(i + 1) for i in at[:5])});"
+                             f" quote more of the text around them: {_quote(want)}", 409)
+        i = at[0]
+        if how is str.strip:
+            shift = _shift(want, lines[i:i + len(want)])
+            if shift is None:
+                raise PatchError(f"{label}: the indentation of these lines does not match the file: {_quote(want)}", 409)
+            put = [_indent(x, shift) for x in put]
+            notes.append(f"{label}: indentation adjusted")
+        lines[i:i + len(want)] = put
+        text = "\n".join(lines)
+    return text, notes
+
+
+def _whole_lines(text: str, find: str) -> bool:
+    i = text.find(find)
+    j = i + len(find)
+    return (i == 0 or text[i - 1] == "\n" or find[0] == "\n") and (j == len(text) or text[j] == "\n" or find[-1] == "\n")
+
+
+def _quote(lines: list[str]) -> str:
+    shown = next((x.strip() for x in lines if x.strip()), "")
+    return repr(shown[:120]) + (f" (and {len(lines) - 1} more)" if len(lines) > 1 else "")
+
+
+def _shift(want: list[str], have: list[str]) -> str | int | None:
+    """What has to be put before (text) or taken from (number) every line of ``want`` to give ``have``."""
+    found: set[str | int] = set()
+    for a, b in zip(want, have, strict=True):
+        if not a.strip():
+            continue
+        x, y = a[:len(a) - len(a.lstrip())], b[:len(b) - len(b.lstrip())]
+        if y.endswith(x):
+            found.add(y[:len(y) - len(x)])
+        elif x.startswith(y):
+            found.add(len(x) - len(y))
+        else:
+            return None
+    return found.pop() if len(found) == 1 else None
+
+
+def _indent(line: str, shift: str | int) -> str:
+    if not line.strip():
+        return line
+    if isinstance(shift, str):
+        return shift + line
+    return line[min(shift, len(line) - len(line.lstrip())):]
+
+
 class PatchService:
     def __init__(self, db: Database, ws: WorkspaceService, backups_dir: Path) -> None:
         self.db = db
@@ -235,6 +442,10 @@ class PatchService:
         if b"\x00" in data[:8192]:
             raise PatchError(f"{rel} is binary and cannot be patched", 400)
         return data.decode("utf-8", errors="strict"), sha256(data)
+
+    def current_text(self, project_id: str, rel: str) -> str | None:
+        """The present text of a file, ``None`` if it does not exist. Raises ``PatchError`` for binary files."""
+        return self._current_text(project_id, rel)[0]
 
     def propose(self, project_id: str, edits: dict[str, str | None], *, title: str, description: str = "",
                 origin: str = "user", created_by: str = "", conversation_id: str | None = None,

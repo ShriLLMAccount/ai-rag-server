@@ -16,7 +16,7 @@ import secrets
 import shutil
 import stat
 import unicodedata
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import PurePosixPath
 
 O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
@@ -174,6 +174,28 @@ def write_file(root: str, rel: str, data: bytes, *, mode: int = 0o644, create_di
             with contextlib.suppress(OSError):
                 os.unlink(tmp, dir_fd=dfd)
             raise
+
+
+def copy_files(src: str, dst: str, files: Iterable[str], max_bytes: int) -> Iterator[tuple[str, bytes | None, str]]:
+    """Copy regular files from one root to another, creating directories: ``(path, content, problem)`` for each.
+
+    For copies that can be made again (no fsync, no temporary files). Existing files are never replaced; symlinks are
+    refused on both sides like everywhere in this module. Only the owner's executable bit is kept.
+    """
+    for rel in files:
+        d, n = split(rel)
+        try:
+            data = read_file(src, rel, max_bytes)
+            mode = 0o755 if lstat(src, rel).st_mode & stat.S_IXUSR else 0o644
+            with open_dir(dst, d, create=True) as dfd:
+                fd = os.open(n, os.O_WRONLY | os.O_CREAT | os.O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode, dir_fd=dfd)
+                with os.fdopen(fd, "wb") as fh:
+                    fh.write(data)
+                    os.fchmod(fh.fileno(), mode)
+        except (FileNotFoundError, PathError) as exc:
+            yield rel, None, str(exc) or type(exc).__name__
+            continue
+        yield rel, data, ""
 
 
 def mkdir(root: str, rel: str) -> None:

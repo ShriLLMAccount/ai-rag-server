@@ -52,6 +52,7 @@ class AppContext:
     executions: Any = None
     git: Any = None
     orchestrator: Any = None
+    agent: Any = None
 
     async def startup(self, *, background: bool = True) -> None:
         if self.started:
@@ -70,14 +71,20 @@ class AppContext:
             await self.executions.recover_on_startup()
         if self.orchestrator is not None:
             self.orchestrator.recover_on_startup()
+        if self.agent is not None:
+            self.agent.recover_on_startup()      # after patches and executions: it reads what became of them
         if background:
             self.broker.start_reaper()
             self.providers.start_background_health()
             if self.orchestrator is not None:
                 self.orchestrator.start()
+            if self.agent is not None:
+                self.agent.start()
 
     async def shutdown(self) -> None:
         await self.generations.shutdown()
+        if self.agent is not None:
+            await self.agent.aclose()
         if self.orchestrator is not None:
             await self.orchestrator.aclose()
         await self.broker.aclose()
@@ -145,6 +152,7 @@ def build_context(settings: Settings) -> AppContext:
 
 def _wire_optional(ctx: AppContext) -> None:
     """Attach workspace/sandbox/git/orchestration services."""
+    from ..agent.service import AgentService
     from ..gitops.service import GitService
     from ..orchestration.runner import Orchestrator
     from ..sandbox.service import ExecutionService, make_sandbox_backend
@@ -159,3 +167,5 @@ def _wire_optional(ctx: AppContext) -> None:
     ctx.executions = ExecutionService(ctx.db, ctx.workspace, ctx.sandbox, s.sandbox, git_busy=ctx.git.is_busy)
     ctx.git.exec_active = ctx.executions.unprotected_running
     ctx.orchestrator = Orchestrator(ctx.db, ctx.providers, ctx.workspace, ctx.retrieval)
+    ctx.agent = AgentService(ctx.db, s.agent, providers=ctx.providers, workspace=ctx.workspace, patches=ctx.patches,
+                             executions=ctx.executions, retrieval=ctx.retrieval, orchestrator=ctx.orchestrator)

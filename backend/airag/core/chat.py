@@ -301,7 +301,7 @@ class ChatService:
 
         project = None
         if conv["project_id"]:
-            project = self.db.one("SELECT * FROM projects WHERE id = ? AND owner_id = ?",
+            project = self.db.one("SELECT * FROM projects WHERE id = ? AND owner_id = ? AND kind = 'user'",
                                   (conv["project_id"], owner_id))
         inherited = self._history_classification(history)
         data_classes = [*inherited, *(a["classification"] for a in attachments)]

@@ -456,8 +456,10 @@ class ProviderRegistry:
             sem.release()
 
     async def complete(self, candidate: Candidate, req: ChatRequest, cancel: asyncio.Event | None = None,
-                       on_delta: Callable[[str], None] | None = None) -> tuple[str, dict[str, Any]]:
-        """Non-streaming helper built on stream_chat (used by orchestration)."""
+                       on_delta: Callable[[str], None] | None = None, info: dict[str, Any] | None = None) -> tuple[str, dict[str, Any]]:
+        """Non-streaming helper built on stream_chat (used by orchestration and agents).
+
+        ``info``, if given, receives ``finish_reason`` ("length": the answer was cut off)."""
         cancel = cancel or asyncio.Event()
         parts: list[str] = []
         usage: dict[str, Any] = {}
@@ -472,6 +474,8 @@ class ProviderRegistry:
                             on_delta(ev.text)
                     elif ev.type == "usage" and ev.usage:
                         usage = ev.usage
+                    elif ev.type == "done" and info is not None:
+                        info["finish_reason"] = ev.finish_reason or ""
         except ProviderError as exc:
             self.record_result(candidate.provider.id, False, error=exc, latency_ms=(time.monotonic() - t0) * 1000)
             raise

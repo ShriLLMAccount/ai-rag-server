@@ -24,3 +24,25 @@ text is copied, and several patterns search text that contains no letters. To be
 
 **Decision.** Architecture as in [ARCHITECTURE.md](ARCHITECTURE.md). Order of work: a thin but complete vertical path first
 (specification to approved patch), then breadth.
+
+## 2. The agent core, without an interface
+
+**What.** `backend/airag/agent/`: states, specification reader, answer protocol, change checks, test verdicts, scratch copies,
+repository map, context builder, budgets, project memory, engine, service, report. Migration `0006`. Existing code was extended in
+four places: `PatchService` (edit blocks, `current_text`), `safefs.copy_files`, `ProviderRegistry.complete` (reports why an answer
+ended), and all queries that list projects (scratch copies are never shown).
+
+**Why this way.** See `ARCHITECTURE.md`. Everything a run knows is in SQLite, every approval names a digest of what was shown.
+
+**Tests** (development container, scripted models, a local stand-in for the sandbox; no inference): 62 unit and 62 integration tests.
+The integration tests include a killed process at each point where something is half done: while a person is needed, during a request
+(local and remote), during a test run, before a command was started, while a change is applied to the copy and to the project.
+
+**Found by these tests and corrected.** A test-output pattern with quadratic cost; a state change READY → COMPLETED that nothing used
+and that would have allowed a run to finish without a decision; a command that was written down but not started blocked the run after a
+restart.
+
+**Existing tests.** Integration 392 + 109, security 135, unit 837 passed; the 14 "hostile text" tests of the RC4 grounding code were
+left out here (two of them fail on this machine at RC4 as well, see entry 1; planned for milestone 4).
+
+**Next.** Routes, the browser interface, and one complete run in a browser with the Docker sandbox.

@@ -1,0 +1,394 @@
+"""Collects what a planner or an implementer should know, as parts for ``context.build``."""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from ..db import Database, loads
+from ..workspace.service import WorkspaceError, WorkspaceService, sha256
+from . import spec as specs
+from . import testing
+from .context import Part, data_block, excerpt
+from .memory import KINDS as MEMORY_KINDS
+from .memory import ProjectMemory
+from .repomap import Graph, RepoMap
+
+SMALL_FILE_LINES = 160
+
+
+class Briefing:
+    def __init__(self, db: Database, ws: WorkspaceService, repo: RepoMap, memory: ProjectMemory) -> None:
+        self.db = db
+        self.ws = ws
+        self.repo = repo
+        self.memory = memory
+
+    # -- pieces ------------------------------------------------------------------------------------------------------
+    def text_of(self, project_id: str, path: str) -> str | None:
+        try:
+            f = self.ws.read(project_id, path)
+        except WorkspaceError:
+            return None
+        return None if f["binary"] else f["content"]
+
+    def rules(self, run: dict[str, Any], opts: dict[str, Any], *, repair: bool) -> list[str]:
+        out = [
+            "Do only what the current step asks for. Leave unrelated code, names, comments and formatting as they are.",
+            "Keep existing behaviour and interfaces unless the task says otherwise.",
+        ]
+        if opts.get("allowed_paths"):
+            out.append("You may only change: " + ", ".join(opts["allowed_paths"][:30]))
+        if opts.get("protected_paths"):
+            out.append("You must not change: " + ", ".join(opts["protected_paths"][:30]))
+        out.append(
+            "Never make a test pass by weakening, skipping or deleting it. If a test is wrong, say so with report_blocker."
+            if repair or run["kind"] != "tests"
+            else "Do not change or delete existing tests."
+        )
+        out.append("If the information is not sufficient or contradictory, do not guess: use report_blocker.")
+        return out
+
+    def task(self, run: dict[str, Any], opts: dict[str, Any], *, about: str, spec_tokens: int) -> list[Part]:
+        parts = [Part("request", "Task", run["request_text"], required=True)]
+        criteria = self.db.query("SELECT text FROM agent_criteria WHERE run_id=? ORDER BY seq", (run["id"],))
+        if criteria:
+            parts.append(
+                Part("criteria", "Acceptance criteria", "\n".join(f"- {r['text']}" for r in criteria), required=True)
+            )
+        if opts.get("restrictions"):
+            parts.append(
+                Part("restrictions", "Restrictions", "\n".join(f"- {x}" for x in opts["restrictions"]), required=True)
+            )
+        said = self.db.query(
+            "SELECT kind, text, answer FROM agent_notes WHERE run_id=? AND ((kind='question' AND answer!='') OR"
+            " (kind='decision' AND source='user' AND item_id IS NULL)) ORDER BY created_at",
+            (run["id"],),
+        )
+        if said:
+            parts.append(
+                Part(
+                    "answers",
+                    "What the user said later",
+                    "\n".join(
+                        f"- Question: {r['text']}\n  Answer: {r['answer']}"
+                        if r["kind"] == "question"
+                        else f"- {r['text']}"
+                        for r in said
+                    ),
+                    required=True,
+                )
+            )
+        if run["spec_text"]:
+            text, dropped = specs.select(specs.parse(run["spec_text"]), about, spec_tokens)
+            if text.strip():
+                body, _ = data_block(
+                    "specification", text, "sections not shown: " + "; ".join(dropped[:20]) if dropped else ""
+                )
+                parts.append(
+                    Part(
+                        "spec",
+                        "Specification",
+                        body,
+                        ref="specification",
+                        sha256=run["spec_sha256"],
+                        mode="excerpt" if dropped else "complete",
+                        why=f"{len(dropped)} section(s) left out" if dropped else "",
+                        rank=3,
+                    )
+                )
+        return parts
+
+    def memories(self, run: dict[str, Any], about: str, tokens: int) -> list[Part]:
+        rows = self.memory.select(run["project_id"], about, tokens)
+        if not rows:
+            return []
+        return [
+            Part(
+                "memory",
+                "Known about this project",
+                "\n".join(f"- {MEMORY_KINDS[r['kind']]}: {r['text']}" for r in rows),
+                rank=4,
+                why=f"{len(rows)} entries from the project memory",
+            )
+        ]
+
+    def file_part(
+        self,
+        run: dict[str, Any],
+        path: str,
+        *,
+        title: str,
+        why: str,
+        rank: int,
+        about: str = "",
+        lines: list[int] | None = None,
+        outline_only: bool = False,
+    ) -> Part | None:
+        pid = run["copy_id"]
+        text = self.text_of(pid, path)
+        if text is None:
+            return None
+        digest = sha256(text.encode())
+        body, hidden = data_block(path, text)
+        note = f"{hidden} secret-looking value(s) hidden" if hidden else ""
+        outline = self.repo.outline(pid, path)
+        small = (
+            Part(
+                "file",
+                title,
+                data_block(path, outline, "outline: line numbers and definitions only")[0],
+                path,
+                digest,
+                "outline",
+                why,
+                rank=rank,
+            )
+            if outline
+            else None
+        )
+        if outline_only:
+            return small
+        middle = self._excerpt(pid, path, text, about, lines or [])
+        if middle:
+            part = Part(
+                "file",
+                title,
+                data_block(path, middle, "excerpt")[0],
+                path,
+                digest,
+                "excerpt",
+                why,
+                rank=rank,
+                smaller=small,
+            )
+        return Part(
+            "file",
+            title,
+            body,
+            path,
+            digest,
+            "complete",
+            "; ".join(x for x in (why, note) if x),
+            rank=rank,
+            smaller=part if middle else small,
+        )
+
+    def _excerpt(self, pid: str, path: str, text: str, about: str, lines: list[int]) -> str:
+        """Imports, the definitions a task names, and what stands around given lines."""
+        words = set(re.findall(r"[A-Za-z_]\w{2,}", about))
+        ranges = [(n - 6, n + 6) for n in lines]
+        symbols = self.repo.symbols(pid, path)
+        for s in symbols:
+            if s["kind"] in ("function", "method") and (
+                s["name"] in words or any(s["line"] <= n <= s["end_line"] for n in lines)
+            ):
+                ranges.append((s["line"], s["end_line"]))
+            elif s["kind"] in ("class", "constant") and s["name"] in words:
+                ranges.append((s["line"], min(s["end_line"], s["line"] + 15)))
+            elif s["kind"] == "heading" and s["name"].lower() in about.lower():
+                ranges.append((s["line"], s["end_line"]))
+        if not ranges:
+            return ""
+        first = next((s["line"] for s in symbols if s["kind"] in ("function", "class")), 15)
+        return excerpt(text, [(1, min(first, 40)), *ranges])[0]
+
+    def overview(self, run: dict[str, Any], ranked: list[str], limit: int = 120) -> Part | None:
+        files = self.repo.files(run["copy_id"])
+        if not files:
+            return Part("overview", "Project files", "(The project is empty.)", required=True)
+        order = {p: i for i, p in enumerate(ranked)}
+        shown = sorted(
+            files, key=lambda f: (order.get(f["path"], 10_000), f["role"] == "other", f["path"].count("/"), f["path"])
+        )[:limit]
+        text = "\n".join(
+            f"{f['path']} ({f['lines']} lines{', ' + f['role'] if f['role'] != 'source' else ''})"
+            for f in sorted(shown, key=lambda f: f["path"])
+        )
+        if len(files) > len(shown):
+            text += f"\n({len(files) - len(shown)} more files)"
+        return Part("overview", "Project files", text, rank=6, mode="outline")
+
+    # -- whole requests ----------------------------------------------------------------------------------------------
+    def for_plan(self, run: dict[str, Any], opts: dict[str, Any], room: int) -> list[Part]:
+        about = f"{run['title']}\n{run['request_text']}\n{run['spec_text'][:20_000]}"
+        graph = self.repo.graph(run["copy_id"])
+        named = [p for p in opts.get("files", []) if p in graph.role]
+        ranked = list(dict.fromkeys(named + [p for p, _, _ in graph.rank(about, 10)]))
+        parts = self.task(run, opts, about=about, spec_tokens=int(room * 0.45))
+        parts += self.memories(run, about, int(room * 0.08))
+        for i, p in enumerate(ranked[:8]):
+            part = self.file_part(
+                run,
+                p,
+                title="Files that are probably involved",
+                why="named by the user" if p in named else "ranked by the repository map",
+                rank=2 if i < 3 else 5,
+                about=about,
+                outline_only=i >= 3,
+            )
+            if part:
+                parts.append(part)
+        ov = self.overview(run, ranked)
+        if ov:
+            ov.rank = 1
+            parts.append(ov)
+        last = "Plan the task. Remember: only one JSON object."
+        rejected = self.db.query(
+            "SELECT text FROM agent_notes WHERE run_id=? AND kind='decision' AND source='user' AND status='plan'",
+            (run["id"],),
+        )
+        if rejected:
+            last = (
+                "Your earlier plan was not accepted. The user said:\n"
+                + "\n".join(f"- {r['text']}" for r in rejected)
+                + "\n\n"
+                + last
+            )
+        parts.append(Part("instruction", "Now", last, required=True))
+        return parts
+
+    def targets(self, run: dict[str, Any], item: dict[str, Any], graph: Graph) -> list[str]:
+        named = [p.strip("/") for p in loads(item["files_json"], [])]
+        out = [p for p in named if p in graph.role]
+        for d in named:
+            if d not in graph.role:
+                out += [p for p in graph.role if p.startswith(d + "/")][:6]
+        done = [
+            f["path"]
+            for r in self.db.query(
+                "SELECT p.files_json FROM patches p JOIN agent_approvals a ON a.subject_id=p.id WHERE a.item_id=? AND p.status='applied'",
+                (item["id"],),
+            )
+            for f in loads(r["files_json"], [])
+        ]
+        out += [p for p in done if p in graph.role]
+        if not out and not named:
+            out = [p for p, _, _ in graph.rank(f"{run['request_text']}\n{item['title']}\n{item['description']}", 3)]
+        return list(dict.fromkeys(out))
+
+    def for_work(
+        self,
+        run: dict[str, Any],
+        opts: dict[str, Any],
+        item: dict[str, Any],
+        room: int,
+        *,
+        result: testing.Result | None,
+        verdict: testing.Verdict | None,
+    ) -> tuple[list[Part], list[str]]:
+        """Parts for a change, and the files that are shown to be edited."""
+        about = f"{item['title']}\n{item['description']}\n{run['request_text']}"
+        graph = self.repo.graph(run["copy_id"])
+        targets = self.targets(run, item, graph)
+        where: dict[str, list[int]] = {}
+        if result is not None:
+            for f in result.failures:
+                for m in re.finditer(r"([\w./-]+\.\w+)(?::|\", line )(\d+)", f"{f.where}\n{f.excerpt}"):
+                    p = m.group(1).removeprefix("/workspace/").removeprefix("./")
+                    if p in graph.role:
+                        where.setdefault(p, []).append(int(m.group(2)))
+            targets = list(dict.fromkeys(targets + [p for p in where if graph.role[p] != "test"]))
+            about += "\n" + "\n".join(f"{f.test} {f.message}" for f in result.failures[:5])
+        parts = self.task(run, opts, about=about, spec_tokens=int(room * 0.3))
+        parts += self.memories(run, about, int(room * 0.06))
+        shown: set[str] = set()
+        for i, p in enumerate(targets[:12]):
+            part = self.file_part(
+                run,
+                p,
+                title="Files",
+                why="part of this step" if p not in where else "part of this step, named in the test output",
+                rank=1 if i < 4 else 2,
+                about=about,
+                lines=where.get(p),
+            )
+            if part:
+                parts.append(part)
+                shown.add(p)
+        tests = list(
+            dict.fromkeys(
+                [p for p in where if graph.role[p] == "test"] + [t for p in targets for t in graph.tests_for(p)]
+            )
+        )
+        for p in [t for t in tests if t not in shown][:4]:
+            part = self.file_part(
+                run,
+                p,
+                title="Files",
+                why="tests of these files",
+                rank=2 if p in where else 3,
+                about=about,
+                lines=where.get(p),
+            )
+            if part:
+                parts.append(part)
+                shown.add(p)
+        near = [q for p in targets[:4] for q in sorted(graph.imports.get(p, set()) | graph.imported_by.get(p, set()))]
+        near += [p for p, _, _ in graph.rank(about, 6)]
+        for p in [q for q in dict.fromkeys(near) if q not in shown][:6]:
+            part = self.file_part(
+                run,
+                p,
+                title="Other files (definitions only)",
+                why="used by or similar to these files",
+                rank=5,
+                outline_only=True,
+            )
+            if part:
+                parts.append(part)
+                shown.add(p)
+        ov = self.overview(run, targets, 60)
+        if ov:
+            parts.append(ov)
+        done = self.db.query(
+            "SELECT seq, title, status FROM agent_items WHERE run_id=? AND seq<? ORDER BY seq",
+            (run["id"], item["seq"]),
+        )
+        if done:
+            parts.append(
+                Part(
+                    "progress",
+                    "Steps before this one",
+                    "\n".join(f"- {r['title']} ({r['status']})" for r in done),
+                    rank=4,
+                )
+            )
+        tried = self.db.query(
+            "SELECT text FROM agent_notes WHERE run_id=? AND item_id=? AND kind='failed_attempt' ORDER BY created_at DESC LIMIT 3",
+            (run["id"], item["id"]),
+        )
+        if tried:
+            parts.append(
+                Part(
+                    "attempts",
+                    "What was tried before and did not work",
+                    "\n".join(f"- {r['text']}" for r in reversed(tried)),
+                    rank=2,
+                )
+            )
+        if result is not None:
+            text = testing.digest(result, verdict, max_chars=max(1500, int(room * 0.3 * 4)))
+            body, _ = data_block("test output", text)
+            short, _ = data_block("test output", testing.digest(result, verdict, max_failures=1, max_chars=1200))
+            parts.append(
+                Part(
+                    "test_result",
+                    "Test result after your last change",
+                    body,
+                    rank=0,
+                    smaller=Part("test_result", "Test result after your last change", short, mode="excerpt", rank=0),
+                )
+            )
+        said = self.db.query(
+            "SELECT text FROM agent_notes WHERE run_id=? AND item_id=? AND kind='decision' AND source='user' ORDER BY created_at",
+            (run["id"], item["id"]),
+        )
+        n = self.db.scalar("SELECT COUNT(*) FROM agent_items WHERE run_id=?", (run["id"],))
+        step = f"Step {item['seq']} of {n}: {item['title']}\n\n{item['description']}".strip()
+        if said:
+            step += "\n\nThe user looked at your earlier change and said:\n" + "\n".join(
+                f"- {r['text']}" for r in said
+            )
+        parts.append(Part("step", "Current step", step, required=True))
+        return parts, targets

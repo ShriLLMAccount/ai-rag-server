@@ -1,0 +1,1425 @@
+"""The loop that drives a run: one handler per state in which the application works.
+
+A handler does one bounded thing, stores what came out and changes the state. Handlers never decide for a person: where a
+person has to decide, they write an approval request and stop. ``service.py`` continues the run when the decision is made.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import hashlib
+import logging
+import re
+import time
+from collections.abc import Callable
+from dataclasses import replace
+from typing import Any
+
+from ..core.redaction import redact
+from ..db import Database, dumps, loads, new_id, now
+from ..providers.base import ChatRequest, ErrorCode, GenerationParams, ProviderError, retry_delay
+from ..providers.registry import Candidate, ProviderRegistry, RoutingError, RoutingPolicy
+from ..retrieval.chunking import estimate_tokens
+from ..sandbox.service import ExecutionError, ExecutionService
+from ..workspace.patches import PatchError, PatchService
+from ..workspace.service import WorkspaceError, WorkspaceService
+from . import prompts, proposal, testing
+from .briefing import Briefing
+from .budget import Meter
+from .context import ContextTooSmall, build, data_block, room_for_input
+from .protocol import Answer, Call, parse_answer, read_object, strip_thinking
+from .repomap import Graph, RepoMap, search_text
+from .states import ACTIVE, STOPPED, TERMINAL, State, StateConflict, event, transition
+from .workcopy import CopyError, WorkCopies
+
+log = logging.getLogger("airag.agent")
+S = State
+
+MAX_TURNS = 10  # answers of a model within one step
+MAX_BAD_ANSWERS = 3  # of them unusable
+MAX_RETRIES = 2  # of one request, if the provider says that trying again makes sense
+READ_LINES = 400
+_SCHEMA_REFUSED = re.compile(r"schema|response_format|structured|grammar|json|format", re.IGNORECASE)
+
+
+class Stop(Exception):
+    """The run cannot continue by itself; ``code`` tells the interface what to offer."""
+
+    def __init__(self, code: str, reason: str, **data: Any) -> None:
+        super().__init__(reason)
+        self.code, self.reason, self.data = code, reason, data
+
+
+class Interrupted(Exception):
+    """Paused or cancelled while a request was running."""
+
+
+class Engine:
+    def __init__(
+        self,
+        db: Database,
+        *,
+        providers: ProviderRegistry,
+        workspace: WorkspaceService,
+        patches: PatchService,
+        executions: ExecutionService,
+        copies: WorkCopies,
+        repo: RepoMap,
+        briefing: Briefing,
+        meter: Meter,
+        retrieval: Any,
+        max_concurrent: int,
+        review: Any = None,
+    ) -> None:
+        self.db = db
+        self.providers = providers
+        self.ws = workspace
+        self.patches = patches
+        self.executions = executions
+        self.copies = copies
+        self.repo = repo
+        self.briefing = briefing
+        self.meter = meter
+        self.retrieval = retrieval
+        self.review = review
+        self.max_concurrent = max_concurrent
+        self._running: dict[str, asyncio.Task[None]] = {}
+        self._stop: dict[str, asyncio.Event] = {}
+        self._wake = asyncio.Event()
+        self._task: asyncio.Task[None] | None = None
+        self._loop_ref: asyncio.AbstractEventLoop | None = None
+        self.live: dict[str, dict[str, Any]] = {}  # what a run is receiving right now (never stored)
+
+    # -- scheduling --------------------------------------------------------------------------------------------------
+    def start(self) -> None:
+        if self._task is None:
+            self._loop_ref = asyncio.get_running_loop()
+            self._task = self._loop_ref.create_task(self._loop())
+
+    def _in_loop(self, fn: Callable[[], Any]) -> None:
+        """Decisions arrive in worker threads; asyncio objects may only be touched in the loop."""
+        if self._loop_ref is not None and not self._loop_ref.is_closed():
+            self._loop_ref.call_soon_threadsafe(fn)
+
+    def wake(self) -> None:
+        self._in_loop(self._wake.set)
+
+    async def _loop(self) -> None:
+        while True:
+            self._wake.clear()
+            try:
+                self.schedule()
+            except Exception:
+                log.exception("agent scheduler error")
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self._wake.wait(), timeout=5)
+
+    def schedule(self) -> None:
+        """Start waiting runs, oldest first, as far as the limit allows."""
+        free = self.max_concurrent - len(self._running)
+        if free <= 0:
+            return
+        marks = ",".join("?" * len(ACTIVE))
+        for r in self.db.query(
+            f"SELECT id FROM agent_runs WHERE state IN ({marks}) ORDER BY updated_at LIMIT 50",  # noqa: S608
+            tuple(sorted(ACTIVE)),
+        ):
+            if free > 0 and r["id"] not in self._running:
+                self._running[r["id"]] = asyncio.get_running_loop().create_task(self.drive(r["id"]))
+                free -= 1
+
+    def interrupt(self, run_id: str) -> None:
+        if ev := self._stop.get(run_id):
+            self._in_loop(ev.set)
+
+    async def aclose(self) -> None:
+        tasks = [t for t in (self._task, *self._running.values()) if t is not None]
+        self._task = None
+        for t in tasks:
+            t.cancel()
+        for t in tasks:
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await t
+
+    def recover_on_startup(self) -> int:
+        """Nothing runs yet. Every step that was in progress has an unknown outcome and is marked as such."""
+        lost = self.db.query("SELECT * FROM agent_steps WHERE status='running'")
+        self.db.execute(
+            "UPDATE agent_steps SET status='interrupted', finished_at=?, error='the application was restarted' WHERE status='running'",
+            (now(),),
+        )
+        for s in lost:
+            run = self.load(s["run_id"])
+            if run is None or s["kind"] != "model" or run["state"] not in ACTIVE:
+                continue
+            event(
+                self.db,
+                run["id"],
+                "interrupted",
+                f"the application was restarted while {s['provider_id']} was answering",
+            )
+            cfg = self.providers.get_config(s["provider_id"] or "")
+            if cfg is None or cfg.locality != "local":
+                # The provider may have done and charged the work already. Only the user decides to ask it again.
+                transition(
+                    self.db,
+                    run,
+                    S.PAUSED,
+                    code="restarted",
+                    reason=f"the application was restarted while {s['provider_id']} was answering."
+                    " Continue to send the request again",
+                )
+        self.copies.remove_orphans()
+        return len(lost)
+
+    # -- one run -----------------------------------------------------------------------------------------------------
+    def load(self, run_id: str) -> dict[str, Any] | None:
+        r = self.db.one("SELECT * FROM agent_runs WHERE id=?", (run_id,))
+        return dict(r) if r else None
+
+    async def drive(self, run_id: str) -> None:
+        self._stop[run_id] = asyncio.Event()
+        if (me := asyncio.current_task()) is not None:
+            self._running.setdefault(run_id, me)
+        handlers: dict[State, Callable[[dict[str, Any]], Any]] = {
+            S.CREATED: self._created,
+            S.ANALYZING: self._analyzing,
+            S.PLANNING: self._planning,
+            S.READY: self._ready,
+            S.GENERATING: self._work,
+            S.REPAIRING: self._work,
+            S.TESTING: self._testing,
+            S.ANALYZING_FAILURE: self._analyzing_failure,
+            S.REVIEWING: self._reviewing,
+        }
+        try:
+            while True:
+                run = self.load(run_id)
+                if run is None or run["state"] not in ACTIVE:
+                    return
+                if run["pause_requested"]:
+                    with contextlib.suppress(StateConflict):
+                        transition(self.db, run, S.PAUSED, actor="user", code="paused", reason="paused as you asked")
+                    return
+                self._stop[run_id].clear()  # nothing asks for a stop any more
+                t0 = time.monotonic()
+                try:
+                    await handlers[State(run["state"])](run)
+                except (StateConflict, Interrupted):
+                    pass  # decided elsewhere; look at the new state
+                except Stop as exc:
+                    with contextlib.suppress(StateConflict):
+                        transition(
+                            self.db, self.load(run_id) or run, S.BLOCKED, code=exc.code, reason=exc.reason, **exc.data
+                        )
+                except CopyError as exc:
+                    with contextlib.suppress(StateConflict):
+                        transition(
+                            self.db, self.load(run_id) or run, S.BLOCKED, code="copy_failed", reason=exc.message
+                        )
+                except Exception as exc:
+                    log.exception("agent run %s failed", run_id)
+                    with contextlib.suppress(StateConflict):
+                        transition(
+                            self.db,
+                            self.load(run_id) or run,
+                            S.BLOCKED,
+                            code="internal_error",
+                            reason=f"unexpected error in the application: {type(exc).__name__}: {str(exc)[:300]}",
+                        )
+                finally:
+                    if self.load(run_id) is not None:
+                        self.meter.add(run_id, active_s=round(time.monotonic() - t0, 3))
+        finally:
+            self._running.pop(run_id, None)
+            self._stop.pop(run_id, None)
+            self.live.pop(run_id, None)
+            try:
+                self.close(run_id)
+            except Exception:
+                log.exception("could not remove the copies of run %s", run_id)
+            self.wake()
+
+    # -- steps and events --------------------------------------------------------------------------------------------
+    def begin(self, run: dict[str, Any], kind: str, **f: Any) -> str:
+        sid = new_id("as_")
+        with self.db.tx() as c:
+            seq = c.execute("SELECT COALESCE(MAX(seq),0)+1 FROM agent_steps WHERE run_id=?", (run["id"],)).fetchone()[
+                0
+            ]
+            cols = {
+                "id": sid,
+                "run_id": run["id"],
+                "item_id": run["item_id"],
+                "seq": seq,
+                "phase": run["state"],
+                "kind": kind,
+                "status": "running",
+                "started_at": now(),
+                **{k: dumps(v) if k.endswith("_json") else v for k, v in f.items()},
+            }
+            sql = f"INSERT INTO agent_steps({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})"  # noqa: S608
+            c.execute(sql, tuple(cols.values()))
+        return sid
+
+    def end(self, step_id: str, status: str, **f: Any) -> None:
+        cols = {
+            "status": status,
+            "finished_at": now(),
+            **{k: dumps(v) if k.endswith("_json") else v for k, v in f.items()},
+        }
+        sql = f"UPDATE agent_steps SET {', '.join(f'{k}=?' for k in cols)} WHERE id=?"  # noqa: S608
+        self.db.execute(sql, (*cols.values(), step_id))
+
+    def note(
+        self,
+        run: dict[str, Any],
+        kind: str,
+        source: str,
+        text: str,
+        *,
+        item_id: str | None = None,
+        status: str = "open",
+        **data: Any,
+    ) -> str:
+        nid, t = new_id("an_"), now()
+        self.db.execute(
+            "INSERT INTO agent_notes(id, run_id, item_id, kind, source, text, data_json, status, created_at, updated_at)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (nid, run["id"], item_id, kind, source, redact(text)[0][:4000], dumps(data), status, t, t),
+        )
+        return nid
+
+    def request_approval(
+        self,
+        run: dict[str, Any],
+        kind: str,
+        to: State,
+        *,
+        digest: str,
+        subject_id: str | None = None,
+        reason: str = "",
+        **data: Any,
+    ) -> str:
+        """Write down what a person has to decide and wait for it."""
+        aid = new_id("aa_")
+        with self.db.tx() as c:
+            c.execute(
+                "UPDATE agent_approvals SET status='superseded' WHERE run_id=? AND status='pending'", (run["id"],)
+            )
+            c.execute(
+                "INSERT INTO agent_approvals(id, run_id, item_id, kind, subject_id, digest, data_json, created_at) VALUES (?,?,?,?,?,?,?,?)",
+                (aid, run["id"], run["item_id"], kind, subject_id, digest, dumps(data), now()),
+            )
+            transition(self.db, run, to, reason=reason, approval_id=aid)
+        return aid
+
+    def set_work(self, run: dict[str, Any], **work: Any) -> None:
+        self.db.execute("UPDATE agent_runs SET work_json=? WHERE id=?", (dumps(work), run["id"]))
+        run["work_json"] = dumps(work)
+
+    # -- models ------------------------------------------------------------------------------------------------------
+    def candidate(self, run: dict[str, Any], role: str) -> Candidate:
+        """The provider for a role, exactly as configured for the run. Nothing else is ever tried."""
+        roles = loads(run["options_json"], {}).get("roles", {})
+        chain = [role, prompts.ROLE_FALLBACK.get(role, ""), "default"]
+        key = next((k for k in chain if roles.get(k, {}).get("provider_id")), "")
+        if not key:
+            raise Stop("no_provider", "no model is selected for this run")
+        want = roles[key]
+        # The classification is looked up again for every request: a project can be made stricter while a run exists.
+        cls = self.db.scalar(
+            "SELECT classification FROM projects WHERE id=?", (run["project_id"],), run["classification"]
+        )
+        try:
+            cand = self.providers.route(
+                cls, RoutingPolicy(provider_id=want["provider_id"], model=want.get("model") or None)
+            )[0]
+        except RoutingError as exc:
+            why = exc.reasons.get(want["provider_id"], exc.message)
+            raise Stop(
+                "provider", f"{want['provider_id']} cannot be used: {why}", provider_id=want["provider_id"]
+            ) from exc
+        cand.reason = f"chosen for {prompts.ROLE_NAMES.get(key, 'all roles').lower()}" + (
+            "" if key == role else f", also used for {prompts.ROLE_NAMES[role].lower()}"
+        )
+        return cand
+
+    async def ask(
+        self,
+        run: dict[str, Any],
+        role: str,
+        messages: list[dict[str, str]],
+        *,
+        answer_tokens: int,
+        context: dict[str, Any],
+        schema: dict[str, Any] | None = None,
+    ) -> tuple[str, str]:
+        """One question to a model: counted, bounded, recorded. Returns the answer and why it ended."""
+        limits = loads(run["budget_json"], {})
+        cand = self.candidate(run, role)
+        p = cand.provider
+        stop = self._stop[run["id"]]
+        est = sum(estimate_tokens(m["content"]) + 4 for m in messages)
+        cls = self.db.scalar(
+            "SELECT classification FROM projects WHERE id=?", (run["project_id"],), run["classification"]
+        )
+        retries, delay = MAX_RETRIES, 0.0
+        while True:
+            if stop.is_set():
+                raise Interrupted
+            if why := self.meter.reserve(run["id"], limits, est):
+                raise Stop("budget", f"{why}. What was done is kept; raise the limit to continue")
+            use_schema = schema if schema and p.accepts_schema(cand.model) else None
+            digest = hashlib.sha256(dumps(messages).encode()).hexdigest()[:16]
+            step = self.begin(
+                run,
+                "model",
+                role=role,
+                provider_id=p.id,
+                model=cand.model,
+                routing=cand.reason,
+                est_prompt_tokens=est,
+                context_json={**context, "request_sha256": digest, "schema": bool(use_schema)},
+            )
+            info: dict[str, Any] = {}
+            live = self.live[run["id"]] = {
+                "step_id": step,
+                "role": role,
+                "provider_id": p.id,
+                "model": cand.model,
+                "since": now(),
+                "chars": 0,
+            }
+
+            def got(text: str, live: dict[str, Any] = live) -> None:
+                live["chars"] += len(text)
+
+            req = ChatRequest(
+                messages=messages,
+                model=cand.model,
+                classification=cls,
+                request_id=step,
+                response_schema=use_schema,
+                params=GenerationParams(max_tokens=answer_tokens, temperature=0.1),
+                timeout_s=float(limits["request_timeout_s"]),
+            )
+            try:
+                text, use = await asyncio.wait_for(
+                    self.providers.complete(cand, req, stop, on_delta=got, info=info),
+                    timeout=limits["request_timeout_s"],
+                )
+            except TimeoutError:
+                self.meter.settle(run["id"], None, est, live["chars"] // 4)
+                self.end(step, "failed", error=f"no complete answer within {limits['request_timeout_s']} s")
+                raise Stop(
+                    "provider_timeout",
+                    f"{p.id} gave no complete answer within {limits['request_timeout_s']} seconds",
+                    provider_id=p.id,
+                ) from None
+            except ProviderError as exc:
+                self.meter.settle(run["id"], None, est if exc.started_output else 0, live["chars"] // 4)
+                if exc.code == ErrorCode.CANCELLED:
+                    self.end(step, "cancelled", error="stopped by the user")
+                    raise Interrupted from exc
+                self.end(step, "failed", error=f"{exc.code.value}: {redact(exc.message)[0][:500]}")
+                if use_schema and exc.code == ErrorCode.BAD_REQUEST and _SCHEMA_REFUSED.search(exc.message):
+                    p.schema_refused.add(cand.model)  # asked for the same in words instead
+                    continue
+                if exc.code == ErrorCode.CONTEXT_LENGTH:
+                    raise ContextTooSmall(est, 0) from exc
+                wait = retry_delay(exc) if exc.retryable else None
+                if wait is None or retries <= 0:
+                    raise Stop(
+                        "rate_limited" if exc.code == ErrorCode.RATE_LIMITED else "provider",
+                        f"{p.id}: {exc.message}"[:500],
+                        provider_id=p.id,
+                        **({"retry_after_s": exc.retry_after_s} if exc.retry_after_s else {}),
+                    ) from exc
+                retries -= 1
+                delay = max(wait, delay * 2)
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(stop.wait(), timeout=delay)
+                continue
+            finally:
+                self.live.pop(run["id"], None)
+            measured = self.meter.settle(run["id"], use, est, estimate_tokens(text))
+            self.end(
+                step,
+                "done",
+                output_text=text[:200_000],
+                prompt_tokens=measured[0],
+                completion_tokens=measured[1],
+                detail_json={"finish_reason": info.get("finish_reason", "")},
+            )
+            return text, str(info.get("finish_reason") or "stop").lower()
+
+    def window(self, run: dict[str, Any], role: str) -> tuple[int, int]:
+        """Estimated tokens for the input and for the answer of one request."""
+        cand = self.candidate(run, role)
+        limits = loads(run["budget_json"], {})
+        size = cand.provider.context_window(cand.model)
+        if limits["context_tokens"]:
+            size = min(size, limits["context_tokens"])
+        return room_for_input(size, limits["answer_tokens"])
+
+    # -- handlers ----------------------------------------------------------------------------------------------------
+    async def _created(self, run: dict[str, Any]) -> None:
+        transition(self.db, run, S.ANALYZING, reason="copying the project and reading its structure")
+
+    async def _analyzing(self, run: dict[str, Any]) -> None:
+        step = self.begin(run, "copy")
+        try:
+            facts = await asyncio.to_thread(self.copies.create, run)
+            await asyncio.to_thread(self.repo.update, run["project_id"])
+            await asyncio.to_thread(self.repo.copy_from, run["project_id"], run["copy_id"])
+            facts["map"] = await asyncio.to_thread(self.repo.update, run["copy_id"])
+        except (CopyError, WorkspaceError) as exc:
+            self.end(step, "failed", error=exc.message)
+            raise Stop("copy_failed", exc.message) from exc
+        opts = loads(run["options_json"], {})
+        if not opts.get("test_command"):
+            paths = [f["path"] for f in self.repo.files(run["copy_id"])]
+            opts["suggested_command"] = testing.suggest_command(
+                paths, lambda p: self.briefing.text_of(run["copy_id"], p) or ""
+            )
+            self.db.execute("UPDATE agent_runs SET options_json=? WHERE id=?", (dumps(opts), run["id"]))
+            run["options_json"] = dumps(opts)
+        self.end(step, "done", detail_json=facts)
+        transition(
+            self.db, run, S.PLANNING, reason=f"{facts['files']} files copied", left_out=facts["left_out_count"]
+        )
+
+    async def _planning(self, run: dict[str, Any]) -> None:
+        opts = loads(run["options_json"], {})
+        if opts.get("skip_planning"):
+            self._propose_plan(run, self._simple_plan(run), source="app", reason="one step, as you asked")
+            return
+        room, answer = self.window(run, "planner")
+        known = {f["path"] for f in self.repo.files(run["copy_id"])}
+        system = prompts.system(
+            "planner", tools=False, whole_files=False, rules=self.briefing.rules(run, opts, repair=False)
+        )
+        sys_tokens = estimate_tokens(system) + 20
+        shrink, problems, talk = 1.0, [], []
+        plan: dict[str, Any] | None = None
+        for attempt in range(MAX_BAD_ANSWERS):
+            try:
+                parts = await asyncio.to_thread(self.briefing.for_plan, run, opts, int(room * shrink) - sys_tokens)
+                built = build(
+                    parts, int(room * shrink) - sys_tokens - sum(estimate_tokens(m["content"]) for m in talk)
+                )
+                text, finish = await self.ask(
+                    run,
+                    "planner",
+                    [{"role": "system", "content": system}, {"role": "user", "content": built.text}, *talk],
+                    answer_tokens=min(answer, 3000),
+                    context=built.manifest(),
+                    schema=prompts.PLAN_SCHEMA,
+                )
+            except ContextTooSmall as exc:
+                if shrink < 0.5 or "about" in exc.message and attempt == 0 and not talk and self._needs_more(exc):
+                    raise Stop("context_too_small", exc.message) from exc
+                shrink *= 0.6
+                talk = []
+                continue
+            value, problems = read_object(text, prompts.PLAN_SCHEMA)
+            if value is not None:
+                plan, problems = self._check_plan(value, known, opts)
+                if plan is not None:
+                    break
+            if finish == "length":
+                problems.append("the answer was cut off; use fewer words")
+            talk = [
+                {"role": "assistant", "content": strip_thinking(text)[:1500] or "(empty)"},
+                {
+                    "role": "user",
+                    "content": "This plan cannot be used: "
+                    + "; ".join(problems[:6])
+                    + ". Answer again with the corrected JSON object only.",
+                },
+            ]
+        if plan is None:
+            self.note(
+                run,
+                "decision",
+                "app",
+                "No usable plan was received (" + "; ".join(problems[:3]) + "). One single step is proposed instead.",
+            )
+            self._propose_plan(
+                run,
+                self._simple_plan(run),
+                source="app",
+                reason="the model gave no usable plan; one single step is proposed",
+            )
+            return
+        self._propose_plan(run, plan, source="model", reason="")
+
+    @staticmethod
+    def _needs_more(exc: ContextTooSmall) -> bool:
+        return not exc.message.endswith("about 0")
+
+    def _simple_plan(self, run: dict[str, Any]) -> dict[str, Any]:
+        kind = {"tests": "tests", "docs": "docs"}.get(run["kind"], "code")
+        opts = loads(run["options_json"], {})
+        title = " ".join(run["title"].split())[:120]
+        return {
+            "understanding": "",
+            "steps": [
+                {
+                    "title": title,
+                    "description": run["request_text"][:3000],
+                    "kind": kind,
+                    "files": opts.get("files", []),
+                    "depends_on": [],
+                }
+            ],
+            "acceptance": [],
+            "assumptions": [],
+            "questions": [],
+        }
+
+    def _check_plan(
+        self, value: dict[str, Any], known: set[str], opts: dict[str, Any]
+    ) -> tuple[dict[str, Any] | None, list[str]]:
+        """A plan that can be carried out: dependencies point backwards, files are inside the agreed area."""
+        problems: list[str] = []
+        bounds = proposal.Boundaries(opts.get("allowed_paths", []), opts.get("protected_paths", []))
+        for n, s in enumerate(value["steps"], 1):
+            bad = [d for d in s.get("depends_on", []) if d >= n]
+            if bad:
+                problems.append(f"step {n} depends on step {bad[0]}, which does not come before it")
+            files = []
+            for f in s["files"]:
+                f = f.strip().removeprefix("./").strip("/")
+                if not f or ".." in f.split("/"):
+                    continue
+                if why := bounds.problem(f):
+                    if f not in known:
+                        problems.append(f"step {n}: {why}")
+                    continue  # listed for reading, perhaps; it cannot be changed in any case
+                files.append(f)
+            s["files"] = files
+            s.setdefault("depends_on", [])
+        return (None, problems) if problems else (value, [])
+
+    def _propose_plan(self, run: dict[str, Any], plan: dict[str, Any], *, source: str, reason: str) -> None:
+        plan = {**plan, "source": source}
+        with self.db.tx() as c:
+            c.execute("UPDATE agent_runs SET plan_json=? WHERE id=?", (dumps(plan), run["id"]))
+            c.execute(
+                "DELETE FROM agent_notes WHERE run_id=? AND kind IN ('assumption','question') AND source='model' AND answer=''",
+                (run["id"],),
+            )
+            for a in plan.get("assumptions", []):
+                self.note(run, "assumption", "model", a)
+            for q in plan.get("questions", []):
+                self.note(run, "question", "model", q)
+            opts = loads(run["options_json"], {})
+            self.request_approval(
+                run,
+                "plan",
+                S.AWAITING_PLAN_APPROVAL,
+                digest=hashlib.sha256(dumps(plan).encode()).hexdigest(),
+                reason=reason,
+                command=opts.get("test_command") or opts.get("suggested_command", ""),
+                can_execute=self.executions.enabled,
+            )
+
+    async def _ready(self, run: dict[str, Any]) -> None:
+        items = [
+            dict(r) for r in self.db.query("SELECT * FROM agent_items WHERE run_id=? ORDER BY seq", (run["id"],))
+        ]
+        done = {i["key"] for i in items if i["status"] in ("verified", "unverified", "skipped")}
+        for i in items:
+            if i["status"] in ("pending", "active", "failed") and set(loads(i["depends_json"], [])) <= done:
+                self.db.execute("UPDATE agent_items SET status='active', updated_at=? WHERE id=?", (now(), i["id"]))
+                transition(self.db, run, S.GENERATING, reason=i["title"], item_id=i["id"])
+                return
+        if any(i["status"] in ("pending", "active", "failed") for i in items):
+            raise Stop("dependencies", "the remaining steps depend on steps that were not completed")
+        result = loads(run["result_json"], {})
+        changed = await asyncio.to_thread(self.total_changes, run)
+        opts = loads(run["options_json"], {})
+        if changed and self.executions.enabled and not result.get("tests_skipped"):
+            command = opts.get("test_command") or opts.get("suggested_command", "")
+            if command and result.get("tested_digest") != self.digest_of(changed):
+                self.ask_to_run(
+                    run,
+                    command,
+                    "final",
+                    reason="all steps are done; the complete change has not been tested in this form",
+                )
+                return
+        if (
+            opts.get("review", {}).get("enabled")
+            and not result.get("review")
+            and (changed or run["kind"] == "review")
+        ):
+            transition(self.db, run, S.REVIEWING, reason="independent review", item_id=None)
+            return
+        self.ask_final(run, changed)
+
+    def ask_to_run(self, run: dict[str, Any], command: str, purpose: str, *, reason: str = "") -> None:
+        self.request_approval(
+            run,
+            "execution",
+            S.AWAITING_EXECUTION_APPROVAL,
+            digest=hashlib.sha256(f"{command}\0{self.copies.fingerprint(run)}".encode()).hexdigest(),
+            reason=reason,
+            command=command,
+            purpose=purpose,
+        )
+
+    # -- the total change --------------------------------------------------------------------------------------------
+    def total_changes(self, run: dict[str, Any]) -> list[dict[str, Any]]:
+        """Every file changed by approved patches: its original and its present text."""
+        out, closed = [], bool(loads(run["work_json"], {}).get("closed"))
+        if not closed and not self.copies.exists(run):
+            raise CopyError(
+                "the working copy of this run no longer exists (was it restored from a backup without workspaces?)"
+            )
+        for r in self.db.query(
+            "SELECT path, content, result, sha256 FROM agent_base_files WHERE run_id=? AND content IS NOT NULL ORDER BY path",
+            (run["id"],),
+        ):
+            old = r["content"] if r["sha256"] else None  # no hash: the file did not exist
+            new = r["result"] if closed else self.briefing.text_of(run["copy_id"], r["path"])
+            if old != new:
+                out.append({"path": r["path"], "old": old, "new": new, "base_sha256": r["sha256"] or None})
+        return out
+
+    @staticmethod
+    def digest_of(changes: list[dict[str, Any]]) -> str:
+        return hashlib.sha256(dumps([[c["path"], c["base_sha256"], c["new"]] for c in changes]).encode()).hexdigest()
+
+    def ask_final(self, run: dict[str, Any], changed: list[dict[str, Any]]) -> None:
+        if not changed and run["kind"] != "review":
+            self.note(run, "decision", "app", "The run ended without a change to any file.")
+        self.request_approval(
+            run,
+            "final",
+            S.AWAITING_FINAL_APPROVAL,
+            digest=self.digest_of(changed),
+            files=[
+                {
+                    "path": c["path"],
+                    "op": "create" if c["old"] is None else "delete" if c["new"] is None else "modify",
+                }
+                for c in changed
+            ],
+        )
+
+    # -- writing a change ----------------------------------------------------------------------------------------------
+    def _item(self, run: dict[str, Any]) -> dict[str, Any]:
+        r = self.db.one("SELECT * FROM agent_items WHERE id=?", (run["item_id"],))
+        if r is None:
+            raise Stop("internal_error", "the current step no longer exists")
+        return dict(r)
+
+    async def _work(self, run: dict[str, Any]) -> None:
+        opts, limits = loads(run["options_json"], {}), loads(run["budget_json"], {})
+        item = self._item(run)
+        repair = run["state"] == S.REPAIRING
+        role = "repairer" if repair else item["role"]
+        room, answer = self.window(run, role)
+        evidence = loads(item["evidence_json"], {})
+        result = testing.Result.from_dict(evidence.get("result")) if repair else None
+        verdict = testing.Verdict(**evidence["verdict"]) if repair and evidence.get("verdict") else None
+        await asyncio.to_thread(self.repo.update, run["copy_id"])
+        graph = self.repo.graph(run["copy_id"])
+        known = set(graph.role)
+        targets = self.briefing.targets(run, item, graph)
+        whole = (
+            opts.get("edit_format") == "whole"
+            or opts.get("edit_format") != "blocks"
+            and self._small(run, targets, answer)
+        )
+        system = prompts.system(
+            role,
+            tools=limits["max_tool_calls"] > 0,
+            whole_files=whole,
+            rules=self.briefing.rules(run, opts, repair=repair),
+        )
+        sys_tokens = estimate_tokens(system) + 20
+        shrink = 1.0
+        while True:
+            try:
+                parts, targets = await asyncio.to_thread(
+                    self.briefing.for_work,
+                    run,
+                    opts,
+                    item,
+                    int(room * shrink) - sys_tokens,
+                    result=result,
+                    verdict=verdict,
+                )
+                built = build(parts, int(room * shrink) - sys_tokens)
+            except ContextTooSmall as exc:
+                raise Stop("context_too_small", exc.message) from exc
+            try:
+                await self._converse(
+                    run, item, role, system, built, targets, answer=answer, room=room, known=known, graph=graph
+                )
+                return
+            except ContextTooSmall as exc:  # the provider counted differently
+                shrink *= 0.6
+                if shrink < 0.2:
+                    raise Stop(
+                        "context_too_small", "the provider refused even a much shorter request as too long"
+                    ) from exc
+
+    def _small(self, run: dict[str, Any], targets: list[str], answer: int) -> bool:
+        """Can the files be written as a whole? Small models do that more reliably than quoting lines."""
+        texts = [t for p in targets if (t := self.briefing.text_of(run["copy_id"], p)) is not None]
+        return sum(estimate_tokens(t) for t in texts) * 1.5 + 200 <= answer and all(
+            t.count("\n") <= 160 for t in texts
+        )
+
+    async def _converse(
+        self,
+        run: dict[str, Any],
+        item: dict[str, Any],
+        role: str,
+        system: str,
+        built: Any,
+        targets: list[str],
+        *,
+        answer: int,
+        room: int,
+        known: set[str],
+        graph: Graph,
+    ) -> None:
+        """Up to ``MAX_TURNS`` answers: requests for more information are served, unusable proposals are sent back."""
+        opts, limits = loads(run["options_json"], {}), loads(run["budget_json"], {})
+        talk: list[dict[str, str]] = []
+        shown = {p.ref: p.sha256 for p in built.included if p.kind == "file" and p.mode == "complete"}
+        bad, last_errors, insisted = 0, "", False
+        for _turn in range(MAX_TURNS):
+            messages = [
+                {"role": "system", "content": system},
+                {"role": "user", "content": built.text},
+                *self._fit(talk, room - built.used - estimate_tokens(system)),
+            ]
+            text, finish = await self.ask(
+                run, role, messages, answer_tokens=answer, context={**built.manifest(), "turn": _turn + 1}
+            )
+            ans = parse_answer(text, known_paths=known, finish_reason=finish)
+            reply = ""
+            if ans.changes and not ans.truncated:
+                already = await asyncio.to_thread(self._already, run)
+                checked = await asyncio.to_thread(
+                    proposal.check,
+                    ans.changes,
+                    lambda p: self.patches.current_text(run["copy_id"], p),
+                    self._bounds(opts, limits),
+                    expected_files=loads(item["files_json"], []),
+                    insist=insisted,
+                    already=already,
+                )
+                if run["kind"] in ("feature", "bugfix", "refactor", "performance") and role in (
+                    "repairer",
+                    "implementer",
+                ):
+                    self._guard_tests(run, checked)
+                if not checked.errors and not ans.errors:
+                    self._propose_patch(run, item, ans, checked)
+                    return
+                insisted = insisted or any("no longer contains" in e for e in checked.errors)
+                errors = "; ".join([*checked.errors, *ans.errors][:6])
+                reply = f"The change cannot be used: {errors}. Send the complete corrected change again."
+            elif ans.calls and not ans.truncated:
+                ended, reply = await self._serve(run, item, ans.calls, shown, limits, room)
+                if ended:
+                    return
+                if ans.errors:
+                    reply += "\n\nNot understood: " + "; ".join(ans.errors[:4])
+                talk += [{"role": "assistant", "content": self._said(text)}, {"role": "user", "content": reply}]
+                continue
+            elif ans.truncated:
+                errors = "the answer was cut off"
+                reply = (
+                    f"Your answer was cut off after about {answer} tokens, so nothing of it was used. Change less at once: use EDIT blocks that contain"
+                    " only the lines to change, and no explanations."
+                )
+            else:
+                errors = "; ".join(ans.errors)
+                reply = f"This could not be used: {errors}. Follow the answer format exactly."
+            bad += 1
+            event(self.db, run["id"], "answer_refused", errors[:600], role=role)
+            if bad >= MAX_BAD_ANSWERS or (bad > 1 and errors == last_errors and not insisted):
+                raise Stop(
+                    "unusable_answers",
+                    f"the model did not give a usable change in {bad} attempts. The last problem: {errors[:600]}",
+                )
+            last_errors = errors
+            talk += [{"role": "assistant", "content": self._said(text)}, {"role": "user", "content": reply}]
+        raise Stop("no_result", f"the model asked for more information {MAX_TURNS} times without proposing a change")
+
+    @staticmethod
+    def _said(text: str) -> str:
+        t = strip_thinking(text).strip() or "(empty answer)"
+        return t if len(t) <= 6000 else f"{t[:2500]}\n[... shortened ...]\n{t[-2500:]}"
+
+    @staticmethod
+    def _fit(talk: list[dict[str, str]], room: int) -> list[dict[str, str]]:
+        """Drop the oldest results if the conversation of a step gets too long; the model can ask for them again."""
+        out = list(talk)
+        for i in range(0, max(0, len(out) - 2)):
+            if sum(estimate_tokens(m["content"]) for m in out) <= room:
+                break
+            if len(out[i]["content"]) > 300:
+                out[i] = {
+                    **out[i],
+                    "content": out[i]["content"][:200] + "\n[left out to save space; ask again if you need it]",
+                }
+        return out
+
+    @staticmethod
+    def _bounds(opts: dict[str, Any], limits: dict[str, Any]) -> proposal.Boundaries:
+        return proposal.Boundaries(
+            opts.get("allowed_paths", []),
+            opts.get("protected_paths", []),
+            limits["max_files"],
+            limits["max_changed_lines"],
+        )
+
+    def _already(self, run: dict[str, Any]) -> dict[str, tuple[int, int]]:
+        return {c["path"]: proposal.changed_lines(c["old"], c["new"]) for c in self.total_changes(run)}
+
+    def _guard_tests(self, run: dict[str, Any], checked: proposal.Checked) -> None:
+        """Weakening a test that existed before the run is sent back once; if it is proposed again, a person sees a warning."""
+        weak = [w["text"] for w in checked.warnings if w["code"] == "weakened_test"]
+        base = {
+            r["path"]
+            for r in self.db.query("SELECT path FROM agent_base_files WHERE run_id=? AND sha256!=''", (run["id"],))
+        }
+        weak = [w for w in weak if w.split(":", 1)[0] in base]
+        if weak and not self.db.one(
+            "SELECT 1 FROM agent_events WHERE run_id=? AND type='answer_refused' AND message LIKE '%existing test%'",
+            (run["id"],),
+        ):
+            checked.errors.append(
+                f"this weakens an existing test ({weak[0]}). Correct the program instead; if the test itself is wrong, use report_blocker"
+            )
+
+    def _propose_patch(
+        self, run: dict[str, Any], item: dict[str, Any], ans: Answer, checked: proposal.Checked
+    ) -> None:
+        summary = redact(ans.summary or ans.text[:500])[0]
+        try:
+            patch = self.patches.propose(
+                run["copy_id"],
+                checked.edits,
+                title=item["title"],
+                description=summary,
+                origin="agent",
+                created_by="agent",
+            )
+        except PatchError as exc:
+            raise Stop("internal_error", f"the change could not be stored: {exc.message}") from exc
+        for r in ans.recovered:
+            checked.warn("format", r)
+        step = self.db.one(
+            "SELECT id, provider_id, model FROM agent_steps WHERE run_id=? AND kind='model' ORDER BY seq DESC LIMIT 1",
+            (run["id"],),
+        )
+        opts = loads(run["options_json"], {})
+        self.request_approval(
+            run,
+            "patch",
+            S.AWAITING_PATCH_APPROVAL,
+            digest=hashlib.sha256(patch["diff_text"].encode()).hexdigest(),
+            subject_id=patch["id"],
+            warnings=checked.warnings,
+            stats=checked.stats,
+            summary=summary,
+            step_id=step["id"] if step else None,
+            provider_id=step["provider_id"] if step else None,
+            model=step["model"] if step else None,
+            command=opts.get("test_command") or opts.get("suggested_command", ""),
+            can_execute=self.executions.enabled,
+        )
+
+    # -- tools that only read ------------------------------------------------------------------------------------------
+    async def _serve(
+        self,
+        run: dict[str, Any],
+        item: dict[str, Any],
+        calls: list[Call],
+        shown: dict[str, str],
+        limits: dict[str, Any],
+        room: int,
+    ) -> tuple[bool, str]:
+        """Answer the model's requests. Returns whether the step ended, and the text to send back."""
+        out = []
+        for call in calls[:6]:
+            if call.tool == "report_blocker":
+                text = call.args["problem"] + (
+                    f"\nQuestion: {call.args['question']}" if call.args.get("question") else ""
+                )
+                nid = self.note(
+                    run,
+                    "question",
+                    "model",
+                    call.args.get("question") or call.args["problem"],
+                    item_id=item["id"],
+                    problem=call.args["problem"],
+                )
+                raise Stop("question", text[:1500], note_id=nid)
+            if call.tool == "report_done":
+                self.note(run, "claim", "model", call.args["summary"], item_id=item["id"])
+                if run["state"] == S.REPAIRING:
+                    raise Stop(
+                        "no_change",
+                        f"the model says that nothing has to be changed, but the tests still fail: {call.args['summary'][:600]}",
+                    )
+                self.db.execute(
+                    "UPDATE agent_items SET status='unverified', evidence_json=?, updated_at=? WHERE id=?",
+                    (dumps({"claim": call.args["summary"][:2000], "no_change": True}), now(), item["id"]),
+                )
+                transition(self.db, run, S.READY, reason="the model reports that no change is needed", item_id=None)
+                return True, ""
+            if call.tool == "request_command":
+                self.note(
+                    run,
+                    "decision",
+                    "model",
+                    f"asks for the command: {call.args['command']}",
+                    item_id=item["id"],
+                    command=call.args["command"],
+                    reason=call.args.get("reason", ""),
+                )
+                out.append(
+                    "The user can see your request. Commands only run after a change was approved. Continue with your change."
+                )
+                continue
+            if self.meter.usage(run["id"])["tool_calls"] >= limits["max_tool_calls"]:
+                out.append(
+                    f"The limit of {limits['max_tool_calls']} requests for information is reached. Work with what you have, or use report_blocker."
+                )
+                break
+            self.meter.add(run["id"], tool_calls=1)
+            step = self.begin(run, "tool", detail_json={"tool": call.tool, "arguments": call.args})
+            try:
+                text = await asyncio.to_thread(self.read_tool, run, call, shown, max(1200, int(room * 0.35) * 4))
+                self.end(
+                    step,
+                    "done",
+                    output_text="",
+                    detail_json={"tool": call.tool, "arguments": call.args, "chars": len(text)},
+                )
+            except (WorkspaceError, KeyError, ValueError) as exc:
+                text = f"{call.tool}: {getattr(exc, 'message', str(exc))}"
+                self.end(step, "failed", error=text[:300])
+            out.append(text)
+        return False, "\n\n".join(out)
+
+    def read_tool(self, run: dict[str, Any], call: Call, shown: dict[str, str], max_chars: int) -> str:
+        """Tools that look at the working copy. Paths go through the same checks as every other file access."""
+        pid, a = run["copy_id"], call.args
+        paths = [f["path"] for f in self.repo.files(pid)]
+        if call.tool == "read_file":
+            return self._read(pid, a, shown, max_chars, paths)
+        if call.tool == "list_files":
+            base = a.get("path", "").strip().strip("./")
+            found = [p for p in paths if not base or p == base or p.startswith(base + "/")]
+            return (
+                data_block(
+                    f"files below {base or 'the project'}",
+                    "\n".join(found[:300]) + (f"\n({len(found) - 300} more)" if len(found) > 300 else ""),
+                )[0]
+                if found
+                else f"There are no files below {base!r}."
+            )
+        if call.tool == "search_text":
+            base = a.get("path", "").strip().strip("./")
+            hits, more = search_text(
+                self.ws,
+                pid,
+                [p for p in paths if not base or p == base or p.startswith(base + "/")],
+                a["query"],
+                limit=40,
+            )
+            return (
+                data_block(
+                    f"lines with {a['query'][:80]!r}",
+                    "\n".join(f"{h['path']}:{h['line']}: {h['text']}" for h in hits)
+                    + ("\n(more lines exist)" if more else ""),
+                )[0]
+                if hits
+                else f"No line contains {a['query'][:200]!r}."
+            )
+        if call.tool == "find_symbol":
+            rows = self.repo.find_symbol(pid, a["name"], 12)
+            if not rows:
+                return f"{a['name']} is not defined in this project."
+            out = [f"{r['path']}:{r['line']}-{r['end_line']} {r['signature'] or r['qualname']}" for r in rows]
+            first = rows[0]
+            text = self.briefing.text_of(pid, first["path"]) or ""
+            body = "\n".join(text.split("\n")[first["line"] - 1 : min(first["end_line"], first["line"] + 120)])
+            return (
+                "\n".join(out)
+                + "\n"
+                + data_block(f"{first['path']} lines {first['line']} to {first['end_line']}", body[:max_chars])[0]
+            )
+        if call.tool == "find_references":
+            rows = self.repo.references(pid, a["name"], 40)
+            return (
+                data_block(
+                    f"uses of {a['name']}",
+                    "\n".join(
+                        f"{r['path']}:{r['line']}" + (f" in {r['within']}" if r["within"] else "") for r in rows
+                    ),
+                )[0]
+                if rows
+                else f"No use of {a['name']} was found."
+            )
+        if call.tool == "read_spec":
+            from .spec import parse
+
+            sections = [
+                s
+                for s in parse(run["spec_text"] or run["request_text"]).sections
+                if a["section"].lower() in s.title.lower()
+            ]
+            return (
+                data_block("specification", "\n".join(s.text for s in sections)[:max_chars])[0]
+                if sections
+                else "There is no such section."
+            )
+        if call.tool == "read_test_result":
+            r = self.db.one(
+                "SELECT e.output FROM agent_steps s JOIN executions e ON e.id=s.subject_id WHERE s.run_id=? AND s.kind='execute'"
+                " ORDER BY s.seq DESC LIMIT 1",
+                (run["id"],),
+            )
+            if r is None:
+                return "No tests were run yet."
+            text, want = r["output"], a.get("test", "")
+            i = text.find(want) if want else -1
+            return data_block("test output", text[max(0, i - 200) : i + max_chars] if i >= 0 else text[-max_chars:])[
+                0
+            ]
+        if call.tool == "read_docs":
+            hits, more = search_text(
+                self.ws, pid, [f["path"] for f in self.repo.files(pid) if f["role"] == "docs"], a["query"], limit=20
+            )
+            ranked = [
+                p for p, _, _ in self.repo.graph(pid).rank(a["query"], 30) if p.endswith((".md", ".rst", ".txt"))
+            ][:2]
+            parts = [f"{h['path']}:{h['line']}: {h['text']}" for h in hits] + [
+                f"{p}:\n{(self.briefing.text_of(pid, p) or '')[: max_chars // 3]}" for p in ranked
+            ]
+            return (
+                data_block("documentation", "\n".join(parts))[0]
+                if parts
+                else "Nothing was found in the documentation."
+            )
+        raise ValueError("this tool cannot be used here")
+
+    def _read(self, pid: str, a: dict[str, Any], shown: dict[str, str], max_chars: int, paths: list[str]) -> str:
+        path = a["path"].strip().removeprefix("./")
+        if path not in paths:
+            near = [p for p in paths if p.endswith("/" + path.rsplit("/", 1)[-1]) or p == path.rsplit("/", 1)[-1]]
+            return f"There is no file {path!r}." + (f" Do you mean {', '.join(near[:4])}?" if near else "")
+        f = self.ws.read(pid, path)
+        if f["binary"]:
+            return f"{path} is not a text file."
+        lines = f["content"].split("\n")
+        first, last = a.get("start_line", 1), a.get("end_line", len(lines))
+        if first == 1 and last >= len(lines) and shown.get(path) == f["sha256"]:
+            return f"{path} is shown above and has not changed."
+        text = "\n".join(lines[first - 1 : min(last, first + READ_LINES - 1)])
+        cut = len(text) > max_chars or last - first >= READ_LINES
+        text = text[:max_chars]
+        end = first + text.count("\n")
+        if first == 1 and not cut and end >= len(lines) - 1:
+            shown[path] = f["sha256"]
+        return data_block(
+            path,
+            text,
+            f"lines {first} to {end} of {len(lines)}"
+            + ("; ask for the following lines if you need them" if cut else ""),
+        )[0]
+
+    # -- running tests -------------------------------------------------------------------------------------------------
+    async def _testing(self, run: dict[str, Any]) -> None:
+        work = loads(run["work_json"], {})
+        limits = loads(run["budget_json"], {})
+        if work.get("execution_id"):  # the application was restarted in between
+            row = self.db.one("SELECT status FROM executions WHERE id=?", (work["execution_id"],))
+            if row is not None and row["status"] == "pending_approval":  # written down, but never started
+                work.pop("execution_id")
+            elif row is None or row["status"] in ("interrupted", "cancelled"):
+                self.set_work(run)
+                self.ask_to_run(
+                    run,
+                    work["command"],
+                    work["purpose"],
+                    reason="the command was interrupted, so its result is unknown;"
+                    " it runs again only if you allow it",
+                )
+                return
+        if not work.get("command"):
+            raise Stop("internal_error", "no approved command is stored for this step")
+        if not work.get("execution_id"):
+            step = self.begin(run, "execute", detail_json={"command": work["command"], "purpose": work["purpose"]})
+            try:
+                if work.get("fingerprint") != await asyncio.to_thread(self.copies.fingerprint, run):
+                    raise CopyError("the files changed after the command was approved")
+                pid = await asyncio.to_thread(self.copies.fresh_test_copy, run)
+                await asyncio.to_thread(self._own_test_copy, pid)
+                ex = self.executions.request(
+                    pid,
+                    command=work["command"],
+                    origin="agent",
+                    user_id=work["approved_by"],
+                    timeout_s=limits["test_timeout_s"],
+                    memory_mb=limits["test_memory_mb"],
+                )
+                self.set_work(run, **{**work, "execution_id": ex["id"], "step_id": step})
+                self.db.execute("UPDATE agent_steps SET subject_id=? WHERE id=?", (ex["id"], step))
+                self.executions.approve(
+                    pid, ex["id"], work["approved_by"]
+                )  # the person approved exactly this command and content
+                self.meter.add(run["id"], executions=1)
+            except (CopyError, ExecutionError) as exc:
+                self.end(step, "failed", error=exc.message)
+                self.set_work(run)
+                raise Stop("execution_failed", f"the command could not be started: {exc.message}") from exc
+            work = loads(run["work_json"], {})
+        pid = run["test_copy_id"] or self.load(run["id"])["test_copy_id"]  # type: ignore[index]
+        ex = await self._wait(run, pid, work["execution_id"], limits["test_timeout_s"] + 120)
+        result = testing.read(
+            ex["output"] or "",
+            command=work["command"],
+            status=ex["status"],
+            exit_code=ex["exit_code"],
+            truncated=bool(ex["output_truncated"]),
+            duration_s=(ex["finished_at"] or 0) - (ex["started_at"] or ex["finished_at"] or 0),
+        )
+        self.end(
+            work["step_id"],
+            "done",
+            detail_json={"command": work["command"], "purpose": work["purpose"], "result": result.to_dict()},
+        )
+        self.set_work(run)
+        if ex["status"] in ("cancelled", "failed") and ex["exit_code"] is None:
+            raise Stop("execution_failed", f"the command gave no result: {ex['error'] or ex['status']}")
+        await self._judge(run, work, result)
+
+    def _own_test_copy(self, project_id: str) -> None:
+        """Hook for test harnesses that run as root; the application runs as the sandbox's user."""
+
+    async def _wait(self, run: dict[str, Any], pid: str, exec_id: str, timeout: float) -> dict[str, Any]:
+        stop = self._stop[run["id"]]
+        waiter = asyncio.ensure_future(self.executions.wait(exec_id, timeout))
+        stopped = asyncio.ensure_future(stop.wait())
+        try:
+            await asyncio.wait({waiter, stopped}, return_when=asyncio.FIRST_COMPLETED)
+            if stop.is_set() and not waiter.done():
+                await self.executions.cancel(pid, exec_id, "agent")
+                with contextlib.suppress(Exception):
+                    await asyncio.wait_for(waiter, 30)
+                raise Interrupted
+            await waiter
+        finally:
+            stopped.cancel()
+            if not waiter.done():
+                waiter.cancel()
+        return self.executions.get(pid, exec_id)
+
+    async def _judge(self, run: dict[str, Any], work: dict[str, Any], result: testing.Result) -> None:
+        purpose = work["purpose"]
+        if purpose == "baseline":
+            self.db.execute("UPDATE agent_runs SET baseline_json=? WHERE id=?", (dumps(result.to_dict()), run["id"]))
+            transition(self.db, run, S.READY, reason=f"before any change: {self.summary(result)}", item_id=None)
+            return
+        before = testing.Result.from_dict(loads(run["baseline_json"], {}))
+        if before is not None and before.command != result.command:
+            before = None
+        open_items = self.db.scalar(
+            "SELECT COUNT(*) FROM agent_items WHERE run_id=? AND status IN ('pending') ", (run["id"],)
+        )
+        changes = await asyncio.to_thread(self.total_changes, run)
+        dropped = set().union(*(testing.dropped_tests(c["path"], c["old"], c["new"]) for c in changes))
+        verdict = testing.judge(result, before, last=purpose == "final" or not open_items, removed_tests=dropped)
+        stored = loads(run["result_json"], {})
+        stored.update(
+            last_result=result.to_dict(),
+            last_verdict=verdict.__dict__,
+            tested_digest=self.digest_of(changes),
+            tested_at=now(),
+        )
+        self.db.execute("UPDATE agent_runs SET result_json=? WHERE id=?", (dumps(stored), run["id"]))
+        run["result_json"] = dumps(stored)
+        item_id = work.get("item_id") or run["item_id"]
+        if item_id:
+            self.db.execute(
+                "UPDATE agent_items SET evidence_json=?, updated_at=? WHERE id=?",
+                (
+                    dumps(
+                        {
+                            "result": result.to_dict(),
+                            "verdict": verdict.__dict__,
+                            "execution_id": work["execution_id"],
+                        }
+                    ),
+                    now(),
+                    item_id,
+                ),
+            )
+        if verdict.passed:
+            if purpose == "final":
+                self.db.execute(
+                    "UPDATE agent_items SET status='verified', updated_at=? WHERE run_id=? AND status='unverified'",
+                    (now(), run["id"]),
+                )
+            elif item_id:
+                self.db.execute("UPDATE agent_items SET status='verified', updated_at=? WHERE id=?", (now(), item_id))
+            transition(self.db, run, S.READY, reason=self.summary(result), item_id=None)
+        elif item_id or (item_id := self._last_item(run)):
+            transition(
+                self.db,
+                run,
+                S.ANALYZING_FAILURE,
+                reason=f"{self.summary(result)}: {'; '.join(verdict.reasons[:3])}",
+                item_id=item_id,
+            )
+            self.db.execute(
+                "UPDATE agent_items SET evidence_json=?, updated_at=? WHERE id=?",
+                (
+                    dumps(
+                        {
+                            "result": result.to_dict(),
+                            "verdict": verdict.__dict__,
+                            "execution_id": work["execution_id"],
+                        }
+                    ),
+                    now(),
+                    item_id,
+                ),
+            )
+        else:
+            raise Stop("tests_failed", "; ".join(verdict.reasons))
+
+    def _last_item(self, run: dict[str, Any]) -> str | None:
+        return self.db.scalar(
+            "SELECT id FROM agent_items WHERE run_id=? AND status IN ('verified','unverified','active','failed') ORDER BY seq DESC LIMIT 1",
+            (run["id"],),
+        )
+
+    @staticmethod
+    def summary(r: testing.Result) -> str:
+        if r.counts_known:
+            return f"{r.passed} passed, {r.failed + r.errors} failed" + (
+                f", {r.skipped} skipped" if r.skipped else ""
+            )
+        return f"{r.status}, exit code {r.exit_code}"
+
+    async def _analyzing_failure(self, run: dict[str, Any]) -> None:
+        """Is another attempt worth it? Decided from the numbers, without a model."""
+        item, limits = self._item(run), loads(run["budget_json"], {})
+        evidence = loads(item["evidence_json"], {})
+        result, verdict = testing.Result.from_dict(evidence["result"]), testing.Verdict(**evidence["verdict"])
+        assert result is not None
+        sign = testing.signature(result)
+        last = self.db.one(
+            "SELECT p.description, p.diff_text FROM agent_approvals a JOIN patches p ON p.id=a.subject_id WHERE a.item_id=? AND a.kind='patch' AND a.status='approved'"
+            " ORDER BY a.decided_at DESC LIMIT 1",
+            (item["id"],),
+        )
+        diff = hashlib.sha256((last["diff_text"] if last else "").encode()).hexdigest()[:16]
+        earlier = [
+            loads(r["data_json"], {})
+            for r in self.db.query(
+                "SELECT data_json FROM agent_notes WHERE item_id=? AND kind='failed_attempt' ORDER BY created_at",
+                (item["id"],),
+            )
+        ]
+        first = result.failures[0] if result.failures else None
+        what = " ".join((last["description"] if last else "").split())[:300] or "a change"
+        failed = (
+            f"{first.test}: {first.message.splitlines()[0] if first.message else ''}"[:300]
+            if first
+            else "; ".join(verdict.reasons)
+        )
+        self.note(
+            run,
+            "failed_attempt",
+            "app",
+            f"{what} Result: {'; '.join(verdict.reasons)} ({failed})",
+            item_id=item["id"],
+            signature=sign,
+            diff=diff,
+            failed=result.failed + result.errors,
+        )
+        self.db.execute("UPDATE agent_items SET status='failed', updated_at=? WHERE id=?", (now(), item["id"]))
+        same = [e for e in earlier if e.get("signature") == sign]
+        if any(e.get("diff") == diff for e in same) or len(same) >= 2:
+            raise Stop(
+                "no_progress",
+                f"the tests fail in the same way after {len(earlier) + 1} attempts: {'; '.join(verdict.reasons)}",
+                item_id=item["id"],
+            )
+        if item["repairs"] >= limits["max_repairs"]:
+            raise Stop(
+                "repair_limit",
+                f"the tests still fail after {item['repairs']} corrections: {'; '.join(verdict.reasons)}",
+                item_id=item["id"],
+            )
+        self.db.execute(
+            "UPDATE agent_items SET repairs=repairs+1, status='active', updated_at=? WHERE id=?", (now(), item["id"])
+        )
+        transition(self.db, run, S.REPAIRING, reason=f"correction {item['repairs'] + 1} of {limits['max_repairs']}")
+
+    async def _reviewing(self, run: dict[str, Any]) -> None:
+        changes = await asyncio.to_thread(self.total_changes, run)
+        if self.review is not None:
+            await self.review.run(self, run, changes)
+        if self._stop[run["id"]].is_set():
+            raise Interrupted
+        run = self.load(run["id"]) or run
+        self.ask_final(run, changes)
+
+    def close(self, run_id: str) -> None:
+        """Free what only a run in progress needs: both copies and the map. The change itself stays readable."""
+        run = self.load(run_id)
+        if (
+            run is None
+            or State(run["state"]) not in TERMINAL
+            or run_id in self._running
+            or loads(run["work_json"], {}).get("closed")
+        ):
+            return
+        if run["copy_id"]:
+            texts = [(c["new"], run_id, c["path"]) for c in self.total_changes(run)]
+            unchanged = (
+                "UPDATE agent_base_files SET result=content WHERE run_id=? AND content IS NOT NULL AND sha256!=''"
+            )
+            with self.db.tx() as c:
+                c.execute(unchanged, (run_id,))
+                c.executemany("UPDATE agent_base_files SET result=? WHERE run_id=? AND path=?", texts)
+                self.set_work(run, closed=True)
+        self.copies.empty(run)
+
+    # -- for the service -------------------------------------------------------------------------------------------------
+    def remember_original(self, run: dict[str, Any], paths: list[str]) -> None:
+        """Keep the original text of files before their first change; the total diff is made from it."""
+        for p in paths:
+            r = self.db.one("SELECT sha256, content FROM agent_base_files WHERE run_id=? AND path=?", (run["id"], p))
+            if r is None:
+                self.db.execute(
+                    "INSERT INTO agent_base_files(run_id, path, sha256, size, copied, content) VALUES (?,?,'',0,0,'')",
+                    (run["id"], p),
+                )
+            elif r["content"] is None:
+                self.db.execute(
+                    "UPDATE agent_base_files SET content=? WHERE run_id=? AND path=?",
+                    (self.briefing.text_of(run["copy_id"], p) or "", run["id"], p),
+                )
+
+
+__all__ = ["Engine", "Stop", "STOPPED", "TERMINAL", "replace"]

@@ -1,0 +1,494 @@
+"""What a model may ask for, and how its answer is read.
+
+A model answers with text. It can contain requests for one of the ``TOOLS`` and proposed changes; nothing else has an effect.
+Three spellings are understood, because models differ in what they manage:
+
+* ``<<<CALL read_file {"path": "src/a.py"}>>>``
+* a JSON object ``{"tool": "read_file", "arguments": {"path": "src/a.py"}}`` (also what native tool calls are turned into)
+* change blocks: ``<<<FILE path … FILE>>>``, ``<<<EDIT path … EDIT>>>`` with search/replace parts, ``<<<DELETE path>>>``
+
+Reading is tolerant, checking is not: every call is validated against its schema, and what is wrong is returned as a sentence
+that can be sent back to the model. No answer is ever evaluated as code.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+from typing import Any
+
+from ..workspace.patches import EditBlock, change_blocks
+
+MAX_ANSWER_CHARS = 600_000
+MAX_CALLS = 12
+
+
+@dataclass(frozen=True)
+class Tool:
+    name: str
+    description: str
+    args: dict[str, dict[str, Any]]
+    required: tuple[str, ...] = ()
+    kind: str = "read"  # read: answered by the application; propose, command, end: decided elsewhere
+
+    def schema(self) -> dict[str, Any]:
+        return {
+            "type": "object",
+            "properties": self.args,
+            "required": list(self.required),
+            "additionalProperties": False,
+        }
+
+
+def _s(description: str, maximum: int = 400) -> dict[str, Any]:
+    return {"type": "string", "description": description, "maxLength": maximum}
+
+
+_LINE = {"type": "integer", "minimum": 1, "maximum": 10_000_000}
+_CHANGE = {
+    "type": "object",
+    "properties": {
+        "path": _s("file, relative to the project", 500),
+        "action": {"type": "string", "enum": ["create", "replace", "edit", "delete"]},
+        "content": {
+            "type": "string",
+            "description": "complete new text (create, replace)",
+            "maxLength": MAX_ANSWER_CHARS,
+        },
+        "edits": {
+            "type": "array",
+            "maxItems": 60,
+            "items": {
+                "type": "object",
+                "properties": {
+                    "find": {"type": "string", "maxLength": 60_000},
+                    "replace": {"type": "string", "maxLength": 60_000},
+                },
+                "required": ["find", "replace"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    "required": ["path", "action"],
+    "additionalProperties": False,
+}
+
+TOOLS: dict[str, Tool] = {
+    t.name: t
+    for t in (
+        Tool("list_files", "List the files below a directory.", {"path": _s("directory, empty for all")}),
+        Tool(
+            "read_file",
+            "Read a file or a range of its lines.",
+            {"path": _s("file"), "start_line": _LINE, "end_line": _LINE},
+            ("path",),
+        ),
+        Tool(
+            "search_text",
+            "Find lines that contain a text, in all files or below a path.",
+            {"query": _s("text to find, not a pattern"), "path": _s("file or directory")},
+            ("query",),
+        ),
+        Tool(
+            "find_symbol", "Find where a function, class or constant is defined.", {"name": _s("its name")}, ("name",)
+        ),
+        Tool("find_references", "Find where a name is used.", {"name": _s("the name")}, ("name",)),
+        Tool("read_docs", "Search the project's documentation.", {"query": _s("what you want to know")}, ("query",)),
+        Tool("read_spec", "Read a section of the specification.", {"section": _s("its title")}, ("section",)),
+        Tool(
+            "read_test_result",
+            "Read more of the last test output.",
+            {"test": _s("part of a test name; empty for the end")},
+        ),
+        Tool(
+            "propose_changes",
+            "Propose changes to files. A person reviews them before anything is written.",
+            {
+                "summary": _s("what you changed and why", 2000),
+                "changes": {"type": "array", "minItems": 1, "maxItems": 60, "items": _CHANGE},
+            },
+            ("changes",),
+            "propose",
+        ),
+        Tool(
+            "request_command",
+            "Ask for a command to be run in the sandbox. A person decides.",
+            {"command": _s("the command", 2000), "reason": _s("why it is needed", 1000)},
+            ("command",),
+            "command",
+        ),
+        Tool(
+            "report_blocker",
+            "Say that you cannot continue, and what you need. Use this instead of guessing.",
+            {
+                "problem": _s("what is missing or contradictory", 2000),
+                "question": _s("your question to the user", 1000),
+            },
+            ("problem",),
+            "end",
+        ),
+        Tool(
+            "report_done",
+            "Say that this step needs no change to any file.",
+            {"summary": _s("why nothing has to be changed", 2000)},
+            ("summary",),
+            "end",
+        ),
+    )
+}
+
+
+@dataclass
+class Call:
+    tool: str
+    args: dict[str, Any]
+
+
+@dataclass
+class Answer:
+    calls: list[Call] = field(default_factory=list)
+    changes: list[dict[str, Any]] = field(default_factory=list)
+    summary: str = ""
+    text: str = ""  # what is left: explanations, never acted on
+    errors: list[str] = field(default_factory=list)
+    truncated: bool = False
+    recovered: list[str] = field(default_factory=list)  # deviations from the format that were understood anyway
+
+    @property
+    def usable(self) -> bool:
+        return bool(self.calls or self.changes) and not self.truncated
+
+
+# ---- checking a value against a schema -----------------------------------------------------------------------------
+_TYPES = {"string": str, "integer": int, "number": (int, float), "boolean": bool, "array": list, "object": dict}
+
+
+def check(value: Any, schema: dict[str, Any], where: str = "") -> list[str]:
+    """Problems of ``value``; empty if it follows ``schema``. Supports what the schemas in this package use."""
+    kind = schema.get("type")
+    label = where or "the value"
+    if kind and (not isinstance(value, _TYPES[kind]) or (kind in ("integer", "number") and isinstance(value, bool))):
+        return [f"{label} must be {'an' if kind[0] in 'aeio' else 'a'} {kind}"]
+    out: list[str] = []
+    if "enum" in schema and value not in schema["enum"]:
+        out.append(f"{label} must be one of {', '.join(map(str, schema['enum']))}")
+    if isinstance(value, str) and len(value) > schema.get("maxLength", 10**9):
+        out.append(f"{label} is longer than {schema['maxLength']} characters")
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        if value < schema.get("minimum", value) or value > schema.get("maximum", value):
+            out.append(f"{label} is out of range")
+    if isinstance(value, list):
+        if not schema.get("minItems", 0) <= len(value) <= schema.get("maxItems", 10**6):
+            out.append(
+                f"{label} has {len(value)} entries; allowed are {schema.get('minItems', 0)} to {schema.get('maxItems')}"
+            )
+        for i, v in enumerate(value[: schema.get("maxItems", 1000)]):
+            out += check(v, schema.get("items", {}), f"{label}[{i}]")
+            if len(out) > 8:
+                break
+    if isinstance(value, dict) and "properties" in schema:
+        props = schema["properties"]
+        out += [f"{where + '.' if where else ''}{k} is missing" for k in schema.get("required", []) if k not in value]
+        if schema.get("additionalProperties") is False:
+            out += [
+                f"{where + '.' if where else ''}{k} is not a known field" for k in list(value)[:20] if k not in props
+            ]
+        for k, v in value.items():
+            if k in props:
+                out += check(v, props[k], f"{where + '.' if where else ''}{k}")
+    return out[:10]
+
+
+# ---- reading JSON out of text --------------------------------------------------------------------------------------
+_THINK = re.compile(r"^\s*(?:<think>.*?</think>|<\|channel>thought.*?<channel\|>)\s*", re.S)
+_TRAILING_COMMA = re.compile(r",(\s*[}\]])")
+
+
+def strip_thinking(text: str) -> str:
+    """Without the reasoning part that some models put before the answer. An unfinished one leaves nothing."""
+    t = _THINK.sub("", text, count=1)
+    if t.lstrip().startswith("<think>"):
+        return ""
+    head, sep, rest = t.partition("</think>")  # servers that swallow the opening tag
+    return rest if sep and "<<<" not in head else t
+
+
+def load_json(text: str) -> Any:
+    """JSON, also with trailing commas, real line breaks in strings or cut-off brackets; raises ``ValueError``."""
+    text = text.strip()
+    try:
+        return json.loads(text)
+    except ValueError:
+        pass
+    try:
+        return json.loads(text, strict=False)
+    except ValueError:
+        pass
+    return json.loads(_TRAILING_COMMA.sub(r"\1", text), strict=False)
+
+
+def json_objects(text: str, limit: int = 20) -> list[tuple[int, int, Any]]:
+    """Top-level JSON objects in a text, with their positions. Linear: every character is looked at a bounded number of times."""
+    out: list[tuple[int, int, Any]] = []
+    i, n, failures, unclosed = 0, len(text), 0, 0
+    while len(out) < limit and failures < 200 and unclosed < 6:
+        i = text.find("{", i)
+        if i < 0:
+            break
+        end = _closing(text, i, n)
+        if end < 0:  # a stray brace in the prose before the object
+            unclosed += 1
+            i += 1
+            continue
+        try:
+            out.append((i, end, load_json(text[i:end])))
+            i = end
+        except ValueError:
+            failures += 1
+            i += 1
+            if end - i > 20_000:
+                i = end
+    return out
+
+
+def _closing(text: str, i: int, n: int) -> int:
+    depth, quoted, j = 0, False, i
+    while j < n:
+        ch = text[j]
+        if quoted:
+            if ch == "\\":
+                j += 1
+            elif ch == '"':
+                quoted = False
+        elif ch == '"':
+            quoted = True
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return j + 1
+        j += 1
+    return -1
+
+
+def read_object(text: str, schema: dict[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
+    """The first JSON object in an answer that follows ``schema``; otherwise ``None`` and what was wrong with the best one."""
+    found = [v for _, _, v in json_objects(strip_thinking(text)[:MAX_ANSWER_CHARS]) if isinstance(v, dict)]
+    problems = ["the answer contains no complete JSON object"]
+    for v in found:
+        errors = check(v, schema)
+        if not errors:
+            return v, []
+        problems = errors
+    return None, problems
+
+
+# ---- reading an answer ---------------------------------------------------------------------------------------------
+_CALL = re.compile(r"<<<\s*CALL\s+([A-Za-z_]\w{0,40})\s*")
+_FENCE = re.compile(r"^[ \t]*(```+|~~~+)[ \t]*([^\n`]*)$", re.M)
+_NAMED = re.compile(r"(?:^|[\s`*#(:\"'])((?:[\w@.+-]+/)*[\w@+-][\w@.+-]*\.[A-Za-z][A-Za-z0-9]{0,9})[`*\"')]*:?\s*$")
+_SUMMARY = re.compile(r"^\s*(?:\*\*)?SUMMARY(?:\*\*)?\s*:\s*(\S.{0,1500})", re.I | re.M)
+_JSON_CHANGE = {"replace": "content", "create": "content"}
+
+
+def _calls_in_blocks(text: str, ans: Answer) -> str:
+    """``<<<CALL name {json}>>>``. Returns the text without them."""
+    out, pos = [], 0
+    while len(ans.calls) + len(ans.errors) < MAX_CALLS and (m := _CALL.search(text, pos)):
+        out.append(text[pos : m.start()])
+        i = m.end()
+        if i < len(text) and text[i] == "{":
+            end = _closing(text, i, min(len(text), i + MAX_ANSWER_CHARS))
+            if end < 0:
+                ans.errors.append(f"the arguments of {m.group(1)} are not complete")
+                return "".join(out)
+            raw = text[i:end]
+            pos = end + (3 if text.startswith(">>>", end) else 0)
+        else:
+            stop = text.find(">>>", i)
+            raw, pos = "{}", stop + 3 if stop >= 0 and "\n" not in text[i:stop] else i
+        try:
+            _call(m.group(1), load_json(raw), ans)
+        except ValueError:
+            ans.errors.append(f"the arguments of {m.group(1)} are not valid JSON")
+    out.append(text[pos:])
+    return "".join(out)
+
+
+def _call(name: Any, args: Any, ans: Answer) -> None:
+    tool = TOOLS.get(str(name))
+    if tool is None:
+        ans.errors.append(f"there is no tool {str(name)[:60]!r}; available are {', '.join(TOOLS)}")
+        return
+    if isinstance(args, str):  # some servers deliver arguments as a JSON string
+        try:
+            args = load_json(args or "{}")
+        except ValueError:
+            args = None
+    if not isinstance(args, dict):
+        ans.errors.append(f"the arguments of {tool.name} must be a JSON object")
+        return
+    args = {k: v for k, v in args.items() if v is not None}
+    problems = check(args, tool.schema())
+    if problems:
+        ans.errors.append(f"{tool.name}: {'; '.join(problems)}")
+        return
+    if tool.kind == "propose":
+        ans.summary = ans.summary or args.get("summary", "")
+        for c in args["changes"]:
+            _json_change(c, ans)
+        return
+    call = Call(tool.name, args)
+    if call not in ans.calls:
+        ans.calls.append(call)
+
+
+def _json_change(c: dict[str, Any], ans: Answer) -> None:
+    action = c["action"]
+    if action in _JSON_CHANGE and not isinstance(c.get("content"), str):
+        ans.errors.append(f"{c['path']}: action {action} needs the complete text in 'content'")
+    elif action == "edit" and not c.get("edits"):
+        ans.errors.append(f"{c['path']}: action edit needs 'edits'")
+    elif action == "delete":
+        ans.changes.append({"path": c["path"], "action": "delete"})
+    elif action == "edit":
+        ans.changes.append(
+            {"path": c["path"], "action": "edit", "edits": [(e["find"], e["replace"]) for e in c["edits"]]}
+        )
+    else:
+        text = c["content"]
+        ans.changes.append(
+            {
+                "path": c["path"],
+                "action": "write",
+                "content": text if text.endswith("\n") or not text else text + "\n",
+                "must_be_new": action == "create",
+            }
+        )
+
+
+def _fenced(text: str, ans: Answer, known: set[str]) -> None:
+    """Code blocks with a file name next to them, as models write them when they forget the format."""
+    marks = list(_FENCE.finditer(text))[:400]
+    i = 0
+    while i < len(marks):
+        a = marks[i]
+        j = next(
+            (
+                k
+                for k in range(i + 1, len(marks))
+                if marks[k].group(1).startswith(a.group(1)[:3]) and not marks[k].group(2).strip()
+            ),
+            None,
+        )
+        name = _name_near(text, a, known)
+        if j is None:
+            if name:
+                ans.recovered.append(f"{name}: the code block was not closed")
+            return
+        body = text[a.end() + 1 : marks[j].start()]
+        if name and body.strip():
+            first = body.split("\n", 1)[0]
+            if name in first and re.match(r"\s*(?:#|//|/\*|<!--|--)", first) and name not in known:
+                body = body.split("\n", 1)[1] if "\n" in body else ""
+            ans.changes.append(
+                {"path": name, "action": "write", "content": body.rstrip("\n") + "\n", "must_be_new": False}
+            )
+            ans.recovered.append(f"{name}: taken from a code block")
+        i = j + 1
+
+
+def _name_near(text: str, fence: re.Match[str], known: set[str]) -> str:
+    """The file a code block is for: in its info string, on the line above, or in a comment on its first line."""
+    info = fence.group(2).strip()
+    above = text[max(0, fence.start() - 300) : fence.start()].rstrip().rsplit("\n", 1)[-1]
+    first = text[fence.end() + 1 : fence.end() + 300].split("\n", 1)[0]
+    for where, line in (("info", info.replace(":", " ")), ("above", above), ("first", first)):
+        m = _NAMED.search(line.strip())
+        if m and (
+            m.group(1) in known
+            or (where != "first" and "/" in m.group(1))
+            or (where == "first" and re.match(r"\s*(?:#|//|/\*|<!--)", line))
+        ):
+            return m.group(1)
+    return ""
+
+
+def parse_answer(text: str, *, known_paths: set[str] | None = None, finish_reason: str = "stop") -> Answer:
+    """Read one model answer. ``known_paths``: files that exist, used only to recognise names next to code blocks."""
+    ans = Answer(truncated=finish_reason == "length")
+    if len(text) > MAX_ANSWER_CHARS:
+        ans.errors.append("the answer is too long")
+        text = text[:MAX_ANSWER_CHARS]
+    text = strip_thinking(text)
+    blocks, rest, unfinished = change_blocks(text)
+    if unfinished:  # without a length limit the model just forgot the end mark; the checks see what is missing
+        ans.recovered.append(f"{unfinished}: the end mark was missing")
+    for b in blocks:
+        _block(b, ans)
+    if m := _SUMMARY.search(rest):
+        ans.summary = " ".join(m.group(1).split())
+    rest = _calls_in_blocks(rest, ans)
+    if not ans.calls and not ans.changes:
+        kept, pos = [], 0
+        for a, b, v in json_objects(rest):
+            if (
+                isinstance(v, dict)
+                and ("tool" in v or "name" in v)
+                and ({"arguments", "args", "parameters"} & set(v) or "tool" in v)
+            ):
+                args = next((v[k] for k in ("arguments", "args", "parameters") if k in v), {})
+                _call(v.get("tool", v.get("name")), args, ans)
+            elif isinstance(v, dict) and "changes" in v:
+                _call("propose_changes", v, ans)
+            else:
+                continue
+            kept.append(rest[pos:a])
+            pos = b
+        rest = "".join(kept) + rest[pos:]
+    if not ans.calls and not ans.changes and not ans.errors:
+        _fenced(rest, ans, known_paths or set())
+    ans.text = rest.strip()[:8000]
+    if not ans.usable and not ans.errors and not ans.truncated:
+        ans.errors.append("the answer contains neither a tool call nor a change in the required format")
+    return ans
+
+
+def _block(b: EditBlock, ans: Answer) -> None:
+    if b.error:
+        ans.errors.append(f"{b.path}: {b.error}")
+    elif b.kind == "delete":
+        ans.changes.append({"path": b.path, "action": "delete"})
+    elif b.kind == "edit":
+        ans.changes.append({"path": b.path, "action": "edit", "edits": b.edits})
+    else:
+        ans.changes.append({"path": b.path, "action": "write", "content": b.content, "must_be_new": False})
+
+
+# ---- what the model is told ----------------------------------------------------------------------------------------
+def tool_help(names: list[str]) -> str:
+    out = []
+    for n in names:
+        t = TOOLS[n]
+        args = ", ".join(
+            f'"{k}": {"1" if v.get("type") == "integer" else chr(34) + "…" + chr(34)}' for k, v in t.args.items()
+        )
+        opt = [k for k in t.args if k not in t.required]
+        out.append(
+            f"<<<CALL {n} {{{args}}}>>>  {t.description}"
+            + (f" Optional: {', '.join(opt)}." if opt and t.required else "")
+        )
+    return "\n".join(out)
+
+
+def native_tools(names: list[str]) -> list[dict[str, Any]]:
+    """The same tools in the form that OpenAI-compatible servers expect."""
+    return [
+        {
+            "type": "function",
+            "function": {"name": n, "description": TOOLS[n].description, "parameters": TOOLS[n].schema()},
+        }
+        for n in names
+    ]

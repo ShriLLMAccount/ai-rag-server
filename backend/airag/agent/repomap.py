@@ -1,0 +1,819 @@
+"""A small map of a repository: files, what they define, what they import and which names they use.
+
+Python is parsed with the standard library's ``ast`` (``method = 'ast'``). Everything else is read with line patterns and marked
+``heuristic``: good enough to find a definition or a neighbour, not a parser. JSON, TOML and Markdown give keys and headings.
+
+Only files whose hash changed are read again. The map holds names, line numbers and first doc lines, not file contents.
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+import math
+import re
+import sqlite3
+import tomllib
+from collections import Counter, defaultdict
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from pathlib import PurePosixPath
+from typing import Any
+
+from ..core.redaction import is_secret_path, redact
+from ..db import Database, dumps, loads, now
+from ..workspace import safefs
+from ..workspace.service import WorkspaceService, sha256
+from .workcopy import SKIP_DIRS
+
+MAX_FILE_BYTES = 1_000_000
+MAX_SYMBOLS = 3000
+MAX_REFS = 6000
+
+LANGUAGES = {
+    ".py": "python",
+    ".pyi": "python",
+    ".js": "javascript",
+    ".mjs": "javascript",
+    ".cjs": "javascript",
+    ".jsx": "javascript",
+    ".ts": "typescript",
+    ".tsx": "typescript",
+    ".java": "java",
+    ".c": "c",
+    ".h": "c",
+    ".cc": "cpp",
+    ".cpp": "cpp",
+    ".hpp": "cpp",
+    ".cxx": "cpp",
+    ".sh": "shell",
+    ".bash": "shell",
+    ".json": "json",
+    ".yml": "yaml",
+    ".yaml": "yaml",
+    ".toml": "toml",
+    ".md": "markdown",
+    ".markdown": "markdown",
+    ".rst": "text",
+    ".txt": "text",
+    ".ini": "ini",
+    ".cfg": "ini",
+    ".sql": "sql",
+    ".html": "html",
+    ".css": "css",
+    ".go": "go",
+    ".rs": "rust",
+}
+_CODE = {"python", "javascript", "typescript", "java", "c", "cpp", "shell", "sql", "go", "rust"}
+_CONFIG = {"json", "yaml", "toml", "ini"}
+_CONFIG_NAMES = {
+    "dockerfile",
+    "makefile",
+    "cmakelists.txt",
+    "requirements.txt",
+    "setup.py",
+    "setup.cfg",
+    "tox.ini",
+    "procfile",
+}
+_TEST_PATH = re.compile(
+    r"(?:^|/)(?:tests?|__tests__|spec)/|(?:^|/)(?:test_[^/]+|conftest\.py|[^/]+_test\.\w+|[^/]+\.(?:test|spec)\.\w+|[^/]+Test\.java)$"
+)
+_WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]{1,80}")
+_PART = re.compile(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|\d+")
+
+
+@dataclass
+class Symbol:
+    name: str
+    qualname: str
+    kind: str
+    line: int
+    end_line: int
+    signature: str = ""
+    doc: str = ""
+
+
+@dataclass
+class FileMap:
+    path: str
+    language: str
+    role: str
+    method: str = "none"
+    error: str = ""
+    lines: int = 0
+    symbols: list[Symbol] = field(default_factory=list)
+    imports: list[str] = field(default_factory=list)
+    refs: list[tuple[str, int, str]] = field(default_factory=list)
+    words: list[str] = field(default_factory=list)
+
+
+def language_of(path: str) -> str:
+    name = path.rsplit("/", 1)[-1].lower()
+    if name in ("makefile", "dockerfile"):
+        return name
+    return LANGUAGES.get(PurePosixPath(name).suffix, "")
+
+
+def role_of(path: str, language: str) -> str:
+    name = path.rsplit("/", 1)[-1].lower()
+    if _TEST_PATH.search(path) and language in _CODE | {""}:
+        return "test"
+    if language in ("markdown", "text") and name not in _CONFIG_NAMES:
+        return "docs"
+    if language in _CONFIG or name in _CONFIG_NAMES or name.startswith("."):
+        return "config"
+    return "source" if language in _CODE | {"html", "css"} else "other"
+
+
+# ---- reading one file ----------------------------------------------------------------------------------------------
+def analyze(path: str, text: str) -> FileMap:
+    lang = language_of(path)
+    f = FileMap(path, lang, role_of(path, lang), lines=text.count("\n") + (not text.endswith("\n") if text else 0))
+    if lang == "python":
+        try:
+            _python(ast.parse(text), text, f)
+            f.method = "ast"
+        except (SyntaxError, ValueError, RecursionError, MemoryError) as exc:
+            f.error = f"line {getattr(exc, 'lineno', '?')}: {getattr(exc, 'msg', type(exc).__name__)}"[:200]
+            _patterns(text, f)
+    elif lang == "json":
+        _json(text, f)
+    elif lang == "toml":
+        _toml(text, f)
+    elif lang:
+        _patterns(text, f)
+    f.symbols, f.refs, f.imports = f.symbols[:MAX_SYMBOLS], f.refs[:MAX_REFS], sorted(set(f.imports))[:500]
+    f.words = _bag(text)
+    return f
+
+
+def _bag(text: str) -> list[str]:
+    """Distinct parts of the identifiers and words of a file ("parse_unified_diff" gives itself, parse, unified, diff)."""
+    out: Counter[str] = Counter()
+    for w in _WORD.findall(text[:400_000]):
+        out[w.lower()] += 1
+        if "_" in w or not w.islower():
+            for p in _PART.findall(w):
+                if len(p) > 2:
+                    out[p.lower()] += 1
+    return [w for w, _ in out.most_common(1500)]
+
+
+def _doc(node: Any) -> str:
+    d = ast.get_docstring(node, clean=True) or ""
+    return d.strip().split("\n", 1)[0][:160]
+
+
+def _signature(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
+    a = ast.unparse(node.args)
+    ret = f" -> {ast.unparse(node.returns)}" if node.returns else ""
+    return f"{'async ' if isinstance(node, ast.AsyncFunctionDef) else ''}def {node.name}({a}){ret}"[:400]
+
+
+def _python(tree: ast.Module, text: str, f: FileMap) -> None:
+    package = f.path.split("/")[:-1]
+
+    def imported(module: str | None, level: int, names: list[ast.alias]) -> None:
+        base = package[: len(package) - (level - 1)] if level else []
+        prefix = ".".join([*base, *([module] if module else [])])
+        mark = "/" if level else ""  # "/a.b": resolved from the file's own place
+        if module or not level:
+            f.imports.append(mark + prefix)
+        f.imports.extend(f"{mark}{prefix}.{n.name}" if prefix else f"{mark}{n.name}" for n in names if n.name != "*")
+
+    def visit(body: list[ast.stmt], prefix: str, inside: str) -> None:
+        for node in body:
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+                q = f"{prefix}{node.name}"
+                start = min([node.lineno, *(d.lineno for d in node.decorator_list)])
+                f.symbols.append(
+                    Symbol(
+                        node.name,
+                        q,
+                        "method" if inside == "class" else "function",
+                        start,
+                        node.end_lineno or start,
+                        _signature(node),
+                        _doc(node),
+                    )
+                )
+                visit(node.body, f"{q}.", "function")
+            elif isinstance(node, ast.ClassDef):
+                q = f"{prefix}{node.name}"
+                start = min([node.lineno, *(d.lineno for d in node.decorator_list)])
+                bases = ", ".join(ast.unparse(b) for b in node.bases)
+                f.symbols.append(
+                    Symbol(
+                        node.name,
+                        q,
+                        "class",
+                        start,
+                        node.end_lineno or start,
+                        f"class {node.name}({bases})" if bases else f"class {node.name}",
+                        _doc(node),
+                    )
+                )
+                visit(node.body, f"{q}.", "class")
+            elif isinstance(node, ast.Assign | ast.AnnAssign) and inside != "function":
+                for t in node.targets if isinstance(node, ast.Assign) else [node.target]:
+                    if isinstance(t, ast.Name):
+                        line = (text_lines[node.lineno - 1] if node.lineno <= len(text_lines) else "").strip()
+                        f.symbols.append(
+                            Symbol(
+                                t.id,
+                                f"{prefix}{t.id}",
+                                "field" if inside == "class" else "constant",
+                                node.lineno,
+                                node.end_lineno or node.lineno,
+                                redact(line)[0][:160],
+                            )
+                        )
+            elif isinstance(node, ast.If | ast.Try | ast.With):
+                visit([x for x in ast.iter_child_nodes(node) if isinstance(x, ast.stmt)], prefix, inside)
+
+    text_lines = text.split("\n")
+    visit(tree.body, "", "")
+    spans = sorted((s.line, s.end_line, s.qualname) for s in f.symbols if s.kind in ("function", "method", "class"))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            f.imports.extend(a.name for a in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            imported(node.module, node.level, node.names)
+        elif isinstance(node, ast.Call):
+            fn = node.func
+            name = fn.id if isinstance(fn, ast.Name) else fn.attr if isinstance(fn, ast.Attribute) else ""
+            if name:
+                f.refs.append((name, node.lineno, ""))
+            f.refs += [
+                (a.id, a.lineno, "")
+                for a in [*node.args, *(k.value for k in node.keywords)]
+                if isinstance(a, ast.Name)
+            ]
+        elif isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load):
+            f.refs.append((node.attr, node.lineno, ""))
+        elif isinstance(node, ast.ExceptHandler) and node.type is not None:
+            f.refs += [(x.id, x.lineno, "") for x in ast.walk(node.type) if isinstance(x, ast.Name)]
+        elif isinstance(node, ast.Raise) and isinstance(node.exc, ast.Name):
+            f.refs.append((node.exc.id, node.lineno, ""))
+        elif isinstance(node, ast.ClassDef):
+            f.refs += [(x.id, x.lineno, "") for b in node.bases for x in ast.walk(b) if isinstance(x, ast.Name)]
+    seen: set[tuple[str, int]] = set()
+    refs = []
+    for name, line, _ in f.refs:
+        if (name, line) not in seen:
+            seen.add((name, line))
+            refs.append((name, line))
+    refs.sort(key=lambda r: r[1])
+    f.refs = _within(refs, spans)
+
+
+def _within(refs: list[tuple[str, int]], spans: list[tuple[int, int, str]]) -> list[tuple[str, int, str]]:
+    """Adds the innermost definition around each use. Both lists are in the order of the lines."""
+    out, stack, i = [], [], 0
+    for name, line in refs:
+        while i < len(spans) and spans[i][0] <= line:
+            stack.append(spans[i])
+            i += 1
+        while stack and stack[-1][1] < line:
+            stack.pop()
+        out.append((name, line, stack[-1][2] if stack else ""))
+    return out
+
+
+_JS_DEF = re.compile(
+    r"^(?P<indent>\s*)(?:export\s+(?:default\s+)?)?(?:abstract\s+)?(?:(?P<fn>(?:async\s+)?function\s*\*?)\s+(?P<a>[\w$]+)|(?P<cls>class|interface|enum|type)\s+"
+    r"(?P<b>[\w$]+)|(?:const|let|var)\s+(?P<c>[\w$]+)\s*(?::[^=]+)?=\s*(?P<arrow>(?:async\s*)?(?:\([^)]*\)|[\w$]+)\s*(?::[^=]+)?=>|(?:async\s+)?function)?|"
+    r"(?:(?:public|private|protected|static|async|readonly|get|set)\s+)*(?P<m>[\w$]+)\s*\([^;{}]*\)\s*(?::[^{;]+)?\{\s*$)"
+)
+_JAVA_DEF = re.compile(
+    r"^\s*(?:(?:public|private|protected|static|final|abstract|synchronized|default)\s+)*(?:(?P<cls>class|interface|enum|record)\s+(?P<b>\w+)|"
+    r"(?:<[^>]+>\s*)?[\w<>\[\], .?]+\s+(?P<m>\w+)\s*\([^;{}]*\)\s*(?:throws [\w, .]+)?\{?\s*$)"
+)
+_C_DEF = re.compile(
+    r"^(?:(?:static|inline|extern|const|virtual|template<[^>]*>)\s+)*(?:(?P<cls>struct|class|enum|union|namespace)\s+(?P<b>\w+)\s*[^;]*\{?\s*$|"
+    r"[\w:<>*&,\s]+?[\s*&](?P<m>~?[\w:]+)\s*\([^;{}]*\)\s*(?:const\s*)?(?:noexcept\s*)?\{?\s*$)|^#define\s+(?P<d>\w+)"
+)
+_SH_DEF = re.compile(
+    r"^\s*(?:function\s+(?P<a>[\w-]+)\s*(?:\(\))?|(?P<b>[\w-]+)\s*\(\))\s*\{?|^(?:export\s+)?(?P<c>[A-Z][A-Z0-9_]+)="
+)
+_GO_DEF = re.compile(r"^(?:func\s+(?:\([^)]*\)\s*)?(?P<m>\w+)\s*[(\[]|type\s+(?P<b>\w+)\s+(?P<cls>\w+))")
+_RUST_DEF = re.compile(
+    r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+|unsafe\s+|const\s+)*(?:fn\s+(?P<m>\w+)|(?P<cls>struct|enum|trait|mod|type)\s+(?P<b>\w+))"
+)
+_SQL_DEF = re.compile(
+    r"^\s*CREATE\s+(?:TEMP\s+|UNIQUE\s+|VIRTUAL\s+)*(?P<cls>TABLE|VIEW|INDEX|TRIGGER|FUNCTION)\s+(?:IF\s+NOT\s+EXISTS\s+)?[\"`]?(?P<b>\w+)",
+    re.I,
+)
+_YAML_KEY = re.compile(r"^(?P<indent> *)(?:- )?(?P<k>[\w./-]+)\s*:(?:\s|$)")
+_INI_KEY = re.compile(r"^\[(?P<s>[^\]]+)\]|^(?P<k>[\w.-]+)\s*[=:]")
+_MD_HEAD = re.compile(r"^(#{1,6})\s+(\S.*?)\s*#*$")
+_IMPORT = {
+    "javascript": re.compile(r"(?:\bfrom\s+|\bimport\s*\(?\s*|\brequire\s*\(\s*)['\"]([^'\"\n]+)['\"]"),
+    "java": re.compile(r"^\s*import\s+(?:static\s+)?([\w.]+)\s*;", re.M),
+    "c": re.compile(r"^\s*#\s*include\s*[<\"]([^>\"\n]+)[>\"]", re.M),
+    "shell": re.compile(r"^\s*(?:source|\.)\s+[\"']?([^\s\"';&|]+)", re.M),
+    "python": re.compile(r"^\s*(?:from\s+([\w.]+)\s+import|import\s+([\w.]+))", re.M),
+    "go": re.compile(r"^\s*(?:import\s+)?(?:\w+\s+)?\"([\w./-]+)\"", re.M),
+    "rust": re.compile(r"^\s*(?:pub\s+)?(?:use|mod)\s+([\w:]+)", re.M),
+}
+_IMPORT["typescript"], _IMPORT["cpp"] = _IMPORT["javascript"], _IMPORT["c"]
+_DEFS = {
+    "javascript": _JS_DEF,
+    "typescript": _JS_DEF,
+    "java": _JAVA_DEF,
+    "c": _C_DEF,
+    "cpp": _C_DEF,
+    "shell": _SH_DEF,
+    "go": _GO_DEF,
+    "rust": _RUST_DEF,
+    "sql": _SQL_DEF,
+    "python": re.compile(r"^\s*(?:async\s+)?(?:def\s+(?P<m>\w+)|(?P<cls>class)\s+(?P<b>\w+))"),
+}
+_NO_NAME = {
+    "if",
+    "for",
+    "while",
+    "switch",
+    "catch",
+    "return",
+    "function",
+    "else",
+    "do",
+    "try",
+    "new",
+    "sizeof",
+    "constructor",
+    "throw",
+    "await",
+}
+_CALLED = re.compile(r"\b([A-Za-z_$][\w$]*)\s*\(")
+
+
+def _patterns(text: str, f: FileMap) -> None:
+    f.method = "heuristic"
+    lines = text.split("\n")
+    if f.language == "markdown":
+        heads, fence = [], False
+        for i, ln in enumerate(lines, 1):
+            if ln.lstrip().startswith(("```", "~~~")):
+                fence = not fence
+            elif not fence and len(ln) < 400 and (m := _MD_HEAD.match(ln)):
+                heads.append((i, len(m.group(1)), m.group(2)))
+        for n, (i, level, title) in enumerate(heads):
+            end = next((j - 1 for j, lv, _ in heads[n + 1 : n + 400] if lv <= level), len(lines))
+            f.symbols.append(Symbol(title[:200], title[:200], "heading", i, end, f"{'#' * level} {title}"[:200]))
+        return
+    if f.language in ("yaml", "ini"):
+        for i, ln in enumerate(lines, 1):
+            if len(ln) > 400:
+                continue
+            m = _YAML_KEY.match(ln) if f.language == "yaml" else _INI_KEY.match(ln)
+            if m and (f.language == "ini" or len(m.group("indent")) <= 4):
+                k = m.group("k") or m.group("s")
+                f.symbols.append(Symbol(k, k, "key", i, i, redact(ln.strip())[0][:160]))
+        return
+    pattern = _DEFS.get(f.language)
+    if pattern is not None:
+        found: list[tuple[int, str, str, str]] = []
+        for i, ln in enumerate(lines, 1):
+            if len(ln) > 400 or not (m := pattern.match(ln)):
+                continue
+            g = m.groupdict()
+            name = next((g[k] for k in ("a", "b", "c", "m", "d") if g.get(k)), "")
+            if not name or name in _NO_NAME:
+                continue
+            if g.get("cls"):
+                kind = "class"
+            elif g.get("d") or (g.get("c") and not g.get("arrow")):
+                if ln[:1] in " \t":
+                    continue  # a local variable
+                kind = "constant"
+            else:
+                kind = "function"
+            found.append((i, name, kind, ln.strip()[:200]))
+        for n, (i, name, kind, sig) in enumerate(found):
+            end = found[n + 1][0] - 1 if n + 1 < len(found) else len(lines)
+            f.symbols.append(
+                Symbol(
+                    name,
+                    name,
+                    kind,
+                    i,
+                    _block_end(lines, i, end) if kind != "constant" else i,
+                    redact(sig)[0].rstrip("{ "),
+                )
+            )
+        for i, ln in enumerate(lines, 1):
+            if len(ln) < 2000:
+                f.refs += [(n, i, "") for n in dict.fromkeys(_CALLED.findall(ln)) if n not in _NO_NAME]
+    if imp := _IMPORT.get(f.language):
+        f.imports = [next(x for x in (m if isinstance(m, tuple) else (m,)) if x) for m in imp.findall(text)]
+
+
+def _block_end(lines: list[str], start: int, limit: int) -> int:
+    """Last line of a ``{ … }`` block that begins at ``start``; ``limit`` if the brackets do not tell."""
+    depth, opened = 0, False
+    for i in range(start - 1, min(len(lines), start + 3000)):
+        for ch in lines[i][:2000]:
+            if ch == "{":
+                depth, opened = depth + 1, True
+            elif ch == "}":
+                depth -= 1
+        if opened and depth <= 0:
+            return i + 1
+        if not opened and i > start + 3:
+            break
+    return limit
+
+
+def _keys(value: Any, prefix: str, out: list[str], depth: int = 0) -> None:
+    if isinstance(value, dict):
+        for k, v in list(value.items())[:300]:
+            out.append(f"{prefix}{k}")
+            if depth < 2:
+                _keys(v, f"{prefix}{k}.", out, depth + 1)
+
+
+def _key_symbols(value: Any, text: str, f: FileMap) -> None:
+    names: list[str] = []
+    _keys(value, "", names)
+    lines = text.split("\n")
+    where: dict[str, int] = {}
+    for i, ln in enumerate(lines[:20_000], 1):
+        for w in re.findall(r"[\w.@/-]+", ln[:400]):
+            where.setdefault(w, i)
+    for q in names[:800]:
+        name = q.rsplit(".", 1)[-1]
+        f.symbols.append(Symbol(name, q, "key", where.get(name, 1), where.get(name, 1)))
+
+
+def _json(text: str, f: FileMap) -> None:
+    try:
+        _key_symbols(json.loads(text), text, f)
+        f.method = "ast"
+    except (ValueError, RecursionError) as exc:
+        f.error, f.method = f"invalid JSON: {str(exc)[:120]}", "heuristic"
+
+
+def _toml(text: str, f: FileMap) -> None:
+    try:
+        _key_symbols(tomllib.loads(text), text, f)
+        f.method = "ast"
+    except (ValueError, RecursionError) as exc:
+        f.error, f.method = f"invalid TOML: {str(exc)[:120]}", "heuristic"
+
+
+# ---- the stored map ------------------------------------------------------------------------------------------------
+class RepoMap:
+    def __init__(self, db: Database, ws: WorkspaceService, *, max_files: int = 20_000) -> None:
+        self.db = db
+        self.ws = ws
+        self.max_files = max_files
+
+    def update(self, project_id: str) -> dict[str, int]:
+        """Bring the map up to date. Blocking; run it in a thread."""
+        root = self.ws.ensure(project_id)
+        known = {
+            r["path"]: (r["sha256"], r["size"])
+            for r in self.db.query("SELECT path, sha256, size FROM repo_files WHERE project_id=?", (project_id,))
+        }
+        seen: set[str] = set()
+        stats = {"files": 0, "parsed": 0, "removed": 0, "skipped": 0}
+        batch: list[tuple[FileMap, str, int]] = []
+        for rel, typ, st in safefs.walk(root, max_entries=self.max_files * 3, skip_dirs=SKIP_DIRS):
+            if typ != "file" or is_secret_path(rel) or stats["files"] >= self.max_files:
+                continue
+            if st.st_size > MAX_FILE_BYTES:
+                stats["skipped"] += 1
+                continue
+            try:
+                data = safefs.read_file(root, rel, MAX_FILE_BYTES)
+            except (OSError, safefs.PathError):
+                continue
+            if b"\x00" in data[:8192]:
+                stats["skipped"] += 1
+                continue
+            stats["files"] += 1
+            seen.add(rel)
+            digest = sha256(data)
+            if known.get(rel, ("", 0))[0] == digest:
+                continue
+            batch.append((analyze(rel, data.decode("utf-8", "replace")), digest, len(data)))
+            stats["parsed"] += 1
+            if len(batch) >= 100:
+                self._store(project_id, batch)
+                batch = []
+        self._store(project_id, batch)
+        gone = [p for p in known if p not in seen]
+        if gone:
+            with self.db.tx() as c:
+                for p in gone:
+                    self._forget(c, project_id, p)
+            stats["removed"] = len(gone)
+        return stats
+
+    def _forget(self, c: sqlite3.Connection, project_id: str, path: str) -> None:
+        for table in ("repo_files", "repo_symbols", "repo_refs"):
+            c.execute(f"DELETE FROM {table} WHERE project_id=? AND path=?", (project_id, path))  # noqa: S608 - fixed names
+
+    def _store(self, project_id: str, batch: list[tuple[FileMap, str, int]]) -> None:
+        if not batch:
+            return
+        t = now()
+        with self.db.tx() as c:
+            for f, digest, size in batch:
+                self._forget(c, project_id, f.path)
+                c.execute(
+                    "INSERT INTO repo_files(project_id, path, sha256, size, lines, language, role, method, error, imports_json,"
+                    " words, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        project_id,
+                        f.path,
+                        digest,
+                        size,
+                        f.lines,
+                        f.language,
+                        f.role,
+                        f.method,
+                        f.error,
+                        dumps(f.imports),
+                        " ".join(f.words),
+                        t,
+                    ),
+                )
+                c.executemany(
+                    "INSERT INTO repo_symbols(project_id, path, name, qualname, kind, line, end_line, signature, doc)"
+                    " VALUES (?,?,?,?,?,?,?,?,?)",
+                    [
+                        (project_id, f.path, s.name, s.qualname, s.kind, s.line, s.end_line, s.signature, s.doc)
+                        for s in f.symbols
+                    ],
+                )
+                c.executemany(
+                    "INSERT INTO repo_refs(project_id, path, name, line, within) VALUES (?,?,?,?,?)",
+                    [(project_id, f.path, *r) for r in f.refs],
+                )
+
+    def copy_from(self, source: str, target: str) -> None:
+        """Start the map of a working copy with the map of its project (contents are compared by hash afterwards)."""
+        with self.db.tx() as c:
+            for table, cols in (
+                (
+                    "repo_files",
+                    "path, sha256, size, lines, language, role, method, error, imports_json, words, updated_at",
+                ),
+                ("repo_symbols", "path, name, qualname, kind, line, end_line, signature, doc"),
+                ("repo_refs", "path, name, line, within"),
+            ):
+                c.execute(f"DELETE FROM {table} WHERE project_id=?", (target,))  # noqa: S608 - fixed names
+                c.execute(
+                    f"INSERT INTO {table}(project_id, {cols}) SELECT ?, {cols} FROM {table} WHERE project_id=?",  # noqa: S608
+                    (target, source),
+                )
+
+    # -- questions ---------------------------------------------------------------------------------------------------
+    def files(self, project_id: str) -> list[dict[str, Any]]:
+        return [
+            dict(r)
+            for r in self.db.query(
+                "SELECT path, sha256, size, lines, language, role, method, error FROM repo_files WHERE project_id=? ORDER BY path",
+                (project_id,),
+            )
+        ]
+
+    def symbols(self, project_id: str, path: str) -> list[dict[str, Any]]:
+        return [
+            dict(r)
+            for r in self.db.query(
+                "SELECT name, qualname, kind, line, end_line, signature, doc FROM repo_symbols"
+                " WHERE project_id=? AND path=? ORDER BY line, id",
+                (project_id, path),
+            )
+        ]
+
+    def find_symbol(self, project_id: str, name: str, limit: int = 30) -> list[dict[str, Any]]:
+        """Definitions of a name; "Class.method" and a wrong upper/lower case are understood."""
+        q = "SELECT path, name, qualname, kind, line, end_line, signature, doc FROM repo_symbols WHERE project_id=? AND "
+        last = re.split(r"[.:#]+", name.strip().strip("()"))[-1]
+        rows = self.db.query(q + "name=? LIMIT 200", (project_id, last)) or self.db.query(
+            q + "name=? COLLATE NOCASE LIMIT 200", (project_id, last)
+        )
+        order = {"class": 0, "function": 0, "method": 1, "constant": 2, "field": 3, "key": 4, "heading": 5}
+        full = [r for r in rows if r["qualname"].endswith(name.strip().strip("()").replace("::", "."))]
+        return [
+            dict(r)
+            for r in sorted(full or rows, key=lambda r: (order.get(r["kind"], 9), r["path"], r["line"]))[:limit]
+        ]
+
+    def references(self, project_id: str, name: str, limit: int = 60) -> list[dict[str, Any]]:
+        last = re.split(r"[.:#]+", name.strip().strip("()"))[-1]
+        return [
+            dict(r)
+            for r in self.db.query(
+                "SELECT path, line, within FROM repo_refs WHERE project_id=? AND name=? ORDER BY path, line LIMIT ?",
+                (project_id, last, limit),
+            )
+        ]
+
+    def graph(self, project_id: str) -> Graph:
+        return Graph(self.db, project_id)
+
+    def outline(self, project_id: str, path: str, *, docs: bool = True) -> str:
+        """The definitions of a file, one per line, with line numbers."""
+        out = []
+        for s in self.symbols(project_id, path):
+            if s["kind"] == "field" or (s["kind"] in ("function", "method") and s["qualname"].count(".") > 1):
+                continue
+            depth = s["qualname"].count(".") if s["kind"] not in ("key", "heading", "constant") else 0
+            text = s["signature"] or s["qualname"]
+            out.append(f"{'  ' * depth}{s['line']}: {text}" + (f"  # {s['doc']}" if docs and s["doc"] else ""))
+        return "\n".join(out)
+
+
+_DOTTED = re.compile(r"(?<![\w./])[A-Za-z_]\w{2,}(?:\.[A-Za-z_]\w+)+(?![\w/.])")
+# Words of a request that say nothing about which file it is about.
+COMMON = frozenset(
+    """a an and any are as at be been being but by can could do does done each else every for from has have having how if in into is it its
+ just like make makes more most must need needs new no not now of on one only or other our out over same should so some such than that the their them then
+ there these they this those to too under until up use used uses using very was way we were what when where which while who why will with without would you
+ your add added adds change changed changes code correct create error file files fix function get give implement line lines please project return returns
+ right set show step sure task test tests text update value values want work works wrong write""".split()
+)
+
+
+class Graph:
+    """Imports between the files of one project, resolved to paths."""
+
+    def __init__(self, db: Database, project_id: str) -> None:
+        self.db = db
+        self.project_id = project_id
+        rows = db.query(
+            "SELECT path, role, language, imports_json, words FROM repo_files WHERE project_id=?", (project_id,)
+        )
+        self.role = {r["path"]: r["role"] for r in rows}
+        self.language = {r["path"]: r["language"] for r in rows}
+        self._words = {r["path"]: r["words"] for r in rows}
+        self._modules: dict[str, list[str]] = defaultdict(list)
+        self._names: dict[str, list[str]] = defaultdict(list)
+        for p in self.role:
+            self._names[p.rsplit("/", 1)[-1]].append(p)
+            if self.language[p] in ("python", "java"):
+                parts = p.rsplit(".", 1)[0].split("/")
+                if parts[-1] == "__init__":
+                    parts.pop()
+                for i in range(len(parts)):
+                    self._modules[".".join(parts[i:])].append(p)
+        self.imports: dict[str, set[str]] = {}
+        self.imported_by: dict[str, set[str]] = defaultdict(set)
+        for r in rows:
+            targets = {
+                t for name in loads(r["imports_json"], []) if (t := self._resolve(r["path"], name)) and t != r["path"]
+            }
+            self.imports[r["path"]] = targets
+            for t in targets:
+                self.imported_by[t].add(r["path"])
+
+    def _resolve(self, path: str, name: str) -> str:
+        lang = self.language[path]
+        here = path.rsplit("/", 1)[0] if "/" in path else ""
+        if lang in ("python", "java"):
+            fixed = name.startswith("/")
+            name = name.lstrip("/")
+            for cut in (name, name.rsplit(".", 1)[0] if "." in name else ""):
+                found = self._modules.get(cut, []) if cut else []
+                if fixed:
+                    found = [
+                        p for p in found if p.rsplit(".", 1)[0].removesuffix("/__init__") == cut.replace(".", "/")
+                    ]
+                if len(found) == 1 or (found and all(len(p) >= len(found[0]) for p in found)):
+                    return found[0]
+                if found:
+                    return min(found, key=lambda p: (-_common(p, path), len(p), p))
+            return ""
+        if name.startswith("."):
+            base = _join(here, name)
+            for cand in (
+                base,
+                *(base + e for e in (".js", ".ts", ".tsx", ".jsx", ".mjs", ".cjs", "/index.js", "/index.ts")),
+                re.sub(r"\.js$", ".ts", base),
+            ):
+                if cand in self.role:
+                    return cand
+            return ""
+        found = [p for p in self._names.get(name.rsplit("/", 1)[-1], []) if p.endswith(name)]
+        return min(found, key=lambda p: (-_common(p, path), len(p), p)) if found else ""
+
+    def tests_for(self, path: str) -> list[str]:
+        """Test files that import a file, or that are named after it."""
+        stem = path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+        direct = {p for p in self.imported_by.get(path, ()) if self.role[p] == "test"}
+        named = {
+            p
+            for p, r in self.role.items()
+            if r == "test"
+            and re.fullmatch(
+                rf"(?:test_)?{re.escape(stem)}(?:_tests?|\.test|\.spec|Test)?", p.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+            )
+            and p != path
+        }
+        return sorted(direct | named, key=lambda p: (p not in named, p not in direct, p))
+
+    def rank(self, text: str, limit: int = 12) -> list[tuple[str, float, str]]:
+        """Files that a task is probably about: ``(path, score, why)``. Names and paths in the task count most, then rare
+        words, then the neighbours of what was found."""
+        words = {w.lower() for w in _WORD.findall(text)} - COMMON
+        for w in _WORD.findall(text):
+            if "_" in w or not w.islower():
+                words |= {p.lower() for p in _PART.findall(w) if len(p) > 2}
+        idents = {
+            w
+            for w in _WORD.findall(text)
+            if "_" in w or re.search(r"[a-z][A-Z]", w) or f"{w}(" in text or f"`{w}" in text
+        }
+        idents |= {part for m in _DOTTED.findall(text) for part in m.split(".")}  # Orders.add, module.function
+        score: dict[str, float] = defaultdict(float)
+        why: dict[str, str] = {}
+
+        def add(p: str, s: float, reason: str) -> None:
+            score[p] += s
+            why.setdefault(p, reason)
+
+        for p in self.role:
+            name = p.rsplit("/", 1)[-1]
+            if re.search(rf"(?<![\w/.-]){re.escape(p)}(?![\w/-])", text):
+                add(p, 30, "named in the task")
+            elif len(name) > 4 and re.search(rf"(?<![\w.-]){re.escape(name)}(?![\w-])", text):
+                add(p, 12, "file name in the task")
+        for ident in list(idents)[:40]:
+            hits = self.db.query(
+                "SELECT DISTINCT path, kind FROM repo_symbols WHERE project_id=? AND name=?", (self.project_id, ident)
+            )
+            for r in hits[:10]:
+                add(
+                    r["path"],
+                    (8 if r["kind"] in ("function", "class", "method") else 4) / max(1, len(hits)) ** 0.5,
+                    f"defines {ident}",
+                )
+        n = len(self._words) or 1
+        bags = {p: set(w.split()) for p, w in self._words.items()}
+        df = Counter(w for b in bags.values() for w in words & b)
+        for p, b in bags.items():
+            common = words & b
+            if common:
+                s = sum(math.log(1 + n / df[w]) for w in common) / (1 + math.log(1 + len(b)) / 4)
+                s *= {"docs": 0.5, "config": 0.4, "other": 0.3, "test": 0.8}.get(self.role[p], 1.0)
+                add(p, s, "shares words with the task: " + ", ".join(sorted(common, key=lambda w: df[w])[:4]))
+        best = sorted(score, key=lambda p: (-score[p], p))[:5]
+        for p in best:
+            for t in self.tests_for(p)[:3]:
+                add(t, 0.5 * score[p], f"tests {p}")
+            for t in sorted(self.imports.get(p, ()))[:8]:
+                add(t, 0.15 * score[p], f"used by {p}")
+        return [(p, round(score[p], 2), why[p]) for p in sorted(score, key=lambda p: (-score[p], p))[:limit]]
+
+
+def _common(a: str, b: str) -> int:
+    n = 0
+    for x, y in zip(a.split("/"), b.split("/"), strict=False):
+        if x != y:
+            break
+        n += 1
+    return n
+
+
+def _join(base: str, rel: str) -> str:
+    parts = [p for p in base.split("/") if p]
+    for p in rel.split("/"):
+        if p == "..":
+            if parts:
+                parts.pop()
+        elif p not in ("", "."):
+            parts.append(p)
+    return "/".join(parts)
+
+
+def search_text(
+    ws: WorkspaceService, project_id: str, paths: Iterable[str], query: str, *, limit: int = 60, context: int = 0
+) -> tuple[list[dict[str, Any]], bool]:
+    """Lines that contain ``query`` (a plain text; case counts only if it contains upper case). Returns also whether more exist."""
+    root = ws.ensure(project_id)
+    exact = query != query.lower()
+    out: list[dict[str, Any]] = []
+    for p in paths:
+        try:
+            data = safefs.read_file(root, p, MAX_FILE_BYTES)
+        except (OSError, safefs.PathError):
+            continue
+        if b"\x00" in data[:8192]:
+            continue
+        text = data.decode("utf-8", "replace")
+        if query not in text and (exact or query not in text.lower()):
+            continue
+        lines = text.split("\n")
+        for i, ln in enumerate(lines, 1):
+            if query in ln or (not exact and query in ln.lower()):
+                if len(out) >= limit:
+                    return out, True
+                out.append({"path": p, "line": i, "text": redact(ln.strip())[0][:240]})
+    return out, False

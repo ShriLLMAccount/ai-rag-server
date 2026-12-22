@@ -173,7 +173,7 @@ def list_tasks(request: Request, project_id: str | None = None, user: User = Dep
 @router.post("/tasks")
 def create_task(body: TaskBody, request: Request, user: User = Depends(current_user)) -> dict:
     ctx = get_ctx(request)
-    if body.project_id and not ctx.db.one("SELECT 1 FROM projects WHERE id=? AND owner_id=?",
+    if body.project_id and not ctx.db.one("SELECT 1 FROM projects WHERE id=? AND owner_id=? AND kind='user'",
                                           (body.project_id, user.id)):
         raise HTTPException(status_code=404, detail="project not found")
     tid = new_id("tr_")
