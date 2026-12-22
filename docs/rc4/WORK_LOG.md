@@ -56,3 +56,19 @@ found in 2 of 6 cases (now 4) because both passages had to use the question's wo
 **Tests.** 781 passed, 2 skipped (sandbox image not available here), browser walkthrough passed.
 **Provider review.** See MODEL_COMPATIBILITY.md. Fixed: two Gemini finish reasons, OpenRouter's `error` and `content_filter`
 endings (were stored as complete answers), Ollama's `think`.
+
+## 6. Second review and its corrections (commit `6cce701`)
+
+**Objective.** Have the RC4 changes attacked by contexts that did not write them, before anything is measured on the
+held-out split. **Areas.** Grounding rules (reviewer A), application, providers, browser (reviewer B).
+**Result.** 15 and 13 findings, all reproduced, all corrected (INDEPENDENT_REVIEW.md, "Second review").
+**Problems on the way.**
+
+* The first version of the stricter check withheld true sentences ("the Skerry 11 weighs 61 kg" next to an answer about the
+  Skerry 14) and took "1200 euros" after "Hull" for a series name. A list of 58 right and wrong pairs decides now; it is a test.
+* Two searches in the check grew with the square of the text. Hostile input of 85,000 characters now takes 0.8 s.
+* The browser walkthrough failed once and passed four times. The screenshots of the failed run showed the chat page drawn
+  twice: a race in the router, present since RC1. Fixed, with a step that fails on the old code.
+
+**Effect on recorded development drafts** (168): shown right answers 34 → 33, shown wrong answers 20 → 18.
+**Tests.** 880 passed, 2 skipped (sandbox image not available here), both browser walkthroughs passed.

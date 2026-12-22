@@ -188,6 +188,12 @@ need (Admin → Workers).
   operations, worker enrollment).
 * **Upgrades:** take a backup, `git pull`, `docker compose build`, `docker compose up -d`.
   Database migrations are forward-only and checksummed; they run at startup.
+* **After an upgrade from 0.1.0rc3 or older, update every project's index once** (Code → Index → *Update index*, or the
+  command below). Documents are rebuilt one by one, search keeps working meanwhile, and an interrupted run continues where
+  it stopped. Until then the interface says that the index is old. This matters beyond quality: older versions stored
+  parts of long private keys in the index. RC4 removes such parts from everything it reads, but only the rebuild removes
+  them from the database. Backups made before still contain them. With a provider for embeddings, the rebuild sends all
+  document text to it again.
 * **Re-index:** `docker compose exec app airag reindex [--project <id>] [--force]`.
 
 ## 7. What not to do

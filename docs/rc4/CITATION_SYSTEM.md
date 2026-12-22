@@ -20,7 +20,8 @@ For each source given to the model: number, `document_id`, `document_sha256`, `p
 
 For the answer (`messages.grounding_json`): mode, outcome, reason, the checked statements with their position, status,
 confirming passages (literal text and lines) and issues; the statements that were withheld; conflicts; notices (outdated
-source, instructions found in a source); marker states in order; and the duration of the check.
+source, instructions found in a source); for every marker its number, state and position in the text; and the duration of
+the check.
 
 Line numbers appear only where the document's lines are known. Text extracted from PDF, DOCX or HTML has none, and PDF
 passages name a page only if the whole passage is on it. Nothing in a citation comes from the model except the number, and
@@ -28,8 +29,10 @@ the number is checked.
 
 ## Markers
 
-* `[1]`, `[1, 3]`, `[2-4]` and `[source 1]` are understood; other bracket styles (`【1】`) are counted as malformed. Array
-  indexes and links are not mistaken for markers.
+* `[1]`, `[1, 3]`, `[2-4]`, `[source 1]` and `84 kg[1]` are understood; other bracket styles (`【1】`) are counted as
+  malformed. Array indexes (`x[1]`, `row[1] = 5`) and links are not mistaken for markers.
+* The browser does not look for markers in a checked answer. It draws those the server reports, at their positions, so a
+  mark cannot slip to the next sentence.
 * A number without a source is shown as invalid and never linked.
 * In strict mode the application places the markers: each kept sentence carries the numbers of the passages that confirmed
   it, whatever the model wrote. In assisted mode the model's markers stay where they are, each with its state.
@@ -49,8 +52,8 @@ still there, with its present lines); `changed` (the passage is gone); `deleted`
 
 ## Limits
 
-* The check compares words, numbers and names. It confirms a sentence that reuses a passage's words but twists its
-  meaning, and does not recognise a correct paraphrase in completely different words (shown as *uncertain*).
+* The check compares facts and words. It can confirm a sentence that reuses a passage's words but twists its meaning (roles
+  swapped within one sentence, "from 17:00 to 08:30" for "from 08:30 to 17:00"), and does not recognise a correct paraphrase in completely different words (shown as *uncertain*).
 * Assisted mode marks statements from general knowledge as *not found in the documents*. That is not a verdict on their truth.
 * Conflicts are found only between numbers that count the same thing, in passages that both match the question. On the
   development split that finds 4 of 6; contradictions in words, or between a date and a duration, are not noticed.

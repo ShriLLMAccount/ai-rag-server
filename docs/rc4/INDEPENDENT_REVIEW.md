@@ -61,3 +61,61 @@ were reproduced. RC3's statement that GitHub Actions had not run was out of date
 * Editing a provider's configuration while it is streaming closes its connection; that answer ends as `interrupted`.
 * The conversation inherits the highest classification of data it has used until a new conversation is started. That is
   deliberate: a finer rule would have to decide which old sentences are still sensitive.
+
+# Second review: the RC4 changes themselves
+
+After the grounding modes were in place (commit `3793396`), two more agent contexts reviewed the RC4 code against RC3: one
+the grounding rules, one the application, the providers and the browser. They had not written the code and saw no
+evaluation results. They are agents of the same kind as the author, so this is a **separate-context review**, not an
+independent audit. Every finding was reproduced with a script before it was accepted, and all were corrected **before** the
+held-out measurement of RC4.
+
+## Grounding rules
+
+The main finding: a value counted as evidence as soon as it stood *near* the right words. Statements that differ from the
+source in one detail were confirmed.
+
+| Confirmed wrongly before | Example (source → statement) | Now |
+|---|---|---|
+| value of a neighbour | "The Skerry 11 weighs 61 kg. The Skerry 14 weighs 84 kg." → "The Skerry 14 weighs 61 kg" | every number belongs to the thing its own sentence, list item or row names |
+| roles of two people swapped | "Ines runs the workshop. Peter looks after the boats." → "Peter runs the workshop" | the same for names |
+| wrong column, also in tables without outer pipes | length 4.27 → "weighs 4.27 kg" | the value's column must fit the statement |
+| other unit, date, weekday, half of the day, sign | "45 seconds" → "45 minutes"; "5 June" → "5 July"; "-18 °C" → "18 °C" | quantities are compared with their unit (`grounding/quantities.py`) |
+| negation and bounds | "not allowed" → "allowed"; "under 16" → "over 16" | `grounding/polarity.py` |
+| number or name taken from the question | "Does it close at 18:00?" → "Yes, at 18:00" | what only the question says is no evidence |
+| invented name at the start of a sentence, number words ("one mast"), numbers in code blocks, labels ("Note: designed by …") | | checked like everything else |
+
+Also corrected: "The guarantee does not cover batteries" was taken for a refusal; equal values in another notation
+(`£2.4 million`, `4,27 m`, `two hundred`) were not recognised; parallel sentences about different things were reported as a
+conflict; a half surrogate pair in a model's JSON made the answer impossible to store; citation scanning was quadratic.
+The **grading script** counted "The sources do not say … It was built in 1931." as a correct abstention; it is now its own
+outcome (EVALUATION_METHODOLOGY.md).
+
+Tests: `tests/unit/test_grounding_facts.py` holds a right and a wrong variant for nearly every line above.
+
+## Application, providers, browser
+
+| Id | Severity | Observed | Correction |
+|---|---|---|---|
+| B1 | High | The browser found citations with its own pattern and matched the results by order. One that only one side recognised (`kg[1]`, `[source 1]`) shifted all later marks: a wrong statement could be shown as confirmed | The server sends the position of each checked citation; the browser marks exactly those |
+| B2 | High, RC4 regression | Every follow-up turn parsed and redacted all earlier attachments completely, on the event loop: 5 s for four files of 4.8 MB, with every other request waiting | Worker thread; cut to what the prompt can hold before redaction; recent texts cached |
+| B3 | High (privacy, already in RC3) | "Local providers only" did not cover the embedding of the question: with a cloud embedding model it left the computer | The embedding is skipped and the diagnostics say so; keyword search still runs |
+| B4 | High (privacy, already in RC3) | After an upgrade, private keys stored in pieces by RC3 (R4-03) stayed searchable until someone re-indexed, and nothing said so | Pieces of keys are removed from everything read from an old index; the interface asks for an index update |
+| B5 | Medium | A worker pool stored the unchecked strict draft in `inference_jobs` for seven days | The job keeps only the length; migration 0005 empties old rows |
+| B6 | Medium | An error body was shown as it came. Some servers put the rejected text in it (`failed_generation`) | Only the message and code are used, and such an error counts as a refused schema |
+| B7 | Medium (privacy) | For answers written by RC3, deleting a sensitive attachment made the conversation less restricted | The recorded classification of the turn counts |
+| B8 | Medium | The rebuild after an upgrade started over when it was interrupted | The chunk format is recorded per document |
+| B9 | Medium-low | A crash during a notebook export lost the strict mode; the later import was stored unchecked | The mode is stored before the export |
+| B10 | Low-medium | An imported answer that was cut off did not say so | `finish_reason` is stored |
+| B11 | Low | A renamed file was reported as deleted | Recognised by its content |
+| B12 | Low, RC4 regression | Ollama ignored `generation.num_ctx` | Read again |
+| B13 | Low | The documentation said withheld text is never stored; the report contains it on purpose | Documentation corrected |
+
+Found while testing the corrections, already in RC3: **two navigations in quick succession drew a view twice** (for example a
+link opened right after signing in), with two message boxes. Navigations now run one after the other.
+
+Tests: `tests/integration/test_rc4_second_review.py`, `tests/e2e/grounding_walk.cjs`.
+
+The reviewer also checked and found sound: cancelling a strict answer, normal strict notebook import, migration of an RC3
+database, the old `use_retrieval` switch, classification of RC4 answers, fallback, regenerate, and (by reading) the
+escaping of model output. Not covered: screen readers, and restoring an RC3 backup in RC4.

@@ -27,7 +27,7 @@ checked when they arrive.
 question ─► search ─► can the project answer at all? ─ no ─► reason (no model call)
                               │ yes
                               ▼
-                 model writes a draft as JSON: {quote, answer}              kept in memory, never stored or sent
+                 model writes a draft as JSON: {quote, answer}              kept in memory while it is unchecked
                               ▼
                  locate the copied quote in the sources (whole words)
                               ▼
@@ -40,6 +40,10 @@ question ─► search ─► can the project answer at all? ─ no ─► reaso
                  confirming source     The closest passage is: > quote [n]"          and the closest passages in the details
 ```
 
+The raw draft is never stored, streamed or logged. Sentences that failed the check are part of the report of the finished
+answer: the details panel shows them under "Withheld", with the reason, and the JSON export contains them. They are never
+part of the answer, its Markdown export or the history of later turns.
+
 1. **Before the model** (`core/chat.py: _precheck`). No project, no indexed documents, no search result, or a code in the
    question (`HL-4120`) that occurs in no document: answered by the application without using a model.
 2. **The draft** (`grounding/draft.py`). The model gets numbered sources and is asked for one copied passage and a short
@@ -48,9 +52,15 @@ question ─► search ─► can the project answer at all? ─ no ─► reaso
    accepts broken, truncated and plain-text output, because a schema is a wish and not a guarantee.
 3. **The check** (`grounding/verify.py`), for each sentence:
    * Do its numbers, codes and names occur in the sources at all? An invented value fails here.
-   * Does one passage state them **about the thing asked for**? The price of the *Skerry 11* does not confirm a sentence
-     about the *Skerry 14*; in a table, the value must stand in the column that was asked for; a question about the 2.7 m
-     oars is not answered by the 2.4 m ones. Evidence may take two steps ("HL-5032 comes from Larch Ledger", "Larch Ledger
+     What only the question says is no evidence either ("Does it close at 18:00?" – "Yes, at 18:00").
+   * Does one passage state each of them **about the same thing**? A value belongs to what its own sentence, list item, table
+     row and column name. The weight of the *Skerry 11* does not confirm a sentence about the *Skerry 14*, not even if both
+     stand in one line; a length does not confirm a weight; a question about the 2.7 m oars is not answered by the 2.4 m
+     ones. If another passage of the same document fits the sentence better and gives another value, that one counts.
+   * Quantities are compared with their unit: 14 days are 2 weeks, 45 seconds are not 45 minutes, 5 p.m. is 17:00, and
+     `£2.4 million`, `4,27 m` and `two hundred` are the numbers they mean (`quantities.py`).
+   * Does the sentence deny what the passage says, or turn a bound around ("under 16" / "over 16")? (`polarity.py`)
+   * Evidence may take two steps ("HL-5032 comes from Larch Ledger", "Larch Ledger
      belongs to Team Sedge") if a full name or code links the passages; then both are cited.
    * Do the remaining words of the sentence occur around that passage?
    * Correct calculations written out in the answer (`61 + 84 = 145`) count if the inputs are in the sources.

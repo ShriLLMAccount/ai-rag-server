@@ -9,7 +9,7 @@ For the next person or agent. Status and next step: [CURRENT_STATE.md](CURRENT_S
 | Topic | Code | Document |
 |---|---|---|
 | answer modes, precheck, drafting, streaming | `backend/airag/core/chat.py`, `core/prompt.py`, `grounding/modes.py` | [GROUNDING_ARCHITECTURE.md](GROUNDING_ARCHITECTURE.md) |
-| draft → checked answer | `grounding/answer.py` (start here: `ground`), `draft.py`, `verify.py`, `relevance.py` | the same |
+| draft → checked answer | `grounding/answer.py` (start here: `ground`), `draft.py`, `verify.py`, `quantities.py`, `polarity.py`, `relevance.py` | the same |
 | sources, sentences, outdated, injected text | `grounding/evidence.py`, `conflicts.py`, `text.py` | [CITATION_SYSTEM.md](CITATION_SYSTEM.md) |
 | evidence panel | `frontend/static/js/evidence.js`, `chat.js` | the same |
 | evaluation | `scripts/grounding_*.py`, `tests/fixtures/grounding_eval/` | [EVALUATION_METHODOLOGY.md](EVALUATION_METHODOLOGY.md) |

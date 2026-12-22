@@ -3,6 +3,7 @@
 
     python scripts/bench_scale.py --docs 100,1000,3000,10000 [--tree /path/to/rc3] [--json out.json]
     python scripts/bench_scale.py --vectors 100000 --dim 768          # memory and time of a large embedding cache
+    python scripts/bench_scale.py --turns 10,200,1000                 # the application's share of a chat turn
 
 Every size runs in its own process, so the peak memory belongs to that size alone. The corpus is generated from a fixed
 seed: Markdown pages, Python modules and configuration files with shared vocabulary, about 1.5 KB each. Numbers describe
@@ -174,6 +175,80 @@ def vectors(tree: Path, n: int, dim: int) -> dict[str, Any]:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def conversations(tree: Path, turns: int) -> dict[str, Any]:
+    """Time of a chat turn without the model: search, prompt, check, storage. The provider answers at once with one
+    sentence, so this is what the application adds. ``turns``: earlier questions in the conversation."""
+    sys.path.insert(0, str(tree / "backend"))
+    sys.path.insert(0, str(ROOT / "tests"))
+    from concurrent.futures import ThreadPoolExecutor
+
+    from fastapi.testclient import TestClient
+
+    from airag.api.app import create_app
+    from airag.config import load_settings
+    from airag.core.context import build_context
+    from airag.db import new_id
+    from fixtures.scripted_provider import install
+
+    logging.disable(logging.WARNING)
+    tmp = Path(tempfile.mkdtemp(prefix="airag-chat-"))
+    out: dict[str, Any] = {"earlier_turns": turns}
+    try:
+        ctx = build_context(load_settings(env={"AIRAG_DATA_DIR": str(tmp / "data"), "AIRAG_LOG_LEVEL": "ERROR",
+                                               "AIRAG_ALLOWED_HOSTS": "testserver", "AIRAG_API_RATE_PER_MINUTE": "100000"}))
+        ctx.auth.create_user("bench", "synthetic-password-1234")
+        install(ctx, "llm", ["The lantern limit is limited to 45 units [1]."])
+        with TestClient(create_app(ctx, background=False), base_url="http://testserver") as c:
+            c.headers["X-CSRF-Token"] = c.post("/api/auth/login", json={
+                "username": "bench", "password": "synthetic-password-1234"}).json()["csrf_token"]
+            pid = c.post("/api/projects", json={"name": "bench"}).json()["id"]
+            write_corpus(ctx.settings.workspaces_dir / pid, 1000)
+            c.post(f"/api/projects/{pid}/index")
+
+            def conversation(settings: dict[str, Any]) -> str:
+                return str(c.post("/api/conversations", json={"project_id": pid, "provider_id": "llm",
+                                                              "settings": settings}).json()["id"])
+
+            def turn(cid: str, i: int, times: list[float]) -> None:
+                t0 = time.monotonic()
+                r = c.post(f"/api/conversations/{cid}/messages", json={
+                    "content": f"What is the {WORDS[i % len(WORDS)]} limit of the lantern rules?", "stream": False})
+                times.append((time.monotonic() - t0) * 1000)
+                if r.status_code != 200 or r.json()["status"] != "complete":
+                    raise RuntimeError(r.text[:300])
+
+            new = "grounding" in {r["name"].removesuffix("_json") for r in ctx.db.query("PRAGMA table_info(messages)")}
+            for mode in ("assisted", "strict") if new else ("rc3",):
+                cid = conversation({"grounding": mode} if new else {})
+                turn(cid, 0, [])
+                # Copies of a real stored turn, so that the earlier messages carry sources (and reports) like real ones.
+                rows = [dict(r) for r in ctx.db.query("SELECT * FROM messages WHERE conversation_id = ? ORDER BY rowid", (cid,))]
+                with ctx.db.tx() as db:
+                    for i in range(1, turns):
+                        for r in rows:
+                            row = {**r, "id": new_id("m_"), "created_at": r["created_at"] + i * 1e-4}
+                            db.execute(f"INSERT INTO messages({','.join(row)}) VALUES ({','.join('?' * len(row))})",  # noqa: S608
+                                       tuple(row.values()))
+                times: list[float] = []
+                for i in range(15):
+                    turn(cid, i, times)
+                t0 = time.monotonic()
+                size = len(c.get(f"/api/conversations/{cid}").content)
+                out[mode] = {"turn_ms": {"p50": pct(times, 0.5), "p95": pct(times, 0.95)},
+                             "open_ms": round((time.monotonic() - t0) * 1000, 1), "open_mb": round(size / 1e6, 2)}
+            chats = [conversation({}) for _ in range(8)]
+            times = []
+            t0 = time.monotonic()
+            with ThreadPoolExecutor(8) as ex:
+                list(ex.map(lambda k: [turn(chats[k], i, times) for i in range(8)], range(8)))
+            out["8_chats_at_once"] = {"p50_ms": pct(times, 0.5), "p95_ms": pct(times, 0.95),
+                                      "turns_per_s": round(len(times) / (time.monotonic() - t0), 1)}
+        out["peak_rss_mb"] = peak_mb()
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return out
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--tree", default=str(ROOT))
@@ -182,11 +257,29 @@ def main() -> int:
     ap.add_argument("--dim", type=int, default=768)
     ap.add_argument("--repeat", type=int, default=1, help="median of this many runs is printed; all are in --json")
     ap.add_argument("--json", default="")
+    ap.add_argument("--turns", default="")
+    ap.add_argument("--one-chat", type=int, default=0, help=argparse.SUPPRESS)
     ap.add_argument("--one", type=int, default=0, help=argparse.SUPPRESS)
     a = ap.parse_args()
     tree = Path(a.tree).resolve()
     if a.one:
         print(json.dumps(asyncio.run(one_size(tree, a.one))))
+        return 0
+    if a.one_chat:
+        print(json.dumps(conversations(tree, a.one_chat)))
+        return 0
+    if a.turns:
+        chats = []
+        for n in a.turns.split(","):
+            p = subprocess.run([sys.executable, "-W", "ignore", __file__, "--tree", str(tree), "--one-chat", n],
+                               capture_output=True, text=True, env=os.environ | {"PYTHONDONTWRITEBYTECODE": "1"})
+            if p.returncode:
+                print(p.stderr[-2000:], file=sys.stderr)
+                return 1
+            chats.append(json.loads(p.stdout.splitlines()[-1]))
+            print(json.dumps(chats[-1]), flush=True)
+        if a.json:
+            Path(a.json).write_text(json.dumps({"tree": tree.name, "runs": chats}, indent=1) + "\n")
         return 0
     if a.vectors:
         r = vectors(tree, a.vectors, a.dim)
