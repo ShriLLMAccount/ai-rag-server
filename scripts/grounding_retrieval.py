@@ -120,7 +120,7 @@ async def run(a: argparse.Namespace) -> dict[str, Any]:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--tree", default=str(ROOT))
-    ap.add_argument("--split", choices=["dev", "heldout"], default="dev")
+    ap.add_argument("--split", choices=["dev", "dev2", "heldout"], default="dev")
     ap.add_argument("--embed-url", default="")
     ap.add_argument("--embed-model", default="nomic")
     ap.add_argument("--cache", default="", help="directory for computed embeddings")

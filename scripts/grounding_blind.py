@@ -90,7 +90,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("action", choices=["sample", "compare"])
     ap.add_argument("files", nargs="+")
-    ap.add_argument("--split", choices=["dev", "heldout"], required=True)
+    ap.add_argument("--split", choices=["dev", "dev2", "heldout"], required=True)
     ap.add_argument("--n", type=int, default=30)
     ap.add_argument("--seed", type=int, default=20261222)
     ap.add_argument("--out", default="")

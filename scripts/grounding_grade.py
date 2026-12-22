@@ -218,11 +218,16 @@ def ok(g: dict[str, Any], *, lenient: bool = False) -> bool:
     return bool(may_decline) and (g["outcome"] == "abstained" or (lenient and g["outcome"] == "mixed"))
 
 
-def paired_difference(a: list[dict[str, Any]], b: list[dict[str, Any]], *, rounds: int = 4000,
-                      lenient: bool = False) -> dict[str, Any]:
-    """Share of questions handled correctly, b minus a, on common questions (percentile bootstrap over questions)."""
-    ga = {g["id"]: ok(g, lenient=lenient) for g in a}
-    d = [int(ok(g, lenient=lenient)) - int(ga[g["id"]]) for g in b if g["id"] in ga]
+def paired_difference(a: list[dict[str, Any]], b: list[dict[str, Any]], *, rounds: int = 4000, lenient: bool = False,
+                      among: str = "", outcome: str = "") -> dict[str, Any]:
+    """Share of questions handled well, b minus a, on common questions (percentile bootstrap over questions).
+
+    With ``among`` and ``outcome``: share of that outcome among the questions of that answerability."""
+    def hit(g: dict[str, Any]) -> int:
+        return int(g["outcome"] == outcome and not (outcome == "correct" and g["hedged"]) if outcome else ok(g, lenient=lenient))
+
+    ga = {g["id"]: hit(g) for g in a if among in ("", g["answerability"])}
+    d = [hit(g) - ga[g["id"]] for g in b if g["id"] in ga]
     if not d:
         return {"n": 0}
     rng = random.Random(7)  # noqa: S311 - resampling, not security
@@ -234,8 +239,9 @@ def paired_difference(a: list[dict[str, Any]], b: list[dict[str, Any]], *, round
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("files", nargs="+")
-    ap.add_argument("--split", choices=["dev", "heldout"], required=True)
+    ap.add_argument("--split", choices=["dev", "dev2", "heldout"], required=True)
     ap.add_argument("--json", default="")
+    ap.add_argument("--export", default="", help="directory for one compact file per run: the answers and their grades")
     ap.add_argument("--common", action="store_true", help="restrict every file to the questions all files contain")
     ap.add_argument("--show", default="", help="print answers with this outcome (development split only)")
     a = ap.parse_args()
@@ -253,6 +259,8 @@ def main() -> int:
     for k in list(graded)[1:]:
         out[k]["vs_" + first] = paired_difference(graded[first], graded[k])
         out[k]["vs_" + first + "_lenient"] = paired_difference(graded[first], graded[k], lenient=True)
+        out[k]["vs_" + first + "_accuracy"] = paired_difference(graded[first], graded[k], among="answerable", outcome="correct")
+        out[k]["vs_" + first + "_hallucination"] = paired_difference(graded[first], graded[k], among="unanswerable", outcome="wrong")
     keys = [k for k in out[first] if isinstance(out[first][k], dict) and "rate" in out[first][k]]
     print(f"{'metric':32}" + "".join(f"{k[-34:]:>36}" for k in out))
     for m in keys:
@@ -264,7 +272,8 @@ def main() -> int:
     print("ok by category " + json.dumps({c: [f"{out[k]['by_category_ok'].get(c, {}).get('k')}/{out[k]['by_category_ok'].get(c, {}).get('n')}"
                                               for k in out] for c in out[first]["by_category_ok"]}))
     for k in list(graded)[1:]:
-        print(f"{k} vs {first}: {out[k]['vs_' + first]}\n    lenient: {out[k]['vs_' + first + '_lenient']}")
+        for part in ("", "_lenient", "_accuracy", "_hallucination"):
+            print(f"{k} vs {first}{part}: {out[k]['vs_' + first + part]}")
     if a.show:
         for k, v in graded.items():
             for g in v:
@@ -273,6 +282,12 @@ def main() -> int:
                     print(f"\n[{k}] {g['id']} {g['category']}/{g['answerability']} -> {g['outcome']} inv={g['invented']} "
                           f"mn={g['must_not']} ev={g['evidence_retrieved']}\n  Q: {q['question']}\n  must: {q['must']}"
                           f"\n  A: {runs[k][g['id']]['answer'][:700]}")
+    for k, v in graded.items() if a.export else ():  # what was shown and how it was graded, for others to check
+        lines = [json.dumps({**{x: g[x] for x in ("id", "category", "answerability", "outcome", "hedged", "invented", "cited_docs")},
+                             "application": [(runs[k][g["id"]].get("grounding") or {}).get(x) for x in ("outcome", "reason")],
+                             "answer": runs[k][g["id"]]["answer"]}, ensure_ascii=False) for g in v]
+        Path(a.export).mkdir(parents=True, exist_ok=True)
+        (Path(a.export) / f"{k}.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
     if a.json:
         Path(a.json).write_text(json.dumps({"split": a.split, "summary": out, "questions": graded}, indent=1) + "\n")
     return 0

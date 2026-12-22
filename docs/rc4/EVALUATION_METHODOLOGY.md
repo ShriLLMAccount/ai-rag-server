@@ -32,6 +32,17 @@ collections and to answerable / partly / unanswerable, chosen with a fixed seed 
 change, so the model's drafts were kept and only the check was repeated with the final code. No held-out result of the
 earlier code was looked at, and none guided the change; the examples came from the reviewer and from the development split.
 
+**Second look at the held-out set.** The first held-out result with the final code (SmolLM2-1.7B, 120 questions, commit
+`28b73a9`) showed that strict mode loses many right answers. Only totals were looked at: the table of the grader, how many drafts were
+right before the check, and the type of the reason the check gave. No question, answer or document of the held-out set was read. This
+was decided then, before any further result:
+
+1. Another separate context writes a second development set (`dev2`, two new collections, 90 questions).
+2. Causes are searched and corrected only with `dev` and `dev2`. Prompts stay as they are, so the held-out drafts stay the same.
+3. The held-out set is graded once more. **Both results are reported.** The second one is slightly less independent than the
+   first, because the decision to continue came from the first.
+4. If the second result is worse, it is reported too, and the reason for keeping or undoing the change is given.
+
 `scripts/grounding_retrieval.py` measures retrieval alone, without a language model.
 
 ## Grading
@@ -62,7 +73,7 @@ person (see the results).
 
 ## Metrics
 
-Every rate is reported with numerator, denominator and a 95 % Wilson interval. Differences between systems are paired by
+"First held-out result" and "second held-out result" in the results refer to the procedure above. Every rate is reported with numerator, denominator and a 95 % Wilson interval. Differences between systems are paired by
 question, with a bootstrap interval over questions.
 
 | Metric | Numerator / denominator |

@@ -169,7 +169,7 @@ def subset(qs: list[dict[str, Any]], n: int, seed: int = 20261221) -> list[dict[
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--tree", default=str(ROOT))
-    ap.add_argument("--split", choices=["dev", "heldout"], default="dev")
+    ap.add_argument("--split", choices=["dev", "dev2", "heldout"], default="dev")
     ap.add_argument("--mode", choices=["rc3", "general", "assisted", "strict"], required=True)
     ap.add_argument("--llm-url", required=True)
     ap.add_argument("--llm-model", required=True)
