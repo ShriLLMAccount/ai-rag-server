@@ -51,9 +51,10 @@ def values(text: str) -> list[tuple[str, frozenset[str]]]:
 
 
 def disagree(a: str, b: str, asked: frozenset[str]) -> bool:
-    """Different numbers for the same thing, and no number for it that both give."""
-    pairs = [(x, y) for x, lx in values(a) for y, ly in values(b) if lx & ly and x not in asked and y not in asked]
-    return bool(pairs) and all(x != y for x, y in pairs)
+    """Different numbers for the same thing. Numbers that both give are a common condition ("above 500 euros")."""
+    va, vb = values(a), values(b)
+    both = {x for x, _ in va} & {y for y, _ in vb} | asked
+    return any(lx & ly for x, lx in va for y, ly in vb if x not in both and y not in both)
 
 
 def _other_things(rel: Relevance, s1: Source, p1: Passage, s2: Source, p2: Passage) -> bool:

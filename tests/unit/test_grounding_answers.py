@@ -67,7 +67,7 @@ def test_the_value_of_an_outdated_document_is_replaced_by_the_current_one() -> N
     docs = cite(plans_2023=OLD_PLANS, plans=PLANS)
     text, report = ask(question, answer, docs)
     assert report["outcome"] == "quoted" and report["withheld"], report
-    assert "25" not in text and "Plan: Birch; Projects: 40; Storage: 200 GB [2]" in text  # a row needs the names of its columns
+    assert "25" not in text and "The current one says:" in text and "Plan: Birch; Projects: 40; Storage: 200 GB [2]" in text  # a row needs the names of its columns
     # Without a current document the old value is all there is, and the answer says so.
     text, _ = ask(question, answer, docs[:1])
     assert "25 projects" in text and "describes itself as not current" in text
@@ -105,9 +105,61 @@ def test_an_answer_needs_the_measure_that_was_asked_for(question: str, answer: s
     ("What does parking cost?", "The car park has 40 spaces.", "Prices", False),
     ("Which environment variable sets the log level?", "Set APP_LOG_LEVEL to debug.", "", True),
     ("Which environment variable sets the log level?", "log: level: info, file: app/main.log", "", False),
-    ("Which command starts a backup?", "Run `backup --now`.", "", True),
-    ("Which command starts a backup?", "Backups are started by hand.", "", False),
+    ("Which option is cheaper?", "The small van is cheaper.", "", True),
     ("At what size is a new file started?", "Close the file and start a new one.", "", False),
 ])
 def test_the_kind_of_value_a_question_asks_for(question: str, text: str, around: str, yes: bool) -> None:
     assert has_kind(question, text, around) is yes
+
+
+CARE = """# Two plans
+
+| Service | Alder | Alder Plus |
+|---|---|---|
+| Window cleaning | every three months | every month |
+| Price | 20 euros | 35 euros |
+"""
+
+
+@pytest.mark.parametrize(("answer", "shown"), [
+    ("Window cleaning is every month in Alder Plus.", True),
+    ("Window cleaning is every three months in Alder.", True),
+    ("Window cleaning is every three months in Alder Plus.", False),
+    ("Window cleaning is every month in Alder.", False),
+])
+def test_how_often_is_read_from_the_named_column(answer: str, shown: bool) -> None:
+    plan = "Alder Plus" if "Plus" in answer else "Alder"
+    _, report = ask(f"How often is window cleaning included in {plan}?", answer, cite(care=CARE))
+    assert (report["outcome"] == "answered") is shown, report
+
+
+def test_a_longer_column_name_does_not_name_the_shorter_one() -> None:
+    for answer, shown in (("Alder Plus costs 35 euros.", True), ("Alder Plus costs 20 euros.", False), ("Alder costs 35 euros.", False)):
+        _, report = ask("What does it cost?", answer, cite(care=CARE))
+        assert (report["outcome"] == "answered") is shown, (answer, report)
+
+
+STOCK = """| Item | Bottles | Reorder level | Storage |
+|---|---|---|---|
+| Nesta ear drops | 37 | 15 | room temperature |
+| Orwin cream | 12 | 9 | fridge |
+"""
+
+
+@pytest.mark.parametrize(("question", "text", "answer", "shown"), [
+    ("When do the Nesta ear drops expire?", STOCK, "The Nesta ear drops expire after 15 days.", False),
+    ("What is the reorder level of the Nesta ear drops?", STOCK, "The reorder level of the Nesta ear drops is 15.", True),
+    ("Do children pay on the ferry?", "Children under 6 travel free on the ferry.", "Children under 6 years travel free on the ferry.", True),
+    ("What does the Eastside pool cost?", "Prices are in dollars.\n\n| Pool | Adult |\n|---|---|\n| Eastside | 5.50 |\n| Mill | 6.20 |\n",
+     "The Eastside pool costs $5.50.", True),
+])
+def test_a_unit_must_come_from_the_document(question: str, text: str, answer: str, shown: bool) -> None:
+    _, report = ask(question, answer, cite(doc=text))
+    assert (report["outcome"] == "answered") is shown, report
+
+
+def test_a_condition_that_both_documents_give_does_not_hide_a_conflict() -> None:
+    text, report = ask("How big is the deposit for a wedding?", "The deposit for a wedding is 150 euros.", cite(
+        prices="Deposit: for a wedding above 500 euros we take 150 euros when the date is booked.",
+        terms="For a wedding above 500 euros, a deposit of 100 euros is due when the date is booked."))
+    assert report["conflicts"] and "150" in text and "100" in text, (text, report)

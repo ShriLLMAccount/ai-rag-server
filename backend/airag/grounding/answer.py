@@ -298,6 +298,9 @@ def _strict(question: str, raw: str, v: Verifier, sources: list[Source], report:
         old = " (from a document that describes itself as not current)" if s.outdated else ""
         intro = (f"On “{q}”, the closest passage is{old}:" if len(parts) > 1 else
                  f"I can't confirm a direct answer from the project's documents. The closest passage is{old}:")
+        if current and p is current[1]:
+            intro = ("An answer was drafted from a document that describes itself as not current. The current one says"
+                     + (f" on “{q}”:" if len(parts) > 1 else ":"))
         add(f"{intro}\n\n> {_readable(p)} \0", s.n)
     if open_parts and not (len(open_parts) == 1 and any(says_not_found(c.text) and terms(c.text) for c in claims)):
         add("The passages found do not answer: " + "; ".join(f"“{q}”" for q in open_parts) + ".")

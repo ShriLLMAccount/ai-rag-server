@@ -41,6 +41,8 @@ from .quantities import (
     rhythm,
     same,
     show_digits,
+    sort_of,
+    unit_given,
     weekdays,
     without_values,
 )
@@ -590,6 +592,10 @@ class Verifier:
                 return f"source {s.n} gives {q.raw} for {other}"
         if not q.ranged and (column := self._wrong_column(p, q, said)):
             return f"source {s.n} gives {q.raw} for {column}"
+        # A currency is often given once for a whole document ("Prices are in dollars").
+        around = "\n".join(x.text for x in s.passages) if sort_of(q) == "money" else p.near
+        if q.kind and not any(x.kind for x, _ in xs) and not unit_given(q, f"{around}\n{s.about}"):
+            return f"source {s.n} gives {q.raw} without a unit"
         dates = {w for w in words if w[0] == "^"}
         if dates and q.kind != "date" and not is_year(q):
             theirs = [{w for w in slot.wide if w[0] == "^"} for _, slot in xs]
@@ -667,17 +673,22 @@ class Verifier:
         value = next(x for x in cells[at[-1]] if same(q, x, p.terms))
         # "6 oars of 2.7 m in stock": the column "Stock" has no lengths, so it does not compete for the 2.7 m.
         rivals = {i for i, xs in enumerate(cells) if i and (i in at or any(comparable(value, x) for x in xs))}
+        if any(rhythm(p.cells[i][1]) for i in at) or re.search(r"\bevery\b", p.cells[at[-1]][1], re.IGNORECASE):
+            rivals |= {i for i, (_, c) in enumerate(p.cells) if i and rhythm(c)}  # "every three months | every month"
+        return self._not_named(p, at, rivals, said.part(q)[0], said.text)
 
-        def named(h: str, t: frozenset[str], n: frozenset[str]) -> float:
-            """How much of the column's name occurs."""
-            ht, hn = terms(h), numbers(h)
-            return (len(ht & t) + len(hn & n)) / (len(ht) + len(hn)) if ht or hn else 0.0
-
-        for text in (said.part(q)[0], said.text, f"{self.question}\n{said.text}"):
-            t, n = terms(text), numbers(text)
-            got = {i: named(h, t, n) for i, (h, _) in enumerate(p.cells) if i in rivals}
-            if max(got.values(), default=0.0) == 1.0:
-                return "" if any(got.get(i, 0.0) == 1.0 for i in at) else p.cells[at[-1]][0]
+    def _not_named(self, p: Passage, at: list[int], rivals: set[int], *texts: str) -> str:
+        """The header of the columns ``at``, if a text (or else the question) names another one of ``rivals`` instead."""
+        for text in (*texts, f"{self.question}\n{texts[-1]}"):
+            found = set()
+            for i in sorted(rivals, key=lambda i: -len(p.cells[i][0])):
+                h = p.cells[i][0]
+                ht, hn = terms(h), numbers(h)
+                if (ht or hn) and ht <= terms(text) and hn <= numbers(text):
+                    found.add(i)  # "Meadow Plus" does not name the column "Meadow" as well
+                    text = re.sub(rf"\b{re.escape(h)}\b", " ", text, flags=re.IGNORECASE)
+            if found:
+                return "" if found & set(at) else p.cells[at[-1]][0]
         return ""
 
     def _best(self, said: _Said, todo: list[Quantity], words: set[str], cited: list[int], skip: list[Passage],
@@ -884,8 +895,7 @@ class Verifier:
                 return f"source {s.n} says this about “{' '.join(p.text.split()[:4]).strip(' |')} …”"
         return ""
 
-    @staticmethod
-    def _other_degree(plain: str, used: list[tuple[Source, Passage]]) -> str:
+    def _other_degree(self, plain: str, used: list[tuple[Source, Passage]]) -> str:
         """ "Every hour" where the passage says "every night"; "the oldest" where the statement is about the largest."""
         most = {w.lower() for w in _SUPERLATIVE.findall(plain)}
         for _, p in used if most else ():
@@ -894,6 +904,12 @@ class Verifier:
             if others and not others & most:
                 return f"the passage says this about the {min(others)}"
         mine, theirs = rhythm(plain), rhythm(" ".join(f"{p.text} {p.head} {p.header}" for _, p in used))
+        for _, p in used if mine else ():
+            often = {i: rhythm(c) for i, (_, c) in enumerate(p.cells)
+                     if i and (rhythm(c) or re.search(r"\bevery\b", c, re.IGNORECASE))}
+            at = [i for i, r in often.items() if r & mine]
+            if at and (column := self._not_named(p, at, set(often), plain)):
+                return f"the passage says this for {column}"
         return f"the passage says how often: per {min(theirs)}, not per {min(mine)}" if mine and theirs and not mine & theirs else ""
 
     def _denied_elsewhere(self, said: _Said, used: list[tuple[Source, Passage]]) -> str:

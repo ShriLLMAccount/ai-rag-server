@@ -66,12 +66,15 @@ part of the answer, its Markdown export or the history of later turns.
    * Correct calculations written out in the answer (`61 + 84 = 145`) count if the inputs are in the sources.
    * Lines in documents that address an AI assistant are never evidence.
 4. **Does it answer?** (`grounding/relevance.py`) A sentence can be true and beside the point. The confirmed sentences must
-   contain a value of the kind asked for (money, share, date, count) and cover enough of the question's words. Questions
-   with several parts are judged part by part, and unanswered parts are named.
+   contain a value of the kind asked for and cover enough of the question's words. "How heavy" needs a mass, "what does it cost"
+   money or "free", "which environment variable" a name of that form; a number without a unit counts, because tables name the unit elsewhere. Codes weigh
+   most; words that only set the scene ("The machine shows E-31. What should I do?") weigh little. A sentence that repeats the question,
+   or a table row about another code, is no answer. Questions with several parts are judged part by part, and unanswered parts are named.
 5. **Conflicts and age.** (`grounding/conflicts.py`) Two current documents that give different numbers for the asked thing
    are both quoted ("port 8417" and "port = 8471", "within 6 weeks" and "up to 30 days"). A
-   statement that only a document supports which calls itself outdated is withheld if a current one covers the question;
-   otherwise it is shown with a note. Not for questions about the past.
+   statement that only a document supports which calls itself outdated is withheld if a current one covers the question about as
+   well; if that has a value of the same sort, its passage is shown instead. Without a current one the old statement is shown with a
+   note. Not for questions about the past.
 
 There is **no second model call** and no regeneration loop. Everything after the draft is ordinary code; its cost is in
 [PERFORMANCE_RESULTS.md](PERFORMANCE_RESULTS.md).
@@ -111,7 +114,7 @@ each new sentence form needed another one; see [INDEPENDENT_REVIEW.md](INDEPENDE
 |---|---|---|
 | `answered` | the answer | every sentence shown is confirmed |
 | `partial` | the confirmed part | something was withheld or a part of the question has no answer |
-| `quoted` | a passage, literally | the model's own wording could not be confirmed, but it copied a passage about the question |
+| `quoted` | a passage, literally (a table row with its column names) | the model's own wording could not be confirmed, but it copied a passage about the question; or it used an outdated document and a current one has the value |
 | `abstained` | the reason | `no_project`, `no_documents`, `no_results`, `not_mentioned`, `model_abstained`, `nothing_supported`, `off_topic`, `verification_failed` |
 | `supported`, `mixed`, `unsupported`, `no_sources`, `check_failed` | the model's text | assisted mode; describes the text, changes nothing |
 | `not_checked` | the model's text | general mode, or an answer that ended early |

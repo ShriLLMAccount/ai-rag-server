@@ -375,6 +375,27 @@ _SORT = {"free": "money", "months": "duration", "eur": "money", "gbp": "money", 
          "fahrenheit": "celsius", "degrees": "celsius"}
 
 
+# What a value is called when the unit is left out ("Weight | 84").
+_CALLED = {k: re.compile(rf"\b(?:{words})", re.IGNORECASE) for k, words in {
+    "mass": "weigh|mass|load|heavy", "length": "length|width|height|depth|long|wide|high|tall|deep|distance|size|diameter|bore|range",
+    "duration": "time|duration|period|timeout|delay|interval|age|old|long|expir|valid|every|delivery|retention|notice|wait|"
+                "child|kids|adult|young|senior|holiday|vacation|leave",
+    "money": "price|cost|fee|charge|rate|amount|budget|revenue|salary|pay|total|profit|sales|income|deposit|fare",
+    "celsius": "temperature|heat|cool|warm|cold", "data": "size|memory|storage|ram|disk|limit", "power": "power",
+    "voltage": "voltage", "loudness": "noise|loud|sound", "share": "share|rate|percentage|discount|margin|humidity",
+    "volume": "volume|capacity|content|tank", "speed": "speed|fast", "energy": "energy|capacity|battery",
+    "charge": "capacity|battery", "current": "current", "pressure": "pressure", "rotation": "speed", "frequency": "frequency|rate",
+}.items()}
+
+
+def unit_given(q: Quantity, text: str) -> bool:
+    """Does ``text`` say that numbers in it can have the unit of ``q``: the unit itself, or what is measured?"""
+    sort, low = sort_of(q), text.lower()
+    if sort not in _CALLED or _CALLED[sort].search(low.replace("_", " ")):
+        return True
+    return any(_SORT.get(_UNITS[w][0], _UNITS[w][0]) == sort for w in re.findall(r"[a-zµ]+|[%€£$¥]|°[cf]?", low) if w in _UNITS)
+
+
 def sort_of(q: Quantity) -> str:
     """The kind without the difference between units: "money", "duration" ..."""
     return _SORT.get(q.kind, q.kind)

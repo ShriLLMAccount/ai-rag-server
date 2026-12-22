@@ -51,8 +51,7 @@ _NO_LIMIT = re.compile(r"\b(?:unlimited|no (?:limit|maximum|minimum)|never|alway
                        r"overnight|immediately|at once|all (?:day|night|year)|the whole|weeks|months|years|days|hours|minutes)\b", re.IGNORECASE)
 _FREE = re.compile(r"\b(?:free|no charge|nothing|included)\b", re.IGNORECASE)
 _PRICE_WORD = re.compile(r"\b(?:prices?|costs?|fees?|fares?|charges?|rates?|usd|eur|gbp|chf|euros?|pounds?|dollars?)\b|[$€£¥]", re.IGNORECASE)
-_CODED = re.compile(r"\b(?:what|which)\b[^?]{0,30}?\b(?P<env>environment variable|env var)|\b(?:what|which) (?:is the (?:name of the )?)?(?:command|"
-                    r"option|flag|switch|setting|parameter|config(?:uration)? key|function|method|class|endpoint|header|error code)\b", re.IGNORECASE)
+_ASKS_ENV = re.compile(r"\b(?:what|which)\b[^?]{0,40}?\b(?:environment variable|env var)", re.IGNORECASE)
 _ENV_NAME = re.compile(r"(?<![\w./:-])[A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_]+(?![\w./:-])|(?<![\w./:-])[A-Z][A-Z0-9]{3,}(?![\w./:-])")
 MAX_PARTS = 3
 SCENE = 0.3  # weight of a word that only describes the situation: "The machine shows E-31. What should I do?"
@@ -95,10 +94,8 @@ def has_kind(question: str, text: str, around: str) -> bool:
     """Is there a value of the kind the question asks for in ``text`` (``around``: heading, table header, title)?"""
     q = question.lower()
     asked = numbers(question)
-    if m := _CODED.search(question):
-        if m.group("env"):
-            return any(x.lower() not in q for x in _ENV_NAME.findall(text))
-        return bool(identifiers(text) - identifiers(question)) or "`" in text or '"' in text
+    if _ASKS_ENV.search(question):
+        return any(x.lower() not in q for x in _ENV_NAME.findall(text))
     for asks, sorts in _MEASURES:
         if asks.search(q):
             return _measured(question, text, around, sorts) or (
