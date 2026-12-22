@@ -102,7 +102,7 @@ hanging requests never finishes on the old code (stopped after 300 s).
 **Problems on the way.** The first version was quadratic for hostile text (over 6 s, now below 1 s for 40,000 characters) and
 withheld lists of values in another order; both are tests now.
 **Effect on the 168 recorded development drafts:** shown right answers 33 → 33, shown wrong answers 18 → 17.
-**Tests.** 1,067 passed, both browser walkthroughs passed.
+**Tests** at that point, before the rest of the round: 1,067 passed, both browser walkthroughs passed.
 
 ## 9. First held-out result and a second look (commits `535a7be` to `0adedf4` and the next one)
 
@@ -162,12 +162,23 @@ than 3 of 18. No held-out question, answer or document was read.
 thresholds, asking the model itself whether its draft is stated. None gives back right answers without letting more wrong ones through.
 **All 239 questions** with SmolLM2 and the unchanged code, afterwards: made-up answers 10 of 77 (RC3 54), right 17 of 138 (RC3 44), handled well 96
 (RC3 69). Assisted mode on 60: no difference from RC3 that can be told from chance.
-**Latency**, nothing else running: strict complete after 12.0 s, RC3 13.9 s (medians of ten); its first text comes five seconds later.
 **Decision.** No third round. The held-out set has now been graded twice; tuning further would need new questions, and what was learned from
 three collections did not carry over to others. The interface and the README now say that strict mode answers less often.
-**Tests** on the final code: 1,377 passed on Python 3.13, 3.12 and 3.11, browser 2, speed 1, live 4 (4 skipped: services not used).
+**Tests** on commit `5b9f345`: 1,377 passed on Python 3.13, 3.12 and 3.11, browser 2, speed 1, live 4 (4 skipped: services not used).
 **Second blind reading** for Granite by another separate context: agreement with the rules in 76 of 80 cases; answers with an unsupported statement 18 of 40
 (RC3) and 2 of 40 (RC4).
+
+## 11. Check of the reports, and a defect in assisted mode (commit `d6ee9bf`)
+
+**Objective.** Have a separate context compare every number in the reports with the result files.
+**Result.** 17 corrections of the reports (INDEPENDENT_REVIEW.md, "Check of the reports against the results"), and one real defect: in assisted mode, the
+default, the small model copied source blocks into 11 of 60 answers. The number had been measured since the first run, and nobody had read that row.
+**Changed.** After the question stands what to do with the sources. Three wordings were compared on 47 development questions, and with a request for code, which
+decided between the last two.
+**Measured again.** The 60 held-out questions once more (0 copied blocks), latency, the cost of a chat turn, and the processor time of the check,
+all on this commit.
+**Tests** on this commit: 1,378 passed on Python 3.13, 3.12 and 3.11, browser 2, speed 1, live 4 (4 skipped: services not used), image healthy.
+**Decision.** The rest of the evaluation stays valid: the prompt of strict mode and the check did not change.
 
 ## Tests of RC3 that expect something else now
 
@@ -177,5 +188,5 @@ No test was removed. Four were changed because the behaviour changed on purpose:
 |---|---|---|---|
 | `test_rc3_batch_jobs.py`, sources of an exported job | in the system message | in front of the question | works better with small models, and text of documents no longer has the authority of the system message |
 | `test_rc3_provider_protocols.py`, Ollama without a configured window | no `num_ctx` sent | the window the application assumes | the server cut the prompt to its smaller default without saying so (R4-18) |
-| `test_retrieval_units.py`, form of a keyword query | `"word"` only | also `"beginning"*` | finds other endings of a word |
+| `tests/integration/test_retrieval_eval.py`, form of a keyword query | `"word"` only | also `"beginning"*` | finds other endings of a word |
 | `test_worker_protocol.py`, text of a running job | read from the job's row | read from what was sent on | the row keeps only the length, so an answer that is not checked yet cannot be read there |

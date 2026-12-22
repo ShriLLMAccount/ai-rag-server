@@ -7,7 +7,7 @@ For the next person or agent picking this up. Last updated 2026-12-22 (RC4).
 * **RC4 (branch `claude/elegant-davinci-6vs6b0`, version `0.1.0rc4`)** is built on the exact RC3 commit `ca37008`. Start with
   [rc4/HANDOFF.md](rc4/HANDOFF.md) and [rc4/RC4_READINESS_REPORT.md](rc4/RC4_READINESS_REPORT.md).
 * Earlier candidates, untouched: RC1 `claude/sharp-hypatia-8a9to6` (PR #1), RC2 `claude/adoring-bardeen-cjsdo1` (PR #2), RC3
-  `claude/zen-volta-w0iqkz`. Nothing has been merged, released or deployed. The RC4 pull request waits for the owner.
+  `claude/zen-volta-w0iqkz` (PR #3). Nothing has been merged, released or deployed. The RC4 pull request waits for the owner.
 * Status: **experimental release candidate.** Small real local models ran through the whole application and were measured;
   **no external provider, Kaggle/Colab session, GPU/TPU or the target laptop was ever used.** Details:
   [PROJECT_STATUS.md](PROJECT_STATUS.md), tests: [TEST_RESULTS.md](TEST_RESULTS.md).

@@ -24,7 +24,8 @@ Also corrects 20 defects of RC3, several of them about privacy, and improves key
 | source numbers that exist | 36 of 43 → 105 of 105 | 111 of 111 → 38 of 38 |
 | handled well overall | 69 → 96 of 239 | 37 → 34 of 80 |
 
-Strict mode hides most right answers of small models as well. The goal of keeping them was missed, so *assisted* is the default. Search with
+Strict mode hides most right answers of small models as well. The goal of keeping them was missed, so *assisted* is the default. It answers about as
+often correctly as RC3 (12 and 8 of 34, within chance) and marks each statement. Search with
 the default installation finds more: recall@8 75 % → 85 %. Details: `docs/rc4/EVALUATION_RESULTS.md`.
 
 ## Upgrade
@@ -33,9 +34,10 @@ Back up first: migrations 0004 and 0005 cannot be undone. Then update the index 
 
 ## How it was tested
 
-* 1,377 tests on Python 3.11, 3.12 and 3.13, with real Docker sandboxes; 2 expected failures mark known gaps of the check
+* 1,378 tests on Python 3.11, 3.12 and 3.13, with real Docker sandboxes; 2 expected failures mark known gaps of the check
 * two walkthroughs in headless Chromium
-* RC3 and RC4 with two small real models on held-out questions about invented documents; two blind readings
+* RC3 and RC4 with two small real models on held-out questions about invented documents; two samples graded
+  again by separate agent contexts that did not know the version
 * GitHub Actions
 * four reviewers in separate agent contexts; nobody outside has reviewed it
 

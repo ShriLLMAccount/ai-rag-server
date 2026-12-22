@@ -9,7 +9,7 @@ used, and nobody outside this project has audited it.
 
 RC4 makes answers traceable and reduces what is made up. It does not make small models answer more questions correctly.
 
-* **Reached:** every shown source number exists; strict mode showed no number or code that is missing from the documents; made-up answers fell by
+* **Reached:** in strict mode every source number exists and none of its answers contained a number or code that is missing from the documents; made-up answers fell by
   more than half with two model families; the default search finds clearly more; 20 defects of RC3 are corrected.
 * **Missed:** strict mode was to keep right answers. It gives about two for every five that RC3 gave. The abstention target of 90 % was not
   reached either (82 % and 63 %).
@@ -34,11 +34,11 @@ RC4 makes answers traceable and reduces what is made up. It does not make small 
 | Answer modes | documents on or off | general, assisted, strict; per message, conversation, project |
 | Check of the answer | none; a marker `[9]` with eight sources was shown like any other | every statement compared with the sources; invalid markers removed (strict) or marked |
 | Evidence for the reader | list of retrieved passages | used and retrieved sources apart, statement next to passage with lines, state of the document, what was withheld and why |
-| No answer in the documents | the model decides | strict: a stated reason; the draft never leaves the server |
+| No answer in the documents | the model decides | strict: a stated reason; statements that failed the check appear only in the details, as withheld |
 | Conflicts, outdated documents, hidden instructions | not noticed | noticed (within limits), shown |
 | Prompt size | fixed budget | fits the window of the selected model |
 | Search in the default installation, recall@8 | 75 % | 85 % |
-| Tests | 571 | 1,377 |
+| Tests | 571 | 1,378 |
 
 ## 3. Architecture changes
 
@@ -53,6 +53,7 @@ Reasons and alternatives: [GROUNDING_ARCHITECTURE.md](GROUNDING_ARCHITECTURE.md)
   unredacted; a failed re-index lost the old index; prompts exceeded small windows; Ollama dropped the sources.
 * **54 in RC4 itself**, by three reviewers who had not written the code (agents of the same kind in separate contexts). The third
   one showed that the check had been fitted to known examples; its special cases were replaced by one rule.
+* **One in assisted mode**, found by the check of these reports: a small model copied whole sources instead of answering (11 of 60 answers, now 0).
 * **22 findings of a fourth reviewer** about the corrections made after the first held-out result; 19 corrected completely or mostly, the rest
   documented. The most serious one was new: a condition ("as long as the plug is pulled") was cut off a confirmed sentence.
 * On statements built to deceive about new documents, 17 of 121 wrong ones still passed when the fourth reviewer first tried them, and 21 of
@@ -65,7 +66,7 @@ Reasons and alternatives: [GROUNDING_ARCHITECTURE.md](GROUNDING_ARCHITECTURE.md)
 Strict mode decides sentence by sentence whether one passage states it: numbers with their unit, dates, names, codes and
 table columns must belong to the thing the sentence is about; negation and bounds must agree; enough of the words must
 occur. What does not pass is withheld, and the reader is told why. If the model quoted the right passage but worded it
-badly, the passage itself is shown. The check needs a few milliseconds and no second model.
+badly, the passage itself is shown. The check needs about 25 ms for a usual answer and no second model.
 
 ## 6. Citations
 
@@ -78,7 +79,7 @@ confidence number is shown, because none would be calibrated.
 
 413 questions about thirteen invented collections; 239 of them held out, written by other contexts, frozen by hash before the
 grounding code existed. Same model file, settings, documents and machine for both versions. Grading is automatic, by fixed
-rules that treat both alike; a sample was graded again by hand. Definitions: [EVALUATION_METHODOLOGY.md](EVALUATION_METHODOLOGY.md).
+rules that treat both alike; samples were graded again by separate agent contexts that did not know which version had answered. Definitions: [EVALUATION_METHODOLOGY.md](EVALUATION_METHODOLOGY.md).
 
 ## 8. Results
 
@@ -101,14 +102,15 @@ Brackets: 95 % interval.
 | handled well overall | 69 (29 %) | **96 (40 %)** | 37 (46 %) | 34 (43 %) |
 
 Two blind readers (separate agent contexts) counted answers with an unsupported statement: 23 → 4 of 40 with SmolLM2 (earlier code) and 18 → 2 of
-40 with Granite. They agreed with the automatic grades in 155 of 160 cases. So a wrong strict answer is mostly true but beside the
-point, a wrong answer of RC3 mostly false.
+40 with Granite. They agreed with the automatic grades in 155 of 160 cases. Of 14 wrong or mixed strict answers in the samples 4 contained
+something false, of 49 of RC3 34. The others were true but incomplete or beside the point.
 
 120 of the questions were graded twice with SmolLM2, before and after a second round of corrections: 9 → 7 of 40 made up, 7 → 7 of 72 right. That
 round changed nothing that can be told from chance.
 
-**Assisted mode**, SmolLM2, 60 questions: 13 of 34 right (RC3: 8), 12 of 18 made up (RC3: 10); neither difference can be told from chance. It marks
-statements and does not prevent anything.
+**Assisted mode**, the default, SmolLM2, 60 questions: 12 of 34 right (RC3: 8), 12 of 18 made up (RC3: 10), handled well 20 (RC3: 20). No difference
+can be told from chance, except that fewer answers contain a value from no document (2 of 58, RC3 10 of 55). It marks statements and does not
+prevent anything. Its first run copied a source block into 11 of 60 answers; that was a defect of RC4 and is corrected (now 0, RC3 3).
 
 ## 9. Real models
 
@@ -117,9 +119,9 @@ All in llama.cpp (commit `f5e6915`), 4-bit files, four CPU cores, context 4,096,
 
 | Model | Used for | Licence as shipped |
 |---|---|---|
-| SmolLM2-1.7B-Instruct | RC3 and RC4, held-out: strict (239 questions), assisted (60) | none in the image; Apache-2.0 according to the publisher |
+| SmolLM2-1.7B-Instruct | RC3 and RC4, held-out: strict (239 questions), assisted (60) | none in the image; Apache-2.0 on the publisher's model card |
 | Granite 4.0 Micro (3B) | RC3 and RC4, held-out: strict (80 questions) | licence text in the image |
-| Qwen3-1.7B | development checks only | none in the image |
+| Qwen3-1.7B | development checks only | none in the image; copies of the model card say Apache-2.0 |
 | nomic-embed-text-v1.5 | embeddings of all runs above | Apache-2.0, in the image |
 
 No external provider, no GPU and no model above 3B was used.
@@ -133,7 +135,7 @@ No external provider, no GPU and no model above 3B was used.
 | clearly fewer unsupported claims | made-up answers −57 points [−70, −44] and −29 points [−54, −4]; answers with an unsupported statement 23 → 4 and 18 → 2 of 40 | yes |
 | high retention of right answers | 17 against 44, and 9 against 26 | **no** |
 | retrieval not worse than RC3 | recall@8 +10 points (default), +3 points (embedding model) | yes |
-| no unreasonable cost | search a third slower, memory equal, check about 20 ms | yes |
+| no unreasonable cost | search 20 to 60 % and indexing a third slower; memory equal for both, 181 instead of 143 MB in a conversation of 1,000 turns; check about 25 ms | yes |
 
 ## 11. Retrieval
 
@@ -147,22 +149,22 @@ No measure got worse.
 ## 12. Resources
 
 Container, not the target laptop ([PERFORMANCE_RESULTS.md](PERFORMANCE_RESULTS.md)). At 10,000 documents (40,000 passages):
-search 76 ms instead of 57 ms, full index 22 s instead of 16.5 s, peak memory 151 MB instead of 150 MB. 100,000 vectors of
-768 values: 332 MB peak in both (RC3 stated about 335 MB). A real 1.7B model on four CPU cores: complete answer after 13.9 s (RC3), 14.0 s (assisted) and
-12.0 s (strict), medians of ten questions; first text after 7.1, 7.3 and 12.0 s, because strict shows nothing before the check.
+search 105 ms instead of 66 ms, full index 30 s instead of 23 s, peak memory 153 MB instead of 150 MB. 100,000 vectors of
+768 values: 332 MB peak in both (RC3 stated about 335 MB). A real 1.7B model on four CPU cores: complete answer after 15.9 s (RC3), 12.7 s (assisted) and
+12.6 s (strict), medians of ten questions; first text after 8.3, 8.3 and 12.6 s, because strict shows nothing before the check.
 
 ## 13. Tests
 
-All on the final checking code, in the development container; no test was skipped in the first three rows.
+All on the final code (commit `d6ee9bf`), in the development container; no test was skipped in the first three rows.
 
 | Kind | Result |
 |---|---|
-| unit, integration (loopback servers, real Docker sandbox), security; Python 3.13, 3.12 and 3.11 | 1,377 passed each, 2 expected failures (known gaps of the check) |
+| unit, integration (loopback servers, real Docker sandbox), security; Python 3.13, 3.12 and 3.11 | 1,378 passed each, 2 expected failures (known gaps of the check) |
 | browser (headless Chromium, simulated provider) | 2 passed |
 | speed limits | 1 passed |
 | real local inference (`tests/live`, llama.cpp) | 4 passed, 4 skipped (three external or uninstalled services, one needs a server key) |
 | application image | built, healthy, no root |
-| GitHub Actions | five jobs passed on the pushed commits |
+| GitHub Actions | five jobs; the last commits of the branch show their state on GitHub |
 | external providers, target laptop, GPU, notebooks | **not run** |
 
 RC3 had 571. No test was deleted; four changed on purpose ([WORK_LOG.md](WORK_LOG.md)).
@@ -190,8 +192,10 @@ The ones that matter most ([all](KNOWN_LIMITATIONS.md)):
 
 1. **Open the pull request?** The text is ready in [PULL_REQUEST_DRAFT.md](PULL_REQUEST_DRAFT.md); base is the RC3 branch.
 2. **Which mode should be the default?** Now it is assisted, like RC3's behaviour plus marks. Strict is safer and declines more.
-3. **An embedding model?** It improves retrieval more than anything in RC4, and needs about 270 MB on disk and a second server.
-4. **Licence of the model files.** The SmolLM2 and Qwen3 images carry no licence text; check before you distribute them.
+3. **An embedding model?** With RC4's keyword search it adds 3 points of recall@8 (85 % → 88 %), and more for questions in other words than the
+   documents. It needs about 270 MB on disk and a second server.
+4. **Licence of the model files.** The SmolLM2 and Qwen3 images carry no licence text. The model cards say Apache-2.0; add the text if you
+   distribute the files.
 
 ## 17. What should come next
 

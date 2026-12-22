@@ -235,3 +235,33 @@ some of its rules did harm of their own. The last column only shows that the rep
 
 Tests: the last section of `tests/unit/test_grounding_answers.py`. Three tables in `tests/unit/test_grounding_facts.py` got units in their
 headers, because they expected "84 kg" to be confirmed by "Weight | 84".
+
+# Check of the reports against the results
+
+**Who and how.** Another separate agent context compared the finished reports with the result files, the code and each other, without opening
+held-out questions or answers. All answer tables and differences matched. It found 17 passages that were wrong, misleading or unclear; all were corrected.
+The ones that mattered:
+
+| Finding | Correction |
+|---|---|
+| **Assisted mode, the default, repeated the prompt's source blocks in 11 of 60 answers (RC3: 3) and ran into the output limit in 5. The number was measured, and no report mentioned it** | A defect of RC4, see below |
+| "The draft never leaves the server": sentences that failed the check are stored and shown in the details, as withheld | Said so |
+| "An embedding model improves retrieval more than anything in RC4": with RC4's search it adds 3 points, RC4's own change 10 | Corrected |
+| Strict latency: all ten answers of the sample were refusals | Said so |
+| "Wrong strict answers are mostly true but beside the point" rested on one of the two models | Both counted: 10 of 14 |
+| "Every source number exists", "memory equal" were true only for strict mode and for indexing | Limited to that |
+
+**The defect.** RC4 puts the passages in front of the question instead of into the system message, and in assisted mode nothing followed the
+question. The 1.7B model often went on with what it had just read: on 47 development questions 12 answers *began* with a copied source block. Asked for a
+Python function, it answered with a section of the README. A line after the question now says to answer in its own words and not to repeat
+the sources.
+
+| 47 development questions, SmolLM2-1.7B | before | "directly, in your own words" (46) | "in one or a few sentences" | **"as brief as it allows"** (adopted) |
+|---|---|---|---|---|
+| answers with a copied source block | 12 | 3 | 0 | **0** |
+| cut off at the output limit | 4 | 4 | 0 | 1 |
+| right, or the supported part right | 12 | 14 | 17 | 16 |
+| handled well | 13 | 13 | 18 | 16 |
+
+The variant with "one or a few sentences" was not taken, although its numbers are the best: asked for a function, it only described one. The questions of the
+evaluation contain no such request, so the numbers could not show this. Test: `tests/unit/test_rc4_prompt.py`.

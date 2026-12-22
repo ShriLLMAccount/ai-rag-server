@@ -40,5 +40,6 @@ drafts in seconds.
   found that a rule made to save right answers cut conditions off sentences.
 * A rule that lets one more right answer through usually lets wrong ones through as well. Look at both numbers.
 * Do not show a score. A share of matching words is not a probability.
-* The draft of a strict answer must never reach the browser, the database or a log. Tests in
+* The raw draft of a strict answer must never be streamed, stored or logged. Only the sentences that failed the check are kept, in the report, as
+  withheld. Tests in
   `tests/integration/test_grounding_modes.py` pin that.

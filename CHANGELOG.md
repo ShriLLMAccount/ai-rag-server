@@ -13,7 +13,7 @@ of 24 cases (RC3: 54 and 13). It also loses about three of five right answers, s
 
 ### Added
 - **Answer modes** general, assisted and strict, per message, conversation and project. Strict shows only statements that a
-  retrieved passage confirms, otherwise the reason why there is no answer; its draft never leaves the server.
+  retrieved passage confirms, otherwise the reason why there is no answer; the statements it withholds appear only in the details.
 - **Claim-by-claim check without a second model** (numbers, codes, names, table columns, negation, sizes, two-step evidence),
   conflicts between documents, outdated documents, and text addressed to AI assistants, which never counts as evidence.
 - **Evidence panel**: retrieved and referenced sources are separate; statement, confirming passage and lines; what was
@@ -27,11 +27,12 @@ of 24 cases (RC3: 54 and 13). It also loses about three of five right answers, s
   text derived from sensitive documents could go to a provider that is not approved for it in the next turn; long private keys
   were not redacted before indexing; a failed re-index lost the old index; prompts could exceed small context windows.
 - Answers that a provider ended with an error or a content filter were stored as complete.
+- Assisted mode: small models often began their answer by copying a whole source. The prompt now ends with what to do.
 - Moving quickly between pages could draw the chat page twice, so that a button acted on the wrong copy (present since RC1).
 - After the first held-out result strict mode was corrected once more, with new development questions: an answer needs the kind of value
   that was asked for, a current document replaces an outdated one, sentences put together from unrelated passages are withheld, and a
   confirmed statement no longer disappears with an unconfirmed addition. That did not raise the held-out result.
-- 54 findings that three separate-context reviews made in RC4 itself, corrected before the held-out results were looked at. Among them:
+- 54 findings that three separate-context reviewers made in RC4 itself, corrected before the held-out results were looked at. Among them:
   part of a private key could be shown at the cut of a long attachment, a key without its end was not redacted, a hanging request
   blocked the menu, and a command cancelled while it ended was stored as completed.
 

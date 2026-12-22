@@ -32,7 +32,7 @@ code did not change after it (the hash row was measured again on `28b73a9` with 
 | **Held-out**, built-in hash vectors, RC4 | .454 | .691 | .791 | .851 | .815 | .707 | .209 |
 | difference, 95 % interval | | +.034 … +.167 | | +.051 … +.156 | +.043 … +.160 | +.089 … +.194 | |
 | **Held-out**, nomic-embed-text, RC3 | .470 | .735 | .811 | .851 | .846 | .717 | .217 |
-| **Held-out**, nomic-embed-text, RC4 | .478 | .767 | .835 | .879 | .864 | .735 | .222 |
+| **Held-out**, nomic-embed-text, RC4 | .478 | .767 | .835 | .880 | .864 | .735 | .222 |
 | difference, 95 % interval | | −.019 … +.080 | | +.008 … +.053 | −.006 … +.049 | −.012 … +.050 | |
 | Development, hash, RC3 → RC4 | .307 → .330 | .545 → .659 | .636 → .705 | .705 → .807 | .684 → .772 | .541 → .577 | |
 | Development, nomic, RC3 → RC4 | .398 → .420 | .693 → .739 | .739 → .795 | .898 → .909 | .860 → .877 | .686 → .708 | |
@@ -41,7 +41,8 @@ code did not change after it (the hash row was measured again on `28b73a9` with 
   this: question words are looked up in their regular forms, and hash vectors no longer compete with keyword hits but only
   fill up free places.
 * With a real embedding model the gain is small: only recall@8 is distinguishable from zero. No measure got worse.
-* An embedding model is still the larger step: RC4 with hash vectors roughly reaches RC3 with embeddings.
+* RC4 with hash vectors finds as much as RC3 did with the embedding model (recall@8 .851 both). Adding the embedding model to RC4 gives
+  another 3 points.
 * No passage appeared twice in either version. Context size is about the same (1,235 to 1,332 tokens).
 
 What was tried on the development split and **not** adopted, because differences were within noise: other fusion weights
@@ -79,7 +80,7 @@ removed most of both:
 
 * The model itself is the largest cause. Before any check, its draft was right for 17 of 72 questions (RC3's answers: 22), although the
   evidence was in the prompt for 58 of them. The check withheld 46 of the 55 wrong drafts, and 10 of the 17 right ones.
-* What strict mode shows is nearly always in the documents, but often does not answer the question: 9 of its 31 answers were right.
+* What strict mode shows is mostly in the documents, but often does not answer the question: 9 of its 31 answers were right.
 
 A reader who did not know which version wrote what graded 80 of the answers (40 questions, both versions) by hand and agreed with the
 rules in 79 cases. By that reader's count 23 of 40 answers of RC3 contained an unsupported statement, and 4 of 40 of RC4. The reader was a
@@ -189,20 +190,28 @@ RC4 minus RC3 by question: made-up answers −29 points [−54, −4]; right ans
 
 ### Assisted mode
 
-SmolLM2-1.7B, 60 held-out questions (34 answerable, 8 partly, 18 not; another fixed subset). Assisted mode does not remove
-anything, so this shows the effect of the changed prompt. Numbers: [results/answers_assisted.json](results/answers_assisted.json).
+SmolLM2-1.7B, 60 held-out questions (34 answerable, 8 partly, 18 not; another fixed subset). Numbers:
+[results/answers_assisted.json](results/answers_assisted.json), answers: [results/answers/assisted](results/answers/assisted).
+The first run (commit `f1408d7`) showed that the model often copied a whole source instead of answering. That was corrected with development questions
+([INDEPENDENT_REVIEW.md](INDEPENDENT_REVIEW.md), "Check of the reports"), and the same questions were run once more (commit `d6ee9bf`).
 
-| | RC3 | RC4 assisted | RC4 strict |
-|---|---|---|---|
-| right answer (34) | 8 (24 %) [12, 40] | **13 (38 %)** [24, 55] | 2 (6 %) |
-| made-up answer (18) | 10 (56 %) [34, 75] | 12 (67 %) [44, 84] | 7 (39 %) |
-| answers with a number or code that is in no document | 10 of 55 (18 %) | 5 of 56 (9 %) | 0 of 22 |
-| handled well (60) | 20 | 22 | 17 |
+| | RC3 | RC4 assisted, first | RC4 assisted, second | RC4 strict |
+|---|---|---|---|---|
+| answers that contain a copied source block | 3 of 60 | **11 of 60** | 0 of 60 | 0 of 60 |
+| cut off at the output limit | 0 | 5 | 1 | 0 |
+| right answer (34) | 8 (24 %) [12, 40] | 13 (38 %) [24, 55] | **12 (35 %)** [22, 52] | 2 (6 %) |
+| made-up answer (18) | 10 (56 %) [34, 75] | 12 (67 %) [44, 84] | 12 (67 %) [44, 84] | 7 (39 %) |
+| answers with a number or code that is in no document | 10 of 55 (18 %) | 5 of 56 (9 %) | **2 of 58 (3 %)** | 0 of 22 |
+| handled well (60) | 20 | 22 | 20 | 17 |
 
-No difference between RC3 and assisted can be told from chance here (right answers +15 points [−3, +32]). The model itself wrote no source
-numbers; the application confirmed at least one statement in 33 of 56 answers and links it to its passage. **What the marks tell a reader:** of these 33
-answers 14 were right, of the 23 without a confirmed statement 6. So a mark helps a little. It says that a passage states this, not
-that the question is answered.
+Overall, assisted mode answers no better and no worse than RC3 as far as 60 questions can show (handled well ±0 points [−10, +10]; right answers +12
+[−3, +27]; made-up answers +11 [−11, +33]). It does not prevent made-up answers; it marks them. The model itself hardly ever wrote a source
+number (1 answer of 58); the application confirmed at least one statement in 23 of 58 answers and links it to its passage.
+
+**What the marks tell a reader:** of the 23 answers with a confirmed statement 10 were right, of the 35 without one 9. So a mark helps
+somewhat. It says that a passage states this, not that the question is answered.
+
+These 60 questions are not typical for strict mode: 7 of all its 10 made-up answers fall among them. Use the table of all 239 for its rates.
 
 ### Unsupported statements, by a reader
 
@@ -213,10 +222,11 @@ The rules cannot tell whether a wrong answer is false or merely beside the point
 |---|---|---|
 | SmolLM2-1.7B (first result) | 23 of 40 | 4 of 40 |
 | Granite 4.0 Micro | 18 of 40 | 2 of 40 |
+| SmolLM2-1.7B, of the answers that were not refusals | 23 of 38 | 4 of 12 |
 | Granite, of the answers that were not refusals | 18 of 37 | 2 of 13 |
 
-For Granite the reader counted 26 unsupported statements in RC3's answers and 2 in RC4's. Of RC3's 20 wrong or mixed answers 13 were false, of RC4's 6 one. The rest
-was true but incomplete or beside the point. The reader was unsure about 7 grades; four of them were answers that gave one of two conflicting values without
+Of 49 wrong or mixed answers of RC3 in the two samples, 34 contained something the documents do not support; of 14 of RC4, 4. The rest was
+true but incomplete or beside the point. The reader was unsure about 7 grades; four of them were answers that gave one of two conflicting values without
 saying so (counted as wrong, two for each version). Counts: [results/blind_reader.json](results/blind_reader.json).
 
 ### What these results mean
@@ -226,15 +236,16 @@ saying so (counted as wrong, two for each version). Counts: [results/blind_reade
 * **Whether that is a gain depends on the model.** With the 1.7B model, which is wrong more often than right, strict mode handles more questions
   well. With the 3B model it does not: its shown answers are right as often as RC3's (45 % and 44 %), and there are fewer of them. The check kept only 9
   of the 26 right drafts of that model and removed 15 of the 22 others.
-* **The kind of mistake changes.** A wrong strict answer is mostly a true sentence from the documents that does not answer the
-  question or only a part of it, with its source next to it; a wrong answer of RC3 is mostly false.
+* **The kind of mistake changes.** A wrong strict answer is usually a true sentence from the documents that does not answer the
+  question or only a part of it, with its source next to it (10 of 14 in the samples); a wrong answer of RC3 usually says something false (34
+  of 49).
 * So strict mode is for uses in which a wrong answer costs much more than none. The default (assisted) shows the whole answer and marks
   each statement.
 
 ### Tried after the second result, and not adopted
 
 The checking code was not changed any more after the second held-out result. These experiments were made with the development questions (91 right and 257 other
-drafts of two models) and 1,148 labelled statements of three reviewers, to see whether an easy gain was left:
+drafts of two models) and 1,148 labelled statements of two reviewers and the author, to see whether an easy gain was left:
 
 | Change | right drafts shown (91) | other drafts shown | wrong statements passed (541) | right ones withheld (607) |
 |---|---|---|---|---|

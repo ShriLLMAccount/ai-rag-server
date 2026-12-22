@@ -11,9 +11,9 @@ None is in the repository and none needs code from its author.
 
 | Model | File | SHA-256 | Licence as shipped | Use |
 |---|---|---|---|---|
-| SmolLM2-1.7B-Instruct | Q4_K_M GGUF, 1.06 GB | `61b6f90d…` | none in the image; Apache-2.0 according to the publisher | RC3 baseline and RC4 |
+| SmolLM2-1.7B-Instruct | Q4_K_M GGUF, 1.06 GB | `61b6f90d…` | none in the image; Apache-2.0 on the publisher's model card (seen through a web search, 2026-12-22) | RC3 baseline and RC4 |
 | Granite 4.0 Micro (3B) | Q4_K_M GGUF | `c65ae1b2…` | licence text in the image | second family |
-| Qwen3-1.7B | Q4_K_M GGUF | `b139949c…` | **none in the image**; check before use | development checks |
+| Qwen3-1.7B | Q4_K_M GGUF | `b139949c…` | **none in the image**; copies of the model card say Apache-2.0, the publisher's own card was not seen | development checks |
 | nomic-embed-text-v1.5 | f16 GGUF | `f7af6f66…` | Apache-2.0, in the image | embeddings (768 values) |
 
 ## What strict mode asks of a model

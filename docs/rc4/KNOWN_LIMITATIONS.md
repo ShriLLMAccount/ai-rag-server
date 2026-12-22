@@ -7,7 +7,7 @@ matter is measured in [EVALUATION_RESULTS.md](EVALUATION_RESULTS.md).
 
 1. **"Confirmed" means consistent with a passage, not true.** The document can be wrong or out of date without saying so.
 2. **The check compares facts and words; it does not understand them.** Of statements built to deceive (the right words, one
-   wrong detail) about new documents, 14 of 92 passed in the third review and 17 of 121 in the fourth, each on the first run; right ones
+   wrong detail) about new documents, 14 of 85 passed when the third reviewer tried them and 17 of 121 when the fourth did, each on the first run; right ones
    were withheld in 21 of 110 cases. See [INDEPENDENT_REVIEW.md](INDEPENDENT_REVIEW.md). Known
    examples that still pass: "Students pay 60 euros" where the document says "members pay 60 euros, students half of that", and
    "plot 12 is free" next to "Plot 7 is free from March; plot 12 has been given away". An answer that is true but beside the point passes
