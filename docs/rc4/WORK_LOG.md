@@ -103,3 +103,14 @@ hanging requests never finishes on the old code (stopped after 300 s).
 withheld lists of values in another order; both are tests now.
 **Effect on the 168 recorded development drafts:** shown right answers 33 → 33, shown wrong answers 18 → 17.
 **Tests.** 1,067 passed, both browser walkthroughs passed.
+
+## Tests of RC3 that expect something else now
+
+No test was removed. Four were changed because the behaviour changed on purpose:
+
+| Test | RC3 | RC4 | Reason |
+|---|---|---|---|
+| `test_rc3_batch_jobs.py`, sources of an exported job | in the system message | in front of the question | works better with small models, and text of documents no longer has the authority of the system message |
+| `test_rc3_provider_protocols.py`, Ollama without a configured window | no `num_ctx` sent | the window the application assumes | the server cut the prompt to its smaller default without saying so (R4-18) |
+| `test_retrieval_units.py`, form of a keyword query | `"word"` only | also `"beginning"*` | finds other endings of a word |
+| `test_worker_protocol.py`, text of a running job | read from the job's row | read from what was sent on | the row keeps only the length, so an answer that is not checked yet cannot be read there |
