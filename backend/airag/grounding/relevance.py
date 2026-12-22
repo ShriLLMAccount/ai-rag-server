@@ -66,7 +66,7 @@ def has_kind(question: str, text: str, around: str) -> bool:
             r"\b(?:free|no charge|nothing|included)\b", text, re.IGNORECASE))
     if "phone number" in q or "telephone number" in q:
         return len(re.sub(r"\D", "", text)) >= 5
-    if re.search(r"\bhow (?:many|much|long|often|old|heavy|far|fast|large|big|high|tall|wide|deep)\b|\bwhat (?:number|"
+    if re.search(r"\bhow (?:many|much|long|often|old|heavy|far|fast|loud|warm|cold|hot|large|big|high|tall|wide|deep)\b|\bwhat (?:number|"
                  r"amount|version|port|size|limit)\b|\bwhich (?:version|port|year)\b", q):
         versions = {n for n in numbers(text) if n.count(".") > 1} if "version" not in q else set()
         if not (numbers(text) - asked - versions or _IN_WORDS.search(text)):

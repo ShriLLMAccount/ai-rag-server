@@ -28,7 +28,12 @@ function wrap(tag, inner, ctx) { const e = el(tag); renderInline(inner, e, ctx);
 
 function link(label, rawUrl, ctx) {
   const url = unmark(rawUrl, ctx);
-  if (!SAFE_URL.test(url)) return text(`${label} (${url})`);
+  if (!SAFE_URL.test(url)) {
+    const frag = document.createDocumentFragment();
+    renderInline(label, frag, ctx);
+    frag.append(text(` (${url})`));
+    return frag;
+  }
   const a = el("a");
   a.href = url;
   a.rel = "noopener noreferrer nofollow";

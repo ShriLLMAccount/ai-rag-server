@@ -9,9 +9,9 @@ from __future__ import annotations
 
 import functools
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
-from .text import STOP, clause_at, plain_numbers, stem
+from .text import STOP, plain_numbers, stem
 
 _UNITS: dict[str, tuple[str, float]] = {}
 for _kind, _table in {
@@ -28,6 +28,7 @@ for _kind, _table in {
     "usd": {"$ dollar dollars usd": 1}, "cent": {"cent cents": 1}, "chf": {"chf franc francs": 1}, "yen": {"¥ yen jpy": 1},
     "share": {"% percent": 1}, "celsius": {"°c": 1}, "fahrenheit": {"°f": 1}, "degrees": {"° degree degrees": 1},
     "power": {"w watt watts": 1, "kw kilowatt kilowatts": 1e3, "mw": 1e6}, "voltage": {"v volt volts": 1, "kv": 1e3},
+    "loudness": {"db decibel decibels": 1}, "rotation": {"rpm": 1},
     "energy": {"wh": 1, "kwh": 1e3, "mwh": 1e6}, "current": {"ma": 1e-3, "a amp amps ampere amperes": 1},
     "charge": {"mah": 1e-3, "ah": 1}, "frequency": {"hz": 1, "khz": 1e3, "mhz": 1e6, "ghz": 1e9},
     "pressure": {"bar": 1}, "speed": {"km/h kph": 1, "mph": 1.609344, "knot knots kn": 1.852},
@@ -76,9 +77,11 @@ class Quantity:
     word: str = ""       # what a number without a unit counts, or the key it is assigned to
     raw: str = ""        # the number as written, in canonical form
     mild: bool = False   # "one mast": "one" is often no number, so it only counts against another number of masts
-    clause: str = ""     # the part of the sentence it stands in
-    left: tuple[str, ...] = ()   # up to two content words before it in that part, nearest first
-    right: tuple[str, ...] = ()  # the same after it
+    span: tuple[int, int] = (0, 0)  # where it stands, with its unit, in ``readable(text)``
+    per: str = ""        # "60 requests per minute", "400 euros a day": the word after "per"
+    limit: str = ""      # "up" for "at least 5", "over 5", "after 11:00"; "down" for "at most 5", "until 11:00"
+    counts: bool = False # ``word`` is what is counted ("five attempts"), not a label before the number
+    ranged: bool = False # one end of "from 9:00 to 17:00", "between 10 and 12"
 
 
 def _canon(x: float) -> str:
@@ -94,13 +97,100 @@ def hide_digits(m: re.Match[str]) -> str:
     return m.group(0).translate(_HIDE)
 
 
-def _around(text: str, start: int, end: int) -> tuple[str, tuple[str, ...], tuple[str, ...]]:
-    shift = max(0, start - 160)  # a window: generated text can be one endless clause
-    a, b = (x + shift for x in clause_at(text[shift:end + 160], start - shift))
-    clause = text[a:b]
-    before, after = ([stem(w) for w in re.findall(r"[^\W\d_]{3,}", x.translate(_SHOW)) if w.lower() not in STOP and w.lower() not in _UNITS]
-                     for x in (text[a:start].replace("_", " "), text[end:b]))
-    return clause.translate(_SHOW), tuple(before[::-1][:2]), tuple(after[:2])
+def show_digits(text: str) -> str:
+    return text.translate(_SHOW)
+
+
+def _taken(m: re.Match[str]) -> str:
+    """Marks a value that has been read, without moving the text after it."""
+    n = len(m.group(0))
+    return " \x00".ljust(n) if n > 1 else "\x00"
+
+
+# "Entry is free for children" gives a price, "free space" does not.
+_FREE = re.compile(
+    r"\b(?:is|are|be|travels?|enters?|admission|entry|shipping|delivery|for)\s+(?:always\s+|completely\s+)?(?P<free>free(?:\s+of\s+charge)?)\b"
+    r"(?!\s+(?:space|to|from|of|memory|disk|slots?|places?|seats?|plan|tier|version|account)\b)|\bfree of charge\b|\bfor free\b", re.IGNORECASE)
+
+
+# -- "per" and limits ------------------------------------------------------------------------------------------------
+_TIMES = {w: k for k, names in {"second": "second", "minute": "minute", "hour": "hour hourly hr h", "day": "day daily", "night": "night nightly",
+                                "week": "week weekly", "month": "month monthly", "quarter": "quarter quarterly",
+                                "year": "year yearly annual annually annum"}.items() for w in names.split()}
+_TIME = "|".join(sorted(_TIMES, key=len, reverse=True))
+_PER = re.compile(rf"(?:(?:\s+(?!and\b|or\b|but\b|per\b)[A-Za-z-]+){{0,3}}?\s+per\s+|\s?/\s?)(?P<any>[A-Za-z]+)"
+                  rf"|(?:\s+(?!and\b|or\b|but\b|on\b|in\b|for\b)[A-Za-z-]+){{0,2}}?\s+(?:an?|each|every)\s+(?P<time>{_TIME})\b|\s+(?P<adverb>hourly|daily|nightly|weekly|monthly|quarterly|yearly|annually)\b",
+                  re.IGNORECASE)
+_PER_WORD = re.compile(rf"\b(?:{_TIME})\b", re.IGNORECASE)
+_THAN_UP = r"(?:more|greater|larger|bigger|longer|higher|heavier|older|later|wider|taller|deeper|faster|warmer) than"
+_THAN_DOWN = r"(?:less|fewer|smaller|shorter|lower|lighter|younger|earlier|narrower|slower|colder) than"
+_BEFORE_IT = re.compile(
+    rf"(?P<no>\b(?:not|never|no|cannot|\w+n[’']t)\s+(?:\w+\s+){{0,2}}?)?"
+    rf"(?:\b(?P<up>over|above|exceed(?:s|ed|ing)?|at least|minimum(?: of)?|min\.?|{_THAN_UP})|(?P<gt>>=?|≥)"
+    rf"|\b(?P<down>under|below|at most|maximum(?: of)?|max\.?|up to|within|limited to|{_THAN_DOWN})|(?P<lt><=?|≤))"
+    r"(?:\s+(?:the|an?|about|around|roughly|age of|aged|total of|another|just|only))*\s*[€£$¥]?\s*$", re.IGNORECASE)
+_AFTER_IT = re.compile(r"\s*(?:(?:(?:[A-Za-z]{1,12}\s+)?(?:or|and)\s+)(?:(?P<up>more|above|over|older|longer|higher|upwards?|later|larger)|"
+                       r"(?P<down>less|fewer|below|under|younger|shorter|lower|earlier|smaller))\b|(?P<plus>\+)(?!\s?[\d(])|"
+                       r"(?:at\s+)?(?:(?P<min>minimum|least)|(?P<max>maximum|most))\b)", re.IGNORECASE)
+_TIME_LIMIT = re.compile(r"\b(?:(?P<no>not |no )(?:later|after|before|earlier)(?: than)?|(?P<down>by|until|till|before)|"
+                         r"(?P<up>after|from|since|starting|onwards from))\s+(?:about\s+|the\s+|(?:mon|tues|wednes|thurs|fri|satur|sun)day,?\s+)*$",
+                         re.IGNORECASE)
+_NAMED_LIMIT = re.compile(r"\b(?:(?P<up>minimum|min)|(?P<down>maximum|max|limit))\b", re.IGNORECASE)
+
+
+def _per(after: str) -> str:
+    m = _PER.match(after)
+    if not m:
+        return ""
+    w = (m.group("any") or m.group("time") or m.group("adverb")).lower()
+    return _TIMES.get(w, _TIMES.get(w.removesuffix("s"), stem(w)))
+
+
+def per_words(text: str) -> frozenset[str]:
+    """Spans of time a text names: "monthly rent", "price per month", "a day"."""
+    return frozenset(_TIMES[w.lower()] for w in _PER_WORD.findall(text))
+
+
+def _limit(text: str, start: int, end: int, timed: str, hint: str) -> str:
+    before = re.split(r"[;.]\s|\n", text[max(0, start - 48):start])[-1]
+    if m := _BEFORE_IT.search(before):
+        up = bool(m.group("up") or m.group("gt"))
+        return "up" if up != bool(m.group("no")) else "down"
+    if m := _AFTER_IT.match(text, end):
+        return "up" if m.group("up") or m.group("plus") or m.group("min") else "down"
+    if timed and (m := _TIME_LIMIT.search(before)) and (timed != "duration" or re.search("after|before", m.group(0), re.IGNORECASE)):
+        if m.group("no"):
+            return "down" if re.search("later|after", m.group(0), re.IGNORECASE) else "up"
+        return "up" if m.group("up") else "down"
+    found = {k for m in _NAMED_LIMIT.finditer(f"{hint} {before}") for k in ("up", "down") if m.group(k)}
+    return found.pop() if len(found) == 1 else ""
+
+
+def without_values(text: str, found: tuple[Quantity, ...] | list[Quantity]) -> str:
+    """``text`` without its values, their units and the words that make them limits ("younger than 6 years")."""
+    out = list(readable(text))
+    for q in found:
+        a, b = q.span
+        if m := _BEFORE_IT.search("".join(out[max(0, a - 48):a])):
+            a = max(0, a - 48) + m.start()
+        if m := _AFTER_IT.match("".join(out[b:b + 24])):
+            b += m.end()
+        out[a:b] = " " * (b - a)
+    return "".join(out)
+
+
+def readable(text: str) -> str:
+    """The text that the positions of ``quantities(text)`` refer to."""
+    return plain_numbers(text)
+
+
+def _finish(found: list[Quantity], text: str, hint: str) -> tuple[Quantity, ...]:
+    """In the order of the text, with what stands around each value."""
+    found.sort(key=lambda q: q.span)
+    ranged = {i for i, (a, b) in enumerate(zip(found, found[1:], strict=False)) if a.kind == b.kind
+              and re.fullmatch(r"\s*(?:to|until|till|through|and|[-–])\s*(?:\w+day,?\s*)?[€£$¥]?", text[a.span[1]:b.span[0]])}
+    return tuple(replace(q, per=_per(text[q.span[1]:q.span[1] + 60]), ranged=i in ranged or i - 1 in ranged,
+                         limit=_limit(text, *q.span, q.kind if q.kind in ("clock", "date", "duration") else "", hint)) for i, q in enumerate(found))
 
 
 def _dates(text: str) -> tuple[list[Quantity], str]:
@@ -117,8 +207,8 @@ def _dates(text: str) -> tuple[list[Quantity], str]:
         if n == "4" and day is None and year is None and not (word[0].isupper() and len(word) > 2 and (
                 word.lower() not in ("may", "march", "mar", "dec", "jan", "sep") or m.start() > 0 and text[m.start() - 1] == " ")):
             return m.group(0)  # "may" and "march" are verbs, too
-        out.append(Quantity(Date(year, month, day), "date", "", " ".join(m.group(0).split()), False, *_around(text, *m.span())))
-        return " \x00 "
+        out.append(Quantity(Date(year, month, day), "date", "", " ".join(m.group(0).split()), False, m.span()))
+        return _taken(m)
 
     return out, _DATE.sub(take, text)
 
@@ -138,7 +228,8 @@ def weekdays(text: str) -> frozenset[int]:
 @functools.lru_cache(maxsize=16384)
 def quantities(text: str, hint: str = "") -> tuple[Quantity, ...]:
     """Every number and date in ``text``. ``hint``: a column header that can name the unit ("Length (m)")."""
-    out, t = _dates(plain_numbers(_CODE.sub(hide_digits, text)))
+    full = plain_numbers(text)
+    out, t = _dates(_CODE.sub(hide_digits, full))
     default = _hint_unit(hint) if hint else None
 
     def clock(m: re.Match[str]) -> str:
@@ -150,17 +241,22 @@ def quantities(text: str, hint: str = "") -> tuple[Quantity, ...]:
             minutes = (int(m.group(1)) % 12 + (12 if m.group(3).lower() == "p" else 0)) * 60 + int(m.group(2) or 0)
         else:
             minutes = int(m.group(4)) % 24 * 60 + int(m.group(5))
-        out.append(Quantity(float(minutes), "clock", "", f"{minutes // 60}:{minutes % 60:02d}", False, *_around(m.string, *m.span())))
-        return " \x00 "
+        out.append(Quantity(float(minutes), "clock", "", f"{minutes // 60}:{minutes % 60:02d}", False, m.span()))
+        return _taken(m)
 
     def multi(m: re.Match[str]) -> str:
         parts = re.split(r"[-/]", m.group(0))
         if len(parts) == 2 and "-" in m.group(0) and len(parts[0]) < 4:   # a range: both ends keep the unit after it
-            return f"{parts[0]} \x00 {parts[1]}"
+            return f"{parts[0]}\x00{parts[1]}"
         raw = m.group(0).lstrip("v")
-        out.append(Quantity(raw.replace("-", "/"), "text", "", raw, False, *_around(m.string, *m.span())))
-        return " \x00 "
+        out.append(Quantity(raw.replace("-", "/"), "text", "", raw, False, m.span()))
+        return _taken(m)
 
+    def free(m: re.Match[str]) -> str:
+        out.append(Quantity(0.0, "free", "", "free", False, m.span("free") if m.group("free") else m.span()))
+        return m.group(0)
+
+    _FREE.sub(free, t)
     t = _MULTI.sub(multi, _CLOCK.sub(clock, t))
     after_range: dict[int, tuple[str, float]] = {}
     for m in reversed(list(_NUMBER.finditer(t))):
@@ -175,28 +271,40 @@ def quantities(text: str, hint: str = "") -> tuple[Quantity, ...]:
         if unit is None and (key := _KEY_UNIT.search(t[max(0, m.start("n") - 40):m.start("n")])):
             unit = _UNITS.get(key.group(1).lower())
         unit = unit or default
-        around = _around(t, m.start("n"), max(m.end("n"), m.end("scale")))
+        unit_end = m.end("unit") if not m.group("cur") and word in _UNITS else max(m.end("n"), m.end("scale"))
+        if unit is None and word and (later := re.match(r"\s+([a-z]{3,})\b", t[m.end():])) and later.group(1) in _UNITS:
+            unit, unit_end = _UNITS[later.group(1)], m.end() + later.end()  # "5 working days"
+        start = m.start("cur") if m.group("cur") else m.start("sign") if m.group("sign") else m.start("n")
+        end = max(m.end("n"), m.end("scale"))
+        if unit and unit[0] == "months" and re.match(r"[\s-]+(?:old\b|of age\b)", t[unit_end:]):
+            unit = ("age", 1.0)
         if unit:
-            out.append(Quantity(round(x * unit[1], 9), unit[0], "", _canon(x), False, *around))
+            out.append(Quantity(round(x * unit[1], 9), unit[0], "", _canon(x), False, (start, unit_end)))
             continue
         counted = word if word.isalpha() and word not in STOP and word not in _NOT_COUNTED and m.group("sep") is not None else ""
         before = re.search(r"([A-Za-z]+)[\s\"'`]*(?:[:=]\s*[\"']?|\s)$", t[max(0, m.start() - 40):m.start()]) if not counted else None
         label = counted or (before.group(1).lower() if before and before.group(1).lower() not in STOP else "")
-        out.append(Quantity(x, "", stem(label) if label else "", _canon(x), False, *around))
+        out.append(Quantity(x, "", stem(label) if label else "", _canon(x), False, (start, end),
+                            counts=bool(re.search("[^s]s$", counted))))
     for m in _ONE.finditer(t):
         w = m.group("unit").lower()
         kind, factor = _UNITS.get(w, ("", 1.0))
         if kind or (w not in STOP and w not in _NOT_COUNTED):
-            out.append(Quantity(factor, kind, "" if kind else stem(w), "1", not kind, *_around(t, m.start(), m.start() + 3)))
-    return tuple(out)
+            out.append(Quantity(factor, kind, "" if kind else stem(w), "1", not kind,
+                                (m.start(), m.end() if kind else m.start() + 3)))
+    return _finish(out, full, hint)
 
 
 def _hint_unit(hint: str) -> tuple[str, float] | None:
     """The unit in "Length (m)", "Price in EUR", "Weight kg"; a bare word such as "Day" is a name, not a unit."""
     for w in re.findall(r"[([]\s*([^)\]]+?)\s*[)\]]|\bin\s+([A-Za-z%€£$]+)\s*$|\s([a-zµ%€£$]{1,3})\s*$", hint):
-        unit = _UNITS.get(next(x for x in w if x).lower())
-        if unit:
+        name = next(x for x in w if x)
+        if unit := _UNITS.get(name.lower()):
             return unit
+        large = re.fullmatch(r"([kKmM])\s?([€$£]|EUR|USD|GBP)|([€$£])\s?([kKmM])", name)  # "Revenue (k€)"
+        if large:
+            unit = _UNITS[(large.group(2) or large.group(3)).lower()]
+            return unit[0], unit[1] * (1e3 if (large.group(1) or large.group(4)).lower() == "k" else 1e6)
     return None
 
 
@@ -212,16 +320,25 @@ def same(claim: Quantity, source: Quantity, source_terms: frozenset[str] = froze
     if claim.kind and source.kind:
         if {claim.kind, source.kind} <= {"celsius", "fahrenheit", "degrees"} and "degrees" in (claim.kind, source.kind):
             return claim.value == source.value
+        if {claim.kind, source.kind} in ({"cent", "eur"}, {"cent", "usd"}):
+            a, b = (q.value * (0.01 if q.kind == "cent" else 1) for q in (claim, source))  # type: ignore[operator]
+            return _close(a, b)
+        if {claim.kind, source.kind} == {"age", "months"}:
+            return claim.raw == source.raw
         return claim.kind == source.kind and _close(claim.value, source.value)
-    if claim.raw != source.raw:
+    if claim.raw != source.raw or (claim.kind and source.counts):
         return False
     return not (source.kind and not claim.kind and claim.word and claim.word not in source_terms)
 
 
+_SORT = {"free": "money", "months": "duration", "eur": "money", "gbp": "money", "usd": "money", "cent": "money", "chf": "money", "yen": "money",
+         "fahrenheit": "celsius", "degrees": "celsius"}
+
+
 def comparable(a: Quantity, b: Quantity) -> bool:
-    """Could one have been taken for the other? Same kind, or a number for the same thing."""
+    """Could one have been taken for the other? The same sort of measure, or a number for the same thing."""
     if a.kind or b.kind:
-        return a.kind == b.kind
+        return _SORT.get(a.kind, a.kind) == _SORT.get(b.kind, b.kind)
     if is_year(a) or is_year(b):
         return is_year(a) and is_year(b)
     return not a.word or not b.word or a.word == b.word

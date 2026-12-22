@@ -19,7 +19,7 @@ please quite rather really said same say says shall she should show since so som
 them then there these they thing things this those though through thus to too under until up upon us use used uses using
 very via want was we well went were what when where whether which while who whom whose why will with within without would
 yes yet you your
-together altogether roughly approximately currently normally usually generally actually exactly directly
+non cannot anymore together altogether roughly approximately currently normally usually generally actually exactly directly
 according answer based context document documents information mentioned question source sources states stated provided
 """.split())
 NEGATION = re.compile(r"\b(?:not|no|never|none|neither|nor|without|cannot|\w+n[’']t|nobody|nothing)\b", re.IGNORECASE)
@@ -134,7 +134,8 @@ def names(text: str) -> frozenset[str]:
 _SAME = {"heavy": "weigh", "weight": "weigh", "weighs": "weigh", "length": "long", "height": "high", "tall": "high",
          "width": "wide", "depth": "deep", "costs": "price", "cost": "price", "paid": "pay", "sold": "sell",
          "bought": "buy", "held": "hold", "kept": "keep", "built": "build", "led": "lead", "left": "leave",
-         "began": "begin", "written": "write", "wrote": "write", "chosen": "choose", "chose": "choose", "sent": "send"}
+         "began": "begin", "written": "write", "wrote": "write", "chosen": "choose", "chose": "choose", "sent": "send", "spoken": "speak", "spoke": "speak", "given": "give",
+         "taken": "take", "fell": "fall", "fallen": "fall", "rose": "rise", "risen": "rise", "grew": "grow", "grown": "grow"}
 
 
 @functools.lru_cache(maxsize=16384)
@@ -144,6 +145,10 @@ def stem(w: str) -> str:
     w = _SAME.get(w, w)
     if len(w) > 4 and w.endswith("ies"):
         return w[:-3] + "y"
+    if len(w) > 5 and w.endswith("ied"):
+        return w[:-3] + "y"
+    if len(w) > 8 and w.endswith(("able", "ible")):  # refundable, refunded
+        return w[:-4]
     for suf in ("ings", "ing", "edly", "ed", "ments", "ment", "ations", "ation", "es", "ly", "s"):
         if w.endswith(suf) and len(w) - len(suf) >= 3 and not (suf == "s" and w.endswith("ss")):
             base = w[: -len(suf)]

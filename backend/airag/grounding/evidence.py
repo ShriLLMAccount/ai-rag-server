@@ -104,12 +104,16 @@ class Source:
         """What the whole excerpt is about: path, document title and section."""
         return f"{self.path} {self.title} {self.symbol}"
 
+    @functools.cached_property
+    def is_prose(self) -> bool:
+        return _PROSE.search(self.path) is not None
+
     def __post_init__(self) -> None:
         lines = self.text.split("\n")
         self.injected = _injected_lines(lines)
         skip = set(self.injected)
         tables = _open_tables(lines)
-        prose = _prose_blocks(lines, skip, tables) if _PROSE.search(self.path) else {}
+        prose = _prose_blocks(lines, skip, tables) if self.is_prose else {}
         for name in ("title", "symbol", "path"):
             if _injected_lines([getattr(self, name)]):
                 setattr(self, name, "")

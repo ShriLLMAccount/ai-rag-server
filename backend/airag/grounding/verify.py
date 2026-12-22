@@ -19,14 +19,28 @@ from __future__ import annotations
 
 import bisect
 import re
-from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
+from .binding import Slot, beaten, segments, subject, tokens
 from .evidence import Passage, Source
 from .markers import find_markers, strip_markers
-from .polarity import contradiction
-from .quantities import UNIT, Date, Quantity, comparable, hide_digits, is_year, quantities, same, weekdays
+from .polarity import cell_disagrees, contradiction, reversals, same_topic
+from .quantities import (
+    UNIT,
+    Date,
+    Quantity,
+    comparable,
+    hide_digits,
+    is_year,
+    per_words,
+    quantities,
+    readable,
+    same,
+    show_digits,
+    weekdays,
+    without_values,
+)
 from .text import (
     ASKING,
     COMMON_CAPS,
@@ -39,10 +53,11 @@ from .text import (
     refers_back,
     says_not_found,
     sentences,
+    stem,
     terms,
 )
 
-VERIFIER = "deterministic/2"
+VERIFIER = "deterministic/3"
 SUPPORTED, UNCERTAIN, UNSUPPORTED, NOT_A_CLAIM = "supported", "uncertain", "unsupported", "not_a_claim"
 # Share of a sentence's content words that must occur around the evidence. Chosen on the development split.
 COVER_WITH_FACTS = 0.45
@@ -50,7 +65,8 @@ COVER_WITHOUT_FACTS = 0.65
 COVER_UNCERTAIN = 0.4
 COVER_ASSUMED = 0.75                # if the sentence repeats words of the question that no source contains
 MAX_NEW = 0.25                      # share of words in a sentence without facts that no source contains
-COVER_RIVAL = 0.6                   # another passage that fits the sentence better and gives a different value
+MAX_NEW_WITH_FACTS = 0.34
+MAX_RIVALS = 3000                   # other values of a document that one value is compared with
 # "Here are the details:", "Sources:", "In summary"
 _FILLER = re.compile(r"^(?:(?:here (?:is|are)|in summary|to summari[sz]e|based on|sources?|references?|answer|note)\b[^.!?]{0,80}:"
                      r"|in summary|sources?|references?|answer|note)$", re.IGNORECASE)
@@ -66,6 +82,14 @@ _SERIES = re.compile(r"\b([A-Z][A-Za-z][\w-]*) (\d{1,4}[A-Za-z]?|[A-Z])\b"
 _LEAD = re.compile(r"\W*(?:(?:The|A|An|Our)\s+)?([A-Z][\w'’-]*(?:\s+[A-Z][\w'’-]*)*)")
 # Ordinary words at the start of a sentence that the sources need not contain ("Additionally", "Maintenance").
 _ORDINARY = re.compile(r"(?:ly|tion|ment|ness|ing|ity|ed|ible|able|ful|ive|ous)$")
+_PEOPLE = frozenset("""employees users customers guests visitors members people students staff participants applicants children adults
+everyone drivers players readers developers administrators admins managers owners parents patients clients""".split())
+# Words that name no topic: "the limit is 5 MB", "it takes 3 days". What they say is in the value.
+_SAYS_LITTLE = frozenset(stem(w) for w in """maximum minimum limit size amount number total rate value duration period length
+sum time cost costs price take takes last lasts set equal equals allow allowed require required need needed available possible
+""".split())
+_TIME_WORDS = frozenset(stem(w) for w in "hour hourly day daily week weekly month monthly year yearly annual annually annum".split())
+_PHRASE = re.compile(r"(?<![\w.])[A-Z][\w'’&-]*(?:[ \t]+(?:[A-Z][\w'’&-]*|\d{1,4}[A-Za-z]?\b(?![.,:]\d)))*")
 _RULE = re.compile(r"\|?[\s:|-]*-[\s:|-]*")  # |---|---|
 MAX_FACTS = 60                      # numbers and names in one sentence; more is a table or noise and stays "uncertain"
 MAX_CLAIMS = 400                    # further sentences stay "uncertain"; long answers repeat themselves
@@ -165,6 +189,15 @@ def _series_names(text: str) -> set[str]:
             if m.group(1).lower() not in STOP and m.group(1).lower() not in COMMON_CAPS}
 
 
+def _marks(q: Quantity) -> frozenset[str]:
+    """A value as a word about another value: "in 2022" of "in 2022 we sold 400"; dates and years with ``^``."""
+    if isinstance(q.value, Date):
+        return frozenset(f"^{x}" for x in (q.value.year, f"{q.value.month}-{q.value.day or ''}") if x)
+    if is_year(q):
+        return frozenset({f"^{q.raw}"})
+    return frozenset({f"#{q.raw}", f"#{q.raw}:{q.limit}"} if q.limit else {f"#{q.raw}"})
+
+
 def _sizes(text: str) -> set[tuple[str, str]]:
     return {(n, m.group(2).lower()) for m in _SIZE.finditer(text) for n in numbers(m.group(1))}
 
@@ -177,6 +210,16 @@ class _Said:
     terms: frozenset[str]
     numbers: list[Quantity]
     words: set[str]                  # names, codes and whole names such as "skerry 14", lower-cased
+    tokens: frozenset[str] = frozenset()
+    slots: list[tuple[Quantity, Slot, str]] = field(default_factory=list)  # with the part of the sentence
+    names: list[tuple[str, tuple[str, ...], frozenset[str]]] = field(default_factory=list)  # name, sort, words about it
+
+    def part(self, q: Quantity) -> tuple[str, frozenset[str]]:
+        """The part of the sentence a number stands in, and the words that say what it is the value of."""
+        slot, part = next(((slot, part) for x, slot, part in self.slots if x == q), (Slot(self.tokens, self.tokens), self.text))
+        few = sum(1 for w in slot.own if w[0] not in "@~^#") < 2
+        when = {w for w in self.tokens | frozenset().union(*map(_marks, self.numbers)) if w[0] == "^"} - _marks(q)
+        return part, slot.wide if few or refers_back(part) else slot.own | when if len(when) == 1 else slot.own
 
     def clause_of(self, word: str) -> str:
         return next((self.text[a:b] for a, b in clauses(self.text) if word in self.text[a:b].lower()), self.text)
@@ -195,6 +238,9 @@ class Verifier:
         # Words that the sources write only with a capital, wherever they stand: names.
         lower = set(re.findall(r"\b[a-zà-öø-ÿ]{3,}", "\n".join(texts)))
         self._proper = {w for s, t in zip(sources, texts, strict=True) for w in names(t) | names(s.about)} - lower
+        # The first name of "Ines Harrow", if it only ever starts a sentence.
+        self._proper |= {a.lower() for t in texts for a, b in re.findall(r"\b([A-Z][\w'’-]+) (?=([A-Z][\w'’-]+))", t)
+                         if b.lower() in self._proper and a.lower() not in STOP and a.lower() not in COMMON_CAPS} - lower
         # Things told apart by a number: {"skerry": {"skerry 11", "skerry 14"}}.
         self._series: dict[str, set[str]] = {}
         for x in [*texts, *(s.about for s in sources), asked]:
@@ -202,7 +248,11 @@ class Verifier:
                 self._series.setdefault(v.split(" ")[0], set()).add(v)
         self._q_of: dict[int, tuple[Quantity, ...]] = {}
         self._own_of: dict[int, str] = {}
-        self._rivals: dict[tuple[int, Quantity | str, frozenset[str], frozenset[str]], int] = {}
+        self._slots_of: dict[int, list[tuple[Quantity, Slot]]] = {}
+        self._names_of: dict[int, list[tuple[str, tuple[str, ...], Slot]]] = {}
+        self._whole_of: dict[int, frozenset[str]] = {}
+        self._document: dict[str, list[tuple[Source, Passage]]] = {}
+        self._others: dict[tuple[str, Quantity], list[tuple[Quantity, Slot]]] = {}
         self._known = [q for s in sources for p in s.passages for q in self._quantities(p)]
         self._known += [q for s in sources for q in self.quantities(f"{s.title} . {s.symbol}")]
 
@@ -212,6 +262,7 @@ class Verifier:
         subject_text = question if names(question) or identifiers(question) else asked
         self.q_words = set(names(subject_text) | identifiers(subject_text))
         self.q_terms = terms(asked)
+        self._asked = self._tok(subject_text) - ASKING
         # "The 2.7 m oars": a size the sources know is part of the subject as well.
         self.sizes = {(n, u) for n, u in _sizes(question) if (n, u) in _sizes("\n".join(texts))}
         self._mentions: dict[tuple[str, ...], list[tuple[Source, Passage]]] = {}
@@ -225,14 +276,18 @@ class Verifier:
     # -- reading --------------------------------------------------------------------------------------------------
     @staticmethod
     def _has_word(hay: str, word: str) -> bool:
-        return word in hay and re.search(rf"(?<![\w]){re.escape(word)}(?:s|'s)?(?![\w])", hay) is not None  # "in" is faster
+        if word not in hay:  # faster
+            return False
+        edge = r"[^\W_]" if word.isalpha() else r"\w"  # "ttl" is in ``ttl_minutes``
+        return re.search(rf"(?<!{edge}){re.escape(word)}(?:s|'s)?(?!{edge})", hay) is not None
 
     def quantities(self, text: str, hint: str = "") -> tuple[Quantity, ...]:
         """Quantities without the numbers that belong to a name ("Skerry 14")."""
-        def hide(m: re.Match[str]) -> str:
-            return hide_digits(m) if m.group(0).lower() in self._series.get(m.group(1).lower(), ()) else m.group(0)
+        return quantities(self._hidden(text), hint)
 
-        return quantities(_SERIES.sub(hide, text), hint)
+    def _hidden(self, text: str) -> str:
+        return _SERIES.sub(lambda m: hide_digits(m) if m.group(0).lower() in self._series.get(m.group(1).lower(), ())
+                           else m.group(0), text)
 
     def _quantities(self, p: Passage) -> tuple[Quantity, ...]:
         if id(p) not in self._q_of:
@@ -251,7 +306,21 @@ class Verifier:
         if first and first.group(1).lower() in self._proper:
             words.add(first.group(1).lower())
         words |= {v for v in _series_names(plain) if v in self._series.get(v.split(" ")[0], ())}
-        return _Said(plain, plain.lower(), terms(plain), list(self.quantities(plain)), words)
+        found_q = self.quantities(plain)
+        rest = without_values(self._hidden(plain), found_q)
+        words -= identifiers(plain) - identifiers(show_digits(rest))  # "MB"
+        said = _Said(plain, plain.lower(), terms(rest) - _TIME_WORDS, list(found_q), words, self._tok(plain))
+        if len(said.numbers) + len(words) > MAX_FACTS:
+            return said  # is not checked
+        shown = show_digits(readable(self._hidden(plain)))
+        parts = segments(shown, [q.span for q in said.numbers])
+        said.slots = [(q, slot, shown[a:b]) for (q, slot), (a, b) in zip(self._slots_in(plain), parts, strict=True)]
+        found = self._names_in(plain)
+        for (at, name, sort), (a, b) in zip(found, segments(plain, [x[0] for x in found]), strict=True):
+            own = self._tok(plain[a:b]) | frozenset().union(*(_marks(q) for q in self.quantities(plain[a:b])))
+            own = own if len(own) > 2 else said.tokens | frozenset().union(*(_marks(q) for q in said.numbers))
+            said.names.append((name, sort, own - self._tok(plain[slice(*at)]) - {f"={name}"}))
+        return said
 
     def _other_size(self, text: str) -> str:
         """A size in the claim that differs from the one asked about ("2.4 m" for a question about the 2.7 m oars)."""
@@ -279,7 +348,6 @@ class Verifier:
         return out + [v for v in sorted(self.variants) if not self._has_word(self._all_low, v)
                       and not any(v.startswith(w) for w in out)]
 
-    # -- does this passage state it? ------------------------------------------------------------------------------
     def _rival(self, p: Passage, word: str, said: str) -> str:
         """Another thing of the same sort that ``p`` is about, while it does not mention ``word`` itself ("Skerry 11" for
         "skerry 14", another name at the start of the sentence for a name). ``said``: things that are no surprise."""
@@ -314,80 +382,209 @@ class Verifier:
         Not for names in general: "Larch Gateway belongs to Team Reed" would read as the answer about the asked code."""
         return any(self._has_word(said.low, v) for w in subject for v in self._series.get(w.split(" ")[0], ()))
 
-    def _fits(self, s: Source, p: Passage, wanted: frozenset[str], words: set[str]) -> int:
-        own = p.terms | terms(p.head) | terms(p.header)
-        return len(wanted & own) + sum(1 for w in words if self._has_word(self._own(s, p), w))
+    # -- what a value is about ------------------------------------------------------------------------------------
+    def _tok(self, text: str) -> frozenset[str]:
+        """Words with codes and whole names ("skerry 14")."""
+        low = text.lower()
+        series = {v for v in _series_names(text) if v in self._series.get(v.split(" ")[0], ())}
+        return tokens(text) | identifiers(text) | {f"={v}" for v in series if self._has_word(low, v)}
 
-    def _statement(self, said: _Said, clause: str, fact: frozenset[str]) -> tuple[frozenset[str], set[str]]:
-        """The words and names around a fact that say what it is the value of."""
-        low = clause.lower()
-        words = {w for w in said.words if self._has_word(low, w)} - fact
-        wanted = terms(clause) - fact
-        if len(wanted) < 2 or refers_back(clause):
-            wanted = said.terms - fact
-            words = words or {w for w in said.words if w not in fact}
-        if len(wanted) < 2 or refers_back(said.text):
-            wanted |= self.q_terms - ASKING
-            words = words or self.subject | {v for v in self.variants if self._has_word(self._all_low, v)}
-        return wanted, words
+    def _slots_in(self, text: str, around: frozenset[str] = frozenset()) -> list[tuple[Quantity, Slot]]:
+        """Every quantity of a sentence with the words that belong to it."""
+        qs = self.quantities(text)
+        if not qs:
+            return []
+        shown = show_digits(readable(self._hidden(text)))
+        blank = list(shown)
+        for q in qs:
+            blank[slice(*q.span)] = " " * (q.span[1] - q.span[0])
+        rest = "".join(blank)
+        if len(qs) > MAX_FACTS:  # data, not a sentence
+            return [(q, Slot(w, w | around)) for q in qs for w in [self._tok(rest[max(0, q.span[0] - 80):q.span[1] + 80])]]
+        marks = [_marks(q) for q in qs]
+        out = []
+        for i, (q, (a, b)) in enumerate(zip(qs, segments(shown, [q.span for q in qs]), strict=True)):
+            near = frozenset().union(*(m for j, m in enumerate(marks) if j != i and a <= qs[j].span[0] < b))
+            own = self._tok(rest[a:b]) | near
+            # What stands before the part counts for it, too ("9 hours, or 14 in eco mode"), what follows does not.
+            before = self._tok(rest[:a]).union(*(m for j, m in enumerate(marks) if qs[j].span[0] < a))
+            out.append((q, Slot(own, own | before | around)))
+        return out
 
-    def _better(self, s: Source, p: Passage, fact: Quantity | str, wanted: frozenset[str], words: set[str],
-                differs: Callable[[Passage], bool]) -> bool:
-        """Does another passage of this source fit the statement better, but give something else than ``fact``?"""
-        key = (s.n, fact, wanted, frozenset(words))
-        if key not in self._rivals:
-            self._rivals[key] = max((self._fits(s, x, wanted, words) for x in s.passages
-                                     if not x.text.lstrip().startswith("#") and differs(x)), default=0)
-        rival = self._rivals[key]
-        return rival >= COVER_RIVAL * (len(wanted) + len(words)) and rival > self._fits(s, p, wanted, words)
+    def _around(self, s: Source, p: Passage) -> frozenset[str]:
+        out = self._tok(p.head) | self._tok(s.about)
+        return out | self._tok(p.near) if refers_back(" ".join(p.text.split()[:4])) else out
 
+    def _slots(self, s: Source, p: Passage) -> list[tuple[Quantity, Slot]]:
+        if id(p) not in self._slots_of:
+            around = self._around(s, p)
+            if p.cells:
+                heads = [self._tok(h) | frozenset().union(*(_marks(q) for q in self.quantities(h))) for h, _ in p.cells]
+                cells = [(self.quantities(c, h), self._tok(c)) for h, c in p.cells]
+                marks = [frozenset().union(*(_marks(q) for q in qs)) for qs, _ in cells]
+                row = frozenset().union(*(t for _, t in cells), *marks) | around
+                label = cells[0][1] | marks[0]
+                out = []
+                for i, (qs, t) in enumerate(cells):
+                    # A row's first cell is what the row is about, so the whole row belongs to a value there.
+                    own = heads[i] | t | (label if i else row - around)
+                    out += [(q, Slot(own - _marks(q), (own | row) - _marks(q))) for q in qs]
+            else:
+                out = self._slots_in(p.text, around | self._tok(p.header))
+            self._slots_of[id(p)] = out
+        return self._slots_of[id(p)]
+
+    def _names_in(self, text: str) -> list[tuple[tuple[int, int], str, tuple[str, ...]]]:
+        """(position, name, sort) of the names in a text. Only names of one sort can be taken for each other: numbered
+        things of one series, codes of one pattern, places after "in" or "from", and all others."""
+        out = []
+        for m in _PHRASE.finditer(text):
+            words = list(re.finditer(r"\S+", m.group(0)))
+            while words and (w := words[0].group(0).lower()) and (w in STOP or w in COMMON_CAPS):
+                words.pop(0)
+            if not words:
+                continue
+            a, b = m.start() + words[0].start(), m.end()
+            name = text[a:b].lower().rstrip(".,;:'’")
+            series = [v for v in _series_names(text[a:b]) if v in self._series.get(v.split(" ")[0], ())]
+            if series:
+                out.append(((a, b), series[0], ("series", series[0].split(" ")[0])))
+            elif any(w in self._proper for w in re.findall(r"[^\W\d_][\w'’-]*", name)):
+                place = re.search(r"\b(?:in|at|from|to|near|via|into|between|on)\s+(?:the\s+)?$", text[max(0, a - 16):a], re.IGNORECASE)
+                out.append(((a, b), name, ("place" if place else "name",)))
+        for w in identifiers(text):
+            if re.search(r"\d", w) and (at := text.lower().find(w)) >= 0:
+                out.append(((at, at + len(w)), w, ("code", re.sub(r"\d+", "#", w))))
+        return sorted(out)
+
+    def _name_slots(self, s: Source, p: Passage) -> list[tuple[str, tuple[str, ...], Slot]]:
+        if id(p) not in self._names_of:
+            around = self._around(s, p)
+            numbers_ = frozenset().union(*(_marks(q) for q in self._quantities(p)))
+            out = []
+            if p.cells:
+                row = frozenset().union(*(self._tok(h) | self._tok(c) for h, c in p.cells)) | numbers_
+                label = self._tok(p.cells[0][1])
+                for i, (h, c) in enumerate(p.cells):
+                    for _, name, sort in self._names_in(c):
+                        mine = self._tok(name) | {f"={name}"}
+                        own = row if i == 0 else self._tok(h) | label | self._tok(c)
+                        out.append((name, ("cell", str(i), *sort), Slot(own - mine, (own | row | around) - mine)))
+            else:
+                found = self._names_in(p.text)
+                for (at, name, sort), (a, b) in zip(found, segments(p.text, [x[0] for x in found]), strict=True):
+                    mine = self._tok(p.text[slice(*at)]) | {f"={name}"}
+                    own = self._tok(p.text[a:b]) | frozenset().union(*(_marks(q) for q in self.quantities(p.text[a:b])))
+                    out.append((name, sort, Slot(own - mine, (own | self._tok(p.text[:a]) | around) - mine)))
+                if not found and p.head:  # "## Ines Harrow" / "Runs the workshop."
+                    everything = self._tok(p.text) | numbers_ | around
+                    out += [(name, sort, Slot(everything, everything)) for _, name, sort in self._names_in(p.head)]
+            self._names_of[id(p)] = out
+        return self._names_of[id(p)]
+
+    def _same_document(self, s: Source) -> list[tuple[Source, Passage]]:
+        key = s.document_id or s.path or str(s.n)
+        if key not in self._document:
+            self._document[key] = [(x, p) for x in self.sources if (x.document_id or x.path or str(x.n)) == key
+                                   for p in x.passages if not p.text.lstrip().startswith("#")]
+        return self._document[key]
+
+    def _agrees(self, q: Quantity, x: Quantity, s: Source, p: Passage) -> bool:
+        """The same quantity, including what it is counted per."""
+        if not same(q, x, p.terms):
+            return False
+        return not q.per or q.per == x.per or (not x.per and (
+            q.per in per_words(f"{p.text} {p.header} {p.head} {s.about}") or q.per in p.terms))
+
+    def _other_values(self, s: Source, q: Quantity) -> list[tuple[Quantity, Slot]]:
+        key = (s.document_id or s.path or str(s.n), replace(q, span=(0, 0)))
+        if key not in self._others:
+            self._others[key] = [(y, slot) for x, p in self._same_document(s) for y, slot in self._slots(x, p)
+                                 if comparable(q, y) and not self._agrees(q, y, x, p)][:MAX_RIVALS]
+        return self._others[key]
+
+    # -- does this passage state it? ------------------------------------------------------------------------------
     def _states_number(self, s: Source, p: Passage, q: Quantity, said: _Said) -> str | None:
-        """None: the passage does not have this quantity. "": it states it. Otherwise: why it is about something else."""
-        have = self._quantities(p)
-        xs = [x for x in have if same(q, x, p.terms)]
+        """None: the passage does not have this quantity. "": it states it. Otherwise: why it does not."""
+        have = self._slots(s, p)
+        xs = [(x, slot) for x, slot in have if self._agrees(q, x, s, p)]
         if not xs:
+            if other := next((x for x, _ in have if x.per and same(q, x, p.terms)), None):
+                return f"source {s.n} gives {q.raw} per {other.per}"
             context = numbers(f"{p.head} {p.header} {s.about}")
-            year = is_year(q) and (q.raw in numbers(p.near) or any(isinstance(x.value, Date) and str(x.value.year) == q.raw for x in have))
-            return "" if year or (not q.kind and q.raw in context) else None
-        words = {w for w in said.words if self._has_word(q.clause.lower(), w)}
-        for w in sorted(words):
-            if not self._has_word(self._own(s, p), w) and (other := self._rival(p, w, q.clause.lower())):
-                return other
-        if column := self._wrong_column(p, q, said):
-            return column
-        others = [x for x in have if comparable(q, x) and not same(q, x, p.terms)]
-        if others and not p.cells:  # "opens at 8:30 and closes at 17:00": which word stands next to which value?
-            mine = {w for x in xs for w in (*x.left[:1], *x.right[:1])}
-            theirs = {w for x in others for w in (*x.left[:1], *x.right[:1])}
-            claimed = {*q.left, *q.right}
-            if claimed & (theirs - mine) and not claimed & (mine - theirs):
-                return " ".join(sorted(mine - claimed)[:1]) or "something else"
-        wanted, words = self._statement(said, q.clause, frozenset())
+            year = is_year(q) and (q.raw in numbers(p.near) or any(isinstance(x.value, Date) and str(x.value.year) == q.raw for x, _ in have))
+            named = not q.kind and q.raw in context or any(same(q, x) for x in self.quantities(f"{p.header}\n{p.head}"))
+            return "" if year or named else None
+        part, words = said.part(q)
+        for w in sorted(w for w in said.words if self._has_word(part.lower(), w)):
+            if not self._has_word(self._own(s, p), w) and (other := self._rival(p, w, part.lower())):
+                return f"source {s.n} gives {q.raw} for {other}"
+        if not q.ranged and (column := self._wrong_column(p, q, said)):
+            return f"source {s.n} gives {q.raw} for {column}"
+        dates = {w for w in words if w[0] == "^"}
+        if dates and q.kind != "date" and not is_year(q):
+            theirs = [{w for w in slot.wide if w[0] == "^"} for _, slot in xs]
+            if all(t and not t & dates for t in theirs):
+                return f"source {s.n} gives {q.raw} for {', '.join(sorted(theirs[0]))}".replace("^", "")
+        if all(self._about_another(s, p, part, said, x) for x, _ in xs):
+            other = self._about_another(s, p, part, said, xs[0][0])
+            return f"source {s.n} gives {q.raw} for {other}"
+        rivals = self._other_values(s, q)
+        if q.ranged:  # "open from 9:00 to 17:00": the other end is no contradiction
+            rivals = [(y, slot) for y, slot in rivals if not any(o.ranged and same(o, y) for o in said.numbers)]
+        # Values that the sentence states as well can only have been mixed up; what stands next to each decides.
+        listed = [slot for y, slot in rivals if any(same(o, y) for o in said.numbers if o != q)]
+        others = [slot for y, slot in rivals if not any(slot is x for x in listed)]
+        beside = next((slot.own for x, slot, _ in said.slots if x == q), words)
+        why = ""
+        for _, mine in xs:
+            better = beaten(mine, others, words, self._asked) or beaten(mine, listed, beside, frozenset())
+            if better is None:
+                return ""
+            why = next(y.raw for y, slot in rivals if slot is better)
+        return f"source {s.n} gives {why} for this, not {q.raw}"
 
-        def differs(x: Passage) -> bool:
-            ys = self._quantities(x)
-            return any(comparable(q, y) for y in ys) and not any(same(q, y, x.terms) for y in ys)
-
-        return "something else" if self._better(s, p, q, wanted, words, differs) else ""
+    def _about_another(self, s: Source, p: Passage, part: str, said: _Said, x: Quantity) -> str:
+        """The passage begins with what it is about ("Lunch costs 6 euros"). Is that neither in the sentence nor in the
+        question, while the sentence is about something that this passage does not mention but another one does?"""
+        text = p.text if p.cells else readable(p.text)
+        start = 0 if p.cells else text.rfind(";", 0, x.span[0]) + 1  # "Entry is free for children; adults pay 4 euros."
+        text = text[start:]
+        if not p.cells and refers_back(" ".join(text.split()[:4])):
+            return ""
+        theirs = self._tok(p.cells[0][1]) if p.cells else subject(text)
+        mine = subject(part) or subject(said.text)
+        if not theirs or not mine or theirs & (said.tokens | self._asked) or not mine & self._all_terms:
+            return ""
+        return "" if mine & (terms(text) | terms(f"{p.head} {p.header} {s.about}")) else " ".join(text.split()[:4]).strip(" |") + " …"
 
     def _states_word(self, s: Source, p: Passage, w: str, said: _Said) -> str | None:
         """The same for a name or code."""
-        if not self._has_word(self._own(s, p), w):
-            if not self._has_word(p.near_low, w):
-                return None
-            if other := self._rival(p, w, said.clause_of(w).lower()):
-                return other
-        if w not in self._proper or w in self.q_words:
-            return ""
         clause = said.clause_of(w)
-        here = {n for n in said.words if self._has_word(clause.lower(), n)}
-        wanted, _ = self._statement(said, clause, terms(w))
-        wanted -= frozenset().union(*(terms(x) for x in said.words))
-
-        def differs(x: Passage) -> bool:
-            return not any(self._has_word(x.low, n) for n in here) and self._rival(x, w, clause.lower()) != ""
-
-        return "something else" if self._better(s, p, w, wanted, set(), differs) else ""
+        if not self._has_word(self._own(s, p), w):
+            # The line of code next to a name belongs to it, a sentence only if it says so ("It weighs 84 kg").
+            if not self._has_word(p.near_low, w) or (s.is_prose and not refers_back(p.text)):
+                return None
+            if other := self._rival(p, w, clause.lower()):
+                return f"source {s.n} says this about {other}, not about {w}"
+        name, sort, words = next(((n, k, t) for n, k, t in said.names if w == n or self._has_word(n, w)), ("", (), frozenset()))
+        if not name:
+            return ""
+        slots = self._name_slots(s, p)
+        mine = [slot for n, _, slot in slots if self._has_word(n, w) or self._has_word(name, n)]
+        if not mine:
+            whole = self._tok(p.text) | frozenset().union(*(_marks(q) for q in self._quantities(p)))
+            mine = [Slot(whole, whole | self._around(s, p))]
+        rivals = [(n, slot) for x, y in self._same_document(s) for n, k, slot in self._name_slots(x, y)
+                  if k[-len(sort):] == sort and not self._has_word(n, name) and not self._has_word(name, n)
+                  and not self._has_word(clause.lower(), n)][:MAX_RIVALS]
+        why = ""
+        for m in mine:
+            better = beaten(m, (slot for _, slot in rivals), words, frozenset())
+            if better is None:
+                return ""
+            why = next(n for n, slot in rivals if slot is better)
+        return f"source {s.n} says this about {why}, not about {w}"
 
     def _wrong_column(self, p: Passage, q: Quantity, said: _Said) -> str:
         """In a table row: the header of the value's column, if the claim or the question names another column."""
@@ -406,7 +603,7 @@ class Verifier:
             ht, hn = terms(h), numbers(h)
             return (len(ht & t) + len(hn & n)) / (len(ht) + len(hn)) if ht or hn else 0.0
 
-        for text in (q.clause, said.text, f"{self.question}\n{said.text}"):
+        for text in (said.part(q)[0], said.text, f"{self.question}\n{said.text}"):
             t, n = terms(text), numbers(text)
             got = {i: named(h, t, n) for i, (h, _) in enumerate(p.cells) if i in rivals}
             if max(got.values(), default=0.0) == 1.0:
@@ -433,12 +630,12 @@ class Verifier:
                     if (why := self._states_number(s, p, q, said)) == "":
                         got_n.append(q)
                     elif why:
-                        problems.append(f"source {s.n} gives {q.raw} for {why}")
+                        problems.append(why)
                 for w in words:
                     if (why := self._states_word(s, p, w, said)) == "":
                         got_w.add(w)
                     elif why:
-                        problems.append(f"source {s.n} says this about {why}, not about {w}")
+                        problems.append(why)
                 if (todo or words) and not got_n and not got_w:
                     continue
                 if (got_n or got_w) and (miss := self.unbound(s, p, said)):
@@ -478,7 +675,7 @@ class Verifier:
         first = re.match(r"\W*([A-Z][a-zà-öø-ÿ]{2,})(?=[\s'’])", plain)
         if first and not absent:
             w = first.group(1)
-            if w.lower() not in STOP and w.lower() not in COMMON_CAPS and not _ORDINARY.search(w) \
+            if w.lower() not in STOP and w.lower() not in COMMON_CAPS and not _ORDINARY.search(w) and w.lower() not in _PEOPLE \
                     and not terms(w) <= (self._all_terms | self.q_terms):
                 assumed.append(w)
         return todo, absent, assumed
@@ -525,7 +722,10 @@ class Verifier:
             todo_w -= got_w
             for s2, p2 in used:
                 cover_terms |= p2.near_terms | terms(s2.about)
-        cover = len(said.terms & cover_terms) / len(said.terms) if said.terms else 1.0
+        # Words that name no topic of their own count if they match, and do not count against the sentence.
+        about = {w for w in said.terms if w in cover_terms or w not in _SAYS_LITTLE}
+        size = len(about) + len(numbers_)  # a value that the passage has is a match as well
+        cover = (sum(1 for w in about if w in cover_terms or same_topic(w, cover_terms)) + len(numbers_)) / size if size else 1.0
         facts = bool(numbers_ or words)
         c.sources = [{"n": s.n, "by": "model" if s.n in c.cited else "application",
                       "quote": p.text.strip()[:300], "lines": s.lines(p)} for s, p in used]
@@ -540,14 +740,21 @@ class Verifier:
             c.status, c.sources = UNSUPPORTED, []
             c.issues.append("the sources do not talk about this")
             return
-        assumed = sorted((said.terms & self.q_terms) - self._all_terms - ASKING)
-        if assumed and cover < COVER_ASSUMED and len(assumed) >= 0.2 * len(said.terms):
+        assumed = sorted(w for w in (said.terms & self.q_terms) - self._all_terms - ASKING - _SAYS_LITTLE
+                         if not same_topic(w, self._all_terms))
+        if assumed and cover < COVER_ASSUMED and len(assumed) >= 0.2 * size:
             from_question += assumed
+        else:  # "Which plan is the cheapest?": that needs a comparison, which is not made here
+            from_question += [w for w in assumed if re.search(rf"\b{w}\w*est\b|\b{w}\b(?<=est)", said.low)]
         days = weekdays(plain) - frozenset().union(*(weekdays(f"{p.text} {p.head} {p.header}") for _, p in used))
         doubt = ""
-        new = sorted(said.terms - self._all_terms - self.q_terms) if not facts else []
-        if len(new) > MAX_NEW * len(said.terms):
+        new = sorted(w for w in said.terms - self._all_terms - self.q_terms - _SAYS_LITTLE if not same_topic(w, self._all_terms))
+        # After the last value a new word is no other way to say it, but a detail ("rest for 12 hours in the fridge").
+        tail = terms(without_values(plain, said.numbers)[said.numbers[-1].span[1]:]) & set(new) if said.numbers and not code else ()
+        if tail or len(new) > (MAX_NEW_WITH_FACTS if facts else MAX_NEW) * size:
             doubt = "not in the sources: " + ", ".join(new[:4])
+        elif not code and (other := self._said_of_another(said, used)):
+            doubt = other
         elif from_question:
             doubt = "taken from the question or added, not from the sources: " + ", ".join(from_question[:4])
         elif cover < (COVER_WITH_FACTS if facts else COVER_WITHOUT_FACTS):
@@ -555,7 +762,10 @@ class Verifier:
         elif days:
             doubt = "the passage names other days"
         elif not code:
-            doubt = contradiction(plain, " \n".join(p.text for _, p in used)) or self._wrong_yes(yes, said)
+            # Of a table row, "no" in one column says nothing about the others.
+            stated = [f"{h}: {c}" for _, p in used for h, c in p.cells[1:]] + [p.text for _, p in used if not p.cells]
+            cell = next((h for _, p in used for h, c in p.cells[1:] if cell_disagrees(plain, h, c)), "")
+            doubt = f"the table says otherwise in “{cell}”" if cell else contradiction(plain, " \n".join(stated)) or self._wrong_yes(yes, said)
         if doubt:
             c.status = UNCERTAIN
             c.issues.append(doubt)
@@ -565,13 +775,52 @@ class Verifier:
         if wrong and facts:
             c.issues.append("supported by a different source than the one cited: " + ", ".join(map(str, wrong)))
 
+    def _said_of_another(self, said: _Said, used: list[tuple[Source, Passage]]) -> str:
+        """The passage is about what the sentence is about, but the rest of the sentence is said of something else:
+        "Porto hosts the spring fair. Ghent hosts the autumn fair." and "Porto hosts the autumn fair."."""
+        for name in sorted(said.words & self.q_words):  # names from the question are not looked for as facts
+            why = [self._states_word(s, p, name, said) for s, p in used]
+            if any(why) and "" not in why:
+                return next(w for w in why if w)
+        mine = subject(said.text)
+        if not mine:
+            return ""
+        values = frozenset().union(*(_marks(q) for q in said.numbers))
+        words = said.tokens - mine | values
+        have = frozenset().union(*(self._whole(s, p) for s, p in used))
+        missing = mine - have
+        elsewhere = {id(p): (s, p) for x, _ in used for s, p in self._same_document(x) if all(p is not y for _, y in used)}.values()
+        about = said.tokens | self._asked
+        subjects = [self._tok(p.cells[0][1]) if p.cells else subject(p.text) for _, p in used]
+        if missing and all(subjects) and (
+                any(missing <= p.terms for _, p in elsewhere) and not any(t <= about for t in subjects)
+                or any(missing <= subject(p.text) and comparable(q, x) for _, p in elsewhere for x in self._quantities(p) for q in said.numbers)):
+            return f"source {used[0][0].n} says this about “{' '.join(used[0][1].text.split()[:4]).strip(' |')} …”"
+        if all(subjects) and mine - _SAYS_LITTLE and not mine & (self._all_terms | self.q_terms) and not any(t <= about for t in subjects):
+            return f"source {used[0][0].n} does not say this about “{' '.join(said.text.split()[:4])} …”"
+        for s, p in elsewhere if len(words) > 1 else ():
+            theirs = self._tok(p.cells[0][1]) if p.cells else subject(p.text)
+            if theirs and not theirs & about and words & have < words & self._whole(s, p):
+                return f"source {s.n} says this about “{' '.join(p.text.split()[:4]).strip(' |')} …”"
+        return ""
+
+    def _whole(self, s: Source, p: Passage) -> frozenset[str]:
+        """All words and values of a passage with its heading and title."""
+        if id(p) not in self._whole_of:
+            values = frozenset().union(*(_marks(q) for q in self._quantities(p)))
+            self._whole_of[id(p)] = self._tok(f"{p.text}\n{p.header}") | values | self._around(s, p)
+        return self._whole_of[id(p)]
+
     def _wrong_yes(self, yes: re.Match[str] | None, said: _Said) -> str:
         """ "Yes, it closes at 17:00." is no answer to "Does it close at 18:00?"."""
         if yes is None:
             return ""
         pairs = [same(q, x) for q in said.numbers for x in self.quantities(self.question) if comparable(q, x)]
-        if pairs and any(pairs) != (yes.group(1).lower() == "yes"):
-            return f"“{yes.group(1)}” does not fit the value"
+        reversed_ = len(said.terms & terms(self.question)) * 2 >= len(said.terms) and reversals(said.text, self.question) % 2 == 1
+        if not pairs and not reversed_:
+            return ""
+        if (reversed_ or not any(pairs)) == (yes.group(1).lower() == "yes"):
+            return f"“{yes.group(1)}” does not fit the rest of the sentence"
         return ""
 
     def _adds(self, plain: str) -> bool:
