@@ -6,6 +6,7 @@ No model is involved; the document search uses its default offline configuration
 
 * success@k: the expected file is among the first k files
 * mrr: mean of 1/rank of the expected file (0 beyond the tenth)
+* windows: what a request contains of the expected file if the model's context window has that size (answers of up to 4,096 tokens)
 * callers: precision and recall of the places where a function is called, against a separate reading of all syntax trees
 
     git archive fc3209a | tar -x -C /tmp/rc4 && python scripts/eval_repomap.py --root /tmp/rc4 --out result.json
@@ -49,7 +50,45 @@ def score(ranks: list[int]) -> dict[str, float]:
     }
 
 
-async def measure(root: Path, data: dict[str, Any]) -> dict[str, Any]:
+def in_windows(agent: Any, pid: str, tasks: list[dict[str, Any]], windows: list[int]) -> dict[str, Any]:
+    """The requests that the agent would send for planning, and for a step whose plan names the right file."""
+    from airag.agent import prompts
+    from airag.agent.context import build, room_for_input
+    from airag.db import dumps
+    from airag.retrieval.chunking import estimate_tokens
+
+    out: dict[str, Any] = {}
+    b = agent.briefing
+    for size in windows:
+        room, _ = room_for_input(size, 4096)
+        seen: dict[str, dict[str, int]] = {"plan": {}, "step": {}}
+        used: dict[str, list[int]] = {"plan": [], "step": []}
+        told = lost = 0
+        for t in tasks:
+            run = {"id": "none", "title": t["task"][:120], "request_text": t["task"], "spec_text": "", "spec_sha256": "", "kind": "feature",
+                   "project_id": pid, "copy_id": pid}
+            item = {"id": "none", "seq": 1, "title": t["task"][:120], "description": t["task"], "files_json": dumps(t["files"][:1])}
+            for phase, role in (("plan", "planner"), ("step", "implementer")):
+                system = prompts.system(role, tools=phase == "step", whole_files=False, rules=b.rules(run, {}, repair=False))
+                left = room - estimate_tokens(system) - 20
+                parts = b.for_plan(run, {}, left) if phase == "plan" else b.for_work(run, {}, item, left, result=None, verdict=None)[0]
+                built = build(parts, left)
+                mode = next((p.mode for p in built.included if p.kind == "file" and p.ref in t["files"]), "")
+                mode = mode or ("named" if any(f in built.text for f in t["files"]) else "missing")
+                seen[phase][mode] = seen[phase].get(mode, 0) + 1
+                used[phase].append(built.used + estimate_tokens(system))
+                assert built.used <= left
+                assert t["task"] in built.text
+                wanted = {p.ref for p in parts if p.kind == "file"}
+                got = {p.ref for p in built.included if p.kind == "file"}
+                lost += len(wanted - got)
+                told += len({x["ref"] for x in built.left_out} & (wanted - got))
+        out[str(size)] = {**{k: dict(sorted(v.items())) for k, v in seen.items()}, "tokens_mean": {k: round(sum(v) / len(v)) for k, v in used.items()},
+                          "files_left_out": lost, "of_them_recorded": told}
+    return out
+
+
+async def measure(root: Path, data: dict[str, Any], windows: list[int]) -> dict[str, Any]:
     from airag.config import load_settings
     from airag.core.context import build_context
     from airag.db import now
@@ -124,6 +163,8 @@ async def measure(root: Path, data: dict[str, Any]) -> dict[str, Any]:
                 },
                 "callers": refs,
             }
+        if windows:
+            out["windows"] = in_windows(ctx.agent, pid, data["tasks"], windows)
         out["rows"] = rows
         ctx.db.close()
         return out
@@ -135,9 +176,10 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--root", type=Path, required=True)
     ap.add_argument("--tasks", type=Path, default=TASKS)
+    ap.add_argument("--windows", default="", help="context windows to try, for example 4096,8192,32768")
     ap.add_argument("--out", type=Path)
     a = ap.parse_args()
-    out = asyncio.run(measure(a.root.resolve(), json.loads(a.tasks.read_text())))
+    out = asyncio.run(measure(a.root.resolve(), json.loads(a.tasks.read_text()), [int(x) for x in a.windows.split(",") if x]))
     if a.out:
         a.out.write_text(json.dumps(out, indent=1) + "\n")
     print(json.dumps({k: v for k, v in out.items() if k != "rows"}, indent=1))

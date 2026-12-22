@@ -437,3 +437,16 @@ async def test_the_third_attempt_starts_without_the_unusable_answers(h: Harness)
     last = m.prompt_text(4)
     assert "UNUSABLE" not in last and "could not be used" in last and "Small price library" in last, "what it asked to read stays"
     assert m.requests[4].params.temperature > m.requests[3].params.temperature
+
+
+async def test_an_excerpt_shows_what_the_task_is_about_even_if_it_names_no_definition(h: Harness) -> None:
+    """In a small window a long file is shown in part. That part has to be the one that matters, not only a list of names."""
+    filler = "".join(f"def part_{i}(value):\n" + "".join(f"    value += {j}\n" for j in range(25)) + "    return value\n\n\n" for i in range(20))
+    code = filler + 'def lockout(count):\n    """Seconds until an address may log in again."""\n    return 30 * count\n\n\n' + filler.replace("part_", "piece_")
+    h.model(PLAN)
+    run = await h.settle(h.create(h.project({"auth/limits.py": code}), request="Repeated failures should block logins from an address for longer."))
+    b, row = h.agent.briefing, h.agent.row(h.user, run["id"])
+    part = b.file_part(row, "auth/limits.py", title="Files", why="", rank=1, about=row["request_text"])
+    assert part is not None and part.mode == "complete" and part.smaller is not None and part.smaller.mode == "excerpt"
+    assert "return 30 * count" in part.smaller.text and part.smaller.tokens < part.tokens / 5
+    assert part.smaller.smaller is not None and part.smaller.smaller.mode == "outline"

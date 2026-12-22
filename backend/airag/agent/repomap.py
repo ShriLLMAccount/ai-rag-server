@@ -662,6 +662,16 @@ def stem(word: str) -> str:
     return w[:-1] if len(w) > 4 and w.endswith("e") else w
 
 
+def stems(text: str) -> set[str]:
+    """The words of a text or of a name (``max_upload_mb``, ``readFile``) that say something about its subject."""
+    out: set[str] = set()
+    for w in _WORD.findall(text):
+        for p in _PART.findall(w) if "_" in w or not w.islower() else (w,):
+            if len(p) > 2 and p.lower() not in COMMON:
+                out.add(stem(p))
+    return out
+
+
 class Graph:
     """Imports between the files of one project, resolved to paths."""
 

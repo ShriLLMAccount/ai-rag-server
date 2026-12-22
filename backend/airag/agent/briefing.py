@@ -12,9 +12,10 @@ from . import testing
 from .context import Part, data_block, excerpt
 from .memory import KINDS as MEMORY_KINDS
 from .memory import ProjectMemory
-from .repomap import Graph, RepoMap
+from .repomap import Graph, RepoMap, stems
 
 SMALL_FILE_LINES = 160
+EXCERPT_LINES = 120  # of the definitions that share words with a task, if it does not name any
 NEAR_TOKENS = 2000  # for small files next to the ones to change, shown as a whole
 
 
@@ -202,9 +203,38 @@ class Briefing:
             elif s["kind"] == "heading" and s["name"].lower() in about.lower():
                 ranges.append((s["line"], s["end_line"]))
         if not ranges:
+            ranges = self._likely(text, symbols, about)
+        if not ranges:
             return ""
         first = next((s["line"] for s in symbols if s["kind"] in ("function", "class")), 15)
         return excerpt(text, [(1, min(first, 40)), *ranges])[0]
+
+    @staticmethod
+    def _likely(text: str, symbols: list[dict[str, Any]], about: str) -> list[tuple[int, int]]:
+        """The definitions (or sections) of a file that share the most words with a task, the rare words of the file counting most."""
+        want, lines = stems(about), text.split("\n")
+        parts = [s for s in symbols if s["kind"] in ("function", "method", "heading")]
+        found = [
+            (s, stems(f"{s['name']} {s['doc']}") & want, stems("\n".join(lines[s["line"] - 1 : s["end_line"]])) & want)
+            for s in parts
+        ]
+        often: dict[str, int] = {}
+        for _, _, body in found:
+            for w in body:
+                often[w] = often.get(w, 0) + 1
+        scored = sorted(
+            ((sum((3 if w in name else 1) / often.get(w, 1) for w in name | body), -i) for i, (_, name, body) in enumerate(found)),
+            reverse=True,
+        )
+        out, room = [], EXCERPT_LINES
+        for score, i in scored[:6]:
+            s = parts[-i]
+            n = min(s["end_line"] - s["line"] + 1, room, 80)
+            if score < 0.5 or n < 1:
+                break
+            out.append((s["line"], s["line"] + n - 1))
+            room -= n
+        return out
 
     def overview(self, run: dict[str, Any], ranked: list[str], limit: int = 120) -> Part | None:
         files = self.repo.files(run["copy_id"])
