@@ -232,7 +232,8 @@ class EditBlock:
 
 
 _OPEN = re.compile(r"^[ \t`*]*<<<[ \t]*(FILE|EDIT|DELETE)[ \t:]+([^<>\n]{1,500}?)[ \t]*(?:>>>)?[ \t`*]*$")
-_CLOSE = re.compile(r"^[ \t`]*(?:<<<[ \t]*)?(?:(?:END[ _]?)?(?:FILE|EDIT)|END)[ \t]*>>>[ \t`]*$")
+# DATA>>> is how files are ended when the agent shows them; small models copy it. It never stands in a shown text itself.
+_CLOSE = re.compile(r"^[ \t`]*(?:<<<[ \t]*)?(?:(?:END[ _]?)?(?:FILE|EDIT)|END|DATA)[ \t]*>>>[ \t`]*$")
 _SEARCH = re.compile(r"^[ \t]*<{5,9}[ \t]*(?:SEARCH|ORIGINAL|OLD|HEAD)\b.*$")
 _SPLIT = re.compile(r"^[ \t]*={5,9}[ \t]*$")
 _REPLACE = re.compile(r"^[ \t]*>{5,9}[ \t]*(?:REPLACE|UPDATED|NEW)\b.*$")

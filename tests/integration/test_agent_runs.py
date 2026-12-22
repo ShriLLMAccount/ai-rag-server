@@ -409,3 +409,31 @@ async def test_a_project_can_be_deleted_with_its_runs(app_ctx) -> None:
     assert client.delete(f"/api/projects/{p['id']}").status_code == 200
     assert ctx.db.scalar("SELECT COUNT(*) FROM projects") == 0 and ctx.db.scalar("SELECT COUNT(*) FROM agent_runs") == 0
     assert list(ctx.settings.workspaces_dir.iterdir()) == []
+
+
+async def test_a_step_that_is_left_out_leaves_no_change_behind(h: Harness) -> None:
+    """Two accepted attempts of a step failed. Leaving the step out must not keep them in the result."""
+    second = WRONG.replace("    return price - percent", "    return price * percent").replace("=======\n    return price * percent", "=======\n    return price + percent")
+    h.model(PLAN, WRONG, second + "<<<FILE calc/new.py\nX = 1\nFILE>>>\n")
+    p = h.project()
+    run = await h.go(await h.settle(h.create(p, budget={"max_repairs": 1})), run_baseline=True, command=TEST_COMMAND)
+    for _ in range(2):
+        run = await h.go(run, run_tests=True, command=TEST_COMMAND)
+    assert run["state"] == "BLOCKED" and run["reason_code"] in ("repair_limit", "no_progress")
+    run = await h.settle(h.agent.resume(h.user, run["id"], action="skip"))
+    assert run["state"] == "AWAITING_FINAL_APPROVAL" and run["items"][0]["status"] == "skipped"
+    assert h.agent.diff(h.user, run["id"])["files"] == []
+    copy = h.agent.row(h.user, run["id"])["copy_id"]
+    assert h.agent.briefing.text_of(copy, "calc/prices.py") == h.text(p, "calc/prices.py")
+    assert h.agent.briefing.text_of(copy, "calc/new.py") is None
+
+
+async def test_the_third_attempt_starts_without_the_unusable_answers(h: Harness) -> None:
+    broken = "SUMMARY: s\n<<<FILE calc/prices.py\ndef discounted(price, percent)\n    return UNUSABLE\nFILE>>>\n"
+    m = h.model(PLAN, broken, '<<<CALL read_file {"path": "README.md"}>>>', broken, FIX)
+    run = await h.go(await h.settle(h.create(h.project())))
+    assert run["state"] == "AWAITING_PATCH_APPROVAL" and len(m.requests) == 5
+    assert "UNUSABLE" in m.prompt_text(3), "the first correction refers to the answer"
+    last = m.prompt_text(4)
+    assert "UNUSABLE" not in last and "could not be used" in last and "Small price library" in last, "what it asked to read stays"
+    assert m.requests[4].params.temperature > m.requests[3].params.temperature

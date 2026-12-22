@@ -198,3 +198,26 @@ withheld. Limits: `rc4/KNOWN_LIMITATIONS.md`.
 check. The state of a cited document (current, moved, changed, deleted) is worked out when a conversation is opened.
 **Consequences.** Messages take a few kilobytes more, and deleting a document does not delete excerpts in old answers; delete
 the conversation as well if that matters.
+
+## ADR-016 (RC5): a coding agent is a state machine in the application, not a loop around a model
+
+**Context.** The usual design lets a model call tools until it says that it is done. With small models that means endless loops, and with any model the
+history lives in a conversation that a restart or a small context window destroys. **Decision.** A run is a row in SQLite. Ordinary code decides what
+happens next, asks a model one bounded question at a time, and builds every request from stored facts. **Rejected:** agent frameworks (large
+dependencies, their own process and permission models); keeping the conversation as the state. **Consequences.** A run survives restarts, can continue with
+another model, and works with context windows of 4,000 tokens. It is less free: the model cannot invent a way of working that the
+states do not offer. Details: [rc5/ARCHITECTURE.md](rc5/ARCHITECTURE.md).
+
+## ADR-017 (RC5): an agent works in hidden copies of the project; its result is one ordinary patch
+
+**Decision.** Two scratch projects for each run: one that only `PatchService` writes, and one that is made again for each execution. The user's project
+changes once, at the end, through a normal patch with drift detection, backup and revert. **Rejected:** working in the project itself (code under test
+could change what is offered as the result, and the user could not go on working), `git worktree` (needs a repository, runs git on
+untrusted content). **Consequences.** Two copies on disk while a run is unfinished, and one copying for each test run.
+
+## ADR-018 (RC5): approvals are for one thing, and "passed" is decided by the application
+
+**Decision.** A decision stores a digest of what was shown and is valid once. One click may cover a change together with one run of a named command on it, but
+nothing standing. Whether tests passed is read from the execution (exit code, counts, comparison with the run before), never from the model's words.
+**Rejected:** an "approve everything" mode, also as an option, because it would be used on projects where it does harm; a model as judge of its own
+result. **Consequences.** More clicks. A person can still accept bad code; the application only makes sure that they saw it.

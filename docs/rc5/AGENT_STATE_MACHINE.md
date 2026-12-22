@@ -38,7 +38,7 @@ Every state that is not final can also change to `PAUSED`, `BLOCKED`, `FAILED` o
 | `budget` | a limit was reached | raise it, continue |
 | `question` | the model needs information | answer |
 | `provider`, `provider_timeout`, `rate_limited`, `no_provider` | the chosen provider did not answer or may not be used | continue, or choose another one. It is never replaced automatically |
-| `unusable_answers` | three answers in one step could not be used (two if the same mistake repeats) | continue, other model, leave the step out |
+| `unusable_answers` | three answers in one step could not be used. Before the third, the model starts again without seeing its own mistakes | continue, other model, leave the step out |
 | `no_result` | the model only asked for more information | name files, other model |
 | `no_change` | the model says that nothing has to be changed | hint, keep, leave out |
 | `repair_limit`, `no_progress` | corrections used up, or the same failure twice | hint, keep the change although tests fail (recorded as not verified), leave out |
@@ -49,6 +49,9 @@ Every state that is not final can also change to `PAUSED`, `BLOCKED`, `FAILED` o
 | `notebook` | waits for a result file from a notebook | import it |
 | `restarted` | the application stopped during a remote request | continue sends it again |
 | `internal_error` | an unexpected error, with its text | continue |
+
+**Leaving a step out** also takes back the changes of that step that were accepted already. **Keeping a change** although its tests fail marks the step and the
+report as not verified.
 
 ## After an interruption
 

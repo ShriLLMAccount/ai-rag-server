@@ -61,7 +61,7 @@ SUMMARY: one or two sentences about what you changed and why
 the complete new text of the file, from its first to its last line
 FILE>>>
 
-Use one FILE block for each file that you change or create. Never shorten a file with a remark such as "rest unchanged"."""
+Use one FILE block for each file that you change or create, and none for other files. Never shorten a file with a remark such as "rest unchanged"."""
 
 PLAN_SCHEMA = {
     "type": "object",

@@ -140,4 +140,14 @@ lines took over a second (now the equal beginning and end are skipped), and rank
 
 **Documents.** AGENT_STATE_MACHINE, TOOL_INTERFACE, APPROVAL_MODEL, PROJECT_MEMORY.
 
+**First contact with a real model** (Granite 4.1 3B, two development tasks). Both first steps were right and passed; both runs then failed in a second step, "add tests".
+The causes were in the requests, not only in the model:
+
+* Neighbouring files were shown as an outline (`2: def delay(…)`) that looks like a file. The model copied it as one. Small neighbours are now shown completely, outlines are
+  a list, and a step names its files.
+* The model ended a file with `DATA>>>`, the mark with which files are *shown*. It is now accepted as an end.
+* It repeated its own unusable answer. The third attempt now starts without the first two, with the reasons only.
+
+Looking at these runs also uncovered a defect: *leave this step out* kept changes of that step that had been accepted before its tests failed. They are now taken back.
+
 **Next.** Results with real models; engineering review of the whole difference to RC4.

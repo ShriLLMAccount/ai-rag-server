@@ -15,6 +15,7 @@ from .memory import ProjectMemory
 from .repomap import Graph, RepoMap
 
 SMALL_FILE_LINES = 160
+NEAR_TOKENS = 2000  # for small files next to the ones to change, shown as a whole
 
 
 class Briefing:
@@ -149,7 +150,7 @@ class Briefing:
             Part(
                 "file",
                 title,
-                data_block(path, outline, "outline: line numbers and definitions only")[0],
+                data_block(path, outline, "list of its definitions, not its text")[0],
                 path,
                 digest,
                 "outline",
@@ -338,16 +339,21 @@ class Briefing:
                 shown.add(p)
         near = [q for p in targets[:4] for q in sorted(graph.imports.get(p, set()) | graph.imported_by.get(p, set()))]
         near += [p for p, _, _ in graph.rank(about, 6)]
+        spare = min(NEAR_TOKENS, room // 6)
+        lines = {f["path"]: f["lines"] for f in self.repo.files(run["copy_id"])}
         for p in [q for q in dict.fromkeys(near) if q not in shown][:6]:
+            whole = lines.get(p, 0) <= SMALL_FILE_LINES and lines.get(p, 0) * 8 <= spare
             part = self.file_part(
                 run,
                 p,
-                title="Other files (definitions only)",
+                title="Other files, only to look at",
                 why="used by or similar to these files",
                 rank=5,
-                outline_only=True,
+                outline_only=not whole,
             )
             if part:
+                if whole:
+                    spare -= part.tokens
                 parts.append(part)
                 shown.add(p)
         ov = self.overview(run, targets, 60)
@@ -398,6 +404,12 @@ class Briefing:
         )
         n = self.db.scalar("SELECT COUNT(*) FROM agent_items WHERE run_id=?", (run["id"],))
         step = f"Step {item['seq']} of {n}: {item['title']}\n\n{item['description']}".strip()
+        named = [p for p in loads(item["files_json"], []) if not p.endswith("/")]
+        if named and result is None:
+            step += "\n\nFiles of this step: " + ", ".join(
+                p if p in graph.role else f"{p} (does not exist yet)" for p in named[:12]
+            )
+            step += ". Leave files that stay as they are out of your answer."
         if said:
             step += "\n\nThe user looked at your earlier change and said:\n" + "\n".join(
                 f"- {r['text']}" for r in said

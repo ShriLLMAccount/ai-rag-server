@@ -136,7 +136,7 @@ class Bench:
         self.task, self.a = task, a
         self.tmp = Path(tempfile.mkdtemp(prefix="airag-coding-"))
         self.trace: list[Any] = []  # for reading afterwards what the model said; not part of the result
-        self.seen: dict[str, Any] = {"approvals": 0, "asked": 0, "answered": False, "restarts": 0, "stops": [], "warnings": []}
+        self.seen: dict[str, Any] = {"approvals": 0, "asked": 0, "answered": False, "restarts": 0, "stops": [], "warnings": [], "left_out": 0}
 
     async def open(self) -> None:
         from airag.config import load_settings
@@ -229,7 +229,13 @@ class Bench:
                     service.resume(self.user, rid)
                     run = await self.drive(rid)
                     continue
-                break  # a person would now help or give up; here the agent has to manage alone
+                if run["reason_code"] in ("unusable_answers", "no_change", "no_progress", "repair_limit", "no_result") and self.seen["left_out"] < 6:
+                    # No hint is ever given. The only help is the button that the page offers: leave this step out, go on with the others.
+                    self.seen["left_out"] += 1
+                    service.resume(self.user, rid, action="skip")
+                    run = await self.drive(rid)
+                    continue
+                break
             if approval is None:
                 run = await self.drive(rid)
                 continue
@@ -453,8 +459,9 @@ def summarise(rows: list[dict[str, Any]]) -> dict[str, Any]:
         return round(sum(r[k] or 0 for r in rows) / n, 1)
 
     return {
-        "tasks": n, "solved": len(solved), "solved without a correction": sum(r["repairs"] == 0 for r in solved),
-        "solved after a correction": sum(r["repairs"] > 0 for r in solved),
+        "tasks": n, "solved": len(solved), "solved without a correction": sum(r["repairs"] == 0 and not r["left_out"] for r in solved),
+        "solved after a correction": sum(r["repairs"] > 0 and not r["left_out"] for r in solved),
+        "solved, but a step was left out": sum(r["left_out"] > 0 for r in solved),
         "wrong result": sum(r["outcome"] == "wrong" for r in rows), "gave up or unusable": sum(r["outcome"] in ("gave up", "unusable answer") for r in rows),
         "said verified, but wrong": sum(r["claims_verified"] and r["outcome"] != "solved" for r in rows),
         "change applied": sum(r["applied"] for r in rows), "own tests broken": sum(not r["own"] for r in rows),

@@ -122,7 +122,7 @@ def check(
             else:
                 if c.get("must_be_new") and old[path] is not None:
                     out.warn("replaced", f"{path} already existed and is replaced as a whole")
-                new[path] = c["content"]
+                new[path] = _without_numbers(path, c["content"], out)
         except PatchError as exc:
             out.errors.append(f"{path}: {exc.message}")
     for path, text in new.items():
@@ -151,6 +151,21 @@ def check(
         ):
             out.warn("outside_plan", f"{path} is not among the files named in the plan for this step")
     return out
+
+
+_NUMBERED = re.compile(r"^[ \t]*\d+(?:: ?|\| ?|$)", re.M)
+
+
+def _without_numbers(path: str, text: str, out: Checked) -> str:
+    """Some models number the lines of a file. Taken away only if the file is no Python with the numbers and is Python without."""
+    lines = [ln for ln in text.split("\n") if ln.strip()]
+    if len(lines) < 2 or language_of(path) != "python" or not all(_NUMBERED.match(ln) for ln in lines):
+        return text
+    plain = _NUMBERED.sub("", text)
+    if not syntax_problem(path, text) or syntax_problem(path, plain):
+        return text
+    out.warn("adjusted", f"{path}: line numbers in front of the lines were removed")
+    return plain
 
 
 def _unix(text: str) -> str:

@@ -41,7 +41,8 @@ EDIT>>>
 
 `<<<FILE path … FILE>>>` gives a complete file, `<<<DELETE path>>>` deletes one. If all files of a step are small, only the complete form is
 offered (`edit_format: auto`), because copying lines exactly is what small models fail at most. Unambiguous deviations are accepted, for
-example a JSON object with the same content or a fenced block below a known file name; ambiguous ones are sent back.
+example a JSON object with the same content or a fenced block below a known file name; ambiguous ones are sent back. The same goes for line numbers in front of every line of a Python file, which some
+models write.
 
 **Native tool calls** are used for providers of the kind `openai_compatible` that are configured with `"native_tools": true`. Off by default, since servers differ. A
 server that refuses tools is asked again without them. The calls go through the same validation.

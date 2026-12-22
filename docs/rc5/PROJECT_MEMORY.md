@@ -1,6 +1,6 @@
 # Project memory
 
-Code: `backend/airag/agent/memory.py`, table `project_memory`. Shown under *Agent → Memory*.
+Code: `backend/airag/agent/memory.py`, table `project_memory`. Shown under *Agent → Project memory*.
 
 Short statements about a project that outlive a run. Every entry has a kind (requirement, convention, architecture, decision, limitation, task, failed
 approach, command, term, history), an origin, optionally the run and file it comes from, and a time.

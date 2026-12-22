@@ -620,14 +620,14 @@ class RepoMap:
         return Graph(self.db, project_id)
 
     def outline(self, project_id: str, path: str, *, docs: bool = True) -> str:
-        """The definitions of a file, one per line, with line numbers."""
+        """The definitions of a file as a list. On purpose not in the form of a file: small models copy what looks like one."""
         out = []
         for s in self.symbols(project_id, path):
             if s["kind"] == "field" or (s["kind"] in ("function", "method") and s["qualname"].count(".") > 1):
                 continue
             depth = s["qualname"].count(".") if s["kind"] not in ("key", "heading", "constant") else 0
             text = s["signature"] or s["qualname"]
-            out.append(f"{'  ' * depth}{s['line']}: {text}" + (f"  # {s['doc']}" if docs and s["doc"] else ""))
+            out.append(f"{'  ' * depth}- line {s['line']}: `{text}`" + (f" ({s['doc']})" if docs and s["doc"] else ""))
         return "\n".join(out)
 
 

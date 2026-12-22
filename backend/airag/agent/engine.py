@@ -380,6 +380,7 @@ class Engine:
         context: dict[str, Any],
         schema: dict[str, Any] | None = None,
         tools: bool = False,
+        temperature: float = 0.1,
     ) -> tuple[str, str]:
         """One question to a model: counted, bounded, recorded. Returns the answer and why it ended."""
         limits = loads(run["budget_json"], {})
@@ -432,7 +433,7 @@ class Engine:
                 request_id=step,
                 response_schema=use_schema,
                 tools=use_tools,
-                params=GenerationParams(max_tokens=answer_tokens, temperature=0.1),
+                params=GenerationParams(max_tokens=answer_tokens, temperature=temperature),
                 timeout_s=float(limits["request_timeout_s"]),
             )
             try:
@@ -966,19 +967,30 @@ class Engine:
         """Up to ``MAX_TURNS`` answers: requests for more information are served, unusable proposals are sent back."""
         opts, limits = loads(run["options_json"], {}), loads(run["budget_json"], {})
         talk: list[dict[str, str]] = []
+        refused: list[str] = []
         shown = {p.ref: p.sha256 for p in built.included if p.kind == "file" and p.mode == "complete"}
-        bad, last_errors, insisted, guarded = 0, "", False, False
+        bad, first_bad, insisted, guarded = 0, 0, False, False
         for _turn in range(MAX_TURNS):
             messages = [
                 {"role": "system", "content": system},
                 {"role": "user", "content": built.text},
                 *self._fit(talk, room - built.used - estimate_tokens(system)),
             ]
+            fresh = len(refused) > 1
+            if fresh:  # a model that sees its own unusable answer tends to give it once more
+                messages[-1] = {
+                    "role": "user",
+                    "content": messages[-1]["content"]
+                    + "\n\n## Note\nEarlier answers could not be used:\n"
+                    + "\n".join(f"- {e[:600]}" for e in refused[-2:])
+                    + "\nStart again from the files as they are shown above.",
+                }
             text, finish = await self.ask(
                 run,
                 role,
                 messages,
                 answer_tokens=answer,
+                temperature=0.4 if fresh else 0.1,
                 context={**built.manifest(), "turn": _turn + 1},
                 tools=limits["max_tool_calls"] > 0,
             )
@@ -1027,13 +1039,17 @@ class Engine:
             bad += 1
             if run["id"] not in self.replayed:
                 event(self.db, run["id"], "answer_refused", errors[:600], role=role)
-            if bad >= MAX_BAD_ANSWERS or (bad > 1 and errors == last_errors and not insisted):
+            if bad >= MAX_BAD_ANSWERS:
                 raise Stop(
                     "unusable_answers",
                     f"the model did not give a usable change in {bad} attempts. The last problem: {errors[:600]}",
                 )
-            last_errors = errors
-            talk += [{"role": "assistant", "content": self._said(text)}, {"role": "user", "content": reply}]
+            refused.append(errors)
+            if len(refused) == 1:
+                first_bad = len(talk)
+                talk += [{"role": "assistant", "content": self._said(text)}, {"role": "user", "content": reply}]
+            elif len(refused) == 2:
+                del talk[first_bad : first_bad + 2]  # what the model asked to see stays
         raise Stop("no_result", f"the model asked for more information {MAX_TURNS} times without proposing a change")
 
     @staticmethod

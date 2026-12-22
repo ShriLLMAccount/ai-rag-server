@@ -1150,6 +1150,8 @@ class AgentService:
                 elif unanswered:
                     raise AgentError("answer the question to continue, or skip this step", 409)
             to = back
+            if action == "skip" and item is not None:
+                self._undo_step(run, item["id"], user_id)
             with self.db.tx() as c:
                 if note:
                     self._say(run, note.strip()[:4000], item_id=run["item_id"])
@@ -1201,6 +1203,18 @@ class AgentService:
                     )
         self.engine.wake()
         return self.get(user_id, run_id)
+
+    def _undo_step(self, run: dict[str, Any], item_id: str, user_id: str) -> None:
+        """A step that is left out leaves nothing behind: its accepted changes are taken back in the working copy, last one first."""
+        for r in self.db.query(
+            "SELECT p.id FROM patches p JOIN agent_approvals a ON a.subject_id=p.id WHERE a.item_id=? AND a.kind='patch'"
+            " AND p.project_id=? AND p.status='applied' ORDER BY p.decided_at DESC, p.rowid DESC",
+            (item_id, run["copy_id"]),
+        ):
+            try:
+                self.patches.revert(run["copy_id"], r["id"], user_id)
+            except PatchError as exc:
+                raise AgentError(f"the changes of this step cannot be taken back: {exc.message}", exc.status) from exc
 
     def notebook_answered(self, user_id: str, job_id: str) -> str | None:
         """The result of a job was imported. If a run waits for exactly this, it goes on. Returns the run's id."""

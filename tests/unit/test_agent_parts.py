@@ -403,3 +403,19 @@ def test_long_strange_answers_are_read_in_bounded_time(piece: str) -> None:
     specs.parse(text)
     testing.read(text, command="pytest", status="failed", exit_code=1)
     assert time.process_time() - t < 6
+
+
+def test_marks_and_line_numbers_that_small_models_copy() -> None:
+    """Both seen with a real 3B model: the end mark with which files are shown, and numbers in front of every line."""
+    ans = parse_answer("SUMMARY: s\n<<<FILE a.py\nX = 1\nDATA>>>\n\nFILE\n", known_paths={"a.py"})
+    assert [c["content"] for c in ans.changes] == ["X = 1\n"] and not ans.errors and not ans.truncated
+
+    def new(path: str, text: str):
+        return check([{"path": path, "action": "create", "content": text}], lambda p: None, Boundaries())
+
+    done = new("a.py", " 1: def f(x):\n 2:     return x\n 3:\n 4: Y = 1\n")
+    assert done.edits == {"a.py": "def f(x):\n    return x\n\nY = 1\n"} and [w["code"] for w in done.warnings] == ["adjusted"]
+    numbers = "1: one\n2: two\n"
+    assert new("a.yaml", numbers).edits == {"a.yaml": numbers}, "that is what this file says"
+    assert new("a.py", "{\n1: 'one'}\n").edits == {"a.py": "{\n1: 'one'}\n"}
+    assert new("a.py", "1: def f(x)\n2:     return x\n").errors
