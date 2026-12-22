@@ -9,7 +9,7 @@ What it does, and what it deliberately does not do:
 * Talks only to the registry host given on the command line (default ``registry-1.docker.io``) over HTTPS and
   follows blob redirects (registries serve blobs from a CDN); the Authorization header is dropped on a
   cross-host redirect by httpx.
-* Resolves ``repository:tag`` to a manifest, selects the single GGUF weight layer (or the layer you name) and
+* Resolves ``repository:tag`` to a manifest, selects the single GGUF weight layer (or the one you pin by digest) and
   streams it to ``<dest>/<file>.part``.
 * Verifies the SHA-256 and size against the layer descriptor in the manifest (content addressing), and,
   when ``--expect-digest`` is given, against the digest you pinned. A mismatch deletes the download.
@@ -95,6 +95,13 @@ def fetch(ref: str, dest: Path, *, registry: str, expect_digest: str | None, max
         manifest_digest = r.headers.get("docker-content-digest", "")
         layers = manifest.get("layers", [])
         weights = [layer for layer in layers if layer.get("mediaType") in GGUF_TYPES]
+        if len(weights) > 1:  # e.g. text weights and a vision projector: only a pinned digest says which one is meant
+            named = [layer for layer in weights if layer.get("digest") == expect_digest]
+            if not named:
+                raise FetchError(f"expected exactly one GGUF weight layer, found {len(weights)}; pin one with --expect-digest: " + ", ".join(
+                    f"{layer.get('digest')} ({(layer.get('annotations') or {}).get('org.cncf.model.filepath', '?')})"
+                    for layer in weights))
+            weights = named
         if len(weights) != 1:
             raise FetchError(f"expected exactly one GGUF weight layer, found {len(weights)}")
         layer = weights[0]

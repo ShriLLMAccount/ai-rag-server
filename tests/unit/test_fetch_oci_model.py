@@ -141,3 +141,23 @@ def test_exactly_one_weight_layer_is_required(tmp_path: Path) -> None:
     app, _ = registry(b"GGUF" + b"x" * 10, layers=2)
     with LiveServer(app) as srv, pytest.raises(f.FetchError, match="exactly one"):
         run(srv, tmp_path / "m")
+
+
+def test_one_of_several_weight_layers_is_chosen_by_its_pinned_digest(tmp_path: Path) -> None:
+    """Models with a vision projector have two GGUF layers; the order of the layers must not decide."""
+    blob = b"GGUF" + b"x" * 10
+    app, _ = registry(blob)
+    route = next(r for r in app.routes if getattr(r, "path", "") == "/v2/ai/m/manifests/{tag}")
+    app.routes.remove(route)
+    other = {"mediaType": GGUF_TYPE, "digest": "sha256:" + "b" * 64, "size": 3, "annotations": {"org.cncf.model.filepath": "mmproj.gguf"}}
+    wanted = {"mediaType": GGUF_TYPE, "digest": "sha256:" + hashlib.sha256(blob).hexdigest(), "size": len(blob),
+              "annotations": {"org.cncf.model.filepath": "tiny.gguf"}}
+
+    @app.get("/v2/ai/m/manifests/{tag}")
+    async def manifest(tag: str) -> Any:
+        return JSONResponse({"layers": [other, wanted]}, headers={"Docker-Content-Digest": "sha256:" + "a" * 64})
+
+    with LiveServer(app) as srv:
+        with pytest.raises(f.FetchError, match=r"pin one with --expect-digest: sha256:b+ \(mmproj.gguf\)"):
+            run(srv, tmp_path / "m")
+        assert run(srv, tmp_path / "m", expect_digest=wanted["digest"])["file"] == "tiny.gguf"
