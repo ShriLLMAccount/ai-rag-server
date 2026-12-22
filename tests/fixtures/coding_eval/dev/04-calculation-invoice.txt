@@ -1,0 +1,80 @@
++++
+id = "dev-04-calculation-invoice"
+category = "wrong calculation"
+kind = "bug"
+request = "Invoices show wrong totals when an item has a discount: the discount is taken once per line, but it is meant per piece. 3 pieces at 10.00 with a discount of 1.50 cost 25.50, not 28.50. Amounts are cents (integers) everywhere."
+criteria = ["Line(quantity=3, price=1000, discount=150).total() is 2550"]
+scope = ["invoice/lines.py", "tests/test_lines.py"]
++++
+=== project/invoice/__init__.py
+=== project/invoice/lines.py
+"""Lines of an invoice. All amounts are integers in cents."""
+
+from dataclasses import dataclass
+
+
+@dataclass
+class Line:
+    quantity: int
+    price: int
+    discount: int = 0
+
+    def total(self):
+        return self.quantity * self.price - self.discount
+
+
+def invoice_total(lines, tax_percent=0):
+    net = sum(line.total() for line in lines)
+    return net + net * tax_percent // 100
+=== project/invoice/render.py
+"""Text form of an invoice."""
+
+from .lines import invoice_total
+
+
+def render(lines, tax_percent=0):
+    rows = [f"{line.quantity} x {line.price / 100:.2f} = {line.total() / 100:.2f}" for line in lines]
+    return "\n".join([*rows, f"Total {invoice_total(lines, tax_percent) / 100:.2f}"])
+=== project/tests/test_lines.py
+from invoice.lines import Line, invoice_total
+
+
+def test_total_without_discount():
+    assert Line(2, 500).total() == 1000
+
+
+def test_tax():
+    assert invoice_total([Line(1, 1000)], 20) == 1200
+=== hidden/test_accept.py
+from invoice.lines import Line, invoice_total
+from invoice.render import render
+
+
+def test_discount_per_piece():
+    assert Line(3, 1000, 150).total() == 2550
+    assert Line(1, 1000, 150).total() == 850
+
+
+def test_everything_else():
+    lines = [Line(3, 1000, 150), Line(2, 500)]
+    assert invoice_total(lines) == 3550 and invoice_total(lines, 20) == 4260
+    assert render(lines) == "3 x 10.00 = 25.50\n2 x 5.00 = 10.00\nTotal 35.50"
+=== solution/invoice/lines.py
+"""Lines of an invoice. All amounts are integers in cents."""
+
+from dataclasses import dataclass
+
+
+@dataclass
+class Line:
+    quantity: int
+    price: int
+    discount: int = 0  # per piece
+
+    def total(self):
+        return self.quantity * (self.price - self.discount)
+
+
+def invoice_total(lines, tax_percent=0):
+    net = sum(line.total() for line in lines)
+    return net + net * tax_percent // 100

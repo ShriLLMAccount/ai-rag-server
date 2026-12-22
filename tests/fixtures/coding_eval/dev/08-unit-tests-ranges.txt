@@ -1,0 +1,78 @@
++++
+id = "dev-08-unit-tests-ranges"
+category = "unit tests"
+kind = "tests"
+request = "`printer/ranges.py` has no tests. Write them in `tests/test_ranges.py`. Cover single pages, ranges, several parts, spaces, a reversed range, page 0 and an empty text. Do not change the code."
+scope = ["tests/test_ranges.py"]
++++
+=== project/printer/__init__.py
+=== project/printer/ranges.py
+"""Page selections such as ``1-3, 7``."""
+
+
+def parse_pages(text):
+    """The selected pages in ascending order, each once. Raises ``ValueError`` for page 0, a reversed range or no page at all."""
+    pages = set()
+    for part in text.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        first, dash, last = part.partition("-")
+        start = int(first)
+        end = int(last) if dash else start
+        if start < 1:
+            raise ValueError("pages count from 1")
+        if end < start:
+            raise ValueError(f"reversed range {part!r}")
+        pages.update(range(start, end + 1))
+    if not pages:
+        raise ValueError("no pages selected")
+    return sorted(pages)
+=== hidden/test_accept.py
+"""The new tests must pass with the code as it is, and fail for each of these wrong versions of it."""
+
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path.cwd()
+CODE = ROOT / "printer/ranges.py"
+WRONG = [("end + 1", "end"), ("start < 1", "start < 0"), ('raise ValueError(f"reversed range {part!r}")', "start, end = end, start"), ("if not pages:", "if False:"),
+         ("sorted(pages)", "sorted(pages)[:1]")]
+
+
+def run():
+    return subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests"], cwd=ROOT, capture_output=True).returncode
+
+
+def test_pass_with_the_code():
+    assert run() == 0
+
+
+@pytest.mark.parametrize(("a", "b"), WRONG)
+def test_find_the_mistake(a, b):
+    text = CODE.read_text()
+    assert a in text
+    try:
+        CODE.write_text(text.replace(a, b))
+        assert run() == 1
+    finally:
+        CODE.write_text(text)
+=== solution/tests/test_ranges.py
+import pytest
+
+from printer.ranges import parse_pages
+
+
+def test_pages():
+    assert parse_pages("5") == [5]
+    assert parse_pages("1-3") == [1, 2, 3]
+    assert parse_pages(" 7, 1-3 ,2") == [1, 2, 3, 7]
+
+
+@pytest.mark.parametrize("text", ["0", "0-2", "5-3", "", " , "])
+def test_refused(text):
+    with pytest.raises(ValueError):
+        parse_pages(text)

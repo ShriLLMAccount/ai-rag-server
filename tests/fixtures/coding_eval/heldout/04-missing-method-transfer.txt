@@ -1,0 +1,96 @@
++++
+id = "ho-04-missing-method-transfer"
+category = "missing function"
+kind = "feature"
+request = "Add a method `transfer(source, target, amount)` to `Bank`. It moves money between two accounts. It must raise `KeyError` for an unknown account, and `ValueError` if the amount is not positive or the source account has too little money. After an error no balance may have changed. A transfer to the same account changes nothing."
+criteria = ["after transfer('a', 'b', 30) both balances are right", "a refused transfer changes nothing"]
+scope = ["money/bank.py", "tests/test_bank.py"]
++++
+=== project/money/__init__.py
+=== project/money/bank.py
+"""Accounts with a balance in cents."""
+
+
+class Bank:
+    def __init__(self):
+        self._balances = {}
+
+    def open(self, name, balance=0):
+        self._balances[name] = balance
+
+    def balance(self, name):
+        return self._balances[name]
+
+    def deposit(self, name, amount):
+        if amount <= 0:
+            raise ValueError("the amount must be positive")
+        self._balances[name] += amount
+=== project/tests/test_bank.py
+from money.bank import Bank
+
+
+def test_deposit():
+    b = Bank()
+    b.open("a")
+    b.deposit("a", 50)
+    assert b.balance("a") == 50
+=== hidden/test_accept.py
+import pytest
+
+from money.bank import Bank
+
+
+@pytest.fixture
+def bank():
+    b = Bank()
+    b.open("a", 100)
+    b.open("b", 5)
+    return b
+
+
+def test_transfer(bank):
+    bank.transfer("a", "b", 30)
+    assert (bank.balance("a"), bank.balance("b")) == (70, 35)
+    bank.transfer("a", "b", 70)
+    assert (bank.balance("a"), bank.balance("b")) == (0, 105)
+
+
+@pytest.mark.parametrize(("args", "error"), [
+    (("a", "b", 101), ValueError), (("a", "b", 0), ValueError), (("a", "b", -5), ValueError), (("a", "x", 5), KeyError), (("x", "a", 5), KeyError)])
+def test_refused(bank, args, error):
+    with pytest.raises(error):
+        bank.transfer(*args)
+    assert (bank.balance("a"), bank.balance("b")) == (100, 5)
+
+
+def test_same_account(bank):
+    bank.transfer("a", "a", 40)
+    assert bank.balance("a") == 100
+=== solution/money/bank.py
+"""Accounts with a balance in cents."""
+
+
+class Bank:
+    def __init__(self):
+        self._balances = {}
+
+    def open(self, name, balance=0):
+        self._balances[name] = balance
+
+    def balance(self, name):
+        return self._balances[name]
+
+    def deposit(self, name, amount):
+        if amount <= 0:
+            raise ValueError("the amount must be positive")
+        self._balances[name] += amount
+
+    def transfer(self, source, target, amount):
+        """Moves money; nothing changes if it is not possible."""
+        available, _ = self._balances[source], self._balances[target]
+        if amount <= 0:
+            raise ValueError("the amount must be positive")
+        if available < amount:
+            raise ValueError("not enough money")
+        self._balances[source] -= amount
+        self._balances[target] += amount

@@ -1,0 +1,86 @@
++++
+id = "ho-09-config-environment"
+category = "config format"
+kind = "feature"
+request = "Settings must also be changeable through environment variables: `BEACON_PORT=9000` overrides `port` from the JSON file, and the same for every other known setting (`BEACON_` + name in capitals). The value must have the type of the default: integers as `int`, and `true`/`false`/`1`/`0` (any case) for yes/no settings. A value that does not fit raises `ValueError` with the name of the variable. Unknown variables are ignored."
+criteria = ["load('{}', {'BEACON_PORT': '9000'})['port'] is 9000", "BEACON_DEBUG=false gives False", "BEACON_PORT=abc raises ValueError naming BEACON_PORT"]
+scope = ["beacon/settings.py", "tests/test_settings.py"]
++++
+=== project/beacon/__init__.py
+=== project/beacon/settings.py
+"""Settings: defaults, then the JSON file."""
+
+import json
+
+DEFAULTS = {"host": "localhost", "port": 8000, "debug": False, "workers": 2}
+
+
+def load(text, environ=None):
+    """``text``: content of the settings file. ``environ``: the environment variables (a dictionary)."""
+    settings = dict(DEFAULTS)
+    for name, value in json.loads(text or "{}").items():
+        if name not in DEFAULTS:
+            raise ValueError(f"unknown setting {name}")
+        settings[name] = value
+    return settings
+=== project/tests/test_settings.py
+from beacon.settings import load
+
+
+def test_file():
+    assert load('{"port": 81}')["port"] == 81 and load("")["host"] == "localhost"
+=== hidden/test_accept.py
+import pytest
+
+from beacon.settings import DEFAULTS, load
+
+
+def test_override():
+    s = load('{"port": 81, "host": "a"}', {"BEACON_PORT": "9000", "BEACON_WORKERS": "4", "PATH": "/bin", "BEACON_COLOUR": "red"})
+    assert s == {"host": "a", "port": 9000, "debug": False, "workers": 4}
+    assert load("{}", {"BEACON_HOST": "123"})["host"] == "123"
+
+
+@pytest.mark.parametrize(("text", "value"), [("true", True), ("TRUE", True), ("1", True), ("false", False), ("False", False), ("0", False)])
+def test_yes_no(text, value):
+    assert load('{"debug": true}', {"BEACON_DEBUG": text})["debug"] is value
+
+
+@pytest.mark.parametrize(("name", "text"), [("BEACON_PORT", "abc"), ("BEACON_PORT", ""), ("BEACON_DEBUG", "maybe"), ("BEACON_WORKERS", "2.5")])
+def test_does_not_fit(name, text):
+    with pytest.raises(ValueError, match=name):
+        load("{}", {name: text})
+
+
+def test_without_environment():
+    assert load("{}") == DEFAULTS and load("{}", {}) == DEFAULTS
+=== solution/beacon/settings.py
+"""Settings: defaults, then the JSON file, then environment variables such as ``BEACON_PORT``."""
+
+import json
+
+DEFAULTS = {"host": "localhost", "port": 8000, "debug": False, "workers": 2}
+YES_NO = {"true": True, "1": True, "false": False, "0": False}
+
+
+def _typed(variable, text, default):
+    try:
+        if isinstance(default, bool):
+            return YES_NO[text.lower()]
+        return int(text) if isinstance(default, int) else text
+    except (KeyError, ValueError):
+        raise ValueError(f"{variable}: {text!r} does not fit") from None
+
+
+def load(text, environ=None):
+    """``text``: content of the settings file. ``environ``: the environment variables (a dictionary)."""
+    settings = dict(DEFAULTS)
+    for name, value in json.loads(text or "{}").items():
+        if name not in DEFAULTS:
+            raise ValueError(f"unknown setting {name}")
+        settings[name] = value
+    for name, default in DEFAULTS.items():
+        variable = f"BEACON_{name.upper()}"
+        if variable in (environ or {}):
+            settings[name] = _typed(variable, environ[variable], default)
+    return settings

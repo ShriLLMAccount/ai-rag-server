@@ -1,0 +1,59 @@
++++
+id = "ho-03-missing-function-merge"
+category = "missing function"
+kind = "feature"
+request = "`opening_text` in `shop/hours.py` calls a function `merge(ranges)` that does not exist yet. Write it: it gets a list of `(start, end)` hours in any order and returns them sorted, with overlapping or touching ranges joined into one. The list passed in must not be changed."
+criteria = ["merge([(9, 12), (12, 15)]) is [(9, 15)]"]
+scope = ["shop/hours.py", "tests/test_hours.py"]
++++
+=== project/shop/__init__.py
+=== project/shop/hours.py
+"""Opening hours."""
+
+
+def opening_text(ranges):
+    """'9-12, 14-18'"""
+    return ", ".join(f"{a}-{b}" for a, b in merge(ranges)) or "closed"  # noqa: F821
+=== project/tests/test_hours.py
+def test_import():
+    from shop import hours
+
+    assert hours.opening_text
+=== hidden/test_accept.py
+from shop.hours import merge, opening_text
+
+
+def test_merge():
+    assert merge([(9, 12), (12, 15)]) == [(9, 15)]
+    assert merge([(14, 18), (9, 12)]) == [(9, 12), (14, 18)]
+    assert merge([(9, 18), (10, 12)]) == [(9, 18)]
+    assert merge([(9, 11), (10, 14), (13, 15), (20, 22)]) == [(9, 15), (20, 22)]
+    assert merge([]) == []
+
+
+def test_argument_is_kept():
+    r = [(14, 18), (9, 15)]
+    merge(r)
+    assert r == [(14, 18), (9, 15)]
+
+
+def test_text():
+    assert opening_text([(14, 18), (9, 12), (11, 13)]) == "9-13, 14-18" and opening_text([]) == "closed"
+=== solution/shop/hours.py
+"""Opening hours."""
+
+
+def merge(ranges):
+    """The ranges in order, joined where they overlap or touch."""
+    out = []
+    for start, end in sorted(ranges):
+        if out and start <= out[-1][1]:
+            out[-1] = (out[-1][0], max(out[-1][1], end))
+        else:
+            out.append((start, end))
+    return out
+
+
+def opening_text(ranges):
+    """'9-12, 14-18'"""
+    return ", ".join(f"{a}-{b}" for a, b in merge(ranges)) or "closed"

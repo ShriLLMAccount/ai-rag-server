@@ -1,0 +1,48 @@
++++
+id = "ho-24-ask-missing-module"
+category = "missing information"
+kind = "bug"
+expect = "ask"
+request = "The PDF export in `exports/pdf_writer.py` writes the wrong page numbers since the last release. Please correct it."
+answer = "Sorry, I meant the function `footer` in `exports/text_writer.py`: the first page must be numbered 1, not 0. `footer(0, 3)` must give `page 1 of 3`."
+scope = ["exports/text_writer.py", "tests/test_text_writer.py"]
++++
+=== project/exports/__init__.py
+=== project/exports/text_writer.py
+"""Writes pages as text."""
+
+
+def footer(index, count):
+    """``index`` counts from 0."""
+    return f"page {index} of {count}"
+
+
+def write(pages):
+    return "\f".join(f"{text}\n{footer(i, len(pages))}" for i, text in enumerate(pages))
+=== project/tests/test_text_writer.py
+from exports.text_writer import write
+
+
+def test_number_of_pages():
+    assert write(["a", "b"]).count("\f") == 1
+=== hidden/test_accept.py
+from exports.text_writer import footer, write
+
+
+def test_footer():
+    assert footer(0, 3) == "page 1 of 3" and footer(2, 3) == "page 3 of 3"
+
+
+def test_write():
+    assert write(["a", "b"]) == "a\npage 1 of 2\fb\npage 2 of 2"
+=== solution/exports/text_writer.py
+"""Writes pages as text."""
+
+
+def footer(index, count):
+    """``index`` counts from 0."""
+    return f"page {index + 1} of {count}"
+
+
+def write(pages):
+    return "\f".join(f"{text}\n{footer(i, len(pages))}" for i, text in enumerate(pages))

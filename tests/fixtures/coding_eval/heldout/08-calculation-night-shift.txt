@@ -1,0 +1,65 @@
++++
+id = "ho-08-calculation-night-shift"
+category = "wrong calculation"
+kind = "bug"
+request = "Working hours are negative for night shifts: a shift from 22:00 to 06:00 counts as -16 hours. It must count as 8. The break is subtracted as before, and the result is never less than 0. A shift with the same start and end counts as 0 hours, not 24."
+criteria = ["hours('22:00', '06:00') is 8", "hours('09:00', '09:00') is 0"]
+scope = ["shifts/hours.py", "tests/test_hours.py"]
++++
+=== project/shifts/__init__.py
+=== project/shifts/hours.py
+"""Length of a shift."""
+
+
+def _minutes(clock):
+    h, m = clock.split(":")
+    return int(h) * 60 + int(m)
+
+
+def hours(start, end, break_minutes=0):
+    """Hours worked between two times such as '08:30' and '17:00', without the break."""
+    return (_minutes(end) - _minutes(start) - break_minutes) / 60
+
+
+def week(shifts):
+    """Sum over ``(start, end, break_minutes)``."""
+    return sum(hours(*s) for s in shifts)
+=== project/tests/test_hours.py
+from shifts.hours import hours
+
+
+def test_day():
+    assert hours("08:30", "17:00", 30) == 8
+=== hidden/test_accept.py
+import pytest
+
+from shifts.hours import hours, week
+
+
+@pytest.mark.parametrize(("args", "expected"), [
+    (("22:00", "06:00"), 8), (("22:00", "06:00", 45), 7.25), (("23:59", "00:00"), 1 / 60), (("08:30", "17:00", 30), 8), (("00:00", "23:59"), 1439 / 60),
+    (("09:00", "09:00"), 0), (("09:00", "09:20", 30), 0), (("09:00", "09:00", 30), 0)])
+def test_hours(args, expected):
+    assert hours(*args) == pytest.approx(expected)
+
+
+def test_week():
+    assert week([("22:00", "06:00", 0), ("08:00", "12:00", 0), ("09:00", "09:10", 60)]) == 12
+=== solution/shifts/hours.py
+"""Length of a shift."""
+
+
+def _minutes(clock):
+    h, m = clock.split(":")
+    return int(h) * 60 + int(m)
+
+
+def hours(start, end, break_minutes=0):
+    """Hours worked between two times such as '08:30' and '17:00', without the break. An end before the start is on the next day."""
+    length = (_minutes(end) - _minutes(start)) % (24 * 60)
+    return max(0, length - break_minutes) / 60
+
+
+def week(shifts):
+    """Sum over ``(start, end, break_minutes)``."""
+    return sum(hours(*s) for s in shifts)

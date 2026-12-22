@@ -1,0 +1,62 @@
++++
+id = "ho-14-failing-test-root-cause"
+category = "failing test"
+kind = "bug"
+request = "`tests/test_label.py` fails with a wrong weight on the parcel label. Correct the cause, not the symptom: other places use the same function."
+scope = ["parcel/units.py"]
++++
+=== project/parcel/__init__.py
+=== project/parcel/units.py
+"""Converts weights."""
+
+GRAMS = {"g": 1, "kg": 1000, "lb": 453.592, "oz": 28.3495}
+
+
+def convert(value, source, target):
+    return value * GRAMS[target] / GRAMS[source]
+=== project/parcel/label.py
+"""Text on a parcel."""
+
+from .units import convert
+
+
+def label(name, grams):
+    return f"{name} / {convert(grams, 'g', 'kg'):.1f} kg"
+=== project/parcel/price.py
+"""Postage."""
+
+from .units import convert
+
+
+def price(pounds):
+    """4 euros up to 2 kg, otherwise 7."""
+    return 4 if convert(pounds, "lb", "kg") <= 2 else 7
+=== project/tests/test_label.py
+from parcel.label import label
+
+
+def test_label():
+    assert label("Ada", 1500) == "Ada / 1.5 kg"
+=== hidden/test_accept.py
+import pytest
+
+from parcel.label import label
+from parcel.price import price
+from parcel.units import convert
+
+
+@pytest.mark.parametrize(("args", "expected"), [((1500, "g", "kg"), 1.5), ((2, "kg", "g"), 2000), ((1, "lb", "oz"), 16), ((5, "kg", "kg"), 5)])
+def test_convert(args, expected):
+    assert convert(*args) == pytest.approx(expected, rel=1e-4)
+
+
+def test_users_of_it():
+    assert price(4) == 4 and price(5) == 7 and label("Bo", 250) == "Bo / 0.2 kg"
+=== solution/parcel/units.py
+"""Converts weights."""
+
+GRAMS = {"g": 1, "kg": 1000, "lb": 453.592, "oz": 28.3495}
+
+
+def convert(value, source, target):
+    return value * GRAMS[source] / GRAMS[target]

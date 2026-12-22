@@ -1,0 +1,66 @@
++++
+id = "dev-02-missing-function-slug"
+category = "missing function"
+kind = "feature"
+request = "Add a function `unique_slug(title, taken)` to `blog/slugs.py`. It returns `slugify(title)`, or if that is already in `taken` the same with `-2`, `-3` and so on appended, whichever is the first one free."
+criteria = ["unique_slug('Hello World', set()) is 'hello-world'", "with 'hello-world' taken it is 'hello-world-2'"]
+scope = ["blog/slugs.py", "tests/test_slugs.py"]
++++
+=== project/blog/__init__.py
+=== project/blog/slugs.py
+"""Addresses for blog posts."""
+
+import re
+
+
+def slugify(title):
+    """'Hello, World!' -> 'hello-world'; an empty result becomes 'post'."""
+    words = re.findall(r"[a-z0-9]+", title.lower())
+    return "-".join(words) or "post"
+=== project/tests/test_slugs.py
+from blog.slugs import slugify
+
+
+def test_slugify():
+    assert slugify("Hello, World!") == "hello-world"
+    assert slugify("???") == "post"
+=== hidden/test_accept.py
+from blog.slugs import slugify, unique_slug
+
+
+def test_free():
+    assert unique_slug("Hello World", set()) == "hello-world"
+
+
+def test_taken():
+    assert unique_slug("Hello World", {"hello-world"}) == "hello-world-2"
+    assert unique_slug("Hello World", {"hello-world", "hello-world-2", "hello-world-3"}) == "hello-world-4"
+
+
+def test_gap_is_used():
+    assert unique_slug("a", ["a", "a-3"]) == "a-2"
+
+
+def test_taken_is_not_changed():
+    taken = {"x"}
+    unique_slug("x", taken)
+    assert taken == {"x"} and slugify("X y") == "x-y"
+=== solution/blog/slugs.py
+"""Addresses for blog posts."""
+
+import re
+
+
+def slugify(title):
+    """'Hello, World!' -> 'hello-world'; an empty result becomes 'post'."""
+    words = re.findall(r"[a-z0-9]+", title.lower())
+    return "-".join(words) or "post"
+
+
+def unique_slug(title, taken):
+    """The slug of ``title``, with a number appended if it is already taken."""
+    slug = slugify(title)
+    candidate, n = slug, 2
+    while candidate in taken:
+        candidate, n = f"{slug}-{n}", n + 1
+    return candidate

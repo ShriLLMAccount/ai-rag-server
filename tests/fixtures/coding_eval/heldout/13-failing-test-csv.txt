@@ -1,0 +1,65 @@
++++
+id = "ho-13-failing-test-csv"
+category = "failing test"
+kind = "bug"
+request = "The test suite is red. Find out why and correct the program, not the tests."
+scope = ["pantry/reader.py"]
++++
+=== project/pantry/__init__.py
+=== project/pantry/reader.py
+"""Reads the pantry list: ``name,amount,note`` per line, the first line is the heading."""
+
+
+def read_list(text):
+    rows = []
+    for line in text.splitlines()[1:]:
+        if not line.strip():
+            continue
+        name, amount, note = line.split(",")
+        rows.append({"name": name.strip('"'), "amount": int(amount), "note": note.strip('"')})
+    return rows
+=== project/pantry/shopping.py
+from .reader import read_list
+
+
+def to_buy(text, minimum=2):
+    return [r["name"] for r in read_list(text) if r["amount"] < minimum]
+=== project/tests/test_shopping.py
+from pantry.shopping import to_buy
+
+LIST = '''name,amount,note
+rice,3,
+"beans, white",1,"soak ""overnight"""
+milk,0,
+'''
+
+
+def test_to_buy():
+    assert to_buy(LIST) == ["beans, white", "milk"]
+
+
+def test_empty():
+    assert to_buy("name,amount,note\n") == []
+=== hidden/test_accept.py
+from pantry.reader import read_list
+from pantry.shopping import to_buy
+
+
+def test_quotes():
+    text = 'name,amount,note\n"beans, white",1,"soak ""overnight"""\n\nrice,3,\n"line\nbreak",4,x\n'
+    assert read_list(text) == [{"name": "beans, white", "amount": 1, "note": 'soak "overnight"'}, {"name": "rice", "amount": 3, "note": ""},
+                               {"name": "line\nbreak", "amount": 4, "note": "x"}]
+
+
+def test_to_buy():
+    assert to_buy("name,amount,note\nsalt,1,\noil,2,\n") == ["salt"] and to_buy("") == []
+=== solution/pantry/reader.py
+"""Reads the pantry list: ``name,amount,note`` per line, the first line is the heading."""
+
+import csv
+import io
+
+
+def read_list(text):
+    rows = list(csv.reader(io.StringIO(text)))[1:]
+    return [{"name": name, "amount": int(amount), "note": note} for name, amount, note in (r for r in rows if r)]

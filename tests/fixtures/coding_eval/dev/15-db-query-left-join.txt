@@ -1,0 +1,70 @@
++++
+id = "dev-15-db-query-left-join"
+category = "database query"
+kind = "bug"
+request = "`loans_per_reader` leaves out readers who have never borrowed a book. They must appear with 0. The list is sorted by the number of loans (most first), then by name."
+criteria = ["a reader without loans appears with 0"]
+scope = ["library/queries.py", "tests/test_queries.py"]
++++
+=== project/library/__init__.py
+=== project/library/schema.py
+"""Tables of the library."""
+
+import sqlite3
+
+
+def connect():
+    db = sqlite3.connect(":memory:")
+    db.executescript("""
+        CREATE TABLE readers (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+        CREATE TABLE loans (id INTEGER PRIMARY KEY, reader_id INTEGER NOT NULL REFERENCES readers(id), title TEXT NOT NULL);
+    """)
+    return db
+=== project/library/queries.py
+"""Questions to the database."""
+
+
+def loans_per_reader(db):
+    """``[(name, number of loans), ...]``"""
+    return db.execute("""
+        SELECT r.name, COUNT(*) AS n
+        FROM readers r JOIN loans l ON l.reader_id = r.id
+        GROUP BY r.id
+        ORDER BY n DESC
+    """).fetchall()
+=== project/tests/test_queries.py
+from library.queries import loans_per_reader
+from library.schema import connect
+
+
+def test_counts():
+    db = connect()
+    db.execute("INSERT INTO readers VALUES (1, 'Ada')")
+    db.executemany("INSERT INTO loans(reader_id, title) VALUES (?, ?)", [(1, "A"), (1, "B")])
+    assert loans_per_reader(db) == [("Ada", 2)]
+=== hidden/test_accept.py
+from library.queries import loans_per_reader
+from library.schema import connect
+
+
+def test_all_readers():
+    db = connect()
+    db.executemany("INSERT INTO readers VALUES (?, ?)", [(1, "Zoe"), (2, "Ada"), (3, "Bo"), (4, "Ada"), (5, "Cy")])
+    db.executemany("INSERT INTO loans(reader_id, title) VALUES (?, ?)", [(3, "A"), (3, "B"), (1, "C"), (4, "C")])
+    assert loans_per_reader(db) == [("Bo", 2), ("Ada", 1), ("Zoe", 1), ("Ada", 0), ("Cy", 0)]
+
+
+def test_empty():
+    assert loans_per_reader(connect()) == []
+=== solution/library/queries.py
+"""Questions to the database."""
+
+
+def loans_per_reader(db):
+    """``[(name, number of loans), ...]`` for every reader, most loans first, then by name."""
+    return db.execute("""
+        SELECT r.name, COUNT(l.id) AS n
+        FROM readers r LEFT JOIN loans l ON l.reader_id = r.id
+        GROUP BY r.id
+        ORDER BY n DESC, r.name
+    """).fetchall()

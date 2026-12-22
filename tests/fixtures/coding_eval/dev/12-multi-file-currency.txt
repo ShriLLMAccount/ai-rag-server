@@ -1,0 +1,113 @@
++++
+id = "dev-12-multi-file-currency"
+category = "multi-file change"
+kind = "feature"
+request = "Expenses need a currency. Add a field `currency` with the default \"EUR\" to `Expense`, write it to the CSV as a last column `currency`, read it back (old files without that column mean EUR), and show it after the amount in the summary: `Hotel: 120.00 EUR`."
+criteria = ["Expense('Taxi', 12.5).currency is 'EUR'", "a CSV file without the column currency can still be read"]
+scope = ["travel/model.py", "travel/csvio.py", "travel/summary.py", "tests/test_travel.py"]
++++
+=== project/travel/__init__.py
+=== project/travel/model.py
+"""One expense of a journey."""
+
+from dataclasses import dataclass
+
+
+@dataclass
+class Expense:
+    title: str
+    amount: float
+=== project/travel/csvio.py
+"""Expenses as CSV text."""
+
+import csv
+import io
+
+from .model import Expense
+
+
+def dumps(expenses):
+    out = io.StringIO()
+    writer = csv.writer(out, lineterminator="\n")
+    writer.writerow(["title", "amount"])
+    for e in expenses:
+        writer.writerow([e.title, e.amount])
+    return out.getvalue()
+
+
+def loads(text):
+    return [Expense(row["title"], float(row["amount"])) for row in csv.DictReader(io.StringIO(text))]
+=== project/travel/summary.py
+"""Readable list of expenses."""
+
+
+def summary(expenses):
+    return "\n".join(f"{e.title}: {e.amount:.2f}" for e in expenses)
+=== project/tests/test_travel.py
+from travel.csvio import dumps, loads
+from travel.model import Expense
+
+
+def test_round_trip():
+    items = [Expense("Hotel", 120.0), Expense("Taxi", 12.5)]
+    assert loads(dumps(items)) == items
+=== hidden/test_accept.py
+from travel.csvio import dumps, loads
+from travel.model import Expense
+from travel.summary import summary
+
+
+def test_default():
+    assert Expense("Taxi", 12.5).currency == "EUR" and Expense("Taxi", 12.5, "CHF").currency == "CHF"
+
+
+def test_csv():
+    items = [Expense("Hotel", 120.0, currency="CHF"), Expense("Taxi", 12.5)]
+    text = dumps(items)
+    assert text.splitlines()[0] == "title,amount,currency" and text.splitlines()[1] == "Hotel,120.0,CHF"
+    assert loads(text) == items
+
+
+def test_old_file():
+    assert loads("title,amount\nBus,3.0\n") == [Expense("Bus", 3.0, "EUR")]
+
+
+def test_summary():
+    assert summary([Expense("Hotel", 120.0), Expense("Tea", 4, "CHF")]) == "Hotel: 120.00 EUR\nTea: 4.00 CHF"
+=== solution/travel/model.py
+"""One expense of a journey."""
+
+from dataclasses import dataclass
+
+
+@dataclass
+class Expense:
+    title: str
+    amount: float
+    currency: str = "EUR"
+=== solution/travel/csvio.py
+"""Expenses as CSV text."""
+
+import csv
+import io
+
+from .model import Expense
+
+
+def dumps(expenses):
+    out = io.StringIO()
+    writer = csv.writer(out, lineterminator="\n")
+    writer.writerow(["title", "amount", "currency"])
+    for e in expenses:
+        writer.writerow([e.title, e.amount, e.currency])
+    return out.getvalue()
+
+
+def loads(text):
+    return [Expense(row["title"], float(row["amount"]), row.get("currency") or "EUR") for row in csv.DictReader(io.StringIO(text))]
+=== solution/travel/summary.py
+"""Readable list of expenses."""
+
+
+def summary(expenses):
+    return "\n".join(f"{e.title}: {e.amount:.2f} {e.currency}" for e in expenses)

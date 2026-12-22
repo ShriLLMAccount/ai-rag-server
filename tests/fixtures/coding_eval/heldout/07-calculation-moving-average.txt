@@ -1,0 +1,61 @@
++++
+id = "ho-07-calculation-moving-average"
+category = "wrong calculation"
+kind = "bug"
+request = "The smoothed curve of the power meter is wrong. `smooth(values, width)` must return for every position the average of the value there and the values before it, at most `width` values in all. At the beginning there are fewer values, so the average is taken over those that exist. At the moment the first values are far too low and each window is one value too short."
+criteria = ["smooth([10, 20, 30, 40], 2) is [10, 15, 25, 35]"]
+scope = ["meter/smooth.py", "tests/test_smooth.py"]
++++
+=== project/meter/__init__.py
+=== project/meter/smooth.py
+"""Smooths a curve of measurements."""
+
+
+def smooth(values, width):
+    if width < 1:
+        raise ValueError("width must be at least 1")
+    out = []
+    for i in range(len(values)):
+        window = values[max(0, i - width + 2):i + 1]
+        out.append(sum(window) / width)
+    return out
+=== project/tests/test_smooth.py
+import pytest
+
+from meter.smooth import smooth
+
+
+def test_width():
+    with pytest.raises(ValueError):
+        smooth([1], 0)
+
+
+def test_length():
+    assert len(smooth([1, 2, 3], 2)) == 3
+=== hidden/test_accept.py
+import pytest
+
+from meter.smooth import smooth
+
+
+@pytest.mark.parametrize(("values", "width", "expected"), [
+    ([10, 20, 30, 40], 2, [10, 15, 25, 35]), ([3, 6, 9, 12, 15], 3, [3, 4.5, 6, 9, 12]), ([5, 7], 10, [5, 6]), ([4, 8, 1], 1, [4, 8, 1]), ([], 3, [])])
+def test_smooth(values, width, expected):
+    assert smooth(values, width) == pytest.approx(expected)
+
+
+def test_refused():
+    with pytest.raises(ValueError):
+        smooth([1], 0)
+=== solution/meter/smooth.py
+"""Smooths a curve of measurements."""
+
+
+def smooth(values, width):
+    if width < 1:
+        raise ValueError("width must be at least 1")
+    out = []
+    for i in range(len(values)):
+        window = values[max(0, i - width + 1):i + 1]
+        out.append(sum(window) / len(window))
+    return out

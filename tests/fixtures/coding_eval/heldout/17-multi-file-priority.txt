@@ -1,0 +1,138 @@
++++
+id = "ho-17-multi-file-priority"
+category = "multi-file change"
+kind = "feature"
+request = "Print jobs need priorities. See the specification."
+spec = """
+# Priorities for print jobs
+
+* `Job` gets a field `priority`, a whole number, default 0. Higher numbers are printed first.
+* `JobQueue.next()` returns the job with the highest priority. Jobs with the same priority are printed in the order in which they were added.
+* `describe(job)` in `printing/text.py` shows the priority only if it is not 0: `report.pdf (3 pages, priority 2)`, but `report.pdf (3 pages)`.
+* `parse_job` in `printing/text.py` reads `name:pages` as before and `name:pages:priority` as well.
+
+Nothing else changes. `next()` of an empty queue still returns `None`.
+"""
+criteria = ["a job with priority 2 is printed before one with priority 0 that was added earlier", "parse_job('a.pdf:3:2').priority is 2"]
+scope = ["printing/job.py", "printing/queue.py", "printing/text.py", "tests/test_printing.py"]
++++
+=== project/printing/__init__.py
+=== project/printing/job.py
+from dataclasses import dataclass
+
+
+@dataclass
+class Job:
+    name: str
+    pages: int
+=== project/printing/queue.py
+"""Jobs that wait for the printer."""
+
+
+class JobQueue:
+    def __init__(self):
+        self.jobs = []
+
+    def add(self, job):
+        self.jobs.append(job)
+
+    def next(self):
+        return self.jobs.pop(0) if self.jobs else None
+
+    def __len__(self):
+        return len(self.jobs)
+=== project/printing/text.py
+"""Jobs as text."""
+
+from .job import Job
+
+
+def parse_job(text):
+    """'report.pdf:3' -> Job('report.pdf', 3)"""
+    name, pages = text.split(":")
+    return Job(name, int(pages))
+
+
+def describe(job):
+    return f"{job.name} ({job.pages} pages)"
+=== project/tests/test_printing.py
+from printing.queue import JobQueue
+from printing.text import describe, parse_job
+
+
+def test_order():
+    q = JobQueue()
+    for t in ("a:1", "b:2"):
+        q.add(parse_job(t))
+    assert describe(q.next()) == "a (1 pages)" and len(q) == 1
+=== hidden/test_accept.py
+from printing.job import Job
+from printing.queue import JobQueue
+from printing.text import describe, parse_job
+
+
+def test_order():
+    q = JobQueue()
+    for t in ("a:1", "b:1:2", "c:1", "d:1:2", "e:1:-1"):
+        q.add(parse_job(t))
+    assert [q.next().name for _ in range(5)] == ["b", "d", "a", "c", "e"]
+    assert q.next() is None and len(q) == 0
+
+
+def test_added_later():
+    q = JobQueue()
+    q.add(Job("a", 1))
+    q.add(Job("b", 1, 5))
+    assert q.next().name == "b"
+    q.add(Job("c", 1, 1))
+    assert len(q) == 2 and q.next().name == "c" and q.next().name == "a"
+
+
+def test_text():
+    assert parse_job("a.pdf:3:2") == Job("a.pdf", 3, 2) and parse_job("a.pdf:3") == Job("a.pdf", 3) and Job("a", 1).priority == 0
+    assert describe(Job("r.pdf", 3, 2)) == "r.pdf (3 pages, priority 2)" and describe(Job("r.pdf", 3)) == "r.pdf (3 pages)"
+=== solution/printing/job.py
+from dataclasses import dataclass
+
+
+@dataclass
+class Job:
+    name: str
+    pages: int
+    priority: int = 0
+=== solution/printing/queue.py
+"""Jobs that wait for the printer."""
+
+
+class JobQueue:
+    def __init__(self):
+        self.jobs = []
+
+    def add(self, job):
+        self.jobs.append(job)
+
+    def next(self):
+        """The job with the highest priority; among equals the one that was added first."""
+        if not self.jobs:
+            return None
+        job = max(self.jobs, key=lambda j: j.priority)
+        self.jobs = [j for j in self.jobs if j is not job]
+        return job
+
+    def __len__(self):
+        return len(self.jobs)
+=== solution/printing/text.py
+"""Jobs as text."""
+
+from .job import Job
+
+
+def parse_job(text):
+    """'report.pdf:3' -> Job('report.pdf', 3), 'report.pdf:3:2' -> Job('report.pdf', 3, priority=2)"""
+    name, *numbers = text.split(":")
+    return Job(name, *map(int, numbers))
+
+
+def describe(job):
+    priority = f", priority {job.priority}" if job.priority else ""
+    return f"{job.name} ({job.pages} pages{priority})"

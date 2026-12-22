@@ -1,0 +1,70 @@
++++
+id = "ho-20-db-query-monthly"
+category = "database query"
+kind = "feature"
+request = "Write `revenue_by_month(db, year)` in `sales/queries.py`. It returns a list of `(month, cents)` for the months of that year in which something was sold, `month` as a number from 1 to 12, in order. Cancelled orders (`status = 'cancelled'`) do not count. Do it in SQL, with the year as a parameter."
+criteria = ["months without sales do not appear", "cancelled orders do not count"]
+scope = ["sales/queries.py", "tests/test_queries.py"]
++++
+=== project/sales/__init__.py
+=== project/sales/schema.py
+import sqlite3
+
+
+def connect():
+    db = sqlite3.connect(":memory:")
+    db.execute("""CREATE TABLE orders (id INTEGER PRIMARY KEY, day TEXT NOT NULL,  -- '2024-05-17'
+                  cents INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'paid')""")
+    return db
+=== project/sales/queries.py
+"""Questions to the sales database."""
+
+
+def order_count(db, status="paid"):
+    return db.execute("SELECT COUNT(*) FROM orders WHERE status = ?", (status,)).fetchone()[0]
+=== project/tests/test_queries.py
+from sales.queries import order_count
+from sales.schema import connect
+
+
+def test_count():
+    db = connect()
+    db.execute("INSERT INTO orders(day, cents) VALUES ('2024-01-05', 100)")
+    assert order_count(db) == 1
+=== hidden/test_accept.py
+from pathlib import Path
+
+from sales.queries import order_count, revenue_by_month
+from sales.schema import connect
+
+
+def test_months():
+    db = connect()
+    db.executemany("INSERT INTO orders(day, cents, status) VALUES (?, ?, ?)", [
+        ("2024-11-05", 700, "paid"), ("2024-02-01", 100, "paid"), ("2024-02-29", 50, "open"), ("2024-03-10", 999, "cancelled"),
+        ("2023-02-01", 5000, "paid"), ("2025-01-01", 1, "paid"), ("2024-12-31", 30, "paid")])
+    got = [tuple(r) for r in revenue_by_month(db, 2024)]
+    assert got == [(2, 150), (11, 700), (12, 30)] and all(isinstance(m, int) for m, _ in got)
+    assert [tuple(r) for r in revenue_by_month(db, 1999)] == [] and order_count(db, "cancelled") == 1
+
+
+def test_parameter():
+    code = Path("sales/queries.py").read_text()
+    assert "GROUP BY" in code.upper() and "?" in code.split("revenue_by_month")[1]
+=== solution/sales/queries.py
+"""Questions to the sales database."""
+
+
+def order_count(db, status="paid"):
+    return db.execute("SELECT COUNT(*) FROM orders WHERE status = ?", (status,)).fetchone()[0]
+
+
+def revenue_by_month(db, year):
+    """``[(month, cents), ...]`` of one year, without cancelled orders and without empty months."""
+    return db.execute("""
+        SELECT CAST(substr(day, 6, 2) AS INTEGER) AS month, SUM(cents)
+        FROM orders
+        WHERE substr(day, 1, 4) = ? AND status <> 'cancelled'
+        GROUP BY month
+        ORDER BY month
+    """, (f"{year:04d}",)).fetchall()

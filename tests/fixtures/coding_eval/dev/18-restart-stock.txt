@@ -1,0 +1,73 @@
++++
+id = "dev-18-restart-stock"
+category = "interrupted work"
+kind = "feature"
+restart = true
+request = "Add a method `low(limit)` to `Stock` that returns the names of all articles with fewer than `limit` pieces, sorted by name. Then use it in `order_list`, which must return one line `order <name>` per article with fewer than 5 pieces."
+criteria = ["Stock.low(3) returns names sorted by name", "order_list lists articles with fewer than 5 pieces"]
+scope = ["store/stock.py", "store/orders.py", "tests/test_stock.py"]
++++
+=== project/store/__init__.py
+=== project/store/stock.py
+"""How many pieces of each article are there?"""
+
+
+class Stock:
+    def __init__(self, pieces=None):
+        self.pieces = dict(pieces or {})
+
+    def take(self, name, n=1):
+        if self.pieces.get(name, 0) < n:
+            raise ValueError(f"not enough {name}")
+        self.pieces[name] -= n
+=== project/store/orders.py
+"""What has to be ordered."""
+
+
+def order_list(stock):
+    """One line per article that is running out."""
+    return []
+=== project/tests/test_stock.py
+from store.stock import Stock
+
+
+def test_take():
+    s = Stock({"nail": 3})
+    s.take("nail", 2)
+    assert s.pieces == {"nail": 1}
+=== hidden/test_accept.py
+from store.orders import order_list
+from store.stock import Stock
+
+S = {"nail": 3, "bolt": 0, "screw": 5, "anchor": 4}
+
+
+def test_low():
+    assert Stock(S).low(4) == ["bolt", "nail"] and Stock(S).low(0) == [] and Stock().low(9) == []
+
+
+def test_order_list():
+    assert order_list(Stock(S)) == ["order anchor", "order bolt", "order nail"] and order_list(Stock()) == []
+=== solution/store/stock.py
+"""How many pieces of each article are there?"""
+
+
+class Stock:
+    def __init__(self, pieces=None):
+        self.pieces = dict(pieces or {})
+
+    def take(self, name, n=1):
+        if self.pieces.get(name, 0) < n:
+            raise ValueError(f"not enough {name}")
+        self.pieces[name] -= n
+
+    def low(self, limit):
+        """Names of the articles with fewer than ``limit`` pieces."""
+        return sorted(name for name, n in self.pieces.items() if n < limit)
+=== solution/store/orders.py
+"""What has to be ordered."""
+
+
+def order_list(stock):
+    """One line per article that is running out."""
+    return [f"order {name}" for name in stock.low(5)]

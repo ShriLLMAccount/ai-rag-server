@@ -1,0 +1,70 @@
++++
+id = "dev-17-compatible-parameter"
+category = "backward compatibility"
+kind = "feature"
+request = "`send(message, to)` should be able to send to several receivers. Add an optional keyword parameter `cc` (a list, default none) whose addresses get the message as well, after `to` and in order, without sending twice to the same address. All existing calls must keep working, including `send(\"text\", \"a\")` and `send(message=\"text\", to=\"a\")`, and the return value stays the number of sent messages."
+scope = ["post/sender.py", "tests/test_sender.py"]
++++
+=== project/post/__init__.py
+=== project/post/sender.py
+"""Sends messages through an outbox (a list of ``(receiver, message)``)."""
+
+
+class Sender:
+    def __init__(self, outbox):
+        self.outbox = outbox
+
+    def send(self, message, to):
+        self.outbox.append((to, message))
+        return 1
+=== project/post/reminders.py
+from .sender import Sender
+
+
+def remind(outbox, names):
+    sender = Sender(outbox)
+    return sum(sender.send("Please return your key", name) for name in names)
+=== project/tests/test_sender.py
+from post.reminders import remind
+
+
+def test_remind():
+    box = []
+    assert remind(box, ["ada", "bo"]) == 2 and box[0] == ("ada", "Please return your key")
+=== hidden/test_accept.py
+from post.reminders import remind
+from post.sender import Sender
+
+
+def test_old_calls():
+    box = []
+    s = Sender(box)
+    assert s.send("x", "a") == 1 and s.send(message="y", to="b") == 1
+    assert box == [("a", "x"), ("b", "y")] and remind(box, ["c"]) == 1
+
+
+def test_cc():
+    box = []
+    assert Sender(box).send("x", "a", cc=["b", "c"]) == 3
+    assert box == [("a", "x"), ("b", "x"), ("c", "x")]
+
+
+def test_no_duplicates_and_no_shared_state():
+    box, cc = [], ["a", "b", "b"]
+    s = Sender(box)
+    assert s.send("x", "a", cc=cc) == 2 and cc == ["a", "b", "b"]
+    assert s.send("y", "z") == 1 and s.send("y", "z", cc=[]) == 1
+    assert box == [("a", "x"), ("b", "x"), ("z", "y"), ("z", "y")]
+=== solution/post/sender.py
+"""Sends messages through an outbox (a list of ``(receiver, message)``)."""
+
+
+class Sender:
+    def __init__(self, outbox):
+        self.outbox = outbox
+
+    def send(self, message, to, *, cc=None):
+        receivers = list(dict.fromkeys([to, *(cc or ())]))
+        for r in receivers:
+            self.outbox.append((r, message))
+        return len(receivers)

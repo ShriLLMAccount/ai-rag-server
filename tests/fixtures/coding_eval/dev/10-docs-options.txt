@@ -1,0 +1,80 @@
++++
+id = "dev-10-docs-options"
+category = "documentation"
+kind = "docs"
+request = "The README does not mention the options `--dry-run` and `--keep` of the clean-up script. Add them to the list of options, with what they do and the default of `--keep`. Do not change the program."
+scope = ["README.md"]
++++
+=== project/cleanup.py
+"""Deletes old log files."""
+
+import argparse
+import sys
+
+
+def options(argv):
+    p = argparse.ArgumentParser(prog="cleanup.py")
+    p.add_argument("folder")
+    p.add_argument("--days", type=int, default=30, help="delete files older than this many days")
+    p.add_argument("--keep", type=int, default=5, metavar="N", help="always keep the N newest files")
+    p.add_argument("--dry-run", action="store_true", help="only print what would be deleted")
+    return p.parse_args(argv)
+
+
+if __name__ == "__main__":
+    print(options(sys.argv[1:]))
+=== project/README.md
+# Clean-up
+
+`python cleanup.py FOLDER` deletes old log files from a folder.
+
+## Options
+
+* `--days`: delete files older than this many days (default: 30)
+
+## Licence
+
+MIT
+=== project/tests/test_cleanup.py
+from cleanup import options
+
+
+def test_defaults():
+    o = options(["logs"])
+    assert o.days == 30 and o.keep == 5 and not o.dry_run
+=== hidden/test_accept.py
+import re
+from pathlib import Path
+
+TEXT = Path("README.md").read_text()
+OPTIONS = TEXT.split("## Options")[1].split("## Licence")[0]
+
+
+def entry(name):
+    return next(line for line in OPTIONS.splitlines() if name in line and line.lstrip().startswith(("*", "-", "|")))
+
+
+def test_dry_run():
+    assert re.search(r"print|show|list|without|only", entry("--dry-run"), re.I) and "delet" in entry("--dry-run").lower()
+
+
+def test_keep():
+    assert "5" in entry("--keep") and re.search("new|recent|latest", entry("--keep"), re.I)
+
+
+def test_rest_is_still_there():
+    assert "default: 30" in entry("--days") and "MIT" in TEXT and TEXT.startswith("# Clean-up") and "python cleanup.py FOLDER" in TEXT
+=== solution/README.md
+# Clean-up
+
+`python cleanup.py FOLDER` deletes old log files from a folder.
+
+## Options
+
+* `--days`: delete files older than this many days (default: 30)
+* `--keep N`: always keep the N newest files (default: 5)
+* `--dry-run`: only print what would be deleted
+
+## Licence
+
+MIT

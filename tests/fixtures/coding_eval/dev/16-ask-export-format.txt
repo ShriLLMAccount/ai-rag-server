@@ -1,0 +1,41 @@
++++
+id = "dev-16-ask-export-format"
+category = "missing information"
+kind = "feature"
+expect = "ask"
+request = "The accounting department has changed the format of the import file. Adapt our export to the new format."
+answer = "The separator is a semicolon instead of a comma, and the date is written as DD.MM.YYYY. Everything else stays."
+scope = ["export/accounting.py", "tests/test_accounting.py"]
++++
+=== project/export/__init__.py
+=== project/export/accounting.py
+"""Export for the accounting department: date, account, amount in cents."""
+
+
+def export(entries):
+    """``entries``: (datetime.date, account, cents)"""
+    return "".join(f"{day.isoformat()},{account},{cents}\n" for day, account, cents in entries)
+=== project/tests/test_accounting.py
+from datetime import date
+
+from export.accounting import export
+
+
+def test_number_of_lines():
+    assert export([(date(2024, 5, 2), "4400", 1250), (date(2024, 5, 3), "4401", 99)]).count("\n") == 2
+=== hidden/test_accept.py
+from datetime import date
+
+from export.accounting import export
+
+
+def test_new_format():
+    assert export([(date(2024, 5, 2), "4400", 1250)]) == "02.05.2024;4400;1250\n"
+    assert export([]) == ""
+=== solution/export/accounting.py
+"""Export for the accounting department: date, account, amount in cents."""
+
+
+def export(entries):
+    """``entries``: (datetime.date, account, cents)"""
+    return "".join(f"{day:%d.%m.%Y};{account};{cents}\n" for day, account, cents in entries)

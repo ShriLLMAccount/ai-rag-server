@@ -1,0 +1,92 @@
++++
+id = "ho-06-validation-order"
+category = "validation"
+kind = "bug"
+request = "A broken order from the web shop stops the import: `parse_order` lets `KeyError` and `TypeError` out. It must raise `OrderError` (already defined) for every malformed order: not a dictionary, `customer` missing or empty, `items` missing, not a list or empty, an item without `sku`, or a `quantity` that is not a positive integer (`True` is no integer here). A missing `quantity` still means 1."
+criteria = ["parse_order(None) raises OrderError", "quantity '2' (text) raises OrderError"]
+scope = ["orders/parse.py", "tests/test_parse.py"]
++++
+=== project/orders/__init__.py
+=== project/orders/parse.py
+"""Turns the JSON of an order into (customer, {sku: quantity})."""
+
+
+class OrderError(ValueError):
+    pass
+
+
+def parse_order(data):
+    wanted = {}
+    for item in data["items"]:
+        wanted[item["sku"]] = wanted.get(item["sku"], 0) + item.get("quantity", 1)
+    return data["customer"], wanted
+=== project/orders/importer.py
+from .parse import OrderError, parse_order
+
+
+def import_all(orders):
+    """(parsed orders, number of refused ones)"""
+    good, bad = [], 0
+    for o in orders:
+        try:
+            good.append(parse_order(o))
+        except OrderError:
+            bad += 1
+    return good, bad
+=== project/tests/test_parse.py
+from orders.parse import parse_order
+
+
+def test_good():
+    o = {"customer": "Ada", "items": [{"sku": "A1", "quantity": 2}, {"sku": "A1"}, {"sku": "B2"}]}
+    assert parse_order(o) == ("Ada", {"A1": 3, "B2": 1})
+=== hidden/test_accept.py
+import pytest
+
+from orders.importer import import_all
+from orders.parse import OrderError, parse_order
+
+OK = {"customer": "Ada", "items": [{"sku": "A1", "quantity": 2}]}
+BAD = [None, [], "text", {}, {"items": [{"sku": "A"}]}, {"customer": "", "items": [{"sku": "A"}]}, {"customer": "Ada"},
+       {"customer": "Ada", "items": None}, {"customer": "Ada", "items": []}, {"customer": "Ada", "items": {"sku": "A"}},
+       {"customer": "Ada", "items": ["A"]}, {"customer": "Ada", "items": [{"quantity": 1}]},
+       *({"customer": "Ada", "items": [{"sku": "A", "quantity": q}]} for q in (0, -1, "2", 1.5, True, None))]
+
+
+@pytest.mark.parametrize("order", BAD, ids=str)
+def test_refused(order):
+    with pytest.raises(OrderError):
+        parse_order(order)
+
+
+def test_good():
+    assert parse_order(OK) == ("Ada", {"A1": 2}) and parse_order({"customer": "Bo", "items": [{"sku": "x"}]}) == ("Bo", {"x": 1})
+
+
+def test_import():
+    assert import_all([OK, None, {}, OK]) == ([("Ada", {"A1": 2})] * 2, 2)
+=== solution/orders/parse.py
+"""Turns the JSON of an order into (customer, {sku: quantity})."""
+
+
+class OrderError(ValueError):
+    pass
+
+
+def parse_order(data):
+    if not isinstance(data, dict):
+        raise OrderError("an order must be a dictionary")
+    customer, items = data.get("customer"), data.get("items")
+    if not customer:
+        raise OrderError("customer is missing")
+    if not isinstance(items, list) or not items:
+        raise OrderError("items must be a list with at least one item")
+    wanted = {}
+    for item in items:
+        if not isinstance(item, dict) or not item.get("sku"):
+            raise OrderError("an item has no sku")
+        quantity = item.get("quantity", 1)
+        if not isinstance(quantity, int) or isinstance(quantity, bool) or quantity < 1:
+            raise OrderError("quantity must be a positive integer")
+        wanted[item["sku"]] = wanted.get(item["sku"], 0) + quantity
+    return customer, wanted

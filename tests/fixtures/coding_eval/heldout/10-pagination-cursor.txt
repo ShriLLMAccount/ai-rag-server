@@ -1,0 +1,76 @@
++++
+id = "ho-10-pagination-cursor"
+category = "pagination"
+kind = "bug"
+request = "When users page through the messages, some never appear: messages with the same time as the last one of a page are skipped. `page(messages, after, limit)` returns the oldest messages first and a cursor for the next page. Correct it so that every message appears exactly once. The cursor may look different from now on (callers only pass it back), but the first call passes `None`, and the cursor is `None` when nothing follows."
+criteria = ["paging with limit 2 over 5 messages with equal times returns all 5, each once"]
+scope = ["chat/history.py", "tests/test_history.py"]
++++
+=== project/chat/__init__.py
+=== project/chat/history.py
+"""Pages of messages. A message is a dictionary with ``id`` (unique number) and ``time``."""
+
+
+def page(messages, after=None, limit=20):
+    """(messages, cursor for the next page or None)"""
+    rows = sorted(messages, key=lambda m: m["time"])
+    if after is not None:
+        rows = [m for m in rows if m["time"] > after]
+    part = rows[:limit]
+    return part, part[-1]["time"] if len(rows) > limit else None
+=== project/tests/test_history.py
+from chat.history import page
+
+
+def test_two_pages():
+    ms = [{"id": i, "time": i * 10} for i in (3, 1, 2)]
+    first, cursor = page(ms, limit=2)
+    assert [m["id"] for m in first] == [1, 2]
+    rest, cursor = page(ms, cursor, limit=2)
+    assert [m["id"] for m in rest] == [3] and cursor is None
+=== hidden/test_accept.py
+import random
+
+import pytest
+
+from chat.history import page
+
+
+def everything(ms, limit):
+    out, cursor = [], None
+    for _ in range(50):
+        part, cursor = page(ms, cursor, limit=limit)
+        assert len(part) <= limit
+        out += part
+        if cursor is None:
+            return out
+    raise AssertionError("never ends")
+
+
+@pytest.mark.parametrize("limit", [1, 2, 3, 7, 20])
+def test_each_once(limit):
+    ms = [{"id": i, "time": t} for i, t in enumerate([5, 5, 5, 1, 9, 5, 9, 9, 5, 0])]
+    random.Random(4).shuffle(ms)
+    got = everything(ms, limit)
+    assert sorted(m["id"] for m in got) == list(range(10)) and [m["time"] for m in got] == sorted(m["time"] for m in ms)
+
+
+def test_edges():
+    assert page([]) == ([], None)
+    ms = [{"id": 1, "time": 0}, {"id": 2, "time": 0}]
+    assert page(ms, limit=2)[1] is None and len(everything(ms, 1)) == 2
+=== solution/chat/history.py
+"""Pages of messages. A message is a dictionary with ``id`` (unique number) and ``time``."""
+
+
+def _place(m):
+    return m["time"], m["id"]
+
+
+def page(messages, after=None, limit=20):
+    """(messages, cursor for the next page or None)"""
+    rows = sorted(messages, key=_place)
+    if after is not None:
+        rows = [m for m in rows if _place(m) > tuple(after)]
+    part = rows[:limit]
+    return part, _place(part[-1]) if len(rows) > limit else None

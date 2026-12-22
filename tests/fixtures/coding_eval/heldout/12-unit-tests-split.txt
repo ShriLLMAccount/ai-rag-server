@@ -1,0 +1,69 @@
++++
+id = "ho-12-unit-tests-split"
+category = "unit tests"
+kind = "tests"
+request = "Write tests for `split_bill` in `tests/test_bill.py`. They should notice if the shares no longer add up to the total, if the odd cents go to the wrong people, or if wrong input is accepted. Leave `bill.py` as it is."
+scope = ["tests/test_bill.py"]
++++
+=== project/bill.py
+"""Divides a bill."""
+
+
+def split_bill(cents, people):
+    """Equal shares in cents. If it does not come out even, the first people pay one cent more.
+
+    ``split_bill(1000, 3)`` is ``[334, 333, 333]``. Raises ``ValueError`` for a negative amount or fewer than one person.
+    """
+    if cents < 0:
+        raise ValueError("the amount must not be negative")
+    if people < 1:
+        raise ValueError("somebody has to pay")
+    share, rest = divmod(cents, people)
+    return [share + 1 if i < rest else share for i in range(people)]
+=== hidden/test_accept.py
+"""The new tests must pass with the code as it is, and fail for each of these wrong versions of it."""
+
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path.cwd()
+CODE = ROOT / "bill.py"
+WRONG = [("share + 1 if i < rest else share", "share"), ("if i < rest", "if i >= people - rest"), ("if cents < 0:", "if False:"),
+         ("if people < 1:", "if people < 0:")]
+
+
+def run():
+    return subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests"], cwd=ROOT, capture_output=True).returncode
+
+
+def test_pass_with_the_code():
+    assert run() == 0
+
+
+@pytest.mark.parametrize(("a", "b"), WRONG)
+def test_find_the_mistake(a, b):
+    text = CODE.read_text()
+    assert a in text
+    try:
+        CODE.write_text(text.replace(a, b))
+        assert run() == 1
+    finally:
+        CODE.write_text(text)
+=== solution/tests/test_bill.py
+import pytest
+
+from bill import split_bill
+
+
+@pytest.mark.parametrize(("cents", "people", "shares"), [(1000, 3, [334, 333, 333]), (1001, 3, [334, 334, 333]), (10, 5, [2] * 5), (0, 2, [0, 0]), (7, 1, [7])])
+def test_shares(cents, people, shares):
+    assert split_bill(cents, people) == shares and sum(shares) == cents
+
+
+@pytest.mark.parametrize(("cents", "people"), [(-1, 2), (10, 0), (10, -1)])
+def test_refused(cents, people):
+    with pytest.raises(ValueError):
+        split_bill(cents, people)
