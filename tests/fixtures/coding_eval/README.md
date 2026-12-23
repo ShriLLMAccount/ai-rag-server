@@ -11,8 +11,8 @@ One file per task: a TOML header between `+++` lines, then files after `=== <pla
 | `hidden/` | acceptance tests. The agent never sees them, they are not in the project and are only copied next to the finished result |
 | `solution/` | a correct solution; proves that the task can be solved and shows which files need a change |
 
-Header: `id`, `category`, `kind` (kind of task in the application), `request`, optional `spec`, `criteria`, `test` (command, default
-`python -m pytest -q`), `scope` (files that may reasonably be changed; others count as unnecessary), `expect` (`change` or `ask`: the request
+Header: `id`, `category`, `kind` (kind of task in the application), `request`, optional `spec`, `criteria`, `test` (command; without it the runner accepts the
+one that the application suggests), `scope` (files that may reasonably be changed; others count as unnecessary), `expect` (`change` or `ask`: the request
 lacks something that only the person can say), `answer` (what the person then replies), `restart` (the application is stopped and started
 again in the middle).
 

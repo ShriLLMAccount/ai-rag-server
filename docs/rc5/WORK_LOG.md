@@ -151,3 +151,25 @@ The causes were in the requests, not only in the model:
 Looking at these runs also uncovered a defect: *leave this step out* kept changes of that step that had been accepted before its tests failed. They are now taken back.
 
 **Next.** Results with real models; engineering review of the whole difference to RC4.
+
+## 7. Engineering review and corrections
+
+**What.** Three reviewer agents with separate contexts and clones read the complete difference between RC4 and `cccbcec` and tried to break it. They reported 64 findings (6 high,
+25 medium, 33 low); all were confirmed. The author did not write any of them down before, which says something about the value of a second look: "verified" could be
+shown although a test failed, a cancelled run could keep the server from starting, and a long specification could be missing from every request without a word.
+
+**How they were corrected.** Not one by one where several had one cause:
+
+* Evidence now belongs to a fingerprint of the whole working copy (A-2, B-2, B-3, part of B-9).
+* A decision is stored in one transaction, and what has to be done next stays stored until the change of state that uses it (B-1, B-5, B-11, A-12).
+* Text is cleaned as a whole file before a part of it is taken (A-6, A-7, A-11).
+* The specification is a required part of a request with a shorter version, not an optional one (C-1).
+* Every pattern over untrusted text was measured with about 70 repeated units and rewritten if its time grew faster than the text (A-1).
+
+**What the corrections broke.** Test commands were rewritten into a form that names every test, also after a person had approved another form. CI's browser test failed on it. Now a
+command stays as it was written, and the page offers the longer form (`68bc363`).
+
+**Tests.** About 170 new ones, most of which fail on the version that was reviewed, and a second walk through the interface in a browser. Table: [ENGINEERING_REVIEW.md](ENGINEERING_REVIEW.md).
+Defects that also exist in RC4 are tested without the agent (`tests/integration/test_rc5_older_defects.py`); `scripts/failfirst_rc5.sh` shows that they fail there.
+
+**Outstanding.** Benchmark with real models on the corrected code; performance on an idle machine; release documents.

@@ -1,11 +1,11 @@
 # ai-rag-server
 
-> **Experimental release candidate (0.1.0rc4, grounded answers) — development-environment
-> validated; small real local models (llama.cpp) have generated output through the whole application,
+> **Experimental release candidate (0.1.0rc5, coding agent) — development-environment
+> validated; small real local models (llama.cpp) have worked through the whole application,
 > but no external provider, no GPU/TPU/Kaggle/Colab session and no physical deployment has been
 > validated, and no independent review has taken place.** This is an AI-assisted development effort.
 > Do not expose it to the public internet or trust it with data you cannot afford to lose or leak.
-> Status and evidence: [docs/rc4/RC4_READINESS_REPORT.md](docs/rc4/RC4_READINESS_REPORT.md).
+> Status and evidence: [docs/rc5/RC5_READINESS_REPORT.md](docs/rc5/RC5_READINESS_REPORT.md).
 
 A lightweight, self-hosted AI development platform that combines:
 
@@ -17,6 +17,10 @@ A lightweight, self-hosted AI development platform that combines:
   [measurements](docs/rc4/EVALUATION_RESULTS.md)).
 - **A browser-based coding workspace** (file explorer, editor, diff/patch
   approval, isolated test execution, Git).
+- **A coding agent** that works through a task or an imported specification in small steps: plan, change, tests,
+  correction. You decide about the plan, every change, every command and the result; it works in a copy, survives
+  restarts, and calls a result *verified* only after a test run of exactly that content. Works with small local
+  models, whose limits are [measured](docs/rc5/CODING_EVALUATION.md). See the [guide](docs/rc5/USER_GUIDE.md).
 - **Provider-agnostic inference**: a simulated offline provider,
   OpenAI-compatible servers (llama.cpp, Ollama, vLLM, OpenRouter, Gemini
   compatibility endpoint) and an **outbound-polling worker pool** for
@@ -45,6 +49,7 @@ not been verified.
 | Chat, persistence, auth, browser UI | Implemented; automated tests incl. headless-browser walkthrough |
 | Local RAG (FTS5 + hash vectors) | Implemented; hash embeddings are lexical, **not semantic**; an embedding model is optional |
 | Checked answers (assisted, strict) | Implemented; measured with small real local models on synthetic documents ([results](docs/rc4/EVALUATION_RESULTS.md)) |
+| Coding agent (plan, change, tests, correction, review) | Implemented; measured with small real local models on invented tasks ([results](docs/rc5/CODING_EVALUATION.md)); needs the sandbox to test |
 | Worker-pool protocol | Implemented; tested with the real worker client and a fake inference server |
 | Kaggle / Colab workers | Templates only — **never run, live use unverified** |
 | OpenAI-compatible adapter | Implemented; real local llama.cpp server; every other server only mocked |
@@ -91,7 +96,8 @@ see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Documentation
 
-- [Readiness report](docs/READINESS_REPORT.md) — what is implemented, tested, simulated and unverified
+- [Readiness report](docs/rc5/RC5_READINESS_REPORT.md) — what is implemented, tested, simulated and unverified
+- [Working with the coding agent](docs/rc5/USER_GUIDE.md) · [its architecture](docs/rc5/ARCHITECTURE.md) · [approvals and limits](docs/rc5/APPROVAL_MODEL.md)
 - [Deployment](docs/DEPLOYMENT.md)
 - [Architecture decisions](docs/ARCHITECTURE_DECISIONS.md)
 - [Security model](docs/SECURITY_MODEL.md) and [SECURITY.md](SECURITY.md)
