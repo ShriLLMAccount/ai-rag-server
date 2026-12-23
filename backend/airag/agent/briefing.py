@@ -483,6 +483,9 @@ class Briefing:
                 f"\n\nThe mistake can be in the test or in {', '.join(made)}, which an earlier step changed. Compare both with the task:"
                 " if the test demands what the task says, leave the test as it is and correct the code."
             )
+            last = self._patches(run)[:1]
+            if item["repairs"] > 1 and last and all(graph.role.get(p, "test") == "test" for p in last[0]):
+                step += f" Your last correction changed only tests and they still fail, so look for the mistake in {', '.join(made)} now."
         if said:
             step += "\n\nThe user looked at your earlier change and said:\n" + "\n".join(
                 f"- {r['text']}" for r in said
@@ -515,8 +518,11 @@ class Briefing:
 
     def _changed(self, run: dict[str, Any]) -> list[str]:
         """Files that this run changed, the last one first."""
+        return list(dict.fromkeys(p for files in self._patches(run) for p in files))
+
+    def _patches(self, run: dict[str, Any]) -> list[list[str]]:
         rows = self.db.query("SELECT files_json FROM patches WHERE project_id=? AND status='applied' ORDER BY rowid DESC", (run["copy_id"],))
-        return list(dict.fromkeys(f["path"] for r in rows for f in loads(r["files_json"], [])))
+        return [[f["path"] for f in loads(r["files_json"], [])] for r in rows]
 
     def _made(self, run: dict[str, Any], graph: Graph, tests: set[str]) -> list[str]:
         """Files other than tests that this run changed and that these tests use, directly or through other files."""

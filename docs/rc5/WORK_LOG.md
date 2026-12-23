@@ -214,3 +214,6 @@ usable before is read differently, except that a second file which had been igno
 
 **Memory of llama.cpp.** After four hours the model server had grown to 13 GB and generated a quarter slower: it keeps old prompts, up to 8 GB by default. `--cache-ram 256` prevents it. This is
 now in the user guide, because it would hurt on a computer with 16 GB.
+
+**A right test, corrected twice.** In one task the model's test was right and its code wrong, and both corrections changed only the test, although the request had named the code as well. If a correction
+changed only tests and they still fail, the next one says so and names the files to look at.

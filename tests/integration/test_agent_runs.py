@@ -485,7 +485,8 @@ async def test_a_right_test_that_finds_an_earlier_mistake_leads_to_the_code(h: H
     add = "SUMMARY: s\n<<<EDIT calc/prices.py\n<<<<<<< SEARCH\ndef total(prices):\n=======\ndef half(price):\n    return price / 3\n\n\ndef total(prices):\n>>>>>>> REPLACE\nEDIT>>>\n"
     test = "SUMMARY: s\n<<<FILE tests/test_half.py\nfrom calc.prices import half\n\n\ndef test_half():\n    assert half(10) == 5\nFILE>>>\n"
     right = "SUMMARY: s\n<<<EDIT calc/prices.py\n<<<<<<< SEARCH\n    return price / 3\n=======\n    return price / 2\n>>>>>>> REPLACE\nEDIT>>>\n"
-    m = h.model(json.dumps(plan), add, test, right)
+    only_test = test.replace("== 5", "== 5  # half")
+    m = h.model(json.dumps(plan), add, test, only_test, right)
     run = await h.go(await h.settle(h.create(h.project(files), "half(10) is 5.", kind="feature")), command=TEST_COMMAND)
     run = await h.go(run, **RUN)
     run = await h.go(run, **RUN)
@@ -493,6 +494,9 @@ async def test_a_right_test_that_finds_an_earlier_mistake_leads_to_the_code(h: H
     asked = m.prompt_text(3)
     assert "The mistake can be in the test or in calc/prices.py" in asked
     assert "return price / 3" in asked.split("## Files")[1].split("\n## ")[0], "shown as a file that may be changed"
+    run = await h.go(run, **RUN)
+    assert run["state"] == "AWAITING_PATCH_APPROVAL" and run["items"][1]["repairs"] == 2
+    assert "look for the mistake in calc/prices.py now" in m.prompt_text(4) and "calc/prices.py now" not in asked
     run = await h.go(run, **RUN)
     assert run["state"] == "AWAITING_FINAL_APPROVAL" and run["result"]["verified"], run["reason"]
 

@@ -164,6 +164,8 @@ def test_names_after_a_word_for_changing() -> None:
     f = names_to_change
     assert f("Update `csvio.dumps` to write it and `csvio.loads()` later. Modified the functions `a`, `b` and `C.d()`.") == ["csvio.dumps", "a", "b", "C.d"]
     assert f("Uses `x`. Added `y`. The updated value, `z`, stays. Fix: `w`. changes `.`") == []
+    assert f("Adjusted the test and corrected the discount calculation in Line.total() to apply it. Updated the order in `Stock.low`.") == ["Line.total", "Stock.low"]
+    assert f("Changed the way it works. In Line.total() nothing is new. Updated the text, as in Line.total().") == []
 
 
 def test_c4_a_heading_made_of_equal_signs_is_no_separator() -> None:

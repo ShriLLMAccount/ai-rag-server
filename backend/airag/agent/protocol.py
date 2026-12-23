@@ -515,17 +515,22 @@ def _block(b: EditBlock, ans: Answer) -> None:
 
 
 # ---- what the model is told ----------------------------------------------------------------------------------------
+_CHANGE_WORD = r"\b(?:chang|correct|edit|extend|fix|modif|rename|replac|rewr|updat|adjust|adapt)\w{0,4}"
 _CHANGED = re.compile(
-    r"\b(?:chang|correct|edit|extend|fix|modif|rename|replac|rewr|updat|adjust|adapt)\w{0,4}"
-    r"(?:\s{1,3}(?:the|existing|both|function|functions|method|methods|class)){0,3}"
+    _CHANGE_WORD + r"(?:\s{1,3}(?:the|existing|both|function|functions|method|methods|class)){0,3}"
     r"((?:\s{0,3}(?:,|and|,\s{0,3}and)?\s{0,3}`[\w.]{1,100}(?:\(\))?`){1,6})",
     re.IGNORECASE,
 )
+# "corrected the calculation in Line.total() to ..."
+_CHANGED_IN = re.compile(_CHANGE_WORD + r" [\w' -]{1,60} in (?:the )?(?:`([\w.]{1,100})(?:\(\))?`|((?:\w{1,60}\.){1,4}\w{1,60})\(\))", re.IGNORECASE)
 
 
 def names_to_change(text: str) -> list[str]:
-    """Names in backticks directly after a word for changing: "Update `csvio.dumps` and `loads` to ...". "Uses `x`" does not count."""
-    found = (n.removesuffix("()") for m in _CHANGED.finditer(text[:20_000]) for n in re.findall(r"`([^`]+)`", m.group(1)))
+    """Names of functions and classes that a sentence says to change: "Update `csvio.dumps` and `loads` to ...", "corrected the sum in
+    Line.total()". "Uses `x`" does not count."""
+    text = text[:20_000]
+    found = [n.removesuffix("()") for m in _CHANGED.finditer(text) for n in re.findall(r"`([^`]+)`", m.group(1))]
+    found += [m.group(1) or m.group(2) for m in _CHANGED_IN.finditer(text)]
     return list(dict.fromkeys(n for n in found if n.strip(".")))
 
 
