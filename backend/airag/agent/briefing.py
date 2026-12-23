@@ -341,13 +341,17 @@ class Briefing:
         graph = self.repo.graph(run["copy_id"])
         targets = self.targets(run, item, graph)
         where: dict[str, list[int]] = {}
+        made: list[str] = []
         if result is not None:
             for f in result.failures:
                 for m in re.finditer(r"([\w./-]+\.\w+)(?::|\", line )(\d+)", f"{f.where}\n{f.excerpt}"):
                     p = m.group(1).removeprefix("/workspace/").removeprefix("./")
                     if p in graph.role:
                         where.setdefault(p, []).append(int(m.group(2)))
-            targets = list(dict.fromkeys(targets + [p for p in where if graph.role[p] != "test"]))
+            # A right test can fail because of an earlier step. An assertion does not name the file with the mistake.
+            tests = {p for p in (*targets, *where) if graph.role[p] == "test"}
+            made = [p for p in self._made(run, graph, tests) if p not in targets]
+            targets = list(dict.fromkeys(targets + [p for p in where if graph.role[p] != "test"] + made))
             about += "\n" + "\n".join(f"{f.test} {f.message}" for f in result.failures[:5])
         parts = self.task(run, opts, about=about, spec_tokens=int(room * 0.3))
         parts += self.memories(run, about, int(room * 0.06))
@@ -357,7 +361,11 @@ class Briefing:
                 run,
                 p,
                 title="Files",
-                why="part of this step" if p not in where else "part of this step, named in the test output",
+                why="part of this step, named in the test output"
+                if p in where
+                else "changed earlier in this run, used by the failing test"
+                if p in made
+                else "part of this step",
                 rank=1 if i < 4 else 2,
                 about=about,
                 lines=where.get(p),
@@ -461,12 +469,27 @@ class Briefing:
                 p if p in graph.role else f"{p} (does not exist yet)" for p in named[:12]
             )
             step += ". Leave files that stay as they are out of your answer."
+        if made:
+            step += (
+                f"\n\nThe mistake can be in the test or in {', '.join(made)}, which an earlier step changed. Compare both with the task:"
+                " if the test demands what the task says, leave the test as it is and correct the code."
+            )
         if said:
             step += "\n\nThe user looked at your earlier change and said:\n" + "\n".join(
                 f"- {r['text']}" for r in said
             )
         parts.append(Part("step", "Current step", step, required=True))
         return parts, targets
+
+    def _made(self, run: dict[str, Any], graph: Graph, tests: set[str]) -> list[str]:
+        """Files other than tests that this run changed and that these tests use, directly or through other files."""
+        used, edge = set(tests), set(tests)
+        for _ in range(3):
+            edge = {q for p in edge for q in graph.imports.get(p, ())} - used
+            used |= edge
+        rows = self.db.query("SELECT files_json FROM patches WHERE project_id=? AND status='applied' ORDER BY rowid DESC", (run["copy_id"],))
+        changed = dict.fromkeys(f["path"] for r in rows for f in loads(r["files_json"], []))
+        return [p for p in changed if graph.role.get(p) not in (None, "test", "docs") and (p in used or tests & set(graph.tests_for(p)))][:4]
 
     @staticmethod
     def _failing(run: dict[str, Any]) -> testing.Result | None:

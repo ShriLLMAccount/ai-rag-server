@@ -530,3 +530,14 @@ Branch `claude/elegant-davinci-6vs6b0`, based on RC3 `ca37008`. The detailed log
 7. **Measurements** with real local models, RC3 against RC4 on the same questions, and at 100 to 10,000 documents. Strict mode made up far fewer
    answers and lost about three of five right ones; the goal of keeping them was missed and is reported as missed
    ([rc4/EVALUATION_RESULTS.md](rc4/EVALUATION_RESULTS.md)).
+
+## RC5 (2026-12-22 to 2026-12-23) — a coding agent that asks before every step
+
+Branch `claude/stoic-lamport-7bolsc`, based on RC4 `fc3209a`. The detailed log is [rc5/WORK_LOG.md](rc5/WORK_LOG.md); the report is
+[rc5/RC5_READINESS_REPORT.md](rc5/RC5_READINESS_REPORT.md).
+
+1. **Baseline and plan.** RC4 reproduced, its pull request and CI read, a plan written with one usable result per milestone.
+2. **The agent.** States in SQLite, hidden working copies, four kinds of approval, corrections from test results, optional review, memory, page and dashboard.
+3. **Open points of RC4.** Cost of hostile text, the two expected failures of the check, slower search and indexing.
+4. **Benchmark.** 42 invented tasks with hidden tests, 24 of them held out, against a single request to the same model.
+5. **Engineering review** of the whole difference by three reviewer agents: 64 findings, all corrected with tests.

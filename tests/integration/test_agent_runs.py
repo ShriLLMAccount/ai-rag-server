@@ -451,3 +451,26 @@ async def test_an_excerpt_shows_what_the_task_is_about_even_if_it_names_no_defin
     assert part is not None and part.mode == "complete" and part.smaller is not None and part.smaller.mode == "excerpt"
     assert "return 30 * count" in part.smaller.text and part.smaller.tokens < part.tokens / 5
     assert part.smaller.smaller is not None and part.smaller.smaller.mode == "outline"
+
+
+async def test_a_right_test_that_finds_an_earlier_mistake_leads_to_the_code(h: Harness) -> None:
+    """The first step is wrong, but no test notices. The test of the second step does; its message does not name the file with the mistake."""
+    plan = json.loads(PLAN)
+    plan["steps"] = [
+        {"title": "Add half", "description": "half(price)", "kind": "code", "files": ["calc/prices.py"], "depends_on": []},
+        {"title": "Test it", "description": "Test half", "kind": "tests", "files": ["tests/test_half.py"], "depends_on": [1]},
+    ]
+    files = {**CALC, "calc/prices.py": CALC["calc/prices.py"].replace("price - percent", "price - price * percent / 100")}
+    add = "SUMMARY: s\n<<<EDIT calc/prices.py\n<<<<<<< SEARCH\ndef total(prices):\n=======\ndef half(price):\n    return price / 3\n\n\ndef total(prices):\n>>>>>>> REPLACE\nEDIT>>>\n"
+    test = "SUMMARY: s\n<<<FILE tests/test_half.py\nfrom calc.prices import half\n\n\ndef test_half():\n    assert half(10) == 5\nFILE>>>\n"
+    right = "SUMMARY: s\n<<<EDIT calc/prices.py\n<<<<<<< SEARCH\n    return price / 3\n=======\n    return price / 2\n>>>>>>> REPLACE\nEDIT>>>\n"
+    m = h.model(json.dumps(plan), add, test, right)
+    run = await h.go(await h.settle(h.create(h.project(files), "half(10) is 5.", kind="feature")), command=TEST_COMMAND)
+    run = await h.go(run, **RUN)
+    run = await h.go(run, **RUN)
+    assert run["state"] == "AWAITING_PATCH_APPROVAL" and run["items"][1]["repairs"] == 1
+    asked = m.prompt_text(3)
+    assert "The mistake can be in the test or in calc/prices.py" in asked
+    assert "return price / 3" in asked.split("## Files")[1].split("\n## ")[0], "shown as a file that may be changed"
+    run = await h.go(run, **RUN)
+    assert run["state"] == "AWAITING_FINAL_APPROVAL" and run["result"]["verified"], run["reason"]

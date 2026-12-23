@@ -1,13 +1,13 @@
 # Handoff
 
-For the next person or agent picking this up. Last updated 2026-12-22 (RC4).
+For the next person or agent picking this up. Last updated 2026-12-23 (RC5).
 
 ## Where things stand
 
-* **RC4 (branch `claude/elegant-davinci-6vs6b0`, version `0.1.0rc4`)** is built on the exact RC3 commit `ca37008`. Start with
-  [rc4/HANDOFF.md](rc4/HANDOFF.md) and [rc4/RC4_READINESS_REPORT.md](rc4/RC4_READINESS_REPORT.md).
+* **RC5 (branch `claude/stoic-lamport-7bolsc`, version `0.1.0rc5`)** adds the coding agent and is built on the exact RC4 commit `fc3209a`. Start with
+  [rc5/HANDOFF.md](rc5/HANDOFF.md) and [rc5/RC5_READINESS_REPORT.md](rc5/RC5_READINESS_REPORT.md). Its pull request is prepared, not opened.
 * Earlier candidates, untouched: RC1 `claude/sharp-hypatia-8a9to6` (PR #1), RC2 `claude/adoring-bardeen-cjsdo1` (PR #2), RC3
-  `claude/zen-volta-w0iqkz` (PR #3). Nothing has been merged, released or deployed. The RC4 pull request waits for the owner.
+  `claude/zen-volta-w0iqkz` (PR #3), RC4 `claude/elegant-davinci-6vs6b0` (PR #4, draft; [rc4/HANDOFF.md](rc4/HANDOFF.md)). Nothing has been merged, released or deployed.
 * Status: **experimental release candidate.** Small real local models ran through the whole application and were measured;
   **no external provider, Kaggle/Colab session, GPU/TPU or the target laptop was ever used.** Details:
   [PROJECT_STATUS.md](PROJECT_STATUS.md), tests: [TEST_RESULTS.md](TEST_RESULTS.md).
@@ -19,11 +19,12 @@ For the next person or agent picking this up. Last updated 2026-12-22 (RC4).
    `--free-only`), then the opt-in `tests/live` tests. Record results in TEST_RESULTS.md under "live".
 3. **Hardware validation** on the target laptop ([HARDWARE_VALIDATION_REQUIRED.md](HARDWARE_VALIDATION_REQUIRED.md)): rebuild
    llama.cpp without `-march=native`, repeat `scripts/real_inference_smoke.py` and `scripts/bench_scale.py` there.
-4. **Strict mode with a larger model and real documents** of your own, in a private copy of the question format
+4. **The coding agent with a larger model and a real project** of your own ([rc5/USER_GUIDE.md](rc5/USER_GUIDE.md)); small models were measured, larger ones never.
+5. **Strict mode with a larger model and real documents** of your own, in a private copy of the question format
    (`tests/fixtures/grounding_eval/README.md`).
-5. **First notebook run** only after the terms are read: smallest catalogue model, `MODE = "batch"`
+6. **First notebook run** only after the terms are read: smallest catalogue model, `MODE = "batch"`
    ([rc3/BATCH_WORKFLOW.md](rc3/BATCH_WORKFLOW.md)); record hardware, estimate vs reality, timings.
-6. Engineering follow-ups: sharded GGUF download in the notebooks; `retrieval.min_vector_score` per embedding model;
+7. Engineering follow-ups: section 24 of the RC5 report; sharded GGUF download in the notebooks; `retrieval.min_vector_score` per embedding model;
    keyword statistics per project; Monaco behind a flag; signed backup manifests.
 
 ## Running things
