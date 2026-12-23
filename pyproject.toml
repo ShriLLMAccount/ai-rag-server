@@ -45,6 +45,7 @@ airag = ["db/migrations/*.sql", "static/**/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+faulthandler_timeout = 240  # a test that stands still shows where
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 markers = [
