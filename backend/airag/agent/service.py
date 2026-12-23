@@ -40,7 +40,7 @@ from .prompts import ROLE_FALLBACK, ROLE_NAMES
 from .repomap import RepoMap
 from .review import AgentReview
 from .states import ACTIVE, STOPPED, TERMINAL, WAITING, State, StateConflict, event, transition
-from .testing import Result, detailed
+from .testing import Result
 from .workcopy import NO_FILE, CopyError, WorkCopies
 
 log = logging.getLogger("airag.agent")
@@ -763,7 +763,6 @@ class AgentService:
             if opt.get("command") is not None
             else loads(a["data_json"], {}).get("command", "")
         )
-        command = detailed(command)
         baseline = bool(opt.get("run_baseline"))
         if baseline and not command:
             raise AgentError("enter the command that runs the tests")

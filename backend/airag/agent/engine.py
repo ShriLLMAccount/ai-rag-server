@@ -831,7 +831,8 @@ class Engine:
                 S.AWAITING_PLAN_APPROVAL,
                 digest=hashlib.sha256(dumps(plan).encode()).hexdigest(),
                 reason=reason,
-                command=opts.get("test_command") or opts.get("suggested_command", ""),
+                # Only what is offered here is spelled out; what a person then approves runs exactly as it was written.
+                command=testing.detailed(opts.get("test_command") or opts.get("suggested_command", "")),
                 can_execute=self.executions.enabled,
                 spec_unseen=unseen,
             )
