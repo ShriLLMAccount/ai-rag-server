@@ -1,9 +1,10 @@
 """What one request to a model contains.
 
 Two kinds of parts: *required* ones (the task, criteria, restrictions, the current step, answers of the user) are never
-shortened silently; if they do not fit, the run stops and says so. *Optional* ones (files, specification sections, notes) are
-added in the order of their usefulness while there is room. Everything that was included, shortened or left out is recorded with
-its size, so that one can later see why a model did not know something.
+shortened silently; if they do not fit, the run stops and says so. The specification is required too, but may be long: at least
+its shortest version has to fit, and that version names the sections it leaves out. *Optional* parts (files, notes) are added in
+the order of their usefulness while there is room. Everything that was included, shortened or left out is recorded with its size,
+so that one can later see why a model did not know something.
 
 Token counts are estimates (about four characters per token), hence the safety margin.
 """
@@ -45,6 +46,12 @@ class Part:
     def tokens(self) -> int:
         return estimate_tokens(self.text) + 6
 
+    def smallest(self) -> Part:
+        p = self
+        while p.smaller is not None and p.smaller.tokens < p.tokens:
+            p = p.smaller
+        return p
+
     def record(self) -> dict[str, Any]:
         d: dict[str, Any] = {"kind": self.kind, "title": self.title, "tokens": self.tokens, "mode": self.mode}
         for k in ("ref", "why"):
@@ -62,6 +69,10 @@ class Built:
     left_out: list[dict[str, Any]] = field(default_factory=list)
     room: int = 0
     used: int = 0
+
+    def shortened(self, p: Part, shown: Part) -> None:
+        why = f"no room; shown as {shown.mode}"
+        self.left_out.append({"kind": p.kind, "title": p.title, "ref": p.ref, "tokens": p.tokens, "why": why})
 
     def manifest(self) -> dict[str, Any]:
         return {
@@ -87,12 +98,22 @@ def room_for_input(window: int, answer_tokens: int) -> tuple[int, int]:
 
 def build(parts: list[Part], room: int) -> Built:
     """``parts`` in the order in which they appear in the request; the room is given to them in the order of ``rank``."""
-    needed = sum(p.tokens for p in parts if p.required)
+    out = Built("", room=room)
+    needed = sum(p.smallest().tokens for p in parts if p.required)
     if needed > room:
         raise ContextTooSmall(needed, room)
     left = room - needed
-    chosen: list[tuple[int, Part]] = [(i, p) for i, p in enumerate(parts) if p.required and p.text.strip()]
-    out = Built("", room=room)
+    chosen: list[tuple[int, Part]] = []
+    for i, p in enumerate(parts):
+        if not p.required or not p.text.strip():
+            continue
+        cand, least = p, p.smallest().tokens
+        while cand.tokens - least > left:
+            cand = cand.smaller or p.smallest()
+        left -= cand.tokens - least
+        chosen.append((i, cand))
+        if cand is not p:
+            out.shortened(p, cand)
     seen: set[tuple[str, str]] = {(p.ref, p.sha256) for _, p in chosen if p.ref}
     for i, p in sorted(((i, p) for i, p in enumerate(parts) if not p.required), key=lambda x: (x[1].rank, x[0])):
         if not p.text.strip():
@@ -108,15 +129,7 @@ def build(parts: list[Part], room: int) -> Built:
             )
             continue
         if cand is not p:
-            out.left_out.append(
-                {
-                    "kind": p.kind,
-                    "title": p.title,
-                    "ref": p.ref,
-                    "tokens": p.tokens,
-                    "why": f"no room; shown as {cand.mode}",
-                }
-            )
+            out.shortened(p, cand)
         chosen.append((i, cand))
         left -= cand.tokens
         if p.ref:

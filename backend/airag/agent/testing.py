@@ -2,8 +2,8 @@
 
 A run is only called "passed" when the output shows it: exit code 0, at least one test executed, nothing cut off, and no test
 that ran before the change is now missing or skipped. Where the output leaves that open (an unknown runner, tests that were
-skipped without their names) the result says so and does not count as a verification. The output comes from code in the sandbox, so it is evidence, not proof: a change that prints a fake summary is
-something the person who reads the diff has to notice.
+skipped without their names) the result says so and does not count as a verification. The output comes from code in the sandbox,
+so it is evidence, not proof: a change that prints a fake summary is something the person who reads the diff has to notice.
 """
 
 from __future__ import annotations
@@ -17,6 +17,8 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import Any
+
+from ..core.redaction import redact
 
 MAX_IDS = 5000
 MAX_FAILURES = 40
@@ -128,7 +130,8 @@ def detailed(command: str) -> str:
 def read(
     output: str, *, command: str, status: str, exit_code: int | None, truncated: bool = False, duration_s: float = 0.0
 ) -> Result:
-    text = _ANSI.sub("", output).replace("\r\n", "\n").replace("\r", "\n")
+    # What a program prints can contain secrets; everything that is kept of it comes from the text without them.
+    text = redact(_ANSI.sub("", output).replace("\r\n", "\n").replace("\r", "\n"))[0]
     r = Result(
         command=command, status=status, exit_code=exit_code, truncated=truncated, duration_s=round(duration_s, 2)
     )

@@ -19,6 +19,7 @@ from .repomap import heading
 
 MAX_SPEC_CHARS = 600_000
 MAX_LIST = 200
+MIN_CUT = 120  # tokens; less than this is not worth a part of a section
 
 KINDS = {
     "feature": "Implement a feature",
@@ -33,21 +34,26 @@ KINDS = {
 
 _ITEM = re.compile(r"^(\s*)(?:[-*+]|\d{1,3}[.)])\s+(?:\[(?P<box>[ xX])\]\s+)?(?P<text>\S.*)$")
 _FENCE = re.compile(r"^\s{0,3}(```+|~~~+)")
+# The words of the headings, in English and German.
 _CRITERIA = re.compile(
-    r"accept\w{0,12} criteri|definition of done|done when|success criteri|completion (?:criteri|requirement)|\bcriteria\b",
+    r"accept\w{0,12} criteri|definition of done|done when|success criteri|completion (?:criteri|requirement)|\bcriteria\b"
+    r"|a(?:kzeptanz|bnahme)kriteri|fertig,? wenn",
     re.I,
 )
 _REQUIRED = re.compile(
-    r"requirement|\bgoals?\b|objective|expected (?:behaviou?r|result)|\bfeatures?\b|must have|what to (?:build|do)|user stor",
+    r"requirement|\bgoals?\b|objective|expected (?:behaviou?r|result)|\bfeatures?\b|must have|what to (?:build|do)|user stor"
+    r"|anforderung|\bziele?\b|erwartetes (?:verhalten|ergebnis)|\bfunktion(?:en|sumfang)\b|zu tun",
     re.I,
 )
 _FORBIDDEN = re.compile(
-    r"restrict|constraint|out of scope|non-?goals?|do not|don['’]t|must not|limits?\b|boundar|not allowed|prohibit",
+    r"restrict|constraint|out of scope|non-?goals?|do not|don['’]t|must not|^limit(?:s|ations?)?\b|boundar|not allowed|prohibit"
+    r"|einschränkung|nicht (?:im umfang|teil|erlaubt|ändern)|darf nicht|dürfen nicht|nicht-ziele?|abgrenzung|\bverbot",
     re.I,
 )
-_TESTING = re.compile(r"\btest(?:s|ing)?\b|verif|validation", re.I)
-_DOCS = re.compile(r"\bdocument(?:s|ation)\b|\breferences?\b|\breading\b", re.I)
-_NEVER = re.compile(r"^(?:do not|don['’]t|never|must not|avoid|no )\b", re.I)
+_TESTING = re.compile(r"\btest(?:s|ing)?\b|verif|validation|prüfung", re.I)
+_DOCS = re.compile(r"\bdocument(?:s|ation)\b|\breferences?\b|\breading\b|\bdokument(?:e|ation)\b|\breferenzen\b", re.I)
+_NEVER = re.compile(r"^(?:do not|don['’]t|never|must not|avoid|no |nicht|niemals|keine?n?|nie) ?\b", re.I)
+_MUST = re.compile(r"\b(?:must|shall|required?|muss|müssen)\b", re.I)
 _PATH = re.compile(r"`([\w@.+-]+(?:/[\w@.+-]+)*/?)`")
 _EXT = re.compile(r"\.[A-Za-z][A-Za-z0-9]{0,7}$")
 _COMMAND = re.compile(
@@ -125,6 +131,33 @@ def _items(lines: list[str]) -> list[tuple[str, bool]]:
     return out
 
 
+def _headings(lines: list[str], code: list[bool]) -> list[tuple[int, int, str]]:
+    """Line, level and title. Besides ``# Title``: a title underlined with = or -, a line that is bold as a whole, and a line
+    like "Acceptance criteria:" if it announces one of the lists that are looked for."""
+    out: list[tuple[int, int, str]] = []
+    level = 0
+    for i, ln in enumerate(lines):
+        if code[i] or not ln.strip() or len(ln) > 300:
+            continue
+        s = ln.strip()
+        if h := heading(ln):
+            level = h[0]
+            out.append((i, *h))
+            continue
+        first = i == 0 or not lines[i - 1].strip()
+        under = lines[i + 1].strip() if i + 1 < len(lines) else ""
+        if first and len(under) > 2 and under.strip(under[0]) == "" and under[0] in "=-" and s[0] not in "-*+>|#" and "|" not in s:
+            level = 1 if under[0] == "=" else 2
+            out.append((i, level, s))
+        elif first and len(s) < 120 and s.startswith("**") and s.rstrip(":").endswith("**") and s.count("**") == 2:
+            out.append((i, 6 if level == 0 else min(6, level + 1), s.strip("*: ")))
+        elif first and len(s) < 80 and s.endswith(":") and s[0].isalpha() and any(
+            rx.search(s) for rx in (_CRITERIA, _REQUIRED, _FORBIDDEN)
+        ) and any(_ITEM.match(x) for x in lines[i + 1 : i + 3]):
+            out.append((i, 6 if level == 0 else min(6, level + 1), s.rstrip(": ")))
+    return out
+
+
 def parse(text: str) -> Spec:
     """One pass over the lines; headings and lists inside code blocks do not count."""
     spec = Spec(tokens=estimate_tokens(text))
@@ -139,9 +172,7 @@ def parse(text: str) -> Spec:
             code[i] = True
             if m and m.group(1).startswith(fence) and not ln.strip().strip("`~"):
                 fence = ""
-    heads = [
-        (i, *h) for i, ln in enumerate(lines) if not code[i] and (h := heading(ln))
-    ]
+    heads = _headings(lines, code)
     if not heads or heads[0][0] > 0:
         first = heads[0][0] if heads else len(lines)
         if any(ln.strip() for ln in lines[:first]):
@@ -170,7 +201,7 @@ def parse(text: str) -> Spec:
                 _add(spec.criteria, item)
             elif _NEVER.match(item) or _FORBIDDEN.search(name):
                 _add(spec.restrictions, item)
-            elif _REQUIRED.search(name) or re.search(r"\b(?:must|shall|required?)\b", item, re.I):
+            elif _REQUIRED.search(name) or _MUST.search(item):
                 _add(spec.requirements, item)
         if _TESTING.search(title):
             for ln in lines[start:stop]:
@@ -189,25 +220,82 @@ def _words(text: str) -> set[str]:
 
 def select(spec: Spec, about: str, budget_tokens: int) -> tuple[str, list[str]]:
     """The parts of a specification for one step: everything if it fits, otherwise the sections that share most words with
-    ``about``, in their original order. Returns the text and the titles of the sections left out."""
+    ``about``, in their original order. Returns the text and the titles of the sections that are missing or cut.
+
+    A section that is too long is cut at a line, and the text says so: a specification never disappears because it is long."""
     if spec.tokens <= budget_tokens:
         return "\n".join(s.text for s in spec.sections), []
     want = _words(about)
     ranked = sorted(range(len(spec.sections)), key=lambda i: (-_score(spec.sections[i], want), i))
-    keep: set[int] = set()
-    used = 0
+    keep: dict[int, str] = {}
+    used, cuts = 0, 0
     for i in ranked:
-        cost = spec.sections[i].tokens + 1
+        s = spec.sections[i]
+        cost = s.tokens + 1
+        if used + cost <= budget_tokens:
+            keep[i] = s.text
+            used += cost
+        elif cuts < 2 and (
+            used < budget_tokens / 8 or budget_tokens - used >= MIN_CUT and want & _words(s.text)
+        ):
+            if part := _shorten(s, want, budget_tokens - used - 1):
+                keep[i] = part
+                used += estimate_tokens(part) + 1
+                cuts += 1
+    out, missing = [], []
+    for i, s in enumerate(spec.sections):
+        if i in keep:
+            out.append(keep[i])
+        if keep.get(i) != s.text and s.text.strip():
+            title = s.title or ("(introduction)" if len(spec.sections) > 1 else "(text without headings)")
+            missing.append(f"{title} (partly shown)" if i in keep else title)
+    return "\n".join(out), missing
+
+
+def _shorten(s: Section, want: set[str], budget_tokens: int) -> str:
+    """The heading and the paragraphs of a section that matter most; a note stands where something is missing."""
+    lines = s.text.split("\n")
+    blocks: list[tuple[int, int]] = []  # paragraphs, as line numbers
+    start = None
+    for i, ln in enumerate([*lines, ""]):
+        if ln.strip() and start is None:
+            start = i
+        elif start is not None and (not ln.strip() or i - start >= 12):
+            blocks.append((start, i))
+            start = i if ln.strip() else None
+    whole = ["\n".join(lines[a:b]) for a, b in blocks]
+    text = [x[: budget_tokens * 3] for x in whole]
+    score = [
+        len(want & _words(x)) + (2.0 if re.search(r"\b(?:must|shall|never|only|not|required?)\b", x, re.I) else 0.0)
+        for x in text
+    ]
+    first = s.title != ""  # the block with the heading comes first
+    order = sorted(range(len(text)), key=lambda i: (not (first and i == 0), -score[i], i))
+    keep: set[int] = set()
+    note = 12  # tokens of a remark about missing lines
+    used = note
+    for i in order:
+        cost = estimate_tokens(text[i]) + 1 + note
         if used + cost <= budget_tokens:
             keep.add(i)
             used += cost
-    out, dropped = [], []
-    for i, s in enumerate(spec.sections):
-        if i in keep:
-            out.append(s.text)
-        else:
-            dropped.append(s.title or "(introduction)")
-    return "\n".join(out), dropped
+    if not keep:
+        if not text or budget_tokens < 40:
+            return ""
+        best = order[0]
+        text[best] = text[best][: max(80, (budget_tokens - 2 * note) * 3)]
+        keep.add(best)
+    out: list[str] = []
+    end = 0
+    for i in sorted(keep):
+        a, b = blocks[i]
+        if any(ln.strip() for ln in lines[end:a]):
+            out.append(f"[lines {s.start + end} to {s.start + a - 1} are not shown]")
+        out.append(text[i] if text[i] == whole[i] else f"{text[i]} [the rest of this paragraph is not shown]")
+        end = b
+    if any(ln.strip() for ln in lines[end:]):
+        out.append(f"[lines {s.start + end} to {s.start + len(lines) - 1} are not shown]")
+    return "\n".join(out)
 
 
 def _score(s: Section, want: set[str]) -> float:

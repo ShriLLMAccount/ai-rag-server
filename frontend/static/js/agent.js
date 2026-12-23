@@ -12,7 +12,6 @@ const STATES = {
 };
 const ITEM = { pending: ["not started", "muted"], active: ["in progress", "info"], verified: ["tests passed", "ok"], unverified: ["not verified", "warn"],
   failed: ["tests fail", "error"], skipped: ["left out", "muted"] };
-const KIND_ERRORS = ["repair_limit", "no_progress", "no_change", "unusable_answers", "no_result", "execution_failed", "question", "context_too_small"];
 const REJECTABLE = { plan: "What should be different?", patch: "What should be different?", final: "What is still missing or wrong?" };
 
 let config = null;
@@ -40,8 +39,12 @@ function modelPicker(classification, value = {}, { empty = "" } = {}) {
   const model = h("select", { "aria-label": "Model" });
   const models = () => {
     const p = usable.find((x) => x.id === prov.value);
-    fill(model, h("option", { value: "" }, "default model"), ...((p && p.models) || []).map((m) => h("option", { value: m.id }, m.id)));
-    model.value = value.model && [...model.options].some((o) => o.value === value.model) ? value.model : "";
+    const known = ((p && p.models) || []).map((m) => m.id);
+    // The model in use stays selectable while the provider cannot be asked for its list: nothing else is chosen silently.
+    const kept = p && p.id === value.provider_id && value.model && !known.includes(value.model) ? [value.model] : [];
+    fill(model, h("option", { value: "" }, "default model"), ...known.map((id) => h("option", { value: id }, id)),
+      ...kept.map((id) => h("option", { value: id }, `${id} (in use, not in the provider's list now)`)));
+    model.value = p && p.id === value.provider_id && value.model ? value.model : "";
     model.disabled = !p;
   };
   prov.addEventListener("change", models);
@@ -79,6 +82,8 @@ function limitsEditor(values, usage = null) {
 }
 
 // ---- new run ------------------------------------------------------------------------------------------------------------
+let draft = null; // what was typed into the form, until it is sent: another page or a new sign-in does not lose it
+
 export async function newRunForm(box, { projectId = "", onCreated, files = [] }) {
   await loadConfig();
   const project = () => state.projects.find((p) => p.id === proj.value) || {};
@@ -113,11 +118,20 @@ export async function newRunForm(box, { projectId = "", onCreated, files = [] })
       } }, "Add to the field below")), h("ul", { class: "small" }, ...items.slice(0, 40).map((x) => h("li", {}, x)))) : null);
       fill(found, h("div", { class: "info-box small" },
         h("p", {}, `${s.sections.length} section(s), about ${s.tokens} tokens. Read by simple rules, no model was asked. The complete text stays available to the agent.`),
+        s.criteria.length + s.restrictions.length + s.requirements.length ? null
+          : h("p", {}, "No list of requirements, criteria or restrictions was recognised. The agent still gets the text; add criteria below if you want to check them at the end."),
         take("Acceptance criteria", s.criteria, criteria), take("Restrictions", s.restrictions, restrictions), take("Relevant files", s.paths, relevant),
         s.test_commands.length ? h("div", {}, h("h4", {}, "Test command"), h("button", { type: "button", class: "link", onclick: () => { command.value = s.test_commands[0]; } }, s.test_commands[0])) : null));
     } catch (e) { errorToast(e); }
   };
   spec.addEventListener("input", () => { clearTimeout(again); again = setTimeout(preview, 600); });
+  const typed = { request, spec, criteria, restrictions, relevant, allowed, guarded, command, kind };
+  const owner = `${state.user && state.user.username}|${projectId}`;
+  if (draft && draft.owner === owner) {
+    for (const [k, el] of Object.entries(typed)) if (draft[k]) el.value = draft[k];
+    if (spec.value) preview();
+  }
+  const remember = () => { draft = { owner, ...Object.fromEntries(Object.entries(typed).map(([k, el]) => [k, el.value])) }; };
 
   const modelBox = h("div");
   let roles = null;
@@ -149,11 +163,12 @@ export async function newRunForm(box, { projectId = "", onCreated, files = [] })
         edit_format: format.value, skip_planning: quick.checked, key,
         review: { enabled: reviewOn.checked, reviewers: reviewers.map((r) => r.get()).filter(Boolean) },
       });
+      draft = null;
       onCreated(run);
     } catch (ex) { errorToast(ex); } finally { btn.disabled = false; }
   };
   const btn = h("button", { class: "primary", type: "submit" }, "Start");
-  box.append(h("form", { class: "form", onsubmit: submit },
+  box.append(h("form", { class: "form", onsubmit: submit, oninput: remember, onchange: remember },
     config.enabled ? null : h("p", { class: "warn-box" }, "Coding agents are switched off on this server (agent.enabled)."),
     h("p", { class: "muted" }, "The agent works in a copy of the project. You see the plan, every change and every command before it is used; your files change only when you apply the result."),
     projectId ? null : h("label", {}, "Project", proj),
@@ -198,7 +213,8 @@ export class RunPanel {
     this.drawHead();
     this.drawNow();
     this.drawSide();
-    const key = [this.run.state, this.run.reason_code, this.run.approval && this.run.approval.id, this.run.notebook && this.run.notebook.id, this.run.pause_requested].join("|");
+    const approval = this.run.approval || {};
+    const key = [this.run.state, this.run.reason_code, approval.id, (approval.drift || []).join(" "), (this.run.notebook || {}).id, this.run.pause_requested].join("|");
     if (key !== this.key) { // a form that is being filled in stays as it is while only numbers change
       this.key = key;
       this.drawDecision();
@@ -257,8 +273,8 @@ export class RunPanel {
     fill(this.head, h("div", { class: "run-head" }, h("h2", {}, r.title), stateBadge(r), badge(r.classification),
       r.result.verified ? badge("tests passed", "ok") : r.result.tests_text !== "not tested" ? badge(r.result.tests_text, "warn") : null,
       h("span", { class: "spacer" }),
-      open && r.state !== "PAUSED" && r.state !== "BLOCKED" ? h("button", { disabled: r.pause_requested && !r.live, onclick: () => this.act("/pause", { immediately: r.pause_requested }) },
-        r.pause_requested ? "Stop the request now" : "Pause") : null,
+      open && r.state !== "PAUSED" && r.state !== "BLOCKED" ? h("button", { disabled: r.pause_requested && r.group !== "active", onclick: () => this.act("/pause", { immediately: r.pause_requested }) },
+        !r.pause_requested ? "Pause" : r.state === "TESTING" ? "Stop the tests now" : "Stop the request now") : null,
       open ? h("button", { class: "danger", onclick: async () => {
         if (await confirmDialog("Cancel run", "Stop this run for good? Your project is not changed. The history is kept.", "Cancel run", true)) this.act("/cancel", {});
       } }, "Cancel run") : null,
@@ -312,11 +328,11 @@ export class RunPanel {
   }
 
   /** "Not like this" with a reason, the same for a plan, a change and the result. */
-  refuse(kind, label) {
+  refuse(kind, label, extra = () => ({})) {
     const note = area("", { rows: 2, "aria-label": REJECTABLE[kind], placeholder: REJECTABLE[kind] });
     return h("details", {}, h("summary", {}, label), note, h("div", { class: "row" }, h("button", { onclick: () => {
       if (!note.value.trim()) { toast("Describe it in a sentence, so that the next attempt can be better.", "warn"); note.focus(); return; }
-      this.decide("reject", { note: note.value });
+      this.decide("reject", { note: note.value, ...extra() });
     } }, label)));
   }
 
@@ -344,6 +360,7 @@ export class RunPanel {
     draw();
     const chosen = (p.acceptance || []).map((t) => [h("input", { type: "checkbox", checked: true }), t]);
     const questions = r.notes.filter((n) => n.kind === "question" && n.status === "open" && !n.answer).map((n) => [n, h("input", { "aria-label": n.text })]);
+    const answered = () => Object.fromEntries(questions.filter(([, i]) => i.value.trim()).map(([n, i]) => [n.id, i.value]));
     const ignore = h("input", { type: "checkbox" });
     const assumptions = r.notes.filter((n) => n.kind === "assumption");
     const command = h("input", { value: a.data.command || "", placeholder: "python -m pytest -q", "aria-label": "Test command" });
@@ -355,6 +372,8 @@ export class RunPanel {
     }
     return h("section", { class: "card decision" }, h("h3", {}, "Is this the right plan?"),
       p.source === "app" ? h("p", { class: "info-box small" }, `This simple plan was made by the application, not by a model${r.reason ? `: ${r.reason}` : ""}.`) : null,
+      a.data.spec_unseen ? h("p", { class: "warn-box small" }, `The specification is too long for one request to this model. The plan was made without some of it (${a.data.spec_unseen}). Compare the plan with these sections, or choose a model with a larger context window.`) : null,
+      r.options.hidden_values ? h("p", { class: "info-box small" }, "Something in your task or specification looks like a password or key. Models get [REDACTED-SECRET] in its place.") : null,
       p.understanding ? said("The model understands the task as (not checked)", p.understanding) : null,
       questions.length ? h("div", { class: "warn-box" }, h("strong", {}, "The model asks:"), ...questions.map(([n, input]) => h("label", {}, n.text, input)), h("label", { class: "inline" }, ignore, "Continue without answers")) : null,
       assumptions.length ? h("div", {}, h("h4", {}, "Assumptions of the model (not checked)"), h("ul", { class: "small" }, ...assumptions.map((n) => h("li", {}, n.text)))) : null,
@@ -367,10 +386,10 @@ export class RunPanel {
       note,
       h("div", { class: "row" }, h("button", { class: "primary", onclick: () => this.decide("approve", {
         steps: edited ? steps.map((s) => ({ title: s.title, description: s.description, kind: s.kind, files: s.files, depends_on: s.depends_on })) : null,
-        criteria: chosen.filter(([c]) => c.checked).map(([, t]) => t), answers: Object.fromEntries(questions.filter(([, i]) => i.value.trim()).map(([n, i]) => [n.id, i.value])),
+        criteria: chosen.filter(([c]) => c.checked).map(([, t]) => t), answers: answered(),
         ignore_questions: ignore.checked, command: command.value, run_baseline: baseline.checked, note: note.value,
       }) }, "Approve plan")),
-      this.refuse("plan", "Ask for a different plan"));
+      this.refuse("plan", "Ask for a different plan", () => ({ answers: answered() })));
   }
 
   lastTest(title) {
@@ -444,7 +463,7 @@ export class RunPanel {
     return h("section", { class: "card decision" }, h("h3", {}, files.length ? "Apply the result to your project?" : "The run is done. Close it?"),
       r.result.verified ? h("p", { class: "info-box" }, `Verified: this exact content was tested, ${r.result.tests_text}.`)
         : h("p", { class: "warn-box" }, `Not verified: ${r.result.tests_text}.`, r.result.tests_skipped ? " You decided not to run the tests." : ""),
-      r.result.last_verdict && r.result.last_verdict.reasons && r.result.last_verdict.reasons.length ? h("ul", { class: "warnings small" }, ...r.result.last_verdict.reasons.map((x) => h("li", {}, x))) : null,
+      verdictList(r.result.last_verdict),
       this.reviewBox(),
       met.length ? h("div", {}, h("h4", {}, "Which criteria are met? (your judgement)"), ...met.map(([c, b]) => h("div", {}, h("label", { class: "inline" }, b, c.text)))) : null,
       drift.length ? h("div", { class: "warn-box" }, h("p", {}, `You changed ${drift.join(", ")} in the project since the run began. Nothing of yours will be overwritten.`),
@@ -481,11 +500,14 @@ export class RunPanel {
     const hint = area("", { rows: 2, "aria-label": "Hint", placeholder: "Hint for the model (optional)" });
     const limits = limitsEditor(r.budget, r.usage);
     const roles = rolesEditor(r.classification, r.options.roles);
-    const withStep = r.item_id && KIND_ERRORS.includes(code);
+    const withStep = r.can_leave_step;
     const go = (action) => {
       const chosen = roles.get();
-      const same = JSON.stringify(chosen) === JSON.stringify(r.options.roles);
-      this.act("/resume", { action, note: hint.value, budget: limits.get(), roles: same ? {} : chosen, answers: question && answer.value.trim() ? { [question.id]: answer.value } : {} });
+      // Only what differs is sent; a role without a provider goes back to the model it falls back to.
+      const differs = Object.fromEntries([...new Set([...Object.keys(r.options.roles), ...Object.keys(chosen)])]
+        .filter((k) => ["provider_id", "model"].some((f) => ((chosen[k] || {})[f] || "") !== ((r.options.roles[k] || {})[f] || "")))
+        .map((k) => [k, chosen[k] || { provider_id: "" }]).filter(([k, v]) => k !== "default" || v.provider_id));
+      this.act("/resume", { action, note: hint.value, budget: limits.get(), roles: differs, answers: question && answer.value.trim() ? { [question.id]: answer.value } : {} });
     };
     if (code === "notebook" && r.notebook) return this.notebookCard(roles, go);
     return h("section", { class: `card decision ${r.state === "PAUSED" ? "" : "stopped"}` }, h("h3", {}, r.state === "PAUSED" ? "Paused" : "The run stopped"),
@@ -532,7 +554,8 @@ export class RunPanel {
   drawTabs() {
     const tabs = [["changes", "Changes"], ["tests", "Tests"], ["timeline", "History"], ["requests", "Requests"], ["task", "Task"]];
     fill(this.tabsEl, tabs.map(([k, label]) => h("button", { role: "tab", class: this.tab === k ? "active" : "", "aria-selected": String(this.tab === k), onclick: () => { this.tab = k; this.drawTabs(); } }, label)));
-    const el = clear(this.detail);
+    const el = h("div"); // of this drawing alone: an answer that arrives after another tab was chosen has no place to appear
+    fill(this.detail, el);
     this[`tab_${this.tab}`](el).catch(errorToast);
   }
 
@@ -571,10 +594,20 @@ export class RunPanel {
   }
 
   async tab_timeline(el) {
-    const events = await get(this.url("/events"));
     const who = { user: "you", app: "app", model: "model" };
-    fill(el, h("ol", { class: "timeline small" }, ...events.reverse().map((e) => h("li", {}, h("span", { class: "muted" }, fmtTime(e.at)), h("span", {}, who[e.actor] || e.actor),
-      h("span", {}, e.to_state ? h("strong", {}, STATES[e.to_state]) : e.type.replaceAll("_", " "), e.message ? `: ${e.message}` : "")))));
+    const list = h("ol", { class: "timeline small" });
+    const more = h("button", { hidden: true }, "Show older entries");
+    let first = 0;
+    const draw = async () => {
+      const events = await get(this.url(`/events${first ? `?before=${first}` : ""}`));
+      list.append(...events.reverse().map((e) => h("li", {}, h("span", { class: "muted" }, fmtTime(e.at)), h("span", {}, who[e.actor] || e.actor),
+        h("span", {}, e.to_state ? h("strong", {}, STATES[e.to_state]) : e.type.replaceAll("_", " "), e.message ? `: ${e.message}` : ""))));
+      more.hidden = events.length < 300;
+      if (events.length) first = events[events.length - 1].id;
+    };
+    more.addEventListener("click", () => draw().catch(errorToast));
+    await draw();
+    fill(el, list, more);
   }
 
   async tab_requests(el) {
@@ -614,10 +647,16 @@ export class RunPanel {
   }
 }
 
+/** Why a result does not count (reasons), what it leaves open (unsure) and what else was noticed (notes). */
+function verdictList(v) {
+  const all = v ? [...(v.reasons || []).map((x) => ["serious", x]), ...(v.unsure || []).map((x) => ["", x]), ...(v.notes || []).map((x) => ["muted", x])] : [];
+  return all.length ? h("ul", { class: "warnings small" }, ...all.map(([c, x]) => h("li", { class: c }, x))) : null;
+}
+
 function testResult(r, verdict) {
   return h("div", { class: "small" }, h("p", {}, r.counts_known ? `${r.passed} passed, ${r.failed} failed, ${r.errors} errors, ${r.skipped} skipped` : "The output has no counts that the application can read",
     ` · exit code ${r.exit_code ?? "none"} · ${r.status}${r.duration_s ? ` · ${r.duration_s.toFixed(1)} s` : ""}${r.truncated ? " · output cut off" : ""}`),
-  verdict && verdict.reasons.length ? h("ul", { class: "warnings" }, ...verdict.reasons.map((x) => h("li", {}, x))) : null,
+  verdictList(verdict),
   r.failures.length ? h("ul", {}, ...r.failures.slice(0, 15).map((f) => h("li", {}, h("code", {}, f.test), f.message ? `: ${f.message}` : ""))) : null);
 }
 

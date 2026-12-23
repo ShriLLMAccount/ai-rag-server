@@ -76,7 +76,7 @@ class ProjectMemory:
                 self.db.execute(
                     "UPDATE project_memory SET provenance=?, updated_at=? WHERE id=?", (provenance, t, same["id"])
                 )
-            elif source_sha256 and same["source_sha256"] != source_sha256:
+            elif source_sha256 and same["source_sha256"] != source_sha256 and same["provenance"] != "user":
                 self.db.execute(
                     "UPDATE project_memory SET source_sha256=?, status='active', updated_at=? WHERE id=?",
                     (source_sha256, t, same["id"]),

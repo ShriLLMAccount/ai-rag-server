@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -95,7 +96,12 @@ TOOLS: dict[str, Tool] = {
         ),
         Tool("find_references", "Find where a name is used.", {"name": _s("the name")}, ("name",)),
         Tool("read_docs", "Search the project's documentation.", {"query": _s("what you want to know")}, ("query",)),
-        Tool("read_spec", "Read a section of the specification.", {"section": _s("its title")}, ("section",)),
+        Tool(
+            "read_spec",
+            "Read a section of the specification.",
+            {"section": _s("its title"), "part": {"type": "integer", "minimum": 1, "description": "of a long section"}},
+            ("section",),
+        ),
         Tool(
             "read_test_result",
             "Read more of the last test output.",
@@ -283,11 +289,16 @@ def _closing(text: str, i: int, n: int) -> int:
     return -1
 
 
-def read_object(text: str, schema: dict[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
-    """The first JSON object in an answer that follows ``schema``; otherwise ``None`` and what was wrong with the best one."""
+def read_object(
+    text: str, schema: dict[str, Any], tidy: Callable[[dict[str, Any]], None] | None = None
+) -> tuple[dict[str, Any] | None, list[str]]:
+    """The first JSON object in an answer that follows ``schema``; otherwise ``None`` and what was wrong with the best one.
+    ``tidy`` may correct harmless deviations of an object first."""
     found = [v for _, _, v in json_objects(strip_thinking(text)[:MAX_ANSWER_CHARS]) if isinstance(v, dict)]
     problems = ["the answer contains no complete JSON object"]
     for v in found:
+        if tidy is not None:
+            tidy(v)
         errors = check(v, schema)
         if not errors:
             return v, []

@@ -69,7 +69,7 @@ def in_windows(agent: Any, pid: str, tasks: list[dict[str, Any]], windows: list[
                    "project_id": pid, "copy_id": pid}
             item = {"id": "none", "seq": 1, "title": t["task"][:120], "description": t["task"], "files_json": dumps(t["files"][:1])}
             for phase, role in (("plan", "planner"), ("step", "implementer")):
-                system = prompts.system(role, tools=phase == "step", whole_files=False, rules=b.rules(run, {}, repair=False))
+                system = prompts.system(role, tools=[*prompts.READ_TOOLS, *prompts.END_TOOLS], rules=b.rules(run, {}, repair=False))
                 left = room - estimate_tokens(system) - 20
                 parts = b.for_plan(run, {}, left) if phase == "plan" else b.for_work(run, {}, item, left, result=None, verdict=None)[0]
                 built = build(parts, left)

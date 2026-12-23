@@ -186,6 +186,7 @@ textarea.editor::selection { background: color-mix(in srgb, var(--accent) 35%, t
 .file-diff > summary::before { content: "▸"; color: var(--muted); } .file-diff[open] > summary::before { content: "▾"; }
 .file-diff .diff { border-width: 1px 0 0; border-radius: 0; }
 .d-add { background: var(--add); } .d-del { background: var(--del); } .d-hunk { background: var(--hunk); color: var(--muted); } .d-file { font-weight: 600; }
+.d-ctl { font-size: 0.75em; font-weight: 600; padding: 0 3px; border: 1px solid var(--error); border-radius: 3px; color: var(--error); }
 .patch-detail { margin-top: 10px; }
 .step { border-top: 1px solid var(--border); padding: 6px 0; }
 .step summary { cursor: pointer; }

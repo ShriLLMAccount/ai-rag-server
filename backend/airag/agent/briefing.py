@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from ..core.redaction import redact
 from ..db import Database, loads
 from ..workspace.service import WorkspaceError, WorkspaceService, sha256
 from . import spec as specs
@@ -17,6 +18,7 @@ from .repomap import Graph, RepoMap, stems
 SMALL_FILE_LINES = 160
 EXCERPT_LINES = 120  # of the definitions that share words with a task, if it does not name any
 NEAR_TOKENS = 2000  # for small files next to the ones to change, shown as a whole
+SPEC_LEAST = 300  # tokens of a specification that every request contains, however small the window is
 
 
 class Briefing:
@@ -33,6 +35,12 @@ class Briefing:
         except WorkspaceError:
             return None
         return None if f["binary"] else f["content"]
+
+    def clean_text(self, project_id: str, path: str) -> str | None:
+        """A file with its secrets hidden. The whole file is searched for them before a part of it is taken: the middle of a key
+        is not recognised as one. Line numbers stay."""
+        text = self.text_of(project_id, path)
+        return None if text is None else redact(text)[0]
 
     def rules(self, run: dict[str, Any], opts: dict[str, Any], *, repair: bool) -> list[str]:
         out = [
@@ -82,24 +90,32 @@ class Briefing:
                 )
             )
         if run["spec_text"]:
-            text, dropped = specs.select(specs.parse(run["spec_text"]), about, spec_tokens)
-            if text.strip():
-                body, _ = data_block(
-                    "specification", text, "sections not shown: " + "; ".join(dropped[:20]) if dropped else ""
-                )
-                parts.append(
-                    Part(
-                        "spec",
-                        "Specification",
-                        body,
-                        ref="specification",
-                        sha256=run["spec_sha256"],
-                        mode="excerpt" if dropped else "complete",
-                        why=f"{len(dropped)} section(s) left out" if dropped else "",
-                        rank=3,
-                    )
-                )
+            parts.append(self.spec_part(run, about, spec_tokens))
         return parts
+
+    @staticmethod
+    def spec_part(run: dict[str, Any], about: str, tokens: int) -> Part:
+        """The specification, as much of it as ``tokens`` allow. It is required: if not even a short version fits, the run stops
+        instead of working without it. What is missing is named in the text and for the user."""
+        spec = specs.parse(run["spec_text"])
+        part: Part | None = None
+        for budget in dict.fromkeys((min(tokens, SPEC_LEAST), max(tokens, SPEC_LEAST))):
+            text, missing = specs.select(spec, about, budget)
+            names = "; ".join(t[:80] for t in missing[:20]) + (f"; {len(missing) - 20} more" if len(missing) > 20 else "")
+            body, _ = data_block("specification", text, f"not shown completely, missing: {names}" if missing else "")
+            part = Part(
+                "spec",
+                "Specification",
+                body,
+                ref="specification",
+                sha256=run["spec_sha256"],
+                mode="excerpt" if missing else "complete",
+                why=f"not shown: {names}" if missing else "",
+                required=True,
+                smaller=part if part is not None and part.text != body else None,
+            )
+        assert part is not None
+        return part
 
     def refresh_memory(self, project_id: str) -> None:
         """Entries that name a file are marked when that file is no longer the same."""
@@ -163,7 +179,7 @@ class Briefing:
         )
         if outline_only:
             return small
-        middle = self._excerpt(pid, path, text, about, lines or [])
+        middle = self._excerpt(pid, path, redact(text)[0], about, lines or [])
         if middle:
             part = Part(
                 "file",
@@ -428,6 +444,11 @@ class Briefing:
                     smaller=Part("test_result", "Test result after your last change", short, mode="excerpt", rank=0),
                 )
             )
+        elif (now_failing := self._failing(run)) is not None:
+            text = testing.digest(now_failing, max_failures=3, max_chars=max(1200, int(room * 0.15 * 4)))
+            body, _ = data_block("test output", text)
+            title = "Tests that fail at the moment, before your change"
+            parts.append(Part("test_result", title, body, rank=3))
         said = self.db.query(
             "SELECT text FROM agent_notes WHERE run_id=? AND item_id=? AND kind='decision' AND source='user' ORDER BY created_at",
             (run["id"], item["id"]),
@@ -446,3 +467,13 @@ class Briefing:
             )
         parts.append(Part("step", "Current step", step, required=True))
         return parts, targets
+
+    @staticmethod
+    def _failing(run: dict[str, Any]) -> testing.Result | None:
+        """The last test run of this content if tests failed in it, otherwise the run before any change."""
+        result = loads(run["result_json"], {})
+        for stored in (result.get("last_result"), loads(run["baseline_json"], None)):
+            if stored:
+                r = testing.Result.from_dict(stored)
+                return r if r.failures else None
+        return None

@@ -406,6 +406,8 @@ class Engine:
     ) -> tuple[str, str]:
         """One question to a model: counted, bounded, recorded. Returns the answer and why it ended."""
         limits = loads(run["budget_json"], {})
+        # Files are cleaned where they are read; this is for what a person typed and what a model quoted.
+        messages = [m if m["role"] == "system" else {**m, "content": redact(m["content"])[0]} for m in messages]
         cand = self.candidate(run, role)
         p = cand.provider
         if p.deferred:
@@ -691,10 +693,10 @@ class Engine:
         room, answer = self.window(run, "planner")
         known = {f["path"] for f in self.repo.files(run["copy_id"])}
         system = prompts.system(
-            "planner", tools=False, whole_files=False, rules=self.briefing.rules(run, opts, repair=False)
+            "planner", rules=self.briefing.rules(run, opts, repair=False)
         )
         sys_tokens = estimate_tokens(system) + 20
-        shrink, problems, talk = 1.0, [], []
+        shrink, problems, talk, unseen = 1.0, [], [], ""
         plan: dict[str, Any] | None = None
         for attempt in range(MAX_BAD_ANSWERS):
             try:
@@ -702,6 +704,7 @@ class Engine:
                 built = build(
                     parts, int(room * shrink) - sys_tokens - sum(estimate_tokens(m["content"]) for m in talk)
                 )
+                unseen = self._spec_note(run, built, "the plan")
                 text, finish = await self.ask(
                     run,
                     "planner",
@@ -716,7 +719,7 @@ class Engine:
                 shrink *= 0.6
                 talk = []
                 continue
-            value, problems = read_object(text, prompts.PLAN_SCHEMA)
+            value, problems = read_object(text, prompts.PLAN_SCHEMA, prompts.tidy_plan)
             if value is not None:
                 plan, problems = self._check_plan(value, known, opts)
                 if plan is not None:
@@ -746,7 +749,7 @@ class Engine:
                 reason="the model gave no usable plan; one single step is proposed",
             )
             return
-        self._propose_plan(run, plan, source="model", reason="")
+        self._propose_plan(run, plan, source="model", reason="", unseen=unseen)
 
     @staticmethod
     def _needs_more(exc: ContextTooSmall) -> bool:
@@ -807,7 +810,9 @@ class Engine:
             s.setdefault("depends_on", [])
         return (None, problems) if problems else (value, [])
 
-    def _propose_plan(self, run: dict[str, Any], plan: dict[str, Any], *, source: str, reason: str) -> None:
+    def _propose_plan(
+        self, run: dict[str, Any], plan: dict[str, Any], *, source: str, reason: str, unseen: str = ""
+    ) -> None:
         plan = {**plan, "source": source}
         with self.db.tx() as c:
             c.execute("UPDATE agent_runs SET plan_json=? WHERE id=?", (dumps(plan), run["id"]))
@@ -828,6 +833,7 @@ class Engine:
                 reason=reason,
                 command=opts.get("test_command") or opts.get("suggested_command", ""),
                 can_execute=self.executions.enabled,
+                spec_unseen=unseen,
             )
 
     async def _ready(self, run: dict[str, Any]) -> None:
@@ -963,16 +969,22 @@ class Engine:
             or opts.get("edit_format") != "blocks"
             and self._small(run, targets, answer)
         )
-        system = prompts.system(
-            role,
-            # A request for a file would cost a person one more round through the notebook.
-            tools=limits["max_tool_calls"] > 0 and not self.candidate(run, role).provider.deferred,
-            whole_files=whole,
-            rules=self.briefing.rules(run, opts, repair=repair),
-        )
-        sys_tokens = estimate_tokens(system) + 20
+        # A request for a file would cost a person one more round through the notebook.
+        ask = limits["max_tool_calls"] > 0 and not self.candidate(run, role).provider.deferred
+        tools = [*(prompts.READ_TOOLS if ask else []), *prompts.END_TOOLS]
+        if repair:  # it was tested and failed: "nothing to do" is no answer
+            tools = [t for t in tools if t != "report_done"] + (["read_test_result"] if ask else [])
+        spec_cut = bool(run["spec_text"])
         shrink = 1.0
         while True:
+            system = prompts.system(
+                role,
+                tools=[*tools, "read_spec"] if spec_cut and ask else tools,
+                whole_files=whole,
+                rules=self.briefing.rules(run, opts, repair=repair),
+                example=prompts.example_path(targets, self._named(item), known),
+            )
+            sys_tokens = estimate_tokens(system) + 20
             try:
                 parts, targets = await asyncio.to_thread(
                     self.briefing.for_work,
@@ -986,6 +998,13 @@ class Engine:
                 built = build(parts, int(room * shrink) - sys_tokens)
             except ContextTooSmall as exc:
                 raise Stop("context_too_small", exc.message) from exc
+            seen = {p.ref for p in built.included if p.kind == "file" and p.mode == "complete"}
+            if whole and any(p in known and p not in seen for p in targets):
+                whole = False  # nobody can write a file as a whole of which only a part is shown
+                continue
+            if spec_cut and not self._spec_note(run, built, f"step {item['seq']}"):
+                spec_cut = False
+                continue
             try:
                 await self._converse(
                     run, item, role, system, built, targets, answer=answer, room=room, known=known, graph=graph
@@ -997,6 +1016,21 @@ class Engine:
                     raise Stop(
                         "context_too_small", "the provider refused even a much shorter request as too long"
                     ) from exc
+
+    @staticmethod
+    def _named(item: dict[str, Any]) -> list[str]:
+        return [p for p in loads(item["files_json"], []) if not p.endswith("/")]
+
+    def _spec_note(self, run: dict[str, Any], built: Any, where: str) -> str:
+        """What a request does not show of the specification; written into the history once for every step."""
+        why = next((p.why for p in built.included if p.kind == "spec" and p.mode != "complete"), "")
+        if why and not self.db.scalar(
+            "SELECT COUNT(*) FROM agent_events WHERE run_id=? AND type='spec_shortened' AND data_json=?",
+            (run["id"], dumps({"where": where})),
+        ):
+            text = f"the specification does not fit into the requests for {where}; {why}"
+            event(self.db, run["id"], "spec_shortened", text, where=where)
+        return why
 
     def _small(self, run: dict[str, Any], targets: list[str], answer: int) -> bool:
         """Can the files be written as a whole? Small models do that more reliably than quoting lines."""
@@ -1023,14 +1057,19 @@ class Engine:
         opts, limits = loads(run["options_json"], {}), loads(run["budget_json"], {})
         talk: list[dict[str, str]] = []
         refused: list[str] = []
-        shown = {p.ref: p.sha256 for p in built.included if p.kind == "file" and p.mode == "complete"}
+        in_request = {p.ref: p.sha256 for p in built.included if p.kind == "file" and p.mode == "complete"}
+        shown = dict(in_request)
+        served: dict[int, dict[str, str]] = {}  # which files an answer to the model contains, by its place in ``talk``
         bad, first_bad, insisted, guarded = 0, 0, False, False
         for _turn in range(MAX_TURNS):
-            messages = [
-                {"role": "system", "content": system},
-                {"role": "user", "content": built.text},
-                *self._fit(talk, room - built.used - estimate_tokens(system)),
-            ]
+            fitted = self._fit(talk, room - built.used - estimate_tokens(system))
+            # A file whose text was taken out to save space is not "shown above" any more.
+            shown.clear()
+            shown.update(in_request)
+            for i, files in served.items():
+                if i < len(talk) and fitted[i] is talk[i]:
+                    shown.update(files)
+            messages = [{"role": "system", "content": system}, {"role": "user", "content": built.text}, *fitted]
             fresh = len(refused) > 1
             if fresh:  # a model that sees its own unusable answer tends to give it once more
                 messages[-1] = {
@@ -1074,10 +1113,14 @@ class Engine:
                 insisted = insisted or any("no longer contains" in e for e in checked.errors)
                 errors = "; ".join([*checked.errors, *ans.errors][:6])
                 reply = f"The change cannot be used: {errors}. Send the complete corrected change again."
+                if proposal.IDENTICAL in checked.errors and role != "repairer":
+                    reply += " If this step really needs no change, answer only with a report_done line instead."
             elif ans.calls and not ans.truncated:
+                before = dict(shown)
                 ended, reply = await self._serve(run, item, ans.calls, shown, limits, room)
                 if ended:
                     return
+                served[len(talk) + 1] = {p: h for p, h in shown.items() if before.get(p) != h}
                 if ans.errors:
                     reply += "\n\nNot understood: " + "; ".join(ans.errors[:4])
                 talk += [{"role": "assistant", "content": self._said(text)}, {"role": "user", "content": reply}]
@@ -1105,6 +1148,7 @@ class Engine:
                 talk += [{"role": "assistant", "content": self._said(text)}, {"role": "user", "content": reply}]
             elif len(refused) == 2:
                 del talk[first_bad : first_bad + 2]  # what the model asked to see stays
+                served = {i - 2 if i > first_bad else i: f for i, f in served.items()}
         raise Stop("no_result", f"the model asked for more information {MAX_TURNS} times without proposing a change")
 
     @staticmethod
@@ -1305,7 +1349,7 @@ class Engine:
                 return f"{a['name']} is not defined in this project."
             out = [f"{r['path']}:{r['line']}-{r['end_line']} {r['signature'] or r['qualname']}" for r in rows]
             first = rows[0]
-            text = self.briefing.text_of(pid, first["path"]) or ""
+            text = self.briefing.clean_text(pid, first["path"]) or ""
             body = "\n".join(text.split("\n")[first["line"] - 1 : min(first["end_line"], first["line"] + 120)])
             return (
                 "\n".join(out)
@@ -1327,16 +1371,18 @@ class Engine:
         if call.tool == "read_spec":
             from .spec import parse
 
-            sections = [
-                s
-                for s in parse(run["spec_text"] or run["request_text"]).sections
-                if a["section"].lower() in s.title.lower()
-            ]
-            return (
-                data_block("specification", "\n".join(s.text for s in sections)[:max_chars])[0]
-                if sections
-                else "There is no such section."
-            )
+            sections = parse(run["spec_text"] or run["request_text"]).sections
+            want = " ".join(a["section"].lower().split()).strip("#* ")
+            found = [s for s in sections if want and want in s.title.lower()]
+            if not found and len(sections) > 1 and not want.startswith("("):
+                titles = "; ".join(s.title[:80] or "(introduction)" for s in sections[:60])
+                return data_block("specification", titles, "there is no such section; these exist")[0]
+            text = "\n".join(s.text for s in found or [s for s in sections if not s.title] or sections)
+            part, parts = a.get("part", 1), max(1, -(-len(text) // max_chars))
+            if part > parts:
+                return f"This section has only {parts} part(s)."
+            note = f"part {part} of {parts}" + ('; ask with "part" for another one' if parts > 1 else "")
+            return data_block("specification", text[(part - 1) * max_chars : part * max_chars], note)[0]
         if call.tool == "read_test_result":
             r = self.db.one(
                 "SELECT e.output FROM agent_steps s JOIN executions e ON e.id=s.subject_id WHERE s.run_id=? AND s.kind='execute'"
@@ -1345,7 +1391,7 @@ class Engine:
             )
             if r is None:
                 return "No tests were run yet."
-            text, want = r["output"], a.get("test", "")
+            text, want = redact(r["output"])[0], a.get("test", "")
             i = text.find(want) if want else -1
             return data_block("test output", text[max(0, i - 200) : i + max_chars] if i >= 0 else text[-max_chars:])[
                 0
@@ -1358,7 +1404,7 @@ class Engine:
                 p for p, _, _ in self.repo.graph(pid).rank(a["query"], 30) if p.endswith((".md", ".rst", ".txt"))
             ][:2]
             parts = [f"{h['path']}:{h['line']}: {h['text']}" for h in hits] + [
-                f"{p}:\n{(self.briefing.text_of(pid, p) or '')[: max_chars // 3]}" for p in ranked
+                f"{p}:\n{(self.briefing.clean_text(pid, p) or '')[: max_chars // 3]}" for p in ranked
             ]
             return (
                 data_block("documentation", "\n".join(parts))[0]
@@ -1375,7 +1421,7 @@ class Engine:
         f = self.ws.read(pid, path)
         if f["binary"]:
             return f"{path} is not a text file."
-        lines = f["content"].split("\n")
+        lines = redact(f["content"])[0].split("\n")  # before a part is taken: the middle of a key does not look like one
         first, last = a.get("start_line", 1), a.get("end_line", len(lines))
         if first == 1 and last >= len(lines) and shown.get(path) == f["sha256"]:
             return f"{path} is shown above and has not changed."

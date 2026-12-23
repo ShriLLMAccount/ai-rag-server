@@ -301,7 +301,9 @@ class Bench:
         if t.head.get("criteria"):
             ask.append("# Acceptance criteria\n" + "\n".join(f"- {c}" for c in t.head["criteria"]))
         ask.append("# Files of the project\n" + "\n".join(f"<<<DATA {p}\n{x}DATA>>>" for p, x in t.project.items()))
-        system = prompts.system("implementer", tools=False, whole_files=True, rules=[
+        # The same format text as the agent, with a real path in its example (the first source file).
+        source = sorted((p for p in t.project if not p.startswith("tests/")), key=lambda p: (not p.endswith((".py", ".js")), p.endswith("__init__.py"), p))
+        system = prompts.system("implementer", whole_files=True, example=(source or ["app/main.py"])[0], rules=[
             "If the task cannot be done without information that only the user has, answer with one line that starts with QUESTION: and no change."])
         cand = self.ctx.providers.route("private", RoutingPolicy(provider_id="model", model=self.a.model))[0]
         info: dict[str, Any] = {}

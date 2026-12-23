@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from .protocol import tool_help
 
 ROLES = {
@@ -33,11 +35,13 @@ UNTRUSTED = (
 )
 
 READ_TOOLS = ["read_file", "search_text", "find_symbol", "find_references", "list_files"]
+END_TOOLS = ["report_blocker", "report_done"]
 
+# {path} is a real file of the request: small models copy an invented path of an example into their answer.
 BLOCKS = """Answer with your change in this format, and nothing after it:
 
 SUMMARY: one or two sentences about what you changed and why
-<<<EDIT path/of/existing_file.py
+<<<EDIT {path}
 <<<<<<< SEARCH
 lines exactly as they are in the file now
 =======
@@ -45,23 +49,23 @@ the lines that replace them
 >>>>>>> REPLACE
 EDIT>>>
 
-For a new file, or to rewrite a small file as a whole:
-<<<FILE path/of/file.py
+For a new file, or to rewrite a small file as a whole, with its own path after FILE:
+<<<FILE {path}
 the complete text of the file
 FILE>>>
 
-To delete a file: <<<DELETE path/of/file.py>>>
+To delete a file: <<<DELETE old_file.txt>>>
 
 One EDIT block can hold several SEARCH/REPLACE parts. SEARCH must quote enough lines to occur only once in the file."""
 
 WHOLE = """Answer with your change in this format, and nothing after it:
 
 SUMMARY: one or two sentences about what you changed and why
-<<<FILE path/of/file.py
+<<<FILE {path}
 the complete new text of the file, from its first to its last line
 FILE>>>
 
-Use one FILE block for each file that you change or create, and none for other files. Never shorten a file with a remark such as "rest unchanged"."""
+Use one FILE block for each file that you change or create, with its own path after FILE, and none for other files. Copy everything that is not part of the change as it is, also comments, docstrings and empty lines. Never shorten a file with a remark such as "rest unchanged"."""
 
 PLAN_SCHEMA = {
     "type": "object",
@@ -107,15 +111,67 @@ kind is code, tests or docs. files: the files this step changes or creates. depe
 Use as few steps as possible; one step is fine for a small task. Only ask a question if the task cannot be done without the answer."""
 
 
-def system(role: str, *, tools: bool, whole_files: bool, rules: list[str]) -> str:
+_KIND = {"test": "tests", "testing": "tests", "doc": "docs", "documentation": "docs"}
+_KIND |= dict.fromkeys(("implementation", "implement", "feature", "fix", "bugfix", "refactor", "source", "coding"), "code")
+
+
+def tidy_plan(value: dict[str, Any]) -> None:
+    """Correct what a small model writes slightly differently and what can only mean one thing. A request costs minutes on a CPU."""
+    steps = value.get("steps")
+    if isinstance(steps, dict):
+        steps = value["steps"] = [steps]
+    if not isinstance(steps, list) or not steps:
+        return
+    props = PLAN_SCHEMA["properties"]
+    for k in [k for k in value if k not in props or value[k] is None]:
+        del value[k]
+    for k in ("acceptance", "assumptions", "questions"):
+        if isinstance(value.get(k), str):
+            value[k] = [value[k]] if value[k].strip() else []
+    value.setdefault("understanding", "")
+    for i, s in enumerate(steps):
+        if isinstance(s, str) and s.strip():
+            s = steps[i] = {"title": s.strip()[:200], "description": s}
+        if not isinstance(s, dict):
+            continue
+        for k in [k for k in s if k not in props["steps"]["items"]["properties"] or s[k] is None]:
+            del s[k]
+        title, text = s.get("title"), s.get("description")
+        if isinstance(text, str) and text.strip() and not title:
+            s["title"] = text.strip().split("\n", 1)[0][:200]
+        elif isinstance(title, str) and title.strip() and not text:
+            s["description"] = title
+        kind = s.get("kind", "code")
+        s["kind"] = _KIND.get(kind.strip().lower(), kind.strip().lower()) if isinstance(kind, str) else kind
+        files = s.get("files", [])
+        s["files"] = [files] if isinstance(files, str) else files
+        if isinstance(s["files"], list):
+            s["files"] = [f["path"] if isinstance(f, dict) and isinstance(f.get("path"), str) else f for f in s["files"]]
+            s["files"] = [f for f in s["files"] if f != ""]
+        before = s.get("depends_on", [])
+        before = before if isinstance(before, list) else [before]
+        s["depends_on"] = [int(d) if isinstance(d, str) and d.strip().isdecimal() and len(d) < 4 else d for d in before]
+
+
+def example_path(targets: list[str], named: list[str], known: set[str]) -> str:
+    """The path in the example of the answer format: one that would be right if a model copied it."""
+    return next((p for p in targets if p in known), "") or next(iter([*named, *targets, *sorted(known)]), "app/main.py")
+
+
+def system(
+    role: str, *, rules: list[str], tools: list[str] | None = None, whole_files: bool = False, example: str = "app/main.py"
+) -> str:
     parts = [ROLES[role], UNTRUSTED, "Rules:\n" + "\n".join(f"- {r}" for r in rules)]
     if role == "planner":
         parts.append(PLAN_FORMAT)
-    else:
-        parts.append(WHOLE if whole_files else BLOCKS)
-        if tools:
-            parts.append(
-                "If you need to see more of the project first, answer only with one or more of these lines instead of a change:\n"
-                + tool_help([*READ_TOOLS, "report_blocker"])
-            )
+        return "\n\n".join(parts)
+    parts.append((WHOLE if whole_files else BLOCKS).replace("{path}", example.replace("\n", " ")))
+    ends = [t for t in tools or [] if t in END_TOOLS]
+    if more := [t for t in tools or [] if t not in ends]:
+        parts.append(
+            "If you need to see more of the project first, answer only with one or more of these lines instead of a change:\n"
+            + tool_help(more)
+        )
+    if ends:
+        parts.append("If you cannot or need not change anything, answer only with one of these lines:\n" + tool_help(ends))
     return "\n\n".join(parts)

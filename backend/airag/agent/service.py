@@ -14,7 +14,7 @@ from typing import Any
 
 from ..config import AgentSettings
 from ..core.audit import audit
-from ..core.redaction import redact
+from ..core.redaction import contains_secret, redact
 from ..db import Database, dumps, loads, new_id, now
 from ..providers.registry import ProviderRegistry, RoutingError, RoutingPolicy
 from ..sandbox.service import ExecutionService
@@ -379,14 +379,21 @@ class AgentService:
             d["drift"] = self.copies.drift(run, [f["path"] for f in d["data"].get("files", [])])
         return d
 
-    def events(self, user_id: str, run_id: str, after: int = 0, limit: int = 300) -> list[dict[str, Any]]:
+    def events(
+        self, user_id: str, run_id: str, after: int = 0, limit: int = 300, before: int = 0
+    ) -> list[dict[str, Any]]:
+        """In the order in which they happened: those that follow ``after``, otherwise the newest (or the newest ``before`` one)."""
         self.row(user_id, run_id)
-        return [
-            _loads(x, "data_json")
-            for x in self.db.query(
+        if after:
+            rows = self.db.query(
                 "SELECT * FROM agent_events WHERE run_id=? AND id>? ORDER BY id LIMIT ?", (run_id, after, limit)
             )
-        ]
+        else:
+            rows = self.db.query(
+                "SELECT * FROM agent_events WHERE run_id=? AND (?=0 OR id<?) ORDER BY id DESC LIMIT ?",
+                (run_id, before, before, limit),
+            )[::-1]
+        return [_loads(x, "data_json") for x in rows]
 
     def steps(self, user_id: str, run_id: str, *, limit: int = 200) -> list[dict[str, Any]]:
         self.row(user_id, run_id)
@@ -543,6 +550,8 @@ class AgentService:
             "review": self._review_options(project["classification"], review, roles),
             **({"key": key} if key else {}),
         }
+        if contains_secret("\n".join([request, spec, *_texts(criteria), *opts["restrictions"]])):
+            opts["hidden_values"] = True  # shown to the user: models get the task without them
         if not request:
             request = f"Carry out the imported specification{f': {title}' if title else ''}."
         title = " ".join((title or request.splitlines()[0]).split())[:120]

@@ -193,7 +193,8 @@ class AgentReview:
                 )
             )
         for c in changes:
-            diff = redact(unified_diff(c["path"], c["old"], c["new"]))[0]
+            old, new = (None if x is None else redact(x)[0] for x in (c["old"], c["new"]))
+            diff = unified_diff(c["path"], old, new) or f"--- a/{c['path']}\n+++ b/{c['path']}\n(only hidden values changed)\n"
             parts.append(Part("diff", "The change", diff, rank=0))
         graph = engine.repo.graph(run["copy_id"])
         paths = [c["path"] for c in changes if c["new"] is not None]

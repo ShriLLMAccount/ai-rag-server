@@ -24,6 +24,7 @@ import re
 import secrets
 from typing import Any
 
+from .. import privacy
 from ..db import Database, dumps, loads, new_id, now
 from ..grounding.answer import ground
 from ..grounding.modes import GENERAL
@@ -91,6 +92,13 @@ def get_job(db: Database, owner_id: str, job_id: str) -> Any:
     if r is None:
         raise BatchError("batch job not found", 404)
     return r
+
+
+def current_classification(db: Database, row: Any) -> str:
+    """The strictest of what the job was made with and what applies to its conversation and project today."""
+    r = db.one("SELECT c.classification AS c, p.classification AS p FROM conversations c LEFT JOIN projects p ON p.id = c.project_id"
+               " WHERE c.id = ?", (row["conversation_id"],))
+    return privacy.most_restrictive([row["classification"], *((r["c"], r["p"]) if r else ())])
 
 
 def public_view(r: Any) -> dict[str, Any]:

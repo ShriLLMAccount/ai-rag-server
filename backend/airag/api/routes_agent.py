@@ -126,8 +126,10 @@ def run_state(run_id: str, request: Request, user: User = Depends(current_user))
 
 
 @router.get("/agent/runs/{run_id}/events")
-def run_events(run_id: str, request: Request, after: int = 0, user: User = Depends(current_user)) -> list[dict]:
-    return _call(get_ctx(request).agent.events, user.id, run_id, after)
+def run_events(
+    run_id: str, request: Request, after: int = 0, before: int = 0, user: User = Depends(current_user)
+) -> list[dict]:
+    return _call(get_ctx(request).agent.events, user.id, run_id, after, before=before)
 
 
 @router.get("/agent/runs/{run_id}/steps")

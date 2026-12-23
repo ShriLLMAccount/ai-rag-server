@@ -13,6 +13,7 @@ import json
 import math
 import re
 import sqlite3
+import sys
 import tomllib
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable
@@ -39,6 +40,10 @@ LANGUAGES = {
     ".jsx": "javascript",
     ".ts": "typescript",
     ".tsx": "typescript",
+    ".mts": "typescript",
+    ".cts": "typescript",
+    ".vue": "javascript",
+    ".svelte": "javascript",
     ".java": "java",
     ".c": "c",
     ".h": "c",
@@ -162,13 +167,13 @@ def _bag(text: str) -> list[str]:
 
 def _doc(node: Any) -> str:
     d = ast.get_docstring(node, clean=True) or ""
-    return d.strip().split("\n", 1)[0][:160]
+    return redact(d.strip().split("\n", 1)[0])[0][:160]
 
 
 def _signature(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
     a = ast.unparse(node.args)
     ret = f" -> {ast.unparse(node.returns)}" if node.returns else ""
-    return f"{'async ' if isinstance(node, ast.AsyncFunctionDef) else ''}def {node.name}({a}){ret}"[:400]
+    return f"{'async ' if isinstance(node, ast.AsyncFunctionDef) else ''}def {node.name}({redact(a)[0] if node.args.defaults or node.args.kw_defaults else a}){ret}"[:400]
 
 
 def _python(tree: ast.Module, text: str, f: FileMap) -> None:
@@ -695,6 +700,15 @@ def stems(text: str) -> set[str]:
     return out
 
 
+_SCRIPT_EXT = (".js", ".ts", ".tsx", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".vue", ".svelte")
+
+
+def _scripts(base: str) -> list[str]:
+    """The files that an import of ``base`` can mean in JavaScript and TypeScript."""
+    compiled = re.sub(r"\.([mc]?)js$", r".\1ts", base)
+    return [base, *(base + e for e in _SCRIPT_EXT), *(f"{base}/index{e}" for e in _SCRIPT_EXT), compiled, compiled + "x"]
+
+
 class Graph:
     """Imports between the files of one project, resolved to paths."""
 
@@ -736,6 +750,9 @@ class Graph:
             name = name.lstrip("/")
             for cut in (name, name.rsplit(".", 1)[0] if "." in name else ""):
                 found = self._modules.get(cut, []) if cut else []
+                if cut.split(".")[0] in sys.stdlib_module_names and lang == "python" and not fixed:
+                    # "import logging" means a file of the project only where that file would really be found first.
+                    found = [p for p in found if p.rsplit(".", 1)[0].removesuffix("/__init__").removeprefix("src/") == cut.replace(".", "/")]
                 if fixed:
                     found = [
                         p for p in found if p.rsplit(".", 1)[0].removesuffix("/__init__") == cut.replace(".", "/")
@@ -746,14 +763,12 @@ class Graph:
                     return min(found, key=lambda p: (-_common(p, path), len(p), p))
             return ""
         if name.startswith("."):
-            base = _join(here, name)
-            for cand in (
-                base,
-                *(base + e for e in (".js", ".ts", ".tsx", ".jsx", ".mjs", ".cjs", "/index.js", "/index.ts")),
-                re.sub(r"\.js$", ".ts", base),
-            ):
-                if cand in self.role:
-                    return cand
+            return next((c for c in _scripts(_join(here, name)) if c in self.role), "")
+        if name.startswith(("@/", "~/")):  # the usual short names of the source directory, wherever that is
+            for cand in _scripts(name[2:]):
+                found = [p for p in self._names.get(cand.rsplit("/", 1)[-1], []) if p == cand or p.endswith("/" + cand)]
+                if found:
+                    return min(found, key=lambda p: (-_common(p, path), len(p), p))
             return ""
         found = [p for p in self._names.get(name.rsplit("/", 1)[-1], []) if p.endswith(name)]
         return min(found, key=lambda p: (-_common(p, path), len(p), p)) if found else ""
@@ -898,10 +913,11 @@ def search_text(
         text = data.decode("utf-8", "replace")
         if query not in text and (exact or query not in text.lower()):
             continue
-        lines = text.split("\n")
+        # Hidden in the whole file first: a line from the middle of a key does not look like a secret.
+        lines = redact(text)[0].split("\n")
         for i, ln in enumerate(lines, 1):
             if query in ln or (not exact and query in ln.lower()):
                 if len(out) >= limit:
                     return out, True
-                out.append({"path": p, "line": i, "text": redact(ln.strip())[0][:240]})
+                out.append({"path": p, "line": i, "text": ln.strip()[:240]})
     return out, False

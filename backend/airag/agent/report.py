@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 from typing import Any
 
+from ..core.redaction import redact
 from .testing import Result
 
 NEXT = {
@@ -206,7 +207,7 @@ def markdown(
         lines += ["", "## Complete change", "", *_fenced(diff["diff_text"], "diff")]
     if spec_text:
         lines += ["", "## Specification, as imported", "", *_fenced(spec_text, "markdown")]
-    return "\n".join(lines) + "\n"
+    return redact("\n".join(lines) + "\n")[0]
 
 
 def _fenced(text: str, lang: str) -> list[str]:

@@ -59,6 +59,9 @@ def stands_for_code(ln: str, *, prose: bool = False) -> bool:
     return bool(r and (dots or r["tail"]))
 
 
+IDENTICAL = "the proposed files are identical to the current ones; nothing would change"
+
+
 @dataclass
 class Boundaries:
     """Where a run may change files. Patterns: a file, a directory ("src/") or a glob ("src/*.py")."""
@@ -181,7 +184,7 @@ def check(
         out.edits[path] = text
         _look(path, before, text, out, insist)
     if not out.edits and not out.errors:
-        out.errors.append("the proposed files are identical to the current ones; nothing would change")
+        out.errors.append(IDENTICAL)
     _limits(old, out, bounds, already or {})
     for path in out.edits:
         if (
