@@ -334,6 +334,9 @@ class Engine:
     ) -> str:
         """Write down what a person has to decide and wait for it."""
         aid = new_id("aa_")
+        # A command stays exactly as a person wrote or approved it. If a longer form would show more, it is only offered.
+        if (cmd := data.get("command")) and (more := testing.detailed(cmd)) != cmd:
+            data["command_hint"] = more
         with self.db.tx() as c:
             c.execute(
                 "UPDATE agent_approvals SET status='superseded' WHERE run_id=? AND status='pending'", (run["id"],)
@@ -831,8 +834,7 @@ class Engine:
                 S.AWAITING_PLAN_APPROVAL,
                 digest=hashlib.sha256(dumps(plan).encode()).hexdigest(),
                 reason=reason,
-                # Only what is offered here is spelled out; what a person then approves runs exactly as it was written.
-                command=testing.detailed(opts.get("test_command") or opts.get("suggested_command", "")),
+                command=opts.get("test_command") or opts.get("suggested_command", ""),
                 can_execute=self.executions.enabled,
                 spec_unseen=unseen,
             )

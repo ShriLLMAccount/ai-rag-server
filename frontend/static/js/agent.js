@@ -25,6 +25,14 @@ export function stateBadge(run) {
 const lines = (el) => el.value.split("\n").map((x) => x.trim()).filter(Boolean);
 const area = (value, attrs = {}) => h("textarea", { rows: 3, value, ...attrs });
 const minutes = (s) => (s < 90 ? `${Math.round(s)} s` : `${(s / 60).toFixed(1)} min`);
+// The command of a decision. A longer form that shows more is offered below it; nothing changes it without a click.
+const commandInput = (a, label) => {
+  const input = h("input", { value: a.data.command || "", placeholder: "python -m pytest -v", "aria-label": label });
+  const more = a.data.command_hint;
+  const hint = more ? h("p", { class: "muted small" }, "To also notice tests that were skipped or did not run: ", h("code", {}, more), " ",
+    h("button", { type: "button", class: "link", onclick: () => { input.value = more; hint.remove(); } }, "Use this command")) : null;
+  return [input, hint];
+};
 const said = (by, text) => h("div", { class: "said", "data-by": by }, text);
 async function loadConfig() { config = config || (await get("/api/agent/config")); return config; }
 
@@ -96,7 +104,7 @@ export async function newRunForm(box, { projectId = "", onCreated, files = [] })
   const relevant = area(files.join("\n"), { placeholder: "One path per line" });
   const allowed = area("", { placeholder: "One path or pattern per line, for example src/** (empty: whole project)" });
   const guarded = area("", { placeholder: "One path or pattern per line, for example migrations/**" });
-  const command = h("input", { placeholder: "python -m pytest -q (empty: suggested after the project was read)" });
+  const command = h("input", { placeholder: "python -m pytest -v (empty: suggested after the project was read)" });
   const quick = h("input", { type: "checkbox" });
   const format = select([{ value: "auto", label: "automatic" }, { value: "blocks", label: "only changed places" }, { value: "whole", label: "whole files (small models)" }], "auto");
   const found = h("div");
@@ -363,7 +371,7 @@ export class RunPanel {
     const answered = () => Object.fromEntries(questions.filter(([, i]) => i.value.trim()).map(([n, i]) => [n.id, i.value]));
     const ignore = h("input", { type: "checkbox" });
     const assumptions = r.notes.filter((n) => n.kind === "assumption");
-    const command = h("input", { value: a.data.command || "", placeholder: "python -m pytest -q", "aria-label": "Test command" });
+    const [command, commandHint] = commandInput(a, "Test command");
     const baseline = h("input", { type: "checkbox", disabled: !a.data.can_execute });
     const note = area("", { rows: 2, "aria-label": "Remark", placeholder: "Remark for the model (optional)" });
     if (r.kind === "review") {
@@ -380,7 +388,7 @@ export class RunPanel {
       stepsEl,
       h("button", { class: "link", onclick: () => { steps.push({ title: "", description: "", kind: "code", files: [], depends_on: [] }); touched(); draw(); } }, "+ Add a step"),
       chosen.length ? h("div", {}, h("h4", {}, "Acceptance criteria suggested by the model"), ...chosen.map(([c, t]) => h("div", {}, h("label", { class: "inline" }, c, t)))) : null,
-      h("h4", {}, "Tests"), h("label", {}, "Command", command),
+      h("h4", {}, "Tests"), h("label", {}, "Command", command), commandHint,
       h("label", { class: "inline" }, baseline, "Run it once now, before any change, to know what already fails"),
       a.data.can_execute ? null : h("p", { class: "muted small" }, "Running commands is disabled on this server. The agent can still plan and propose; results will be marked as not verified."),
       note,
@@ -407,7 +415,7 @@ export class RunPanel {
     const boxes = new Map(a.patch.files.map((f) => [f.path, h("input", { type: "checkbox", checked: true, title: "Accept this file", "aria-label": `Accept ${f.path}`, onclick: (e) => e.stopPropagation() })]));
     const warnings = a.data.warnings || [];
     const seen = h("input", { type: "checkbox" });
-    const command = h("input", { value: a.data.command || "", placeholder: "python -m pytest -q", "aria-label": "Test command" });
+    const [command, commandHint] = commandInput(a, "Test command");
     const note = area("", { rows: 2, "aria-label": "Remark", placeholder: "Remark for the next steps (optional)" });
     const accept = (run) => {
       const all = [...boxes].every(([, b]) => b.checked);
@@ -433,7 +441,7 @@ export class RunPanel {
       a.needs_confirmation.length ? h("label", { class: "inline" }, seen, "I have looked at these warnings and accept them") : null,
       fileDiffs(a.patch.files, { open: !this.compact, extra: controls }), mark,
       h("p", { class: "muted small" }, "Accepted changes go to the working copy of this run, not to your project."),
-      h("label", {}, "Test command", command), note,
+      h("label", {}, "Test command", command), commandHint, note,
       h("div", { class: "row wrap" },
         h("button", { class: a.data.can_execute ? "primary" : "", disabled: !a.data.can_execute, title: a.data.can_execute ? "" : "Running commands is disabled on this server", onclick: () => accept(true) }, "Accept and run this command"),
         h("button", { class: a.data.can_execute ? "" : "primary", onclick: () => accept(false) }, "Accept without running")),
@@ -442,10 +450,10 @@ export class RunPanel {
 
   runCard() {
     const a = this.run.approval;
-    const command = h("input", { value: a.data.command || "", "aria-label": "Command" });
+    const [command, commandHint] = commandInput(a, "Command");
     const why = { baseline: "To know what fails before any change.", step: "To test the change of this step.", final: "To test the complete change." }[a.data.purpose] || "";
     return h("section", { class: "card decision" }, h("h3", {}, "Run this command?"), h("p", {}, why, this.run.reason ? ` (${this.run.reason})` : ""),
-      h("label", {}, "Command", command), h("p", { class: "muted small" }, "It runs in an isolated container without network, on a copy that is thrown away."),
+      h("label", {}, "Command", command), commandHint, h("p", { class: "muted small" }, "It runs in an isolated container without network, on a copy that is thrown away."),
       h("div", { class: "row" }, h("button", { class: "primary", onclick: () => this.decide("approve", { command: command.value }) }, "Run it"),
         h("button", { onclick: () => this.decide("reject") }, "Do not run it")));
   }

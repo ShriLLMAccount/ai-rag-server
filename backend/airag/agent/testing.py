@@ -107,8 +107,8 @@ def runner_of(command: str) -> str:
 
 
 def detailed(command: str) -> str:
-    """The command as the application proposes it: a plain pytest call also names every test, so that a missing or
-    skipped test can be noticed. Commands with other options stay as they are."""
+    """The form of a plain pytest call that also names every test, so that a missing or skipped test can be noticed.
+    It is offered next to the command, never put in its place. Commands with other options stay as they are."""
     try:
         words = shlex.split(command)
     except ValueError:
@@ -538,6 +538,15 @@ class TestShape:
 def _shape(tree: ast.Module) -> dict[str, TestShape]:
     out: dict[str, TestShape] = {}
 
+    # test_a.__test__ = False: pytest then leaves this test out
+    unwanted = {
+        t.value.id
+        for node in tree.body
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant) and not node.value.value
+        for t in node.targets
+        if isinstance(t, ast.Attribute) and t.attr == "__test__" and isinstance(t.value, ast.Name)
+    }
+
     def off(body: list[ast.stmt]) -> bool:
         """pytestmark = pytest.mark.skip, a skip() outside of a test, __test__ = False: these switch off everything around them."""
         for node in body:
@@ -563,7 +572,9 @@ def _shape(tree: ast.Module) -> dict[str, TestShape]:
     def visit(body: list[ast.stmt], prefix: str, skipped: bool) -> None:
         skipped = skipped or off(body)
         for node in body:
-            marks = any(_SKIP.search(ast.unparse(d)) for d in getattr(node, "decorator_list", []))
+            marks = any(_SKIP.search(ast.unparse(d)) for d in getattr(node, "decorator_list", [])) or (
+                not prefix and getattr(node, "name", "") in unwanted
+            )
             if isinstance(node, ast.ClassDef):
                 visit(node.body, f"{prefix}{node.name}::", skipped or marks)
             elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name.startswith("test"):

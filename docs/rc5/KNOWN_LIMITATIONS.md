@@ -9,9 +9,10 @@ Limits from earlier versions still apply: [../KNOWN_ISSUES.md](../KNOWN_ISSUES.m
    model into a good programmer. Measured with small local models only: [CODING_EVALUATION.md](CODING_EVALUATION.md).
 2. **"Tests passed" means that these tests passed.** If the project's tests do not cover the mistake, a wrong change is shown as verified. The evaluation counts how often.
 3. **Python is understood best.** Symbols, imports and calls come from the syntax tree for Python and from patterns for JavaScript, TypeScript, Go, Rust, Java and others.
-   Checks for removed definitions and weakened tests exist only for Python; syntax checks for Python, JSON and TOML.
-4. **Test results are read in detail for pytest and unittest.** For other tools the exit code decides, with counts where their summary is recognised. Then a test that
-   silently disappears may go unnoticed.
+   Weakened tests are compared exactly in Python and by counting in JavaScript, Go, Rust and Java. Checks for removed definitions exist only for Python; syntax checks for
+   Python, JSON and TOML. Methods of TypeScript classes are listed as functions.
+4. **Test results are read in detail for pytest and unittest.** For other tools the exit code decides, together with the numbers in their summary (node, jest, vitest, mocha, go, cargo,
+   ctest, maven). A test that silently disappears may then go unnoticed. Output in a form that is not known counts as *not verified*.
 5. **No dependencies are installed.** The sandbox has no network. What the tests need must be in the sandbox image (`sandbox/Dockerfile`).
 6. **One run works at a time** by default. Two runs on the same project do not see each other's changes; the second to finish is told about files that changed.
 7. **Changes are text.** Binary files are copied and can be deleted, not created or changed. Renaming is a deletion and a new file.
@@ -33,6 +34,13 @@ Limits from earlier versions still apply: [../KNOWN_ISSUES.md](../KNOWN_ISSUES.m
 
 16. Benchmark tasks are small and invented, and were written by the same author as the agent. Real projects are larger and less tidy.
 17. No external provider, notebook service, GPU or the target laptop was used. All times are from a cloud container with four virtual CPUs.
+
+## Added after the engineering review
+
+18. **A cancel in the moment in which a review starts** ends the review, but one request that had already begun is still sent.
+19. **A long specification does not fit into a small context window.** The parts that share words with the task are chosen by simple rules, everything that is missing is named, and the model
+    can ask for it. Whether it asks is up to the model.
+20. **Recognition of secrets follows patterns.** A password in ordinary words ("the password is blue horse") is not recognised in a task or file.
 
 ## Designed, not built: documentation research
 

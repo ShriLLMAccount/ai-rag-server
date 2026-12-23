@@ -85,6 +85,9 @@ class LocalRunner(SandboxBackend):
         yield {"type": "started", "container": "local-" + spec.execution_id}
         if self.gate is not None:
             await self.gate.wait()
+            if spec.execution_id in self.killed:
+                yield {"type": "exit", "status": "cancelled", "exit_code": 137}
+                return
         cmd = spec.argv[-1].replace("python ", f"{sys.executable} ", 1)
         r = await asyncio.to_thread(
             subprocess.run,
@@ -100,6 +103,8 @@ class LocalRunner(SandboxBackend):
 
     async def kill(self, execution_id: str) -> None:
         self.killed.append(execution_id)
+        if self.gate is not None:  # a killed container ends at once
+            self.gate.set()
 
 
 class Harness:

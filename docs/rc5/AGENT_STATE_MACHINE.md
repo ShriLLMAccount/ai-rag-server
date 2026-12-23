@@ -9,7 +9,7 @@ person can do). A run is one row in `agent_runs`; `agent_events` keeps every cha
 | `ANALYZING` | application | working copy, repository map, test command | `PLANNING` |
 | `PLANNING` | model | one bounded request for a plan (or a fixed one-step plan) | `AWAITING_PLAN_APPROVAL` |
 | `AWAITING_PLAN_APPROVAL` | **person** | approve, edit steps, answer questions, ask for another plan | `READY`, `TESTING` (tests before the change), `PLANNING` |
-| `READY` | application | choose the next step whose predecessors are finished | `GENERATING`, `REVIEWING`, `AWAITING_EXECUTION_APPROVAL`, `AWAITING_FINAL_APPROVAL` |
+| `READY` | application | choose the next step whose predecessors are finished; judge the last test run again if it is still valid | `GENERATING`, `ANALYZING_FAILURE`, `REVIEWING`, `AWAITING_EXECUTION_APPROVAL`, `AWAITING_FINAL_APPROVAL` |
 | `GENERATING` | model | write the change for one step; may ask to read files | `AWAITING_PATCH_APPROVAL`, `READY` |
 | `AWAITING_PATCH_APPROVAL` | **person** | accept all or some files, edit, reject with a reason | `TESTING`, `AWAITING_EXECUTION_APPROVAL`, `READY`, `GENERATING`, `REPAIRING` |
 | `AWAITING_EXECUTION_APPROVAL` | **person** | allow or refuse one command | `TESTING`, `READY` |
@@ -61,11 +61,14 @@ report as not verified.
 | request to a **local** model (restart or broken connection) | counted, marked `interrupted`, sent again |
 | request to **any other** provider | counted; the run stops and a person decides, because the work may have been done and charged. An error *before* the first word (busy, rate limit) is repeated at most twice |
 | half an answer received | never used, also if its first part looks complete |
-| applying a change | `PatchService` finishes or undoes it; the run reads the stored status and never applies twice |
+| applying a change | `PatchService` finishes or undoes it; the run reads the stored status and never applies twice. If the change was not applied, the same decision is asked again |
 | tests running | result unknown; the command needs a new approval |
+| test result there, not yet judged | judged after the restart, from the stored output |
+| taking over your changes | finished at the start, then the tests are asked for again |
+| the working copy is gone (backup restored without workspaces) | the run says so and can be cancelled; it never looks as if files had been deleted |
 | command approved but not yet started | started once |
 | review running | found again by its id |
 | notebook job open | still valid until it expires, then replaced by a new one |
 | result cannot be stored (disk full) | if at least the stop can be stored: `internal_error`. Otherwise the run keeps its last stored state, rests 30 seconds, and the open request is treated as after a restart |
 
-Tests: `tests/unit/test_agent_parts.py`, `tests/integration/test_agent_recovery.py`, `test_agent_faults.py`, `test_agent_runs.py`.
+Tests: `tests/unit/test_agent_parts.py`, `tests/integration/test_agent_recovery.py`, `test_agent_faults.py`, `test_agent_runs.py`, `test_rc5_review_state.py`.

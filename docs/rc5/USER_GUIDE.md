@@ -14,7 +14,8 @@ For people who use the application. How it works inside: [ARCHITECTURE.md](ARCHI
 **Start.** *Agent → New run*, or the *Agent* tab next to the editor on the *Code* page. Describe the result you want, not the way there. Useful additions:
 
 * **Import a specification**: a Markdown file, for example one that you prepared with another AI. The application reads headings, requirements, acceptance
-  criteria and named files without a model and shows what it found; you decide which of them become criteria. The text is stored word for word.
+  criteria and named files without a model and shows what it found; you decide which of them become criteria. The text is stored word for word. If it is too long for the model's
+  context window, the plan names what the model did not see.
 * **Acceptance criteria**: one per line. They are part of every request. You tick them off at the end; nobody else does.
 * **Files and restrictions**: what may be changed and what must not. This is enforced, not just asked for.
 * **Test command**: suggested if the project shows it.
@@ -43,6 +44,7 @@ The page says why and offers what helps. The most frequent cases:
 | corrections used up, same failure again | a hint in one sentence ("the rounding happens in `money.py`"), then continue. Small models profit a lot from this |
 | answers could not be used | another model, or a smaller step. Models under about 3 billion parameters often fail here |
 | context too small | fewer files in the step, a larger context window |
+| the model says that nothing has to be changed | agree, or say what is missing |
 | budget | look at what was used, then raise the limit |
 | your files changed meanwhile | *Take my changes over into this run*; nothing of yours is overwritten |
 

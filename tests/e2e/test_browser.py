@@ -22,7 +22,7 @@ from airag.api.app import create_app
 from airag.core.context import build_context
 from airag.providers.base import ChatRequest, ErrorCode, ProviderError
 from conftest import TEST_PASSWORD, make_settings
-from fixtures.agent_harness import FIX, PLAN, WRONG, Harness
+from fixtures.agent_harness import CALC, FIX, PLAN, WRONG, Harness
 from fixtures.scripted_provider import install
 from fixtures.servers import LiveServer
 
@@ -117,3 +117,16 @@ def test_agent_walkthrough(tmp_path: Path) -> None:
             PLAN.replace("discounted subtracts the number instead of a percentage", "the second plan"), first_token_delay_s=0.5)
     h.project()
     _walk(ctx, SCRIPT.with_name("agent_walk.cjs"), tmp_path / "screenshots")
+
+
+@pytest.mark.skipif(not _playwright_available(), reason="Node.js Playwright is not available")
+def test_agent_edges_walkthrough(tmp_path: Path) -> None:
+    """Findings of the engineering review of RC5 in the interface (docs/rc5/ENGINEERING_REVIEW.md)."""
+    ctx = build_context(make_settings(tmp_path))
+    ctx.auth.create_user("admin", TEST_PASSWORD, is_admin=True)
+    h = Harness(ctx)
+    h.model(ProviderError(ErrorCode.BAD_REQUEST, "scripted outage", retryable=False))
+    h.model(PLAN, FIX.replace("price * percent / 100", "price * percent / 100  # \u202e", 1), name="other")
+    slow = CALC["tests/test_prices.py"].replace("def test_total", "def test_slow():\n    import time\n\n    time.sleep(3)\n\n\ndef test_total", 1)
+    h.project({**CALC, "tests/test_prices.py": slow})
+    _walk(ctx, SCRIPT.with_name("agent_edges_walk.cjs"), tmp_path / "screenshots")

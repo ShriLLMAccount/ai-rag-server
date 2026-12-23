@@ -223,7 +223,9 @@ def _python(tree: ast.Module, text: str, f: FileMap) -> None:
             elif isinstance(node, ast.Assign | ast.AnnAssign) and inside != "function":
                 for t in node.targets if isinstance(node, ast.Assign) else [node.target]:
                     if isinstance(t, ast.Name):
-                        line = (text_lines[node.lineno - 1] if node.lineno <= len(text_lines) else "").strip()
+                        if node.lineno not in shown:  # one line can hold a thousand names
+                            line = text_lines[node.lineno - 1] if node.lineno <= len(text_lines) else ""
+                            shown[node.lineno] = redact(line.strip())[0][:160]
                         f.symbols.append(
                             Symbol(
                                 t.id,
@@ -231,13 +233,14 @@ def _python(tree: ast.Module, text: str, f: FileMap) -> None:
                                 "field" if inside == "class" else "constant",
                                 node.lineno,
                                 node.end_lineno or node.lineno,
-                                redact(line)[0][:160],
+                                shown[node.lineno],
                             )
                         )
             elif isinstance(node, ast.If | ast.Try | ast.With):
                 visit([x for x in ast.iter_child_nodes(node) if isinstance(x, ast.stmt)], prefix, inside)
 
     text_lines = text.split("\n")
+    shown: dict[int, str] = {}
     visit(tree.body, "", "")
     spans = sorted((s.line, s.end_line, s.qualname) for s in f.symbols if s.kind in ("function", "method", "class"))
     for node in ast.walk(tree):
