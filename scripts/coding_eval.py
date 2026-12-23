@@ -142,7 +142,7 @@ class Bench:
             "AIRAG_DATA_DIR": str(self.tmp / "data"), "AIRAG_LOG_LEVEL": "ERROR", "AIRAG_SANDBOX__BACKEND": "docker"}))
         if not self.ctx.db.scalar("SELECT id FROM users LIMIT 1"):
             self.ctx.auth.create_user("bench", "synthetic-password-1234")
-            model = {"id": self.a.model, "context_window": self.a.context, "max_output_tokens": self.a.answer, **json.loads(self.a.model_config)}
+            model = {"id": self.a.model, "context_length": self.a.context, "max_output_tokens": self.a.answer, **json.loads(self.a.model_config)}
             self.ctx.providers.upsert(ProviderConfig(
                 id="model", kind="openai_compatible", display_name="model", locality="local", base_url=self.a.llm_url,
                 approved_classifications=["public", "private"], config={"timeout_s": 1800, "models": [model], "default_model": self.a.model}))
@@ -468,7 +468,7 @@ def summarise(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "solved, but a step was left out": sum(r["left_out"] > 0 for r in solved),
         "wrong result": sum(r["outcome"] == "wrong" for r in rows), "gave up or unusable": sum(r["outcome"] in ("gave up", "unusable answer") for r in rows),
         "tests passed, but wrong": sum(r["claims_verified"] and r["outcome"] != "solved" for r in rows),
-        "change applied": sum(r["applied"] for r in rows), "own tests broken": sum(not r["own"] for r in rows),
+        "change applied": sum(r["applied"] for r in rows), "own tests of the project fail afterwards": sum(not r["own"] for r in rows),
         "with unnecessary files": sum(bool(r["unnecessary"]) for r in rows),
         "with tests that were not asked for": sum(bool(r.get("extra_tests")) for r in rows), "refused answers": sum(len(r["refused_answers"]) for r in rows),
         "asked when it had to": f"{sum(r['asked'] > 0 for r in asks)} of {len(asks)}", "asked without need": sum(r["asked"] > 0 for r in rows if r["expect"] != "ask"),

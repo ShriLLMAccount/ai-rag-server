@@ -217,3 +217,15 @@ now in the user guide, because it would hurt on a computer with 16 GB.
 
 **A right test, corrected twice.** In one task the model's test was right and its code wrong, and both corrections changed only the test, although the request had named the code as well. If a correction
 changed only tests and they still fail, the next one says so and names the files to look at.
+
+## 9. Held-out tasks
+
+**Decision before the run**, from development tasks only: the planned mode, unchanged defaults, commit `24faa29`, one run. The scripted perfect model solved 18 of 18 with it. Nothing in the program was
+changed because of a held-out result.
+
+**The run.** Granite 4.1 3B, all 24 tasks, agent and single request. It took more than four hours. A time limit of the development environment stopped it twice between tasks; the task that was running began
+anew, before its result was known. The machine was sometimes a third slower than at the start, although nothing else ran on it. So requests and tokens are the numbers to compare, not minutes.
+
+**A setting without effect.** The benchmark gave the model's context as `context_window`, and so did the user guide. The name is `context_length`; the other one was ignored without a word, and the default (8,192)
+applied, which was the intended size. The largest request had 3,092 tokens, so no result depends on it. A second setting in the wrong place cost a start with another model.
+*Diagnose* now names settings of a model that nothing reads.

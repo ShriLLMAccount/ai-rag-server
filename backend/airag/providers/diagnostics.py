@@ -112,6 +112,9 @@ async def diagnose(provider: Provider, *, model: str | None = None, generate: bo
         steps.append(Step("model_availability", "info", f"{chosen!r} is taken from configuration"))
     else:
         steps.append(_skip("model_availability", "discovery did not succeed"))
+    if chosen and (unused := provider.cfg.unused_settings(chosen)):
+        steps[-1].detail += (f". Without effect in the entry of this model: {', '.join(unused)[:300]} (known are "
+                             f"{', '.join(provider.cfg.MODEL_SETTINGS[1:])}; settings of the server's request belong into generation)")
 
     # -- generation + streaming + usage (one tiny real request) ------------------------------------------------------
     if not generate:

@@ -66,7 +66,8 @@ run it in a notebook that you start yourself, and import the result. That costs 
 ## A local model on the same computer
 
 llama.cpp's server keeps old prompts in memory, up to 8 GB by default. On a computer with 16 GB start it with a small limit and one slot, for example
-`llama-server -m model.gguf -c 16384 -np 1 --cache-ram 256`. The context of the server should not be smaller than the `context_window` of the model in the provider's configuration.
+`llama-server -m model.gguf -c 16384 -np 1 --cache-ram 256`. The context of the server (`-c`) should not be smaller than the `context_length` of the model in the provider's configuration.
+*Diagnose* names settings of a model that have no effect, for example a misspelled one.
 
 ## Native tool calls
 

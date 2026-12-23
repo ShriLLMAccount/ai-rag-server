@@ -309,11 +309,17 @@ class ProviderConfig:
         models = self.models
         return str(models[0]["id"]) if models else ""
 
+    MODEL_SETTINGS = ("id", "name", "context_length", "num_ctx", "max_output_tokens", "capabilities", "generation", "vision", "native_tools")
+
     def model_settings(self, model: str) -> dict[str, Any]:
         for m in self.models:
             if m.get("id") == model:
                 return dict(m)
         return {}
+
+    def unused_settings(self, model: str) -> list[str]:
+        """Keys in the entry of a model that nothing reads, for example ``context_window`` instead of ``context_length``."""
+        return sorted(str(k) for k in self.model_settings(model) if k not in self.MODEL_SETTINGS)
 
 
 class Provider(abc.ABC):
