@@ -477,6 +477,21 @@ async def test_a_right_test_that_finds_an_earlier_mistake_leads_to_the_code(h: H
     assert run["state"] == "AWAITING_FINAL_APPROVAL" and run["result"]["verified"], run["reason"]
 
 
+async def test_a_function_that_the_model_dropped_is_shown_again(h: Harness) -> None:
+    """A small model writes a file anew and forgets a function in it. The file as it is then does not show what is missing."""
+    files = {**CALC, "calc/cart.py": "from calc.prices import total\n\n\ndef pay(prices):\n    return total(prices)\n"}
+    short = 'SUMMARY: s\n<<<FILE calc/prices.py\n"""Small price library."""\n\n\ndef discounted(price, percent):\n    return price - price * percent / 100\nFILE>>>\n'
+    m = h.model(PLAN, short, short, short)
+    run = await h.go(await h.settle(h.create(h.project(files))), command=TEST_COMMAND)
+    assert run["state"] == "AWAITING_PATCH_APPROVAL" and "no longer contains total, which calc/cart.py, tests/test_prices.py still use." in m.prompt_text(2)
+    warned = [w["text"] for w in run["approval"]["data"]["warnings"] if w["code"] == "removed"]
+    assert warned == ["calc/prices.py: no longer defines total, which calc/cart.py, tests/test_prices.py still use"], "the person sees it as well"
+    await h.go(run, **RUN, acknowledge=True)
+    asked = m.prompt_text(3)
+    part = asked.split("## Removed by an earlier change of this run")[1].split("\n## ")[0]
+    assert "def total(prices):" in part and "sum(" in part and "def discounted" not in part
+
+
 async def test_a_plan_without_tests_gets_a_step_that_writes_them(h: Harness) -> None:
     m = h.model(PLAN, FIX, "SUMMARY: s\n<<<EDIT tests/test_prices.py\n<<<<<<< SEARCH\n    assert discounted(200, 10) == 180\n=======\n    assert discounted(200, 10) == 180\n    assert discounted(200, 0) == 200\n>>>>>>> REPLACE\nEDIT>>>\n")
     run = await h.settle(h.create(h.project(), add_tests=True))

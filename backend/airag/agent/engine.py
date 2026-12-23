@@ -1147,6 +1147,7 @@ class Engine:
                     expected_files=loads(item["files_json"], []),
                     insist=insisted,
                     already=already,
+                    used_by=lambda p, name: self.briefing.used_by(run["copy_id"], p, name),
                 )
                 if (
                     not guarded

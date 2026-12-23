@@ -13,7 +13,7 @@ from . import testing
 from .context import Part, data_block, excerpt
 from .memory import KINDS as MEMORY_KINDS
 from .memory import ProjectMemory
-from .repomap import Graph, RepoMap, stems
+from .repomap import Graph, RepoMap, analyze, stems
 
 SMALL_FILE_LINES = 160
 EXCERPT_LINES = 120  # of the definitions that share words with a task, if it does not name any
@@ -486,8 +486,31 @@ class Briefing:
             step += "\n\nThe user looked at your earlier change and said:\n" + "\n".join(
                 f"- {r['text']}" for r in said
             )
+        if result is not None and (lost := self._lost(run, result)):
+            parts.append(lost)
         parts.append(Part("step", "Current step", step, required=True))
         return parts, targets
+
+    def used_by(self, project_id: str, path: str, name: str) -> list[str]:
+        """Files that import this file and mention the name."""
+        users = self.repo.graph(project_id).imported_by.get(path, set())
+        return sorted({r["path"] for r in self.repo.references(project_id, name, 500) if r["path"] in users})
+
+    def _lost(self, run: dict[str, Any], result: testing.Result) -> Part | None:
+        """Definitions that this run removed and that the failing tests name. The files as they are now do not show what is missing."""
+        said = set(re.findall(r"\w+", "\n".join(f"{f.test} {f.message} {f.excerpt}" for f in result.failures[:10])[:20_000]))
+        found: list[str] = []
+        rows = self.db.query("SELECT path, content FROM agent_base_files WHERE run_id=? AND content IS NOT NULL AND sha256!='' ORDER BY path", (run["id"],))
+        for r in rows:
+            now = analyze(r["path"], self.text_of(run["copy_id"], r["path"]) or "")
+            there = {s.qualname for s in now.symbols}
+            lines = redact(r["content"])[0].split("\n")
+            gone = [s for s in analyze(r["path"], r["content"]).symbols if s.qualname not in there and s.name in said and s.kind in ("function", "class", "method")]
+            found += [f"{r['path']}, line {s.line}:\n" + "\n".join(lines[s.line - 1 : min(s.end_line, s.line + 59)]) for s in gone]
+        if not found:
+            return None
+        body, _ = data_block("original text", "\n\n".join(found[:4]))
+        return Part("removed", "Removed by an earlier change of this run, and still needed by the failing tests", body, rank=1)
 
     def _made(self, run: dict[str, Any], graph: Graph, tests: set[str]) -> list[str]:
         """Files other than tests that this run changed and that these tests use, directly or through other files."""

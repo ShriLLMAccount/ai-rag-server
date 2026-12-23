@@ -250,13 +250,13 @@ async def clients(lab: Lab, quick: bool) -> dict[str, Any]:
     h = lab.harness()
     h.model(PLAN, first_token_delay_s=60)
     run = h.create(h.project())
+    lab.ctx.api_limiter.limit = 10**9  # more requests than a person's pages would send
     app = create_app(lab.ctx, background=True)
     out: dict[str, Any] = {}
     with LiveServer(app) as srv:
         async with httpx.AsyncClient(base_url=srv.url, timeout=30, limits=httpx.Limits(max_connections=64)) as c:
             r = await c.post("/api/auth/login", json={"username": "alice", "password": "correct-horse-battery-staple"})
             c.headers["X-CSRF-Token"] = r.json()["csrf_token"]
-            lab.ctx.settings.api_rate_per_minute = 10**9
             for users in (1, 20):
                 took: list[float] = []
 

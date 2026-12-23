@@ -123,12 +123,13 @@ def check(
     expected_files: list[str] | None = None,
     insist: bool = False,
     already: dict[str, tuple[int, int]] | None = None,
+    used_by: Callable[[str, str], list[str]] = lambda path, name: [],
 ) -> Checked:
     """Work out the new text of every file and look for problems.
 
     ``current(path)`` gives a file's text, or ``None``; it raises ``PatchError`` for binary files. ``insist``: the model was
     told about dropped definitions and answered the same again, so a person decides. ``already``: lines added and removed by
-    earlier changes of this run, per file, for the limits.
+    earlier changes of this run, per file, for the limits. ``used_by(path, name)``: other files that use a definition.
     """
     out = Checked()
     old: dict[str, str | None] = {}
@@ -182,7 +183,7 @@ def check(
         ):
             continue
         out.edits[path] = text
-        _look(path, before, text, out, insist)
+        _look(path, before, text, out, insist, lambda n, p=path: [f for f in used_by(p, n) if f not in new])
     if not out.edits and not out.errors:
         out.errors.append(IDENTICAL)
     _limits(old, out, bounds, already or {})
@@ -252,7 +253,7 @@ def _cost(a: list[str], b: list[str]) -> int:
     return sum(n * y[ln] for ln, n in x.items()) + len(a) + len(b)
 
 
-def _look(path: str, before: str | None, text: str | None, out: Checked, insist: bool) -> None:
+def _look(path: str, before: str | None, text: str | None, out: Checked, insist: bool, used_by: Callable[[str], list[str]]) -> None:
     lang = language_of(path)
     if text is None:
         out.warn("deletes", f"{path} is deleted")
@@ -287,11 +288,13 @@ def _look(path: str, before: str | None, text: str | None, out: Checked, insist:
                     )
             elif lost:
                 names = ", ".join(sorted(lost)[:12])
-                if insist or len(lost) * 4 < len(had_names) and len(lost) <= 2:
-                    out.warn("removed", f"{path}: no longer defines {names}")
+                users = sorted({f for n in sorted(lost)[:12] for f in used_by(n)})
+                needed = f", which {', '.join(users[:4])} still {'uses' if len(users) == 1 else 'use'}" if users else ""
+                if insist or len(lost) * 4 < len(had_names) and len(lost) <= 2 and not users:
+                    out.warn("removed", f"{path}: no longer defines {names}{needed}")
                 else:
                     out.errors.append(
-                        f"{path}: your version no longer contains {names}. Keep everything that is not part of the change; an EDIT block is"
+                        f"{path}: your version no longer contains {names}{needed}. Keep everything that is not part of the change; an EDIT block is"
                         " safer for this file. If it has to go, propose the same again and explain it in SUMMARY"
                     )
         if contains_secret(text) and not (before and contains_secret(before)):
