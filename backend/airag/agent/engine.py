@@ -1077,7 +1077,7 @@ class Engine:
                 continue
             try:
                 await self._converse(
-                    run, item, role, system, built, targets, answer=answer, room=room, known=known, graph=graph
+                    run, item, role, system, built, targets, answer=answer, room=room, known=known | set(self._named(item)), graph=graph
                 )
                 return
             except ContextTooSmall as exc:  # the provider counted differently

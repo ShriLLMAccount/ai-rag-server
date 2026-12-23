@@ -207,3 +207,10 @@ model; or no test looks at anything new, so only that nothing else broke. (`veri
 
 **Is a plan worth it?** With Granite 4.1 3B the agent solved 8 of 18 development tasks and one single request with all files solved 7. The plan costs requests and loses details of the task on the way.
 So the one-step plan that the page already offered for small tasks also gets a step for tests, and is measured as a third variant (`coding_eval.py run --one-step`).
+
+**Right answers, wrong marks.** A repeated task failed five times in a row with a correct file, because the model ended it with `DATA>>}>` instead of `FILE>>>`. All 200 recorded answers of the
+development tasks were read again: 23 were unusable, 17 of them only because of the marks at the start or end of a file. Three more spellings are understood now; 194 are usable, and none that was
+usable before is read differently, except that a second file which had been ignored without a word is no longer lost. The comparison with a single request uses the same code.
+
+**Memory of llama.cpp.** After four hours the model server had grown to 13 GB and generated a quarter slower: it keeps old prompts, up to 8 GB by default. `--cache-ram 256` prevents it. This is
+now in the user guide, because it would hurt on a computer with 16 GB.

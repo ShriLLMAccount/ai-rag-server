@@ -63,6 +63,11 @@ approved is not offered, and is refused if the classification becomes stricter l
 With a provider of the kind `batch_export` ([rc3/BATCH_WORKFLOW.md](../rc3/BATCH_WORKFLOW.md)) every request becomes a file. The run waits; you download the job,
 run it in a notebook that you start yourself, and import the result. That costs one round trip for each request, so use *Small task* or few steps.
 
+## A local model on the same computer
+
+llama.cpp's server keeps old prompts in memory, up to 8 GB by default. On a computer with 16 GB start it with a small limit and one slot, for example
+`llama-server -m model.gguf -c 16384 -np 1 --cache-ram 256`. The context of the server should not be smaller than the `context_window` of the model in the provider's configuration.
+
 ## Native tool calls
 
 For OpenAI-compatible servers with reliable tool calls, add to the provider's configuration:

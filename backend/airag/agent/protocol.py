@@ -465,7 +465,7 @@ def parse_answer(text: str, *, known_paths: set[str] | None = None, finish_reaso
         ans.errors.append("the answer is too long")
         text = text[:MAX_ANSWER_CHARS]
     text = strip_thinking(text)
-    blocks, rest, _ = change_blocks(text)
+    blocks, rest, _ = change_blocks(text, known_paths or ())
     whole: set[str] = set()
     for b in blocks:
         if not b.closed:  # without a length limit the model just forgot the end mark; the checks see what is missing

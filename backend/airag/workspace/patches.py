@@ -20,7 +20,7 @@ import difflib
 import json
 import re
 import shutil
-from collections.abc import Iterator, Sequence
+from collections.abc import Container, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -255,8 +255,8 @@ Edit = tuple[str, str] | tuple[str, str, list[tuple[str, str]]]
 _KIND = re.compile(r"<<<[ \t]*(FILE|EDIT|DELETE)(?=[ \t:])")
 # DATA>>> is how files are ended when the agent shows them; small models copy it. It never stands in a shown text itself.
 _CLOSE = re.compile(r"(?:<<<[ \t]*)?(?:(?:END[ _]?)?(?:FILE|EDIT)|END|DATA)[ \t]*>>>")
-# Only looked for in a block without a proper end mark: </FILE>, FILE>>, >>>FILE, <<<FILE>>>, FILE>>>. or just >>>
-_CLOSE_LIKE = re.compile(r"(?:<{0,3}/?(?:END[ _]?)?(?:FILE|EDIT)[ \t]*>{1,4}|>>>[ \t]*(?:/?(?:END[ _]?)?(?:FILE|EDIT))?)\.?")
+# Only looked for in a block without a proper end mark: </FILE>, FILE>>, >>>FILE, <<<FILE>>>, FILE>>>. DATA>>}> or just >>>
+_CLOSE_LIKE = re.compile(r"(?:(?:<{0,3}/?(?:END[ _]?)?(?:FILE|EDIT)|DATA[ \t]*>)[ \t]*>[>})\]]{0,3}|>>>[ \t]*(?:/?(?:END[ _]?)?(?:FILE|EDIT))?)\.?")
 _SEARCH = re.compile(r"^[ \t]*<{5,9}[ \t]*(?:SEARCH|ORIGINAL|OLD|HEAD)\b")
 _SPLIT = re.compile(r"^[ \t]*={5,9}[ \t]*$")
 _REPLACE = re.compile(r"^[ \t]*>{5,9}[ \t]*(?:$|(?:REPLACE|UPDATED|NEW)\b)")
@@ -273,7 +273,7 @@ def _opens(ln: str) -> tuple[str, str] | None:
     m = _KIND.match(t)
     if not m:
         return None
-    path = t[m.end():].lstrip(" \t:").removesuffix(">>>").strip(" \t`*\"'")
+    path = t[m.end():].lstrip(" \t:").rstrip(" \t>").strip(" \t`*\"'")
     return (m.group(1), path) if 0 < len(path) <= 500 and "<" not in path and ">" not in path else None
 
 
@@ -295,12 +295,12 @@ def _named(ln: str) -> str:
     return t if _PATH.fullmatch(t) else ""
 
 
-def change_blocks(text: str) -> tuple[list[EditBlock], str, str]:
+def change_blocks(text: str, known: Container[str] = ()) -> tuple[list[EditBlock], str, str]:
     """``<<<FILE``, ``<<<EDIT`` and ``<<<DELETE`` blocks of a model's answer, in one pass over its lines.
 
     Returns the blocks, the text around them, and the path of a last block that has no end mark ("" if there is none).
     A block also ends where the next one begins. Search/replace parts with a file name on the line above and without the
-    ``<<<EDIT`` around them are understood, too.
+    ``<<<EDIT`` around them are understood, too, and ``FILE src/a.py`` without the ``<<<`` if that is one of the ``known`` files.
     """
     blocks: list[EditBlock] = []
     rest: list[str] = []
@@ -331,7 +331,8 @@ def change_blocks(text: str) -> tuple[list[EditBlock], str, str]:
             blocks.append(cur)
         cur, body, loose = None, [], False
 
-    for ln in text.replace("\r\n", "\n").split("\n"):    # not splitlines(): a form feed is no line end
+    lines = text.replace("\r\n", "\n").split("\n")      # not splitlines(): a form feed is no line end
+    for n, ln in enumerate(lines):
         if found := _opens(ln):
             finish(closed=False)
             kind, path = found
@@ -350,6 +351,9 @@ def change_blocks(text: str) -> tuple[list[EditBlock], str, str]:
                 path = cur.path if cur else ""
                 finish()
                 rest.append(path)              # the next part may follow without repeating the name
+        elif (ln.startswith(("FILE ", "FILE:")) and (path := _named(ln)) in known
+              and not _is_fence(next((x for x in lines[n + 1:n + 4] if x.strip()), "```"))):
+            cur = EditBlock(path, "write")
         elif _SEARCH.match(ln):
             name = next((x for x in reversed(rest[-3:]) if x.strip() and not _is_fence(x)), "")
             if path := _named(name):

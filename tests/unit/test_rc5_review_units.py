@@ -171,11 +171,28 @@ def test_c4_a_heading_made_of_equal_signs_is_no_separator() -> None:
     assert c.errors or c.edits["docs/index.rst"] == RST.replace("* a\n", "* a\n* b\n")
 
 
-@pytest.mark.parametrize("end", [">>>", "</FILE>", "FILE>>", "FILE>>>.", "<<<END>>>", "END FILE>>>", "DATA>>>", "FILE >>>"])
+@pytest.mark.parametrize("end", [">>>", "</FILE>", "FILE>>", "FILE>>>.", "<<<END>>>", "END FILE>>>", "DATA>>>", "FILE >>>", "DATA>>}>", "FILE>})", "DATA>>"])
 def test_c5_variants_of_the_end_mark_do_not_get_into_the_file(end: str) -> None:
     a = parse_answer(f"<<<FILE a.js\nconst a = 1;\n{end}\n\nThis adds the constant.\n", known_paths=set())
     assert not a.changes or a.changes[0]["content"] == "const a = 1;\n"
     assert a.changes or a.errors
+
+
+@pytest.mark.parametrize("start", ["<<<FILE a.py>>", "<<<FILE a.py>>>", "<<<FILE `a.py` >", "FILE: a.py", "FILE a.py"])
+@pytest.mark.parametrize("end", ["FILE>>>\n", "DATA>>>\n\nFILE\n", "DATA>>}>", ""])
+def test_the_start_of_a_file_is_recognised_although_it_is_written_differently(start: str, end: str) -> None:
+    a = parse_answer(f"SUMMARY: s\n\n{start}\nimport x\n\ny = 1\n{end}", known_paths={"a.py", "b.py"})
+    assert [(c["path"], c["content"]) for c in a.changes] == [("a.py", "import x\n\ny = 1\n")] and not a.errors
+    two = parse_answer(f"<<<FILE b.py\nz = 1\nDATA>>>\n\n{start}\ny = 1\n{end}", known_paths={"a.py", "b.py"})
+    assert [(c["path"], c["content"]) for c in two.changes] == [("b.py", "z = 1\n"), ("a.py", "y = 1\n")], "no file is lost without a word"
+
+
+def test_a_line_that_only_looks_like_a_start_is_none() -> None:
+    f = lambda t: parse_answer(t, known_paths={"a.py", "b.py"}).changes  # noqa: E731
+    assert f("FILE: c.py\nx = 1\n") == [] and f("The FILE a.py\nx = 1\n") == [] and f("FILE a.py and b.py\nx = 1\n") == []
+    assert f("FILE a.py\n") == [] and f("FILE a.py")  == []
+    assert [c["content"] for c in f("FILE: a.py\n```python\nx = 1\n```\n")] == ["x = 1\n"], "a code block is read as one"
+    assert [c["path"] for c in f("<<<FILE a.py\nFILE: b.py\nFILE>>>\n")] == ["a.py"], "inside a file it is text"
 
 
 def test_c5_a_missing_end_mark_does_not_put_prose_into_the_first_file() -> None:
