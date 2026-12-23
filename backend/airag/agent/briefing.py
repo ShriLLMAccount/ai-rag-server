@@ -399,6 +399,7 @@ class Briefing:
             for p in loads(r["files_json"], [])
             if p in graph.role
         ]
+        near += [p for p in self._changed(run) if p in graph.role]
         near += [q for p in targets[:4] for q in sorted(graph.imports.get(p, set()) | graph.imported_by.get(p, set()))]
         near += [p for p, _, _ in graph.rank(about, 6)]
         spare = min(NEAR_TOKENS, room // 6)
@@ -512,15 +513,18 @@ class Briefing:
         body, _ = data_block("original text", "\n\n".join(found[:4]))
         return Part("removed", "Removed by an earlier change of this run, and still needed by the failing tests", body, rank=1)
 
+    def _changed(self, run: dict[str, Any]) -> list[str]:
+        """Files that this run changed, the last one first."""
+        rows = self.db.query("SELECT files_json FROM patches WHERE project_id=? AND status='applied' ORDER BY rowid DESC", (run["copy_id"],))
+        return list(dict.fromkeys(f["path"] for r in rows for f in loads(r["files_json"], [])))
+
     def _made(self, run: dict[str, Any], graph: Graph, tests: set[str]) -> list[str]:
         """Files other than tests that this run changed and that these tests use, directly or through other files."""
         used, edge = set(tests), set(tests)
         for _ in range(3):
             edge = {q for p in edge for q in graph.imports.get(p, ())} - used
             used |= edge
-        rows = self.db.query("SELECT files_json FROM patches WHERE project_id=? AND status='applied' ORDER BY rowid DESC", (run["copy_id"],))
-        changed = dict.fromkeys(f["path"] for r in rows for f in loads(r["files_json"], []))
-        return [p for p in changed if graph.role.get(p) not in (None, "test", "docs") and (p in used or tests & set(graph.tests_for(p)))][:4]
+        return [p for p in self._changed(run) if graph.role.get(p) not in (None, "test", "docs") and (p in used or tests & set(graph.tests_for(p)))][:4]
 
     @staticmethod
     def failing(run: dict[str, Any]) -> testing.Result | None:

@@ -91,7 +91,7 @@ const SECRET = 'ghp_' + 'aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3zA5'; // synthetic, ha
     await until('Run this command?');
     await page.click('.decision button:has-text("Run it")');
     await until('Apply the result');
-    await page.waitForSelector('.info-box:has-text("Verified: this exact content was tested")');
+    await page.waitForSelector('.info-box:has-text("Exactly this content was tested, tests passed")');
   });
   await step('changes of the user are found at "Apply" and can be taken over (C-3, B-3)', async () => {
     await page.evaluate(async () => {
@@ -106,7 +106,7 @@ const SECRET = 'ghp_' + 'aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3zA5'; // synthetic, ha
     await until('Run this command?');
     await page.click('.decision button:has-text("Run it")');
     await until('Apply the result');
-    await page.waitForSelector('.info-box:has-text("Verified: this exact content was tested")');
+    await page.waitForSelector('.info-box:has-text("Exactly this content was tested, tests passed")');
     await page.click('button:has-text("Apply to the project")');
     await until('Applied to the project');
   });

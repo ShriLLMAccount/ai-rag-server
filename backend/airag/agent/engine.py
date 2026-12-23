@@ -701,7 +701,8 @@ class Engine:
             self._propose_plan(run, self._review_plan(run, opts), source="app", reason="a review changes no file")
             return
         if opts.get("skip_planning"):
-            self._propose_plan(run, self._simple_plan(run), source="app", reason="one step, as you asked")
+            plan = self._with_tests(run, self._simple_plan(run), opts)
+            self._propose_plan(run, plan, source="app", reason="one step, as you asked")
             return
         room, answer = self.window(run, "planner")
         known = {f["path"] for f in self.repo.files(run["copy_id"])}
@@ -767,8 +768,10 @@ class Engine:
 
     def _with_tests(self, run: dict[str, Any], plan: dict[str, Any], opts: dict[str, Any]) -> dict[str, Any]:
         """A plan without tests gets a step that writes some. Otherwise a wrong change passes, because no test looks at what is new."""
-        steps = plan["steps"]
+        steps, graph = plan["steps"], self.repo.graph(run["copy_id"])
         code = [f for s in steps if s["kind"] == "code" for f in s["files"] if role_of(f, language_of(f)) == "source"]
+        if not code and any(s["kind"] == "code" and not s["files"] for s in steps):
+            code = [p for p, _, _ in graph.rank(run["request_text"]) if graph.role[p] == "source"][:1]
         if (
             not opts.get("add_tests")
             or run["kind"] not in ("feature", "bugfix")
@@ -777,7 +780,6 @@ class Engine:
             or any(s["kind"] == "tests" or any(role_of(f, language_of(f)) == "test" for f in s["files"]) for s in steps)
         ):
             return plan
-        graph = self.repo.graph(run["copy_id"])
         found = [t for f in code for t in graph.tests_for(f)][:1]
         if not found:  # only for Python it is clear how a new test file has to look
             py = next((f for f in code if f.endswith(".py")), "")

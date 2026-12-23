@@ -19,7 +19,7 @@ A lightweight, self-hosted AI development platform that combines:
   approval, isolated test execution, Git).
 - **A coding agent** that works through a task or an imported specification in small steps: plan, change, tests,
   correction. You decide about the plan, every change, every command and the result; it works in a copy, survives
-  restarts, and calls a result *verified* only after a test run of exactly that content. Works with small local
+  restarts, and reports passed tests only for a test run of exactly that content. Works with small local
   models, whose limits are [measured](docs/rc5/CODING_EVALUATION.md). See the [guide](docs/rc5/USER_GUIDE.md).
 - **Provider-agnostic inference**: a simulated offline provider,
   OpenAI-compatible servers (llama.cpp, Ollama, vLLM, OpenRouter, Gemini

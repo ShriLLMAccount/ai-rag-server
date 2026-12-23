@@ -70,7 +70,20 @@ def outcome(result: dict[str, Any]) -> dict[str, Any]:
         if verdict.get("unsure")
         else "some tests fail as they did before: "
     )
-    return {"verified": verified, "tests_text": what + counts}
+    return {"verified": verified, "tests_text": what + counts, "tests_show": _shows(verdict) if verified else ""}
+
+
+def _shows(verdict: dict[str, Any]) -> str:
+    """What passed tests say about the task. A wrong change passes as well if no test looks at the mistake."""
+    if not verdict.get("compared"):
+        return "There was no comparable run before the change, so it is not known whether any test looks at what is new."
+    fixed, new = verdict.get("now_right") or 0, verdict.get("new") or 0
+    if not fixed and not new:
+        return "No test is new and none failed before. This shows that nothing else broke, not that the task is done."
+    return " ".join(
+        [f"{fixed} test(s) that failed before the change pass now."] * bool(fixed)
+        + [f"{new} test(s) are new in this run. If a model misunderstood the task, its tests contain the same mistake: compare them with the task."] * bool(new)
+    )
 
 
 def _time(t: float | None) -> str:
@@ -97,7 +110,8 @@ def markdown(
         "",
         f"* State: **{run['state']}**" + (f" ({run['reason']})" if run["reason"] else ""),
         f"* Next: {run['next']}",
-        f"* Verification: **{'verified by a test run of exactly this content' if out['verified'] else 'not verified'}** ({out['tests_text']})",
+        f"* Tests: **{'passed on exactly this content' if out['verified'] else 'not verified'}** ({out['tests_text']})"
+        + (f". {out['tests_show']}" if out.get("tests_show") else ""),
         f"* Applied to the project: {'yes' if run['result'].get('applied') else 'no'}",
         "",
         "## Task, as given",

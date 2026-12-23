@@ -19,9 +19,9 @@ For people who use the application. How it works inside: [ARCHITECTURE.md](ARCHI
 * **Acceptance criteria**: one per line. They are part of every request. You tick them off at the end; nobody else does.
 * **Files and restrictions**: what may be changed and what must not. This is enforced, not just asked for.
 * **Test command**: suggested if the project shows it.
-* **Small task**: skips planning by a model.
-* **Add a step that writes tests**: on by default. If the plan of the model has no tests for what is new, the application adds a step. Without them a wrong change can look
-  verified, because no test looks at it. You can remove the step from the plan.
+* **Small task**: skips planning by a model: one step for the change and one for tests.
+* **Add a step that writes tests**: on by default. If the plan of the model has no tests for what is new, the application adds a step. Without them all tests can pass although the change is
+  wrong, because no test looks at it. You can remove the step from the plan.
 
 **1. Plan.** Read the steps. You can change them, answer questions, or ask for another plan. Ticking *run the tests before the change* is worth it: failures
 that were there already are then not blamed on the agent, and tests that disappear are noticed.

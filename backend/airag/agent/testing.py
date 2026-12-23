@@ -343,6 +343,8 @@ class Verdict:
     new: int = 0
     unsure: list[str] = field(default_factory=list)  # nothing failed, but this keeps the result from proving anything
     strict: bool = False  # judged as the last run: failures from before the change count as well
+    compared: bool = False  # with a run before the change, by the names of the tests or by their number
+    now_right: int = 0  # tests that failed before and pass now
 
     @property
     def proven(self) -> bool:
@@ -389,6 +391,7 @@ def judge(
             now.counts_known and len(before.passed_ids) >= before.passed and len(now.passed_ids) >= now.passed
         )
         if named:
+            v.compared, v.now_right = True, len(v.fixed)
             v.lost = sorted(t for t in ok - seen if t.split("[")[0] not in (removed_tests or set()))
             v.new = len(seen - ok - bad)
         elif before.counts_known and now.counts_known and now.passed + now.failed < before.passed + before.failed:
@@ -402,6 +405,9 @@ def judge(
             )
         else:
             v.notes.append("the output does not name the tests, so a missing one would not be noticed")
+        if not named and before.counts_known and now.counts_known and not before.collection_error and not now.failed + now.errors:
+            v.compared, v.now_right = True, before.failed + before.errors
+            v.new = max(0, now.passed + now.skipped - before.passed - before.skipped - v.now_right)
     if v.lost:
         v.reasons.append(f"{len(v.lost)} test(s) that passed before did not run: {', '.join(v.lost[:5])}")
     if now.collection_error:

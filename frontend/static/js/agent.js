@@ -475,7 +475,7 @@ export class RunPanel {
       : h("p", {}, "No file was changed."))).catch(errorToast);
     const send = (extra) => this.decide("approve", { criteria_met: met.filter(([, b]) => b.checked).map(([c]) => c.id), ...extra });
     return h("section", { class: "card decision" }, h("h3", {}, files.length ? "Apply the result to your project?" : "The run is done. Close it?"),
-      r.result.verified ? h("p", { class: "info-box" }, `Verified: this exact content was tested, ${r.result.tests_text}.`)
+      r.result.verified ? h("p", { class: "info-box" }, `Exactly this content was tested, ${r.result.tests_text}. ${r.result.tests_show || ""}`)
         : h("p", { class: "warn-box" }, `Not verified: ${r.result.tests_text}.`, r.result.tests_skipped ? " You decided not to run the tests." : ""),
       verdictList(r.result.last_verdict),
       this.reviewBox(),
@@ -559,7 +559,7 @@ export class RunPanel {
     if (r.state === "CANCELLED") return h("section", { class: "card decision" }, h("h3", {}, "Cancelled"), h("p", {}, "The project was not changed."));
     if (r.state === "FAILED") return h("section", { class: "card decision stopped" }, h("h3", {}, "Failed"), h("p", {}, r.reason));
     return h("section", { class: "card decision done" }, h("h3", {}, r.result.applied ? "Applied to the project" : r.result.patch_id ? "Stored as a patch proposal" : "Closed without a change"),
-      h("p", {}, r.result.verified ? `Verified: ${r.result.tests_text}.` : `Not verified: ${r.result.tests_text}.`),
+      h("p", {}, r.result.verified ? `Exactly this content was tested, ${r.result.tests_text}. ${r.result.tests_show || ""}` : `Not verified: ${r.result.tests_text}.`),
       this.reviewBox(false),
       r.result.patch_id ? h("p", { class: "muted small" }, "You find the patch under Code → Patches. There you can ", r.result.applied ? "revert it." : "apply it.") : null);
   }
@@ -700,8 +700,8 @@ async function dashboard(body) {
         h("td", {}, h("a", { href: `#/agent/run/${r.id}` }, r.title), h("div", { class: "muted small" }, `${r.project_name} · ${r.model}`)),
         h("td", {}, stateBadge(r), r.live ? h("div", { class: "muted small" }, `${r.live.provider_id}, ${minutes(Math.max(0, Date.now() / 1000 - r.live.since))}`) : null),
         h("td", { class: "small" }, r.group === "finished" ? "" : r.next, r.group === "stopped" ? h("div", { class: "muted" }, r.reason) : null),
-        h("td", {}, r.steps.total ? `${r.steps.done} of ${r.steps.total}` : "–", r.steps.verified ? h("div", { class: "muted small" }, `${r.steps.verified} verified`) : null),
-        h("td", {}, r.result.verified ? badge("verified", "ok") : r.result.tests_text === "not tested" ? h("span", { class: "muted small" }, "not tested") : badge("not passed", "warn")),
+        h("td", {}, r.steps.total ? `${r.steps.done} of ${r.steps.total}` : "–", r.steps.verified ? h("div", { class: "muted small" }, `${r.steps.verified} with passed tests`) : null),
+        h("td", {}, r.result.verified ? badge("tests passed", "ok") : r.result.tests_text === "not tested" ? h("span", { class: "muted small" }, "not tested") : badge("not passed", "warn")),
         h("td", { class: "small" }, `${r.usage.requests} requests`, h("div", { class: "muted" }, `${r.usage.input_tokens + r.usage.output_tokens} tokens · ${minutes(r.usage.active_s)}`)),
         h("td", { class: "small" }, r.files ? `${r.files} file(s)` : "–", h("div", { class: "muted" }, fmtTime(r.updated_at))))))));
     if (!shown.length) area.append(h("p", { class: "muted" }, "Nothing here."));

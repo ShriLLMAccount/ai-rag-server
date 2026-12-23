@@ -200,3 +200,10 @@ A second correction is asked for with a higher temperature: with the same reques
 * "Added a test" was reported for a step for tests, without a test. That is now questioned once, as "nothing to do" is while tests fail.
 
 Mistakes that stay the model's: a condition that it calls corrected and did not touch, with a test beside the point; an address that matches too much.
+
+**What "verified" was worth.** In the development tasks the application said "verified" for 17 results, and 9 of them were wrong: the tests that a small model writes do not look at what it misunderstood.
+The word promised too much. The page and the report now say "tests passed on exactly this content", and what this shows: tests that failed before pass now; tests are new and come from the same
+model; or no test looks at anything new, so only that nothing else broke. (`verified` stays the name of the field in the API.)
+
+**Is a plan worth it?** With Granite 4.1 3B the agent solved 8 of 18 development tasks and one single request with all files solved 7. The plan costs requests and loses details of the task on the way.
+So the one-step plan that the page already offered for small tasks also gets a step for tests, and is measured as a third variant (`coding_eval.py run --one-step`).

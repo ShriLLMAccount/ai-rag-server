@@ -101,7 +101,7 @@ The code is in calc/prices.py.
   await step('the result is verified and names the criteria', async () => {
     await page.click('button:has-text("Accept and run this command")');
     await until('Apply the result');
-    await page.waitForSelector('.info-box:has-text("Verified: this exact content was tested")');
+    await page.waitForSelector('.info-box:has-text("Exactly this content was tested, tests passed")');
     await page.waitForSelector('.decision .d-add');
     for (const box of await page.$$('.decision label.inline input[type=checkbox]')) await box.check();
     await shot('5-result');
@@ -129,7 +129,7 @@ The code is in calc/prices.py.
   });
   await step('dashboard', async () => {
     await page.click('.tab-link:has-text("Runs")');
-    await page.waitForSelector('table.runs .badge:has-text("verified")');
+    await page.waitForSelector('table.runs .badge:has-text("tests passed")');
     await page.waitForSelector('table.runs .badge:has-text("Completed")');
     await shot('7-dashboard');
   });

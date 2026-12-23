@@ -46,6 +46,7 @@ async def test_from_the_task_to_the_applied_change_with_one_correction(h: Harnes
     run = await h.go(run, **RUN)
     assert run["state"] == "AWAITING_FINAL_APPROVAL" and run["result"]["verified"]
     assert run["items"][0]["status"] == "verified"
+    assert "no comparable run before the change" in run["result"]["tests_show"]
     run = await h.go(run, criteria_met=[run["criteria"][0]["id"]])
     assert run["state"] == "COMPLETED" and run["result"]["applied"]
     assert "price - price * percent / 100" in h.text(p, "calc/prices.py")
@@ -58,7 +59,7 @@ async def test_from_the_task_to_the_applied_change_with_one_correction(h: Harnes
     assert not h.agent.copies.exists(h.agent.row(h.user, run["id"]))
     assert h.agent.diff(h.user, run["id"])["files"][0]["lines"] == (1, 1)
     report = h.agent.report(h.user, run["id"])
-    assert "verified by a test run of exactly this content" in report and "+    return price - price * percent / 100" in report
+    assert "Tests: **passed on exactly this content**" in report and "+    return price - price * percent / 100" in report
 
 
 async def test_without_a_sandbox_the_result_is_shown_as_not_verified(ctx) -> None:
@@ -160,6 +161,25 @@ async def test_warnings_have_to_be_confirmed(h: Harness) -> None:
     with pytest.raises(AgentError, match="confirm that you have seen"):
         h.decide(run)
     assert h.decide(run, acknowledge=True)["state"] == "READY"
+
+
+async def test_it_is_said_what_passed_tests_show(h: Harness) -> None:
+    right = {**CALC, "calc/prices.py": CALC["calc/prices.py"].replace("price - percent", "price - price * percent / 100")}
+    comment = "SUMMARY: s\n<<<EDIT calc/prices.py\n<<<<<<< SEARCH\ndef total(prices):\n=======\ndef total(prices):  # sum\n>>>>>>> REPLACE\nEDIT>>>\n"
+    new = "<<<FILE tests/test_more.py\ndef test_ok():\n    assert 1 + 1 == 2\nFILE>>>\n"
+
+    async def show(files: dict[str, str], change: str, baseline: bool = True, command: str = "python -m pytest -v") -> str:
+        h.model(PLAN, change)
+        run = await h.go(await h.settle(h.create(h.project(files))), run_baseline=baseline, command=command)
+        run = await h.go(run, run_tests=True, command=command)
+        assert run["state"] == "AWAITING_FINAL_APPROVAL" and run["result"]["verified"], run["reason"]
+        return run["result"]["tests_show"]
+
+    for command in ("python -m pytest -v", TEST_COMMAND):  # with and without the names of the tests in the output
+        assert await show(CALC, FIX, command=command) == "1 test(s) that failed before the change pass now."
+    assert "1 test(s) are new in this run" in await show(right, comment + new)
+    assert "not that the task is done" in await show(right, comment)
+    assert "no comparable run" in await show(right, comment, baseline=False)
 
 
 async def test_a_change_that_makes_a_test_disappear_does_not_pass(h: Harness) -> None:
@@ -532,6 +552,17 @@ async def test_the_step_for_tests_is_only_added_where_it_makes_sense(h: Harness)
     assert await added(plan=PLAN.replace('"kind": "code"', '"kind": "tests"')) is None
     assert await added(plan=PLAN.replace('["calc/prices.py"]', '["calc/prices.py", "tests/test_prices.py"]')) is None, "tests are part of the step"
     assert await added({"web/cart.js": "export function total(x) { return x; }\n"}, PLAN.replace("calc/prices.py", "web/cart.js")) is None
+
+
+async def test_the_one_step_plan_has_a_step_for_tests_too(h: Harness) -> None:
+    test = "SUMMARY: s\n<<<EDIT tests/test_prices.py\n<<<<<<< SEARCH\n    assert discounted(200, 10) == 180\n=======\n    assert discounted(200, 10) == 180\n    assert discounted(200, 0) == 200\n>>>>>>> REPLACE\nEDIT>>>\n"
+    m = h.model(FIX, test)
+    files = {**CALC, **{f"calc/other_{i}.py": f"def other_{i}(price):\n    return {i}\n" for i in range(8)}}
+    run = await h.settle(h.create(h.project(files), "discounted has to compute a percentage", skip_planning=True, add_tests=True))
+    assert [(s["kind"], s["files"]) for s in run["plan"]["steps"]] == [("code", []), ("tests", ["tests/test_prices.py"])]
+    run = await h.go(await h.go(await h.go(run), **RUN), **RUN)
+    assert run["state"] == "AWAITING_FINAL_APPROVAL" and run["result"]["verified"]
+    assert "return price - price * percent / 100" in m.prompt_text(1), "the test author sees what was changed, although no step names the file"
 
 
 async def test_nothing_to_do_is_questioned_while_tests_fail(h: Harness) -> None:

@@ -203,7 +203,7 @@ class Bench:
         service = self.ctx.agent
         run = service.create(
             self.user, project, request=t.head["request"], kind=KIND.get(t.head["kind"], t.head["kind"]), spec=t.head.get("spec", ""),
-            criteria=t.head.get("criteria"), test_command=t.head.get("test", ""), roles={"default": {"provider_id": "model", "model": a.model}},
+            criteria=t.head.get("criteria"), test_command=t.head.get("test", ""), skip_planning=a.one_step, roles={"default": {"provider_id": "model", "model": a.model}},
             budget={"answer_tokens": a.answer, "max_requests": a.max_requests, "max_repairs": a.repairs, "test_timeout_s": 60, "request_timeout_s": 1800})
         rid = run["id"]
         run = await self.drive(rid)
@@ -420,7 +420,7 @@ async def one(t: Task, a: argparse.Namespace) -> dict[str, Any]:
         facts |= {k: v for k, v in (await b.judge()).items()}
     finally:
         await b.close()
-    r = {"id": t.id, "category": t.head["category"], "expect": t.head.get("expect", "change"), "mode": a.mode, "model": a.label or a.model,
+    r = {"id": t.id, "category": t.head["category"], "expect": t.head.get("expect", "change"), "mode": "one step" if a.one_step and a.mode == "agent" else a.mode, "model": a.label or a.model,
          "seconds": round(time.monotonic() - t0, 1), **b.seen, **facts,
          "peak_mb": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024)}
     r["outcome"] = outcome(r)
@@ -509,6 +509,7 @@ def main() -> int:
     r.add_argument("--repairs", type=int, default=2)
     r.add_argument("--max-requests", type=int, default=16)
     r.add_argument("--model-config", default="{}", help="JSON merged into the model's entry")
+    r.add_argument("--one-step", action="store_true", help="agent: the one-step plan that the page offers for small tasks, not a plan of the model")
     r.add_argument("--only", default="", help="comma-separated ids or numbers")
     r.add_argument("--out", required=True)
     t = sub.add_parser("table")

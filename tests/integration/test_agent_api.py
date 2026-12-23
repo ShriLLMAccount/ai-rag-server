@@ -68,7 +68,7 @@ def test_a_complete_run_over_http(world: Any) -> None:
         "verified": 1,
     }
     report = client.get(f"/api/agent/runs/{run['id']}/report")
-    assert "attachment" in report.headers["content-disposition"] and "verified by a test run" in report.text
+    assert "attachment" in report.headers["content-disposition"] and "Tests: **passed on exactly this content**" in report.text
     steps = client.get(f"/api/agent/runs/{run['id']}/steps").json()
     test_step = next(s for s in steps if s["kind"] == "execute")
     assert (
