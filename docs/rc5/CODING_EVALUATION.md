@@ -66,8 +66,11 @@ Commit `24faa29`, one run, defaults of the benchmark (window 8,192, answers up t
 The agent solved four tasks that the single request did not, and lost one that it did. A difference like this comes about by chance in more than one of three cases (exact test for pairs, p = 0.38).
 **So it is not shown that the agent solves more small tasks than one request.** Two things are clearer: it did not damage what worked before, and it asked where something was missing.
 
-No request for a tool was invalid, but the model also hardly used tools: the projects are so small that the application already shows the files that matter. How well models look for files with tools was
-not measured.
+**Use of tools.** In the held-out tasks no model asked for a file or a search; the 15 calls of Granite were messages ("done", "I am blocked"). None was invalid; in the development tasks one of 20 was. The projects are so small that
+the application already shows the files that matter. How well models look for files with tools was therefore not measured.
+
+**What corrections achieved.** Of the 16 solutions of all three models, four came from a correction after a failed test: 07 with Granite and LFM2.5 (the first change repaired one of two mistakes, the test showed the
+other), 12 with Granite, 04 with Qwen. In the 12 others the first change of the program was the final one. (Compared by program: the lines of the first change against those of the result.) Most corrections led nowhere.
 
 ### By task
 
@@ -119,7 +122,8 @@ The variant without a plan of the model (`--one-step`) was stopped after 7 tasks
 
 ## Other models
 
-The same commit and tasks. Because of the time that it takes, the agent worked on 8 of the 24 tasks: every third one (01, 04, … 22), chosen before any result of these models was known.
+The same commit and tasks. Because of the time that it takes, the agent worked on 8 of the 24 tasks: every third one (01, 04, … 22). This rule was fixed before
+any of these agent runs, but when the single request to Qwen had already been measured on tasks 01 to 11. The run of LFM2.5 was first meant to end at a time limit; after three results it was decided to complete all eight.
 
 | 8 held-out tasks | agent solved | single request solved | requests | input / output tokens | minutes for each task | memory of the model server |
 |---|---|---|---|---|---|---|
@@ -129,7 +133,8 @@ The same commit and tasks. Because of the time that it takes, the agent worked o
 
 (Tokens are those of the agent. On all 24 tasks the single request to Qwen3.5 solved 5.)
 
-* With Qwen the agent gained the most: the first change often fixed only half of the task, and the test results led to the other half.
+* With Qwen the agent gained the most, and only once through a correction (04). In the two other solved tasks (01, 16) the first change was right already, where the single request had failed. The plan that the model
+  writes first may have helped, or chance.
 * A model that thinks before it answers needs room for it: it had 4,000 tokens for an answer here, not 1,500, and a window of 16,384, and that was still too little: in
   28 of 65 requests of the agent it had not finished when the limit was reached, and the answer was lost. So its result says little about what it can do with more room. The application's own default is
   4,096. For such a model raise the limit *size of one answer* of the run, or switch the thinking off in the provider's configuration. The page now says so when a run stops for this reason.

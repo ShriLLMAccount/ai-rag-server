@@ -37,7 +37,10 @@ Back up first: migration 0006 cannot be undone. No new dependency, no new settin
 
 ## How it was tested
 
-See section 18 of `docs/rc5/RC5_READINESS_REPORT.md`.
+* 1,811 passed tests on Python 3.11, 3.12 and 3.13; 18 more with real Docker containers; 4 browser walks; all five jobs of GitHub Actions.
+* 21 of the 63 new tests for defects of RC4 fail on RC4 and pass here.
+* Three reviewer agents with separate contexts found 64 defects in this branch; all were corrected with tests. That is not an independent audit.
+* 42 invented coding tasks with one real local model, 8 of them also with two others. All runs: `docs/TEST_RESULTS.md`.
 
 ## Please look at
 

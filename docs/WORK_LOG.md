@@ -541,3 +541,6 @@ Branch `claude/stoic-lamport-7bolsc`, based on RC4 `fc3209a`. The detailed log i
 3. **Open points of RC4.** Cost of hostile text, the two expected failures of the check, slower search and indexing.
 4. **Benchmark.** 42 invented tasks with hidden tests, 24 of them held out, against a single request to the same model.
 5. **Engineering review** of the whole difference by three reviewer agents: 64 findings, all corrected with tests.
+6. **Real models.** Granite 4.1 3B solved 10 of 24 held-out tasks with the agent and 7 with a single request; two other models worked on 8 of them. 11 of 21 results with passed tests were wrong, so the page no longer says
+   "verified" ([rc5/CODING_EVALUATION.md](rc5/CODING_EVALUATION.md)).
+7. **Performance** against RC4 in a container ([rc5/PERFORMANCE_RESULTS.md](rc5/PERFORMANCE_RESULTS.md)); nothing was measured on the target laptop.

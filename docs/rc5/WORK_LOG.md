@@ -233,7 +233,8 @@ applied, which was the intended size. The largest request had 3,092 tokens, so n
 **Result with Granite.** 10 of 24 solved, 7 with one request; the agent broke none of the tests that had passed before, one request did in 6 tasks. At first the table said "1 against 8": it counted tests that had failed before
 the change as well. 11 of 21 results with passed tests were wrong, and in 9 of them the missed point stood in the task. [CODING_EVALUATION.md](CODING_EVALUATION.md) has the tables and what follows from them.
 
-**Other models.** Qwen3.5 4B and LFM2.5 8B-A1B as one request and as agent on eight tasks that were chosen by a rule before (every third one). One request to Qwen solved so few tasks that a fault of the benchmark was
+**Other models.** Qwen3.5 4B and LFM2.5 8B-A1B as one request and as agent on every third task. The rule was fixed when 11 results of the single request to Qwen were known. The run of LFM2.5
+was to end at a time limit, and was then completed after three good results, so that the set is not a selection. One request to Qwen solved so few tasks that a fault of the benchmark was
 suspected; the answers were read, and they were formally right and half finished. LFM2.5 lost 28 of 65 answers because it was still thinking when the limit was reached; a run that stops for this reason now names the
 limit that helps.
 

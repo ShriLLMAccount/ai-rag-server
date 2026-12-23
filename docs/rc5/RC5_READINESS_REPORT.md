@@ -41,7 +41,7 @@ project of a user or physical machine was used, and nobody outside this project 
 | Finding the files of a task | document search | map of symbols, imports, calls and tests, next to document search |
 | What a model gets | conversation and passages | only what the step needs, within its window, recorded |
 | Memory of a project | none | decisions, commands and conventions with origin and validity |
-| Tests in the repository | 1,378 | 1,843 |
+| Tests in the repository | 1,378 | 1,845 |
 
 ## 3. Architecture decisions
 
@@ -121,7 +121,7 @@ In 9 of the 11 wrong results the missed point stood in the task. Details, all ta
 
 ## 15. Real models
 
-Three families, 4-bit files run by llama.cpp on four CPU cores, through the whole application. Eight held-out tasks, chosen by a rule before:
+Three families, 4-bit files run by llama.cpp on four CPU cores, through the whole application. Eight held-out tasks, every third one:
 
 | | agent solved | single request solved | minutes for each task with the agent | memory of the model server |
 |---|---|---|---|---|
@@ -146,11 +146,21 @@ long specification could be missing without a word. This is a second look by the
 
 ## 18. Automated tests
 
-GitHub Actions, commit `24faa29`: 1,828 passed, 9 skipped, 2 expected failures (Python 3.12, with real sandbox containers); 1,773 passed, 49 skipped (Python 3.11, no Docker); 4 browser walks.
+| Where and what (commit `db45dca`) | Result |
+|---|---|
+| development container, Python 3.11, 3.12 and 3.13, complete suite without containers | 1,811 passed, 2 expected failures, 4 skipped, on each |
+| the same, tests with real sandbox containers | 18 passed |
+| the same, browser walks in headless Chromium | 4 passed |
+| the same, `tests/live` against llama.cpp with a real model | 3 passed, 5 skipped (no external provider) |
+| new tests for defects of RC4, run on RC4 | 21 of 63 fail there |
+
+Covered are states and races, approvals, tool validation, cancellation, broken connections, restarts, migration, access rights, hostile text, sandbox, page and speed. The expected failures of RC4 became ordinary tests; no other test was removed, no safeguard or CI job was switched
+off, and skipped tests are listed as skipped. All runs: [TEST_RESULTS.md](../TEST_RESULTS.md).
 
 ## 19. GitHub Actions
 
-All five jobs passed for `24faa29`: tests on Python 3.12 with sandbox, on 3.11, browser, application image, secret scan and dependency audit.
+All five jobs passed for `db45dca`: Python 3.12 with sandbox (1,830 passed), Python 3.11 (1,775 passed), browser, application image, secret scan with dependency audit. Two failures on the way were real and were corrected:
+files that belong to another user after a sandbox run, and a server that could not stop on Python 3.11 (shown for RC3 and RC4 as well). No job was changed to make it pass; a test that hangs now says where.
 
 ## 20. Limitations
 
