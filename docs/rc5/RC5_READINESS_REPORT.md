@@ -6,7 +6,15 @@ project of a user or physical machine was used, and nobody outside this project 
 
 ## 1. Summary
 
-_Written when the held-out run is complete; until then see [CODING_EVALUATION.md](CODING_EVALUATION.md)._
+* **What is there.** A person describes a task or imports a specification. The application makes a copy of the project, finds the files, and asks a model for a plan, changes, tests and corrections. The person
+  decides about the plan, each change, each command and the result. Work survives restarts, a lost connection and a change of the model. Nothing runs outside the sandbox, nothing is approved in advance, and
+  the project changes once, at the end, by one patch that can be taken back.
+* **How well it works with small models.** On 24 invented tasks that were kept apart, with a model of 3 billion parameters, the agent solved **10**, and one single request to the same model **7**. The difference can be
+  chance. It broke none of the tests that had passed before (the single request: in 6 tasks) and asked when a task lacked something. It needed 7 requests and 19 times as many input tokens.
+* **The most important weakness.** Of 21 results whose tests had passed, **11 were wrong**. Small models do not test what they overlooked. The application therefore says what passed tests show, and does not call a result
+  correct. A person has to read every change.
+* **What was never tried**: a large model, an external provider, a real project of a user, the target laptop.
+* RC4's open points are done, except two kinds of wrongly judged statements that remain as expected failures.
 
 ## How to read the evidence words
 
@@ -97,11 +105,32 @@ findings of the review.*
 
 ## 14. Coding evaluation
 
-_The held-out run with the agent is in progress. Until its numbers stand here, only the development tasks have been measured; they were used to improve the agent and say little about other tasks._ [CODING_EVALUATION.md](CODING_EVALUATION.md)
+42 invented tasks with hidden acceptance tests; 24 of them were frozen before any model had worked on a task and measured once, at commit `24faa29`. Everything ran through the application itself, with a script in the place of the
+person.
+
+| Granite 4.1 3B, 24 held-out tasks | agent | one request, all files |
+|---|---|---|
+| solved | 10 (42 %, interval 24 to 61 %) | 7 (29 %, interval 15 to 49 %) |
+| wrong | 11 | 14 |
+| gave up, unusable | 3 | 3 |
+| tests of the project that passed before and fail now | 0 | 6 |
+| tests passed, but wrong | 11 of 21 | not tested |
+| requests, input tokens for each task | 7.3 / 9,617 | 1 / 510 |
+
+In 9 of the 11 wrong results the missed point stood in the task. Details, all tasks and what the failures show: [CODING_EVALUATION.md](CODING_EVALUATION.md). *Real-model tested; invented tasks.*
 
 ## 15. Real models
 
-Granite 4.1 3B on the development tasks. Others follow.
+Three families, 4-bit files run by llama.cpp on four CPU cores, through the whole application. Eight held-out tasks, chosen by a rule before:
+
+| | agent solved | single request solved | minutes for each task with the agent | memory of the model server |
+|---|---|---|---|---|
+| Granite 4.1 3B | 4 of 8 | 4 of 8 | 9 | 5.2 GB |
+| Qwen3.5 4B, thinking off | 3 of 8 | 0 of 8 | 16 | 5.2 GB |
+| LFM2.5 8B-A1B, thinks first | 3 of 8 | 3 of 8 | 31 | 9.5 GB |
+
+LFM2.5 often used up the length of its answer with thinking. No model specialised in programming could be reached. What failed because of the model, the application and the settings is told apart in
+[CODING_EVALUATION.md](CODING_EVALUATION.md) and [WORK_LOG.md](WORK_LOG.md) (sections 8 and 9). *Real-model tested on a CPU; no external provider, no GPU.*
 
 ## 16. Performance
 
@@ -155,8 +184,9 @@ The ones that matter most ([all](KNOWN_LIMITATIONS.md)):
 
 ## 24. Priorities for RC6
 
-1. Measure with one larger model, on new held-out tasks written by somebody else, and on a real project.
-2. Work on what the failures show (end of [CODING_EVALUATION.md](CODING_EVALUATION.md)).
+1. **A test for every acceptance criterion**: show which criterion has one that failed before and passes now, and which has none. This is what the failures ask for (end of [CODING_EVALUATION.md](CODING_EVALUATION.md)).
+   Build it only together with new held-out tasks.
+2. Measure with one larger model, on tasks written by somebody else, and on a real project.
 3. Validate on the target laptop: sandbox, speed with a local small model, long runs over days.
 4. Sandbox images for projects with dependencies.
 5. Only then new features.

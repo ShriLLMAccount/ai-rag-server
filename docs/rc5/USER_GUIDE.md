@@ -45,6 +45,7 @@ The page says why and offers what helps. The most frequent cases:
 |---|---|
 | corrections used up, same failure again | a hint in one sentence ("the rounding happens in `money.py`"), then continue. Small models profit a lot from this |
 | answers could not be used | another model, or a smaller step. Models under about 3 billion parameters often fail here |
+| the answer was cut off | a higher limit *size of one answer*, above all for models that think before they answer |
 | context too small | fewer files in the step, a larger context window |
 | the model says that nothing has to be changed | agree, or say what is missing |
 | budget | look at what was used, then raise the limit |

@@ -22,7 +22,14 @@ Also: limits of RC4 (two wrong confirmations, slow patterns, search speed), and 
 
 ## Results (real local models, invented tasks)
 
-_The held-out run with the agent is in progress. Until its numbers stand in the report, only the development tasks have been measured; they were used to improve the agent and say little about other tasks._
+| Granite 4.1 3B, 24 held-out tasks | agent | one request to the same model |
+|---|---|---|
+| solved | 10 | 7 |
+| broke tests that had passed before | 0 | 6 |
+| tests passed, but wrong | 11 of 21 | |
+| requests for each task | 7.3 | 1 |
+
+The lead in solved tasks can be chance. Passed tests do not mean that the change is right: small models do not test what they overlooked. Details: `docs/rc5/CODING_EVALUATION.md`.
 
 ## Upgrade
 

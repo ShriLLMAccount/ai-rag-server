@@ -10,8 +10,8 @@ Updated: 2026-12-23. Branch: `claude/stoic-lamport-7bolsc` (assigned by the envi
 | 2. API and browser workflow | done |
 | 3. Repository map, context, budgets, memory, roles, review | done |
 | 4. RC4 issues (grounding, search and indexing speed, documents) | done |
-| 5. Coding benchmark and real models | development tasks done, held-out tasks running |
+| 5. Coding benchmark and real models | done |
 | 6. Reliability, performance, engineering review | done |
-| 7. Release documents | written, numbers of the held-out tasks missing |
+| 7. Release documents | done |
 
-Next: see the end of [WORK_LOG.md](WORK_LOG.md).
+Next: decisions of the owner and the priorities for RC6, sections 23 and 24 of [RC5_READINESS_REPORT.md](RC5_READINESS_REPORT.md). How to go on: [HANDOFF.md](HANDOFF.md).

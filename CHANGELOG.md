@@ -8,7 +8,8 @@ All notable changes to this project are documented here. The format follows
 Fifth release candidate, built on the exact RC4 commit `fc3209a`. Focus: a coding agent that works in small steps, stops at every decision, survives a
 restart, and does not call its own work correct. Evidence and limits: `docs/rc5/`. **Not production-ready.**
 
-Measurements with real small models: `docs/rc5/CODING_EVALUATION.md`.
+**Measured with a real small model (3 billion parameters) on 24 invented tasks that were kept apart:** the agent solved 10, one single request to the same model 7; that difference can be chance.
+The agent broke no test that had passed before, the single request did in 6 tasks. **11 of 21 results whose tests had passed were still wrong**: read every change. `docs/rc5/CODING_EVALUATION.md`
 
 ### Added
 - **Coding agent** (*Agent* page and the *Agent* tab next to the editor). Task or imported specification → plan → change → tests → correction → optional review →
@@ -36,6 +37,7 @@ Measurements with real small models: `docs/rc5/CODING_EVALUATION.md`.
 - 64 findings of three separate-context reviewers in RC5 itself, corrected with regression tests (`docs/rc5/ENGINEERING_REVIEW.md`).
 - A patch changed line ends or the end of a file next to the edited place, and lost the executable bit (also in RC4).
 - A job file for a notebook could still be downloaded after its project had become stricter (also in RC4).
+- *Diagnose* names settings of a model that nothing reads, for example a misspelled one; they were ignored without a word.
 - On Python 3.11 the server could hang when it was stopped, because `asyncio.wait_for` loses a cancellation there (also in RC4).
 
 ### Changed

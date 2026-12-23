@@ -1240,9 +1240,13 @@ class Engine:
             if run["id"] not in self.replayed:
                 event(self.db, run["id"], "answer_refused", errors[:600], role=role)
             if bad >= MAX_BAD_ANSWERS:
+                more = (
+                    f" after about {answer} tokens. A model that thinks before it answers needs more: raise the limit 'size of one answer',"
+                    " or switch the thinking off in the provider's configuration"
+                )
                 raise Stop(
                     "unusable_answers",
-                    f"the model did not give a usable change in {bad} attempts. The last problem: {errors[:600]}",
+                    f"the model did not give a usable change in {bad} attempts. The last problem: {errors[:600]}{more if ans.truncated else ''}",
                 )
             refused.append(errors)
             if len(refused) == 1:

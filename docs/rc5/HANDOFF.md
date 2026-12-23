@@ -44,7 +44,8 @@ several times slower. Without `--cache-ram` the model server grows by up to 8 GB
 
 ## Rules for further work
 
-* **Never look at `tests/fixtures/coding_eval/heldout/` to improve the agent.** Its results have been looked at once, in a table. Work on `dev`, and write new held-out tasks for the next round.
+* **Never look at `tests/fixtures/coding_eval/heldout/` to improve the agent.** Its failures were read for the report, after the last change to the agent. So these tasks are used up: write new
+  held-out tasks, best by somebody else, before the agent is improved with what was learned.
 * An improvement for one model can harm another. Look at the requests in the `.trace` file next to a result before changing a prompt: most failures of small models that looked like bad
   programming had a cause in the request.
 * Nothing that a model says may set a state, a verdict or a permission. If a new feature needs that, the design is wrong.

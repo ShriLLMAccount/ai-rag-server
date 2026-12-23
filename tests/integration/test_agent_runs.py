@@ -450,6 +450,15 @@ async def test_a_step_that_is_left_out_leaves_no_change_behind(h: Harness) -> No
     assert h.agent.briefing.text_of(copy, "calc/new.py") is None
 
 
+async def test_an_answer_that_used_up_its_length_says_which_limit_helps(h: Harness) -> None:
+    """A model that thinks first can end before its answer begins: an empty text that was cut off."""
+    _, m, run = await _to_patch(h, "I would change it.")
+    assert run["state"] == "BLOCKED" and "size of one answer" not in run["reason"]
+    m.finish_reason, m.replies = "length", [""]
+    run = await h.settle(h.agent.resume(h.user, run["id"]))
+    assert run["reason_code"] == "unusable_answers" and "cut off after about" in run["reason"] and "'size of one answer'" in run["reason"]
+
+
 async def test_the_third_attempt_starts_without_the_unusable_answers(h: Harness) -> None:
     broken = "SUMMARY: s\n<<<FILE calc/prices.py\ndef discounted(price, percent)\n    return UNUSABLE\nFILE>>>\n"
     m = h.model(PLAN, broken, '<<<CALL read_file {"path": "README.md"}>>>', broken, FIX)
