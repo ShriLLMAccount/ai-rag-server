@@ -61,6 +61,14 @@ images.
 | SmolLM2-1.7B-Instruct `Q4_K_M` GGUF (Docker Hub `ai/smollm2:1.7b-q4_K_M`, digest-verified) | Apache-2.0 (licence text read from the sibling tag's OCI licence layer; the 1.7B tag carries none, so confirm on the model card) | Weights not in the repository |
 | nomic-embed-text-v1.5 F16 GGUF (Docker Hub `ai/nomic-embed-text-v1.5:137M-F16`, digest-verified) | Apache-2.0 (licence layer in the OCI manifest) | Weights not in the repository; needs task prefixes `search_document: ` / `search_query: ` |
 
+Used for the RC5 measurements in the same way (Docker Hub, digest-verified by `scripts/fetch_oci_model.py`, run by the same llama.cpp build; licences as written in the header of each file):
+
+| Item | Licence | Notes |
+|---|---|---|
+| Granite 4.1 3B `Q4_K_M` GGUF (`ai/granite4.1:3b-q4_K_M`, layer `sha256:ac08a622126e…`) | Apache-2.0 | 2.1 GB, not in the repository |
+| Qwen3.5 4B `Q4_K_M` GGUF (`ai/qwen3.5:4b-q4_K_M`, layer `sha256:00fe7986ff5f…`) | Apache-2.0 | 2.7 GB, not in the repository |
+| LFM2.5 8B-A1B `Q4_K_M` GGUF (`ai/lfm2.5:8b-a1b-q4_K_M`, layer `sha256:4923ec14f06b…`) | "lfm1.0", the model's own licence, **not read here**; read it before you use the model, above all in a company | 5.2 GB, not in the repository |
+
 Model weights are **never** committed (`*.gguf` is git-ignored) and not redistributed. Models named in the notebook
 catalogue (Qwen2.5-Coder, Qwen2.5, Qwen3-Coder, DeepSeek-Coder-V2-Lite) carry their own licences: Qwen2.5-Coder 1.5B/7B/14B/32B
 and Qwen2.5-32B are listed as Apache-2.0 on their model cards *as remembered by the author (not re-read; the Hub was

@@ -7,7 +7,7 @@ Limits from earlier versions still apply: [../KNOWN_ISSUES.md](../KNOWN_ISSUES.m
 
 1. **The model decides how good the code is.** The application can refuse unusable answers, run tests and ask for corrections. It cannot turn a weak
    model into a good programmer. Measured with small local models only: [CODING_EVALUATION.md](CODING_EVALUATION.md).
-2. **"Tests passed" means that these tests passed.** If the project's tests do not cover the mistake, a wrong change is shown as verified. The evaluation counts how often.
+2. **"Tests passed" means that these tests passed.** If the project's tests do not cover the mistake, a wrong change has passed tests all the same. The page says next to it what the tests show. The evaluation counts how often this happens.
 3. **Python is understood best.** Symbols, imports and calls come from the syntax tree for Python and from patterns for JavaScript, TypeScript, Go, Rust, Java and others.
    Weakened tests are compared exactly in Python and by counting in JavaScript, Go, Rust and Java. Checks for removed definitions are exact only for Python; syntax checks for
    Python, JSON and TOML. Methods of TypeScript classes are listed as functions.

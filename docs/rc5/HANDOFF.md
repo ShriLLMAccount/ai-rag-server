@@ -27,7 +27,7 @@ Tests of the agent use `tests/fixtures/agent_harness.py`: scripted answers, and 
 It needs Docker with the image `airag-sandbox:latest` and an OpenAI-compatible server, for example llama.cpp:
 
 ```bash
-llama-server -m MODEL.gguf --host 127.0.0.1 --port 18080 -c 16384 -np 1 -t 4 --jinja --alias granite
+llama-server -m MODEL.gguf --host 127.0.0.1 --port 18080 -c 16384 -np 1 -t 4 --cache-ram 256 --jinja --alias granite
 ```
 
 ```bash
@@ -39,7 +39,8 @@ python scripts/coding_eval.py table agent.jsonl
 ```
 
 `--mode single` is the comparison: one request with all files, no tests, no correction. The runner approves everything by itself, which is why it only works on
-temporary projects. Do not run anything else on the machine: the limits include time, and a model on a CPU becomes several times slower.
+temporary projects. `--one-step` leaves out the plan of the model. A run that was interrupted continues with the same command. Do not run anything else on the machine: a model on a CPU becomes
+several times slower. Without `--cache-ram` the model server grows by up to 8 GB.
 
 ## Rules for further work
 

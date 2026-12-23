@@ -467,7 +467,7 @@ def summarise(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "solved after a correction": sum(r["repairs"] > 0 and not r["left_out"] for r in solved),
         "solved, but a step was left out": sum(r["left_out"] > 0 for r in solved),
         "wrong result": sum(r["outcome"] == "wrong" for r in rows), "gave up or unusable": sum(r["outcome"] in ("gave up", "unusable answer") for r in rows),
-        "said verified, but wrong": sum(r["claims_verified"] and r["outcome"] != "solved" for r in rows),
+        "tests passed, but wrong": sum(r["claims_verified"] and r["outcome"] != "solved" for r in rows),
         "change applied": sum(r["applied"] for r in rows), "own tests broken": sum(not r["own"] for r in rows),
         "with unnecessary files": sum(bool(r["unnecessary"]) for r in rows),
         "with tests that were not asked for": sum(bool(r.get("extra_tests")) for r in rows), "refused answers": sum(len(r["refused_answers"]) for r in rows),
