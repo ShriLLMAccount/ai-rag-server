@@ -190,3 +190,13 @@ stands still for four minutes now prints where.
 Tests that nobody asked for are now counted on their own in the benchmark, not as unnecessary changes (decided before any held-out result was seen).
 
 A second correction is asked for with a higher temperature: with the same request the model gave the same answer.
+
+**Second half of the development tasks**, with these corrections in place. Four more:
+
+* The model wrote a file anew and forgot a function that other files import. It was refused, repeated the same, and the person (here the script) let it pass. The corrections then failed, because
+  the file as it was no longer showed what was missing. Now the refusal and the warning say who still uses the function, and a correction shows its original text.
+* The plan said "update `csvio.dumps`" but did not list the file, so the request for this step told the model to leave it alone. Now such a file is added to the plan before the person sees it.
+* The model said that it had updated `csvio.dumps`, and the change did not contain it. This can be checked without a model: a function that the summary calls changed is compared. It is sent back once; after that, the person sees a warning.
+* "Added a test" was reported for a step for tests, without a test. That is now questioned once, as "nothing to do" is while tests fail.
+
+Mistakes that stay the model's: a condition that it calls corrected and did not touch, with a test beside the point; an address that matches too much.

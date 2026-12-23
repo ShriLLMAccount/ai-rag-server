@@ -637,6 +637,23 @@ class RepoMap:
             for r in sorted(full or rows, key=lambda r: (order.get(r["kind"], 9), r["path"], r["line"]))[:limit]
         ]
 
+    def locate(self, project_id: str, name: str) -> tuple[str, str] | None:
+        """File and full name of a function or class if the name fits exactly one in the program (not in tests). ``csvio.dumps`` is
+        ``dumps`` in a file csvio.*, ``Store.all`` a method."""
+        parts = name.split(".")
+        rows = self.db.query(
+            "SELECT s.path, s.qualname FROM repo_symbols s JOIN repo_files f ON f.project_id=s.project_id AND f.path=s.path"
+            " WHERE s.project_id=? AND s.name=? AND s.kind IN ('function','class','method') AND f.role='source' LIMIT 50",
+            (project_id, parts[-1]),
+        )
+        found = {(r["path"], r["qualname"]) for r in rows if r["qualname"] == name}
+        if not found and len(parts) > 1:
+            for r in rows:
+                n = r["qualname"].count(".") + 1
+                if parts[-n:] == r["qualname"].split(".") and len(parts) > n and _stem(r["path"]) == parts[-n - 1]:
+                    found.add((r["path"], r["qualname"]))
+        return found.pop() if len(found) == 1 else None
+
     def references(self, project_id: str, name: str, limit: int = 60) -> list[dict[str, Any]]:
         last = re.split(r"[.:#]+", name.strip().strip("()"))[-1]
         return [
@@ -877,6 +894,16 @@ class Graph:
             for t in sorted(self.imports.get(p, ()))[:8]:
                 add(t, max(0.0, 0.3 * score[p] - score[t]), f"used by {p}")
         return [(p, round(score[p], 2), why[p]) for p in sorted(score, key=lambda p: (-score[p], p))[:limit]]
+
+
+def _stem(path: str) -> str:
+    return path.rsplit("/", 1)[-1].split(".")[0]
+
+
+def definition(path: str, text: str, qualname: str) -> str:
+    """The text of one function or class, or nothing."""
+    lines = text.split("\n")
+    return next(("\n".join(lines[s.line - 1 : s.end_line]) for s in analyze(path, text).symbols if s.qualname == qualname), "")
 
 
 def _common(a: str, b: str) -> int:

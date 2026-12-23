@@ -9,7 +9,7 @@ Limits from earlier versions still apply: [../KNOWN_ISSUES.md](../KNOWN_ISSUES.m
    model into a good programmer. Measured with small local models only: [CODING_EVALUATION.md](CODING_EVALUATION.md).
 2. **"Tests passed" means that these tests passed.** If the project's tests do not cover the mistake, a wrong change is shown as verified. The evaluation counts how often.
 3. **Python is understood best.** Symbols, imports and calls come from the syntax tree for Python and from patterns for JavaScript, TypeScript, Go, Rust, Java and others.
-   Weakened tests are compared exactly in Python and by counting in JavaScript, Go, Rust and Java. Checks for removed definitions exist only for Python; syntax checks for
+   Weakened tests are compared exactly in Python and by counting in JavaScript, Go, Rust and Java. Checks for removed definitions are exact only for Python; syntax checks for
    Python, JSON and TOML. Methods of TypeScript classes are listed as functions.
 4. **Test results are read in detail for pytest and unittest.** For other tools the exit code decides, together with the numbers in their summary (node, jest, vitest, mocha, go, cargo,
    ctest, maven). A test that silently disappears may then go unnoticed. Output in a form that is not known counts as *not verified*.

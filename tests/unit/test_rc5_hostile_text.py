@@ -49,6 +49,7 @@ def _tests(t: str) -> None:
 READERS: dict[str, Callable[[str], Any]] = {
     "answer": lambda t: protocol.parse_answer(t, known_paths={"a.py"}),
     "object": lambda t: protocol.read_object(t, PLAN_SCHEMA),
+    "names": protocol.names_to_change,
     "spec": lambda t: spec.select(spec.parse(t), t[:2000], 500),
     "pytest": _tests,
     "unittest": lambda t: testing.read(t, command="python -m unittest", status="completed", exit_code=1),

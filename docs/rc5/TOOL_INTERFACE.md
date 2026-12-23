@@ -66,7 +66,7 @@ Refused, and sent back to the model:
 * line ends or characters outside of the change that would be altered
 * more files or lines than the run allows
 
-Shown as a warning; those marked * must be confirmed: weakened, removed or skipped test*, a setting that can hide tests*, removed definition*, deleted file*, something that looks like a secret*,
+Shown as a warning; those marked * must be confirmed: weakened, removed or skipped test*, a setting that can hide tests*, removed definition* (with the files that still use it), a function that the model says it changed but did not, deleted file*, something that looks like a secret*,
 changed expectation in an existing test, file not named in the plan, adjusted white space.
 
 ## Untrusted content

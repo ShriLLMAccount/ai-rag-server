@@ -477,6 +477,21 @@ async def test_a_right_test_that_finds_an_earlier_mistake_leads_to_the_code(h: H
     assert run["state"] == "AWAITING_FINAL_APPROVAL" and run["result"]["verified"], run["reason"]
 
 
+async def test_a_change_that_is_only_claimed_is_noticed(h: Harness) -> None:
+    """The plan says that a function has to change but not in which file, and the model says that it did it."""
+    plan = json.loads(PLAN)
+    plan["steps"][0]["description"] = "Modify `discounted` to compute a percentage. Update `cart.pay` to round. Use `total`."
+    files = {**CALC, "calc/cart.py": "from calc.prices import total\n\n\ndef pay(prices):\n    return total(prices)\n"}
+    claim = FIX.replace("SUMMARY: ", "SUMMARY: Corrected `discounted` and updated `cart.pay()` to round, using `total`. ")
+    m = h.model(json.dumps(plan), claim, claim)
+    run = await h.settle(h.create(h.project(files)))
+    assert run["plan"]["steps"][0]["files"] == ["calc/prices.py", "calc/cart.py"], "the person sees it in the plan"
+    run = await h.go(run, command=TEST_COMMAND)
+    assert "changed cart.pay (calc/cart.py), but your answer does not contain that" in m.prompt_text(2)
+    warned = [w["text"] for w in run["approval"]["data"]["warnings"] if w["code"] == "not_done"]
+    assert len(warned) == 1 and "cart.pay (calc/cart.py)" in warned[0] and "discounted" not in warned[0], "asked once, then a person decides"
+
+
 async def test_a_function_that_the_model_dropped_is_shown_again(h: Harness) -> None:
     """A small model writes a file anew and forgets a function in it. The file as it is then does not show what is missing."""
     files = {**CALC, "calc/cart.py": "from calc.prices import total\n\n\ndef pay(prices):\n    return total(prices)\n"}
@@ -528,6 +543,15 @@ async def test_nothing_to_do_is_questioned_while_tests_fail(h: Harness) -> None:
     h.model(PLAN, done, done)
     run = await h.go(await h.settle(h.create(h.project())), run_baseline=True, command=TEST_COMMAND)
     assert run["state"] == "AWAITING_FINAL_APPROVAL" and not run["result"].get("verified"), "asked once only; a person decides"
+
+
+async def test_a_step_for_tests_without_a_test_is_questioned(h: Harness) -> None:
+    done = '<<<CALL report_done {"summary": "Added a test."}>>>'
+    plan = PLAN.replace('"kind": "code"', '"kind": "tests"').replace("calc/prices.py", "tests/test_prices.py")
+    m = h.model(plan, done, done)
+    run = await h.go(await h.settle(h.create(h.project())), command=TEST_COMMAND)
+    assert "no test was written" in m.prompt_text(2) and len(m.requests) == 3, "asked once only"
+    assert run["state"] == "AWAITING_FINAL_APPROVAL" and not run["result"].get("verified")
 
 
 async def test_a_second_correction_is_asked_for_differently(h: Harness) -> None:

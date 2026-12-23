@@ -515,6 +515,20 @@ def _block(b: EditBlock, ans: Answer) -> None:
 
 
 # ---- what the model is told ----------------------------------------------------------------------------------------
+_CHANGED = re.compile(
+    r"\b(?:chang|correct|edit|extend|fix|modif|rename|replac|rewr|updat|adjust|adapt)\w{0,4}"
+    r"(?:\s{1,3}(?:the|existing|both|function|functions|method|methods|class)){0,3}"
+    r"((?:\s{0,3}(?:,|and|,\s{0,3}and)?\s{0,3}`[\w.]{1,100}(?:\(\))?`){1,6})",
+    re.IGNORECASE,
+)
+
+
+def names_to_change(text: str) -> list[str]:
+    """Names in backticks directly after a word for changing: "Update `csvio.dumps` and `loads` to ...". "Uses `x`" does not count."""
+    found = (n.removesuffix("()") for m in _CHANGED.finditer(text[:20_000]) for n in re.findall(r"`([^`]+)`", m.group(1)))
+    return list(dict.fromkeys(n for n in found if n.strip(".")))
+
+
 def tool_help(names: list[str]) -> str:
     out = []
     for n in names:

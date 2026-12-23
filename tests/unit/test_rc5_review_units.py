@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 from airag.agent import prompts, proposal, spec, testing
-from airag.agent.protocol import load_json, parse_answer, read_object
+from airag.agent.protocol import load_json, names_to_change, parse_answer, read_object
 from airag.agent.repomap import analyze, role_of
 from airag.workspace import safefs
 from airag.workspace.patches import PatchError, apply_edits, apply_hunks, parse_unified_diff, unified_diff
@@ -158,6 +158,12 @@ def test_c2_configuration_that_can_hide_tests_is_noticed(path: str, old: str, ne
 
 # ---- answers of models (C-4, C-5, C-6, C-18, C-19, C-21, C-22) ----------------------------------------------------------------------
 RST = "Tool\n====\n\nOptions\n=======\n\n* a\n\nMore text\n"
+
+
+def test_names_after_a_word_for_changing() -> None:
+    f = names_to_change
+    assert f("Update `csvio.dumps` to write it and `csvio.loads()` later. Modified the functions `a`, `b` and `C.d()`.") == ["csvio.dumps", "a", "b", "C.d"]
+    assert f("Uses `x`. Added `y`. The updated value, `z`, stays. Fix: `w`. changes `.`") == []
 
 
 def test_c4_a_heading_made_of_equal_signs_is_no_separator() -> None:

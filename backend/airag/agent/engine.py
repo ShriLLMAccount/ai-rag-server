@@ -31,8 +31,17 @@ from . import prompts, proposal, testing
 from .briefing import Briefing
 from .budget import Meter
 from .context import ContextTooSmall, build, data_block, room_for_input
-from .protocol import AGENT_TOOLS, Answer, Call, native_tools, parse_answer, read_object, strip_thinking
-from .repomap import Graph, RepoMap, language_of, role_of, search_text
+from .protocol import (
+    AGENT_TOOLS,
+    Answer,
+    Call,
+    names_to_change,
+    native_tools,
+    parse_answer,
+    read_object,
+    strip_thinking,
+)
+from .repomap import Graph, RepoMap, definition, language_of, role_of, search_text
 from .states import ACTIVE, STOPPED, TERMINAL, State, StateConflict, event, transition
 from .workcopy import CopyError, WorkCopies
 
@@ -753,6 +762,7 @@ class Engine:
                 reason="the model gave no usable plan; one single step is proposed",
             )
             return
+        plan = self._with_named_files(run, plan, opts)
         self._propose_plan(run, self._with_tests(run, plan, opts), source="model", reason="", unseen=unseen)
 
     def _with_tests(self, run: dict[str, Any], plan: dict[str, Any], opts: dict[str, Any]) -> dict[str, Any]:
@@ -846,6 +856,18 @@ class Engine:
             s["files"] = files
             s.setdefault("depends_on", [])
         return (None, problems) if problems else (value, [])
+
+    def _with_named_files(self, run: dict[str, Any], plan: dict[str, Any], opts: dict[str, Any]) -> dict[str, Any]:
+        """A step that says "update `csvio.dumps`" but does not list the file would tell the model to leave that file alone."""
+        bounds = proposal.Boundaries(opts.get("allowed_paths", []), opts.get("protected_paths", []))
+        steps = [dict(s) for s in plan["steps"]]
+        listed = {f for s in steps for f in s["files"]}
+        for s in steps:
+            if s["kind"] == "code" and s["files"]:
+                there = [self.repo.locate(run["copy_id"], n) for n in names_to_change(f"{s['title']}\n{s['description']}")]
+                more = dict.fromkeys(d[0] for d in there if d and d[0] not in listed and not bounds.problem(d[0]))
+                s["files"] = [*s["files"], *more]
+        return {**plan, "steps": steps}
 
     def _propose_plan(
         self, run: dict[str, Any], plan: dict[str, Any], *, source: str, reason: str, unseen: str = ""
@@ -1106,7 +1128,8 @@ class Engine:
         in_request = {p.ref: p.sha256 for p in built.included if p.kind == "file" and p.mode == "complete"}
         shown = dict(in_request)
         served: dict[int, dict[str, str]] = {}  # which files an answer to the model contains, by its place in ``talk``
-        bad, first_bad, insisted, guarded, doubted = 0, 0, False, False, False
+        bad, first_bad = 0, 0
+        insisted = guarded = doubted = said_more = False
         for _turn in range(MAX_TURNS):
             fitted = self._fit(talk, room - built.used - estimate_tokens(system))
             # A file whose text was taken out to save space is not "shown above" any more.
@@ -1155,6 +1178,15 @@ class Engine:
                     and role in ("repairer", "implementer")
                 ):
                     guarded = self._guard_tests(run, checked)
+                if not checked.errors and (only := await asyncio.to_thread(self._only_said, run, ans, checked)):
+                    if said_more:
+                        checked.warn("not_done", f"the model says that it changed {', '.join(only[:4])}, but the change does not contain that")
+                    else:
+                        said_more = True
+                        checked.errors.append(
+                            f"your SUMMARY says that you changed {', '.join(only[:4])}, but your answer does not contain that. Include every file that"
+                            " has to change, or correct the SUMMARY"
+                        )
                 if not checked.errors and not ans.errors:
                     self._propose_patch(run, item, ans, checked)
                     return
@@ -1165,18 +1197,24 @@ class Engine:
                     reply += " If this step really needs no change, answer only with a report_done line instead."
             elif ans.calls and not ans.truncated:
                 before = dict(shown)
+                now_failing = self.briefing.failing(run)
                 if (
                     not doubted
-                    and role == "implementer"
                     and any(c.tool == "report_done" for c in ans.calls)
-                    and (now_failing := self.briefing.failing(run)) is not None
+                    and (role == "test_author" or role == "implementer" and now_failing is not None)
                 ):
                     doubted = True
-                    body, _ = data_block("test output", testing.digest(now_failing, max_failures=3, max_chars=1500))
-                    reply = (
-                        f"But these tests fail at the moment:\n{body}\nIf the task is about them, find the cause and send the change that corrects it."
-                        " If they have nothing to do with the task, send the report_done line again."
-                    )
+                    if role == "implementer":
+                        body, _ = data_block("test output", testing.digest(now_failing, max_failures=3, max_chars=1500))
+                        reply = (
+                            f"But these tests fail at the moment:\n{body}\nIf the task is about them, find the cause and send the change that corrects it."
+                            " If they have nothing to do with the task, send the report_done line again."
+                        )
+                    else:
+                        reply = (
+                            "But your answers for this step contain no change, so no test was written. Send the tests now. Only if the existing tests"
+                            " already check every point of the task, send the report_done line again."
+                        )
                     talk += [{"role": "assistant", "content": self._said(text)}, {"role": "user", "content": reply}]
                     continue
                 ended, reply = await self._serve(run, item, ans.calls, shown, limits, room)
@@ -1257,6 +1295,22 @@ class Engine:
                 f"this weakens an existing test ({weak[0]}). Correct the program instead; if the test itself is wrong, use report_blocker"
             )
         return bool(weak)
+
+    def _only_said(self, run: dict[str, Any], ans: Answer, checked: proposal.Checked) -> list[str]:
+        """Definitions that the summary calls changed although the change does not touch them, and no earlier one did either."""
+        out = []
+        for name in names_to_change(ans.summary):
+            where = self.repo.locate(run["copy_id"], name)
+            if where is None:
+                continue
+            path, full = where
+            now = self.briefing.text_of(run["copy_id"], path)
+            if now is None or path in checked.edits and definition(path, checked.edits[path] or "", full) != definition(path, now, full):
+                continue
+            first = self.db.one("SELECT content FROM agent_base_files WHERE run_id=? AND path=? AND content IS NOT NULL", (run["id"], path))
+            if first is None or definition(path, first["content"], full) == definition(path, now, full):
+                out.append(f"{name} ({path})")
+        return out
 
     def _propose_patch(
         self, run: dict[str, Any], item: dict[str, Any], ans: Answer, checked: proposal.Checked
