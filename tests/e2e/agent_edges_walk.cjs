@@ -49,6 +49,8 @@ const SECRET = 'ghp_' + 'aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3zA5'; // synthetic, ha
     await page.selectOption('select[aria-label="Project"]', { label: 'calc' });
     await page.selectOption('select[aria-label="Provider"] >> nth=0', 'coder');
     await page.fill('label:has-text("Test command") >> input', 'python -m pytest -q');
+    await page.click('summary:has-text("Limits and format")');
+    await page.uncheck('label:has-text("Add a step that writes tests") input');
     await page.click('button:has-text("Start")');
   });
   await step('"Continue" uses the model that was chosen (C-9)', async () => {

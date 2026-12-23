@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from typing import Any
 
 import pytest
 
@@ -474,3 +475,49 @@ async def test_a_right_test_that_finds_an_earlier_mistake_leads_to_the_code(h: H
     assert "return price / 3" in asked.split("## Files")[1].split("\n## ")[0], "shown as a file that may be changed"
     run = await h.go(run, **RUN)
     assert run["state"] == "AWAITING_FINAL_APPROVAL" and run["result"]["verified"], run["reason"]
+
+
+async def test_a_plan_without_tests_gets_a_step_that_writes_them(h: Harness) -> None:
+    m = h.model(PLAN, FIX, "SUMMARY: s\n<<<EDIT tests/test_prices.py\n<<<<<<< SEARCH\n    assert discounted(200, 10) == 180\n=======\n    assert discounted(200, 10) == 180\n    assert discounted(200, 0) == 200\n>>>>>>> REPLACE\nEDIT>>>\n")
+    run = await h.settle(h.create(h.project(), add_tests=True))
+    steps = run["plan"]["steps"]
+    assert run["plan"]["tests_added"] and [s["kind"] for s in steps] == ["code", "tests"]
+    assert steps[1]["files"] == ["tests/test_prices.py"] and steps[1]["depends_on"] == [1]
+    run = await h.go(await h.go(await h.go(run), **RUN), **RUN)
+    assert run["state"] == "AWAITING_FINAL_APPROVAL" and run["result"]["verified"]
+    assert "You write tests" in m.prompt_text(2) and "return price - price * percent / 100" in m.prompt_text(2)
+
+
+async def test_the_step_for_tests_is_only_added_where_it_makes_sense(h: Harness) -> None:
+    async def added(files: dict[str, str] | None = None, plan: str = PLAN, **kw: Any) -> str | None:
+        h.model(plan)
+        run = await h.settle(h.create(h.project(files), **{"add_tests": True, **kw}))
+        return run["plan"]["steps"][-1]["files"][0] if run["plan"].get("tests_added") else None
+
+    assert await added({"calc/prices.py": CALC["calc/prices.py"]}) == "tests/test_prices.py", "a new file"
+    assert await added({"calc/prices.py": "x = 1\n", "calc/tests/test_other.py": "def test_x():\n    pass\n"}) == "calc/tests/test_prices.py"
+    assert await added(add_tests=False) is None and await added(kind="refactor") is None
+    assert await added(protected_paths=["tests/"]) is None, "tests may not be changed"
+    assert await added(allowed_paths=["calc/"]) is None
+    assert await added(plan=PLAN.replace('"kind": "code"', '"kind": "tests"')) is None
+    assert await added(plan=PLAN.replace('["calc/prices.py"]', '["calc/prices.py", "tests/test_prices.py"]')) is None, "tests are part of the step"
+    assert await added({"web/cart.js": "export function total(x) { return x; }\n"}, PLAN.replace("calc/prices.py", "web/cart.js")) is None
+
+
+async def test_nothing_to_do_is_questioned_while_tests_fail(h: Harness) -> None:
+    done = '<<<CALL report_done {"summary": "The code is right."}>>>'
+    m = h.model(PLAN, done, FIX)
+    run = await h.go(await h.settle(h.create(h.project())), run_baseline=True, command=TEST_COMMAND)
+    assert run["state"] == "AWAITING_PATCH_APPROVAL", "the model was told and found the cause"
+    assert "these tests fail at the moment" in m.prompt_text(2) and "test_discounted" in m.prompt_text(2)
+    h.model(PLAN, done, done)
+    run = await h.go(await h.settle(h.create(h.project())), run_baseline=True, command=TEST_COMMAND)
+    assert run["state"] == "AWAITING_FINAL_APPROVAL" and not run["result"].get("verified"), "asked once only; a person decides"
+
+
+async def test_a_second_correction_is_asked_for_differently(h: Harness) -> None:
+    other = WRONG.replace("price * percent", "price + percent")
+    m = h.model(PLAN, WRONG, other.replace("return price - percent", "return price * percent"), FIX.replace("return price - percent", "return price + percent"))
+    run = await h.go(await h.settle(h.create(h.project())))
+    run = await h.go(await h.go(run, **RUN), **RUN)
+    assert run["items"][0]["repairs"] == 2 and [r.params.temperature for r in m.requests[1:]] == [0.1, 0.1, 0.4]

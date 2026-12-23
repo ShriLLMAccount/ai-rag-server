@@ -24,6 +24,7 @@ import time
 from typing import Any
 
 from .. import privacy
+from ..aio import wait_for
 from ..core.redaction import is_secret_path, redact
 from ..db import Database, dumps, loads, new_id, now
 from ..providers.base import ChatRequest, GenerationParams, ProviderError, clean_usage, retry_delay
@@ -371,7 +372,7 @@ class Orchestrator:
                 log.exception("orchestrator loop error")
             self._wake.clear()
             with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(self._wake.wait(), timeout=5)
+                await wait_for(self._wake.wait(), timeout=5)
 
     async def run_to_completion(self, run_id: str) -> None:
         """Drive a run in the foreground (tests / CLI)."""
@@ -531,7 +532,7 @@ class Orchestrator:
                               params=GenerationParams(max_tokens=2048, temperature=0.1),
                               classification=classification, request_id=step["id"])
             remaining = max(30.0, budget["max_runtime_s"] - (now() - started))
-            text, use = await asyncio.wait_for(self.providers.complete(cand, req, cancel), timeout=remaining)
+            text, use = await wait_for(self.providers.complete(cand, req, cancel), timeout=remaining)
             self._bump_usage(run_id, use)
         except (ProviderError, RoutingError, TimeoutError) as exc:
             msg = getattr(exc, "message", None) or type(exc).__name__
@@ -550,7 +551,7 @@ class Orchestrator:
                     self.db.execute("UPDATE workflow_steps SET status='pending', error=? WHERE id=?",
                                     (msg[:500], step["id"]))
                     with contextlib.suppress(TimeoutError):
-                        await asyncio.wait_for(cancel.wait(), timeout=delay)
+                        await wait_for(cancel.wait(), timeout=delay)
                     if not cancel.is_set():
                         return await self._run_step(run_id, {**step}, inp, classification, budget, started, cancel)
             self.db.execute("UPDATE workflow_steps SET status='failed', error=?, finished_at=? WHERE id=?",

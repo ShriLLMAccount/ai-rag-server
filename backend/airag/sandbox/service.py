@@ -9,6 +9,7 @@ import os
 from collections.abc import AsyncIterator, Callable
 from typing import Any
 
+from ..aio import wait_for
 from ..config import SandboxSettings, Settings
 from ..core.audit import audit
 from ..db import Database, dumps, loads, new_id, now
@@ -260,7 +261,7 @@ class ExecutionService:
     async def wait(self, exec_id: str, timeout: float = 600) -> None:
         task = self._tasks.get(exec_id)
         if task is not None:
-            await asyncio.wait_for(asyncio.shield(task), timeout)
+            await wait_for(asyncio.shield(task), timeout)
 
     async def subscribe(self, project_id: str, exec_id: str) -> AsyncIterator[dict[str, Any]]:
         live = self._live.get(exec_id)

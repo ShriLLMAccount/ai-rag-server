@@ -72,11 +72,11 @@ def test_a1_no_reader_is_slow_for_degenerate_text(name: str) -> None:
     for unit in UNITS:
         run = (unit * (N // len(unit) + 1))[:N]
         for shape, text in (("run", run), ("run+x", f"x{run}x!"), ("lines", "\n".join([unit * (390 // len(unit)) + "!"] * (N // 390)))):
-            t0 = time.perf_counter()
+            t0 = time.thread_time()
             READERS[name](text)
-            if (took := time.perf_counter() - t0) > LIMIT:  # once more: another process may have had the machine
-                t0 = time.perf_counter()
+            if (took := time.thread_time() - t0) > LIMIT:  # once more: the first call may have compiled something
+                t0 = time.thread_time()
                 READERS[name](text)
-                if (again := time.perf_counter() - t0) > LIMIT:
+                if (again := time.thread_time() - t0) > LIMIT:
                     slow.append((round(min(took, again), 2), unit, shape))
     assert not slow

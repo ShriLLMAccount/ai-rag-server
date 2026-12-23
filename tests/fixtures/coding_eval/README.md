@@ -12,7 +12,7 @@ One file per task: a TOML header between `+++` lines, then files after `=== <pla
 | `solution/` | a correct solution; proves that the task can be solved and shows which files need a change |
 
 Header: `id`, `category`, `kind` (kind of task in the application), `request`, optional `spec`, `criteria`, `test` (command; without it the runner accepts the
-one that the application suggests), `scope` (files that may reasonably be changed; others count as unnecessary), `expect` (`change` or `ask`: the request
+one that the application suggests), `scope` (files that may reasonably be changed; others count as unnecessary, except tests, which are counted on their own), `expect` (`change` or `ask`: the request
 lacks something that only the person can say), `answer` (what the person then replies), `restart` (the application is stopped and started
 again in the middle).
 

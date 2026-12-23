@@ -173,3 +173,20 @@ command stays as it was written, and the page offers the longer form (`68bc363`)
 Defects that also exist in RC4 are tested without the agent (`tests/integration/test_rc5_older_defects.py`); `scripts/failfirst_rc5.sh` shows that they fail there.
 
 **Outstanding.** Benchmark with real models on the corrected code; performance on an idle machine; release documents.
+
+## 8. A job of CI that never ended; what the development tasks show
+
+**CI.** The job for Python 3.11 ran into its limit of 20 minutes without a word, one commit after it had passed in 4. Repeating the tests here with a dump of all stacks showed
+a loop that was cancelled and went on. `asyncio.wait_for` of Python before 3.12 loses a cancellation if what it waits for ends in the same moment. The loop of the agent and
+that of the reviews (the code is that of RC1; shown for RC3 and RC4) could therefore keep the server from shutting down on Python 3.11. All uses now go through `airag/aio.py`, which works as in 3.12. A test that
+stands still for four minutes now prints where.
+
+**Development tasks, corrected code, first half** (Granite 4.1 3B). Three causes that are not only the model's:
+
+* A plan without tests: the change is wrong, all tests pass, and the result is shown as verified. Now the application adds a step that writes tests, if the plan of a model has none. It can be removed.
+* A right test in the second step found a mistake of the first one, but the correction was only offered the test. Now it also gets the code that this run changed and the test uses.
+* "There is nothing to do" was accepted while the tests that the task was about failed. Now the model is shown these tests once.
+
+Tests that nobody asked for are now counted on their own in the benchmark, not as unnecessary changes (decided before any held-out result was seen).
+
+A second correction is asked for with a higher temperature: with the same request the model gave the same answer.

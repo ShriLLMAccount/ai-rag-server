@@ -514,10 +514,12 @@ class AgentService:
         budget: dict[str, Any] | None = None,
         edit_format: str = "auto",
         skip_planning: bool = False,
+        add_tests: bool = True,
         review: dict[str, Any] | None = None,
         key: str = "",
     ) -> dict[str, Any]:
-        """``key``: chosen by the caller for this one task. The same task with the same key (a repeated request) returns the run that exists."""
+        """``key``: chosen by the caller for this one task. The same task with the same key (a repeated request) returns the run that exists.
+        ``add_tests``: a plan of the model that has no tests gets a step that writes some."""
         if not self.settings.enabled:
             raise AgentError("coding agents are disabled on this server (agent.enabled = false)", 503)
         request = request.strip()
@@ -547,6 +549,7 @@ class AgentService:
             "test_command": test_command.strip()[:2000],
             "edit_format": edit_format,
             "skip_planning": bool(skip_planning),
+            "add_tests": bool(add_tests),
             "review": self._review_options(project["classification"], review, roles),
             **({"key": key} if key else {}),
         }

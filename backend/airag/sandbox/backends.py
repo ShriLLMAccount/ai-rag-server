@@ -22,6 +22,7 @@ from typing import Any
 
 import httpx
 
+from ..aio import wait_for
 from ..config import SandboxSettings
 from ..workspace import safefs
 from .docker_engine import DockerEngine, DockerError
@@ -151,7 +152,7 @@ class DockerSandbox(SandboxBackend):
                 if logs_done and wait_task.done():
                     break
                 try:
-                    item = await asyncio.wait_for(q.get(), timeout=min(remaining, 0.1 if quota_limit else 0.5))
+                    item = await wait_for(q.get(), timeout=min(remaining, 0.1 if quota_limit else 0.5))
                 except TimeoutError:
                     if wait_task.done() and logs_done:
                         break
@@ -161,7 +162,7 @@ class DockerSandbox(SandboxBackend):
                     if wait_task.done():
                         break
                     with contextlib.suppress(TimeoutError):
-                        await asyncio.wait_for(asyncio.shield(wait_task), timeout=max(0.1, deadline - time.monotonic()))
+                        await wait_for(asyncio.shield(wait_task), timeout=max(0.1, deadline - time.monotonic()))
                     if wait_task.done():
                         break
                     continue

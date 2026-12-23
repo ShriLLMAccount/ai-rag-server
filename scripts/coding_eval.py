@@ -347,8 +347,9 @@ class Bench:
         final = _files(self.ctx.settings.workspaces_dir / self.pid)
         before = {k: v.encode() for k, v in self.task.project.items()}
         changed = sorted(k for k in final.keys() | before.keys() if final.get(k) != before.get(k))
-        out: dict[str, Any] = {"changed": changed, "unnecessary": [k for k in changed if k not in self.task.head.get("scope", [])],
-                               "diff": _diff(before, final)}
+        outside = [k for k in changed if k not in self.task.head.get("scope", [])]
+        out: dict[str, Any] = {"changed": changed, "extra_tests": [k for k in outside if k.startswith("tests/")],
+                               "unnecessary": [k for k in outside if not k.startswith("tests/")], "diff": _diff(before, final)}
         for name, extra, command in (
                 ("own", {k: v.encode() for k, v in self.task.project.items() if k.startswith("tests/")}, f"{ACCEPT} tests"),
                 ("accepted", {f"_accept/{k}": v.encode() for k, v in self.task.hidden.items()}, f"{ACCEPT} _accept")):
@@ -468,7 +469,8 @@ def summarise(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "wrong result": sum(r["outcome"] == "wrong" for r in rows), "gave up or unusable": sum(r["outcome"] in ("gave up", "unusable answer") for r in rows),
         "said verified, but wrong": sum(r["claims_verified"] and r["outcome"] != "solved" for r in rows),
         "change applied": sum(r["applied"] for r in rows), "own tests broken": sum(not r["own"] for r in rows),
-        "with unnecessary files": sum(bool(r["unnecessary"]) for r in rows), "refused answers": sum(len(r["refused_answers"]) for r in rows),
+        "with unnecessary files": sum(bool(r["unnecessary"]) for r in rows),
+        "with tests that were not asked for": sum(bool(r.get("extra_tests")) for r in rows), "refused answers": sum(len(r["refused_answers"]) for r in rows),
         "asked when it had to": f"{sum(r['asked'] > 0 for r in asks)} of {len(asks)}", "asked without need": sum(r["asked"] > 0 for r in rows if r["expect"] != "ask"),
         "requests (mean)": mean("requests"), "input tokens (mean)": mean("input_tokens"), "output tokens (mean)": mean("output_tokens"),
         "test runs (mean)": mean("executions"), "minutes (mean)": round(mean("seconds") / 60, 1), "peak memory MB": max(r["peak_mb"] for r in rows),

@@ -19,6 +19,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
+from ..aio import wait_for
 from .base import ChatRequest, ErrorCode, GenerationParams, ModelInfo, Provider, ProviderError
 
 DIAG_PROMPT = "Count from 1 to 5 using digits separated by spaces and write nothing else."
@@ -64,7 +65,7 @@ async def diagnose(provider: Provider, *, model: str | None = None, generate: bo
     else:
         t0 = time.monotonic()
         try:
-            models = await asyncio.wait_for(discover(), timeout=min(timeout_s, 30))
+            models = await wait_for(discover(), timeout=min(timeout_s, 30))
             ms = (time.monotonic() - t0) * 1000
             steps.append(Step("network", "ok", "the server answered over HTTP", ms))
             has_key = bool(provider.cfg.config.get("api_key_ref"))
@@ -193,7 +194,7 @@ async def _generation_steps(provider: Provider, model: str, timeout_s: float) ->
 async def _embedding_step(provider: Provider, model: str, timeout_s: float) -> Step:
     t0 = time.monotonic()
     try:
-        vecs = await asyncio.wait_for(provider.embed(EMBED_SAMPLES, model), timeout=timeout_s)
+        vecs = await wait_for(provider.embed(EMBED_SAMPLES, model), timeout=timeout_s)
     except ProviderError as exc:
         return Step("embedding", "fail", f"{exc.code.value}: {exc.message}", (time.monotonic() - t0) * 1000)
     except TimeoutError:

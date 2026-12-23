@@ -72,6 +72,10 @@ The code is in calc/prices.py.
     await until('Is this the right plan?');
     await page.waitForSelector('.said:has-text("subtracts the number")');
     await shot('2-plan');
+    await page.waitForSelector('.info-box:has-text("The last step was added by the application")');
+    await page.click('.plan-step >> nth=1 >> button:has-text("Remove")');
+    if ((await page.$$('.plan-step')).length !== 1) throw new Error('the step for tests is still there');
+    await page.waitForSelector('.info-box:has-text("The last step was added")', { state: 'hidden' });
     await page.fill('input[aria-label="Title of step 1"]', 'Correct the discount');
     await page.fill('input[aria-label="Test command"]', 'python -m pytest -q');
     await page.check('label:has-text("Run it once now") input');

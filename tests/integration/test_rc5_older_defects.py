@@ -70,6 +70,6 @@ def test_a_job_file_cannot_be_downloaded_after_the_project_became_stricter(ctx: 
 @pytest.mark.parametrize("unit", ["password", "secret_", "a@", "x://", "eyJaaaaaaaaaaa", "-----BEGIN PRIVATE KEY-----\n"])
 def test_hiding_secrets_takes_linear_time(unit: str) -> None:
     text = unit * (60_000 // len(unit))
-    t0 = time.perf_counter()
+    t0 = time.thread_time()
     redact(text)
-    assert time.perf_counter() - t0 < 1.5
+    assert time.thread_time() - t0 < 1.5

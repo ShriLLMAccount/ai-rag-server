@@ -391,7 +391,15 @@ class Briefing:
             if part:
                 parts.append(part)
                 shown.add(p)
-        near = [q for p in targets[:4] for q in sorted(graph.imports.get(p, set()) | graph.imported_by.get(p, set()))]
+        before = loads(item["depends_json"], [])  # a test needs to see what it tests, also while its file does not exist yet
+        near = [
+            p
+            for r in self.db.query("SELECT key, files_json FROM agent_items WHERE run_id=? ORDER BY seq", (run["id"],))
+            if r["key"] in before
+            for p in loads(r["files_json"], [])
+            if p in graph.role
+        ]
+        near += [q for p in targets[:4] for q in sorted(graph.imports.get(p, set()) | graph.imported_by.get(p, set()))]
         near += [p for p, _, _ in graph.rank(about, 6)]
         spare = min(NEAR_TOKENS, room // 6)
         lines = {f["path"]: f["lines"] for f in self.repo.files(run["copy_id"])}
@@ -452,7 +460,7 @@ class Briefing:
                     smaller=Part("test_result", "Test result after your last change", short, mode="excerpt", rank=0),
                 )
             )
-        elif (now_failing := self._failing(run)) is not None:
+        elif (now_failing := self.failing(run)) is not None:
             text = testing.digest(now_failing, max_failures=3, max_chars=max(1200, int(room * 0.15 * 4)))
             body, _ = data_block("test output", text)
             title = "Tests that fail at the moment, before your change"
@@ -492,7 +500,7 @@ class Briefing:
         return [p for p in changed if graph.role.get(p) not in (None, "test", "docs") and (p in used or tests & set(graph.tests_for(p)))][:4]
 
     @staticmethod
-    def _failing(run: dict[str, Any]) -> testing.Result | None:
+    def failing(run: dict[str, Any]) -> testing.Result | None:
         """The last test run of this content if tests failed in it, otherwise the run before any change."""
         result = loads(run["result_json"], {})
         for stored in (result.get("last_result"), loads(run["baseline_json"], None)):

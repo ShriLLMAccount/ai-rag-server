@@ -13,6 +13,7 @@ import contextlib
 from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING
 
+from ..aio import wait_for
 from .base import (
     Capabilities,
     ChatRequest,
@@ -94,7 +95,7 @@ class WorkerPoolProvider(Provider):
                         raise ProviderError(ErrorCode.TIMEOUT, "worker job exceeded its deadline",
                                             provider_id=self.id, started_output=started)
                     try:
-                        ev = await asyncio.wait_for(q.get(), timeout=min(limit, 0.5))
+                        ev = await wait_for(q.get(), timeout=min(limit, 0.5))
                     except TimeoutError:
                         continue
                     t = ev.get("type")

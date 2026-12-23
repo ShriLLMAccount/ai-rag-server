@@ -67,6 +67,11 @@ FILE>>>
 
 Use one FILE block for each file that you change or create, with its own path after FILE, and none for other files. Copy everything that is not part of the change as it is, also comments, docstrings and empty lines. Never shorten a file with a remark such as "rest unchanged"."""
 
+TEST_STEP = (
+    "Write tests for what the task asks for: one for each point of the task and of the acceptance criteria, also for the limits and the"
+    " invalid values that it names. Take the expected values from the task, not from the code. Keep the existing tests as they are."
+)
+
 PLAN_SCHEMA = {
     "type": "object",
     "properties": {

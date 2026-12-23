@@ -79,6 +79,7 @@ class RunBody(Strict):
     budget: dict[str, int | None] = Field(default_factory=dict, max_length=30)
     edit_format: Literal["auto", "whole", "blocks"] = "auto"
     skip_planning: bool = False
+    add_tests: bool = True
     review: ReviewBody = Field(default_factory=ReviewBody)
     key: str = Field(default="", max_length=64)  # the same key again returns the run that exists already
 

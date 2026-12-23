@@ -44,7 +44,9 @@ def test_a_complete_run_over_http(world: Any) -> None:
     run = drive(client, ctx, r.json()["id"])
     assert run["state"] == "AWAITING_PLAN_APPROVAL" and run["approval"]["kind"] == "plan"
     assert run["approval"]["data"]["command"]
-    run = decide(client, run, command=TEST_COMMAND).json()
+    steps = run["plan"]["steps"]
+    assert run["plan"]["tests_added"] and [s["kind"] for s in steps] == ["code", "tests"]  # the default; removed here
+    run = decide(client, run, command=TEST_COMMAND, steps=steps[:1]).json()
     run = drive(client, ctx, run["id"])
     assert run["state"] == "AWAITING_PATCH_APPROVAL" and "percent / 100" in run["approval"]["patch"]["diff_text"]
     stale = decide(client, run, digest="0" * 64)

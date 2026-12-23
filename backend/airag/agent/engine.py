@@ -17,6 +17,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
 
+from ..aio import wait_for
 from ..core.redaction import redact
 from ..db import Database, dumps, loads, new_id, now
 from ..providers.base import ChatRequest, ErrorCode, GenerationParams, ProviderError, retry_delay
@@ -120,7 +121,7 @@ class Engine:
             except Exception:
                 log.exception("agent scheduler error")
             with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(self._wake.wait(), timeout=5)
+                await wait_for(self._wake.wait(), timeout=5)
 
     def schedule(self) -> None:
         """Start waiting runs, oldest first, as far as the limit allows."""
@@ -463,7 +464,7 @@ class Engine:
                 timeout_s=float(limits["request_timeout_s"]),
             )
             try:
-                text, use = await asyncio.wait_for(
+                text, use = await wait_for(
                     self.providers.complete(cand, req, stop, on_delta=got, info=info),
                     timeout=limits["request_timeout_s"],
                 )
@@ -503,7 +504,7 @@ class Engine:
                 retries -= 1
                 delay = max(wait, delay * 2)
                 with contextlib.suppress(TimeoutError):
-                    await asyncio.wait_for(stop.wait(), timeout=delay)
+                    await wait_for(stop.wait(), timeout=delay)
                 continue
             finally:
                 self.live.pop(run["id"], None)
@@ -752,7 +753,40 @@ class Engine:
                 reason="the model gave no usable plan; one single step is proposed",
             )
             return
-        self._propose_plan(run, plan, source="model", reason="", unseen=unseen)
+        self._propose_plan(run, self._with_tests(run, plan, opts), source="model", reason="", unseen=unseen)
+
+    def _with_tests(self, run: dict[str, Any], plan: dict[str, Any], opts: dict[str, Any]) -> dict[str, Any]:
+        """A plan without tests gets a step that writes some. Otherwise a wrong change passes, because no test looks at what is new."""
+        steps = plan["steps"]
+        code = [f for s in steps if s["kind"] == "code" for f in s["files"] if role_of(f, language_of(f)) == "source"]
+        if (
+            not opts.get("add_tests")
+            or run["kind"] not in ("feature", "bugfix")
+            or not code
+            or len(steps) >= 12
+            or any(s["kind"] == "tests" or any(role_of(f, language_of(f)) == "test" for f in s["files"]) for s in steps)
+        ):
+            return plan
+        graph = self.repo.graph(run["copy_id"])
+        found = [t for f in code for t in graph.tests_for(f)][:1]
+        if not found:  # only for Python it is clear how a new test file has to look
+            py = next((f for f in code if f.endswith(".py")), "")
+            if not py:
+                return plan
+            there = [p for p, r in graph.role.items() if r == "test" and p.rsplit("/", 1)[-1].startswith("test_")]
+            folder = min((p.rpartition("/")[0] for p in there), key=len, default="tests")
+            stem = py.rsplit("/", 1)[-1].removesuffix(".py").strip("_")
+            found = [f"{folder}/test_{stem}.py".lstrip("/")]
+        if proposal.Boundaries(opts.get("allowed_paths", []), opts.get("protected_paths", [])).problem(found[0]):
+            return plan
+        step = {
+            "title": "Test what was asked for",
+            "description": prompts.TEST_STEP,
+            "kind": "tests",
+            "files": found,
+            "depends_on": [n for n, s in enumerate(steps, 1) if s["kind"] == "code"],
+        }
+        return {**plan, "steps": [*steps, step], "tests_added": True}
 
     @staticmethod
     def _needs_more(exc: ContextTooSmall) -> bool:
@@ -1072,7 +1106,7 @@ class Engine:
         in_request = {p.ref: p.sha256 for p in built.included if p.kind == "file" and p.mode == "complete"}
         shown = dict(in_request)
         served: dict[int, dict[str, str]] = {}  # which files an answer to the model contains, by its place in ``talk``
-        bad, first_bad, insisted, guarded = 0, 0, False, False
+        bad, first_bad, insisted, guarded, doubted = 0, 0, False, False, False
         for _turn in range(MAX_TURNS):
             fitted = self._fit(talk, room - built.used - estimate_tokens(system))
             # A file whose text was taken out to save space is not "shown above" any more.
@@ -1096,7 +1130,8 @@ class Engine:
                 role,
                 messages,
                 answer_tokens=answer,
-                temperature=0.4 if fresh else 0.1,
+                # The same request again gives the same answer: a second correction needs another idea.
+                temperature=0.4 if fresh or run["state"] == S.REPAIRING and item["repairs"] > 1 else 0.1,
                 context={**built.manifest(), "turn": _turn + 1},
                 tools=limits["max_tool_calls"] > 0,
             )
@@ -1129,6 +1164,20 @@ class Engine:
                     reply += " If this step really needs no change, answer only with a report_done line instead."
             elif ans.calls and not ans.truncated:
                 before = dict(shown)
+                if (
+                    not doubted
+                    and role == "implementer"
+                    and any(c.tool == "report_done" for c in ans.calls)
+                    and (now_failing := self.briefing.failing(run)) is not None
+                ):
+                    doubted = True
+                    body, _ = data_block("test output", testing.digest(now_failing, max_failures=3, max_chars=1500))
+                    reply = (
+                        f"But these tests fail at the moment:\n{body}\nIf the task is about them, find the cause and send the change that corrects it."
+                        " If they have nothing to do with the task, send the report_done line again."
+                    )
+                    talk += [{"role": "assistant", "content": self._said(text)}, {"role": "user", "content": reply}]
+                    continue
                 ended, reply = await self._serve(run, item, ans.calls, shown, limits, room)
                 if ended:
                     return
@@ -1543,7 +1592,7 @@ class Engine:
             if stop.is_set() and not waiter.done():
                 await self.executions.cancel(pid, exec_id, "agent")
                 with contextlib.suppress(Exception):
-                    await asyncio.wait_for(waiter, 30)
+                    await wait_for(waiter, 30)
                 raise Interrupted
             await waiter
         finally:

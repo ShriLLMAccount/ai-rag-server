@@ -106,6 +106,7 @@ export async function newRunForm(box, { projectId = "", onCreated, files = [] })
   const guarded = area("", { placeholder: "One path or pattern per line, for example migrations/**" });
   const command = h("input", { placeholder: "python -m pytest -v (empty: suggested after the project was read)" });
   const quick = h("input", { type: "checkbox" });
+  const addTests = h("input", { type: "checkbox", checked: true });
   const format = select([{ value: "auto", label: "automatic" }, { value: "blocks", label: "only changed places" }, { value: "whole", label: "whole files (small models)" }], "auto");
   const found = h("div");
   const file = h("input", { type: "file", accept: ".md,.markdown,.txt,.rst", hidden: true, onchange: async () => {
@@ -168,7 +169,7 @@ export async function newRunForm(box, { projectId = "", onCreated, files = [] })
       const run = await post(`/api/projects/${proj.value}/agent/runs`, {
         request: request.value, kind: kind.value, spec: spec.value, criteria: lines(criteria), restrictions: lines(restrictions), files: lines(relevant),
         allowed_paths: lines(allowed), protected_paths: lines(guarded), test_command: command.value, roles: roles.get(), budget: limits.get(),
-        edit_format: format.value, skip_planning: quick.checked, key,
+        edit_format: format.value, skip_planning: quick.checked, add_tests: addTests.checked, key,
         review: { enabled: reviewOn.checked, reviewers: reviewers.map((r) => r.get()).filter(Boolean) },
       });
       draft = null;
@@ -191,7 +192,8 @@ export async function newRunForm(box, { projectId = "", onCreated, files = [] })
       h("div", { class: "two" }, h("label", {}, "May be changed", allowed), h("label", {}, "Must not be changed", guarded))),
     h("details", {}, h("summary", {}, "Review by other models"), h("label", { class: "inline" }, reviewOn, "Review the finished change before I decide"), reviewBox),
     h("details", {}, h("summary", {}, "Limits and format"), h("p", { class: "muted small" }, "A run stops safely when a limit is reached. You can raise it and continue."), limits.el,
-      h("label", {}, "Format of the changes", format), h("label", { class: "inline" }, quick, "Small task: use a simple one-step plan without asking a model")),
+      h("label", {}, "Format of the changes", format), h("label", { class: "inline" }, quick, "Small task: use a simple one-step plan without asking a model"),
+      h("label", { class: "inline" }, addTests, "Add a step that writes tests if the plan has none")),
     h("div", { class: "row" }, btn)));
 }
 
@@ -352,7 +354,10 @@ export class RunPanel {
     let steps = p.steps.map((s) => ({ ...s, files: [...(s.files || [])], depends_on: [...(s.depends_on || [])] }));
     const stepsEl = h("div");
     const touched = () => { edited = true; };
+    const added = p.tests_added ? steps[steps.length - 1] : null;
+    const addedBox = h("p", { class: "info-box small" }, "The last step was added by the application, because the plan had no tests for what is new. Without them a wrong change can pass. Remove the step if you do not want it.");
     const draw = () => {
+      addedBox.hidden = !steps.includes(added);
       fill(stepsEl, ...steps.map((s, i) => h("div", { class: "plan-step" },
         h("div", { class: "row" }, h("strong", {}, i + 1), h("input", { value: s.title, maxlength: 200, "aria-label": `Title of step ${i + 1}`, oninput: (e) => { s.title = e.target.value; touched(); } }),
           select([{ value: "code", label: "code" }, { value: "tests", label: "tests" }, { value: "docs", label: "documentation" }], s.kind, { style: "flex:none", "aria-label": "Kind", onchange: (e) => { s.kind = e.target.value; touched(); } }),
@@ -380,6 +385,7 @@ export class RunPanel {
     }
     return h("section", { class: "card decision" }, h("h3", {}, "Is this the right plan?"),
       p.source === "app" ? h("p", { class: "info-box small" }, `This simple plan was made by the application, not by a model${r.reason ? `: ${r.reason}` : ""}.`) : null,
+      addedBox,
       a.data.spec_unseen ? h("p", { class: "warn-box small" }, `The specification is too long for one request to this model. The plan was made without some of it (${a.data.spec_unseen}). Compare the plan with these sections, or choose a model with a larger context window.`) : null,
       r.options.hidden_values ? h("p", { class: "info-box small" }, "Something in your task or specification looks like a password or key. Models get [REDACTED-SECRET] in its place.") : null,
       p.understanding ? said("The model understands the task as (not checked)", p.understanding) : null,
