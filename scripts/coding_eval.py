@@ -35,7 +35,6 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "tests" / "fixtures" / "coding_eval"
 KIND = {"bug": "bugfix"}
-TEST = "python -m pytest -q"
 ACCEPT = "python -m pytest -q -p no:cacheprovider"
 
 
@@ -46,10 +45,6 @@ class Task:
     project: dict[str, str] = field(default_factory=dict)
     hidden: dict[str, str] = field(default_factory=dict)
     solution: dict[str, str] = field(default_factory=dict)
-
-    @property
-    def test(self) -> str:
-        return str(self.head.get("test", TEST))
 
     def solved(self) -> dict[str, str]:
         return {**self.project, **self.solution}
@@ -208,7 +203,7 @@ class Bench:
         service = self.ctx.agent
         run = service.create(
             self.user, project, request=t.head["request"], kind=KIND.get(t.head["kind"], t.head["kind"]), spec=t.head.get("spec", ""),
-            criteria=t.head.get("criteria"), test_command=t.test, roles={"default": {"provider_id": "model", "model": a.model}},
+            criteria=t.head.get("criteria"), test_command=t.head.get("test", ""), roles={"default": {"provider_id": "model", "model": a.model}},
             budget={"answer_tokens": a.answer, "max_requests": a.max_requests, "max_repairs": a.repairs, "test_timeout_s": 60, "request_timeout_s": 1800})
         rid = run["id"]
         run = await self.drive(rid)
@@ -250,11 +245,13 @@ class Bench:
                     decision, note = "reject", self.answer()
                     opt = {"answers": {q["id"]: note for q in questions}}
                 else:
-                    opt = {"command": t.test, "run_baseline": True, "ignore_questions": True}
+                    command = self.command(approval)
+                    opt = {"command": command, "run_baseline": bool(command), "ignore_questions": True}
             elif approval["kind"] == "patch":
                 # A person would look closely at a warning. The benchmark accepts everything, so that mistakes show in the result.
                 self.seen["warnings"] += [w["code"] for w in approval.get("warnings") or approval.get("data", {}).get("warnings", [])]
-                opt = {"run_tests": True, "command": t.test, "acknowledge": True}
+                command = self.command(approval)
+                opt = {"run_tests": bool(command), "command": command, "acknowledge": True}
             service.decide(self.user, rid, approval["id"], decision=decision, digest=approval["digest"], note=note, **opt)
             if t.head.get("restart") and approval["kind"] == "plan" and decision == "approve" and not self.seen["restarts"]:
                 while service.get(self.user, rid)["state"] == "TESTING":  # the tests before the change
@@ -264,6 +261,10 @@ class Bench:
                 await self.restart(rid)
             run = await self.drive(rid)
         return self.facts(run)
+
+    def command(self, approval: dict[str, Any]) -> str:
+        """The command that the page shows, as most people would accept it."""
+        return str(approval["data"].get("command") or self.task.head.get("test", ""))
 
     def answer(self) -> str:
         if self.task.head.get("expect") == "ask":

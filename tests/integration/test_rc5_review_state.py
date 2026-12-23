@@ -464,6 +464,19 @@ async def test_c16_a_cleared_test_command_does_not_come_back(h: Harness) -> None
     assert run["state"] == "AWAITING_PATCH_APPROVAL" and run["approval"]["data"]["command"] == ""
 
 
+async def test_the_first_tests_of_a_project_bring_a_command_with_them(h: Harness) -> None:
+    files = {k: v for k, v in CALC.items() if not k.startswith("tests/")}
+    tests = CALC["tests/test_prices.py"]
+    h.model(PLAN, FIX + f"<<<FILE tests/test_prices.py\n{tests}FILE>>>\n")
+    run = await h.settle(h.create(h.project(files)))
+    assert run["approval"]["data"]["command"] == ""  # nothing to run yet
+    run = await h.go(run, command="")
+    command = run["approval"]["data"]["command"]
+    assert command.startswith("python -m pytest -v")
+    run = await h.go(run, run_tests=True, command=command)
+    assert run["state"] == "AWAITING_FINAL_APPROVAL" and run["result"]["verified"]
+
+
 async def test_c15_an_edit_in_the_browser_keeps_windows_line_ends(h: Harness) -> None:
     h.model(PLAN, FIX)
     p = h.project({**CALC, "calc/prices.py": CALC["calc/prices.py"].replace("\n", "\r\n")})

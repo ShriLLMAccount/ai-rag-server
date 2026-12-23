@@ -773,7 +773,8 @@ class AgentService:
         with self.db.tx() as c:
             self._close(a, True, user_id, note, command=command, run_baseline=baseline)
             self._say(run, note)
-            opts["test_command"], opts["no_command"] = command, not command
+            # An offered command that was cleared stays away; where none was offered, a later step may bring the first tests.
+            opts["test_command"], opts["no_command"] = command, not command and bool(loads(a["data_json"], {}).get("command"))
             c.execute(
                 "UPDATE agent_runs SET options_json=?, plan_json=? WHERE id=?", (dumps(opts), dumps(plan), run["id"])
             )

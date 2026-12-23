@@ -855,7 +855,7 @@ class Engine:
         changed = await asyncio.to_thread(self.total_changes, run)
         opts = loads(run["options_json"], {})
         if changed and self.executions.enabled and not result.get("tests_skipped"):
-            command = self.command_of(opts)
+            command = await asyncio.to_thread(self.offered_command, run, opts)
             content = await asyncio.to_thread(self.copies.fingerprint, run)
             tested = bool(result.get("last_result")) and result.get("tested_content") == content
             if result.get("last_result") and not tested:  # another content (or stored by a version that did not note it)
@@ -893,6 +893,15 @@ class Engine:
     def command_of(opts: dict[str, Any]) -> str:
         """What is offered as the test command. An empty one that the user chose stays empty."""
         return opts["test_command"] if opts.get("no_command") else opts.get("test_command") or opts.get("suggested_command", "")
+
+    def offered_command(self, run: dict[str, Any], opts: dict[str, Any], edits: dict[str, str | None] | None = None) -> str:
+        """As ``command_of``; for a project without a command at the start, one that fits the tests which the change brings."""
+        command = self.command_of(opts)
+        if command or opts.get("no_command"):
+            return command
+        new, copy = edits or {}, run["copy_id"]
+        paths = {f["path"] for f in self.repo.files(copy)} | {p for p, text in new.items() if text is not None}
+        return testing.suggest_command(sorted(paths), lambda p: new.get(p) or self.briefing.text_of(copy, p) or "")
 
     def ask_to_run(self, run: dict[str, Any], command: str, purpose: str, *, reason: str = "") -> None:
         digest = hashlib.sha256(f"{command}\0{self.copies.fingerprint(run)}".encode()).hexdigest()
@@ -1233,7 +1242,7 @@ class Engine:
             step_id=step["id"] if step else None,
             provider_id=step["provider_id"] if step else None,
             model=step["model"] if step else None,
-            command=self.command_of(opts),
+            command=self.offered_command(run, opts, checked.edits),
             can_execute=self.executions.enabled,
         )
 
