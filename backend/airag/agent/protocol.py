@@ -202,7 +202,9 @@ def check(value: Any, schema: dict[str, Any], where: str = "") -> list[str]:
 
 # ---- reading JSON out of text --------------------------------------------------------------------------------------
 _THINK = re.compile(r"^\s*(?:<think>.*?</think>|<\|channel>thought.*?<channel\|>)\s*", re.S)
-_TRAILING_COMMA = re.compile(r",(\s*[}\]])")
+# A comma before a closing bracket, but not inside a string: strings are matched first and stay as they are.
+_TRAILING_COMMA = re.compile(r'"(?:[^"\\]|\\.)*+(?:"|\Z)|,(\s*+[}\]])', re.S)
+_ASKS = re.compile(r"<<<[ \t]*(?:FILE|EDIT|DELETE|CALL)\b|<{5,9}[ \t]*SEARCH\b")
 
 
 def strip_thinking(text: str) -> str:
@@ -211,12 +213,20 @@ def strip_thinking(text: str) -> str:
     if t.lstrip().startswith("<think>"):
         return ""
     head, sep, rest = t.partition("</think>")  # servers that swallow the opening tag
-    return rest if sep and "<<<" not in head else t
+    if not sep or change_blocks(head)[2]:  # the second: the tag stands inside a file that is being written
+        return t
+    return rest if not _ASKS.search(head) or _ASKS.search(rest) else t  # a draft does not count if an answer follows
 
 
 def load_json(text: str) -> Any:
-    """JSON, also with trailing commas, real line breaks in strings or cut-off brackets; raises ``ValueError``."""
-    text = text.strip()
+    """JSON, also with trailing commas or real line breaks in strings; raises ``ValueError``."""
+    try:
+        return _load_json(text.strip())
+    except RecursionError:
+        raise ValueError("nested too deeply") from None
+
+
+def _load_json(text: str) -> Any:
     try:
         return json.loads(text)
     except ValueError:
@@ -225,7 +235,7 @@ def load_json(text: str) -> Any:
         return json.loads(text, strict=False)
     except ValueError:
         pass
-    return json.loads(_TRAILING_COMMA.sub(r"\1", text), strict=False)
+    return json.loads(_TRAILING_COMMA.sub(lambda m: m[1] if m[1] is not None else m[0], text), strict=False)
 
 
 def json_objects(text: str, limit: int = 20) -> list[tuple[int, int, Any]]:
@@ -287,9 +297,9 @@ def read_object(text: str, schema: dict[str, Any]) -> tuple[dict[str, Any] | Non
 
 # ---- reading an answer ---------------------------------------------------------------------------------------------
 _CALL = re.compile(r"<<<\s*CALL\s+([A-Za-z_]\w{0,40})\s*")
-_FENCE = re.compile(r"^[ \t]*(```+|~~~+)[ \t]*([^\n`]*)$", re.M)
+_FENCE = re.compile(r"^[ \t]*(```+|~~~+)([^\n`]*)$", re.M)
 _NAMED = re.compile(r"(?:^|[\s`*#(:\"'])((?:[\w@.+-]+/)*[\w@+-][\w@.+-]*\.[A-Za-z][A-Za-z0-9]{0,9})[`*\"')]*:?\s*$")
-_SUMMARY = re.compile(r"^\s*(?:\*\*)?SUMMARY(?:\*\*)?\s*:\s*(\S.{0,1500})", re.I | re.M)
+_SUMMARY = re.compile(r"^[ \t]*(?:\*\*)?SUMMARY(?:\*\*)?\s*:\s*(\S.{0,1500})", re.I | re.M)
 _JSON_CHANGE = {"replace": "content", "create": "content"}
 
 
@@ -372,7 +382,7 @@ def _json_change(c: dict[str, Any], ans: Answer) -> None:
 def _fenced(text: str, ans: Answer, known: set[str]) -> None:
     """Code blocks with a file name next to them, as models write them when they forget the format."""
     marks = list(_FENCE.finditer(text))[:400]
-    i = 0
+    i, named = 0, set()
     while i < len(marks):
         a = marks[i]
         j = next(
@@ -389,20 +399,41 @@ def _fenced(text: str, ans: Answer, known: set[str]) -> None:
                 ans.recovered.append(f"{name}: the code block was not closed")
             return
         body = text[a.end() + 1 : marks[j].start()]
+        if name in named:
+            ans.changes = [c for c in ans.changes if c["path"] != name]
+            ans.errors.append(f"{name}: there are several code blocks for this file; give one change in the required format")
+            return
+        if name.lower().endswith((".md", ".markdown")) and body.strip() and not _single(marks, i, j):
+            ans.errors.append(f"{name}: it is not clear where this file ends, because it contains code blocks itself; use <<<FILE")
+            return
         if name and body.strip():
+            named.add(name)
             first = body.split("\n", 1)[0]
             if name in first and re.match(r"\s*(?:#|//|/\*|<!--|--)", first) and name not in known:
                 body = body.split("\n", 1)[1] if "\n" in body else ""
             ans.changes.append(
-                {"path": name, "action": "write", "content": body.rstrip("\n") + "\n", "must_be_new": False}
+                {
+                    "path": name,
+                    "action": "write",
+                    "content": body.rstrip("\n") + "\n",
+                    "must_be_new": False,
+                    "guessed": True,  # may be only a part of the file; the check looks at what would be lost
+                }
             )
             ans.recovered.append(f"{name}: taken from a code block")
         i = j + 1
 
 
+def _single(marks: list[re.Match[str]], i: int, j: int) -> bool:
+    """Is the block from ``i`` to ``j`` followed by complete blocks only? A text with inner code blocks leaves one mark over."""
+    return sum(1 for m in marks[j + 1 :] if m.group(1)[:3] == marks[i].group(1)[:3] and not m.group(2).strip()) == sum(
+        1 for m in marks[j + 1 :] if m.group(1)[:3] == marks[i].group(1)[:3] and m.group(2).strip()
+    )
+
+
 def _name_near(text: str, fence: re.Match[str], known: set[str]) -> str:
     """The file a code block is for: in its info string, on the line above, or in a comment on its first line."""
-    info = fence.group(2).strip()
+    info = fence.group(2)[:300].strip()
     above = text[max(0, fence.start() - 300) : fence.start()].rstrip().rsplit("\n", 1)[-1]
     first = text[fence.end() + 1 : fence.end() + 300].split("\n", 1)[0]
     for where, line in (("info", info.replace(":", " ")), ("above", above), ("first", first)):
@@ -423,10 +454,15 @@ def parse_answer(text: str, *, known_paths: set[str] | None = None, finish_reaso
         ans.errors.append("the answer is too long")
         text = text[:MAX_ANSWER_CHARS]
     text = strip_thinking(text)
-    blocks, rest, unfinished = change_blocks(text)
-    if unfinished:  # without a length limit the model just forgot the end mark; the checks see what is missing
-        ans.recovered.append(f"{unfinished}: the end mark was missing")
+    blocks, rest, _ = change_blocks(text)
+    whole: set[str] = set()
     for b in blocks:
+        if not b.closed:  # without a length limit the model just forgot the end mark; the checks see what is missing
+            ans.recovered.append(f"{b.path}: the end mark was missing or written differently; look at the last lines of the file")
+        if b.kind == "write":
+            if b.path in whole:
+                ans.recovered.append(f"{b.path}: the answer contains this file twice; the last version is used")
+            whole.add(b.path)
         _block(b, ans)
     if m := _SUMMARY.search(rest):
         ans.summary = " ".join(m.group(1).split())

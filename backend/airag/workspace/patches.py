@@ -20,7 +20,7 @@ import difflib
 import json
 import re
 import shutil
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -41,9 +41,15 @@ class PatchError(Exception):
         self.status = status
 
 
+def _lines(text: str) -> list[str]:
+    """Split at line feeds only. ``splitlines()`` also splits at form feeds and the like, which no viewer of a diff does."""
+    parts = text.split("\n")
+    return [p + "\n" for p in parts[:-1]] + ([parts[-1]] if parts[-1] else [])
+
+
 def unified_diff(path: str, old: str | None, new: str | None) -> str:
-    a = (old or "").splitlines(keepends=True)
-    b = (new or "").splitlines(keepends=True)
+    a = _lines(old or "")
+    b = _lines(new or "")
     if a and not a[-1].endswith("\n"):
         a[-1] += "\n\\ No newline at end of file\n"
     if b and not b[-1].endswith("\n"):
@@ -57,13 +63,14 @@ def unified_diff(path: str, old: str | None, new: str | None) -> str:
 # Unified diff parsing / application (strict context matching)
 # ---------------------------------------------------------------------------
 _HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+_NO_END = "\n"  # at the end of a hunk's line: the file ends here without a line end (a line cannot contain it otherwise)
 
 
 def parse_unified_diff(text: str) -> list[dict[str, Any]]:
     files: list[dict[str, Any]] = []
     cur: dict[str, Any] | None = None
     hunk: dict[str, Any] | None = None
-    lines = text.splitlines()
+    lines = [ln.removesuffix("\n") for ln in _lines(text)]
     i = 0
     while i < len(lines):
         ln = lines[i]
@@ -82,11 +89,11 @@ def parse_unified_diff(text: str) -> list[dict[str, Any]]:
             cur["hunks"].append(hunk)
         elif hunk is not None and ln[:1] in (" ", "+", "-"):
             hunk["lines"].append(ln)
-        elif hunk is not None and ln == "":
-            hunk["lines"].append(" ")
+        elif hunk is not None and ln in ("", "\r"):
+            hunk["lines"].append(" " + ln)
         elif ln.startswith("\\ No newline"):
             if hunk is not None and hunk["lines"]:
-                hunk["lines"][-1] = hunk["lines"][-1] + "\\NONL"
+                hunk["lines"][-1] = hunk["lines"][-1] + _NO_END
         i += 1
     return files
 
@@ -96,14 +103,21 @@ def apply_hunks(original: str, hunks: list[dict[str, Any]]) -> str:
     trailing_nl = original.endswith("\n")
     if trailing_nl:
         src = src[:-1]
+    # A diff that was written or sent with other line ends than the file has.
+    has_cr = any(ln.endswith("\r") for ln in src)
+    cr = {ln.removesuffix(_NO_END).endswith("\r") for h in hunks for ln in h["lines"]}
+
+    def ends(ln: str) -> str:
+        ln = ln[1:].removesuffix(_NO_END)
+        return ln.removesuffix("\r") if not has_cr else ln + "\r" if cr == {False} else ln
+
     out: list[str] = []
     pos = 0
     no_nl_end = False
     for h in hunks:
-        old_block = [ln[1:].replace("\\NONL", "") for ln in h["lines"] if ln[:1] in (" ", "-")]
-        new_block = [ln[1:].replace("\\NONL", "") for ln in h["lines"] if ln[:1] in (" ", "+")]
-        if any(ln.endswith("\\NONL") and ln[:1] in (" ", "+") for ln in h["lines"]):
-            no_nl_end = True
+        old_block = [ends(ln) for ln in h["lines"] if ln[:1] in (" ", "-")]
+        new_block = [ends(ln) for ln in h["lines"] if ln[:1] in (" ", "+")]
+        no_nl_end = any(ln.endswith(_NO_END) and ln[:1] in (" ", "+") for ln in h["lines"])
         start = max(0, h["old_start"] - 1) if old_block else h["old_start"]
         # Find the block at the declared position, else search nearby (fuzz on offset only).
         found = -1
@@ -119,11 +133,12 @@ def apply_hunks(original: str, hunks: list[dict[str, Any]]) -> str:
         out += src[pos:found]
         out += new_block
         pos = found + len(old_block)
-    out += src[pos:]
+    rest = src[pos:] if original else []
+    out += rest
     text = "\n".join(out)
-    if (trailing_nl or out) and not no_nl_end:
-        text += "\n"
-    return text
+    if rest:
+        return text + ("\n" if trailing_nl else "")  # the end of the file is not part of the change
+    return text.removesuffix("\r") if no_nl_end else text + ("\n" if out else "")
 
 
 # ---------------------------------------------------------------------------
@@ -227,18 +242,57 @@ class EditBlock:
     path: str
     kind: str                                   # write | edit | delete
     content: str = ""
-    edits: list[tuple[str, str]] = field(default_factory=list)
+    edits: list[Edit] = field(default_factory=list)
     error: str = ""
+    closed: bool = True                         # False: the end mark was missing or written in another way
 
 
-_OPEN = re.compile(r"^[ \t`*]*<<<[ \t]*(FILE|EDIT|DELETE)[ \t:]+([^<>\n]{1,500}?)[ \t]*(?:>>>)?[ \t`*]*$")
+# What to find and what to put there. A third entry lists other readings, for a text that itself contains a ======= line.
+Edit = tuple[str, str] | tuple[str, str, list[tuple[str, str]]]
+
+# These run over whole answers. A model can loop on spaces or line breaks, so every line is stripped first and no pattern has
+# two neighbouring parts that match the same characters: the time stays proportional to the length.
+_KIND = re.compile(r"<<<[ \t]*(FILE|EDIT|DELETE)(?=[ \t:])")
 # DATA>>> is how files are ended when the agent shows them; small models copy it. It never stands in a shown text itself.
-_CLOSE = re.compile(r"^[ \t`]*(?:<<<[ \t]*)?(?:(?:END[ _]?)?(?:FILE|EDIT)|END|DATA)[ \t]*>>>[ \t`]*$")
-_SEARCH = re.compile(r"^[ \t]*<{5,9}[ \t]*(?:SEARCH|ORIGINAL|OLD|HEAD)\b.*$")
+_CLOSE = re.compile(r"(?:<<<[ \t]*)?(?:(?:END[ _]?)?(?:FILE|EDIT)|END|DATA)[ \t]*>>>")
+# Only looked for in a block without a proper end mark: </FILE>, FILE>>, >>>FILE, <<<FILE>>>, FILE>>>. or just >>>
+_CLOSE_LIKE = re.compile(r"(?:<{0,3}/?(?:END[ _]?)?(?:FILE|EDIT)[ \t]*>{1,4}|>>>[ \t]*(?:/?(?:END[ _]?)?(?:FILE|EDIT))?)\.?")
+_SEARCH = re.compile(r"^[ \t]*<{5,9}[ \t]*(?:SEARCH|ORIGINAL|OLD|HEAD)\b")
 _SPLIT = re.compile(r"^[ \t]*={5,9}[ \t]*$")
-_REPLACE = re.compile(r"^[ \t]*>{5,9}[ \t]*(?:REPLACE|UPDATED|NEW)\b.*$")
-_FENCE_LINE = re.compile(r"^[ \t]*(```+|~~~+)[ \t]*[\w+.:/#-]*[ \t]*$")
-_PATH_LINE = re.compile(r"^[ \t#*`>-]*(?:File:?[ \t]*)?[`*\"]*((?:[\w@.+-]+/)*[\w@.+-]+)[`*\":]*[ \t]*$", re.I)
+_REPLACE = re.compile(r"^[ \t]*>{5,9}[ \t]*(?:$|(?:REPLACE|UPDATED|NEW)\b)")
+_FENCE_LINE = re.compile(r"(?:`{3,}|~{3,})[ \t]*[\w+.:/#-]*")
+_PATH = re.compile(r"(?:[\w@.+-]+/)*[\w@.+-]+")
+MAX_SPLITS = 20
+
+
+def _opens(ln: str) -> tuple[str, str] | None:
+    """Kind and path of a line like ``<<<FILE src/a.py``."""
+    if "<<<" not in ln or len(ln) > 2000:
+        return None
+    t = ln.strip(" \t`*")
+    m = _KIND.match(t)
+    if not m:
+        return None
+    path = t[m.end():].lstrip(" \t:").removesuffix(">>>").strip(" \t`*\"'")
+    return (m.group(1), path) if 0 < len(path) <= 500 and "<" not in path and ">" not in path else None
+
+
+def _closes(ln: str, how: re.Pattern[str] = _CLOSE) -> bool:
+    return ">" in ln and len(ln) < 200 and how.fullmatch(ln.strip(" \t`")) is not None
+
+
+def _is_fence(ln: str) -> bool:
+    return len(ln) < 500 and _FENCE_LINE.fullmatch(ln.strip()) is not None
+
+
+def _named(ln: str) -> str:
+    """The file a line names if it does nothing else, like ``### `src/a.py`:``"""
+    if len(ln) > 600:
+        return ""
+    t = ln.lstrip(" \t#*`>-\"").rstrip(" \t*`\":")
+    if t[:4].lower() == "file":
+        t = t[4:].lstrip(" \t:`*\"")
+    return t if _PATH.fullmatch(t) else ""
 
 
 def change_blocks(text: str) -> tuple[list[EditBlock], str, str]:
@@ -253,28 +307,40 @@ def change_blocks(text: str) -> tuple[list[EditBlock], str, str]:
     cur: EditBlock | None = None
     body: list[str] = []
     loose = False
+    prose = False                                # text stands between the last end mark and here
 
-    def finish() -> None:
-        nonlocal cur, body, loose
+    def finish(closed: bool = True) -> None:
+        nonlocal cur, body, loose, prose
         if cur is not None:
-            if cur.kind == "write":
-                cur.content = _file_text(cur.path, body)
-            else:
+            prose = False
+            if not closed and not loose:
+                cur.closed = False
+                at = next((i for i in range(len(body) - 1, -1, -1) if _closes(body[i], _CLOSE_LIKE)), None)
+                if at is not None:
+                    rest.extend(body[at + 1:])
+                    body = body[:at]
+            parts = any(_SEARCH.match(x) for x in body)
+            if cur.kind == "write" and parts and _SEARCH.match(next((x for x in body if x.strip()), "")):
+                cur.kind = "edit"                # the parts of an edit in the wrong kind of block
+            if cur.kind == "edit":
                 cur.edits, cur.error = _search_replace(body)
+            else:
+                cur.content = _file_text(cur.path, body)
+                if parts:
+                    cur.error = "the text of the file contains <<<<<<< SEARCH lines; use an EDIT block for parts of a file"
             blocks.append(cur)
         cur, body, loose = None, [], False
 
-    for ln in text.splitlines():
-        m = _OPEN.match(ln) if "<<<" in ln else None
-        if m:
-            finish()
-            kind, path = m.group(1), m.group(2).strip().strip("`\"'")
+    for ln in text.replace("\r\n", "\n").split("\n"):    # not splitlines(): a form feed is no line end
+        if found := _opens(ln):
+            finish(closed=False)
+            kind, path = found
             if kind == "DELETE":
                 blocks.append(EditBlock(path, "delete"))
             else:
                 cur = EditBlock(path, "write" if kind == "FILE" else "edit")
         elif cur is not None and not loose:
-            if ">>>" in ln and _CLOSE.match(ln):
+            if _closes(ln):
                 finish()
             else:
                 body.append(ln)
@@ -285,15 +351,19 @@ def change_blocks(text: str) -> tuple[list[EditBlock], str, str]:
                 finish()
                 rest.append(path)              # the next part may follow without repeating the name
         elif _SEARCH.match(ln):
-            name = next((x for x in reversed(rest[-3:]) if x.strip() and not _FENCE_LINE.match(x)), "")
-            if p := _PATH_LINE.match(name):
-                cur, body, loose = EditBlock(p.group(1), "edit"), [ln], True
+            name = next((x for x in reversed(rest[-3:]) if x.strip() and not _is_fence(x)), "")
+            if path := _named(name):
+                cur, body, loose = EditBlock(path, "edit"), [ln], True
             else:
                 rest.append(ln)
         else:
+            if prose and blocks and blocks[-1].kind == "write" and "FILE" in ln and _closes(ln):
+                blocks[-1].error = ("a second end mark follows after more text, so it is not clear where the file ends."
+                                    " If the file itself contains such marks, change it with an EDIT block")
+            prose = prose or bool(ln.strip()) and not _is_fence(ln)
             rest.append(ln)
     unfinished = cur.path if cur is not None else ""
-    finish()
+    finish(closed=False)
     merged: list[EditBlock] = []
     for b in blocks:                            # several edits of one file are one change
         if b.kind == "edit" and merged and merged[-1].kind == "edit" and merged[-1].path == b.path:
@@ -312,83 +382,108 @@ def _file_text(path: str, body: list[str]) -> str:
     tail = len(lines)
     while tail and not lines[tail - 1].strip():
         tail -= 1
-    if tail >= 2 and _FENCE_LINE.match(lines[0]) and lines[tail - 1].strip() in ("```", "~~~"):
+    if tail >= 2 and _is_fence(lines[0]) and lines[tail - 1].strip() in ("```", "~~~"):
         info = lines[0].strip().strip("`~").strip().lower()
         if not path.lower().endswith((".md", ".markdown", ".mdx")) or info in ("markdown", "md"):
             lines = lines[1:tail - 1]
     return "\n".join(lines).rstrip("\n") + "\n" if lines else ""
 
 
-def _search_replace(body: list[str]) -> tuple[list[tuple[str, str]], str]:
-    edits: list[tuple[str, str]] = []
-    old: list[str] = []
-    new: list[str] = []
-    where = ""
+def _search_replace(body: list[str]) -> tuple[list[Edit], str]:
+    edits: list[Edit] = []
+    part: list[str] | None = None                # the lines after a SEARCH line
+    at: list[int] = []                           # where ======= lines are among them
+
+    def add() -> None:
+        ways = [("\n".join(part[:i]), "\n".join(part[i + 1:])) for i in at[:MAX_SPLITS]]
+        edits.append(ways[0] if len(ways) == 1 else (*ways[0], ways[1:]))
+
     for ln in body:
-        if where == "" and _SEARCH.match(ln):
-            old, new, where = [], [], "old"
-        elif where == "old" and _SPLIT.match(ln):
-            where = "new"
-        elif where == "new" and (_REPLACE.match(ln) or _SEARCH.match(ln)):
-            edits.append(("\n".join(old), "\n".join(new)))
-            old, new, where = [], [], "" if _REPLACE.match(ln) else "old"
-        elif where == "old":
-            old.append(ln)
-        elif where == "new":
-            new.append(ln)
-    if where == "new":
-        edits.append(("\n".join(old), "\n".join(new)))
-    elif where == "old":
-        return edits, "a SEARCH part has no ======= line and no replacement"
+        if part is not None and at and (_REPLACE.match(ln) or _SEARCH.match(ln)):
+            add()
+            part, at = None if _REPLACE.match(ln) else [], []
+        elif _SEARCH.match(ln):
+            part, at = [], []
+        elif part is not None:
+            if _SPLIT.match(ln):
+                at.append(len(part))
+            part.append(ln)
+    if part is not None:
+        if not at:
+            return edits, "a SEARCH part has no ======= line and no replacement"
+        add()
     return edits, "" if edits else "an EDIT block needs <<<<<<< SEARCH, ======= and >>>>>>> REPLACE lines"
 
 
-def apply_edits(original: str, edits: list[tuple[str, str]]) -> tuple[str, list[str]]:
+def apply_edits(original: str, edits: Sequence[Edit]) -> tuple[str, list[str]]:
     """Replace each ``find`` by its replacement. Raises ``PatchError`` unless it names exactly one place.
 
     If the exact text is not there, lines are compared without trailing white space, then with a common difference in
     indentation (which is applied to the replacement as well). Such cases are returned as notes for the reviewer.
     """
     text, notes = original, []
-    for n, (find, replace) in enumerate(edits, 1):
+    for n, e in enumerate(edits, 1):
         label = f"edit {n}" if len(edits) > 1 else "the edit"
-        if not find.strip():
-            if text.strip():
-                raise PatchError(f"{label}: the text to search for is empty; quote the lines to change")
-            text = replace if not replace or replace.endswith("\n") else replace + "\n"
-            continue
-        if find == replace:
-            continue
-        count = text.count(find)
-        if count == 1 and _whole_lines(text, find):
-            text = text.replace(find, replace, 1)
-            continue
-        lines = text.split("\n")
-        want, put = find.strip("\n").split("\n"), replace.strip("\n").split("\n") if replace.strip("\n") else []
-        for how in (lambda s: s, str.rstrip, str.strip):
-            key = [how(x) for x in want]
-            have = [how(x) for x in lines]
-            at = [i for i in range(len(lines) - len(key) + 1) if have[i] == key[0] and have[i:i + len(key)] == key]
-            if at:
-                break
-        if not at and count == 1:              # part of a line
-            text = text.replace(find, replace, 1)
-            continue
-        if not at:
-            raise PatchError(f"{label}: these lines are not in the file: {_quote(want)}", 409)
-        if len(at) > 1:
-            raise PatchError(f"{label}: these lines occur {len(at)} times (lines {', '.join(str(i + 1) for i in at[:5])});"
-                             f" quote more of the text around them: {_quote(want)}", 409)
-        i = at[0]
-        if how is str.strip:
-            shift = _shift(want, lines[i:i + len(want)])
-            if shift is None:
-                raise PatchError(f"{label}: the indentation of these lines does not match the file: {_quote(want)}", 409)
-            put = [_indent(x, shift) for x in put]
-            notes.append(f"{label}: indentation adjusted")
-        lines[i:i + len(want)] = put
-        text = "\n".join(lines)
+        if len(e) == 2:
+            text, more = _apply(text, e[0], e[1], label)
+        else:                                    # which ======= line separates the two? The longest text that is in the file
+            first: PatchError | None = None
+            for find, replace in sorted([(e[0], e[1]), *e[2]], key=lambda x: -len(x[0])):
+                try:
+                    text, more = _apply(text, find, replace, label)
+                    break
+                except PatchError as exc:
+                    first = first or exc
+            else:
+                raise PatchError(f"{label}: there are several ======= lines, and the text before none of them is in the file", 409) from first
+            more.append(f"{label}: contains several ======= lines; the one that fits the file was used")
+        notes += more
     return text, notes
+
+
+def _apply(text: str, find: str, replace: str, label: str) -> tuple[str, list[str]]:
+    if not find.strip():
+        if text.strip():
+            raise PatchError(f"{label}: the text to search for is empty; quote the lines to change")
+        return replace if not replace or replace.endswith("\n") else replace + "\n", []
+    if find == replace:
+        return text, []
+    count = text.count(find)
+    if count == 1 and _whole_lines(text, find) and (replace or find.endswith("\n")):
+        return text.replace(find, replace, 1), []
+    lines = text.split("\n")
+    want, put = find.strip("\n").split("\n"), replace.strip("\n").split("\n") if replace.strip("\n") else []
+    for how in (lambda s: s, str.rstrip, str.strip):
+        key = [how(x) for x in want]
+        have = [how(x) for x in lines]
+        at = [i for i in range(len(lines) - len(key) + 1) if have[i] == key[0] and have[i:i + len(key)] == key]
+        if at:
+            break
+    if not at and count == 1:                    # part of a line
+        i = text.find(find)
+        if _word(text[i - 1:i]) and _word(find[:1]) or _word(find[-1:]) and _word(text[i + len(find):i + len(find) + 1]):
+            raise PatchError(f"{label}: this text only occurs inside a longer word or name; quote whole lines: {_quote(want)}", 409)
+        return text.replace(find, replace, 1), [f"{label}: replaces a part of a line"]
+    if not at:
+        raise PatchError(f"{label}: these lines are not in the file: {_quote(want)}", 409)
+    if len(at) > 1:
+        raise PatchError(f"{label}: these lines occur {len(at)} times (lines {', '.join(str(i + 1) for i in at[:5])});"
+                         f" quote more of the text around them: {_quote(want)}", 409)
+    i, notes = at[0], []
+    if how is str.rstrip:
+        notes.append(f"{label}: found with other white space at the ends of lines")
+    elif how is str.strip:
+        shift = _shift(want, lines[i:i + len(want)])
+        if shift is None:
+            raise PatchError(f"{label}: the indentation of these lines does not match the file: {_quote(want)}", 409)
+        put = [_indent(x, shift) for x in put]
+        notes.append(f"{label}: indentation adjusted")
+    lines[i:i + len(want)] = put
+    return "\n".join(lines), notes
+
+
+def _word(ch: str) -> bool:
+    return ch.isalnum() or ch == "_"
 
 
 def _whole_lines(text: str, find: str) -> bool:
@@ -442,10 +537,13 @@ class PatchService:
             raise PatchError(exc.message, exc.status) from exc
         if b"\x00" in data[:8192]:
             raise PatchError(f"{rel} is binary and cannot be patched", 400)
-        return data.decode("utf-8", errors="strict"), sha256(data)
+        try:
+            return data.decode("utf-8", errors="strict"), sha256(data)
+        except UnicodeDecodeError as exc:
+            raise PatchError(f"{rel} is not stored as UTF-8 text and cannot be patched", 400) from exc
 
     def current_text(self, project_id: str, rel: str) -> str | None:
-        """The present text of a file, ``None`` if it does not exist. Raises ``PatchError`` for binary files."""
+        """The present text of a file, ``None`` if it does not exist. Raises ``PatchError`` for files that are not UTF-8 text."""
         return self._current_text(project_id, rel)[0]
 
     def propose(self, project_id: str, edits: dict[str, str | None], *, title: str, description: str = "",
@@ -570,7 +668,8 @@ class PatchService:
                     if sha256(data) != f["base_sha256"]:
                         drifted.append(f["path"])  # edited after the staleness check: never overwrite it
                     (bdir / f"{i}.orig").write_bytes(data)
-                manifest.append({"i": i, "path": f["path"], "op": f["op"]})
+                manifest.append({"i": i, "path": f["path"], "op": f["op"],
+                                 "mode": safefs.mode_of(root, f["path"]) if f["op"] != "create" else None})
             (bdir / "manifest.json").write_text(json.dumps(manifest))
             if drifted:
                 shutil.rmtree(bdir, ignore_errors=True)
@@ -605,7 +704,7 @@ class PatchService:
                 msg = f"apply failed and was rolled back: {type(exc).__name__}: {str(exc)[:300]}"
             self.db.execute("UPDATE patches SET status='failed', error=? WHERE id=?", (msg, patch_id))
             audit(self.db, user_id, "patch_failed", "patch", patch_id, error=type(exc).__name__)
-            raise PatchError("failed to apply patch; changes were rolled back", 500) from exc
+            raise PatchError(msg if unrestored else "failed to apply patch; changes were rolled back", 500) from exc
         self.db.execute("UPDATE patches SET status='applied', applied_at=?, backup_ref=? WHERE id=?",
                         (now(), patch_id, patch_id))
         audit(self.db, user_id, "patch_applied", "patch", patch_id, project_id=project_id,
@@ -618,7 +717,11 @@ class PatchService:
         A file is restored only when it still holds exactly what the patch wrote (or, for deletions,
         is absent); anything else is left untouched and reported, so manual edits are never overwritten.
         """
-        rows = self.db.query("SELECT * FROM patches WHERE status='applying'")
+        return self.recover()
+
+    def recover(self, patch_id: str = "") -> int:
+        """``patch_id``: only this one. The caller knows that nobody is applying it at the moment."""
+        rows = self.db.query("SELECT * FROM patches WHERE status='applying' AND ? IN ('', id)", (patch_id,))
         for r in rows:
             pid, project_id = r["id"], r["project_id"]
             files = loads(r["files_json"], [])
@@ -641,7 +744,7 @@ class PatchService:
                         if not backup.exists():
                             conflicts.append(f["path"])
                             continue
-                        safefs.write_file(root, f["path"], backup.read_bytes())
+                        self._restore(root, bdir, i, f["path"])
             except (OSError, PathError, WorkspaceError) as exc:
                 conflicts.append(f"<error: {type(exc).__name__}>")
             msg = "interrupted while applying (server restart); changes were rolled back"
@@ -653,6 +756,15 @@ class PatchService:
             audit(self.db, "system", "patch_recovered", "patch", pid, project_id=project_id, conflicts=conflicts)
         return len(rows)
 
+    @staticmethod
+    def _restore(root: str, bdir: Path, i: int, path: str) -> None:
+        """Write a backed-up file with its content and its executable bit."""
+        try:
+            mode = json.loads((bdir / "manifest.json").read_text())[i].get("mode")
+        except (OSError, ValueError, LookupError, AttributeError):
+            mode = None
+        safefs.write_file(root, path, (bdir / f"{i}.orig").read_bytes(), mode=mode)
+
     def _rollback(self, root: str, bdir: Path, done: list[dict[str, Any]]) -> list[str]:
         """Undo already-written files; return the paths that could not be restored."""
         failed: list[str] = []
@@ -661,7 +773,7 @@ class PatchService:
                 if f["op"] == "create":
                     safefs.delete(root, f["path"])
                 else:
-                    safefs.write_file(root, f["path"], (bdir / f"{f['i']}.orig").read_bytes())
+                    self._restore(root, bdir, f["i"], f["path"])
             except (OSError, PathError):
                 failed.append(f["path"])
         return failed
@@ -685,7 +797,7 @@ class PatchService:
             if f["op"] == "create":
                 safefs.delete(root, f["path"])
             else:
-                safefs.write_file(root, f["path"], (bdir / f"{i}.orig").read_bytes())
+                self._restore(root, bdir, i, f["path"])
         self.db.execute("UPDATE patches SET status='reverted' WHERE id=?", (patch_id,))
         audit(self.db, user_id, "patch_reverted", "patch", patch_id, project_id=project_id)
         shutil.rmtree(bdir, ignore_errors=True)

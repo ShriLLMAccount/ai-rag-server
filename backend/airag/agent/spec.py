@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..retrieval.chunking import estimate_tokens
+from .repomap import heading
 
 MAX_SPEC_CHARS = 600_000
 MAX_LIST = 200
@@ -30,11 +31,10 @@ KINDS = {
     "phase": "Complete a development phase",
 }
 
-_HEADING = re.compile(r"^(#{1,6})\s+(\S.*?)\s*#*\s*$")
 _ITEM = re.compile(r"^(\s*)(?:[-*+]|\d{1,3}[.)])\s+(?:\[(?P<box>[ xX])\]\s+)?(?P<text>\S.*)$")
 _FENCE = re.compile(r"^\s{0,3}(```+|~~~+)")
 _CRITERIA = re.compile(
-    r"accept\w* criteri|definition of done|done when|success criteri|completion (?:criteri|requirement)|\bcriteria\b",
+    r"accept\w{0,12} criteri|definition of done|done when|success criteri|completion (?:criteri|requirement)|\bcriteria\b",
     re.I,
 )
 _REQUIRED = re.compile(
@@ -51,7 +51,7 @@ _NEVER = re.compile(r"^(?:do not|don['’]t|never|must not|avoid|no )\b", re.I)
 _PATH = re.compile(r"`([\w@.+-]+(?:/[\w@.+-]+)*/?)`")
 _EXT = re.compile(r"\.[A-Za-z][A-Za-z0-9]{0,7}$")
 _COMMAND = re.compile(
-    r"^\s*\$?\s*((?:python3? -m (?:pytest|unittest)|pytest|npm (?:run )?test|node --test|go test|cargo test|make \w*test\w*|"
+    r"^(?:\$\s*)?((?:python3? -m (?:pytest|unittest)|pytest|npm (?:run )?test|node --test|go test|cargo test|make \w*test\w*|"
     r"ctest|mvn test|gradle test|tox|nox)\b.*)$"
 )
 _WORD = re.compile(r"[a-z][a-z0-9_]{2,}", re.I)
@@ -140,7 +140,7 @@ def parse(text: str) -> Spec:
             if m and m.group(1).startswith(fence) and not ln.strip().strip("`~"):
                 fence = ""
     heads = [
-        (i, len(m.group(1)), m.group(2)) for i, ln in enumerate(lines) if not code[i] and (m := _HEADING.match(ln))
+        (i, *h) for i, ln in enumerate(lines) if not code[i] and (h := heading(ln))
     ]
     if not heads or heads[0][0] > 0:
         first = heads[0][0] if heads else len(lines)

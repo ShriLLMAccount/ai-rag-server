@@ -56,9 +56,10 @@ class AgentReview:
         rid = work.get("review_id")
         if rid is None or engine.db.scalar("SELECT 1 FROM workflow_runs WHERE id=?", (rid,)) is None:
             limits = loads(run["budget_json"], {})
-            left = limits["max_requests"] - engine.meter.usage(run["id"])["requests"]
-            if left < 1:
-                self._store(engine, run, None, "not reviewed: the limit of requests is reached", [], changes)
+            used = engine.meter.usage(run["id"])
+            left = limits["max_requests"] - used["requests"]
+            if why := engine.meter.exhausted(limits, used):
+                self._store(engine, run, None, f"not reviewed: {why}", [], changes)
                 return
             try:
                 rid = await asyncio.to_thread(self._start, engine, run, opts, changes, left)
@@ -66,7 +67,16 @@ class AgentReview:
                 self._store(engine, run, None, f"not reviewed: {exc.message}", [], changes)
                 return
             step = engine.begin(run, "review", subject_id=rid)
-            engine.set_work(run, review_id=rid, step_id=step)
+            with engine.db.tx():
+                fresh = engine.load(run["id"])
+                if fresh is not None and fresh["state"] == run["state"]:
+                    engine.set_work(run, review_id=rid, step_id=step)
+                else:  # cancelled while the review was prepared
+                    fresh = None
+            if fresh is None:
+                self.orch.cancel(run["owner_id"], rid)
+                engine.end(step, "cancelled")
+                return
         else:
             step = work.get("step_id")
         stop = engine._stop[run["id"]]

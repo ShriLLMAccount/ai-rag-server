@@ -168,7 +168,8 @@ async def test_a_change_that_makes_a_test_disappear_does_not_pass(h: Harness) ->
     h.model(PLAN, renamed, "<<<CALL report_blocker {\"problem\": \"stuck\"}>>>")
     run = await h.settle(h.create(p))
     run = await h.go(run, run_baseline=True)
-    run = await h.go(run, run_tests=True, command=run["approval"]["data"]["command"])
+    assert run["approval"]["needs_confirmation"] == ["weakened_test"]
+    run = await h.go(run, run_tests=True, command=run["approval"]["data"]["command"], acknowledge=True)
     verdict = run["result"]["last_verdict"]
     assert not verdict["passed"] and "tests/test_prices.py::test_total" in verdict["lost"]
 

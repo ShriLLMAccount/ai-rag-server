@@ -17,9 +17,9 @@ from pathlib import Path
 from typing import Any
 
 from ..core.redaction import is_secret_path
-from ..db import Database, new_id, now
+from ..db import Database, loads, new_id, now
 from ..workspace import safefs
-from ..workspace.service import WorkspaceError, WorkspaceService, sha256
+from ..workspace.service import WorkspaceService, sha256
 
 log = logging.getLogger("airag.agent")
 
@@ -38,6 +38,9 @@ SKIP_DIRS = {
     ".idea",
     ".vscode",
 }
+
+
+NO_FILE = "no regular file"  # in place of a hash
 
 
 class CopyError(Exception):
@@ -102,7 +105,10 @@ class WorkCopies:
         files: list[str] = []
         left_out: list[tuple[str, int, str]] = []
         total = 0
-        for rel, typ, st in safefs.walk(src, max_entries=self.max_files * 5, skip_dirs=SKIP_DIRS):
+        most = self.max_files * 5
+        for n, (rel, typ, st) in enumerate(safefs.walk(src, max_entries=most + 1, skip_dirs=SKIP_DIRS)):
+            if n >= most:
+                raise CopyError(f"the project is too large for an agent run (more than {most} files, directories and links)")
             if typ == "dir":
                 continue
             if typ != "file":
@@ -160,7 +166,7 @@ class WorkCopies:
             self.db.execute("UPDATE agent_runs SET test_copy_id=? WHERE id=?", (pid, run["id"]))
             run["test_copy_id"] = pid
             dst = self._clear(pid)
-        src = self.ws.ensure(run["copy_id"])
+        src = self.root(run)
         files = [rel for rel, typ, _ in safefs.walk(src, max_entries=self.max_files * 6) if typ == "file"]
         for rel, data, problem in safefs.copy_files(src, dst, files, self.max_bytes):
             if data is None:
@@ -169,7 +175,7 @@ class WorkCopies:
 
     def fingerprint(self, run: dict[str, Any]) -> str:
         """Names the exact content of the working copy; an approved command is only valid for the content it was shown with."""
-        root = self.ws.ensure(run["copy_id"])
+        root = self.root(run)
         parts = []
         for rel, typ, _ in safefs.walk(root, max_entries=self.max_files * 6):
             if typ == "file":
@@ -193,17 +199,44 @@ class WorkCopies:
         out = []
         for p in paths:
             sha, copied = base.get(p, ("", 1))
-            if copied or not sha:
-                try:
-                    now_sha = self.ws.current_hash(run["project_id"], p) or ""
-                except WorkspaceError:
-                    now_sha = "unreadable"
-                if now_sha != sha and (p not in base or copied or sha == ""):
-                    out.append(p)
+            if (copied or not sha) and self.read(run, p)[0] != sha:
+                out.append(p)
         return out
 
+    def read(self, run: dict[str, Any], path: str) -> tuple[str, bytes | None]:
+        """A file of the project as it is now: hash and content. No hash: there is none; ``NO_FILE``: something else is there."""
+        try:
+            data = safefs.read_file(self.ws.ensure(run["project_id"]), path, self.max_bytes)
+        except (FileNotFoundError, NotADirectoryError):
+            return "", None
+        except (OSError, safefs.PathError):
+            return NO_FILE, None
+        return sha256(data), data
+
     def exists(self, run: dict[str, Any]) -> bool:
-        return bool(run["copy_id"]) and Path(self.ws.root(run["copy_id"])).is_dir()
+        """Is the working copy still there? An empty directory in its place would look as if everything had been deleted."""
+        root = Path(self.ws.root(run["copy_id"])) if run["copy_id"] else None
+        if root is None or not root.is_dir():
+            return False
+        gone: set[str] = set()
+        for r in self.db.query(
+            "SELECT files_json FROM patches WHERE project_id=? AND status='applied' ORDER BY applied_at", (run["copy_id"],)
+        ):
+            for f in loads(r["files_json"], []):
+                gone.add(f["path"]) if f["op"] == "delete" else gone.discard(f["path"])
+        rows = self.db.query(
+            "SELECT path FROM agent_base_files WHERE run_id=? AND copied=1 AND sha256 NOT IN ('', ?) LIMIT 300", (run["id"], NO_FILE)
+        )
+        there = [r["path"] for r in rows if r["path"] not in gone]
+        return not there or any(safefs.exists(str(root), p) for p in there)
+
+    def root(self, run: dict[str, Any]) -> str:
+        """The directory of the working copy. Never creates it."""
+        if not self.exists(run):
+            raise CopyError(
+                "the working copy of this run no longer exists (was it restored from a backup without workspaces?)"
+            )
+        return str(self.ws.root(run["copy_id"]))
 
     def empty(self, run: dict[str, Any]) -> None:
         """Delete the files and the map of the copies, but keep the record of the patches."""

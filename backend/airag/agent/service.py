@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import threading
+from collections.abc import Callable
 from typing import Any
 
 from ..config import AgentSettings
@@ -27,7 +28,7 @@ from ..workspace.patches import (
     parse_unified_diff,
     unified_diff,
 )
-from ..workspace.service import WorkspaceError, WorkspaceService, sha256
+from ..workspace.service import WorkspaceError, WorkspaceService
 from . import budget as budgets
 from . import proposal, report
 from . import spec as specs
@@ -39,13 +40,18 @@ from .prompts import ROLE_FALLBACK, ROLE_NAMES
 from .repomap import RepoMap
 from .review import AgentReview
 from .states import ACTIVE, STOPPED, TERMINAL, WAITING, State, StateConflict, event, transition
-from .testing import Result
-from .workcopy import CopyError, WorkCopies
+from .testing import Result, detailed
+from .workcopy import NO_FILE, CopyError, WorkCopies
 
 log = logging.getLogger("airag.agent")
 S = State
 
 MUST_CONFIRM = {"weakened_test", "secret", "removed", "deletes"}
+# Stops in the middle of a step after which the user may also keep the change as it is, or leave the step out.
+LEAVE_STEP = {
+    "repair_limit", "no_progress", "no_change", "unusable_answers", "no_result", "execution_failed", "question",
+    "context_too_small",
+}
 MAX_REQUEST = 40_000
 MAX_SPEC = 1_000_000
 
@@ -107,46 +113,96 @@ class AgentService:
         await self.engine.aclose()
 
     def recover_on_startup(self) -> int:
-        """After patches and executions were recovered: finish or undo decisions that a restart interrupted."""
+        """After patches and executions were recovered: finish or undo decisions that a restart interrupted.
+
+        One run that cannot be brought in order must not keep the server from starting.
+        """
         n = self.engine.recover_on_startup()
-        for r in self.db.query(
-            "SELECT id FROM agent_runs WHERE state IN ('COMPLETED','CANCELLED','FAILED') AND work_json NOT LIKE '%\"closed\"%'"
-        ):
-            self.engine.close(r["id"])
-        marks = ",".join("?" * len(WAITING | STOPPED))
-        for r in self.db.query(
-            f"SELECT * FROM agent_runs WHERE state IN ({marks}) AND work_json LIKE '%\"applying\"%'",  # noqa: S608
-            tuple(sorted(WAITING | STOPPED)),
-        ):
-            run, work = dict(r), loads(r["work_json"], {})
-            where = run["project_id"] if work.get("final") else run["copy_id"]
-            try:
-                patch = self.patches.get(where, work["applying"])
-            except PatchError:
-                patch = {"status": "missing"}
-            if patch["status"] == "applied":
-                self._after_final(run, work) if work.get("final") else self._after_patch(run, work)
-            else:
-                # Nothing was changed, or PatchService has undone it: the decision is asked for again.
-                self._ask_again(run, work, patch["status"])
-            n += 1
+
+        def each(sql: str, args: tuple[Any, ...], what: Callable[[dict[str, Any]], Any]) -> int:
+            rows = self.db.query(sql, args)
+            for r in rows:
+                try:
+                    what(dict(r))
+                except Exception:
+                    log.exception("agent run %s could not be brought in order after the restart", r["id"])
+            return len(rows)
+
+        each(
+            "SELECT * FROM agent_runs WHERE state IN ('COMPLETED','CANCELLED','FAILED') AND work_json NOT LIKE '%\"closed\"%'",
+            (),
+            lambda r: self.engine.close(r["id"]),
+        )
+        states = tuple(sorted(WAITING | STOPPED))
+        n += each(
+            f"SELECT * FROM agent_runs WHERE state IN ({','.join('?' * len(states))})"  # noqa: S608
+            " AND (work_json LIKE '%\"applying\"%' OR work_json LIKE '%\"merging\"%')",
+            states,
+            self._reconcile,
+        )
+        states = tuple(sorted(WAITING))
+        n += each(
+            f"SELECT * FROM agent_runs r WHERE state IN ({','.join('?' * len(states))})"  # noqa: S608
+            " AND NOT EXISTS (SELECT 1 FROM agent_approvals a WHERE a.run_id=r.id AND a.status='pending')",
+            states,
+            self._ask_anew,
+        )
         return n
+
+    def _current(self, user_id: str, run_id: str) -> dict[str, Any]:
+        """The run as it is, after a decision that broke off half way was finished or undone. Call it with the lock held:
+        what is still marked as being applied then is left over."""
+        run = self.row(user_id, run_id)
+        if loads(run["work_json"], {}).keys() & {"applying", "merging"} and run["state"] in WAITING | STOPPED:
+            self._reconcile(run)
+            run = self.row(user_id, run_id)
+        return run
+
+    def _reconcile(self, run: dict[str, Any]) -> None:
+        """Bring a run in order whose decision was recorded, but not carried out to the end."""
+        work = loads(run["work_json"], {})
+        if "merging" in work:
+            self._finish_take_over(run, work)
+            return
+        if "applying" not in work:
+            return
+        where = run["project_id"] if work.get("final") else run["copy_id"]
+        try:
+            patch = self.patches.get(where, work["applying"])
+            if patch["status"] == "applying":
+                self.patches.recover(patch["id"])
+                patch = self.patches.get(where, work["applying"])
+        except PatchError:
+            patch = {"status": "missing"}
+        if patch["status"] == "applied":
+            self._after_final(run, work) if work.get("final") else self._after_patch(run, work)
+        else:
+            # Nothing was changed, or PatchService has undone it: the decision is asked for again.
+            self._ask_again(run, work, patch["status"])
 
     def _ask_again(self, run: dict[str, Any], work: dict[str, Any], status: str) -> None:
         a = self.db.one("SELECT * FROM agent_approvals WHERE id=?", (work["approval_id"],))
         if a is None:
+            self._ask_anew(run)
             return
         subject, digest = a["subject_id"], a["digest"]
-        if not work.get("final") and status != "proposed":
-            files = self._patch_files(run["copy_id"], work["applying"])
-            patch = self.patches.propose(
-                run["copy_id"],
-                {f["path"]: f["new_content"] for f in files},
-                title="Proposed again after a restart",
-                origin="agent",
-                created_by="agent",
-            )
-            subject, digest = patch["id"], _digest(patch["diff_text"])
+        if not work.get("final"):
+            try:
+                if status == "proposed":
+                    patch = self.patches.get(run["copy_id"], work["applying"])
+                else:
+                    files = self._patch_files(run["copy_id"], work["applying"])
+                    patch = self.patches.propose(
+                        run["copy_id"],
+                        {f["path"]: f["new_content"] for f in files},
+                        title="Proposed again after an interruption",
+                        origin="agent",
+                        created_by="agent",
+                    )
+            except PatchError:
+                self._ask_anew(run)
+                return
+            subject, digest = patch["id"], _digest(patch["diff_text"])  # of what is shown now
         with self.db.tx() as c:
             c.execute("UPDATE agent_approvals SET status='superseded' WHERE id=?", (a["id"],))
             c.execute(
@@ -158,8 +214,19 @@ class AgentService:
                 c,
                 run["id"],
                 "interrupted",
-                "the application was restarted before your decision was carried out; please decide again",
+                "your decision could not be carried out completely and nothing of it was kept; please decide again",
             )
+
+    def _ask_anew(self, run: dict[str, Any]) -> None:
+        """A run waits for a decision, but the question is gone: go back to where it was made."""
+        state = State(run["return_state"] if run["state"] in STOPPED else run["state"])
+        to = {S.AWAITING_PLAN_APPROVAL: S.PLANNING, S.AWAITING_PATCH_APPROVAL: S.GENERATING}.get(state, S.READY)
+        with self.db.tx() as c:
+            c.execute("UPDATE agent_runs SET work_json='{}' WHERE id=?", (run["id"],))
+            if run["state"] in STOPPED:
+                c.execute("UPDATE agent_runs SET return_state=? WHERE id=?", (str(to), run["id"]))
+            else:
+                transition(self.db, run, to, reason="what you were asked was lost in an interruption; it is prepared again")
 
     # -- reading ------------------------------------------------------------------------------------------------------
     def config(self) -> dict[str, Any]:
@@ -216,6 +283,7 @@ class AgentService:
         out["budget"] = loads(r["budget_json"], {})
         out["live"] = self.engine.live.get(r["id"])
         out["next"] = report.next_action(out)
+        out["can_leave_step"] = out["state"] in STOPPED and bool(r["item_id"]) and r["reason_code"] in LEAVE_STEP
         return out
 
     def waiting(self, user_id: str) -> int:
@@ -383,7 +451,10 @@ class AgentService:
         run = self.row(user_id, run_id)
         if not run["copy_id"]:
             return {"files": [], "diff_text": ""}
-        changes = self.engine.total_changes(run)
+        try:
+            changes = self.engine.total_changes(run)
+        except CopyError as exc:
+            raise AgentError(exc.message, 409) from exc
         return {
             "files": [
                 {
@@ -400,11 +471,15 @@ class AgentService:
 
     def report(self, user_id: str, run_id: str) -> str:
         run = self.get(user_id, run_id)
+        try:
+            changes = self.diff(user_id, run_id)
+        except AgentError as exc:
+            changes = {"files": [], "diff_text": "", "missing": exc.message}
         return report.markdown(
             run,
             self.steps(user_id, run_id, limit=2000),
             self.events(user_id, run_id, limit=2000),
-            self.diff(user_id, run_id),
+            changes,
             [
                 dict(x)
                 for x in self.db.query("SELECT * FROM agent_approvals WHERE run_id=? ORDER BY created_at", (run_id,))
@@ -563,20 +638,20 @@ class AgentService:
 
     @staticmethod
     def _patterns(patterns: list[str] | None) -> list[str]:
-        out = _texts(patterns, 200)
-        for p in out:
+        given = _texts(patterns, 200)
+        for p in given:
             if p.startswith("/") or ".." in p.split("/") or len(p) > 400 or p.count("*") > 6:
                 raise AgentError(
                     f"invalid path pattern {p!r}: use paths inside the project, for example src/ or src/*.py"
                 )
-        return out
+        return [t for p in given if (t := proposal.tidy_pattern(p))]
 
     # -- decisions ------------------------------------------------------------------------------------------------------
     def decide(
         self, user_id: str, run_id: str, approval_id: str, *, decision: str, digest: str, note: str = "", **opt: Any
     ) -> dict[str, Any]:
         with self._lock:
-            run = self.row(user_id, run_id)
+            run = self._current(user_id, run_id)
             a = self.db.one("SELECT * FROM agent_approvals WHERE id=? AND run_id=?", (approval_id, run_id))
             if a is None:
                 raise AgentError("there is no such request", 404)
@@ -601,7 +676,14 @@ class AgentService:
                 "final": self._decide_final,
             }[a["kind"]]
             try:
-                handler(run, dict(a), decision == "approve", user_id, note, opt)
+                try:
+                    handler(run, dict(a), decision == "approve", user_id, note, opt)
+                except Exception:
+                    try:  # whatever went wrong: the decision is carried out completely, or asked for again
+                        self._current(user_id, run_id)
+                    except Exception:
+                        log.exception("run %s will be brought in order later", run_id)
+                    raise
             except StateConflict as exc:
                 raise AgentError(exc.message, 409) from exc
             except (PatchError, WorkspaceError) as exc:
@@ -672,16 +754,18 @@ class AgentService:
             if opt.get("command") is not None
             else loads(a["data_json"], {}).get("command", "")
         )
+        command = detailed(command)
         baseline = bool(opt.get("run_baseline"))
         if baseline and not command:
             raise AgentError("enter the command that runs the tests")
         if baseline and not self.executions.enabled:
             raise AgentError("running commands is disabled on this server", 409)
         accepted = _texts(opt["criteria"]) if opt.get("criteria") is not None else plan.get("acceptance", [])
+        content = self.copies.fingerprint(run) if baseline else ""
         with self.db.tx() as c:
             self._close(a, True, user_id, note, command=command, run_baseline=baseline)
             self._say(run, note)
-            opts["test_command"] = command
+            opts["test_command"], opts["no_command"] = command, not command
             c.execute(
                 "UPDATE agent_runs SET options_json=?, plan_json=? WHERE id=?", (dumps(opts), dumps(plan), run["id"])
             )
@@ -718,7 +802,7 @@ class AgentService:
                         (new_id("ac_"), run["id"], n, text),
                     )
             if baseline:
-                self._start_command(run, a, command, "baseline", user_id)
+                self._start_command(run, a, command, "baseline", user_id, content)
             else:
                 transition(self.db, run, S.READY, actor="user", reason="plan approved")
 
@@ -753,10 +837,10 @@ class AgentService:
             )
 
     def _start_command(
-        self, run: dict[str, Any], a: dict[str, Any], command: str, purpose: str, user_id: str
+        self, run: dict[str, Any], a: dict[str, Any], command: str, purpose: str, user_id: str, fp: str
     ) -> None:
-        """The person approved this command for the present content of the working copy."""
-        fp = self.copies.fingerprint(run)
+        """The person approved this command for the present content of the working copy. ``fp``: its fingerprint, worked out
+        before the transaction because all files are read for it."""
         if a["kind"] != "execution":
             self.db.execute(
                 "INSERT INTO agent_approvals(id, run_id, item_id, kind, digest, status, data_json, decided_by, decided_at, created_at)"
@@ -815,13 +899,15 @@ class AgentService:
                 raise AgentError("running commands is disabled on this server", 409)
             if not command:
                 raise AgentError("enter the command that runs the tests")
+        shown, said = pid, []
         files = {f["path"]: f["new_content"] for f in self._patch_files(copy, pid)}
         chosen, own = opt.get("paths"), opt.get("edits") or {}
         if chosen is not None or own:
             keep = {p: files[p] for p in (chosen if chosen is not None else files) if p in files}
             if unknown := (set(chosen or []) | set(own)) - set(files):
                 raise AgentError(f"not part of this change: {', '.join(sorted(unknown))}")
-            keep.update({p: str(t) for p, t in own.items() if p in keep})
+            # A text field of a browser has no Windows line ends; the file keeps those it has.
+            keep.update({p: proposal.line_ends(files[p] or "", str(t)) for p, t in own.items() if p in keep})
             if not keep:
                 raise AgentError("choose at least one file, or reject the change")
             for p, text in keep.items():
@@ -836,16 +922,11 @@ class AgentService:
                 origin="agent" if not own else "user",
                 created_by=user_id,
             )
-            self.patches.reject(copy, pid, user_id)
             pid = new["id"]
             if left:
-                self._say(run, f"Of the last change, {', '.join(left)} was not accepted.", item_id=item["id"])
+                said.append(f"Of the last change, {', '.join(left)} was not accepted.")
             if own:
-                self._say(
-                    run, f"The user edited {', '.join(sorted(own))} before accepting the change.", item_id=item["id"]
-                )
-            self.db.execute("UPDATE agent_approvals SET subject_id=? WHERE id=?", (pid, a["id"]))
-        self._say(run, note, item_id=item["id"])
+                said.append(f"The user edited {', '.join(sorted(own))} before accepting the change.")
         self.engine.remember_original(run, [f["path"] for f in self._patch_files(copy, pid)])
         work = {
             "applying": pid,
@@ -854,7 +935,15 @@ class AgentService:
             "command": command,
             "user_id": user_id,
         }
-        with self.db.tx():
+        with self.db.tx() as c:
+            if pid != shown:
+                self.patches.reject(copy, shown, user_id)
+                c.execute(
+                    "UPDATE agent_approvals SET subject_id=?, digest=? WHERE id=?",
+                    (pid, _digest(self.patches.get(copy, pid)["diff_text"]), a["id"]),
+                )
+            for text in (*said, note):
+                self._say(run, text, item_id=item["id"])
             self._close(a, True, user_id, note, run_tests=run_tests, command=command)
             self.engine.set_work(run, **work)
         step = self.engine.begin(run, "apply", subject_id=pid)
@@ -862,7 +951,6 @@ class AgentService:
             self.patches.apply(copy, pid, user_id)
         except PatchError as exc:
             self.engine.end(step, "failed", error=exc.message)
-            self._ask_again(run, work, "failed")
             raise
         self.engine.end(step, "done")
         self._after_patch(run, work)
@@ -870,11 +958,10 @@ class AgentService:
     def _after_patch(self, run: dict[str, Any], work: dict[str, Any]) -> None:
         """The change is in the working copy: test it now, or leave that to the user."""
         a = self.db.one("SELECT * FROM agent_approvals WHERE id=?", (work["approval_id"],))
-        opts, result = loads(run["options_json"], {}), loads(run["result_json"], {})
-        for k in ("tests_skipped", "review", "last_verdict", "last_result", "tested_digest"):
-            result.pop(k, None)
+        opts, result = loads(run["options_json"], {}), self.engine.forget_tests(run, loads(run["result_json"], {}))
         if work["command"]:
-            opts["test_command"] = work["command"]
+            opts["test_command"], opts["no_command"] = work["command"], False
+        content = self.copies.fingerprint(run) if work["run_tests"] else ""
         with self.db.tx() as c:
             c.execute(
                 "UPDATE agent_runs SET result_json=?, options_json=?, work_json='{}' WHERE id=?",
@@ -884,7 +971,7 @@ class AgentService:
             if run["state"] in STOPPED:
                 transition(self.db, run, S.READY, reason="the approved change was applied")
             elif work["run_tests"]:
-                self._start_command(run, dict(a), work["command"], "step", work["user_id"])
+                self._start_command(run, dict(a), work["command"], "step", work["user_id"], content)
             else:
                 c.execute(
                     "UPDATE agent_items SET status='unverified', updated_at=? WHERE id=?", (now(), run["item_id"])
@@ -913,14 +1000,15 @@ class AgentService:
         if not self.executions.enabled:
             raise AgentError("running commands is disabled on this server", 409)
         command = str(opt.get("command") or data["command"]).strip()
-        if _digest(f"{data['command']}\0{self.copies.fingerprint(run)}") != a["digest"]:
+        content = self.copies.fingerprint(run)
+        if _digest(f"{data['command']}\0{content}") != a["digest"]:
             raise AgentError("the files changed since this was asked; reload the run", 409)
         with self.db.tx():
             self._close(a, True, user_id, note, command=command)
             opts = loads(run["options_json"], {})
-            opts["test_command"] = command
+            opts["test_command"], opts["no_command"] = command, False
             self.db.execute("UPDATE agent_runs SET options_json=? WHERE id=?", (dumps(opts), run["id"]))
-            self._start_command(run, a, command, data["purpose"], user_id)
+            self._start_command(run, a, command, data["purpose"], user_id, content)
 
     def _decide_final(
         self, run: dict[str, Any], a: dict[str, Any], ok: bool, user_id: str, note: str, opt: dict[str, Any]
@@ -954,13 +1042,16 @@ class AgentService:
         changes = self.engine.total_changes(run)
         if self.engine.digest_of(changes) != a["digest"]:
             raise AgentError("the result changed since it was shown; reload the run", 409)
-        drift = self.copies.drift(run, [c["path"] for c in changes])
-        if drift:
-            raise AgentError(
-                f"you changed these files in the project since the run began: {', '.join(drift[:10])}. Take over your changes into the run first;"
+
+        def changed_by_you(paths: list[str]) -> AgentError:
+            return AgentError(
+                f"you changed these files in the project since the run began: {', '.join(paths[:10])}. Take over your changes into the run first;"
                 " nothing was overwritten",
                 409,
             )
+
+        if drift := self.copies.drift(run, [c["path"] for c in changes]):
+            raise changed_by_you(drift)
         for cid in opt.get("criteria_met") or []:
             self.db.execute(
                 "UPDATE agent_criteria SET status='confirmed', evidence='confirmed by the user' WHERE id=? AND run_id=?",
@@ -974,8 +1065,7 @@ class AgentService:
             "note": note,
         }
         if not changes:
-            self._close(a, True, user_id, note)
-            self._after_final(run, work)
+            self._after_final(run, work, closing=lambda: self._close(a, True, user_id, note))
             return
         patch = self.patches.propose(
             run["project_id"],
@@ -985,10 +1075,18 @@ class AgentService:
             origin="agent",
             created_by=user_id,
         )
+        # The patch was made from the files as they were a moment ago. One that was saved after the comparison above shows here.
+        base = {c["path"]: c["base_sha256"] for c in changes}
+        if late := [f["path"] for f in patch["files"] if f["base_sha256"] != base[f["path"]]]:
+            self.patches.reject(run["project_id"], patch["id"], user_id)
+            raise changed_by_you(late)
         work["applying"] = patch["id"]
         if opt.get("propose_only"):
-            self._close(a, True, user_id, note, patch_id=patch["id"], propose_only=True)
-            self._after_final(run, {**work, "propose_only": True})
+            self._after_final(
+                run,
+                {**work, "propose_only": True},
+                closing=lambda: self._close(a, True, user_id, note, patch_id=patch["id"], propose_only=True),
+            )
             return
         with self.db.tx():
             self._close(a, True, user_id, note, patch_id=patch["id"])
@@ -996,17 +1094,21 @@ class AgentService:
         try:
             self.patches.apply(run["project_id"], patch["id"], user_id)
         except PatchError as exc:
-            self._ask_again(run, work, "failed")
-            raise AgentError(f"{exc.message}. The project was not changed", exc.status) from exc
+            whole = "incomplete" not in exc.message  # otherwise the message names the files that could not be restored
+            raise AgentError(exc.message + (". The project was not changed" if whole else ""), exc.status) from exc
         self._after_final(run, work)
 
-    def _after_final(self, run: dict[str, Any], work: dict[str, Any]) -> None:
+    def _after_final(
+        self, run: dict[str, Any], work: dict[str, Any], closing: Callable[[], None] | None = None
+    ) -> None:
         result = loads(run["result_json"], {})
         result["patch_id"] = work["applying"]
         result["applied"] = bool(work["applying"]) and not work.get("propose_only")
         if run["state"] in STOPPED:
             run = self.engine.load(run["id"]) or run
         with self.db.tx() as c:
+            if closing is not None:
+                closing()
             c.execute("UPDATE agent_runs SET result_json=?, work_json='{}' WHERE id=?", (dumps(result), run["id"]))
             why = (
                 "no files were changed"
@@ -1056,7 +1158,7 @@ class AgentService:
     # -- stopping and continuing ------------------------------------------------------------------------------------------
     def pause(self, user_id: str, run_id: str, *, immediately: bool = False) -> dict[str, Any]:
         with self._lock:
-            run = self.row(user_id, run_id)
+            run = self._current(user_id, run_id)
             if run["state"] in TERMINAL:
                 raise AgentError("the run is finished", 409)
             if run["state"] in WAITING or (run["state"] in ACTIVE and run_id not in self.engine._running):
@@ -1081,7 +1183,7 @@ class AgentService:
     def cancel(self, user_id: str, run_id: str) -> dict[str, Any]:
         with self._lock:
             for _ in range(5):  # the engine may change the state at the same moment
-                run = self.row(user_id, run_id)
+                run = self._current(user_id, run_id)
                 if run["state"] in TERMINAL:
                     break
                 try:
@@ -1119,13 +1221,15 @@ class AgentService:
         if action not in ("continue", "accept", "skip"):
             raise AgentError("unknown action")
         with self._lock:
-            run = self.row(user_id, run_id)
+            run = self._current(user_id, run_id)
             if run["state"] in ACTIVE and run["pause_requested"]:
                 self.db.execute("UPDATE agent_runs SET pause_requested=0 WHERE id=?", (run_id,))
                 return self.get(user_id, run_id)
             if run["state"] not in STOPPED:
                 raise AgentError("the run is not stopped", 409)
             code, back = run["reason_code"], State(run["return_state"] or S.READY)
+            if action != "continue" and not (run["item_id"] and code in LEAVE_STEP):
+                raise AgentError(f"there is no step to {action} at the moment; continue the run or decide what it asks", 409)
             try:
                 limits = budgets.validate(budget, loads(run["budget_json"], {}))
             except BudgetError as exc:
@@ -1133,7 +1237,9 @@ class AgentService:
             opts = loads(run["options_json"], {})
             if roles:
                 cls = self.db.scalar("SELECT classification FROM projects WHERE id=?", (run["project_id"],))
-                opts["roles"] = {**opts["roles"], **self.check_roles(cls, roles, need_default=False)}
+                # A role that is sent without a provider is given back to the model for everything.
+                kept = {k: v for k, v in opts["roles"].items() if k == "default" or k not in roles}
+                opts["roles"] = {**kept, **self.check_roles(cls, roles, need_default=False)}
             if code == "budget" and (why := self.meter.exhausted(limits, self.meter.usage(run_id))):
                 raise AgentError(f"{why}; raise it to continue", 409)
             for nid, text in (answers or {}).items():
@@ -1186,7 +1292,7 @@ class AgentService:
                     d = loads(last["data_json"], {}) if last else {}
                     self.engine.ask_to_run(
                         run,
-                        d.get("command") or opts.get("test_command", ""),
+                        d.get("command") or self.engine.command_of(opts),
                         d.get("purpose", "step"),
                         reason="the last attempt gave no result",
                     )
@@ -1215,6 +1321,7 @@ class AgentService:
                 self.patches.revert(run["copy_id"], r["id"], user_id)
             except PatchError as exc:
                 raise AgentError(f"the changes of this step cannot be taken back: {exc.message}", exc.status) from exc
+        self.engine.set_result(run, self.engine.forget_tests(run, loads(run["result_json"], {})))
 
     def notebook_answered(self, user_id: str, job_id: str) -> str | None:
         """The result of a job was imported. If a run waits for exactly this, it goes on. Returns the run's id."""
@@ -1231,74 +1338,86 @@ class AgentService:
     def take_over(self, user_id: str, run_id: str) -> dict[str, Any]:
         """Bring files that the user changed in the project since the run began into the working copy, keeping both sides."""
         with self._lock:
-            run = self.row(user_id, run_id)
-            if run["state"] not in (S.AWAITING_FINAL_APPROVAL, S.AWAITING_EXECUTION_APPROVAL):
+            run = self._current(user_id, run_id)
+            a = self.db.one("SELECT kind, data_json FROM agent_approvals WHERE run_id=? AND status='pending'", (run_id,))
+            last = a is not None and (a["kind"] == "final" or loads(a["data_json"], {}).get("purpose") == "final")
+            if run["state"] not in (S.AWAITING_FINAL_APPROVAL, S.AWAITING_EXECUTION_APPROVAL) or not last:
                 raise AgentError("this is possible when the run is waiting for the final decision", 409)
-            root, copy_root = self.ws.ensure(run["project_id"]), self.ws.ensure(run["copy_id"])
-            merged: dict[str, bytes | None] = {}
-            conflicts, contents = [], {}
-            mine = {c["path"]: c for c in self.engine.total_changes(run)}
-            for p in self.copies.drift(run):
-                try:
-                    data = safefs.read_file(root, p, MAX_EDIT_BYTES * 4)
-                except FileNotFoundError:
-                    data = None
-                contents[p] = data
+            try:
+                mine = {c["path"]: c for c in self.engine.total_changes(run)}
+            except CopyError as exc:
+                raise AgentError(exc.message, 409) from exc
+            merging: dict[str, dict[str, Any]] = {}
+            conflicts, odd = [], []
+            for p in sorted({*self.copies.drift(run), *self.copies.drift(run, list(mine))}):
+                sha, data = self.copies.read(run, p)
+                merging[p] = {"sha256": sha, "size": len(data or b"")}
                 c = mine.get(p)
                 if c is None:
-                    merged[p] = data
+                    continue  # the agent did not touch it: the project's file is simply copied
+                if sha == NO_FILE:
+                    odd.append(p)
                     continue
                 try:
                     theirs = data.decode() if data is not None else None
-                    if theirs == c["new"]:
-                        merged[p] = data
-                    elif theirs is None or c["new"] is None or c["old"] is None:
-                        raise PatchError("both sides changed it")
+                    if theirs != c["new"]:
+                        if theirs is None or c["new"] is None or c["old"] is None:
+                            raise PatchError("both sides changed it")
+                        hunks = parse_unified_diff(unified_diff(p, c["old"], c["new"]))[0]["hunks"]
+                        merging[p]["text"] = apply_hunks(theirs, hunks)
                     else:
-                        merged[p] = apply_hunks(
-                            theirs, parse_unified_diff(unified_diff(p, c["old"], c["new"]))[0]["hunks"]
-                        ).encode()
+                        merging[p]["text"] = theirs
+                    merging[p]["base"] = theirs or ""
                 except (PatchError, UnicodeDecodeError):
                     conflicts.append(p)
+            if odd:
+                raise AgentError(
+                    f"{', '.join(odd[:10])}: the agent changed this file, but in the project there is no longer a regular file (of an allowed size)"
+                    " at this place. Restore it, or reject the result",
+                    409,
+                )
             if conflicts:
                 raise AgentError(
                     f"you and the agent changed the same lines of {', '.join(conflicts[:10])}. Undo one of the two changes, or reject the result and"
                     " describe what should happen",
                     409,
                 )
-            for p, data in merged.items():
-                if data is None:
-                    if safefs.exists(copy_root, p):
-                        safefs.delete(copy_root, p)
-                else:
-                    safefs.write_file(copy_root, p, data)
-                old = contents[p]
-                keep = p in mine
-                self.db.execute(
-                    "INSERT INTO agent_base_files(run_id, path, sha256, size, copied, content) VALUES (?,?,?,?,1,?) ON CONFLICT(run_id, path) DO UPDATE SET"
-                    " sha256=excluded.sha256, size=excluded.size, copied=1, content=excluded.content",
-                    (
-                        run_id,
-                        p,
-                        sha256(old) if old is not None else "",
-                        len(old or b""),
-                        (old or b"").decode("utf-8", "replace") if keep else None,
-                    ),
-                )
-            with self.db.tx() as c:
-                c.execute(
-                    "UPDATE agent_approvals SET status='superseded' WHERE run_id=? AND status='pending'", (run_id,)
-                )
-                transition(
-                    self.db,
-                    run,
-                    S.READY,
-                    actor="user",
-                    reason=f"{len(merged)} file(s) that you changed were taken over",
-                    item_id=None,
-                )
+            work = {"merging": merging}
+            self.engine.set_work(run, **work)  # from here on an interruption is made good by ``_current``
+            self._finish_take_over(run, work)
         self.engine.wake()
         return self.get(user_id, run_id)
+
+    def _finish_take_over(self, run: dict[str, Any], work: dict[str, Any]) -> None:
+        """Write what was worked out. Can be repeated."""
+        root = self.copies.root(run)
+        for p, m in work["merging"].items():
+            if "text" in m:
+                data = m["text"].encode() if m["text"] is not None else None
+            else:
+                m["sha256"], data = self.copies.read(run, p)
+                m["size"] = len(data or b"")
+            if data is not None:
+                there = self.ws.ensure(run["project_id"])
+                safefs.write_file(root, p, data, mode=safefs.mode_of(there, p) if safefs.exists(there, p) else None)
+            elif safefs.exists(root, p):
+                safefs.delete(root, p)
+        with self.db.tx() as c:
+            c.executemany(
+                "INSERT INTO agent_base_files(run_id, path, sha256, size, copied, content) VALUES (?,?,?,?,1,?) ON CONFLICT(run_id, path)"
+                " DO UPDATE SET sha256=excluded.sha256, size=excluded.size, copied=1, content=excluded.content",
+                [(run["id"], p, m["sha256"], m["size"], m.get("base")) for p, m in work["merging"].items()],
+            )
+            c.execute("UPDATE agent_approvals SET status='superseded' WHERE run_id=? AND status='pending'", (run["id"],))
+            c.execute("UPDATE agent_items SET status='unverified' WHERE run_id=? AND status='verified'", (run["id"],))
+            result = self.engine.forget_tests(run, loads(run["result_json"], {}))
+            c.execute("UPDATE agent_runs SET work_json='{}', result_json=? WHERE id=?", (dumps(result), run["id"]))
+            text = f"{len(work['merging'])} file(s) that you changed were taken over"
+            if run["state"] in STOPPED:
+                c.execute("UPDATE agent_runs SET return_state=? WHERE id=?", (str(S.READY), run["id"]))
+                event(c, run["id"], "taken_over", text, actor="user")
+            else:
+                transition(self.db, run, S.READY, actor="user", reason=text, item_id=None)
 
     def delete(self, user_id: str, run_id: str) -> None:
         run = self.row(user_id, run_id)

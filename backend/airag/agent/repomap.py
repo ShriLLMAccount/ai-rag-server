@@ -15,7 +15,7 @@ import re
 import sqlite3
 import tomllib
 from collections import Counter, defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import Any
@@ -77,7 +77,7 @@ _CONFIG_NAMES = {
     "procfile",
 }
 _TEST_PATH = re.compile(
-    r"(?:^|/)(?:tests?|__tests__|spec)/|(?:^|/)(?:test_[^/]+|conftest\.py|[^/]+_test\.\w+|[^/]+\.(?:test|spec)\.\w+|[^/]+Test\.java)$"
+    r"(?:^|/)(?:tests?|__tests__)/|(?:^|/)(?:test_[^/]+|tests\.py|conftest\.py|[^/]+_test\.\w+|[^/]+\.(?:test|spec)\.\w+|[^/]+Test\.java)$"
 )
 _WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]{1,80}")
 _PART = re.compile(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|\d+")
@@ -307,16 +307,19 @@ _SQL_DEF = re.compile(
 )
 _YAML_KEY = re.compile(r"^(?P<indent> *)(?:- )?(?P<k>[\w./-]+)\s*:(?:\s|$)")
 _INI_KEY = re.compile(r"^\[(?P<s>[^\]]+)\]|^(?P<k>[\w.-]+)\s*[=:]")
-_MD_HEAD = re.compile(r"^(#{1,6})\s+(\S.*?)\s*#*$")
 _IMPORT = {
-    "javascript": re.compile(r"(?:\bfrom\s+|\bimport\s*\(?\s*|\brequire\s*\(\s*)['\"]([^'\"\n]+)['\"]"),
-    "java": re.compile(r"^\s*import\s+(?:static\s+)?([\w.]+)\s*;", re.M),
-    "c": re.compile(r"^\s*#\s*include\s*[<\"]([^>\"\n]+)[>\"]", re.M),
-    "shell": re.compile(r"^\s*(?:source|\.)\s+[\"']?([^\s\"';&|]+)", re.M),
-    "python": re.compile(r"^\s*(?:from\s+([\w.]+)\s+import|import\s+([\w.]+))", re.M),
-    "go": re.compile(r"^\s*(?:import\s+)?(?:\w+\s+)?\"([\w./-]+)\"", re.M),
-    "rust": re.compile(r"^\s*(?:pub\s+)?(?:use|mod)\s+([\w:]+)", re.M),
+    # [ \t]* after ^, not \s*: otherwise every empty line of a long run starts a search to its end.
+    "javascript": re.compile(r"(?:\bfrom\s+|\bimport\s*(?:\(\s*)?|\brequire\s*\(\s*)['\"]([^'\"\n]{1,500})['\"]"),
+    "java": re.compile(r"^[ \t]*import[ \t]+(?:static[ \t]+)?([\w.]+)[ \t]*;", re.M),
+    "c": re.compile(r"^[ \t]*#[ \t]*include[ \t]*[<\"]([^>\"\n]+)[>\"]", re.M),
+    "shell": re.compile(r"^[ \t]*(?:source|\.)[ \t]+[\"']?([^\s\"';&|]+)", re.M),
+    "python": re.compile(r"^[ \t]*(?:from[ \t]+([\w.]+)[ \t]+import|import[ \t]+([\w.]+))", re.M),
+    "go": re.compile(r"^[ \t]*(?:import[ \t]+)?(?:\w+[ \t]+)?\"([\w./-]+)\"", re.M),
+    "rust": re.compile(r"^[ \t]*(?:pub[ \t]+)?(?:use|mod)[ \t]+([\w:]+)", re.M),
 }
+# What no definition starts with (comments and closing brackets), and runs of spaces, over which the patterns above would backtrack.
+_NO_DEF = frozenset("*}])/,;.=+-|&?\"'`")
+_SPACES = re.compile(r"[ \t]{2,}")
 _IMPORT["typescript"], _IMPORT["cpp"] = _IMPORT["javascript"], _IMPORT["c"]
 _DEFS = {
     "javascript": _JS_DEF,
@@ -350,6 +353,17 @@ _NO_NAME = {
 _CALLED = re.compile(r"\b([A-Za-z_$][\w$]*)\s*\(")
 
 
+def heading(ln: str) -> tuple[int, str] | None:
+    """Level and title of a Markdown heading. Plain string work: headings are looked for in every line of imported text."""
+    level = len(ln) - len(ln.lstrip("#"))
+    if not 1 <= level <= 6 or ln[level : level + 1] not in (" ", "\t"):
+        return None
+    title = ln[level:].strip()
+    body = title.rstrip("#")
+    title = body.rstrip() if body != title and (not body or body[-1] in " \t") else title
+    return (level, title) if title else None
+
+
 def _patterns(text: str, f: FileMap) -> None:
     f.method = "heuristic"
     lines = text.split("\n")
@@ -358,8 +372,8 @@ def _patterns(text: str, f: FileMap) -> None:
         for i, ln in enumerate(lines, 1):
             if ln.lstrip().startswith(("```", "~~~")):
                 fence = not fence
-            elif not fence and len(ln) < 400 and (m := _MD_HEAD.match(ln)):
-                heads.append((i, len(m.group(1)), m.group(2)))
+            elif not fence and len(ln) < 400 and (h := heading(ln)):
+                heads.append((i, *h))
         for n, (i, level, title) in enumerate(heads):
             end = next((j - 1 for j, lv, _ in heads[n + 1 : n + 400] if lv <= level), len(lines))
             f.symbols.append(Symbol(title[:200], title[:200], "heading", i, end, f"{'#' * level} {title}"[:200]))
@@ -377,7 +391,8 @@ def _patterns(text: str, f: FileMap) -> None:
     if pattern is not None:
         found: list[tuple[int, str, str, str]] = []
         for i, ln in enumerate(lines, 1):
-            if len(ln) > 400 or not (m := pattern.match(ln)):
+            short = ln.strip()
+            if not short or len(ln) > 400 or short[0] in _NO_DEF or not (m := pattern.match(_SPACES.sub(" ", ln))):
                 continue
             g = m.groupdict()
             name = next((g[k] for k in ("a", "b", "c", "m", "d") if g.get(k)), "")
@@ -392,6 +407,7 @@ def _patterns(text: str, f: FileMap) -> None:
             else:
                 kind = "function"
             found.append((i, name, kind, ln.strip()[:200]))
+        ends = _block_ends(lines)
         for n, (i, name, kind, sig) in enumerate(found):
             end = found[n + 1][0] - 1 if n + 1 < len(found) else len(lines)
             f.symbols.append(
@@ -400,7 +416,7 @@ def _patterns(text: str, f: FileMap) -> None:
                     name,
                     kind,
                     i,
-                    _block_end(lines, i, end) if kind != "constant" else i,
+                    (ends(i) or end) if kind != "constant" else i,
                     redact(sig)[0].rstrip("{ "),
                 )
             )
@@ -411,20 +427,27 @@ def _patterns(text: str, f: FileMap) -> None:
         f.imports = [next(x for x in (m if isinstance(m, tuple) else (m,)) if x) for m in imp.findall(text)]
 
 
-def _block_end(lines: list[str], start: int, limit: int) -> int:
-    """Last line of a ``{ … }`` block that begins at ``start``; ``limit`` if the brackets do not tell."""
-    depth, opened = 0, False
-    for i in range(start - 1, min(len(lines), start + 3000)):
-        for ch in lines[i][:2000]:
-            if ch == "{":
-                depth, opened = depth + 1, True
-            elif ch == "}":
-                depth -= 1
-        if opened and depth <= 0:
-            return i + 1
-        if not opened and i > start + 3:
-            break
-    return limit
+def _block_ends(lines: list[str]) -> Callable[[int], int]:
+    """For a line on which a ``{ … }`` block begins (or up to three lines above it): the last line of the block, 0 if the
+    brackets do not tell. One pass, so that a file full of unclosed brackets costs no more than any other."""
+    depth = [0]  # after each line; depth[0] is before the first
+    first = [0] * (len(lines) + 1)  # does the line contain an opening bracket?
+    for i, ln in enumerate(lines, 1):
+        opened = ln.count("{")
+        first[i] = opened > 0
+        depth.append(depth[-1] + opened - ln.count("}"))
+    back = [0] * len(depth)  # the next line after which the brackets are closed as they were after this one
+    stack: list[int] = []
+    for i, d in enumerate(depth):
+        while stack and depth[stack[-1]] >= d:
+            back[stack.pop()] = i
+        stack.append(i)
+
+    def end(line: int) -> int:
+        at = next((i for i in range(line, min(line + 4, len(depth))) if first[i]), 0)
+        return back[at - 1] if at else 0
+
+    return end
 
 
 def _keys(value: Any, prefix: str, out: list[str], depth: int = 0) -> None:

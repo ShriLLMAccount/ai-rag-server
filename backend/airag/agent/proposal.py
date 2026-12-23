@@ -13,6 +13,8 @@ import fnmatch
 import json
 import re
 import tomllib
+import unicodedata
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -20,15 +22,41 @@ from typing import Any
 from ..core.redaction import REDACTED, contains_secret, is_secret_path
 from ..workspace import safefs
 from ..workspace.patches import PatchError, apply_edits
-from .repomap import language_of, role_of
-from .testing import changed_expectations, weakened
+from .repomap import _CODE, analyze, language_of, role_of
+from .testing import changed_expectations, may_hide_tests, weakened
 
-_PLACEHOLDER = re.compile(
-    r"^\s*(?:#|//|/\*|<!--|--|;)?\s*(?:\.\.\.|…|\[)?\s*(?:\(?(?:the\s+)?(?:rest|remainder)\s+(?:of\s+(?:the\s+)?(?:code|file|function|class|method|implementation|content)s?)?"
-    r"\s*(?:is\s+|stays\s+|remains?\s+)?(?:unchanged|the same|as before|here|omitted|\.\.\.)|(?:existing|previous|other|unchanged|remaining)\s+(?:code|content|functions?|methods?|imports?|tests?|lines?)"
-    r"(?:\s+(?:here|unchanged|remains?|stays?|goes here|as before|omitted|\.\.\.|…))?)\s*(?:\.\.\.|…|\]|\))*\s*(?:\*/|-->)?\s*$",
-    re.I,
+# A comment that stands for code: "... rest of the file unchanged ...", "// existing code here", "/* ... */".
+_LEADER = re.compile(r"(?:#|//|/\*|<!--|--|;)")
+_TAIL = r"(?: (?:is|are|stays?|remains?))?(?: (?:completely |exactly )?(?:unchanged|the same|the same as before|as before|as is|as it is|here|goes here|omitted|not shown|untouched))"
+_REST = re.compile(
+    rf"(?:the )?(?:rest|remainder)(?: of (?:the |this |your )?(?:existing |original |old )?(?:code|file|function|class|method|implementation|content|logic|module|body|script|test|page|section|document|template|configuration|config|settings?|styles?)s?)?(?P<tail>{_TAIL})?"
 )
+_OTHER = re.compile(
+    rf"(?:the )?(?:existing|previous|other|unchanged|remaining|same|original|old) (?:code|content|function|method|import|test|line|field|logic|part|definition|implementation)s?(?P<tail>{_TAIL})?"
+)
+_JSON_WITH_COMMENTS = re.compile(r"(?:^|/)(?:[tj]sconfig[\w.-]*|devcontainer|\.eslintrc|\.babelrc)\.json$|(?:^|/)\.vscode/")
+
+
+def stands_for_code(ln: str, *, prose: bool = False) -> bool:
+    """Is this line a remark in place of code that was left out? ``prose``: a text file, where such a sentence is normal."""
+    if len(ln) > 200:
+        return False
+    t = ln.strip()
+    m = _LEADER.match(t)
+    inner = (t[m.end() :] if m else t).strip().removesuffix("*/").removesuffix("-->").strip().lower()
+    if not inner:
+        return False
+    core = inner.strip(".…[]() \t")
+    dots = inner.strip("[]() \t").startswith(("...", "…")) or inner.strip("[]() \t").endswith(("...", "…"))
+    core = " ".join(core.split())
+    if not core:
+        return dots and m is not None and not prose
+    if prose and not (dots or t.startswith(("<!--", "["))):
+        return False
+    if r := _REST.fullmatch(core):
+        return bool(dots or r["tail"] or " of " in core)
+    r = _OTHER.fullmatch(core)
+    return bool(r and (dots or r["tail"]))
 
 
 @dataclass
@@ -43,7 +71,7 @@ class Boundaries:
     def problem(self, path: str) -> str:
         if is_secret_path(path):
             return f"{path} looks like a credential file; such files are never changed by an agent"
-        if any(matches(path, p) for p in self.protected):
+        if any(matches(path.casefold(), p.casefold()) for p in self.protected):  # some disks do not tell the case apart
             return f"{path} is protected in this task and must not be changed"
         if self.allowed and not any(matches(path, p) for p in self.allowed):
             return f"{path} is outside the files this task may change ({', '.join(self.allowed[:6])})"
@@ -51,15 +79,25 @@ class Boundaries:
 
 
 def matches(path: str, pattern: str) -> bool:
-    pattern = pattern.strip().removeprefix("./")
+    pattern = tidy_pattern(pattern)
     if not pattern:
         return False
     base = pattern.rstrip("/")
     if path == base or path.startswith(base + "/"):
         return True
-    return any(c in pattern for c in "*?[") and (
-        fnmatch.fnmatchcase(path, pattern) or fnmatch.fnmatchcase(path, pattern.rstrip("/") + "/*")
-    )
+    if not any(c in pattern for c in "*?["):
+        return False
+    forms = {base}
+    for _ in range(min(6, base.count("**/"))):  # "**/" also stands for no directory at all
+        forms |= {f[:i] + f[i + 3 :] for f in forms for i in range(len(f)) if f.startswith("**/", i) and f[:i][-1:] in ("", "/")}
+    return any(fnmatch.fnmatchcase(path, f) or fnmatch.fnmatchcase(path, f + "/*") for f in forms if f)
+
+
+def tidy_pattern(pattern: str) -> str:
+    """The spelling that paths have in this application."""
+    p = unicodedata.normalize("NFC", pattern.replace("\\", "/")).strip()
+    parts = [c for c in p.split("/") if c not in ("", ".")]
+    return "/".join(parts) + ("/" if parts and p.endswith("/") else "")
 
 
 @dataclass
@@ -122,18 +160,20 @@ def check(
             else:
                 if c.get("must_be_new") and old[path] is not None:
                     out.warn("replaced", f"{path} already existed and is replaced as a whole")
-                new[path] = _without_numbers(path, c["content"], out)
+                text = _without_numbers(path, c["content"], out)
+                if c.get("guessed") and before is not None and changed_lines(before, text)[1] > max(5, before.count("\n") * 0.3):
+                    out.errors.append(
+                        f"{path}: the code block seems to be only a part of this file. Use an EDIT block for the lines to change, or a FILE"
+                        " block with the complete text"
+                    )
+                    continue
+                new[path] = text
         except PatchError as exc:
             out.errors.append(f"{path}: {exc.message}")
     for path, text in new.items():
         before = old[path]
-        if (
-            text is not None
-            and before is not None
-            and "\r\n" in before
-            and before.count("\r\n") > before.count("\n") / 2
-        ):
-            text = _unix(text).replace("\n", "\r\n")  # keep the line ends of the file
+        if text is not None and before is not None and "\r\n" in before:
+            text = line_ends(before, text)
         if text == before or (
             text is not None and before is not None and _unix(text).rstrip() == _unix(before).rstrip()
         ):
@@ -153,6 +193,7 @@ def check(
     return out
 
 
+MAX_ALIGN = 3_000_000  # about half a second
 _NUMBERED = re.compile(r"^[ \t]*\d+(?:: ?|\| ?|$)", re.M)
 
 
@@ -172,13 +213,50 @@ def _unix(text: str) -> str:
     return text.replace("\r\n", "\n")
 
 
+def line_ends(before: str, text: str) -> str:
+    """Give ``text`` the line ends of the file. In a file with both kinds, unchanged lines keep the one they have."""
+    text = _unix(text)
+    n = before.count("\r\n")
+    usual = "\r\n" if n > before.count("\n") / 2 else "\n"
+    if n == before.count("\n"):
+        return text.replace("\n", usual)
+    had = before.split("\n")
+    a, b = [ln.removesuffix("\r") for ln in had], text.split("\n")
+    ends = [usual] * len(b)
+    for i, j, size in _equal_parts(a, b):
+        for k in range(size):
+            ends[j + k] = "\r\n" if had[i + k].endswith("\r") else "\n"
+    return "".join(ln + end for ln, end in zip(b[:-1], ends, strict=False)) + b[-1]
+
+
+def _equal_parts(a: list[str], b: list[str]) -> list[tuple[int, int, int]]:
+    """Where two lists of lines agree: (place in a, place in b, number of lines)."""
+    # Most changes are small and in one place; aligning thousands of equal lines around them takes seconds.
+    n = min(len(a), len(b))
+    start = next((i for i in range(n) if a[i] != b[i]), n)
+    end = next((i for i in range(n - start) if a[-1 - i] != b[-1 - i]), n - start)
+    out = [(0, 0, start), (len(a) - end, len(b) - end, end)]
+    x, y = a[start : len(a) - end], b[start : len(b) - end]
+    if x and y and _cost(x, y) <= MAX_ALIGN:
+        found = difflib.SequenceMatcher(None, x, y, autojunk=False).get_matching_blocks()
+        out[1:1] = [(m.a + start, m.b + start, m.size) for m in found if m.size]
+    return out
+
+
+def _cost(a: list[str], b: list[str]) -> int:
+    """How often two lines are the same: what aligning them takes grows with it."""
+    x, y = Counter(a), Counter(b)
+    return sum(n * y[ln] for ln, n in x.items()) + len(a) + len(b)
+
+
 def _look(path: str, before: str | None, text: str | None, out: Checked, insist: bool) -> None:
     lang = language_of(path)
     if text is None:
         out.warn("deletes", f"{path} is deleted")
     else:
+        had = set((before or "").split("\n"))
         for i, ln in enumerate(text.split("\n"), 1):
-            if len(ln) < 200 and _PLACEHOLDER.match(ln) and (before is None or ln not in before):
+            if ln not in had and stands_for_code(ln, prose=lang == "markdown" or path.endswith(".rst")):
                 out.errors.append(
                     f"{path} line {i}: {ln.strip()[:80]!r} stands for code that is missing. Write the complete text, or use an EDIT block"
                     " that contains only the lines to change"
@@ -193,11 +271,20 @@ def _look(path: str, before: str | None, text: str | None, out: Checked, insist:
                 out.warn("syntax", f"{path} could not be parsed before and still cannot: {problem}")
             else:
                 out.errors.append(f"{path}: {problem}")
-        elif lang == "python" and before is not None:
-            lost = _definitions(before) - _definitions(text)
-            if lost and role_of(path, lang) != "test":
+        elif before is not None and role_of(path, lang) != "test":
+            had_names = _definitions(path, before)
+            lost = had_names - _definitions(path, text)
+            if not lost and (gone := _shrunk(before, text)):
+                if insist:
+                    out.warn("removed", f"{path}: {gone}")
+                else:
+                    out.errors.append(
+                        f"{path}: {gone}, so your version no longer contains most of it. Keep everything that is not part of the change; an"
+                        " EDIT block is safer for this file. If it has to go, propose the same again and explain it in SUMMARY"
+                    )
+            elif lost:
                 names = ", ".join(sorted(lost)[:12])
-                if insist or len(lost) * 4 < len(_definitions(before)) and len(lost) <= 2:
+                if insist or len(lost) * 4 < len(had_names) and len(lost) <= 2:
                     out.warn("removed", f"{path}: no longer defines {names}")
                 else:
                     out.errors.append(
@@ -206,6 +293,8 @@ def _look(path: str, before: str | None, text: str | None, out: Checked, insist:
                     )
         if contains_secret(text) and not (before and contains_secret(before)):
             out.warn("secret", f"{path}: contains something that looks like a password or key")
+    for w in may_hide_tests(path, before, text):
+        out.warn("weakened_test", w)
     if role_of(path, lang) == "test":
         for w in weakened(path, before, text):
             out.warn("weakened_test", w)
@@ -213,28 +302,36 @@ def _look(path: str, before: str | None, text: str | None, out: Checked, insist:
             out.warn("changed_test", w)
 
 
+def _shrunk(before: str, text: str) -> str:
+    """A long file that lost most of its lines, in words."""
+    a, b = (sum(1 for ln in t.split("\n") if ln.strip()) for t in (before, text))
+    return f"{a} lines became {b}" if a >= 30 and b * 5 < a * 2 else ""
+
+
 def syntax_problem(path: str, text: str) -> str:
     lang = language_of(path)
     try:
         if lang == "python":
             ast.parse(text)
-        elif lang == "json" and text.strip():
+        elif lang == "json" and text.strip() and not _JSON_WITH_COMMENTS.search(path):
             json.loads(text)
         elif lang == "toml":
             tomllib.loads(text)
     except SyntaxError as exc:
         line = (exc.text or "").strip()
         return f"syntax error in line {exc.lineno}: {exc.msg}" + (f" at {line[:100]!r}" if line else "")
-    except (ValueError, RecursionError) as exc:
-        return f"not valid {lang.upper()}: {str(exc)[:200]}"
+    except (ValueError, RecursionError, MemoryError) as exc:  # the parser reports far too deep nesting as MemoryError
+        return f"not valid {lang.upper()}: {str(exc)[:200] or 'nested too deeply'}"
     return ""
 
 
-def _definitions(text: str) -> set[str]:
+def _definitions(path: str, text: str) -> set[str]:
     out: set[str] = set()
+    if (lang := language_of(path)) != "python":
+        return {s.qualname for s in analyze(path, text).symbols if s.kind in ("function", "class")} if lang in _CODE else out
     try:
         tree = ast.parse(text)
-    except (SyntaxError, ValueError, RecursionError):
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
         return out
     for node in tree.body:
         if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
@@ -249,20 +346,9 @@ def _definitions(text: str) -> set[str]:
 
 
 def changed_lines(old: str | None, new: str | None) -> tuple[int, int]:
-    a, b = (old or "").splitlines(), (new or "").splitlines()
-    # Most changes are small and in one place; aligning thousands of equal lines around them takes seconds.
-    n = min(len(a), len(b))
-    start = next((i for i in range(n) if a[i] != b[i]), n)
-    end = next((i for i in range(n - start) if a[-1 - i] != b[-1 - i]), n - start)
-    a, b = a[start : len(a) - end], b[start : len(b) - end]
-    if len(a) * len(b) > 40_000_000:  # large files: count without aligning them
-        x, y = set(a), set(b)
-        return sum(1 for ln in b if ln not in x), sum(1 for ln in a if ln not in y)
-    add = rem = 0
-    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
-        if tag != "equal":
-            add, rem = add + j2 - j1, rem + i2 - i1
-    return add, rem
+    a, b = ([ln.removesuffix("\r") for ln in t.removesuffix("\n").split("\n")] if t else [] for t in (old or "", new or ""))
+    same = sum(n for _, _, n in _equal_parts(a, b))  # texts that are too large to align count as changed between the ends
+    return len(b) - same, len(a) - same
 
 
 def _limits(

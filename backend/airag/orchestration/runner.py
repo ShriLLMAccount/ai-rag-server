@@ -232,7 +232,8 @@ class Orchestrator:
             definition = validate_definition(definition)
         cls = classification or "private"
         if project_id:
-            p = self.db.one("SELECT classification FROM projects WHERE id = ? AND owner_id = ?", (project_id, owner_id))
+            p = self.db.one("SELECT classification FROM projects WHERE id = ? AND owner_id = ? AND kind = 'user'",
+                            (project_id, owner_id))
             if p is None:
                 raise WorkflowError("project not found", 404)
             cls = privacy.most_restrictive([cls, p["classification"]])
@@ -515,6 +516,10 @@ class Orchestrator:
         self.db.execute("UPDATE workflow_steps SET status='running', started_at=?, attempts=attempts+1,"
                         " prompt_hash=? WHERE id=?", (now(), prompt_hash, step["id"]))
         try:
+            # The project may have become stricter since the run was created; it never becomes less strict for this run.
+            now_cls = self.db.scalar("SELECT p.classification FROM workflow_runs r JOIN projects p ON p.id=r.project_id"
+                                     " WHERE r.id=?", (run_id,))
+            classification = privacy.most_restrictive([classification, now_cls])
             cands = self.providers.route(classification, RoutingPolicy(provider_id=step["provider_id"],
                                                                       model=step["model"]))
             cand = cands[0]

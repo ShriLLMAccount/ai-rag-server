@@ -46,7 +46,10 @@ def next_action(run: dict[str, Any]) -> str:
 
 
 def outcome(result: dict[str, Any]) -> dict[str, Any]:
-    """``verified``: tests ran on exactly this content and passed. Nothing a model says has an influence."""
+    """``verified``: tests ran on exactly this content and passed. Nothing a model says has an influence.
+
+    What was measured is deleted when the content changes (``Engine.forget_tests``); ``strict`` and ``unsure`` say whether it
+    is enough."""
     last, verdict = Result.from_dict(result.get("last_result")), result.get("last_verdict") or {}
     if last is None:
         return {"verified": False, "tests_text": "not tested"}
@@ -56,10 +59,17 @@ def outcome(result: dict[str, Any]) -> dict[str, Any]:
         if last.counts_known
         else f"exit code {last.exit_code}"
     )
-    return {
-        "verified": bool(verdict.get("passed")),
-        "tests_text": ("tests passed: " if verdict.get("passed") else "tests did not pass: ") + counts,
-    }
+    verified = bool(verdict.get("passed") and verdict.get("strict") and not verdict.get("unsure"))
+    what = (
+        "tests passed: "
+        if verified
+        else "tests did not pass: "
+        if not verdict.get("passed")
+        else "nothing failed, but the result proves too little: "
+        if verdict.get("unsure")
+        else "some tests fail as they did before: "
+    )
+    return {"verified": verified, "tests_text": what + counts}
 
 
 def _time(t: float | None) -> str:
@@ -138,7 +148,8 @@ def markdown(
                     + ("" if r.counts_known else " (the output has no readable counts)")
                 ]
                 lines += [f"  * failed: `{f.test}`: {_cell(f.message)[:200]}" for f in r.failures[:10]]
-        lines += [f"* {x}" for x in (run["result"].get("last_verdict") or {}).get("reasons", [])] + [""]
+        verdict = run["result"].get("last_verdict") or {}
+        lines += [f"* {x}" for k in ("reasons", "unsure", "notes") for x in verdict.get(k, [])] + [""]
     groups = (
         ("question", "Questions"),
         ("assumption", "Assumptions (not checked)"),
@@ -189,6 +200,8 @@ def markdown(
         + (f": {_cell(e['message'])}" if e["message"] else "")
         for e in events
     ]
+    if diff.get("missing"):
+        lines += ["", "## Complete change", "", diff["missing"]]
     if diff["diff_text"]:
         lines += ["", "## Complete change", "", *_fenced(diff["diff_text"], "diff")]
     if spec_text:

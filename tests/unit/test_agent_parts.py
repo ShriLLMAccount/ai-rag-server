@@ -339,7 +339,9 @@ def test_failures_from_before_only_count_at_the_end() -> None:
 
 def test_an_unknown_runner_gives_an_exit_code_and_nothing_more() -> None:
     r = testing.read("all good", command="make check", status="completed", exit_code=0)
-    assert not r.counts_known and testing.judge(r, None).notes == ["the test runner's output is not understood; only the exit code is known"]
+    verdict = testing.judge(r, None)
+    assert not r.counts_known and verdict.passed and not verdict.proven
+    assert verdict.unsure == ["the output of this command is not understood as a test run; only the exit code is known"]
 
 
 def test_dropped_tests_have_the_names_of_both_runners() -> None:

@@ -97,14 +97,15 @@ class Meter:
             return f"the limit of {limits['max_minutes']} {LIMITS['max_minutes'][2]} is reached"
         return ""
 
-    def reserve(self, run_id: str, limits: dict[str, int], est_input: int) -> str:
-        """Count one request before it is sent. Returns why it must not be sent, or an empty text."""
+    def reserve(self, run_id: str, limits: dict[str, int], est_input: int, running_s: float = 0.0) -> str:
+        """Count one request before it is sent. Returns why it must not be sent, or an empty text. ``running_s``: working time
+        that is not booked yet."""
         with self.db.tx() as c:
             u = {
                 **EMPTY,
                 **loads(c.execute("SELECT usage_json FROM agent_runs WHERE id=?", (run_id,)).fetchone()[0], {}),
             }
-            if why := self.exhausted(limits, u):
+            if why := self.exhausted(limits, {**u, "active_s": u["active_s"] + running_s}):
                 return why
             if u["input_tokens"] + est_input > limits["max_input_tokens"]:
                 return (

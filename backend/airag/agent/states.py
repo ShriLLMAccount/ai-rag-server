@@ -10,6 +10,7 @@ import enum
 import sqlite3
 from typing import Any
 
+from ..core.redaction import redact
 from ..db import Database, dumps, now
 
 
@@ -64,7 +65,7 @@ TRANSITIONS: dict[State, frozenset[State]] = {
     S.PLANNING: _ALWAYS | {S.AWAITING_PLAN_APPROVAL},
     S.AWAITING_PLAN_APPROVAL: _ALWAYS | {S.PLANNING, S.READY, S.TESTING},
     S.READY: _ALWAYS
-    | {S.GENERATING, S.REVIEWING, S.AWAITING_EXECUTION_APPROVAL, S.AWAITING_FINAL_APPROVAL},
+    | {S.GENERATING, S.REVIEWING, S.AWAITING_EXECUTION_APPROVAL, S.AWAITING_FINAL_APPROVAL, S.ANALYZING_FAILURE},
     S.GENERATING: _ALWAYS | {S.AWAITING_PATCH_APPROVAL, S.READY},
     S.AWAITING_PATCH_APPROVAL: _ALWAYS
     | {S.AWAITING_EXECUTION_APPROVAL, S.TESTING, S.READY, S.GENERATING, S.REPAIRING},
@@ -108,7 +109,7 @@ def event(
     c.execute(
         "INSERT INTO agent_events(run_id, at, type, from_state, to_state, actor, message, data_json)"
         " VALUES (?,?,?,?,?,?,?,?)",
-        (run_id, now(), type_, from_state, to_state, actor, message[:1000], dumps(data)),
+        (run_id, now(), type_, from_state, to_state, actor, redact(message[:2000])[0][:1000], dumps(data)),
     )
 
 
@@ -147,9 +148,9 @@ def transition(
                 str(to),
                 back,
                 code,
-                reason[:2000],
+                redact(reason[:4000])[0][:2000],
                 t,
-                to in STOPPED or to in TERMINAL,
+                to in STOPPED or to in TERMINAL or to in WAITING,  # it does not work any more, which was the wish
                 item_id == "",
                 item_id or None,
                 t,
