@@ -1,16 +1,17 @@
 # RC6 at a glance
 
-**Now:** all parts of RC6 are written and reviewed, all 73 findings are corrected; measuring with real models. State of 24 December, 21:55 UTC. **Owner needed:** no.
+**Now:** RC6 is written, reviewed and frozen; the final comparison with RC5 is running. State of 25 December, 00:05 UTC. **Owner needed:** no.
 
 | | |
 |---|---|
 | Branch | `claude/practical-einstein-e6w4x2` (assigned by the environment; the preferred name was not available), built on RC5 `fc962ef` |
-| Last finished | milestones 1 to 8, and the engineering review with corrections ([ENGINEERING_REVIEW.md](ENGINEERING_REVIEW.md)) |
-| In progress | nine development tasks with a real model (gpt-oss 20B, local), each used to improve RC6, so not final numbers. By the newest version tried on each task: 3 of 9 solved. None of the wrong results was called "verified" as a whole. Newest correction, being tried now: tests that could never have worked no longer steer the change |
-| Finished numbers | a perfect model has to read a quarter fewer tokens than with RC5 (38 % fewer for the task in the middle): [CONTEXT_EFFICIENCY.md](CONTEXT_EFFICIENCY.md) |
-| Still to do | final tasks (RC5, RC6 and a single request), speed and memory measurements, whole test suite on three Python versions, release documents |
-| Last successful check | all five jobs of GitHub Actions for `48e7730` (whole test suite on Python 3.11 and 3.12, sandbox, browser, image, secret scan) |
+| Last finished | all tests on Python 3.11, 3.12 and 3.13 (2,224 passed each, none failed), Docker sandbox (18), browser (all five walks); speed and memory measured against RC5 |
+| In progress | the final comparison: held-out tasks with a real model (gpt-oss 20B, local), each with RC5, RC6 and a single request to the model. About 10 to 13 hours. No results are looked at before the end |
+| Known from development | the model solved 3 of 9 development tasks (newest version tried on each). None of the wrong results was called "verified" as a whole, but four of them were shown as "partly verified" or "not verified" although all visible tests passed |
+| Finished numbers | a perfect model has to read a quarter fewer tokens than with RC5 (38 % fewer for the task in the middle): [CONTEXT_EFFICIENCY.md](CONTEXT_EFFICIENCY.md). Start, memory and search are as fast as in RC5 |
+| Still to do | results of the comparison, readiness report, text for a pull request |
+| Last successful check | all five jobs of GitHub Actions for `6426e6b` |
 | Blockers | none. Real models are slow here (5 to 35 minutes for a task on 4 CPU cores), so comparisons use subsets that are fixed beforehand |
-| Next action | finish the development tasks, freeze that version, then the final tasks once: even numbers first (h-02, h-04, …), for each task RC5, RC6 and the single request |
+| Next action | when the comparison is finished: write its results into [CODING_EVALUATION.md](CODING_EVALUATION.md), then the readiness report |
 
 Details: [WORK_LOG.md](WORK_LOG.md), how to continue: [HANDOFF.md](HANDOFF.md).

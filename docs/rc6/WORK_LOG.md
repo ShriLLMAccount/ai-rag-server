@@ -223,3 +223,13 @@ RC6 at `45b1070`, d-17: the file with the mistake is now in the first request. T
 * **Checked with all 58 recorded answers** of the development runs that contain a change (against the original project): 44 instead of 42 can be used, none got worse. A small gain.
 * GitHub Actions for `3843852`: all five jobs passed. Locally 691 tests of the agent passed.
 * **Now the version gets frozen.** What the development tasks still show are decisions of the model.
+
+## 2026-12-25, 00:00 UTC: complete tests and measurements, version frozen for the final comparison
+
+* **Complete tests of `6426e6b`, on this machine:** Python 3.11, 3.12 and 3.13 each 2,224 passed, 9 skipped (they need a provider or a model that is not here), 2 expected failures (known gaps of RC5). Docker sandbox: 18 passed. Browser: all five walks passed.
+  GitHub Actions: all five jobs passed.
+* **Speed and memory against RC5**, three rounds, alternately: start, memory, search and chat are the same within the usual spread. A server without work needs 82 instead of 81 MB. Raw data: [results/performance.json](results/performance.json).
+* **Found by it and corrected:** checking a change to a file of 5,000 lines took about 178 ms instead of 48 ms, because the whole syntax tree was walked to look for `import *`, and the old version was searched
+  for unknown names even if the new one has none. Now 123 ms (median of three rounds, old and corrected alternately); the rest is what the new checks cost.
+* **From RC5 to RC6:** RC5 itself wrote a backup with 200 runs; RC6 verified, restored, migrated (0.1 s) and started it. RC5 refuses a database of RC6 with a clear message.
+* **Frozen.** From here on, no change to the agent until the comparison on the held-out tasks is finished. Even numbers first, for each task RC5, RC6 and the single request, in changing order, answers unseen until the end.

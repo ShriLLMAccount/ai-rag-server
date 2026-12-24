@@ -312,7 +312,7 @@ def undefined(text: str) -> set[str]:
         top = symtable.symtable(text, "file", "exec")
     except (SyntaxError, ValueError, RecursionError, MemoryError):
         return set()
-    if any(isinstance(n, ast.ImportFrom) and n.names[0].name == "*" for n in ast.walk(ast.parse(text))):
+    if re.search(r"\bimport[\s\\]*\*", text) and any(isinstance(n, ast.ImportFrom) and n.names[0].name == "*" for n in ast.walk(ast.parse(text))):
         return set()  # nobody knows what that brings
     known, used = set(dir(builtins)), set()
     tables = [top]
@@ -349,7 +349,7 @@ def _look(path: str, before: str | None, text: str | None, out: Checked, insist:
                 out.warn("syntax", f"{path} could not be parsed before and still cannot: {problem}")
             else:
                 out.errors.append(f"{path}: {problem}")
-        elif lang == "python" and (unknown := sorted(undefined(text) - undefined(before or ""))):
+        elif lang == "python" and (new := undefined(text)) and (unknown := sorted(new - undefined(before or ""))):
             what = f"{path} uses {', '.join(unknown[:6])} without defining or importing {'it' if len(unknown) == 1 else 'them'}"
             if told:
                 out.warn("undefined", what)
