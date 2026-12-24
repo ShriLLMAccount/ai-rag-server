@@ -107,6 +107,9 @@ RECHECK = (
     " that the program returned proves nothing.\nIf every failing test demands exactly what the task says, answer only with the report_done line. If a test demands"
     " something that the task does not say, or its expected value is wrong, send the complete corrected test file. Keep all other tests as they are."
 )
+NAMING = """Say for each of the tests below which requirement of the task it checks. Answer with one line for each test and nothing else, for example:
+test_empty_list: R2
+If a test checks several requirements, name all of them. If it checks none of them, write none."""
 EVALUATION_FORMAT = """Answer with one JSON object and nothing else:
 {"points": [{"requirement": "R2", "verdict": "done", "file": "path", "line": "one line of the changed file that shows it, copied exactly", "reason": "one sentence"}]}
 
@@ -245,6 +248,10 @@ def acceptance_system(path: str, *, pytest: bool, again: bool = False, made: boo
         out.append("If the tests are right as they are, answer only with this line:\n" + tool_help(["report_done"]))
         out.append(RECHECK if made else RECHECK_EARLY)
     return "\n\n".join(out)
+
+
+def naming_system() -> str:
+    return "\n\n".join([ROLES["acceptance_author"], UNTRUSTED, NAMING])
 
 
 def evaluation_system() -> str:

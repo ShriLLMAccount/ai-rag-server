@@ -140,6 +140,19 @@ def test_single_bad_tests_are_taken_out_instead_of_the_whole_file() -> None:
     assert acceptance.prune(GOOD.replace("r1", "x"), {"R1"}) == (GOOD.replace("r1", "x"), []), "nothing would be left: the author hears about it"
 
 
+def test_tests_get_the_numbers_of_the_requirements_that_the_model_names() -> None:
+    text = "import pytest\n\n\ndef test_empty():\n    assert f([]) == 0\n\n\nclass TestB:\n    def test_b(self):\n        assert f([1]) == 1\n\n\ndef test():\n    assert f([2]) == 2\n"
+    names = acceptance.unnamed(text)
+    assert names == ["test_empty", "TestB::test_b", "test"] and acceptance.unnamed(GOOD) == [] == acceptance.unnamed("def test_a(:")
+    said = "Here they are:\n- `test_empty`: R2, R3\nTestB::test_b: **R1** (one element)\ntest: none\ntest_other: R1\n"
+    keys = acceptance.assigned(said, names, {"R1", "R2", "R3"})
+    assert keys == {"test_empty": ["R2", "R3"], "TestB::test_b": ["R1"]}
+    assert acceptance.assigned("test_empty: R9", names, {"R1"}) == {}, "there is no such requirement"
+    new = acceptance.with_keys(text, keys)
+    assert [t.name for t in acceptance.read_tests(new)] == ["test_r2_r3_empty", "TestB::test_r1_b", "test"]
+    assert new.replace("test_r2_r3_empty", "test_empty").replace("test_r1_b", "test_b") == text, "nothing else changes"
+
+
 def test_expected_values_that_the_author_worked_out_are_listed() -> None:
     task = "Ten percent of `200` leave 180. The name becomes `a-b`."
     text = "def test_r1_a():\n    assert f(200) == 180\n    assert f(300) == 270\n    assert g('A b') == 'a-b'\n    assert g('c d') == 'c-d'\n"

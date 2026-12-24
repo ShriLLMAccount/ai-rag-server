@@ -413,6 +413,39 @@ def prune(text: str, known: set[str]) -> tuple[str, list[str]]:
     return _without(text, set(why)), [f"{n} ({w})" for n, w in why.items()]
 
 
+def unnamed(text: str) -> list[str]:
+    """The names of all tests, if none of them says which requirement it checks. Then this question alone is open, and the file is not needed again."""
+    try:
+        found = read_tests(text)
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return []
+    return [] if any(t.keys for t in found) else [t.name for t in found]
+
+
+def assigned(said: str, names: list[str], known: set[str]) -> dict[str, list[str]]:
+    """``test_empty: R2, R3`` for each test. Lines about anything else are not used."""
+    plain = {n.split("::")[-1]: n for n in names}
+    out: dict[str, list[str]] = {}
+    for m in re.finditer(r"^\W*(?:\w+(?:::|\.))?(test\w*)\W+(.*)$", said, re.M):
+        keys = list(dict.fromkeys(f"R{int(n)}" for n in re.findall(r"\bR(\d{1,3})\b", m[2])))
+        if m[1] in plain and keys and set(keys) <= known:
+            out.setdefault(plain[m[1]], keys)
+    return out
+
+
+def with_keys(text: str, keys: dict[str, list[str]]) -> str:
+    """``test_empty`` that checks R2 and R3 becomes ``test_r2_r3_empty``."""
+    lines = text.split("\n")
+    for node in ast.parse(text).body:
+        group = [(x, f"{node.name}::") for x in node.body] if isinstance(node, ast.ClassDef) else [(node, "")]
+        for f, prefix in group:
+            if isinstance(f, ast.FunctionDef | ast.AsyncFunctionDef) and (mine := keys.get(prefix + f.name)):
+                rest = f.name.removeprefix("test").strip("_")
+                new = "_".join(["test", *(k.lower() for k in mine), *([rest] if rest else [])])
+                lines[f.lineno - 1] = re.sub(rf"\bdef(\s+){re.escape(f.name)}\b", lambda m, new=new: f"def{m[1]}{new}", lines[f.lineno - 1], count=1)  # type: ignore[misc]
+    return "\n".join(lines)
+
+
 def _spans(text: str) -> dict[str, tuple[int, int]]:
     """First and last line (from 1) of every test function, with its decorators."""
     out = {}

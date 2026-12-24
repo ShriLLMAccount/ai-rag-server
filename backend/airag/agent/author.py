@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..db import dumps, loads, now
 from . import acceptance, examples, prompts, proposal
-from .context import ContextTooSmall, build
+from .context import ContextTooSmall, Part, build, data_block
 from .protocol import Answer, parse_answer, repeats, strip_thinking
 from .repomap import Graph
 from .requirements import TESTABLE
@@ -153,7 +153,7 @@ class AcceptanceAuthor:
         rows = {r["key"]: r for r in e.req.active(run["id"])}
         task = "\n".join([run["request_text"], run["spec_text"], *(r["text"] for r in rows.values())])
         need = [k for k in keys if rows[k]["type"] != "compatibility" and rows[k]["priority"] == "must"]
-        shrink, talk, why, loop = 1.0, [], [], False
+        shrink, talk, why, loop, assign = 1.0, [], [], False, True
         best: tuple[str, Answer] | None = None
         for n in range(ATTEMPTS):
             size = int(room * shrink) - prompts.tokens(system)
@@ -175,6 +175,13 @@ class AcceptanceAuthor:
             loop = finish == "length" and repeats(said)  # the same words again at the same temperature end the same way
             ans = parse_answer(said, known_paths={path}, finish_reason=finish)
             text, why = self._text(said, ans, path)
+            if text and assign and (open_ := acceptance.unnamed(text)):
+                once = acceptance.with_keys(text, dict.fromkeys(open_, keys[:1]))
+                if not acceptance.problems(path, once, list(rows.values()), task=task, defined=modules.defined, imported=modules.imported):
+                    assign = False
+                    if named := await self._assign(e, run, path, text, open_, {k: rows[k]["text"] for k in keys}, room, answer):
+                        text = named
+                        ans.recovered.append("the tests did not name their requirements; the model was asked, and the application put the numbers into the names")
             if text:
                 text, dropped = acceptance.prune(text, set(rows))
                 why = acceptance.problems(path, text, list(rows.values()), task=task, defined=modules.defined, imported=modules.imported)
@@ -195,6 +202,22 @@ class AcceptanceAuthor:
                 reply = f"This file cannot be used: {'; '.join(why)}. Send the complete corrected file again."
             talk = [{"role": "assistant", "content": e._said(said)}, {"role": "user", "content": reply}] if n == 0 else []
         return "", why, None
+
+    async def _assign(self, e: Engine, run: dict[str, Any], path: str, text: str, names: list[str], rows: dict[str, str], room: int, answer: int) -> str:
+        """Usable tests that do not say what they check: only that is asked, in a short question, instead of the whole file once more."""
+        parts = [
+            Part("request", "The requirements", "\n".join(f"[{k}] {' '.join(t.split())}" for k, t in rows.items()), required=True),
+            Part("file", "The tests", data_block(path, text)[0], path, required=True),
+        ]
+        system = prompts.naming_system()
+        try:
+            built = build(parts, room - prompts.tokens(system))
+            messages = [{"role": "system", "content": system}, {"role": "user", "content": built.text}]
+            said, _ = await e.ask(run, "acceptance_author", messages, answer_tokens=min(answer, 1500), context=built.manifest())
+        except ContextTooSmall:
+            return ""
+        keys = acceptance.assigned(strip_thinking(said), names, set(rows))
+        return acceptance.with_keys(text, keys) if keys else ""
 
     @staticmethod
     def _text(said: str, ans: Answer, path: str) -> tuple[str, list[str]]:

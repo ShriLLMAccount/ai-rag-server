@@ -204,6 +204,25 @@ async def test_tests_that_were_not_run_before_the_change_are_run_without_it_afte
     assert h.agent.briefing.text_of(h.agent.row(h.user, run["id"])["copy_id"], "calc/prices.py").count("ValueError") == 1, "only the test copy went back"
 
 
+async def test_tests_without_the_numbers_of_the_requirements_need_only_a_short_question(h: Harness) -> None:
+    plain = TESTS.replace("test_r2_", "test_").replace("test_r3_", "test_")
+    m = h.model(plain, "test_ten_percent: R2\ntest_too_much: R3")
+    run = await h.go(await h.settle(new(h)), command=COMMAND)
+    asked = m.prompt_text(1)
+    assert "[R3] A percentage above 100" in asked and "def test_too_much" in asked and "return price - percent" not in asked, "the program is not needed for that"
+    assert len(asked) < len(m.prompt_text(0)) * 0.8
+    assert run["approval"]["kind"] == "patch" and "the model was asked" in str(run["approval"]["data"]) and len(m.requests) == 2
+    run = await h.go(run, **RUN)
+    assert "test_r2_ten_percent" in str(point(run, "R2")["tests"]) and "test_r3_too_much" in str(point(run, "R3")["tests"])
+    assert states(run)["R2"] == states(run)["R3"] == "test_ready"
+
+
+async def test_without_an_answer_to_the_short_question_the_file_is_asked_for_again(h: Harness) -> None:
+    m = h.model(TESTS.replace("test_r2_", "test_").replace("test_r3_", "test_"), "I am not sure.", TESTS)
+    run = await h.go(await h.settle(new(h)), command=COMMAND)
+    assert "has to begin with test_r" in m.prompt_text(2) and run["approval"]["kind"] == "patch" and len(m.requests) == 3
+
+
 async def test_unusable_tests_do_not_stop_the_work(h: Harness) -> None:
     m = h.model("no tests", "again none", "still none", RIGHT)
     run = await h.go(await h.settle(new(h, TASK.replace("`discounted(200, 10)` returns `180`", "Ten percent of 200 leave 180"))), command=COMMAND)
