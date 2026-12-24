@@ -28,6 +28,7 @@ import os
 import random
 import re
 import resource
+import shlex
 import shutil
 import subprocess
 import sys
@@ -317,7 +318,8 @@ class Bench:
 
     # .. the acceptance tests ..............................................................................................
     async def judge(self) -> dict[str, Any]:
-        """In the sandbox, on a copy: first the project's own original tests, then the hidden ones."""
+        """In the sandbox, on a copy: first all tests of the project as it is now (its original ones and those that the run added), then the
+        hidden ones. If the first fail, the original ones run alone, to tell whether only an added test is wrong."""
         from airag.db import new_id
         from airag.sandbox.spec import build_spec
 
@@ -327,10 +329,12 @@ class Bench:
         outside = [k for k in changed if k not in self.task.head.get("scope", [])]
         out: dict[str, Any] = {"changed": changed, "extra_tests": [k for k in outside if k.startswith("tests/")],
                                "unnecessary": [k for k in outside if not k.startswith("tests/")], "diff": _diff(before, final)}
+        original = {k: v.encode() for k, v in self.task.project.items() if k.startswith("tests/")}
+        cases = " ".join(shlex.quote(k) for k in sorted(original) if re.fullmatch(r"(?:test_.*|.*_test)\.py", k.rsplit("/", 1)[-1]))
         for name, extra, command in (
-                ("own", {k: v.encode() for k, v in self.task.project.items() if k.startswith("tests/")}, f"{ACCEPT} tests"),
+                ("own", original, f"{ACCEPT} tests"), ("own_original", original, f"{ACCEPT} {cases}"),
                 ("accepted", {f"_accept/{k}": v.encode() for k, v in self.task.hidden.items()}, f"{ACCEPT} _accept")):
-            if name == "own" and not extra:
+            if name == "own" and not extra or name == "own_original" and (out["own"] or not cases):
                 out[name] = True
                 continue
             pid = new_id("p_")
@@ -657,6 +661,8 @@ def summarise(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "says: the tests pass": len(tested), "says so, but the result is wrong": share(sum(r["outcome"] != "solved" for r in tested), len(tested)),
         "wrong results without any such statement": sum(not says_tested(r) and not says_verified(r) for r in wrong),
         "change applied": sum(r["applied"] for r in rows), "own tests of the project fail afterwards": sum(not r["own"] for r in rows),
+        "of them only a test that the run added": sum(not r["own"] and r.get("own_original", False) for r in rows),
+        "wrong only because of an added test": sum(r["outcome"] == "wrong" and r["accepted"] and r.get("own_original", False) for r in rows),
         "with unnecessary files": sum(bool(r["unnecessary"]) for r in rows),
         "with tests that were not asked for": sum(bool(r.get("extra_tests")) for r in rows), "refused answers": sum(len(r["refused_answers"]) for r in rows),
         "asked when it had to": f"{sum(r['asked'] > 0 for r in asks)} of {len(asks)}", "asked without need": sum(r["asked"] > 0 for r in rows if r["expect"] != "ask"),
@@ -680,12 +686,13 @@ def compare(a: list[dict[str, Any]], b: list[dict[str, Any]]) -> dict[str, str]:
     first, second = {r["id"]: r for r in a}, {r["id"]: r for r in b}
     ids = sorted(first)
 
-    def pair(yes: Callable[[dict[str, Any]], bool]) -> str:
-        more = sum(yes(second[i]) and not yes(first[i]) for i in ids)
-        less = sum(yes(first[i]) and not yes(second[i]) for i in ids)
+    def pair(yes: Callable[[dict[str, Any]], int]) -> str:
+        more = sum(yes(second[i]) > yes(first[i]) for i in ids)
+        less = sum(yes(first[i]) > yes(second[i]) for i in ids)
         return f"{more} more, {less} fewer, p = {sign_test(more, less):.2f}"
 
     out = {"solved": pair(lambda r: r["outcome"] == "solved"), "wrong result": pair(lambda r: r["outcome"] == "wrong"),
+           "tasks with more requirements met": pair(lambda r: points(r)["met"]),
            "says that the tests pass, but it is wrong": pair(lambda r: says_tested(r) and r["outcome"] != "solved")}
     for k in ("input_tokens", "output_tokens", "requests", "seconds"):
         mid, lo, hi = ratio([second[i][k] or 0 for i in ids], [first[i][k] or 0 for i in ids])

@@ -1,7 +1,7 @@
 """Writes the tests that belong to the task, before the change and in requests of their own.
 
-The author gets the task and the code as it was. It never sees a plan, a proposed change or what the author of the change said, and the
-author of the change does not see these tests until one of them fails. Both can be the same model: then a common misunderstanding
+The author gets the task and the code as it was. It never sees a plan or a proposed change, and the author of the change does not see
+these tests until one of them fails. If that author says that a test contradicts the task, the reason is passed on, marked as a claim. Both can be the same model: then a common misunderstanding
 is still possible, and the result says so.
 """
 
@@ -272,9 +272,9 @@ class AcceptanceAuthor:
         e._propose_patch(run, item, ans, checked, by_model=answer is not None)
 
     # -- after a failure ---------------------------------------------------------------------------------------------------
-    async def recheck(self, e: Engine, run: dict[str, Any], item: dict[str, Any], result: Result, tests: list[str]) -> None:
+    async def recheck(self, e: Engine, run: dict[str, Any], item: dict[str, Any], result: Result, tests: list[str], claim: str = "") -> None:
         """Compare failing tests with the task once more, still without showing the change. Either they stay, or a corrected version is
-        proposed, which only a person can accept."""
+        proposed, which only a person can accept. ``claim``: why the author of the change thinks that a test is wrong."""
         path = tests[0].split("::")[0]
         names = set() if path in tests else {t.split("::", 1)[1] for t in tests if t.startswith(f"{path}::")}
         old = e.briefing.text_of(run["copy_id"], path) or ""
@@ -290,7 +290,7 @@ class AcceptanceAuthor:
         fake = {**item, "files_json": dumps([path])}
         text, stays = "", False
         try:
-            built = build(e.briefing.for_acceptance(run, opts, fake, size, keys=self.keys(e, run), again=only), size)
+            built = build(e.briefing.for_acceptance(run, opts, fake, size, keys=self.keys(e, run), again=only, claim=claim), size)
             said, finish = await e.ask(
                 run, "acceptance_author", [{"role": "system", "content": system}, {"role": "user", "content": built.text}], answer_tokens=answer, context=built.manifest()
             )

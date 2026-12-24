@@ -10,8 +10,8 @@ Real local inference on a processor, invented tasks, real test runs in the Docke
 RC5 and state several requirements each (315 in all), some of them easy to overlook. 16 tasks live in projects of about 50 files. They include configuration, dates, amounts, file formats, compatibility, refactoring,
 documentation, writing tests, speed, tasks in which something is missing that only the person can say, and tasks in which nothing has to be done.
 
-**Hidden tests.** Every requirement has its own tests, which neither the model nor the application sees. They run after the end, in the sandbox, on a copy of the result, together with the project's *original*
-tests. For each task it is proved that they fail before the change, pass with a prepared solution, and that a plausible incomplete change fails exactly for the requirements that it misses
+**Hidden tests.** Every requirement has its own tests, which neither the model nor the application sees. They run after the end, in the sandbox, on a copy of the result, together with the project's own
+tests. A right program with a wrong added test counts as wrong, and such cases are also counted separately. For each task it is proved that they fail before the change, pass with a prepared solution, and that a plausible incomplete change fails exactly for the requirements that it misses
 (`scripts/coding_tasks.py check`).
 
 **Held-out tasks** were written by one separate context, reviewed by another, and frozen by a hash before any variant of RC6 was measured. The agent was improved with the development tasks only.
@@ -35,7 +35,7 @@ The strong model was changed from Qwen3-Coder to gpt-oss after three development
 
 | Word | Meaning |
 |---|---|
-| solved | the hidden tests of all required points and the project's original tests pass. A point that the task calls optional is counted on its own |
+| solved | the hidden tests of all required points pass, and so do all tests of the project afterwards: its original ones and those that the run added. A point that the task calls optional is counted on its own |
 | wrong | a change was applied, but some of these tests fail |
 | gave up | the agent stopped, nothing was applied |
 | unusable answer | (single request) no change that could be applied |

@@ -371,6 +371,14 @@ def test_marks_of_a_file_as_a_real_model_writes_them(begin: str, end: str) -> No
     assert not ans.errors and not ans.truncated and [(c["path"], c["content"]) for c in ans.changes] == [("a.py", "X = 1\nY = 2\n")]
 
 
+@pytest.mark.parametrize("end", ["<<<FILE_END>>>", "<<<END OF FILE>>>", "<<<END_OF_FILE>>>", "<<</FILE>>>", "<<<EOF>>>", "[/FILE]>>"])
+def test_other_ends_made_of_the_same_words(end: str) -> None:
+    ans = parse_answer(f"<<<FILE a.py\nX = 1\n{end}\n<<<FILE b.py\nY = 2 << 1\n{end}\n", known_paths={"a.py"})
+    assert not ans.errors and [(c["path"], c["content"]) for c in ans.changes] == [("a.py", "X = 1\n"), ("b.py", "Y = 2 << 1\n")]
+    kept = "\"\"\"\n>>> FILE\n'a'\n\"\"\"\nEND = 1\nx = END >> 2\n"
+    assert parse_answer(f"<<<FILE a.py\n{kept}{end}\n").changes[0]["content"] == kept, "such words inside of a program do not end it"
+
+
 def test_marks_inside_of_a_file_or_an_edit_are_not_the_end() -> None:
     doc = '"""Use it:\n\n```\nrun()\n```\n"""\nX = 1\n'
     for end in ("FILE>>>", ">>>>>>>", "```", ""):
@@ -405,3 +413,8 @@ def test_a_function_used_like_a_mock_is_the_mistake_of_the_test() -> None:
     assert broken("'list' object has no attribute 'call_count'") and broken("'method' object has no attribute 'assert_called_once'")
     assert not broken("'function' object has no attribute 'cache'", "shop/cart.py:3"), "the program may have to get it"
     assert not broken("'NoneType' object has no attribute 'total'") and not broken("'dict' object has no attribute 'places'")
+
+
+def test_an_end_mark_that_repeats_the_path() -> None:
+    ans = parse_answer("<<<FILE src/a.py\nX = 1\n<<<END FILE src/a.py>>>\n")
+    assert [c["content"] for c in ans.changes] == ["X = 1\n"]

@@ -1264,7 +1264,7 @@ class Engine:
         result = testing.Result.from_dict(seen_before.get("result")) if repair else None
         verdict = testing.Verdict(**seen_before["verdict"]) if repair and seen_before.get("verdict") else None
         if repair and result is not None and (tests := loads(run["work_json"], {}).get("recheck")):
-            await self.author.recheck(self, run, item, result, tests)
+            await self.author.recheck(self, run, item, result, tests, str(loads(run["work_json"], {}).get("said") or ""))
             return
         if item["role"] == "acceptance_author":
             if not repair:
@@ -1706,6 +1706,12 @@ class Engine:
         calls = calls[:6]
         for n, call in enumerate(calls):
             if call.tool == "report_blocker":
+                about_tests = not call.args.get("question") and re.search(r"\btests?\b", call.args["problem"], re.I)
+                if about_tests and (open_ := self._doubtful(run, item) - self.evidence.rechecked(run["id"])):
+                    # The tests are compared with the task before a person is asked.
+                    self.note(run, "claim", "model", f"cannot make the tests pass: {call.args['problem']}", item_id=item["id"])
+                    self.set_work(run, recheck=sorted(open_), said=call.args["problem"])
+                    return True, ""
                 text = call.args["problem"] + (
                     f"\nQuestion: {call.args['question']}" if call.args.get("question") else ""
                 )
@@ -1732,9 +1738,7 @@ class Engine:
                 transition(self.db, run, S.READY, reason="the model reports that no change is needed", item_id=None)
                 return True, ""
             if call.tool == "report_wrong_test":
-                known, unknown = self.evidence.rechecked(run["id"]), self.briefing.unknown(run, item)
-                failed = testing.Result.from_dict(loads(item["evidence_json"], {}).get("result"))
-                ours = {t for i, t in self.evidence.ours(run["id"], failed).items() if not unknown(i)} if failed and run["state"] == S.REPAIRING else set()
+                known, ours = self.evidence.rechecked(run["id"]), self._doubtful(run, item)
                 want = re.split(r"::|\.", call.args["test"].split("[")[0].strip())[-1]
                 hit = sorted(t for t in ours if t.split("::")[-1] == want or len(ours) == 1)
                 if not hit or set(hit) <= known:
@@ -1742,7 +1746,7 @@ class Engine:
                                else f"Which test do you mean? These fail: {', '.join(sorted(ours)[:5])}.")
                     continue
                 self.note(run, "claim", "model", f"{', '.join(hit)} contradicts the task: {call.args['reason']}", item_id=item["id"])
-                self.set_work(run, recheck=hit)
+                self.set_work(run, recheck=hit, said=call.args["reason"])
                 return True, ""
             if call.tool == "request_command":
                 self.note(
@@ -1782,6 +1786,14 @@ class Engine:
                 self.end(step, "failed", error=text[:300])
             out.append(text)
         return False, "\n\n".join(out)
+
+    def _doubtful(self, run: dict[str, Any], item: dict[str, Any]) -> set[str]:
+        """The failing tests that were written from the task and that the author of the change has seen."""
+        failed = testing.Result.from_dict(loads(item["evidence_json"], {}).get("result"))
+        if failed is None or run["state"] != S.REPAIRING:
+            return set()
+        unknown = self.briefing.unknown(run, item)
+        return {t for i, t in self.evidence.ours(run["id"], failed).items() if not unknown(i)}
 
     def read_tool(self, run: dict[str, Any], call: Call, shown: dict[str, str], max_chars: int, item: dict[str, Any] | None = None) -> str:
         """Tools that look at the working copy. Paths go through the same checks as every other file access."""

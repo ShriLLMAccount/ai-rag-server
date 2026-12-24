@@ -411,7 +411,7 @@ class Briefing:
         return parts
 
     def for_acceptance(
-        self, run: dict[str, Any], opts: dict[str, Any], item: dict[str, Any], room: int, *, keys: list[str], again: testing.Result | None = None
+        self, run: dict[str, Any], opts: dict[str, Any], item: dict[str, Any], room: int, *, keys: list[str], again: testing.Result | None = None, claim: str = ""
     ) -> list[Part]:
         """What the author of the tests sees: the task and the code as it was. No plan, no step, nothing that was changed."""
         about = self.about(run)
@@ -458,6 +458,8 @@ class Briefing:
             parts.append(Part("file", "The tests", data_block(path, text)[0], path, sha256(text.encode()), required=True))
             body, _ = data_block("test output", testing.digest(again, max_failures=4, max_chars=max(1200, int(room * 0.2 * 4))))
             parts.append(Part("test_result", "What failed", body, required=True))
+            if claim := " ".join(claim.split())[:500]:
+                parts.append(Part("claim", "Why the author of the program doubts the test (a claim; check it against the task)", data_block("claim", claim)[0], required=True))
             step = "Check the failing tests against the task."
         parts.append(Part("step", "Now", step, required=True))
         return parts

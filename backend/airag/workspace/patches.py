@@ -260,6 +260,8 @@ _CLOSE = re.compile(r"(?:<<<[ \t]*)?(?:(?:END[ _]?)?(?:FILE|EDIT)|END|DATA)[ \t]
 _CLOSE_LIKE = re.compile(r"(?:(?:<{0,3}/?(?:END[ _]?)?(?:FILE|EDIT)|DATA[ \t]*>)[ \t]*>[>})\]]{0,3}|>>>[ \t]*(?:/?(?:END[ _]?)?(?:FILE|EDIT))?)\.?")
 # The same for whole files only, because it ends a part of an EDIT block: >>>>>>>, >>>>>>> REPLACE, >>>>>>> FILE>>>
 _CLOSE_WHOLE = re.compile(r">{4,9}[ \t]*(?:(?:REPLACE|FILE|END|EDIT|DATA)[ \t]*>{0,9})?")
+# Any other line of nothing but such words and signs: <<<FILE_END>>>, <<<END OF FILE>>>, [/FILE]>>
+_CLOSE_ANY = re.compile(r"(?=.*(?:<<|>>))[<>/|{}\[\]_ \t:.-]*(?:(?:END|EOF|OF|FILE|EDIT|DATA)[<>/|{}\[\]_ \t:.-]*)+")
 _SEARCH = re.compile(r"^[ \t]*<{5,9}[ \t]*(?:SEARCH|ORIGINAL|OLD|HEAD)\b")
 _SPLIT = re.compile(r"^[ \t]*={5,9}[ \t]*$")
 _REPLACE = re.compile(r"^[ \t]*>{5,9}[ \t]*(?:$|(?:REPLACE|UPDATED|NEW)\b)")
@@ -320,7 +322,8 @@ def change_blocks(text: str, known: Container[str] = ()) -> tuple[list[EditBlock
                 cur.closed = False
                 whole = cur.kind == "write" and not any(_SEARCH.match(x) for x in body)
                 at = next((i for i in range(len(body) - 1, -1, -1)
-                           if _closes(body[i], _CLOSE_LIKE) or whole and _closes(body[i], _CLOSE_WHOLE)), None)
+                           if _closes(body[i], _CLOSE_LIKE) or _closes(body[i].replace(cur.path, ""), _CLOSE_ANY)
+                           or whole and _closes(body[i], _CLOSE_WHOLE)), None)
                 if at is None and whole and not _is_markdown(cur.path) and (end := _fence_end(body)):
                     rest.extend(body[end:])
                     body = body[:end]

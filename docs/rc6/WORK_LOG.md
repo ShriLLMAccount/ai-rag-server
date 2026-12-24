@@ -123,3 +123,14 @@ Qwen3-Coder 30B-A3B (Q2_K), RC6 at `2e53ec7`, development tasks d-01, d-03, d-05
   same answer by a broken one, or puts `import os` into the same wrong place three times. The run was stopped after these three tasks (40 minutes each). They stay in the record.
 * One weakness of RC6 in these traces: when a test that had passed fails now, the hint said only that it had passed before, although the cause was known (a missing import). The hint names a certain cause now.
 * **The strong model is now gpt-oss 20B** (Apache-2.0, another family than Granite and Qwen, published by its maker in 4 bits, so nothing is lost by our own compression). The choice was made on the development tasks, before any final task was run.
+
+## 2026-12-24, 19:10 UTC: first tasks with gpt-oss 20B, four corrections
+
+RC6 at `91656f2`: d-01 solved and called "verified" (2 requests, 2,829 tokens, 5 minutes); d-03 and d-05 wrong and not called verified (5 of 5 and 3 of 4 hidden requirements met). Together 10 of 11 requirements, against 3 of 11 with Qwen3-Coder.
+In d-03 the program is right and a test that the model wrote is wrong; in d-05 one rounding case is missing that the model's tests do not contain either. What the traces showed about RC6, all general:
+
+* `<<<FILE_END>>>` was not understood as the end of a file, so two usable answers were refused as "not valid Python". Any line of nothing but such words and signs ends a file now.
+* Usable tests without the number of their requirement were asked for again as a whole; now a short question is enough (`7c254cb`).
+* The author of the change said exactly why a test was wrong, but the author of the tests was not told. The reason is passed on now, marked as a claim. Only a person can accept a changed test, as before.
+* A blocker that is about the tests went straight to the person. Now the tests are compared with the task first.
+* The measuring script counts results that are wrong only because of an added test. The rule for "solved" is unchanged; its description was not exact and is corrected.

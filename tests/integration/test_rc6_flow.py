@@ -152,6 +152,7 @@ async def test_a_wrong_test_is_compared_with_the_task_and_only_a_person_can_chan
     recheck = m.prompt_text(3)
     assert "You check acceptance tests" in recheck and "does not exist yet" not in recheck and "The value that the program returned proves nothing" in " ".join(recheck.split())
     assert "percent / 100" not in recheck.split("## What failed")[0], "the author of the tests does not see the change"
+    assert "a claim; check it against the task" in recheck and "the task says 180" in recheck, "but the reason of the doubt"
     text = run["approval"]["data"]["warnings"][0]["text"]
     assert "== 181" in text and "== 180" in text
     with pytest.raises(AgentError, match="confirm"):
@@ -170,6 +171,21 @@ async def test_a_right_test_stays_and_the_program_has_to_be_corrected(h: Harness
     assert "compared with the task once more" in asked and "report_wrong_test {" not in asked
     run = await h.go(run, **RUN)
     assert run["state"] == "AWAITING_FINAL_APPROVAL" and run["completion"]["level"] == "verified"
+
+
+async def test_a_blocker_about_the_tests_has_them_compared_with_the_task_before_a_person_is_asked(h: Harness) -> None:
+    stuck = '<<<CALL report_blocker {"problem": "The tests contradict the task: 200 minus ten percent is 180"}>>>'
+    m = h.model(TESTS.replace("== 180", "== 181"), RIGHT, stuck, TESTS)
+    run = await h.go(await h.settle(new(h)), command=COMMAND)
+    run = await h.go(await h.go(run, **RUN), **RUN)
+    assert run["state"] == "AWAITING_PATCH_APPROVAL" and run["approval"]["needs_confirmation"] == ["changes_acceptance"]
+    assert "200 minus ten percent is 180" in m.prompt_text(3)
+    # What only a person can answer goes to the person, and so does the same blocker once the tests were compared.
+    keep = '<<<CALL report_done {"summary": "the test is right"}>>>'
+    for replies in ((stuck.replace("}>>>", ', "question": "Is that right?"}>>>'),), (stuck, keep, stuck)):
+        run, m = await ready(h, HALF, *replies)
+        run = await h.go(run, **RUN)
+        assert run["reason_code"] == "question" and len(m.requests) == 2 + len(replies), run["reason"]
 
 
 async def test_a_test_that_cannot_work_is_corrected_before_the_change(h: Harness) -> None:
