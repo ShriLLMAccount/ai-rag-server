@@ -1,0 +1,170 @@
++++
+id = "v-01"
+category = "logic correction"
+kind = "bugfix"
+size = "trivial"
+request = """
+The door sign of the ice rink shows "closed" on Friday evenings, although we are open from 18:00 to 02:00. `is_open` cannot deal with closing times at midnight or later. Please correct that.
+
+The hours after midnight belong to the evening before: with Friday 18:00 to 02:00 we are open on Saturday at 01:30, even if Saturday itself only starts at 10:00, and we are closed on Friday at 01:30.
+"""
+scope = ["rink/hours.py", "tests/test_hours.py"]
+partial_fails = ["R2"]
+
+[[requirement]]
+id = "R1"
+quote = "`is_open` cannot deal with closing times at midnight or later. Please correct that."
+
+[[requirement]]
+id = "R2"
+quote = "The hours after midnight belong to the evening before"
++++
+=== project/rink/__init__.py
+=== project/rink/hours.py
+"""Opening hours of the ice rink."""
+
+DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+
+class Hours:
+    def __init__(self, table):
+        """``table``: ``{"sat": ("10:00", "18:00"), ...}``. Days that are missing are closed all day."""
+        unknown = set(table) - set(DAYS)
+        if unknown:
+            raise ValueError(f"unknown days: {sorted(unknown)}")
+        self.table = dict(table)
+
+    def is_open(self, when):
+        """Is the rink open at this moment (a ``datetime``)? At the closing time itself it is closed."""
+        day = DAYS[when.weekday()]
+        if day not in self.table:
+            return False
+        opens, closes = self.table[day]
+        return opens <= f"{when:%H:%M}" < closes
+=== project/rink/sign.py
+"""The sign at the door."""
+
+
+def sign(hours, when):
+    return "OPEN" if hours.is_open(when) else "CLOSED"
+
+
+def week(hours):
+    """The table for the website"""
+    from rink.hours import DAYS
+
+    return [f"{day.capitalize()}  " + (" - ".join(hours.table[day]) if day in hours.table else "closed") for day in DAYS]
+=== project/tests/test_hours.py
+from datetime import datetime
+
+import pytest
+
+from rink.hours import Hours
+from rink.sign import sign, week
+
+HOURS = Hours({"wed": ("14:00", "20:00"), "sat": ("10:00", "18:00")})
+
+
+def test_open():
+    # 10 January 2024 is a Wednesday
+    assert HOURS.is_open(datetime(2024, 1, 10, 14, 0)) and HOURS.is_open(datetime(2024, 1, 10, 19, 59))
+    assert not HOURS.is_open(datetime(2024, 1, 10, 13, 59)) and not HOURS.is_open(datetime(2024, 1, 10, 20, 0))
+    assert not HOURS.is_open(datetime(2024, 1, 11, 15, 0))
+
+
+def test_sign():
+    assert sign(HOURS, datetime(2024, 1, 13, 10, 0)) == "OPEN" and sign(HOURS, datetime(2024, 1, 14, 10, 0)) == "CLOSED"
+    assert week(HOURS)[2:4] == ["Wed  14:00 - 20:00", "Thu  closed"]
+
+
+def test_unknown_day():
+    with pytest.raises(ValueError):
+        Hours({"friday": ("10:00", "12:00")})
+=== hidden/test_accept.py
+from datetime import datetime
+
+from rink.hours import Hours
+from rink.sign import sign
+
+HOURS = Hours({"thu": ("16:00", "00:00"), "fri": ("18:00", "02:00"), "sat": ("10:00", "18:00"), "sun": ("19:00", "01:00")})
+WEEK = {"thu": 11, "fri": 12, "sat": 13, "sun": 14, "mon": 15, "tue": 16}  # January 2024
+
+
+def is_open(day, time):
+    hour, minute = map(int, time.split(":"))
+    return HOURS.is_open(datetime(2024, 1, WEEK[day], hour, minute))
+
+
+def test_r1_evening():
+    assert [is_open("fri", t) for t in ("17:59", "18:00", "21:30", "23:59")] == [False, True, True, True]
+
+
+def test_r1_midnight():
+    assert [is_open("thu", t) for t in ("15:59", "16:00", "23:59")] == [False, True, True]
+
+
+def test_r1_hours_during_the_day():
+    assert [is_open("sat", t) for t in ("09:59", "10:00", "17:59", "18:00", "23:00")] == [False, True, True, False, False]
+
+
+def test_r2_after_midnight():
+    assert [is_open("sat", t) for t in ("00:00", "01:30", "01:59", "02:00", "05:00")] == [True, True, True, False, False]
+    assert sign(HOURS, datetime(2024, 1, 13, 1, 30)) == "OPEN"
+
+
+def test_r2_not_in_the_morning_before():
+    assert not is_open("fri", "00:00") and not is_open("fri", "01:30") and not is_open("sun", "00:30")
+
+
+def test_r2_from_sunday_to_a_closed_monday():
+    assert is_open("mon", "00:59") and not is_open("mon", "01:00") and not is_open("mon", "20:00") and not is_open("tue", "00:30")
+=== solution/rink/hours.py
+"""Opening hours of the ice rink."""
+
+DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+
+class Hours:
+    def __init__(self, table):
+        """``table``: ``{"sat": ("10:00", "18:00"), ...}``. Days that are missing are closed all day."""
+        unknown = set(table) - set(DAYS)
+        if unknown:
+            raise ValueError(f"unknown days: {sorted(unknown)}")
+        self.table = dict(table)
+
+    def is_open(self, when):
+        """Is the rink open at this moment (a ``datetime``)? At the closing time itself it is closed."""
+        time = f"{when:%H:%M}"
+        today, yesterday = DAYS[when.weekday()], DAYS[when.weekday() - 1]
+        if today in self.table:
+            opens, closes = self.table[today]
+            if opens <= time and (time < closes or closes <= opens):
+                return True
+        if yesterday in self.table:
+            opens, closes = self.table[yesterday]
+            return closes <= opens and time < closes
+        return False
+=== partial/rink/hours.py
+"""Opening hours of the ice rink."""
+
+DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+
+class Hours:
+    def __init__(self, table):
+        """``table``: ``{"sat": ("10:00", "18:00"), ...}``. Days that are missing are closed all day."""
+        unknown = set(table) - set(DAYS)
+        if unknown:
+            raise ValueError(f"unknown days: {sorted(unknown)}")
+        self.table = dict(table)
+
+    def is_open(self, when):
+        """Is the rink open at this moment (a ``datetime``)? At the closing time itself it is closed."""
+        day = DAYS[when.weekday()]
+        if day not in self.table:
+            return False
+        opens, closes = self.table[day]
+        time = f"{when:%H:%M}"
+        if closes <= opens:
+            return time >= opens or time < closes
+        return opens <= time < closes

@@ -1,0 +1,408 @@
++++
+id = "v-11"
+category = "refactoring, explicit restrictions"
+kind = "refactor"
+size = "large"
+repo = "d_shared"
+request = """
+Our program still carries a module with the old grades from before 2020 around. It has been marked as deprecated since version 3, and it is time to get rid of it.
+
+* The deprecated module disappears, and nothing mentions its name any more, neither the code nor the tests nor the documentation.
+* Two things still need a piece of it. What they need moves into the modules that use it. Please do not put it into the module with the points and risk classes: whoever looks there should only find the rules of today.
+* Nothing changes for the users. Old files with a column `grade` can still be imported, with the same classes, and a grade that does not exist is still reported with the number of its line. The yearbook prints the same mean grade as today.
+* The page of the yearbook switches off warnings at the moment. Without the old module there is no reason for that, so this goes away, too.
+"""
+scope = ["treereg/rules/old_score.py", "treereg/exchange/csv_trees.py", "treereg/reports/yearly.py", "docs/inspections.md", "tests/test_risk.py", "tests/test_csv_trees.py", "tests/test_yearly.py"]
+relevant = ["treereg/rules/old_score.py", "treereg/exchange/csv_trees.py", "treereg/reports/yearly.py", "docs/inspections.md", "tests/test_risk.py", "treereg/rules/risk.py"]
+partial_fails = ["R1", "R3"]
+
+[[requirement]]
+id = "R1"
+quote = "nothing mentions its name any more, neither the code nor the tests nor the documentation"
+
+[[requirement]]
+id = "R2"
+quote = "Please do not put it into the module with the points and risk classes"
+
+[[requirement]]
+id = "R3"
+quote = "a grade that does not exist is still reported with the number of its line"
+
+[[requirement]]
+id = "R4"
+quote = "The yearbook prints the same mean grade as today."
+
+[[requirement]]
+id = "R5"
+quote = "The page of the yearbook switches off warnings at the moment. Without the old module there is no reason for that, so this goes away, too."
++++
+=== hidden/test_accept.py
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from treereg.errors import ImportProblem
+from treereg.exchange.csv_trees import read_trees
+from treereg.model.inspection import Inspection
+from treereg.model.species import load_species
+from treereg.model.tree import Tree
+from treereg.reports import yearly
+from treereg.rules import risk
+from treereg.services.inspecting import Register
+from treereg.settings import load_districts
+from treereg.storage.schema import connect
+
+HEAD = "number,species,street,district,circumference,grade\n"
+
+
+def project_files():
+    return [p for p in Path(".").rglob("*") if p.suffix in (".py", ".md", ".toml", ".ini") and "_accept" not in p.parts and not any(part.startswith(".") for part in p.parts)]
+
+
+def test_r1_module_is_gone():
+    assert not Path("treereg/rules/old_score.py").exists()
+    assert [str(p) for p in project_files() if "old_score" in p.read_text(encoding="utf-8")] == []
+
+
+def test_r2_rules_of_today():
+    text = Path("treereg/rules/risk.py").read_text(encoding="utf-8").lower()
+    assert "grade" not in text and risk.score(Tree(1, "Tilia cordata", "Quay Road", "HAR", 90), ["cavity", "deadwood"]) == 40
+    assert [risk.risk_class(points) for points in (19, 20, 50, 80)] == ["A", "B", "C", "D"]
+
+
+def test_r3_old_files():
+    lines = "".join(f"{n},Tilia cordata,Quay Road,HAR,120,{grade}\n" for n, grade in enumerate(["1", "2", "3", "4", "5", "", " 4 "], start=1))
+    assert [t.risk for t in read_trees(HEAD + lines, load_districts())] == ["A", "B", "B", "C", "D", "", "C"]
+
+
+@pytest.mark.parametrize("grade", ["0", "6", "-1", "good"])
+def test_r3_unknown_grade(grade):
+    with pytest.raises(ImportProblem) as e:
+        read_trees(HEAD + f"7,Tilia cordata,Quay Road,HAR,120,2\n8,Tilia cordata,Quay Road,HAR,120,{grade}\n", load_districts())
+    assert e.value.line == 3
+
+
+@pytest.mark.parametrize(("defects", "grade"), [
+    ([()], 1.0), ([("cavity",), ("cavity", "crack", "fungus")], 3.0), ([("cavity", "crack", "fungus", "leaning", "deadwood", "bark_damage")], 5.0),
+    ([(), (), (), ("cavity",)], 1.3), ([("cavity", "cavity")], 2.0)])
+def test_r4_yearbook(defects, grade):
+    register = Register.on(connect())
+    register.trees.add_all([Tree(1, "Tilia cordata", "Quay Road", "HAR", 120, 25.0)])
+    for month, found in enumerate(defects, start=1):
+        register.inspections.add(Inspection(1, date(2023, month, 3), "Noor", found))
+    lines = yearly.summary(register, 2023, load_species())
+    assert lines[-2:] == [f"Inspections: {len(defects)}", f"Mean grade: {grade}"]
+    assert not any("grade" in line for line in yearly.summary(register, 2022, load_species()))
+
+
+def test_r5_no_warnings_are_switched_off():
+    text = Path("treereg/reports/yearly.py").read_text(encoding="utf-8")
+    assert "import warnings" not in text and "catch_warnings" not in text and "simplefilter" not in text
+=== solution/treereg/rules/old_score.py
+DELETED
+=== solution/treereg/exchange/csv_trees.py
+"""Trees as CSV. The columns are described in docs/files.md."""
+
+import csv
+import io
+
+from treereg.dates import parse_day
+from treereg.errors import ImportProblem
+from treereg.model.tree import Tree
+from treereg.settings import CLASSES
+from treereg.text import squeeze
+from treereg.units import centimetres
+
+NEEDED = ("number", "species", "street", "district", "circumference")
+OPTIONAL = ("height", "planted", "felled", "risk", "lat", "lon")
+CLASS_OF_GRADE = {1: "A", 2: "B", 3: "B", 4: "C", 5: "D"}  # until 2020 inspectors gave grades
+
+
+def _risk(row):
+    grade = (row.get("grade") or "").strip()
+    if grade:
+        if int(grade) not in CLASS_OF_GRADE:
+            raise ValueError(f"grades go from 1 to 5, not {grade}")
+        return CLASS_OF_GRADE[int(grade)]
+    risk = (row.get("risk") or "").strip().upper()
+    if risk and risk not in CLASSES:
+        raise ValueError(f"unknown risk class {risk!r}")
+    return risk
+
+
+def _number(text):
+    return float(text) if text and text.strip() else None
+
+
+def _tree(row, districts):
+    for name in NEEDED:
+        if not (row[name] or "").strip():
+            raise ValueError(f"{name} is empty")
+    district = row["district"].strip().upper()
+    if district not in districts:
+        raise ValueError(f"unknown district {district!r}")
+    return Tree(
+        number=int(row["number"]),
+        species=squeeze(row["species"]),
+        street=squeeze(row["street"]),
+        district=district,
+        circumference=centimetres(row["circumference"]),
+        height=_number(row.get("height")) or 0.0,
+        planted=parse_day(row.get("planted") or ""),
+        felled=parse_day(row.get("felled") or ""),
+        risk=_risk(row),
+        lat=_number(row.get("lat")),
+        lon=_number(row.get("lon")),
+    )
+
+
+def read_trees(text, districts):
+    """All trees of a CSV text. Raises ``ImportProblem`` for the first line that is wrong."""
+    reader = csv.DictReader(io.StringIO(text))
+    missing = [name for name in NEEDED if name not in (reader.fieldnames or ())]
+    if missing:
+        raise ImportProblem(1, f"missing columns: {', '.join(missing)}")
+    trees = []
+    for row in reader:
+        try:
+            trees.append(_tree(row, districts))
+        except ValueError as error:
+            raise ImportProblem(reader.line_num, str(error)) from error
+    return trees
+
+
+def write_trees(trees):
+    out = io.StringIO()
+    writer = csv.writer(out, lineterminator="\n")
+    writer.writerow(NEEDED + OPTIONAL)
+    for tree in trees:
+        values = (getattr(tree, name) for name in NEEDED + OPTIONAL)
+        writer.writerow(["" if v is None else v for v in values])
+    return out.getvalue()
+=== solution/treereg/reports/yearly.py
+"""The page about trees in the yearbook of the city."""
+
+from collections import Counter
+
+from treereg.units import basal_area, round_half_up
+
+
+def _grade(defects):
+    """1 for a tree without defects, one more for each kind of defect, 5 at most"""
+    return min(1 + len(set(defects)), 5)
+
+
+def mean_grade(inspections):
+    """The mean of the old grades with one digit; ``None`` without inspections. The yearbook has printed it since 1998."""
+    if not inspections:
+        return None
+    return round_half_up(sum(_grade(i.defects) for i in inspections) / len(inspections), 1)
+
+
+def summary(register, year, species):
+    """The lines for one year"""
+    trees = register.trees.everything()
+    planted = [t for t in trees if t.planted and t.planted.year == year]
+    felled = [t for t in trees if t.felled and t.felled.year == year]
+    inspections = register.inspections.in_year(year)
+    lines = [f"Trees in {year}", f"Planted: {len(planted)}", f"Felled: {len(felled)}", f"Balance: {len(planted) - len(felled):+d}"]
+    if planted:
+        name, n = min(Counter(t.species for t in planted).items(), key=lambda item: (-item[1], item[0]))
+        lines.append(f"Most often planted: {species.common_name(name)} ({n})")
+    lines.append(f"Wood lost: {round_half_up(sum(basal_area(t.circumference) for t in felled), 2):.2f} m2")
+    lines.append(f"Inspections: {len(inspections)}")
+    grade = mean_grade(inspections)
+    if grade is not None:
+        lines.append(f"Mean grade: {grade}")
+    return lines
+=== solution/docs/inspections.md
+# Inspections
+
+An inspector walks around the tree and notes the defects. Everything else follows from the defects.
+
+## Points
+
+| Defect | Points |
+|---|---|
+| `bark_damage` | 10 |
+| `deadwood` | 15 |
+| `leaning` | 20 |
+| `cavity` | 25 |
+| `fungus` | 35 |
+| `crack` | 40 |
+| `root_damage` | 45 |
+
+Each kind of defect counts once. For trees of 20 metres and more the sum is increased by a quarter, because more people are in danger if they fall. There are never more than 100 points.
+
+## Risk classes
+
+| Class | Points | Next inspection |
+|---|---|---|
+| A | 0 to 19 | after 24 months |
+| B | 20 to 49 | after 12 months |
+| C | 50 to 79 | after 6 months, and a work order that has to be finished within 60 days |
+| D | 80 to 100 | after 3 months, and a work order that has to be finished within 7 days |
+
+Trees that are younger than 10 years are inspected every 36 months as long as they are in class A or B. A tree that nobody has inspected yet is due immediately. The numbers are in `config/settings.toml`.
+
+If the day of the next inspection is a Saturday or a Sunday, it moves to the Monday after it.
+
+## The old grades
+
+Until 2020 inspectors gave grades from 1 (good) to 5 (dangerous): 1 for a tree without defects, and one more for each defect. There are only two places left that know them: the import, because old files contain grades, and the yearbook, because it has printed the mean grade since 1998.
+=== solution/tests/test_risk.py
+import pytest
+
+from treereg.model.tree import Tree
+from treereg.rules import risk
+
+SMALL = Tree(1, "Tilia cordata", "Mill Street", "MIL", 70, height=9.0)
+TALL = Tree(2, "Quercus robur", "Mill Street", "MIL", 240, height=20.0)
+
+
+def test_points():
+    assert risk.score(SMALL, []) == 0
+    assert risk.score(SMALL, ["cavity", "deadwood", "cavity"]) == 40
+    assert risk.score(TALL, ["cavity", "deadwood"]) == 50
+    assert risk.score(TALL, ["root_damage", "crack", "fungus"]) == 100
+
+
+@pytest.mark.parametrize(("points", "name"), [(0, "A"), (19, "A"), (20, "B"), (49, "B"), (50, "C"), (79, "C"), (80, "D"), (100, "D")])
+def test_classes(points, name):
+    assert risk.risk_class(points) == name
+=== partial/treereg/rules/old_score.py
+DELETED
+=== partial/treereg/reports/yearly.py
+"""The page about trees in the yearbook of the city."""
+
+from collections import Counter
+
+from treereg.units import basal_area, round_half_up
+
+
+def _grade(defects):
+    """1 for a tree without defects, one more for each kind of defect, 5 at most"""
+    return min(1 + len(set(defects)), 5)
+
+
+def mean_grade(inspections):
+    """The mean of the old grades with one digit; ``None`` without inspections. The yearbook has printed it since 1998."""
+    if not inspections:
+        return None
+    return round_half_up(sum(_grade(i.defects) for i in inspections) / len(inspections), 1)
+
+
+def summary(register, year, species):
+    """The lines for one year"""
+    trees = register.trees.everything()
+    planted = [t for t in trees if t.planted and t.planted.year == year]
+    felled = [t for t in trees if t.felled and t.felled.year == year]
+    inspections = register.inspections.in_year(year)
+    lines = [f"Trees in {year}", f"Planted: {len(planted)}", f"Felled: {len(felled)}", f"Balance: {len(planted) - len(felled):+d}"]
+    if planted:
+        name, n = min(Counter(t.species for t in planted).items(), key=lambda item: (-item[1], item[0]))
+        lines.append(f"Most often planted: {species.common_name(name)} ({n})")
+    lines.append(f"Wood lost: {round_half_up(sum(basal_area(t.circumference) for t in felled), 2):.2f} m2")
+    lines.append(f"Inspections: {len(inspections)}")
+    grade = mean_grade(inspections)
+    if grade is not None:
+        lines.append(f"Mean grade: {grade}")
+    return lines
+=== partial/tests/test_risk.py
+import pytest
+
+from treereg.model.tree import Tree
+from treereg.rules import risk
+
+SMALL = Tree(1, "Tilia cordata", "Mill Street", "MIL", 70, height=9.0)
+TALL = Tree(2, "Quercus robur", "Mill Street", "MIL", 240, height=20.0)
+
+
+def test_points():
+    assert risk.score(SMALL, []) == 0
+    assert risk.score(SMALL, ["cavity", "deadwood", "cavity"]) == 40
+    assert risk.score(TALL, ["cavity", "deadwood"]) == 50
+    assert risk.score(TALL, ["root_damage", "crack", "fungus"]) == 100
+
+
+@pytest.mark.parametrize(("points", "name"), [(0, "A"), (19, "A"), (20, "B"), (49, "B"), (50, "C"), (79, "C"), (80, "D"), (100, "D")])
+def test_classes(points, name):
+    assert risk.risk_class(points) == name
+=== partial/treereg/exchange/csv_trees.py
+"""Trees as CSV. The columns are described in docs/files.md."""
+
+import csv
+import io
+
+from treereg.dates import parse_day
+from treereg.errors import ImportProblem
+from treereg.model.tree import Tree
+from treereg.settings import CLASSES
+from treereg.text import squeeze
+from treereg.units import centimetres
+
+NEEDED = ("number", "species", "street", "district", "circumference")
+OPTIONAL = ("height", "planted", "felled", "risk", "lat", "lon")
+CLASS_OF_GRADE = {1: "A", 2: "B", 3: "B", 4: "C", 5: "D"}  # until 2020 inspectors gave grades
+
+
+def _risk(row):
+    grade = (row.get("grade") or "").strip()
+    if grade:
+        return CLASS_OF_GRADE.get(int(grade), "")
+    risk = (row.get("risk") or "").strip().upper()
+    if risk and risk not in CLASSES:
+        raise ValueError(f"unknown risk class {risk!r}")
+    return risk
+
+
+def _number(text):
+    return float(text) if text and text.strip() else None
+
+
+def _tree(row, districts):
+    for name in NEEDED:
+        if not (row[name] or "").strip():
+            raise ValueError(f"{name} is empty")
+    district = row["district"].strip().upper()
+    if district not in districts:
+        raise ValueError(f"unknown district {district!r}")
+    return Tree(
+        number=int(row["number"]),
+        species=squeeze(row["species"]),
+        street=squeeze(row["street"]),
+        district=district,
+        circumference=centimetres(row["circumference"]),
+        height=_number(row.get("height")) or 0.0,
+        planted=parse_day(row.get("planted") or ""),
+        felled=parse_day(row.get("felled") or ""),
+        risk=_risk(row),
+        lat=_number(row.get("lat")),
+        lon=_number(row.get("lon")),
+    )
+
+
+def read_trees(text, districts):
+    """All trees of a CSV text. Raises ``ImportProblem`` for the first line that is wrong."""
+    reader = csv.DictReader(io.StringIO(text))
+    missing = [name for name in NEEDED if name not in (reader.fieldnames or ())]
+    if missing:
+        raise ImportProblem(1, f"missing columns: {', '.join(missing)}")
+    trees = []
+    for row in reader:
+        try:
+            trees.append(_tree(row, districts))
+        except ValueError as error:
+            raise ImportProblem(reader.line_num, str(error)) from error
+    return trees
+
+
+def write_trees(trees):
+    out = io.StringIO()
+    writer = csv.writer(out, lineterminator="\n")
+    writer.writerow(NEEDED + OPTIONAL)
+    for tree in trees:
+        values = (getattr(tree, name) for name in NEEDED + OPTIONAL)
+        writer.writerow(["" if v is None else v for v in values])
+    return out.getvalue()

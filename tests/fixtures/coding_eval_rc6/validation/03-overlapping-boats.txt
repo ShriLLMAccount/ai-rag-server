@@ -1,0 +1,163 @@
++++
+id = "v-03"
+category = "already done"
+kind = "feature"
+size = "trivial"
+expect = "none"
+request = "Somebody told me that you can book the same boat twice for the same time. Please make sure that `Boathouse.book` refuses a booking with `BoatTaken` if the boat is already booked for a part of that time. Two bookings where the second one begins exactly when the first one ends have to stay possible, and a cancelled booking must not block the boat."
+scope = ["tests/test_boathouse.py"]
+
+[[requirement]]
+id = "R1"
+quote = "refuses a booking with `BoatTaken` if the boat is already booked for a part of that time"
+
+[[requirement]]
+id = "R2"
+quote = "Two bookings where the second one begins exactly when the first one ends have to stay possible"
+
+[[requirement]]
+id = "R3"
+quote = "a cancelled booking must not block the boat"
++++
+=== project/boathouse/__init__.py
+from boathouse.bookings import BoatTaken, Boathouse, NotAllowed
+
+__all__ = ["BoatTaken", "Boathouse", "NotAllowed"]
+=== project/boathouse/checks.py
+"""What has to be true before a booking is stored. ``Boathouse.book`` calls every function of ``CHECKS``."""
+
+
+class NotAllowed(Exception):
+    pass
+
+
+class BoatTaken(NotAllowed):
+    pass
+
+
+def times_in_order(house, booking):
+    if booking.end <= booking.start:
+        raise NotAllowed("a booking has to end after it has begun")
+
+
+def member_can_row_it(house, booking):
+    if house.boats[booking.boat] > house.levels.get(booking.member, 0):
+        raise NotAllowed(f"{booking.member} may not take {booking.boat} yet")
+
+
+def boat_is_there(house, booking):
+    for other in house.active(booking.boat):
+        if other.start < booking.end and booking.start < other.end:
+            raise BoatTaken(f"{booking.boat} is on the water with {other.member}")
+
+
+CHECKS = (times_in_order, member_can_row_it, boat_is_there)
+=== project/boathouse/bookings.py
+"""Who takes which boat when? Times are ``datetime`` objects."""
+
+from dataclasses import dataclass
+from datetime import datetime
+
+from boathouse.checks import CHECKS, BoatTaken, NotAllowed  # noqa: F401
+
+
+@dataclass(frozen=True)
+class Booking:
+    boat: str
+    member: str
+    start: datetime
+    end: datetime
+
+
+class Boathouse:
+    def __init__(self, boats, levels):
+        """``boats``: ``{name: level that is needed}``, ``levels``: ``{member: level}``"""
+        self.boats = dict(boats)
+        self.levels = dict(levels)
+        self._bookings = {}
+        self._cancelled = set()
+
+    def book(self, boat, member, start, end):
+        """The number of the new booking"""
+        booking = Booking(boat, member, start, end)
+        for check in CHECKS:
+            check(self, booking)
+        number = len(self._bookings) + 1
+        self._bookings[number] = booking
+        return number
+
+    def cancel(self, number):
+        if number not in self._bookings:
+            raise KeyError(number)
+        self._cancelled.add(number)
+
+    def active(self, boat):
+        """The bookings of a boat that were not cancelled, by time"""
+        found = [b for number, b in self._bookings.items() if b.boat == boat and number not in self._cancelled]
+        return sorted(found, key=lambda b: b.start)
+=== project/tests/test_boathouse.py
+from datetime import datetime
+
+import pytest
+
+from boathouse import Boathouse, NotAllowed
+
+
+@pytest.fixture
+def house():
+    return Boathouse({"Heron": 1, "Swift": 3}, {"Ama": 3, "Leo": 1})
+
+
+def at(hour):
+    return datetime(2024, 7, 6, hour)
+
+
+def test_book(house):
+    assert house.book("Heron", "Leo", at(9), at(10)) == 1 and house.book("Swift", "Ama", at(9), at(11)) == 2
+    assert [b.member for b in house.active("Swift")] == ["Ama"]
+
+
+def test_not_allowed(house):
+    with pytest.raises(NotAllowed):
+        house.book("Swift", "Leo", at(9), at(10))
+    with pytest.raises(NotAllowed):
+        house.book("Heron", "Leo", at(9), at(9))
+=== hidden/test_accept.py
+from datetime import datetime
+
+import pytest
+
+from boathouse import Boathouse, BoatTaken
+
+
+def at(hour, minute=0):
+    return datetime(2024, 7, 6, hour, minute)
+
+
+@pytest.fixture
+def house():
+    house = Boathouse({"Heron": 1, "Swift": 3}, {"Ama": 3, "Leo": 1})
+    house.book("Heron", "Leo", at(10), at(12))
+    return house
+
+
+@pytest.mark.parametrize(("start", "end"), [(at(10), at(12)), (at(9), at(10, 1)), (at(11, 59), at(13)), (at(10, 30), at(11)), (at(8), at(20))])
+def test_r1_overlap(house, start, end):
+    with pytest.raises(BoatTaken):
+        house.book("Heron", "Ama", start, end)
+    assert len(house.active("Heron")) == 1
+
+
+def test_r1_other_boat(house):
+    assert house.book("Swift", "Ama", at(10), at(12)) == 2
+
+
+def test_r2_one_after_the_other(house):
+    house.book("Heron", "Ama", at(12), at(13))
+    house.book("Heron", "Ama", at(9), at(10))
+    assert [b.start for b in house.active("Heron")] == [at(9), at(10), at(12)]
+
+
+def test_r3_cancelled(house):
+    house.cancel(1)
+    assert house.book("Heron", "Ama", at(11), at(12)) == 2

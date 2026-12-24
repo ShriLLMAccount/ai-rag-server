@@ -1,0 +1,188 @@
++++
+id = "v-02"
+category = "missing function, Unicode, empty input"
+kind = "feature"
+size = "trivial"
+request = """
+The little signs next to the doors of the concert hall only have room for a few characters, and long titles run off the edge. We need a function `fit(title, width)` in signs/layout.py that returns a text of at most `width` characters:
+
+- A title that fits comes back complete.
+- Otherwise words are left out at the end, and "…" (one character) follows directly after the last word that stays: `fit("Concert for two pianos", 14)` is "Concert for…".
+- If not even the first word fits, the word itself is cut: `fit("Weihnachtsoratorium", 8)` is "Weihnac…".
+- Some titles reach us with separate accents, that is, as an e followed by a combining acute accent. The signs show that as one character. So it has to count as one, and what we return has to be in the composed form (NFC).
+- An empty title stays empty.
+"""
+scope = ["signs/layout.py", "tests/test_layout.py"]
+partial_fails = ["R4"]
+
+[[requirement]]
+id = "R1"
+quote = "A title that fits comes back complete."
+
+[[requirement]]
+id = "R2"
+quote = "words are left out at the end, and \"…\" (one character) follows directly after the last word that stays"
+
+[[requirement]]
+id = "R3"
+quote = "If not even the first word fits, the word itself is cut"
+
+[[requirement]]
+id = "R4"
+quote = "So it has to count as one, and what we return has to be in the composed form (NFC)."
+
+[[requirement]]
+id = "R5"
+quote = "An empty title stays empty."
++++
+=== project/signs/__init__.py
+=== project/signs/layout.py
+"""Arranges texts on the signs. A sign shows a fixed number of characters in each line."""
+
+
+def centre(text, width):
+    """The text in the middle of a line. If the free space is odd, the extra space is on the right."""
+    free = max(0, width - len(text))
+    return " " * (free // 2) + text + " " * (free - free // 2)
+
+
+def rule(width, corner="+"):
+    return corner + "-" * (width - 2) + corner
+
+
+def clock_line(start, end, width):
+    """'19:30          21:45': the start on the left, the end on the right"""
+    return start + end.rjust(width - len(start))
+=== project/signs/door.py
+"""What the sign next to a door shows."""
+
+from dataclasses import dataclass
+
+from signs.layout import centre, clock_line, rule
+
+
+@dataclass(frozen=True)
+class Event:
+    title: str
+    room: str
+    start: str
+    end: str
+
+
+def door_sign(event, width=24):
+    return "\n".join([
+        centre(event.room.upper(), width),
+        rule(width),
+        centre(event.title, width),
+        clock_line(event.start, event.end, width),
+    ])
+=== project/tests/test_layout.py
+from signs.door import Event, door_sign
+from signs.layout import centre, clock_line, rule
+
+
+def test_centre():
+    assert centre("abc", 6) == " abc  " and centre("abcdef", 4) == "abcdef"
+
+
+def test_lines():
+    assert rule(5) == "+---+" and clock_line("19:30", "21:45", 14) == "19:30    21:45"
+
+
+def test_door_sign():
+    lines = door_sign(Event("Piano recital", "Blue Hall", "19:30", "21:45")).splitlines()
+    assert lines[2].strip() == "Piano recital" and {len(line) for line in lines} == {24}
+=== hidden/test_accept.py
+import unicodedata
+
+import pytest
+
+from signs.layout import fit
+
+
+@pytest.mark.parametrize(("title", "width"), [("Concert for two pianos", 22), ("Concert for two pianos", 40), ("Aida", 4), ("Så", 3)])
+def test_r1_fits(title, width):
+    assert fit(title, width) == title
+
+
+@pytest.mark.parametrize(("title", "width", "result"), [
+    ("Concert for two pianos", 14, "Concert for…"), ("Concert for two pianos", 12, "Concert for…"), ("Concert for two pianos", 11, "Concert…"),
+    ("Concert for two pianos", 21, "Concert for two…"), ("Concert for two pianos", 16, "Concert for two…"), ("Concert for two pianos", 8, "Concert…")])
+def test_r2_words(title, width, result):
+    assert fit(title, width) == result
+
+
+@pytest.mark.parametrize(("title", "width", "result"), [
+    ("Weihnachtsoratorium", 8, "Weihnac…"), ("Weihnachtsoratorium I", 19, "Weihnachtsoratoriu…"), ("Concert for two pianos", 7, "Concer…")])
+def test_r3_first_word_is_cut(title, width, result):
+    assert fit(title, width) == result
+
+
+def test_r4_separate_accents():
+    title = unicodedata.normalize("NFD", "Études für Käthe Müller")
+    assert len(title) == 27
+    assert fit(title, 23) == "Études für Käthe Müller"
+    assert fit(title, 17) == "Études für Käthe…"
+    assert fit(title, 4) == "Étu…"
+
+
+def test_r5_empty():
+    assert fit("", 10) == ""
+=== solution/signs/layout.py
+"""Arranges texts on the signs. A sign shows a fixed number of characters in each line."""
+
+import unicodedata
+
+
+def centre(text, width):
+    """The text in the middle of a line. If the free space is odd, the extra space is on the right."""
+    free = max(0, width - len(text))
+    return " " * (free // 2) + text + " " * (free - free // 2)
+
+
+def fit(title, width):
+    """The title in the composed form (NFC). If it is too long, words at the end are replaced by '…'; if necessary, the first word is cut."""
+    title = unicodedata.normalize("NFC", title)
+    if len(title) <= width:
+        return title
+    words = title[:width].rpartition(" ")[0].rstrip()
+    return (words or title[:width - 1]) + "…"
+
+
+def rule(width, corner="+"):
+    return corner + "-" * (width - 2) + corner
+
+
+def clock_line(start, end, width):
+    """'19:30          21:45': the start on the left, the end on the right"""
+    return start + end.rjust(width - len(start))
+=== partial/signs/layout.py
+"""Arranges texts on the signs. A sign shows a fixed number of characters in each line."""
+
+
+def centre(text, width):
+    """The text in the middle of a line. If the free space is odd, the extra space is on the right."""
+    free = max(0, width - len(text))
+    return " " * (free // 2) + text + " " * (free - free // 2)
+
+
+def fit(title, width):
+    """Shortens the title to at most ``width`` characters."""
+    if len(title) <= width:
+        return title
+    words = title.split(" ")
+    while len(words) > 1:
+        words.pop()
+        text = " ".join(words) + "…"
+        if len(text) <= width:
+            return text
+    return title[:width - 1] + "…"
+
+
+def rule(width, corner="+"):
+    return corner + "-" * (width - 2) + corner
+
+
+def clock_line(start, end, width):
+    """'19:30          21:45': the start on the left, the end on the right"""
+    return start + end.rjust(width - len(start))

@@ -1,0 +1,724 @@
++++
+id = "v-14"
+category = "backward compatibility (database), feature in several places"
+kind = "feature"
+size = "large"
+repo = "d_shared"
+request = """
+After a storm there are always work orders left that nobody will ever do, because the tree is lying on the ground. They are open for ever and spoil our statistics. We want to be able to cancel an order:
+
+* `OrderStore.cancel(order_id, reason)` cancels an order and returns it. A `WorkOrder` gets a new field `cancelled` that holds the reason; for all other orders it is an empty text. A blank reason is refused with a `RegisterError`.
+* A cancelled order is not open any more. It does not appear among the open orders, and it does not count as late in the report of the district.
+* An order that is done cannot be cancelled. A cancelled one can neither be finished nor cancelled again. In these cases there is a new error `OrderClosed` next to our other errors, so that the command line shows it like all the others, without a traceback.
+* On the command line: `cancel ID --reason TEXT`, for example `python -m treereg.cli cancel 12 --reason "fallen in the storm"`. It prints `work order 12 cancelled`.
+
+The register has been running for years, and its database is full. The new version has to go on with the existing file by itself; nobody here can repair a database. All orders in it, open or done, have to be as they were.
+"""
+scope = ["treereg/storage/orders.py", "treereg/storage/schema.py", "treereg/model/inspection.py", "treereg/errors.py", "treereg/cli.py", "README.md", "tests/test_storage.py", "tests/test_cli.py", "tests/test_orders.py"]
+relevant = ["treereg/storage/orders.py", "treereg/storage/schema.py", "treereg/model/inspection.py", "treereg/errors.py", "treereg/cli.py", "treereg/reports/district.py"]
+partial_fails = ["R3", "R5"]
+
+[[requirement]]
+id = "R1"
+quote = "A `WorkOrder` gets a new field `cancelled` that holds the reason; for all other orders it is an empty text."
+
+[[requirement]]
+id = "R2"
+quote = "It does not appear among the open orders, and it does not count as late in the report of the district."
+
+[[requirement]]
+id = "R3"
+quote = "An order that is done cannot be cancelled. A cancelled one can neither be finished nor cancelled again."
+
+[[requirement]]
+id = "R4"
+quote = "It prints `work order 12 cancelled`."
+
+[[requirement]]
+id = "R5"
+quote = "The new version has to go on with the existing file by itself"
+
+[[requirement]]
+id = "R6"
+quote = "A blank reason is refused with a `RegisterError`."
++++
+=== hidden/test_accept.py
+import sqlite3
+from datetime import date
+
+import pytest
+
+from treereg.cli import main
+from treereg.errors import NotFound, RegisterError
+from treereg.model.inspection import WorkOrder
+from treereg.model.tree import Tree
+from treereg.reports import district
+from treereg.services.inspecting import Register
+from treereg.settings import load_districts, load_settings
+from treereg.storage.schema import connect
+
+DAY = date(2024, 5, 6)
+# The tables as the last version has created them
+OLD_TABLES = """
+CREATE TABLE tree (
+    number INTEGER PRIMARY KEY, species TEXT NOT NULL, street TEXT NOT NULL, district TEXT NOT NULL, circumference INTEGER NOT NULL,
+    height REAL NOT NULL DEFAULT 0, planted TEXT, felled TEXT, risk TEXT NOT NULL DEFAULT '', lat REAL, lon REAL
+);
+CREATE INDEX tree_district ON tree (district);
+CREATE TABLE inspection (
+    id INTEGER PRIMARY KEY, tree INTEGER NOT NULL REFERENCES tree (number), day TEXT NOT NULL, inspector TEXT NOT NULL, defects TEXT NOT NULL, note TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX inspection_tree ON inspection (tree, day);
+CREATE TABLE work_order (
+    id INTEGER PRIMARY KEY, tree INTEGER NOT NULL REFERENCES tree (number), task TEXT NOT NULL, due TEXT NOT NULL, done TEXT
+);
+INSERT INTO tree (number, species, street, district, circumference) VALUES (7, 'Tilia cordata', 'Quay Road', 'HAR', 120);
+INSERT INTO work_order VALUES (11, 7, 'secure crown', '2024-02-01', '2024-01-30');
+INSERT INTO work_order VALUES (12, 7, 'remove deadwood', '2024-04-01', NULL);
+"""
+
+
+@pytest.fixture
+def register():
+    register = Register.on(connect())
+    register.trees.add_all([Tree(7, "Tilia cordata", "Quay Road", "HAR", 120, 14.0)])
+    for month in (3, 4, 9):
+        register.orders.add(WorkOrder(7, "remove deadwood", date(2024, month, 1)))
+    return register
+
+
+@pytest.fixture
+def old_file(tmp_path):
+    path = str(tmp_path / "trees.db")
+    conn = sqlite3.connect(path)
+    conn.executescript(OLD_TABLES)
+    conn.commit()
+    conn.close()
+    return path
+
+
+def closed_error():
+    from treereg.errors import OrderClosed
+
+    return OrderClosed
+
+
+def test_r1_cancel(register):
+    order = register.orders.cancel(1, "fallen in the storm")
+    assert (order.id, order.cancelled, order.done, order.due) == (1, "fallen in the storm", None, date(2024, 3, 1))
+    assert register.orders.get(1).cancelled == "fallen in the storm" and register.orders.get(2).cancelled == ""
+    assert register.orders.finish(2, DAY).cancelled == "" and WorkOrder(7, "treat bark", DAY).cancelled == ""
+
+
+def test_r1_unknown_order(register):
+    with pytest.raises(NotFound):
+        register.orders.cancel(99, "never existed")
+
+
+def test_r2_not_open(register):
+    register.orders.cancel(2, "fallen in the storm")
+    assert [o.id for o in register.orders.open_orders()] == [1, 3] and [o.id for o in register.orders.open_orders(7)] == [1, 3]
+
+
+def test_r2_report(register):
+    def late():
+        return [line for line in district.summary(register, "HAR", load_districts(), DAY, load_settings()) if line.startswith("Late")]
+
+    assert late() == ["Late work orders: 2"]
+    register.orders.cancel(2, "fallen in the storm")
+    assert late() == ["Late work orders: 1"]
+    register.orders.cancel(1, "fallen in the storm")
+    assert late() == []
+
+
+def test_r3_done_orders(register):
+    register.orders.finish(1, DAY)
+    with pytest.raises(closed_error()):
+        register.orders.cancel(1, "too late")
+    assert register.orders.get(1).cancelled == "" and register.orders.get(1).done == DAY and issubclass(closed_error(), RegisterError)
+
+
+def test_r3_cancelled_orders(register):
+    register.orders.cancel(1, "fallen in the storm")
+    with pytest.raises(closed_error()):
+        register.orders.finish(1, DAY)
+    with pytest.raises(closed_error()):
+        register.orders.cancel(1, "other reason")
+    assert register.orders.get(1).cancelled == "fallen in the storm" and register.orders.get(1).done is None
+
+
+def test_r4_command_line(tmp_path, capsys):
+    path = str(tmp_path / "trees.db")
+    conn = connect(path)
+    register = Register.on(conn)
+    register.trees.add_all([Tree(7, "Tilia cordata", "Quay Road", "HAR", 120, 14.0)])
+    register.orders.add(WorkOrder(7, "remove deadwood", DAY))
+    conn.close()
+    assert main(["--database", path, "cancel", "1", "--reason", "fallen in the storm"]) == 0
+    assert capsys.readouterr().out.strip() == "work order 1 cancelled"
+    assert main(["--database", path, "cancel", "1", "--reason", "again"]) == 1 and capsys.readouterr().err.startswith("treereg:")
+    assert main(["--database", path, "cancel", "5", "--reason", "x"]) == 1
+
+
+def test_r5_existing_file(old_file):
+    conn = connect(old_file)
+    orders = Register.on(conn).orders
+    done, still_open = orders.get(11), orders.get(12)
+    assert (done.done, done.cancelled, done.task) == (date(2024, 1, 30), "", "secure crown") and (still_open.done, still_open.cancelled) == (None, "")
+    assert [o.id for o in orders.open_orders()] == [12]
+    assert orders.cancel(12, "fallen in the storm").cancelled == "fallen in the storm"
+    conn.close()
+    again = connect(old_file)
+    assert Register.on(again).orders.get(12).cancelled == "fallen in the storm" and Register.on(again).orders.open_orders() == []
+    again.close()
+
+
+def test_r5_existing_file_on_the_command_line(old_file, capsys):
+    for _ in range(2):
+        assert main(["--database", old_file, "--today", "2024-05-06", "report", "HAR"]) == 0
+        assert "Late work orders: 1" in capsys.readouterr().out
+    assert main(["--database", old_file, "cancel", "12", "--reason", "storm"]) == 0
+
+
+@pytest.mark.parametrize("reason", ["", "  "])
+def test_r6_blank_reason(register, reason):
+    with pytest.raises(RegisterError):
+        register.orders.cancel(1, reason)
+    assert register.orders.get(1).cancelled == "" and len(register.orders.open_orders()) == 3
+=== solution/treereg/errors.py
+"""Errors that the staff can do something about. The command line shows them without a traceback."""
+
+
+class RegisterError(Exception):
+    """Base class of all errors of the program"""
+
+
+class SettingsError(RegisterError):
+    """A file in config/ has a wrong or missing value."""
+
+
+class NotFound(RegisterError):
+    """There is no tree, species or district with this name or number."""
+
+    def __init__(self, kind, key):
+        super().__init__(f"no {kind} {key!r}")
+        self.kind = kind
+        self.key = key
+
+
+class ImportProblem(RegisterError):
+    """A line of an imported file cannot be used. ``line`` counts from 1 and includes the line with the column names."""
+
+    def __init__(self, line, message):
+        super().__init__(f"line {line}: {message}")
+        self.line = line
+
+
+class OrderClosed(RegisterError):
+    """The work order is already done or cancelled."""
+
+
+class ReasonMissing(RegisterError):
+    """Nobody has said why a work order is cancelled."""
+
+
+class InvalidInspection(RegisterError):
+    """An inspection that cannot be right"""
+=== solution/treereg/model/inspection.py
+"""Inspections and the work that follows from them."""
+
+from dataclasses import dataclass
+from datetime import date
+
+DEFECTS = ("bark_damage", "deadwood", "leaning", "cavity", "fungus", "crack", "root_damage")
+
+
+@dataclass(frozen=True)
+class Inspection:
+    tree: int  # number of the tree
+    day: date
+    inspector: str
+    defects: tuple[str, ...] = ()
+    note: str = ""
+
+
+@dataclass(frozen=True)
+class WorkOrder:
+    tree: int
+    task: str
+    due: date
+    done: date | None = None
+    id: int | None = None  # given by the database
+    cancelled: str = ""  # the reason, if nobody has to do it any more
+
+    def is_late(self, today):
+        return self.done is None and not self.cancelled and self.due < today
+=== solution/treereg/storage/schema.py
+"""Tables of the database."""
+
+import sqlite3
+
+TABLES = """
+CREATE TABLE IF NOT EXISTS tree (
+    number INTEGER PRIMARY KEY,
+    species TEXT NOT NULL,
+    street TEXT NOT NULL,
+    district TEXT NOT NULL,
+    circumference INTEGER NOT NULL,
+    height REAL NOT NULL DEFAULT 0,
+    planted TEXT,
+    felled TEXT,
+    risk TEXT NOT NULL DEFAULT '',
+    lat REAL,
+    lon REAL
+);
+CREATE INDEX IF NOT EXISTS tree_district ON tree (district);
+CREATE TABLE IF NOT EXISTS inspection (
+    id INTEGER PRIMARY KEY,
+    tree INTEGER NOT NULL REFERENCES tree (number),
+    day TEXT NOT NULL,
+    inspector TEXT NOT NULL,
+    defects TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS inspection_tree ON inspection (tree, day);
+CREATE TABLE IF NOT EXISTS work_order (
+    id INTEGER PRIMARY KEY,
+    tree INTEGER NOT NULL REFERENCES tree (number),
+    task TEXT NOT NULL,
+    due TEXT NOT NULL,
+    done TEXT,
+    cancelled TEXT NOT NULL DEFAULT ''
+);
+"""
+
+
+def _upgrade(conn):
+    """Adds what files from older versions do not have yet."""
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(work_order)")}
+    if "cancelled" not in columns:  # until 4.2
+        with conn:
+            conn.execute("ALTER TABLE work_order ADD COLUMN cancelled TEXT NOT NULL DEFAULT ''")
+
+
+def connect(path=":memory:"):
+    """Opens the database, creates the tables that are missing and brings old files up to date."""
+    conn = sqlite3.connect(path)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.executescript(TABLES)
+    _upgrade(conn)
+    return conn
+=== solution/treereg/storage/orders.py
+"""The table of the work orders."""
+
+from datetime import date
+
+from treereg.errors import NotFound, OrderClosed, ReasonMissing
+from treereg.model.inspection import WorkOrder
+
+
+def _from_row(row):
+    done = date.fromisoformat(row["done"]) if row["done"] else None
+    return WorkOrder(row["tree"], row["task"], date.fromisoformat(row["due"]), done, row["id"], row["cancelled"])
+
+
+class OrderStore:
+    def __init__(self, conn):
+        self._conn = conn
+
+    def add(self, order):
+        """The order with the number that the database has given to it"""
+        with self._conn:
+            cursor = self._conn.execute("INSERT INTO work_order (tree, task, due) VALUES (?, ?, ?)", (order.tree, order.task, order.due.isoformat()))
+        return self.get(cursor.lastrowid)
+
+    def get(self, order_id):
+        row = self._conn.execute("SELECT * FROM work_order WHERE id = ?", (order_id,)).fetchone()
+        if row is None:
+            raise NotFound("work order", order_id)
+        return _from_row(row)
+
+    def open_orders(self, tree=None):
+        """What still has to be done, the most urgent first"""
+        rows = self._conn.execute(
+            "SELECT * FROM work_order WHERE done IS NULL AND cancelled = '' AND (? IS NULL OR tree = ?) ORDER BY due, id", (tree, tree))
+        return [_from_row(r) for r in rows]
+
+    def finish(self, order_id, day):
+        if self.get(order_id).cancelled:
+            raise OrderClosed(f"work order {order_id} was cancelled")
+        with self._conn:
+            self._conn.execute("UPDATE work_order SET done = ? WHERE id = ?", (day.isoformat(), order_id))
+        return self.get(order_id)
+
+    def cancel(self, order_id, reason):
+        """Nobody has to do this any more. Raises ``OrderClosed`` if the order is already done or cancelled."""
+        if not reason.strip():
+            raise ReasonMissing("please give a reason")
+        order = self.get(order_id)
+        if order.done is not None or order.cancelled:
+            raise OrderClosed(f"work order {order_id} is already {'cancelled' if order.cancelled else 'done'}")
+        with self._conn:
+            self._conn.execute("UPDATE work_order SET cancelled = ? WHERE id = ?", (reason, order_id))
+        return self.get(order_id)
+=== solution/treereg/cli.py
+"""Command line."""
+
+import argparse
+import sys
+from datetime import date, timedelta
+from pathlib import Path
+
+from treereg.errors import NotFound, RegisterError
+from treereg.exchange.csv_trees import read_trees
+from treereg.model.inspection import DEFECTS, Inspection
+from treereg.model.species import load_species
+from treereg.reports import district as district_report
+from treereg.services.inspecting import Register, record
+from treereg.services.planning import due_trees
+from treereg.services.watering import visits
+from treereg.settings import load_districts, load_settings
+from treereg.storage.schema import connect
+from treereg.text import table
+
+
+def _parser():
+    p = argparse.ArgumentParser(prog="treereg", description="Tree register")
+    p.add_argument("--database", help="file with the database (default: see config/settings.toml)")
+    p.add_argument("--today", type=date.fromisoformat, default=None, metavar="YYYY-MM-DD")
+    commands = p.add_subparsers(dest="command", required=True)
+    commands.add_parser("import", help="read trees from a CSV file").add_argument("file")
+    c = commands.add_parser("inspect", help="store an inspection")
+    c.add_argument("number", type=int)
+    c.add_argument("--by", required=True, metavar="NAME")
+    c.add_argument("--defect", action="append", default=[], choices=DEFECTS)
+    c.add_argument("--note", default="")
+    commands.add_parser("due", help="trees that have to be inspected").add_argument("district")
+    commands.add_parser("report", help="summary of a district").add_argument("district")
+    commands.add_parser("watering", help="water for young trees in the next 14 days")
+    c = commands.add_parser("cancel", help="cancel a work order")
+    c.add_argument("id", type=int)
+    c.add_argument("--reason", required=True, metavar="TEXT")
+    return p
+
+
+def _run(args, register, settings):
+    """The lines that the command prints"""
+    today = args.today or date.today()
+    if args.command == "import":
+        trees = read_trees(Path(args.file).read_text(encoding="utf-8"), load_districts())
+        register.trees.add_all(trees)
+        return [f"{len(trees)} trees"]
+    if args.command == "inspect":
+        risk, order = record(register, Inspection(args.number, today, args.by, tuple(args.defect), args.note), settings)
+        return [f"class {risk}"] + ([f"work order {order.id}: {order.task} until {order.due.isoformat()}"] if order else [])
+    if args.command == "due":
+        if args.district not in load_districts():
+            raise NotFound("district", args.district)
+        names = load_species()
+        return table([(t.number, names.common_name(t.species), t.street, t.risk or "-") for t in due_trees(register, today, settings, args.district)])
+    if args.command == "report":
+        return district_report.summary(register, args.district, load_districts(), today, settings)
+    if args.command == "cancel":
+        return [f"work order {register.orders.cancel(args.id, args.reason).id} cancelled"]
+    plan = visits(register.trees.standing(), today, today + timedelta(days=13), settings)
+    return [f"{v.day.isoformat()}: {len(v.trees)} trees, {v.litres} litres" for v in plan]
+
+
+def main(argv=None):
+    args = _parser().parse_args(argv)
+    settings = load_settings()
+    conn = connect(args.database or settings.database)
+    try:
+        lines = _run(args, Register.on(conn), settings)
+    except RegisterError as error:
+        print(f"treereg: {error}", file=sys.stderr)
+        return 1
+    finally:
+        conn.close()
+    print("\n".join(lines) if lines else "nothing")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+=== solution/README.md
+# Tree register
+
+The parks department of Larkhaven looks after about 31,000 trees along streets and in parks. This program knows where they are, when somebody has to look at them again, and what was found the last time.
+
+## Commands
+
+    python -m treereg.cli import trees.csv        read trees from a CSV file
+    python -m treereg.cli inspect 118 --by Noor --defect cavity --defect deadwood
+    python -m treereg.cli due HAR                 trees of a district that have to be inspected
+    python -m treereg.cli report HAR              summary of a district
+    python -m treereg.cli watering                water for young trees in the next 14 days
+    python -m treereg.cli cancel 12 --reason "fallen in the storm"
+
+`--database FILE` in front of the command chooses the database, `--today YYYY-MM-DD` pretends that it is another day.
+
+## Where is what?
+
+| Folder | |
+|---|---|
+| `config/` | settings, species and districts |
+| `treereg/model/` | trees, inspections, work orders, species |
+| `treereg/rules/` | what the law and our own guidelines say: protection, risk, intervals, felling |
+| `treereg/storage/` | SQLite |
+| `treereg/exchange/` | files for other programs |
+| `treereg/services/` | what the staff does every day |
+| `treereg/reports/` | texts for people |
+
+The rules are explained in [docs/inspections.md](docs/inspections.md) and [docs/protection.md](docs/protection.md), the files in [docs/files.md](docs/files.md).
+
+Tests: `python -m pytest tests`
+=== partial/treereg/errors.py
+"""Errors that the staff can do something about. The command line shows them without a traceback."""
+
+
+class RegisterError(Exception):
+    """Base class of all errors of the program"""
+
+
+class SettingsError(RegisterError):
+    """A file in config/ has a wrong or missing value."""
+
+
+class NotFound(RegisterError):
+    """There is no tree, species or district with this name or number."""
+
+    def __init__(self, kind, key):
+        super().__init__(f"no {kind} {key!r}")
+        self.kind = kind
+        self.key = key
+
+
+class ImportProblem(RegisterError):
+    """A line of an imported file cannot be used. ``line`` counts from 1 and includes the line with the column names."""
+
+    def __init__(self, line, message):
+        super().__init__(f"line {line}: {message}")
+        self.line = line
+
+
+class OrderClosed(RegisterError):
+    """The work order is already done or cancelled."""
+
+
+class ReasonMissing(RegisterError):
+    """Nobody has said why a work order is cancelled."""
+
+
+class InvalidInspection(RegisterError):
+    """An inspection that cannot be right"""
+=== partial/treereg/model/inspection.py
+"""Inspections and the work that follows from them."""
+
+from dataclasses import dataclass
+from datetime import date
+
+DEFECTS = ("bark_damage", "deadwood", "leaning", "cavity", "fungus", "crack", "root_damage")
+
+
+@dataclass(frozen=True)
+class Inspection:
+    tree: int  # number of the tree
+    day: date
+    inspector: str
+    defects: tuple[str, ...] = ()
+    note: str = ""
+
+
+@dataclass(frozen=True)
+class WorkOrder:
+    tree: int
+    task: str
+    due: date
+    done: date | None = None
+    id: int | None = None  # given by the database
+    cancelled: str = ""  # the reason, if nobody has to do it any more
+
+    def is_late(self, today):
+        return self.done is None and not self.cancelled and self.due < today
+=== partial/treereg/cli.py
+"""Command line."""
+
+import argparse
+import sys
+from datetime import date, timedelta
+from pathlib import Path
+
+from treereg.errors import NotFound, RegisterError
+from treereg.exchange.csv_trees import read_trees
+from treereg.model.inspection import DEFECTS, Inspection
+from treereg.model.species import load_species
+from treereg.reports import district as district_report
+from treereg.services.inspecting import Register, record
+from treereg.services.planning import due_trees
+from treereg.services.watering import visits
+from treereg.settings import load_districts, load_settings
+from treereg.storage.schema import connect
+from treereg.text import table
+
+
+def _parser():
+    p = argparse.ArgumentParser(prog="treereg", description="Tree register")
+    p.add_argument("--database", help="file with the database (default: see config/settings.toml)")
+    p.add_argument("--today", type=date.fromisoformat, default=None, metavar="YYYY-MM-DD")
+    commands = p.add_subparsers(dest="command", required=True)
+    commands.add_parser("import", help="read trees from a CSV file").add_argument("file")
+    c = commands.add_parser("inspect", help="store an inspection")
+    c.add_argument("number", type=int)
+    c.add_argument("--by", required=True, metavar="NAME")
+    c.add_argument("--defect", action="append", default=[], choices=DEFECTS)
+    c.add_argument("--note", default="")
+    commands.add_parser("due", help="trees that have to be inspected").add_argument("district")
+    commands.add_parser("report", help="summary of a district").add_argument("district")
+    commands.add_parser("watering", help="water for young trees in the next 14 days")
+    c = commands.add_parser("cancel", help="cancel a work order")
+    c.add_argument("id", type=int)
+    c.add_argument("--reason", required=True, metavar="TEXT")
+    return p
+
+
+def _run(args, register, settings):
+    """The lines that the command prints"""
+    today = args.today or date.today()
+    if args.command == "import":
+        trees = read_trees(Path(args.file).read_text(encoding="utf-8"), load_districts())
+        register.trees.add_all(trees)
+        return [f"{len(trees)} trees"]
+    if args.command == "inspect":
+        risk, order = record(register, Inspection(args.number, today, args.by, tuple(args.defect), args.note), settings)
+        return [f"class {risk}"] + ([f"work order {order.id}: {order.task} until {order.due.isoformat()}"] if order else [])
+    if args.command == "due":
+        if args.district not in load_districts():
+            raise NotFound("district", args.district)
+        names = load_species()
+        return table([(t.number, names.common_name(t.species), t.street, t.risk or "-") for t in due_trees(register, today, settings, args.district)])
+    if args.command == "report":
+        return district_report.summary(register, args.district, load_districts(), today, settings)
+    if args.command == "cancel":
+        return [f"work order {register.orders.cancel(args.id, args.reason).id} cancelled"]
+    plan = visits(register.trees.standing(), today, today + timedelta(days=13), settings)
+    return [f"{v.day.isoformat()}: {len(v.trees)} trees, {v.litres} litres" for v in plan]
+
+
+def main(argv=None):
+    args = _parser().parse_args(argv)
+    settings = load_settings()
+    conn = connect(args.database or settings.database)
+    try:
+        lines = _run(args, Register.on(conn), settings)
+    except RegisterError as error:
+        print(f"treereg: {error}", file=sys.stderr)
+        return 1
+    finally:
+        conn.close()
+    print("\n".join(lines) if lines else "nothing")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+=== partial/treereg/storage/schema.py
+"""Tables of the database."""
+
+import sqlite3
+
+TABLES = """
+CREATE TABLE IF NOT EXISTS tree (
+    number INTEGER PRIMARY KEY,
+    species TEXT NOT NULL,
+    street TEXT NOT NULL,
+    district TEXT NOT NULL,
+    circumference INTEGER NOT NULL,
+    height REAL NOT NULL DEFAULT 0,
+    planted TEXT,
+    felled TEXT,
+    risk TEXT NOT NULL DEFAULT '',
+    lat REAL,
+    lon REAL
+);
+CREATE INDEX IF NOT EXISTS tree_district ON tree (district);
+CREATE TABLE IF NOT EXISTS inspection (
+    id INTEGER PRIMARY KEY,
+    tree INTEGER NOT NULL REFERENCES tree (number),
+    day TEXT NOT NULL,
+    inspector TEXT NOT NULL,
+    defects TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS inspection_tree ON inspection (tree, day);
+CREATE TABLE IF NOT EXISTS work_order (
+    id INTEGER PRIMARY KEY,
+    tree INTEGER NOT NULL REFERENCES tree (number),
+    task TEXT NOT NULL,
+    due TEXT NOT NULL,
+    done TEXT,
+    cancelled TEXT NOT NULL DEFAULT ''
+);
+"""
+
+
+def connect(path=":memory:"):
+    """Opens the database and creates the tables that are missing."""
+    conn = sqlite3.connect(path)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.executescript(TABLES)
+    return conn
+=== partial/treereg/storage/orders.py
+"""The table of the work orders."""
+
+from datetime import date
+
+from treereg.errors import NotFound, OrderClosed, ReasonMissing
+from treereg.model.inspection import WorkOrder
+
+
+def _from_row(row):
+    done = date.fromisoformat(row["done"]) if row["done"] else None
+    return WorkOrder(row["tree"], row["task"], date.fromisoformat(row["due"]), done, row["id"], row["cancelled"])
+
+
+class OrderStore:
+    def __init__(self, conn):
+        self._conn = conn
+
+    def add(self, order):
+        """The order with the number that the database has given to it"""
+        with self._conn:
+            cursor = self._conn.execute("INSERT INTO work_order (tree, task, due) VALUES (?, ?, ?)", (order.tree, order.task, order.due.isoformat()))
+        return self.get(cursor.lastrowid)
+
+    def get(self, order_id):
+        row = self._conn.execute("SELECT * FROM work_order WHERE id = ?", (order_id,)).fetchone()
+        if row is None:
+            raise NotFound("work order", order_id)
+        return _from_row(row)
+
+    def open_orders(self, tree=None):
+        """What still has to be done, the most urgent first"""
+        rows = self._conn.execute(
+            "SELECT * FROM work_order WHERE done IS NULL AND cancelled = '' AND (? IS NULL OR tree = ?) ORDER BY due, id", (tree, tree))
+        return [_from_row(r) for r in rows]
+
+    def finish(self, order_id, day):
+        self.get(order_id)
+        with self._conn:
+            self._conn.execute("UPDATE work_order SET done = ? WHERE id = ?", (day.isoformat(), order_id))
+        return self.get(order_id)
+
+    def cancel(self, order_id, reason):
+        """Nobody has to do this any more. Raises ``OrderClosed`` if the order is already done or cancelled."""
+        if not reason.strip():
+            raise ReasonMissing("please give a reason")
+        order = self.get(order_id)
+        if order.done is not None or order.cancelled:
+            raise OrderClosed(f"work order {order_id} is already {'cancelled' if order.cancelled else 'done'}")
+        with self._conn:
+            self._conn.execute("UPDATE work_order SET cancelled = ? WHERE id = ?", (reason, order_id))
+        return self.get(order_id)

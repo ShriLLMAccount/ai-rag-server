@@ -1,0 +1,269 @@
++++
+id = "v-05"
+category = "numerical calculation with rounding rules"
+kind = "feature"
+size = "small"
+request = """
+Our music school sells instruments on instalments, and up to now the contract simply ignores the interest. Please write `schedule(price, instalment, rate)` in musicschool/instalments.py. Amounts are whole cents; `rate` is the interest in percent per year, as a text ("4.8") or a whole number (6). It returns a list with one `Payment(month, interest, amount, rest)` for each month, beginning with month 1:
+
+- The interest of a month is what is still owed at its beginning * rate / 100 / 12, rounded to whole cents; exactly half a cent is rounded up.
+- It is added to the debt, then the instalment is paid. `rest` is what is owed after that.
+- In the last month only the money that is still owed is paid, so that `rest` ends with exactly 0.
+- If the instalment is not higher than the interest of the first month, the debt never gets smaller. That is a `ValueError`.
+- A rate of 0 is possible.
+
+Then use it in `contract`. The line about the payments shall look like this, with the number of all payments, the last amount and the sum of the interest:
+
+    12 payments of 50.00 EUR, the last one 17.35 EUR, interest 12.35 EUR
+"""
+scope = ["musicschool/instalments.py", "musicschool/contract.py", "tests/test_contract.py", "tests/test_instalments.py"]
+partial_fails = ["R1"]
+
+[[requirement]]
+id = "R1"
+quote = "rounded to whole cents; exactly half a cent is rounded up"
+
+[[requirement]]
+id = "R2"
+quote = "In the last month only the money that is still owed is paid, so that `rest` ends with exactly 0."
+
+[[requirement]]
+id = "R3"
+quote = "If the instalment is not higher than the interest of the first month, the debt never gets smaller. That is a `ValueError`."
+
+[[requirement]]
+id = "R4"
+quote = "A rate of 0 is possible."
+
+[[requirement]]
+id = "R5"
+quote = "with the number of all payments, the last amount and the sum of the interest"
++++
+=== project/musicschool/__init__.py
+=== project/musicschool/instalments.py
+"""Paying for an instrument in monthly instalments. All amounts are whole cents."""
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Payment:
+    month: int
+    interest: int
+    amount: int
+    rest: int
+
+
+def number_of_payments(price, instalment):
+    """How many months does it take without interest?"""
+    return -(-price // instalment)
+=== project/musicschool/contract.py
+"""The contract that the parents sign."""
+
+from musicschool.instalments import number_of_payments
+
+
+def euros(cents):
+    return f"{cents // 100}.{cents % 100:02d} EUR"
+
+
+def contract(instrument, price, instalment, rate, student):
+    """The text of the contract"""
+    lines = [
+        f"{student} buys the {instrument} of the music school for {euros(price)}.",
+        f"Interest rate: {rate} % per year",
+        f"{number_of_payments(price, instalment)} payments of {euros(instalment)}",
+        "The instrument belongs to the school until the last payment.",
+    ]
+    return "\n".join(lines)
+=== project/tests/test_contract.py
+from musicschool.contract import contract, euros
+from musicschool.instalments import number_of_payments
+
+
+def test_euros():
+    assert euros(1705) == "17.05 EUR"
+
+
+def test_number_of_payments():
+    assert number_of_payments(60000, 5000) == 12 and number_of_payments(60001, 5000) == 13
+
+
+def test_contract():
+    lines = contract("cello", 60000, 5000, "4.8", "Mina Roy").splitlines()
+    assert lines[0] == "Mina Roy buys the cello of the music school for 600.00 EUR." and lines[1] == "Interest rate: 4.8 % per year"
+    assert "payments of 50.00 EUR" in lines[2] and len(lines) == 4
+=== hidden/test_accept.py
+import signal
+
+import pytest
+
+from musicschool.contract import contract
+from musicschool.instalments import Payment, schedule
+
+
+@pytest.fixture(autouse=True)
+def not_for_ever():
+    """A debt that never gets smaller must not keep the tests busy."""
+    def stop(*_):
+        raise TimeoutError("the calculation does not end")
+
+    signal.signal(signal.SIGALRM, stop)
+    signal.setitimer(signal.ITIMER_REAL, 1.5)
+    yield
+    signal.setitimer(signal.ITIMER_REAL, 0)
+
+
+def test_r1_half_a_cent():
+    # 6 % a year: 0.5 % a month. 100 cents -> 0.5, 500 -> 2.5, 12100 -> 60.5
+    assert [schedule(p, 5000, 6)[0].interest for p in (100, 500, 12100, 12099, 12300)] == [1, 3, 61, 60, 62]
+
+
+def test_r1_rate_as_text():
+    # 4.8 % a year: 0.4 % a month. 625 cents -> 2.5, 5375 -> 21.5
+    assert [schedule(p, 5000, "4.8")[0].interest for p in (625, 5375, 60000, 624)] == [3, 22, 240, 2]
+
+
+def test_r2_all_rows():
+    assert schedule(10000, 4000, "12") == [Payment(1, 100, 4000, 6100), Payment(2, 61, 4000, 2161), Payment(3, 22, 2183, 0)]
+
+
+@pytest.mark.parametrize(("price", "instalment", "rate"), [(60000, 5000, "4.8"), (123457, 3999, "7.25"), (100, 5000, 6), (99999, 8333, "3")])
+def test_r2_sums(price, instalment, rate):
+    rows = schedule(price, instalment, rate)
+    assert rows[-1].rest == 0 and all(r.rest > 0 for r in rows[:-1]) and [r.month for r in rows] == list(range(1, len(rows) + 1))
+    assert all(r.amount == instalment for r in rows[:-1]) and 0 < rows[-1].amount <= instalment
+    assert sum(r.amount for r in rows) == price + sum(r.interest for r in rows)
+
+
+def test_r2_last_payment_can_be_a_full_one():
+    assert schedule(9900, 9999, 12) == [Payment(1, 99, 9999, 0)]
+
+
+def test_r3_debt_never_gets_smaller():
+    for instalment in (300, 299, 1):
+        with pytest.raises(ValueError):
+            schedule(60000, instalment, 6)
+    assert schedule(60000, 5000, 6)[0].rest == 55300
+
+
+def test_r4_without_interest():
+    for rate in (0, "0"):
+        assert schedule(1000, 400, rate) == [Payment(1, 0, 400, 600), Payment(2, 0, 400, 200), Payment(3, 0, 200, 0)]
+
+
+def test_r5_contract():
+    rows = schedule(60000, 5000, "4.8")
+    lines = contract("cello", 60000, 5000, "4.8", "Mina Roy").splitlines()
+    last, interest = rows[-1].amount, sum(r.interest for r in rows)
+    assert lines[2] == f"{len(rows)} payments of 50.00 EUR, the last one {last // 100}.{last % 100:02d} EUR, interest {interest // 100}.{interest % 100:02d} EUR"
+    assert contract("flute", 10000, 4000, 12, "Leo").splitlines()[2] == "3 payments of 40.00 EUR, the last one 21.83 EUR, interest 1.83 EUR"
+=== solution/musicschool/instalments.py
+"""Paying for an instrument in monthly instalments. All amounts are whole cents."""
+
+from dataclasses import dataclass
+from fractions import Fraction
+
+
+@dataclass(frozen=True)
+class Payment:
+    month: int
+    interest: int
+    amount: int
+    rest: int
+
+
+def number_of_payments(price, instalment):
+    """How many months does it take without interest?"""
+    return -(-price // instalment)
+
+
+def schedule(price, instalment, rate):
+    """One ``Payment`` for each month until nothing is owed any more. ``rate``: percent per year, for example ``"4.8"``"""
+    monthly = Fraction(rate) / 1200
+    payments = []
+    rest = price
+    while rest > 0:
+        interest = int(rest * monthly + Fraction(1, 2))
+        if instalment <= interest:
+            raise ValueError("the instalment does not even pay the interest")
+        amount = min(instalment, rest + interest)
+        rest += interest - amount
+        payments.append(Payment(len(payments) + 1, interest, amount, rest))
+    return payments
+=== solution/musicschool/contract.py
+"""The contract that the parents sign."""
+
+from musicschool.instalments import schedule
+
+
+def euros(cents):
+    return f"{cents // 100}.{cents % 100:02d} EUR"
+
+
+def contract(instrument, price, instalment, rate, student):
+    """The text of the contract"""
+    payments = schedule(price, instalment, rate)
+    interest = sum(p.interest for p in payments)
+    lines = [
+        f"{student} buys the {instrument} of the music school for {euros(price)}.",
+        f"Interest rate: {rate} % per year",
+        f"{len(payments)} payments of {euros(instalment)}, the last one {euros(payments[-1].amount)}, interest {euros(interest)}",
+        "The instrument belongs to the school until the last payment.",
+    ]
+    return "\n".join(lines)
+=== partial/musicschool/contract.py
+"""The contract that the parents sign."""
+
+from musicschool.instalments import schedule
+
+
+def euros(cents):
+    return f"{cents // 100}.{cents % 100:02d} EUR"
+
+
+def contract(instrument, price, instalment, rate, student):
+    """The text of the contract"""
+    payments = schedule(price, instalment, rate)
+    interest = sum(p.interest for p in payments)
+    lines = [
+        f"{student} buys the {instrument} of the music school for {euros(price)}.",
+        f"Interest rate: {rate} % per year",
+        f"{len(payments)} payments of {euros(instalment)}, the last one {euros(payments[-1].amount)}, interest {euros(interest)}",
+        "The instrument belongs to the school until the last payment.",
+    ]
+    return "\n".join(lines)
+=== partial/musicschool/instalments.py
+"""Paying for an instrument in monthly instalments. All amounts are whole cents."""
+
+from dataclasses import dataclass
+from decimal import Decimal
+
+
+@dataclass(frozen=True)
+class Payment:
+    month: int
+    interest: int
+    amount: int
+    rest: int
+
+
+def number_of_payments(price, instalment):
+    """How many months does it take without interest?"""
+    return -(-price // instalment)
+
+
+def schedule(price, instalment, rate):
+    """One ``Payment`` for each month"""
+    result = []
+    rest = price
+    month = 0
+    while rest:
+        month += 1
+        interest = round(rest * Decimal(rate) / 100 / 12)
+        if interest >= instalment:
+            raise ValueError("the instalment is too small")
+        amount = min(instalment, rest + interest)
+        rest = rest + interest - amount
+        result.append(Payment(month, interest, amount, rest))
+    return result
