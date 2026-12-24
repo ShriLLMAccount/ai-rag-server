@@ -308,12 +308,15 @@ async def test_another_write_succeeds_while_a_hostile_text_is_read(h: Harness) -
 LOOP = "\n\ndef test_r3_more():\n    # the same again and again\n    assert discounted(200, 10) == 180\n"
 
 
-@pytest.mark.parametrize("text", ["ab" * 3000, "x = 1\n" * 900, LOOP * 60, "a line that is a little longer than most\n" * 100])
+SIX = "".join(f"    assert result[{i}][0] == '{m}'\n    assert result[{i}][1] == '{n}'\n" for i, (m, n) in enumerate([("gold", "Anna"), ("silver", "Bea"), ("bronze", "Cleo")]))  # seen with a real model
+
+
+@pytest.mark.parametrize("text", ["ab" * 3000, "x = 1\n" * 900, LOOP * 60, "a line that is a little longer than most\n" * 100, SIX * 8])
 def test_a_loop_is_recognised(text: str) -> None:
     assert repeats("Something useful before.\n" + text)
 
 
-@pytest.mark.parametrize("text", ["", "x = 1\n" * 50, "".join(f"case({i}, {i * 7})\n" for i in range(900)), " " * 5000, "-" * 200 + "\n" + "words and more words, " * 60])
+@pytest.mark.parametrize("text", ["", "x = 1\n" * 50, SIX * 3, "".join(f"case({i}, {i * 7})\n" for i in range(900)), " " * 5000, "-" * 200 + "\n" + "words and more words, " * 60])
 def test_long_lists_and_lines_are_no_loop(text: str) -> None:
     assert not repeats(text)
 

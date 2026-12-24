@@ -221,11 +221,11 @@ _TRAILING_COMMA = re.compile(r'"(?:[^"\\]|\\.)*+(?:"|\Z)|,(\s*+[}\]])', re.S)
 _ASKS = re.compile(r"<<<[ \t]*(?:FILE|EDIT|DELETE|CALL)\b|<{5,9}[ \t]*SEARCH\b")
 
 
-REPEATED = 3000  # characters at the end of an answer that are looked at for a loop
+REPEATED = 1500  # characters at the end of an answer that are looked at for a loop
 
 
 def repeats(text: str) -> bool:
-    """Does an answer end in a loop: the same lines ten times or more, over a length that no useful text has? Small and strongly
+    """Does an answer end in a loop: the same lines six times or more, over a length that no useful text has? Small and strongly
     compressed models do that until the limit of the answer is reached."""
     tail = text[-REPEATED:]
     if len(tail) < REPEATED or not re.search(r"\w", tail):
@@ -236,7 +236,7 @@ def repeats(text: str) -> bool:
             k = fail[k - 1]
         k += tail[i] == tail[k]
         fail[i] = k
-    return len(tail) - fail[-1] <= REPEATED // 10
+    return len(tail) - fail[-1] <= REPEATED // 6
 
 
 def strip_thinking(text: str) -> str:
