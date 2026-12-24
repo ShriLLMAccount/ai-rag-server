@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from airag.agent import acceptance, diagnosis, examples, prompts, strategy, testing
+from airag.agent import acceptance, diagnosis, examples, prompts, proposal, strategy, testing
 from airag.agent.protocol import parse_answer
 from airag.agent.repomap import folders
 from airag.agent.requirements import annotate, extract, pieces
@@ -293,6 +293,47 @@ def test_a_regression_with_a_certain_cause_names_it() -> None:
 )
 def test_a_name_that_the_program_gets_wrong_is_not_the_fault_of_a_test(message: str, where: str, slip: bool) -> None:
     assert diagnosis.slip(Failure("tests/test_a.py::test_r1_x", message=message, excerpt=message, where=where)) is slip
+
+
+@pytest.mark.parametrize(
+    ("text", "names"),
+    [
+        ("def f():\n    return _tree.genus\n", {"_tree"}),
+        ("import os\nX = 1\ndef f(a, *b, **c):\n    return [os, X, a, b, c, f, len(b)]\n", set()),
+        ("class A:\n    y = 1\n    z = y\n    def f(self):\n        return __class__, y\n", {"y"}),
+        ("def f():\n    global N\n    N = 1\ndef g():\n    return N\n", set()),
+        ("def f():\n    try:\n        pass\n    except OSError as e:\n        return e\n    return [q for q in range(3) if (w := q)], w\n", set()),
+        ("from x import *\nprint(y)\n", set()),
+        ("print(__file__, __name__)\n", set()),
+        ("match 1:\n    case [a, *b]:\n        print(a, b)\n", set()),
+        ("def f(:\n", set()),
+    ],
+)
+def test_names_that_nobody_defines_are_found_without_running_the_file(text: str, names: set[str]) -> None:
+    assert proposal.undefined(text) == names
+
+
+def test_a_new_undefined_name_is_sent_back_once_and_then_shown_to_the_person() -> None:
+    old = "def f(tree):\n    return gone\n"
+    new = "def f(tree):\n    return gone, _tree\n"
+
+    def look(before: str | None, told: bool = False) -> proposal.Checked:
+        return proposal.check([{"path": "a.py", "action": "write", "content": new}], lambda _: before, proposal.Boundaries([], [], 5, 500), told=told)
+
+    first = look(old)
+    assert first.errors == [f"a.py uses _tree without defining or importing it. {proposal.UNDEFINED}"], "what was missing before is not the change's fault"
+    again = look(old, told=True)
+    assert not again.errors and [w["code"] for w in again.warnings] == ["undefined"]
+    assert "_tree, gone" in look(None).errors[0]
+
+
+def test_lines_with_plus_and_minus_in_a_file_block_are_read_as_replacements() -> None:
+    block = "<<<FILE a.py\n*** Begin Patch\n@@ def f():\n x = 1\n-y = 2\n+y = 3\n \n@@\n-z = 1\n+z = 1\n*** End Patch\nFILE>>>\n"
+    ans = parse_answer(block)
+    assert ans.changes == [{"path": "a.py", "action": "edit", "edits": [("x = 1\ny = 2\n", "x = 1\ny = 3\n")]}] and ans.recovered
+    for other in ("@@\n+y = 3\n", "x = 1\n-y\n", "@@\nx = 1\n"):
+        assert parse_answer(f"<<<FILE a.py\n{other}FILE>>>\n").changes[0]["action"] == "write", other
+    assert parse_answer("<<<FILE a.diff\n@@\n-a\n+b\nFILE>>>\n").changes[0]["action"] == "write"
 
 
 def test_progress_is_judged_by_the_tests_not_by_their_number() -> None:

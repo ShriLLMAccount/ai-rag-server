@@ -97,6 +97,17 @@ async def test_from_the_points_of_the_task_to_evidence_for_each(h: Harness) -> N
     assert h.agent.list_runs(h.user)[0]["completion"] == {k: run["completion"][k] for k in ("level", "level_name", "text")} | {"confirmed": 0, "narrowed": False}
 
 
+async def test_a_task_that_is_done_already_ends_without_a_change(h: Harness) -> None:
+    files = {"calc/prices.py": f"def discounted(price, percent):\n{BODY}\n\ndef total(prices):\n    return sum(prices)\n"}
+    run, m = await ready(h, '<<<CALL report_done {"summary": "discounted does this already"}>>>', files=files)
+    asked = m.prompt_text(1)
+    assert "all of them pass before any change" in asked and "test_r3" not in asked, "it learns that they pass, not what they look at"
+    run = await h.go(run, command=COMMAND)  # the whole once more
+    assert run["state"] == "AWAITING_FINAL_APPROVAL" and len(m.requests) == 2, run["reason"]
+    assert run["completion"]["level"] not in ("verified", "failed")
+    assert [c["path"] for c in h.agent.engine.total_changes(h.agent.row(h.user, run["id"]))] == [ACC], "the program stays as it was"
+
+
 async def test_a_forgotten_point_is_found_and_named_to_the_model(h: Harness) -> None:
     run, m = await ready(h, HALF, REST)
     run = await h.go(run, **RUN)
@@ -189,12 +200,12 @@ async def test_a_blocker_about_the_tests_has_them_compared_with_the_task_before_
 
 
 async def test_after_a_correction_that_crashes_nobody_doubts_the_tests(h: Harness) -> None:
-    crash = change(BODY.replace("percent > 100", "percent > LIMIT"), "    return price - price * percent / 100\n")
+    crash = change(BODY.replace("percent > 100", "percent > price.limit"), "    return price - price * percent / 100\n")
     run, m = await ready(h, HALF, crash, REST)
     run = await h.go(await h.go(run, **RUN), **RUN)
     assert run["state"] == "AWAITING_PATCH_APPROVAL" and len(m.requests) == 4, run["reason"]
     asked = m.prompt_text(3)
-    assert "You check acceptance tests" not in asked and "taken back" in asked and "LIMIT" in asked
+    assert "You check acceptance tests" not in asked and "taken back" in asked and "limit" in asked
     run = await h.go(run, **RUN)
     assert run["state"] == "AWAITING_FINAL_APPROVAL" and run["completion"]["level"] == "verified"
 

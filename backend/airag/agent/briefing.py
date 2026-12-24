@@ -704,6 +704,11 @@ class Briefing:
                 p if p in graph.role else f"{p} (does not exist yet)" for p in named[:12]
             )
             step += ". Leave files that stay as they are out of your answer."
+        if result is None and item["role"] == "implementer" and len(others) == 1 and self._holds_already(run):
+            step += (
+                "\n\nTests were written from the task, and all of them pass before any change. So the program may already do what is asked for."
+                " Compare the points with the files. If nothing is missing, change nothing and answer only with a report_done line."
+            )
         if not shown and ov and result is None:
             step += "\n\nNo file could be told from the words of the task. Find the right one first: read or search with the lines described above."
         if made:
@@ -729,6 +734,11 @@ class Briefing:
             parts.append(lost)
         parts.append(Part("step", "Current step", step, required=True))
         return parts, targets
+
+    def _holds_already(self, run: dict[str, Any]) -> bool:
+        """Did every test that was written from the task pass before the change?"""
+        rows = self.db.query("SELECT before FROM agent_tests WHERE run_id=? AND status='active' AND origin='acceptance'", (run["id"],))
+        return bool(rows) and all(r["before"] == "passed" for r in rows)
 
     def _failing_points(self, run: dict[str, Any], result: testing.Result) -> list[str]:
         """The requirements whose tests fail, in the words of the task."""

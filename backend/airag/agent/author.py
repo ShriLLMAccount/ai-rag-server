@@ -253,7 +253,7 @@ class AcceptanceAuthor:
 
     def _propose(self, e: Engine, run: dict[str, Any], item: dict[str, Any], path: str, text: str, keys: list[str], answer: Answer | None) -> None:
         opts, limits = loads(run["options_json"], {}), loads(run["budget_json"], {})
-        checked = proposal.check([{"path": path, "action": "write", "content": text}], lambda p: e.patches.current_text(run["copy_id"], p), e._bounds(opts, limits))
+        checked = proposal.check([{"path": path, "action": "write", "content": text}], lambda p: e.patches.current_text(run["copy_id"], p), e._bounds(opts, limits), told=True)
         if checked.errors:
             self._without(e, run, item, "; ".join(checked.errors))
             return
@@ -310,7 +310,7 @@ class AcceptanceAuthor:
             task = "\n".join([run["request_text"], run["spec_text"], *(r["text"] for r in rows)])
             why = acceptance.problems(path, new, rows, task=task, defined=modules.defined, imported=modules.imported)
         if what and new != old and not why:
-            checked = proposal.check([{"path": path, "action": "write", "content": new}], lambda p: e.patches.current_text(run["copy_id"], p), e._bounds(opts, loads(run["budget_json"], {})))
+            checked = proposal.check([{"path": path, "action": "write", "content": new}], lambda p: e.patches.current_text(run["copy_id"], p), e._bounds(opts, loads(run["budget_json"], {})), told=True)
             why = checked.errors
             if not why:
                 e.evidence.mark_rechecked(run["id"], path, names, clear=True)

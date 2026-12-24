@@ -8,10 +8,12 @@ disappeared, limits. Errors go back to the model. Warnings do not stop a proposa
 from __future__ import annotations
 
 import ast
+import builtins
 import difflib
 import fnmatch
 import json
 import re
+import symtable
 import tomllib
 import unicodedata
 from collections import Counter
@@ -122,13 +124,15 @@ def check(
     *,
     expected_files: list[str] | None = None,
     insist: bool = False,
+    told: bool = False,
     already: dict[str, tuple[int, int]] | None = None,
     used_by: Callable[[str, str], list[str]] = lambda path, name: [],
 ) -> Checked:
     """Work out the new text of every file and look for problems.
 
     ``current(path)`` gives a file's text, or ``None``; it raises ``PatchError`` for binary files. ``insist``: the model was
-    told about dropped definitions and answered the same again, so a person decides. ``already``: lines added and removed by
+    told about dropped definitions and answered the same again, so a person decides. ``told``: the same for names that are
+    not defined. ``already``: lines added and removed by
     earlier changes of this run, per file, for the limits. ``used_by(path, name)``: other files that use a definition.
     """
     out = Checked()
@@ -183,7 +187,7 @@ def check(
         ):
             continue
         out.edits[path] = text
-        _look(path, before, text, out, insist, lambda n, p=path: [f for f in used_by(p, n) if f not in new])
+        _look(path, before, text, out, insist, told, lambda n, p=path: [f for f in used_by(p, n) if f not in new])
     if not out.edits and not out.errors:
         out.errors.append(IDENTICAL)
     _limits(old, out, bounds, already or {})
@@ -253,7 +257,31 @@ def _cost(a: list[str], b: list[str]) -> int:
     return sum(n * y[ln] for ln, n in x.items()) + len(a) + len(b)
 
 
-def _look(path: str, before: str | None, text: str | None, out: Checked, insist: bool, used_by: Callable[[str], list[str]]) -> None:
+UNDEFINED = "Define or import what is missing, or correct the name"
+
+
+def undefined(text: str) -> set[str]:
+    """Names that a Python file uses although neither the file nor Python defines them. Nothing is executed."""
+    try:
+        top = symtable.symtable(text, "file", "exec")
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return set()
+    if any(isinstance(n, ast.ImportFrom) and n.names[0].name == "*" for n in ast.walk(ast.parse(text))):
+        return set()  # nobody knows what that brings
+    known, used = set(dir(builtins)), set()
+    tables = [top]
+    while tables:
+        t = tables.pop()
+        tables += t.get_children()
+        for s in t.get_symbols():
+            if (t is top or s.is_declared_global()) and (s.is_assigned() or s.is_imported() or s.is_namespace()):
+                known.add(s.get_name())
+            if s.is_referenced() and (t is top or s.is_global()):
+                used.add(s.get_name())
+    return {n for n in used - known if not (n.startswith("__") and n.endswith("__"))}
+
+
+def _look(path: str, before: str | None, text: str | None, out: Checked, insist: bool, told: bool, used_by: Callable[[str], list[str]]) -> None:
     lang = language_of(path)
     if text is None:
         out.warn("deletes", f"{path} is deleted")
@@ -275,7 +303,13 @@ def _look(path: str, before: str | None, text: str | None, out: Checked, insist:
                 out.warn("syntax", f"{path} could not be parsed before and still cannot: {problem}")
             else:
                 out.errors.append(f"{path}: {problem}")
-        elif before is not None and role_of(path, lang) != "test":
+        elif lang == "python" and (unknown := sorted(undefined(text) - undefined(before or ""))):
+            what = f"{path} uses {', '.join(unknown[:6])} without defining or importing {'it' if len(unknown) == 1 else 'them'}"
+            if told:
+                out.warn("undefined", what)
+            else:
+                out.errors.append(f"{what}. {UNDEFINED}")
+        if not problem and before is not None and role_of(path, lang) != "test":
             had_names = _definitions(path, before)
             lost = had_names - _definitions(path, text)
             if not lost and (gone := _shrunk(before, text)):

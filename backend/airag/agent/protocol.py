@@ -19,7 +19,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from ..workspace.patches import EditBlock, change_blocks
+from ..workspace.patches import Edit, EditBlock, change_blocks
 
 MAX_ANSWER_CHARS = 600_000
 MAX_CALLS = 12
@@ -557,8 +557,35 @@ def _block(b: EditBlock, ans: Answer) -> None:
         ans.changes.append({"path": b.path, "action": "delete"})
     elif b.kind == "edit":
         ans.changes.append({"path": b.path, "action": "edit", "edits": b.edits})
+    elif edits := _as_patch(b.path, b.content):
+        ans.changes.append({"path": b.path, "action": "edit", "edits": edits})
+        ans.recovered.append(f"{b.path}: the answer gave lines with + and - instead of the complete file")
     else:
         ans.changes.append({"path": b.path, "action": "write", "content": b.content, "must_be_new": False})
+
+
+def _as_patch(path: str, content: str) -> list[Edit]:
+    """A FILE block that contains the lines of a patch (``@@``, then lines with a space, + or - in front): what to replace by what."""
+    lines = [ln for ln in content.rstrip("\n").split("\n") if not ln.startswith(("*** ", "\\ No newline"))]
+    while lines and (not lines[0].strip() or lines[0].startswith(("--- ", "+++ "))):
+        del lines[0]
+    if path.endswith((".diff", ".patch")) or not lines or not lines[0].startswith("@@") or any(ln and not ln.startswith((" ", "+", "-", "@@")) for ln in lines):
+        return []
+    parts: list[list[str]] = []
+    for ln in lines:
+        if ln.startswith("@@"):
+            parts.append([])
+        else:
+            parts[-1].append(ln or " ")
+    out: list[Edit] = []
+    for p in parts:
+        old, new = ("\n".join(ln[1:] for ln in p if ln[0] in keep) for keep in (" -", " +"))
+        if old == new:
+            continue
+        if not old.strip():
+            return []  # nobody knows where these lines belong
+        out.append((old, new))
+    return out
 
 
 # ---- what the model is told ----------------------------------------------------------------------------------------

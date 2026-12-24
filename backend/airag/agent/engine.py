@@ -1398,7 +1398,7 @@ class Engine:
         fixed = sum(p.tokens for p in built.included if p.required or p.ref in targets)
         served: dict[int, dict[str, str]] = {}  # which files an answer to the model contains, by its place in ``talk``
         bad, first_bad = 0, 0
-        insisted = guarded = doubted = said_more = False
+        insisted = unknown = guarded = doubted = said_more = False
         same = 0  # answers that contain the files exactly as they are
         for _turn in range(MAX_TURNS):
             fitted = self._fit(talk, size - fixed)
@@ -1446,6 +1446,7 @@ class Engine:
                     self._bounds(opts, limits),
                     expected_files=loads(item["files_json"], []),
                     insist=insisted,
+                    told=unknown,
                     already=already,
                     used_by=lambda p, name: self.briefing.used_by(run, p, name),
                 )
@@ -1469,6 +1470,7 @@ class Engine:
                     self._propose_patch(run, item, ans, checked)
                     return
                 insisted = insisted or any("no longer contains" in e for e in checked.errors)
+                unknown = unknown or any(proposal.UNDEFINED in e for e in checked.errors)
                 if checked.errors == [proposal.IDENTICAL]:
                     same += 1
                     if same > 1:

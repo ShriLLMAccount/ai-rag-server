@@ -147,3 +147,13 @@ RC6 at `e6fbc04`: d-09 wrong (2 of 3 requirements; times over one hour in one of
 
 * In d-09 RC6 called one single requirement "verified" that is not met ("the texts must stay as they are, for long pieces too"): the approved tests contain no such long case in that text. This is limit 7 of [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md).
 * In d-11 a correction used a name that does not exist. RC6 took it back, which was right, but also had the *tests* compared with the task, which cost 5,000 tokens. A wrong name inside the program is no longer a reason to doubt a test.
+
+## 2026-12-24, 21:45 UTC: d-13 and d-15, three corrections
+
+RC6 at `e6fbc04`: d-13 wrong (both requirements are met, but the program did that already and was changed needlessly; RC6 says "not verified"), d-15 wrong (3 of 5, says "partly", 22,496 tokens).
+
+* **A task that is done already** (d-13): all tests written from the task passed before the change, and the author of the change was not told. Now it is told (only that they pass, not what they look at) and may answer that nothing is missing.
+* **Names that nobody defines** (d-15): the change used `_tree`, which does not exist. RC6 found that only by running tests, and one of them was later dropped, so the mistake stayed in the program. A name that a change uses for the first time and that neither the file nor Python defines is now sent back once *before* anything runs; after that a person sees a warning. Nothing is executed for this. In 5,488 real files the check finds something in 47 (names that are made at run time, or old mistakes); only new ones count, so that is bearable.
+* **Patches in a FILE block** (d-15): one answer contained lines with + and - instead of the complete file. They are now read as replacements, with the same exact comparison as an EDIT block.
+
+These are corrections for general weaknesses; no text of a benchmark task is used in the application.
