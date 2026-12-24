@@ -520,6 +520,8 @@ class Briefing:
         out += [p for p in done if p in graph.role]
         hidden = self.evidence.from_task(run["id"])
         if not out and not named:
+            if trail := self.trail(run, item, graph, None, None)[0]:
+                return [p for p in trail if p not in hidden]
             return [p for p, _, _ in graph.rank(self.about(run, item), 8) if p not in hidden][:3]
         return [p for p in dict.fromkeys(out) if p not in hidden]
 
@@ -563,13 +565,16 @@ class Briefing:
             targets = list(dict.fromkeys(targets + [p for p in where if graph.role[p] != "test"] + made))
             about += "\n" + "\n".join(f"{f.test} {f.message}" for f in result.failures[:5])
         covers = loads(item["covers_json"], [])
+        guessed = not self._stated(item, graph)
+        trail, failed = self.trail(run, item, graph, result, verdict)
+        follow = bool(trail) and guessed and result is None  # better than files that share words with the task
         parts = self.task(run, opts, about=about, spec_tokens=int(room * 0.3))
         if hidden := self.hidden_points(run, parts, covers):
             parts.append(hidden)
         parts += self.memories(run, about, int(room * 0.06))
         shown: set[str] = set()
         for i, p in enumerate(targets[:12]):
-            part = self.file_part(
+            part = self._passed(run, p, trail[p], rank=1 if i < 4 else 2) if follow and p in trail and p not in self._changed(run) else self.file_part(
                 run,
                 p,
                 title="Files",
@@ -585,11 +590,15 @@ class Briefing:
             if part:
                 parts.append(part)
                 shown.add(p)
+        for p in [q for q in trail if q not in shown]:
+            if part := self._passed(run, p, trail[p], rank=3):
+                parts.append(part)
+                shown.add(p)
         tests = list(
             dict.fromkeys(
-                [p for p in where if graph.role[p] == "test"]
+                [p for p in (*where, *failed) if graph.role[p] == "test"]
                 # Tests that were written from the task are kept from the author of the change until one of them fails.
-                + [t for p in targets for t in graph.tests_for(p) if t not in ours]
+                + [t for p in ([] if follow else targets) for t in graph.tests_for(p) if t not in ours]
             )
         )
         for p in [t for t in tests if t not in shown][:4]:
@@ -620,16 +629,16 @@ class Briefing:
             if p in graph.role
         ]
         near += [p for p in self._changed(run) if p in graph.role]
-        near += [q for p in targets[:4] for q in sorted(graph.imports.get(p, set()) | graph.imported_by.get(p, set()))]
-        near += [p for p, _, _ in graph.rank(about, 6)]
+        if not follow:
+            near += [q for p in targets[:4] for q in sorted(graph.imports.get(p, set()) | graph.imported_by.get(p, set()))]
+            near += [p for p, _, _ in graph.rank(about, 6)]
         if item["role"] != "documenter" and not any(r["type"] == "docs" and (not covers or r["key"] in covers) for r in self.req.active(run["id"])):
             near = [p for p in near if graph.role[p] != "docs" or p in run["request_text"]]
         spare, small = min(NEAR_TOKENS, room // 6), self.small(run, room)
         lines = {f["path"]: f["lines"] for f in self.repo.files(run["copy_id"])}
         if small:
             near += [p for p, r in sorted(graph.role.items()) if r in ("source", "config") and lines.get(p)]
-        # Without a plan the files of the step are only a guess from words. Then no other file may look like one that must not be changed.
-        guessed = not self._stated(item, graph)
+        # Without a plan the files of the step are only a guess. Then no other file may look like one that must not be changed.
         for p in [q for q in dict.fromkeys(near) if q not in shown and q not in ours][: None if small else 6]:
             program = graph.role[p] in ("source", "config")
             whole = small and program or lines.get(p, 0) <= SMALL_FILE_LINES and lines.get(p, 0) * 8 <= spare
@@ -740,6 +749,39 @@ class Briefing:
             parts.append(lost)
         parts.append(Part("step", "Current step", step, required=True))
         return parts, targets
+
+    def _passed(self, run: dict[str, Any], path: str, spans: list[tuple[int, int]], *, rank: int) -> Part | None:
+        """The definitions of a file that a failing test runs through."""
+        text = self.text_of(run["copy_id"], path)
+        if text is None:
+            return None
+        body, lines = excerpt(redact(text)[0], spans, pad=0)
+        whole = lines >= text.count("\n") * 0.8
+        body, _ = data_block(path, text) if whole else data_block(path, body, "excerpt: what the failing test runs through")
+        return Part("file", "Files", body, path, sha256(text.encode()), "complete" if whole else "excerpt", "the failing test runs through it", rank=rank)
+
+    def trail(
+        self, run: dict[str, Any], item: dict[str, Any], graph: Graph, result: testing.Result | None, verdict: testing.Verdict | None
+    ) -> tuple[dict[str, list[tuple[int, int]]], list[str]]:
+        """Where a failing test leads, and the files of these tests. An assertion names the test and not the place of the mistake, which
+        can be several calls away. Before the change only for tests that the task is about; afterwards for those that still fail."""
+        if self.small(run, 10**9):
+            return {}, []  # the whole program is in the request
+        if result is None:
+            failed = self.failing(run) if item["role"] == "implementer" else None
+            tests = failed.failures if failed else []
+            named = [f for f in tests if re.split(r"::|\.", f.test.split("[")[0])[-1] in run["request_text"]]
+            tests = named or (tests if run["kind"] == "bugfix" and len(tests) <= 3 else [])
+        else:
+            tests = [f for f in result.failures if verdict and f.test in verdict.still_failing]
+        starts = []
+        for f in tests[:3]:
+            path, _, name = f.test.split("[")[0].partition("::")
+            line = f.where.rpartition(":")[2] if f.where.startswith(path) else ""
+            starts.append((path, name.replace("::", "."), int(line) if line.isdigit() else 0))
+        starts = [s for s in starts if s[0] in graph.role]
+        # After a change its files are in the request as a whole. What is still wrong is usually near them.
+        return graph.trail(starts) if result is None else graph.trail(starts, files=6, most=12), list(dict.fromkeys(s[0] for s in starts))
 
     def _holds_already(self, run: dict[str, Any]) -> bool:
         """Did every test that was written from the task pass before the change?"""

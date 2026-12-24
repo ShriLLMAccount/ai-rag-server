@@ -7,7 +7,9 @@ from typing import Any
 
 import pytest
 
+from airag.agent.engine import MAX_TURNS
 from airag.agent.service import AgentError
+from airag.agent.states import State as S
 from fixtures.agent_harness import Harness
 
 COMMAND = "python -m pytest -v --tb=short -p no:cacheprovider --continue-on-collection-errors"
@@ -357,3 +359,49 @@ async def test_a_program_that_is_not_small_is_not_shown_completely(h: Harness) -
     files = {f"meet/part{i}.py": f"def f{i}():\n    return 'BODY_{i}'\n" + "".join(f"\n\ndef g{i}_{k}(a):\n    return a + {k}\n" for k in range(40)) for i in range(12)}
     run, m = await ready(h, "SUMMARY: s\n<<<FILE meet/more.py\nX = 1\nFILE>>>\n", files=files | {"meet/__init__.py": ""}, request="`f3` in meet/part3.py must return `'x'`.", run_tests=False)
     assert "BODY_3" in sent(m, 0) and sum(f"BODY_{i}'" in sent(m, 0) for i in range(12)) < 4
+
+
+LONG = "".join(f"\n\ndef filler_{k}(a):\n    return a + {k}\n" for k in range(60))
+FAR = {  # the test names neither the function nor the file with the mistake, and three files lie between them
+    "reg/__init__.py": "",
+    "reg/plan.py": f"from reg.interval import is_due\n\n\ndef due(trees, today):\n    return [t for t in trees if is_due(t, today)]\n{LONG}",
+    "reg/interval.py": f"from reg.dates import add_months\n\n\ndef is_due(tree, today):\n    return add_months(tree, 12) <= today\n{LONG}",
+    "reg/dates.py": f"def add_months(day, months):\n    year, month = day\n    return (year + months // 12, month % 12)  # THE_CAUSE\n{LONG}",
+    "reg/words.py": f"def december_trees_inspected():\n    return 'ONLY_SIMILAR_WORDS'\n{LONG}",
+    "tests/test_plan.py": "from reg.plan import due\n\n\ndef test_december():\n    assert due([(2023, 12)], (2024, 11)) == []\n",
+}
+
+
+MORE = "SUMMARY: s\n<<<FILE reg/more.py\nX = 1\nFILE>>>\n"
+
+
+async def alone(h: Harness, request: str, *replies: str) -> tuple[dict[str, Any], Any]:
+    """Only the author of the change, after the tests ran once before the change."""
+    m = h.model(*replies)
+    run = await h.go(await h.settle(new(h, request, files=FAR, acceptance_tests="never")), run_baseline=True, command=COMMAND)
+    assert run["state"] == S.AWAITING_PATCH_APPROVAL, run["reason"]
+    return run, m
+
+
+async def test_the_way_from_a_failing_test_to_the_cause_is_shown(h: Harness) -> None:
+    run, m = await alone(h, "`test_december` fails: december trees that were inspected are listed too early. Find the cause and correct it.", MORE)
+    coder = sent(m, 0)
+    assert "THE_CAUSE" in coder and "def is_due" in coder and "def due" in coder and "def test_december" in coder
+    assert "def filler_7" not in coder, "only the definitions that the test runs through"
+    assert "ONLY_SIMILAR_WORDS" not in coder
+
+
+async def test_a_question_that_was_answered_already_is_not_answered_again(h: Harness) -> None:
+    ask = '<<<CALL search_text {"query": "def due"}>>>'
+    run, m = await alone(h, "Add `reg/more.py` with X = 1.", ask, ask, MORE)
+    first, second = (str(m.requests[n].messages[-1]["content"]) for n in (1, 2))
+    assert "return [t for t in trees if is_due(t, today)]" in first, "a search for a definition shows the definition"
+    assert "the answer is still above" in second and first in [m_["content"] for m_ in m.requests[2].messages]
+    assert h.ctx.db.scalar("SELECT COUNT(*) FROM agent_steps WHERE run_id=? AND kind='tool'", (run["id"],)) == 1
+
+
+async def test_a_model_that_only_asks_hears_when_its_turns_end(h: Harness) -> None:
+    asks = [f'<<<CALL search_text {{"query": "filler_{k}("}}>>>' for k in range(MAX_TURNS - 1)]
+    run, m = await alone(h, "Add `reg/more.py` with X = 1.", *asks, MORE)
+    last = [str(r.messages[-1]["content"]) for r in m.requests]
+    assert "Only 1 more answer in this step" in last[-1] and "Only 2 more answers in" in last[-2] and "more answer" not in last[-3]

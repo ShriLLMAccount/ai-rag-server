@@ -1417,6 +1417,7 @@ class Engine:
         bad, first_bad = 0, 0
         insisted = unknown = guarded = doubted = said_more = False
         same = 0  # answers that contain the files exactly as they are
+        asked: dict[str, str] = {}  # what the model asked for, with the answer
         for _turn in range(MAX_TURNS):
             fitted = self._fit(talk, size - fixed)
             need = sum(estimate_tokens(m["content"]) + 4 for m in fitted)
@@ -1520,9 +1521,12 @@ class Engine:
                     talk += [{"role": "assistant", "content": self._said(text)}, {"role": "user", "content": reply}]
                     continue
                 give = min(int(size * 0.35), size - fixed - estimate_tokens(self._said(text)) - 20)
-                ended, reply = await self._serve(run, item, ans.calls, shown, limits, give)
+                above = {k for k, answer_ in asked.items() if any(answer_ in m["content"] for m in fitted)}
+                ended, reply = await self._serve(run, item, ans.calls, shown, limits, give, asked, above)
                 if ended:
                     return
+                if (left := MAX_TURNS - _turn - 1) <= 2:
+                    reply += f"\n\nOnly {left} more answer{'s' if left != 1 else ''} in this step can be read. Send the change now, with what you know."
                 served[len(talk) + 1] = {p: h for p, h in shown.items() if before.get(p) != h}
                 if ans.errors:
                     reply += "\n\nNot understood: " + "; ".join(ans.errors[:4])
@@ -1718,9 +1722,12 @@ class Engine:
         shown: dict[str, str],
         limits: dict[str, Any],
         room: int,
+        asked: dict[str, str],
+        above: set[str],
     ) -> tuple[bool, str]:
         """Answer the model's requests. Returns whether the step ended, and the text to send back. ``room``: tokens for all results
-        together; what a short one leaves goes to the next."""
+        together; what a short one leaves goes to the next. ``asked``: earlier requests of this step and their answers; those in ``above``
+        are still part of the conversation and are not given again."""
         out: list[str] = []
         calls = calls[:6]
         for n, call in enumerate(calls):
@@ -1786,6 +1793,9 @@ class Engine:
                     f"The limit of {limits['max_tool_calls']} requests for information is reached. Work with what you have, or use report_blocker."
                 )
                 break
+            if (key := dumps([call.tool, call.args])) in above:
+                out.append(f"{call.tool}: you asked exactly this before, and the answer is still above. Asking again shows nothing new: send your change, or look somewhere else.")
+                continue
             share = (room - sum(estimate_tokens(t) + 1 for t in out)) // (len(calls) - n)
             if share < 60:
                 out.append(f"{call.tool}: there is no room for this in the request. Ask for a part of it, or work with what you have.")
@@ -1803,6 +1813,7 @@ class Engine:
             except (WorkspaceError, KeyError, ValueError) as exc:
                 text = f"{call.tool}: {getattr(exc, 'message', str(exc))}"
                 self.end(step, "failed", error=text[:300])
+            asked[key] = text
             out.append(text)
         return False, "\n\n".join(out)
 
@@ -1837,6 +1848,9 @@ class Engine:
                 if found
                 else f"There are no files below {base!r}."
             )
+        if call.tool == "search_text" and (m := re.match(r"\s*(?:async\s+)?(?:def|class)\s+(\w+)", a["query"])):
+            if any(r["path"] not in hidden for r in self.repo.find_symbol(pid, m.group(1), 12)):  # the line alone would lead to the next question
+                return self.read_tool(run, Call("find_symbol", {"name": m.group(1)}), shown, max_chars, item)
         if call.tool == "search_text":
             base = a.get("path", "").strip().strip("./")
             hits, more = search_text(

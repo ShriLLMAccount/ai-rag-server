@@ -21,6 +21,7 @@ limits: `docs/rc6/`. **Not production-ready.**
 - **Diagnosis of failed tests** without a model: broken behaviour, missing name, wrong value, mistake in the test, something missing in the sandbox. A correction that makes things
   worse is taken back; a doubtful approved test is compared with the task once and never changed without you.
 - **A test that calls the present program wrongly** (creates something without its values, sets what cannot be set) is compared with the task and the definition before the change, so that the program is not bent to fit it. Lists of definitions now show what a data class is created from.
+- **If a task is about a failing test**, the request shows the definitions that this test runs through, also in files that share no word with the task. A question that the model has asked already is not answered again.
 - **Before anything runs**, a change that uses a name which nobody defines is sent back once; if it stays, you see a warning. A task that the program fulfils already can end without a change.
 - **Calls that a server throws away** (llama.cpp with gpt-oss, if the tools are only described in the text) are noticed, and the tools are declared from then on; `native_tools: false` still switches that off.
 - **Other models for single roles**, now also for the tests; the result says whether tests and change come from the same or from related models.

@@ -197,3 +197,21 @@ def test_words_in_other_forms_and_the_kind_of_file_guide_the_search(h: Harness) 
     assert graph.rank("The password should be computed with more rounds.")[0][0] == "shop/passwords.py"
     assert graph.rank("Add tests for empty passwords.")[0][0] == "tests/test_passwords.py"
     assert graph.rank("Describe in the documentation which passwords are allowed.")[0][0] == "docs/passwords.md"
+
+
+def test_the_way_of_a_test_through_the_program(h: Harness) -> None:
+    files = {
+        "app/__init__.py": "",
+        "app/store.py": "from app.money import cents\n\n\nclass Store:\n    def add(self, x):\n        return self._keep(cents(x))\n\n    def _keep(self, x):\n        return x\n\n    def unused(self):\n        return 0\n",
+        "app/money.py": "from app import store\n\n\ndef cents(x):\n    return again(x)\n\n\ndef again(x):\n    return cents(x) if x > 9 else store\n",  # a circle
+        "app/other.py": "def again(x):\n    return x\n",
+        "tests/test_store.py": "from app.store import Store\n\n\ndef test_add():\n    s = Store()\n    assert s.add(1) == 100\n\n\ndef test_add_more():\n    assert Store().unused() == 0\n",
+    }
+    p = h.project(files)["id"]
+    h.agent.repo.update(p)
+    g = h.agent.repo.graph(p)
+    way = g.trail([("tests/test_store.py", "test_add", 6)])
+    assert way == {"app/store.py": [(5, 6), (8, 9)], "app/money.py": [(4, 5), (8, 9)]}, "a file that is not imported does not count, and a circle ends"
+    assert g.trail([("tests/test_store.py", "test_add", 6)], files=1) == {"app/store.py": [(5, 6), (8, 9)]}
+    assert g.trail([("tests/test_store.py", "test_add", 6)], most=1) == {"app/store.py": [(5, 6)]}
+    assert g.trail([("tests/gone.py", "test_add", 6)]) == {}

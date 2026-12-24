@@ -185,3 +185,15 @@ RC6 at `24ab627` with declared tools: **d-13 solved** (2 requests, 2,408 tokens;
 
 With the same model and declared tools, RC5 (`fc962ef`) solved d-01 (7 requests, 18,989 tokens, 2 corrections, 17 minutes; it says "tests fail") and d-13 (2 requests, 2,800 tokens). RC6 solved both as well: d-01 at `91656f2`, still without declared
 tools (2 requests, 2,829 tokens, 5 minutes, says "verified"), d-13 at `24ab627` (2 requests, 2,408 tokens). So far no difference in what is solved, only in the effort and in what is said about it. Two tasks prove nothing; this was a test of the setup.
+
+## 2026-12-24, 22:25 UTC: the way from a failing test to the cause
+
+RC6 at `48e7730`: d-17 wrong for the third time (0 of 2, says "failed", 11 requests, 61,878 tokens). This time its tests were sound; it never saw the file with the mistake.
+
+* **What happened.** The task names a failing test. The mistake is four calls behind it, in a file that shares no word with the task. RC6 showed ten files that share words, and not that one. The model then asked ten times: the same
+  definition three times, the same search twice. The tenth answer was a change, but an unusable one, and the step ended.
+* **Corrected.** (1) If the task is about a test that fails, RC6 follows the calls of this test through the code (read, not executed) and shows the *definitions* on this way instead of files with similar words. In d-17 the file with the
+  cause is now in the first request, which is shorter as well (3,767 instead of 4,515 tokens, estimated). (2) The same question is answered once; after that the model hears that the answer is above. (3) A search for `def name` shows
+  the definition, not only its line. (4) Before the last two answers of a step the model hears that it has to send the change now.
+* **Cost with the perfect stand-in**, 18 development tasks: mean 4,284 tokens for each task (4,290 before), median 3,104 (unchanged). Estimated tokens, no real model.
+* Whether a real model solves d-17 with it is measured next. The correction is general; no text of the task is used in the application.

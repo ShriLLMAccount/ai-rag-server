@@ -826,6 +826,43 @@ class Graph:
         }
         return sorted(direct | named, key=lambda p: (p not in named, p not in direct, p))
 
+    def trail(self, starts: list[tuple[str, str, int]], *, files: int = 12, most: int = 30) -> dict[str, list[tuple[int, int]]]:
+        """What a test runs through, read from the code: the files of the program and the first and last line of the definitions in them, the nearest first.
+        ``starts``: file, name of the test and the line where it failed; what that line calls comes first. A name is followed into the same
+        file and into what the file imports; a method also elsewhere if hardly anything else has its name."""
+        out: dict[str, list[tuple[int, int]]] = {}
+        seen = {(p, q) for p, q, _ in starts}
+        level, n = [s for s in starts if s[0] in self.role], 0
+        while level and n < most:
+            below: list[tuple[str, str, int]] = []
+            for path, within, line in level:
+                rows = self.db.query(
+                    "SELECT name, line FROM repo_refs WHERE project_id=? AND path=? AND (within=? OR substr(within, 1, ?)=?) ORDER BY line",
+                    (self.project_id, path, within, len(within) + 1, within + "."),
+                )
+                names = dict.fromkeys([r["name"] for r in rows if r["line"] == line] + [r["name"] for r in rows])
+                near = {path, *self.imports.get(path, ())}
+                near |= {q for p in near if p.endswith("__init__.py") for q in self.imports.get(p, ())}
+                for name in list(names)[:80]:
+                    hits = [
+                        h
+                        for h in self.db.query(
+                            "SELECT path, qualname, kind, line, end_line FROM repo_symbols WHERE project_id=? AND name=? AND kind IN ('function', 'method') ORDER BY path, line LIMIT 40",
+                            (self.project_id, name),
+                        )
+                        if self.role.get(h["path"]) == "source"
+                    ]
+                    methods = [h for h in hits if h["kind"] == "method"]
+                    for h in [h for h in hits if h["path"] in near] or (methods if len(methods) <= 2 else []):
+                        if (h["path"], h["qualname"]) in seen or n >= most or h["path"] not in out and len(out) >= files:
+                            continue
+                        seen.add((h["path"], h["qualname"]))
+                        out.setdefault(h["path"], []).append((h["line"], h["end_line"]))
+                        below.append((h["path"], h["qualname"], 0))
+                        n += 1
+            level = below
+        return out
+
     def _fields(self) -> dict[str, tuple[set[str], set[str], set[str]]]:
         """Stems of a file's path, of the names it defines, and of all its words."""
         if self._stems is None:

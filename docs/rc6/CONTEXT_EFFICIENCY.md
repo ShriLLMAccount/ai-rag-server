@@ -46,6 +46,7 @@ Where the tokens go, mean for a task:
 | Rules, answer formats and tools: only those that the step can use. Reading tools are offered only if something of the project is not shown | small: 431 instead of 450 tokens for each request, although RC6 has more rules |
 | A project is described by its folders with counts, files are named where the task points to them, instead of a list of all files | stays about the same size from 50 to 2,000 files |
 | A program of up to about 2,500 tokens is shown completely; larger files as an outline plus the parts that the task names | costs tokens in small projects. A real model did not see the mistake when it got only an outline |
+| For a failing test that the task is about: only the definitions that it runs through, instead of whole files with similar words | the mistake can be several calls away. In d-17 the request got shorter (3,767 instead of 4,515 tokens) and now contains the cause |
 | Files that a model has asked for take the place of files that were only added because there was room | a conversation cannot grow beyond the window; in RC5 it could |
 | An unchanged file as an answer: the same request once more from the beginning, then the tests run, so that the model learns something new | two such answers at most, instead of three; then the model sees which test fails |
 | An answer that repeats itself is stopped and its complete part is used | seen after 17 repetitions of six lines |
