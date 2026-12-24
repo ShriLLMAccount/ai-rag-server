@@ -129,6 +129,15 @@ def broken_test(f: Failure, ours: dict[str, str]) -> bool:
     return ("NameError" in said or _NO_MOCK.search(said) is not None) and f.where.split(":")[0].endswith(path)
 
 
+_SLIP = re.compile(r"(?:\w+\.)*(?:AttributeError|NameError|UnboundLocalError|ImportError|ModuleNotFoundError|SyntaxError|IndentationError|TabError)\b")
+
+
+def slip(f: Failure) -> bool:
+    """The program itself uses something that does not exist. That is never the fault of a test."""
+    path = f.where.split(":")[0]
+    return bool(path) and role_of(path, language_of(path)) != "test" and _SLIP.match(f.message) is not None
+
+
 def _id(test: str) -> str:
     """The name of a test without its parameters, which can be any text of the project."""
     return re.sub(r"[^\w./:-]", "", test.split("[")[0])[:200] or "a test"

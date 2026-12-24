@@ -188,6 +188,17 @@ async def test_a_blocker_about_the_tests_has_them_compared_with_the_task_before_
         assert run["reason_code"] == "question" and len(m.requests) == 2 + len(replies), run["reason"]
 
 
+async def test_after_a_correction_that_crashes_nobody_doubts_the_tests(h: Harness) -> None:
+    crash = change(BODY.replace("percent > 100", "percent > LIMIT"), "    return price - price * percent / 100\n")
+    run, m = await ready(h, HALF, crash, REST)
+    run = await h.go(await h.go(run, **RUN), **RUN)
+    assert run["state"] == "AWAITING_PATCH_APPROVAL" and len(m.requests) == 4, run["reason"]
+    asked = m.prompt_text(3)
+    assert "You check acceptance tests" not in asked and "taken back" in asked and "LIMIT" in asked
+    run = await h.go(run, **RUN)
+    assert run["state"] == "AWAITING_FINAL_APPROVAL" and run["completion"]["level"] == "verified"
+
+
 async def test_a_test_that_cannot_work_is_corrected_before_the_change(h: Harness) -> None:
     broken = TESTS.replace("def test_r2_ten_percent():", "def test_r2_ten_percent(prices):")
     m = h.model(broken, TESTS, RIGHT)

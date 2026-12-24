@@ -280,6 +280,21 @@ def test_a_regression_with_a_certain_cause_names_it() -> None:
     assert "Now" not in hint("AssertionError: assert 3 == 4"), "a wrong value has no certain cause"
 
 
+@pytest.mark.parametrize(
+    ("message", "where", "slip"),
+    [
+        ("AttributeError: 'Service' object has no attribute 'MAX'", "almanac/bulletin.py:23", True),
+        ("NameError: name 'os' is not defined", "shop/app.py:12", True),
+        ("AttributeError: 'Service' object has no attribute 'MAX'", "tests/test_a.py:23", False),
+        ("ValueError: AttributeError: x", "shop/app.py:12", False),
+        ("ZeroDivisionError: division by zero", "shop/app.py:12", False),
+        ("NameError: name 'os' is not defined", "", False),
+    ],
+)
+def test_a_name_that_the_program_gets_wrong_is_not_the_fault_of_a_test(message: str, where: str, slip: bool) -> None:
+    assert diagnosis.slip(Failure("tests/test_a.py::test_r1_x", message=message, excerpt=message, where=where)) is slip
+
+
 def test_progress_is_judged_by_the_tests_not_by_their_number() -> None:
     a, b, c = (("t.py::a", "x"), ("t.py::b", "x"), ("t.py::c", "x"))
     assert diagnosis.progress(result(a), result(a, b)) == "better"

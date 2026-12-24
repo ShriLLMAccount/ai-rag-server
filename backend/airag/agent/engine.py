@@ -2327,7 +2327,8 @@ class Engine:
         self.db.execute("UPDATE agent_items SET status='failed', updated_at=? WHERE id=?", (now(), item["id"]))
         again: set[str] = set(finding.tests)
         if item["repairs"] and previous is not None:  # a correction did not help: is it the test?
-            again |= set(ours.values()) & set(self.evidence.ours(run["id"], previous).values())
+            slips = {f.test for f in result.failures if diagnosis.slip(f)}
+            again |= {t for i, t in ours.items() if i not in slips} & set(self.evidence.ours(run["id"], previous).values())
         again -= self.evidence.rechecked(run["id"])
         if taken_back:
             for p in self.evidence.protected(run["id"]):

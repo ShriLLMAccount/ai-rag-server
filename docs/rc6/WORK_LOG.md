@@ -140,3 +140,10 @@ In d-03 the program is right and a test that the model wrote is wrong; in d-05 o
 RC6 at `bfdc816`: d-07 solved (2 requests, 9 minutes); the short question about the numbers of the requirements worked in d-09 (531 tokens instead of about 2,300). But d-09 failed because gpt-oss ended four files with the
 word `FILE` without any sign, and RC6 kept the word as code. The reader understands that now, only as the last line and only where it cannot belong to the file (an `EOF` or `END` at the end of a script stays). All 28 recorded
 answers with a change, from both models, were read again: every file is now valid Python.
+
+## 2026-12-24, 20:10 UTC: d-09 and d-11 with the corrected reader
+
+RC6 at `e6fbc04`: d-09 wrong (2 of 3 requirements; times over one hour in one of the three texts changed), d-11 wrong (3 of 4; twice as many requests to the invented service as allowed). RC6 said "partly" and "failed".
+
+* In d-09 RC6 called one single requirement "verified" that is not met ("the texts must stay as they are, for long pieces too"): the approved tests contain no such long case in that text. This is limit 7 of [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md).
+* In d-11 a correction used a name that does not exist. RC6 took it back, which was right, but also had the *tests* compared with the task, which cost 5,000 tokens. A wrong name inside the program is no longer a reason to doubt a test.
