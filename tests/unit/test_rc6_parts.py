@@ -415,6 +415,17 @@ def test_a_function_used_like_a_mock_is_the_mistake_of_the_test() -> None:
     assert not broken("'NoneType' object has no attribute 'total'") and not broken("'dict' object has no attribute 'places'")
 
 
+@pytest.mark.parametrize("end", ["FILE", "FILE\n>", 'FILE\n<<<CALL report_done {"summary": "all done"}', "END FILE", "<", ">>"])
+def test_the_word_alone_ends_a_file(end: str) -> None:
+    ans = parse_answer(f"SUMMARY: s\n\n<<<FILE a.py\nX = 1\n{end}\n<<<FILE b.py\nY = 2\n{end}\n", known_paths={"a.py"})
+    assert not ans.errors and [(c["path"], c["content"]) for c in ans.changes] == [("a.py", "X = 1\n"), ("b.py", "Y = 2\n")]
+
+
+def test_words_that_can_belong_to_the_file_stay() -> None:
+    for path, text in (("run.sh", "cat <<EOF\na\nEOF\n"), ("a.sql", "BEGIN\nSELECT 1;\nEND\n"), ("a.html", "<p\n>a</p\n>\n"), ("list.txt", "FILE\n"), ("a.py", 'X = """\nFILE\n"""\n')):
+        assert [c["content"] for c in parse_answer(f"<<<FILE {path}\n{text}").changes] == [text], path
+
+
 def test_an_end_mark_that_repeats_the_path() -> None:
     ans = parse_answer("<<<FILE src/a.py\nX = 1\n<<<END FILE src/a.py>>>\n")
     assert [c["content"] for c in ans.changes] == ["X = 1\n"]

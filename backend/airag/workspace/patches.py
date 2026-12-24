@@ -324,6 +324,8 @@ def change_blocks(text: str, known: Container[str] = ()) -> tuple[list[EditBlock
                 at = next((i for i in range(len(body) - 1, -1, -1)
                            if _closes(body[i], _CLOSE_LIKE) or _closes(body[i].replace(cur.path, ""), _CLOSE_ANY)
                            or whole and _closes(body[i], _CLOSE_WHOLE)), None)
+                if at is None and whole:
+                    at = _bare_end(cur.path, body)
                 if at is None and whole and not _is_markdown(cur.path) and (end := _fence_end(body)):
                     rest.extend(body[end:])
                     body = body[:end]
@@ -391,6 +393,16 @@ def change_blocks(text: str, known: Container[str] = ()) -> tuple[list[EditBlock
 
 def _is_markdown(path: str) -> bool:
     return path.lower().endswith((".md", ".markdown", ".mdx"))
+
+
+def _bare_end(path: str, body: list[str]) -> int | None:
+    """The line that ends a file with the word FILE alone. After it nothing but signs or a call may follow; EOF or END can belong to a script."""
+    n, junk = len(body) - 1, None
+    while n >= 0 and (not (t := body[n].strip()) or len(t) < 200 and set(t) <= set("<>") or t.startswith("<<<CALL")):
+        junk, n = n if body[n].strip() else junk, n - 1
+    if n > 0 and body[n].strip() in ("FILE", "END FILE", "FILE END", "FILE:"):
+        return n
+    return junk if path.endswith(".py") else None         # such a line is never Python
 
 
 def _fence_end(body: list[str]) -> int:

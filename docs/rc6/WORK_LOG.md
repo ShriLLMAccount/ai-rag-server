@@ -134,3 +134,9 @@ In d-03 the program is right and a test that the model wrote is wrong; in d-05 o
 * The author of the change said exactly why a test was wrong, but the author of the tests was not told. The reason is passed on now, marked as a claim. Only a person can accept a changed test, as before.
 * A blocker that is about the tests went straight to the person. Now the tests are compared with the task first.
 * The measuring script counts results that are wrong only because of an added test. The rule for "solved" is unchanged; its description was not exact and is corrected.
+
+## 2026-12-24, 19:45 UTC: the word FILE alone
+
+RC6 at `bfdc816`: d-07 solved (2 requests, 9 minutes); the short question about the numbers of the requirements worked in d-09 (531 tokens instead of about 2,300). But d-09 failed because gpt-oss ended four files with the
+word `FILE` without any sign, and RC6 kept the word as code. The reader understands that now, only as the last line and only where it cannot belong to the file (an `EOF` or `END` at the end of a script stays). All 28 recorded
+answers with a change, from both models, were read again: every file is now valid Python.
