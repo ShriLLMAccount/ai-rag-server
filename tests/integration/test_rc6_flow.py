@@ -405,3 +405,62 @@ async def test_a_model_that_only_asks_hears_when_its_turns_end(h: Harness) -> No
     run, m = await alone(h, "Add `reg/more.py` with X = 1.", *asks, MORE)
     last = [str(r.messages[-1]["content"]) for r in m.requests]
     assert "Only 1 more answer in this step" in last[-1] and "Only 2 more answers in" in last[-2] and "more answer" not in last[-3]
+
+
+# ---- tests that call the program wrongly, also after a second look -----------------------------------------------------------------
+KEEP = '<<<CALL report_done {"summary": "the test is right"}>>>'
+KINDS = {"calc/prices.py": "class Price:\n    def __init__(self, cents):\n        self.cents = cents\n\n\ndef discounted(price, percent):\n    return price.cents - percent\n\n\ndef total(prices):\n    return sum(prices)\n"}
+KIND_TASK = "Correct `discounted`.\n\n- `discounted(price, 10)` for a price of 200 cents returns 180.\n- A percentage above 100 raises `ValueError`.\n"
+KIND_TESTS = TESTS.replace("import discounted\n", "import Price, discounted\n").replace("discounted(10, 101)", "discounted(Price(10), 101)")  # the first one passes 200 instead of Price(200)
+KIND_CHANGE = change("    if percent > 100:\n        raise ValueError(percent)\n    return price.cents - price.cents * percent / 100\n", "    return price.cents - percent\n")
+
+
+async def aside(h: Harness, *replies: str, request: str = KIND_TASK, tests: str = KIND_TESTS) -> tuple[dict[str, Any], Any]:
+    m = h.model(tests, *replies)
+    run = await h.go(await h.settle(new(h, request, files=KINDS)), command=COMMAND)
+    return await h.go(run, **RUN), m
+
+
+async def test_a_test_that_stays_wrong_is_left_out_if_a_person_agrees(h: Harness) -> None:
+    run, m = await aside(h, KEEP, KIND_CHANGE)
+    data = run["approval"]["data"]
+    assert run["state"] == "AWAITING_PATCH_APPROVAL" and data["aside"] and run["approval"]["needs_confirmation"] == ["changes_acceptance"], run["reason"]
+    assert "'int' object has no attribute 'cents'" in data["warnings"][0]["text"] and "R2 stays unproven" in data["summary"] and len(m.requests) == 2
+    run = await h.go(run, **RUN, acknowledge=True)
+    assert run["state"] == "AWAITING_PATCH_APPROVAL" and len(m.requests) == 3, run["reason"]
+    run = await h.go(run, **RUN)
+    assert run["state"] == "AWAITING_FINAL_APPROVAL" and run["result"]["verified"], run["reason"]
+    assert states(run)["R3"] == "verified" and states(run)["R2"] != "verified" and run["completion"]["level"] != "verified", "what was left out is not hidden"
+
+
+async def test_a_person_can_keep_such_a_test_and_is_not_asked_again(h: Harness) -> None:
+    run, m = await aside(h, KEEP, KIND_CHANGE)
+    run = await h.go(run, "reject")
+    assert run["state"] == "AWAITING_PATCH_APPROVAL" and not run["approval"]["data"]["aside"] and len(m.requests) == 3, run["reason"]
+    assert len(point(run, "R2")["tests"]) == 1
+    run = await h.go(run, **RUN)
+    assert states(run)["R2"] != "verified" and states(run)["R3"] == "verified"
+
+
+async def test_a_corrected_version_with_the_same_fault_is_left_out_as_well(h: Harness) -> None:
+    run, m = await aside(h, KIND_TESTS.replace("discounted(200, 10)", "discounted(200, 10.0)"), KIND_CHANGE)
+    assert run["approval"]["data"]["recheck"] and not run["approval"]["data"]["aside"], run["reason"]
+    run = await h.go(run, **RUN, acknowledge=True)
+    assert run["approval"]["data"]["aside"] and len(m.requests) == 2, run["reason"]
+
+
+async def test_without_any_test_left_the_file_goes(h: Harness) -> None:
+    one = KIND_TESTS.split("def test_r3")[0].rstrip() + "\nFILE>>>\n"
+    run, m = await aside(h, KEEP, KIND_CHANGE, tests=one)
+    assert run["approval"]["data"]["aside"], run["reason"]
+    run = await h.go(run, **RUN, acknowledge=True)
+    assert run["state"] == "AWAITING_PATCH_APPROVAL" and len(m.requests) == 3, run["reason"]
+    run = await h.go(run, **RUN)
+    assert run["state"] == "AWAITING_FINAL_APPROVAL" and len(m.requests) == 3, "no test is no failure, so nothing is corrected"
+    assert run["completion"]["level"] == "unverified" and "There is no test" in run["completion"]["text"] and not run["result"]["verified"]
+
+
+async def test_a_test_that_does_what_the_task_wants_is_not_left_out(h: Harness) -> None:
+    """The task wants a plain number to be possible: then the test is right, although the program does not support it yet."""
+    run, m = await aside(h, KEEP, KIND_CHANGE, request=KIND_TASK + "- `discounted` also takes a plain integer.\n")
+    assert run["state"] == "AWAITING_PATCH_APPROVAL" and not run["approval"]["data"]["aside"] and len(m.requests) == 3, run["reason"]

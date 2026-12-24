@@ -1069,6 +1069,15 @@ class AgentService:
                 c.execute("UPDATE agent_items SET status='skipped', updated_at=? WHERE id=?", (now(), item["id"]))
                 transition(self.db, run, S.READY, actor="user", reason="without tests from the task", item_id=None)
             return
+        if not ok and data.get("aside"):  # a yes or no question: there is nothing to do better
+            with self.db.tx() as c:
+                self._close(a, False, user_id, note)
+                self.patches.reject(copy, pid, user_id)
+                if note:
+                    self._say(run, note, item_id=item["id"])
+                c.execute("UPDATE agent_items SET status='verified', updated_at=? WHERE id=?", (now(), item["id"]))
+                transition(self.db, run, S.READY, actor="user", reason="the tests stay as they are", item_id=None)
+            return
         if not ok:
             if not note:
                 raise AgentError("say what should be different, so that the next proposal can be better")

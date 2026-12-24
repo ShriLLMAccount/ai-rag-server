@@ -1671,6 +1671,7 @@ class Engine:
         by_model: bool = True,
         renewed: set[str] | None = None,
         recheck: bool = False,
+        aside: bool = False,
     ) -> None:
         """``renewed``: the tests that were written again for the present wording of the task; ``None`` for all of a test author."""
         summary = redact(ans.summary or ans.text[:500])[0]
@@ -1710,6 +1711,7 @@ class Engine:
             revs={r["key"]: r["rev"] for r in self.req.rows(run["id"])},
             renewed=sorted(renewed) if renewed is not None else None,
             recheck=recheck,
+            aside=aside,
             also_without=self.unproven(run, checked.edits) or item["role"] != "acceptance_author" and bool(self.evidence.from_task(run["id"]) & set(checked.edits)),
         )
 
@@ -2145,6 +2147,13 @@ class Engine:
                     reason="; ".join([self.summary(result), *verdict.unsure[:2]]),
                     item_id=None,
                 )
+            elif verdict.nothing:  # no failure that could be corrected
+                if item_id:
+                    c.execute(
+                        "UPDATE agent_items SET status='unverified', evidence_json=?, updated_at=? WHERE id=?",
+                        (self._evidence(result, verdict, work["execution_id"]), now(), item_id),
+                    )
+                transition(self.db, run, S.READY, reason="the project has no test, so nothing was tested", item_id=None)
             elif item_id := item_id or self._last_item(run):
                 self._not_passed(run, item_id, result, verdict, work["execution_id"])
             else:  # every step was left out: nothing the agent could correct, so the user sees it with the final result
@@ -2172,12 +2181,19 @@ class Engine:
             self.evidence.before(run, result, needs)
             c.execute("UPDATE agent_runs SET baseline_json=? WHERE id=?", (dumps(merged.to_dict()), run["id"]))
             ours = self.evidence.ours(run["id"], result)
-            broken = {ours[f.test] for f in result.failures if diagnosis.broken_test(f, ours) or diagnosis.doubtful_before(f, ours)} - self.evidence.rechecked(run["id"])
+            faulty = {ours[f.test] for f in result.failures if diagnosis.broken_test(f, ours) or diagnosis.doubtful_before(f, ours)}
+            broken = faulty - self.evidence.rechecked(run["id"])
             found = {"result": result.to_dict(), "acceptance": True}
             c.execute("UPDATE agent_items SET evidence_json=?, updated_at=? WHERE id=?", (dumps(found), now(), item["id"]))
             if broken:
                 self.set_work(run, recheck=sorted(broken))
                 transition(self.db, run, S.ANALYZING_FAILURE, reason=f"a test does not work by itself: {', '.join(sorted(broken)[:3])}")
+                return
+            task = f"{run['request_text']}\n{run['spec_text']}"
+            again = {ours[f.test] for f in result.failures if ours.get(f.test) in faulty and "::" in ours[f.test] and not (diagnosis.doubtful_before(f, ours) and diagnosis.asked_for(f, task))}
+            if again := {t for t in again if not self.evidence.is_aside(run["id"], *t.split("::", 1))}:
+                self.set_work(run, recheck=sorted(again), aside=True)
+                transition(self.db, run, S.ANALYZING_FAILURE, reason=f"a test still does not work by itself: {', '.join(sorted(again)[:3])}")
                 return
             tests = {(t["path"], t["name"]): t["before"] for t in self.evidence.tests(run["id"]) if t["origin"] == "acceptance"}
             early = sum(b == "passed" for b in tests.values())
@@ -2275,7 +2291,8 @@ class Engine:
     async def _analyzing_failure(self, run: dict[str, Any]) -> None:
         """Is another attempt worth it, and what kind? Decided from the output of the tests, without a model."""
         if tests := loads(run["work_json"], {}).get("recheck"):
-            transition(self.db, run, S.REPAIRING, reason=f"{', '.join(tests[:3])}: compared with the task once more")
+            what = "it is proposed to leave it out" if loads(run["work_json"], {}).get("aside") else "compared with the task once more"
+            transition(self.db, run, S.REPAIRING, reason=f"{', '.join(tests[:3])}: {what}")
             return
         item, limits = self._item(run), loads(run["budget_json"], {})
         seen = loads(item["evidence_json"], {})

@@ -55,6 +55,8 @@ def outcome(result: dict[str, Any]) -> dict[str, Any]:
     last, verdict = Result.from_dict(result.get("last_result")), result.get("last_verdict") or {}
     if last is None:
         return {"verified": False, "tests_text": "not tested"}
+    if verdict.get("nothing"):
+        return {"verified": False, "tests_text": "there are no tests", "tests_show": ""}
     counts = (
         f"{last.passed} passed, {last.failed + last.errors} failed"
         + (f", {last.skipped} skipped" if last.skipped else "")

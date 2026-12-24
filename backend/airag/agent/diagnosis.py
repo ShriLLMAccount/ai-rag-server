@@ -150,6 +150,24 @@ def doubtful_before(f: Failure, ours: dict[str, str]) -> bool:
     return bool(path) and not path.startswith("/") and role_of(path, language_of(path)) != "test" and _OTHER_KIND.search(said) is not None
 
 
+_KINDS = {  # how people write about them
+    "str": "str strings? texts?", "int": "int integers? numbers?", "float": "float numbers?", "bool": "bool booleans? true false", "list": "lists?", "tuple": "tuples?",
+    "dict": "dict dictionary dictionaries mappings?", "set": "sets?", "bytes": "bytes", "date": "dates?", "datetime": "datetime dates? times?",
+}
+
+
+def asked_for(f: Failure, task: str) -> bool:
+    """May the task want exactly what a doubtful test does? It names the value that the test leaves out, or the kind of thing that the test passes."""
+    said = f"{f.message}\n{f.excerpt}"
+    words = []
+    for m in re.finditer(r"missing \d+ required [\w-]+ arguments?: ([^\n]+)", said):
+        words += [re.escape(x) for x in re.findall(r"'(\w+)'", m.group(1))]
+    for m in re.finditer(r"AttributeError: '([\w.]+)' object has no attribute", said):
+        kind = m.group(1).split(".")[-1]
+        words += _KINDS.get(kind, re.escape(kind)).split()
+    return any(re.search(rf"(?<!\w){w}(?!\w)", task, re.I) for w in words)
+
+
 _SLIP = re.compile(r"(?:\w+\.)*(?:AttributeError|NameError|UnboundLocalError|ImportError|ModuleNotFoundError|SyntaxError|IndentationError|TabError)\b")
 
 

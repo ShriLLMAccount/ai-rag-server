@@ -25,7 +25,7 @@ from conftest import TEST_PASSWORD, make_settings
 from fixtures.agent_harness import CALC, FIX, PLAN, WRONG, Harness
 from fixtures.scripted_provider import install
 from fixtures.servers import LiveServer
-from integration.test_rc6_flow import HALF, REST, TESTS
+from integration.test_rc6_flow import HALF, KEEP, KIND_CHANGE, KIND_TESTS, KINDS, REST, TESTS
 
 pytestmark = [pytest.mark.browser, pytest.mark.slow]
 
@@ -143,4 +143,6 @@ def test_requirements_walkthrough(tmp_path: Path) -> None:
     total = "SUMMARY: s\n<<<EDIT calc/prices.py\n<<<<<<< SEARCH\n    return sum(prices)\n=======\n    return round(sum(prices), 2)\n>>>>>>> REPLACE\nEDIT>>>\n"
     h.model(tests, HALF, REST, total, first_token_delay_s=0.3)
     h.project()
+    h.model(KIND_TESTS, KEEP, KIND_CHANGE, name="second")
+    ctx.db.execute("UPDATE projects SET name='objects' WHERE id=?", (h.project(KINDS)["id"],))
     _walk(ctx, SCRIPT.with_name("requirements_walk.cjs"), tmp_path / "screenshots")

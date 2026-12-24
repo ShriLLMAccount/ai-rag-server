@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import random
 import re
 import sys
@@ -520,3 +521,50 @@ def test_words_that_can_belong_to_the_file_stay() -> None:
 def test_an_end_mark_that_repeats_the_path() -> None:
     ans = parse_answer("<<<FILE src/a.py\nX = 1\n<<<END FILE src/a.py>>>\n")
     assert [c["content"] for c in ans.changes] == ["X = 1\n"]
+
+
+# ---- a tool call that says the same thing in two ways ------------------------------------------------------------------------
+def test_a_fragment_with_replacements_is_read_as_replacements() -> None:
+    old = "import a\n\n\ndef one():\n    return a.x\n\n\ndef two():\n    return a.y\n\n\ndef three():\n    return a.z\n"
+
+    def proposed(*changes: dict[str, object]) -> proposal.Checked:
+        text = json.dumps({"tool": "propose_changes", "arguments": {"summary": "s", "changes": list(changes)}})
+        return proposal.check(parse_answer(text, known_paths={"m.py"}).changes, {"m.py": old}.get, proposal.Boundaries([], [], 5, 500))
+
+    piece = {"path": "m.py", "action": "replace", "content": "return a.w", "edits": [{"find": "    return a.x", "replace": "    return a.w"}]}
+    second = {"path": "m.py", "action": "replace", "content": "return b", "edits": [{"find": "    return a.y", "replace": "    return 2"}]}
+    both = proposed(piece, second)
+    assert both.errors == [] and both.edits == {"m.py": old.replace("a.x", "a.w").replace("a.y", "2")}
+    whole = old.replace("a.x", "a.v")
+    assert proposed({**piece, "content": whole}).edits == {"m.py": whole}, "a complete file is still a complete file"
+    assert any("no longer contains one, three, two" in e and 'action "edit"' in e for e in proposed({**piece, "edits": []}).errors), "a fragment alone is still refused"
+    nowhere = proposed({**piece, "edits": [{"find": "    return q", "replace": "x"}]})
+    assert nowhere.edits == {} and nowhere.errors, "a replacement that fits nowhere does not fall back to the fragment"
+    new = {**piece, "path": "n.py", "content": "X = 1\n"}
+    assert proposed(new).edits == {"n.py": "X = 1\n"}, "a new file has nothing to replace"
+
+
+def test_no_test_is_not_a_failure_but_lost_tests_are() -> None:
+    def run(passed: int = 0, code: int = 5, **kw: object) -> Result:
+        return Result(command="pytest", status="completed" if code == 0 else "failed", exit_code=code, runner="pytest", counts_known=True, passed=passed, passed_ids=[f"t.py::t{i}" for i in range(passed)], **kw)  # type: ignore[arg-type]
+
+    nothing = testing.judge(run(), run())
+    assert nothing.nothing and not nothing.passed
+    for now, before in ((run(), run(2, 0)), (run(), None), (run(code=2), run()), (run(collection_error=True), run()), (run(skipped=1), run()), (run(2, 0), run())):
+        assert not testing.judge(now, before).nothing
+    assert not testing.judge(run(), run(), removed_tests={"t.py::t0"}).nothing
+
+
+@pytest.mark.parametrize(
+    ("message", "task", "expected"),
+    [
+        ("TypeError: Tree.__init__() missing 2 required positional arguments: 'species' and 'street'", "A tree needs no street any more.", True),
+        ("TypeError: Tree.__init__() missing 2 required positional arguments: 'species' and 'street'", "Fell the streets.", False),
+        ("AttributeError: 'str' object has no attribute 'name'", "It also takes a string.", True),
+        ("AttributeError: 'str' object has no attribute 'name'", "It has to be stronger.", False),
+        ("AttributeError: 'Tree' object has no attribute 'name'", "Give it a tree.", True),
+        ("AssertionError: assert 1 == 2", "str int dict", False),
+    ],
+)
+def test_the_task_may_want_what_a_doubtful_test_does(message: str, task: str, expected: bool) -> None:
+    assert diagnosis.asked_for(Failure("t.py::t", message, "", "t.py:1"), task) is expected

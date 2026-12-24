@@ -414,6 +414,9 @@ def _json_change(c: dict[str, Any], ans: Answer) -> None:
                 "must_be_new": action == "create",
             }
         )
+        # Some models fill in both. Which one is meant shows only next to the file: see ``proposal.check``.
+        if edits := [(e["find"], e["replace"]) for e in c.get("edits") or [] if e["find"].strip()]:
+            ans.changes[-1]["edits"] = edits
 
 
 def _fenced(text: str, ans: Answer, known: set[str]) -> None:

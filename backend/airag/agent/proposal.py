@@ -151,6 +151,8 @@ def check(
             if path not in old:
                 old[path] = new[path] = current(path)
             before = new[path]
+            if c["action"] == "write" and c.get("edits") and before is not None and c["content"].count("\n") * 2 < before.count("\n"):
+                c = {**c, "action": "edit"}  # the text is only the piece that changes, and the edits say where it belongs
             if c["action"] == "delete":
                 if before is None:
                     out.errors.append(f"{path} does not exist, so it cannot be deleted")
@@ -318,7 +320,7 @@ def _look(path: str, before: str | None, text: str | None, out: Checked, insist:
                 else:
                     out.errors.append(
                         f"{path}: {gone}, so your version no longer contains most of it. Keep everything that is not part of the change; an"
-                        " EDIT block is safer for this file. If it has to go, propose the same again and explain it in SUMMARY"
+                        ' EDIT block (in a tool call: action "edit") is safer for this file. If it has to go, propose the same again and explain it in SUMMARY'
                     )
             elif lost:
                 names = ", ".join(sorted(lost)[:12])
@@ -328,8 +330,8 @@ def _look(path: str, before: str | None, text: str | None, out: Checked, insist:
                     out.warn("removed", f"{path}: no longer defines {names}{needed}")
                 else:
                     out.errors.append(
-                        f"{path}: your version no longer contains {names}{needed}. Keep everything that is not part of the change; an EDIT block is"
-                        " safer for this file. If it has to go, propose the same again and explain it in SUMMARY"
+                        f"{path}: your version no longer contains {names}{needed}. Keep everything that is not part of the change; an EDIT block"
+                        ' (in a tool call: action "edit") is safer for this file. If it has to go, propose the same again and explain it in SUMMARY'
                     )
         if contains_secret(text) and not (before and contains_secret(before)):
             out.warn("secret", f"{path}: contains something that looks like a password or key")

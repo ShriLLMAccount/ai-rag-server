@@ -208,6 +208,15 @@ class Evidence:
                 more = {"rechecked": True} if clear else {"unclear": (t["info"].get("unclear") or 0) + 1}
                 self.db.execute("UPDATE agent_tests SET info_json=? WHERE id=?", (dumps({**t["info"], **more}), t["id"]))
 
+    def mark_aside(self, run_id: str, path: str, names: set[str]) -> None:
+        """A person was asked to leave these tests out. That is asked once."""
+        for t in self.tests(run_id):
+            if t["path"] == path and t["name"] in names:
+                self.db.execute("UPDATE agent_tests SET info_json=? WHERE id=?", (dumps({**t["info"], "aside": True}), t["id"]))
+
+    def is_aside(self, run_id: str, path: str, name: str) -> bool:
+        return any(t["info"].get("aside") for t in self.tests(run_id) if t["path"] == path and t["name"] == name)
+
     # -- observing -----------------------------------------------------------------------------------------------------
     def before(self, run: dict[str, Any], result: Result, needs: Callable[[str], dict[str, list[str]]] = lambda path: {}) -> None:
         """A run without the change: which tests notice that something is missing? ``needs(path)``: for each test of a file the names that do
@@ -617,7 +626,8 @@ def completion(table: list[dict[str, Any]], *, changed: list[str], planned: list
         "confirmed": [r["key"] for r in must if r["state"] == "confirmed"],
         "questions": [r["key"] for r in table if r["question"] and not r["answer"] and r["state"] not in (*ASIDE, "confirmed")],
     }
-    ran, passed = bool(result.get("last_result")), bool((result.get("last_verdict") or {}).get("passed"))
+    verdict = result.get("last_verdict") or {}
+    ran, passed = bool(result.get("last_result")) and not verdict.get("nothing"), bool(verdict.get("passed"))
     if not changed:
         level = "empty"
     elif group["failed"] or ran and not passed:
@@ -643,7 +653,7 @@ def completion(table: list[dict[str, Any]], *, changed: list[str], planned: list
     if group["waived"]:
         text += f" Not needed, as you decided: {', '.join(group['waived'])}."
     if not ran and changed:
-        text += " No test was run for this version."
+        text += " There is no test, so nothing was tested." if verdict.get("nothing") else " No test was run for this version."
     return {
         "level": level,
         "level_name": level_name(level, group),

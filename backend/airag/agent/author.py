@@ -14,7 +14,7 @@ import sys
 from typing import TYPE_CHECKING, Any
 
 from ..db import dumps, loads, now
-from . import acceptance, examples, prompts, proposal
+from . import acceptance, diagnosis, examples, prompts, proposal
 from .context import ContextTooSmall, Part, build, data_block
 from .protocol import Answer, parse_answer, repeats, strip_thinking
 from .repomap import Graph
@@ -281,6 +281,10 @@ class AcceptanceAuthor:
         proposed, which only a person can accept. ``claim``: why the author of the change thinks that a test is wrong."""
         path = tests[0].split("::")[0]
         names = set() if path in tests else {t.split("::", 1)[1] for t in tests if t.startswith(f"{path}::")}
+        if loads(run["work_json"], {}).get("aside"):
+            if not self.set_aside(e, run, item, result, path, names):
+                e.set_work(run)  # the engine ends the step
+            return
         old = e.briefing.text_of(run["copy_id"], path) or ""
         ours = e.evidence.ours(run["id"], result)
         await asyncio.to_thread(e.repo.update, run["copy_id"])  # it does not know the new test file yet, nor what that imports
@@ -335,8 +339,39 @@ class AcceptanceAuthor:
             else:
                 e.note(run, "decision", "app", f"{said}: compared with the task once more; the model says that it demands what the task says.", item_id=item["id"])
             event(e.db, run["id"], "test_rechecked", f"{'kept' if clear and not why else 'no usable answer, kept'}: {said}")
-            e.set_work(run)
             if item["role"] == "acceptance_author":
-                return  # the engine ends the step
+                e.set_work(run, recheck=tests, aside=True)  # the next round asks whether to leave them out
+                return
+            e.set_work(run)
             if e.may_correct(run, item, said):
                 c.execute("UPDATE agent_items SET repairs=repairs+1, updated_at=? WHERE id=?", (now(), item["id"]))
+
+    def set_aside(self, e: Engine, run: dict[str, Any], item: dict[str, Any], result: Result, path: str, names: set[str]) -> bool:
+        """Tests that call the present program in a way that it does not support, also after a second look. The change would be bent to fit them:
+        a person is asked to leave them out. What they were to show stays unproven, and the result says so."""
+        ours, task = e.evidence.ours(run["id"], result), f"{run['request_text']}\n{run['spec_text']}"
+        why = {
+            ours[f.test].split("::", 1)[1]: " ".join(f.message.split())[:160]
+            for f in result.failures
+            if "::" in ours.get(f.test, "") and (diagnosis.broken_test(f, ours) or diagnosis.doubtful_before(f, ours) and not diagnosis.asked_for(f, task))
+        }
+        gone = {n for n in names & why.keys() if not e.evidence.is_aside(run["id"], path, n)}
+        old = e.briefing.text_of(run["copy_id"], path) or ""
+        new = acceptance.without(old, gone) if gone else old
+        if new == old:
+            return False
+        change = {"path": path, "action": "delete"} if new is None else {"path": path, "action": "write", "content": new}
+        checked = proposal.check([change], lambda p: e.patches.current_text(run["copy_id"], p), e._bounds(loads(run["options_json"], {}), loads(run["budget_json"], {})), told=True)
+        if checked.errors:
+            return False
+        rows = [t for t in e.evidence.tests(run["id"]) if t["path"] == path and t["name"] in gone]
+        keys = ", ".join(sorted({t["requirement"] for t in rows}, key=lambda k: (len(k), k)))
+        e.evidence.mark_aside(run["id"], path, gone)
+        checked.warnings = [{"code": "changes_acceptance", "text": f"takes out a test that you approved: {n} ({why[n]})"} for n in sorted(gone)]
+        text = (
+            f"{len(gone)} test(s) for {keys} call the program in a way that it does not support, also after a second look. Without them the change is not bent to"
+            f" fit them, but {keys} stays unproven unless something else shows it. If you keep them, the change has to make them pass."
+        )
+        e.set_work(run)
+        e._propose_patch(run, item, Answer(summary=text), checked, renewed=gone, recheck=True, by_model=False, aside=True)
+        return True

@@ -497,6 +497,16 @@ export class RunPanel {
       boxes.get(f.path)];
     const mark = h("div");
     const tests = a.tests || null; // written from the task, before the change
+    if (a.data.aside) { // a yes or no question of the application about tests that cannot work
+      return h("section", { class: "card decision" }, h("h3", {}, "Leave these tests out?"), h("p", {}, a.data.summary),
+        h("ul", { class: "warnings" }, ...a.data.warnings.map((w) => h("li", { class: "serious" }, w.text))), fileDiffs(a.patch.files, { open: !this.compact }),
+        h("label", { class: "inline" }, seen, "I have looked at these tests"),
+        h("label", {}, "Test command", command), commandHint,
+        h("div", { class: "row wrap" },
+          h("button", { class: "primary", disabled: !a.data.can_execute, onclick: () => accept(true) }, "Leave them out and run the others"),
+          h("button", { onclick: () => accept(false) }, "Leave them out"),
+          h("button", { onclick: () => this.decide("reject") }, "Keep these tests")));
+    }
     const list = () => h("div", {}, tests ? testsToApprove(this.run, tests, edits) : null);
     const words = this.part(list);
     const can = a.data.can_execute;

@@ -39,6 +39,10 @@ counts. A confirmation by you is bound to the files in the same way.
 itself, too slow, something is missing in the sandbox. This selects the next action.
 
 * The test cannot work with any program (a fixture that does not exist): it is corrected, with your approval.
+* Before the change, a test calls the *present* program in a way that it does not support: it creates something without its values, or passes a text where the program works with
+  an object. It is compared with the task and the definition once. If it stays as it is, or the corrected version has the same fault, you are asked to leave it out. Otherwise the
+  change would be bent to fit it. Its requirement stays unproven, and the result says so. You can refuse; then the test stays, and you are not asked again. If the task
+  itself names the missing value or the kind of thing (a plain number, a string), nothing is left out.
 * The change was corrected and the same approved test still fails: a separate request compares the test with the task, once per test. If it contradicts the
   task, a corrected test is proposed to you. If not, the program is corrected.
 * A correction that makes things worse is taken back before the next attempt.
@@ -53,7 +57,7 @@ The level follows from the required points; the number of passed tests alone nev
 | `verified` | every required point is verified or confirmed by you; the sentence says which of both, and mentions optional and waived points |
 | `look` | everything that can be tested is verified; documentation and similar points need your eyes, or something optional failed |
 | `partial` | some points are not verified, were not started or left out |
-| `unverified` | nothing is verified |
+| `unverified` | nothing is verified, or the project has no test at all |
 | `failed` | a point is contradicted, or the tests do not pass |
 | `empty` | nothing was changed |
 

@@ -457,6 +457,16 @@ def _spans(text: str) -> dict[str, tuple[int, int]]:
     return out
 
 
+def without(text: str, names: set[str]) -> str | None:
+    """The file without some tests; ``None`` if no test would be left. The same text if that is not possible."""
+    try:
+        if not {t.name for t in read_tests(text)} - names:
+            return None
+        return _without(text, names)
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return text
+
+
 def _without(text: str, names: set[str]) -> str:
     lines, gone = text.split("\n"), set()
     for name, (a, b) in _spans(text).items():

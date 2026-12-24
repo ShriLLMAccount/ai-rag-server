@@ -76,6 +76,7 @@ You can close the browser at any time. The badge on *Agent* counts the runs that
 | "the server delivered no text" in the history | some servers (llama.cpp with gpt-oss) throw away what a model asks for unless the tools are declared to them. The application notices that and declares them from then on. `"native_tools": true` in the configuration of the provider does it from the start |
 | the answer was cut off | a higher limit *size of one answer*, above all for models that think before they answer |
 | context too small | fewer files in the step, a larger context window |
+| "test(s) … call the program in a way that it does not support" | look at the test. If it is nonsense, agree: it is left out, and its requirement stays unproven. If it shows what you want, reject: it stays |
 | something is missing in the sandbox | add the package to the sandbox image, or say that the change must do without it |
 | budget | look at what was used, then raise the limit |
 | your files changed meanwhile | *Take my changes over into this run*; nothing of yours is overwritten |

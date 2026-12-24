@@ -349,10 +349,15 @@ class Verdict:
     strict: bool = False  # judged as the last run: failures from before the change count as well
     compared: bool = False  # with a run before the change, by the names of the tests or by their number
     now_right: int = 0  # tests that failed before and pass now
+    nothing: bool = False  # there is no test, and there was none before the change: that shows nothing, but nothing failed either
 
     @property
     def proven(self) -> bool:
         return self.passed and self.strict and not self.unsure
+
+
+def _empty(r: Result) -> bool:
+    return r.counts_known and r.exit_code in (0, 5) and not r.collection_error and not (r.passed or r.failed or r.errors or r.skipped or r.xfailed or r.failed_ids)
 
 
 def judge(
@@ -433,6 +438,7 @@ def judge(
         v.reasons.append(f"{len(now.failed_ids)} test(s) failed: {', '.join(now.failed_ids[:5])}")
     if now.counts_known and not now.passed and not waiting:
         v.reasons.append("no test passed" if now.failed or now.errors or now.skipped else "no tests were found")
+        v.nothing = _empty(now) and before is not None and _empty(before) and not removed_tests
     if not now.counts_known:
         v.unsure.append(
             "the output does not say how many tests ran; only the exit code is known"

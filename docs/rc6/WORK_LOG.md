@@ -199,3 +199,16 @@ RC6 at `48e7730`: d-17 wrong for the third time (0 of 2, says "failed", 11 reque
 * Whether a real model solves d-17 with it is measured next. The correction is general; no text of the task is used in the application.
 * **Checked in large projects** (generated, 12 tests each whose way is known): with 2,000 files the way broke off in 8 of 12 cases, since many functions have the same name and the search stopped after 40 of them. Corrected: 12 of 12
   at 100, 500 and 2,000 files, about 0.2 ms for each. GitHub Actions for the version before this correction (`d674835`): all five jobs passed.
+
+## 2026-12-24, 22:50 UTC: tests that stay wrong are left out, if a person agrees
+
+RC6 at `48e7730`: d-15 wrong (2 of 5, says "failed", 11 requests, 48,928 tokens, 2 corrections, 35 minutes).
+
+* **What happened.** Two tests passed the text "Tilia" where the program works with an object. RC6 noticed that before the change and asked once more; the model kept both tests. Then both corrections went into making the program accept a text.
+  The five other tests were fine, and the first change passed them.
+* **Corrected: such a test no longer steers the change.** If it has the same fault after the second look, the person is asked to leave it out. The requirement then stays unproven, so nothing is called verified without reason. The person
+  can refuse. If the task itself names the missing value or the kind of thing, nothing is left out.
+* **Corrected: replacements that were not read.** Three of the model's answers contained the right replacements *and* a fragment as "complete text". RC6 read only the fragment and refused the answer. It now uses the replacements if the
+  fragment is much shorter than the file.
+* **Found on the way:** in a project without any test, "no test was found" was shown as "something does not work", and the agent tried to correct it. It now says that nothing was tested. If tests existed before and are gone, that is still a failure.
+* What this changes with a real model is not measured yet. Only one test of this kind was kept so far, so this is a decision by reason, not by numbers.
