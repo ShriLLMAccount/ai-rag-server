@@ -258,8 +258,8 @@ _KIND = re.compile(r"(?:(?:FILE|EDIT|DELETE)[ \t:*`]*)?<{3,9}[ \t]*(FILE|EDIT|DE
 _CLOSE = re.compile(r"(?:<<<[ \t]*)?(?:(?:END[ _]?)?(?:FILE|EDIT)|END|DATA)[ \t]*>>>")
 # Only looked for in a block without a proper end mark: </FILE>, FILE>>, >>>FILE, <<<FILE>>>, FILE>>>. DATA>>}> or just >>>
 _CLOSE_LIKE = re.compile(r"(?:(?:<{0,3}/?(?:END[ _]?)?(?:FILE|EDIT)|DATA[ \t]*>)[ \t]*>[>})\]]{0,3}|>>>[ \t]*(?:/?(?:END[ _]?)?(?:FILE|EDIT))?)\.?")
-# The same for whole files only, because it ends a part of an EDIT block: >>>>>>>, >>>>>>> REPLACE, >>>>>>> FILE
-_CLOSE_WHOLE = re.compile(r">{4,9}[ \t]*(?:REPLACE|FILE|END)?")
+# The same for whole files only, because it ends a part of an EDIT block: >>>>>>>, >>>>>>> REPLACE, >>>>>>> FILE>>>
+_CLOSE_WHOLE = re.compile(r">{4,9}[ \t]*(?:(?:REPLACE|FILE|END|EDIT|DATA)[ \t]*>{0,9})?")
 _SEARCH = re.compile(r"^[ \t]*<{5,9}[ \t]*(?:SEARCH|ORIGINAL|OLD|HEAD)\b")
 _SPLIT = re.compile(r"^[ \t]*={5,9}[ \t]*$")
 _REPLACE = re.compile(r"^[ \t]*>{5,9}[ \t]*(?:$|(?:REPLACE|UPDATED|NEW)\b)")

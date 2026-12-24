@@ -107,15 +107,23 @@ def _kind(f: Failure) -> tuple[str, str]:
     return "crash", "an error that the test did not expect" + ("." if in_test else f", in {path}.")
 
 
+# "'function' object has no attribute 'call_args_list'": the test asks an ordinary function or list how often it was called.
+_NO_MOCK = re.compile(
+    r"AttributeError: '(?:function|method|builtin_function_or_method)' object has no attribute '\w+'"
+    r"|AttributeError: '\w+' object has no attribute '(?:call_args_list|call_args|call_count|mock_calls|method_calls|return_value|side_effect|assert_\w*call\w*)'"
+)
+
+
 def broken_test(f: Failure, ours: dict[str, str]) -> bool:
-    """An approved test that cannot pass with any program: a fixture that does not exist, a name that the test forgot to import."""
+    """An approved test that cannot pass with any program: a fixture that does not exist, a name that the test forgot to import, an
+    ordinary function that is used like a mock."""
     if f.test not in ours:
         return False
     path = ours[f.test].split("::")[0]
     said = f"{f.message}\n{f.excerpt}"
     if re.search(r"fixture '\w+' not found", said):
         return True
-    return "NameError" in said and f.where.split(":")[0].endswith(path)
+    return ("NameError" in said or _NO_MOCK.search(said) is not None) and f.where.split(":")[0].endswith(path)
 
 
 def _id(test: str) -> str:

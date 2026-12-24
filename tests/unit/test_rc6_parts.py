@@ -339,7 +339,7 @@ def test_a_model_that_corrects_itself_means_the_last_version_of_a_file() -> None
 
 
 @pytest.mark.parametrize("begin", ["<<<FILE a.py", "FILE: <<<FILE a.py", "<<<<<<< FILE a.py", "**FILE:** <<<FILE a.py", "```python\n<<<<<<< FILE a.py"])
-@pytest.mark.parametrize("end", ["FILE>>>", ">>>", ">>>>>>>", ">>>>>>> REPLACE", ">>>>>>> FILE", "```", "```\n\nThis corrects the ties.", ">>>>>>> REPLACE\n```"])
+@pytest.mark.parametrize("end", ["FILE>>>", ">>>", ">>>>>>>", ">>>>>>> REPLACE", ">>>>>>> FILE", ">>>>>>> FILE>>>", "```", "```\n\nThis corrects the ties.", ">>>>>>> REPLACE\n```"])
 def test_marks_of_a_file_as_a_real_model_writes_them(begin: str, end: str) -> None:
     """Ten of the first 13 refused answers of a coding model with 30 billion parameters were only about these marks."""
     ans = parse_answer(f"SUMMARY: s\n\n{begin}\nX = 1\nY = 2\n{end}\n", known_paths={"a.py"})
@@ -365,3 +365,18 @@ def test_a_plan_without_requirements_claims_none() -> None:
     plan = {"steps": [{"title": "a"}, {"title": "b", "covers": "R2"}, {"title": "c", "covers": ["[r3] rounding", "R01", 7, None]}]}
     prompts.tidy_plan(plan)
     assert [s.get("covers") for s in plan["steps"]] == [None, ["R2"], ["R3", "R1", "R7"]]
+
+
+def test_a_function_used_like_a_mock_is_the_mistake_of_the_test() -> None:
+    """A real model gave an ordinary function to the program and asked it for ``call_args_list``: ten tests that no program can pass."""
+    path = "tests/test_acceptance_x.py"
+    test = f"{path}::test_r1_calls"
+
+    def broken(message: str, where: str = f"{path}:12") -> bool:
+        f = Failure(test=test, message=f"AttributeError: {message}", where=where, excerpt=f"{where}: in x\nE   AttributeError: {message}")
+        return diagnosis.broken_test(f, {test: test})
+
+    assert broken("'function' object has no attribute 'call_args_list'")
+    assert broken("'list' object has no attribute 'call_count'") and broken("'method' object has no attribute 'assert_called_once'")
+    assert not broken("'function' object has no attribute 'cache'", "shop/cart.py:3"), "the program may have to get it"
+    assert not broken("'NoneType' object has no attribute 'total'") and not broken("'dict' object has no attribute 'places'")
