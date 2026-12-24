@@ -2,6 +2,7 @@
 import { del, download, get, patch, post, postText } from "./api.js";
 import { refreshAgentBadge, refreshProjects, refreshProviders, state } from "./app.js";
 import { fileDiffs } from "./diff.js";
+import { completionBox, levelBadge, requirementsTable, testsToApprove } from "./requirements.js";
 import { badge, clear, confirmDialog, drawing, errorToast, fill, fmtTime, h, modal, select, toast } from "./ui.js";
 
 const STATES = {
@@ -105,7 +106,10 @@ export async function newRunForm(box, { projectId = "", onCreated, files = [] })
   const allowed = area("", { placeholder: "One path or pattern per line, for example src/** (empty: whole project)" });
   const guarded = area("", { placeholder: "One path or pattern per line, for example migrations/**" });
   const command = h("input", { placeholder: "python -m pytest -v (empty: suggested after the project was read)" });
-  const quick = h("input", { type: "checkbox" });
+  const switches = (what) => select([{ value: "auto", label: "if the task calls for it" }, { value: "always", label: "always" }, { value: "never", label: "never" }], "auto", { "aria-label": what });
+  const strategy = select(Object.entries(config.strategies).map(([value, label]) => ({ value, label })), "auto");
+  const plan = switches("Ask a model for a plan");
+  const fromTask = switches("Write tests from the task before the change");
   const addTests = h("input", { type: "checkbox", checked: true });
   const format = select([{ value: "auto", label: "automatic" }, { value: "blocks", label: "only changed places" }, { value: "whole", label: "whole files (small models)" }], "auto");
   const found = h("div");
@@ -169,7 +173,7 @@ export async function newRunForm(box, { projectId = "", onCreated, files = [] })
       const run = await post(`/api/projects/${proj.value}/agent/runs`, {
         request: request.value, kind: kind.value, spec: spec.value, criteria: lines(criteria), restrictions: lines(restrictions), files: lines(relevant),
         allowed_paths: lines(allowed), protected_paths: lines(guarded), test_command: command.value, roles: roles.get(), budget: limits.get(),
-        edit_format: format.value, skip_planning: quick.checked, add_tests: addTests.checked, key,
+        edit_format: format.value, strategy: strategy.value, plan: plan.value, acceptance_tests: fromTask.value, add_tests: addTests.checked, key,
         review: { enabled: reviewOn.checked, reviewers: reviewers.map((r) => r.get()).filter(Boolean) },
       });
       draft = null;
@@ -183,6 +187,8 @@ export async function newRunForm(box, { projectId = "", onCreated, files = [] })
     projectId ? null : h("label", {}, "Project", proj),
     h("div", { class: "two" }, h("label", {}, "Kind of task", kind), h("label", {}, "Test command", command)),
     h("label", {}, "Task", request),
+    h("p", { class: "muted small" }, "Every sentence becomes a point that is checked on its own. You can correct the list before anything is changed. Examples such as ", h("code", {}, "`slug(\"A b\")` returns `\"a-b\"`"), " can be tested as they are."),
+    h("label", {}, "How thorough", strategy),
     h("details", {}, h("summary", {}, "Import a specification"),
       h("div", { class: "row" }, h("button", { type: "button", onclick: () => file.click() }, "Load a file…"), file, h("span", { class: "muted small" }, "Markdown or text, up to 1 million characters")),
       spec, found),
@@ -192,8 +198,8 @@ export async function newRunForm(box, { projectId = "", onCreated, files = [] })
       h("div", { class: "two" }, h("label", {}, "May be changed", allowed), h("label", {}, "Must not be changed", guarded))),
     h("details", {}, h("summary", {}, "Review by other models"), h("label", { class: "inline" }, reviewOn, "Review the finished change before I decide"), reviewBox),
     h("details", {}, h("summary", {}, "Limits and format"), h("p", { class: "muted small" }, "A run stops safely when a limit is reached. You can raise it and continue."), limits.el,
-      h("label", {}, "Format of the changes", format), h("label", { class: "inline" }, quick, "Small task: use a simple one-step plan without asking a model"),
-      h("label", { class: "inline" }, addTests, "Add a step that writes tests if the plan has none")),
+      h("label", {}, "Format of the changes", format), h("label", {}, "Ask a model for a plan", plan), h("label", {}, "Write tests from the task before the change", fromTask),
+      h("label", { class: "inline" }, addTests, "Without such tests: add a step that writes tests after the change")),
     h("div", { class: "row" }, btn)));
 }
 
@@ -203,7 +209,7 @@ export class RunPanel {
     Object.assign(this, { id, compact, showDiff, showOutput, onChange, onGone });
     this.run = null;
     this.stopped = false;
-    this.tab = "changes";
+    this.tab = "requirements";
     this.head = h("div");
     this.now = h("div", { "aria-live": "polite" });
     this.decision = h("div");
@@ -220,6 +226,7 @@ export class RunPanel {
   async load(run = null) {
     this.run = run || (await get(this.url()));
     if (this.stopped) return;
+    if (this.tab === "requirements" && !this.run.requirements.length) this.tab = "changes"; // a run of an earlier version
     this.drawHead();
     this.drawNow();
     this.drawSide();
@@ -272,6 +279,14 @@ export class RunPanel {
     }
   }
 
+  /** A requirement was changed: a plan that is being edited stays as it is, everything else is drawn again. */
+  async changed(run, message = "") {
+    if (message) toast(message, "ok", 2500);
+    if (!this.planEdited) this.key = null;
+    await this.load(run);
+    if (this.planEdited) this.drawTabs();
+  }
+
   decide(decision, extra = {}) {
     const a = this.run.approval;
     return this.act("/decision", { approval_id: a.id, digest: a.digest, decision, ...extra });
@@ -281,7 +296,7 @@ export class RunPanel {
     const r = this.run;
     const open = r.group !== "finished";
     fill(this.head, h("div", { class: "run-head" }, h("h2", {}, r.title), stateBadge(r), badge(r.classification),
-      r.result.verified ? badge("tests passed", "ok") : r.result.tests_text !== "not tested" ? badge(r.result.tests_text, "warn") : null,
+      levelBadge(r.completion), r.result.verified ? badge("tests passed", passedColour(r)) : r.result.tests_text !== "not tested" ? badge(r.result.tests_text, "warn") : null,
       h("span", { class: "spacer" }),
       open && r.state !== "PAUSED" && r.state !== "BLOCKED" ? h("button", { disabled: r.pause_requested && r.group !== "active", onclick: () => this.act("/pause", { immediately: r.pause_requested }) },
         !r.pause_requested ? "Pause" : r.state === "TESTING" ? "Stop the tests now" : "Stop the request now") : null,
@@ -314,9 +329,14 @@ export class RunPanel {
       return h("div", {}, h("div", { class: "row small", style: "margin:0" }, h("span", {}, label), h("span", { class: "spacer" }), h("span", { class: "muted" }, text || `${used} of ${max}`)),
         h("div", { class: `meter ${share >= 1 ? "full" : share > 0.75 ? "high" : ""}` }, h("i", { style: `width:${Math.min(100, share * 100)}%` })));
     };
-    fill(this.side, 
+    const how = r.strategy;
+    const covers = (i) => (i.covers.length && i.role !== "acceptance_author" && r.items.length > 1 ? h("span", { class: "muted small" }, ` · ${i.covers.join(", ")}`) : null);
+    fill(this.side,
+      how.name ? h("section", { class: "card" }, h("h3", {}, "Strategy"), h("p", {}, config.strategies[how.name]),
+        h("p", { class: "muted small" }, how.asked === "auto" ? `Chosen for this task: ${how.why.join("; ")}.` : `Chosen by you.${how.recommended !== how.asked ? ` Suggested: ${how.recommended}, because of ${how.why.join("; ")}.` : ""}`),
+        ...how.changes.map((c) => h("p", { class: "small" }, `${c.to} since ${fmtTime(c.at)}: ${c.why}. The limits stay the same.`))) : null,
       r.items.length ? h("section", { class: "card" }, h("h3", {}, `Steps (${r.items.filter((i) => !["pending", "active", "failed"].includes(i.status)).length} of ${r.items.length})`),
-        h("ol", { class: "work-items" }, ...r.items.map((i) => h("li", {}, badge(...ITEM[i.status]), i.seq, ". ", i.title,
+        h("ol", { class: "work-items" }, ...r.items.map((i) => h("li", {}, badge(...ITEM[i.status]), i.seq, ". ", i.title, covers(i),
           i.repairs ? h("span", { class: "muted small" }, ` · ${i.repairs} correction(s)`) : null,
           i.evidence.accepted_by_user ? h("div", { class: "small warn" }, "kept by you although tests fail") : null)))) : null,
       r.criteria.length ? h("section", { class: "card" }, h("h3", {}, "Acceptance criteria"), h("ul", { class: "plain small" }, ...r.criteria.map((c) => h("li", {},
@@ -351,16 +371,17 @@ export class RunPanel {
     const a = r.approval;
     const p = r.plan;
     let edited = false;
-    let steps = p.steps.map((s) => ({ ...s, files: [...(s.files || [])], depends_on: [...(s.depends_on || [])] }));
+    this.planEdited = false;
+    let steps = p.steps.map((s) => ({ ...s, files: [...(s.files || [])], covers: [...(s.covers || [])], depends_on: [...(s.depends_on || [])] }));
     const stepsEl = h("div");
-    const touched = () => { edited = true; };
+    const touched = () => { edited = true; this.planEdited = true; };
     const added = p.tests_added ? steps[steps.length - 1] : null;
     const addedBox = h("p", { class: "info-box small" }, "The last step was added by the application, because the plan had no tests for what is new. Without them a wrong change can pass. Remove the step if you do not want it.");
     const draw = () => {
       addedBox.hidden = !steps.includes(added);
       fill(stepsEl, ...steps.map((s, i) => h("div", { class: "plan-step" },
         h("div", { class: "row" }, h("strong", {}, i + 1), h("input", { value: s.title, maxlength: 200, "aria-label": `Title of step ${i + 1}`, oninput: (e) => { s.title = e.target.value; touched(); } }),
-          select([{ value: "code", label: "code" }, { value: "tests", label: "tests" }, { value: "docs", label: "documentation" }], s.kind, { style: "flex:none", "aria-label": "Kind", onchange: (e) => { s.kind = e.target.value; touched(); } }),
+          select([{ value: "code", label: "code" }, { value: "tests", label: "tests" }, { value: "docs", label: "documentation" }, ...(s.kind === "acceptance" ? [{ value: "acceptance", label: "tests from the task" }] : [])], s.kind, { style: "flex:none", "aria-label": "Kind", onchange: (e) => { s.kind = e.target.value; touched(); } }),
           h("button", { class: "link danger", disabled: steps.length < 2, title: "Remove this step", onclick: () => {
             steps = steps.filter((x) => x !== s);
             for (const x of steps) x.depends_on = x.depends_on.filter((d) => d !== i + 1).map((d) => (d > i + 1 ? d - 1 : d));
@@ -368,7 +389,7 @@ export class RunPanel {
           } }, "Remove")),
         area(s.description, { "aria-label": "Description", oninput: (e) => { s.description = e.target.value; touched(); } }),
         h("label", { class: "small" }, "Files", h("input", { value: s.files.join(", "), placeholder: "not known yet", oninput: (e) => { s.files = e.target.value.split(",").map((x) => x.trim()).filter(Boolean); touched(); } })),
-        s.depends_on.length ? h("span", { class: "muted small" }, `after step ${s.depends_on.join(", ")}`) : null)));
+        h("span", { class: "muted small" }, [s.covers.length && r.requirements.length ? `for ${s.covers.join(", ")}` : "", s.depends_on.length ? `after step ${s.depends_on.join(", ")}` : ""].filter(Boolean).join("; ")))));
     };
     draw();
     const chosen = (p.acceptance || []).map((t) => [h("input", { type: "checkbox", checked: true }), t]);
@@ -383,7 +404,14 @@ export class RunPanel {
       return h("section", { class: "card decision" }, h("h3", {}, "Start this review?"), h("p", {}, p.understanding),
         h("div", { class: "row" }, h("button", { class: "primary", onclick: () => this.decide("approve", { command: "" }) }, "Start the review")), h("p", { class: "muted small" }, "To review other files, cancel this run and name them in a new one."));
     }
+    const points = r.requirements.filter((x) => !["context", "excluded"].includes(x.type));
+    const unclear = points.filter((x) => x.question && !x.answer);
+    const other = select([{ value: "", label: `keep: ${r.strategy.name || "standard"}` }, ...Object.entries(config.strategies).filter(([k]) => k !== "auto" && k !== r.strategy.name).map(([value, label]) => ({ value, label }))], "", { "aria-label": "Other strategy" });
     return h("section", { class: "card decision" }, h("h3", {}, "Is this the right plan?"),
+      points.length ? h("p", {}, `The task has ${points.length} point(s). `, h("button", { class: "link", onclick: () => { this.tab = "requirements"; this.drawTabs(); this.tabsEl.scrollIntoView({ block: "start" }); } }, "Check the list below"),
+        " before you approve: what is not on it is not verified.") : null,
+      unclear.length ? h("div", { class: "warn-box small" }, h("strong", {}, "Not clear in the task:"), h("ul", {}, ...unclear.map((x) => h("li", {}, `${x.key}: ${x.question}`)))) : null,
+      p.assigned && p.assigned.length ? h("p", { class: "info-box small" }, `The plan of the model did not mention ${p.assigned.join(", ")}. The application gave them to the step that fits best.`) : null,
       p.source === "app" ? h("p", { class: "info-box small" }, `This simple plan was made by the application, not by a model${r.reason ? `: ${r.reason}` : ""}.`) : null,
       addedBox,
       a.data.spec_unseen ? h("p", { class: "warn-box small" }, `The specification is too long for one request to this model. The plan was made without some of it (${a.data.spec_unseen}). Compare the plan with these sections, or choose a model with a larger context window.`) : null,
@@ -399,11 +427,14 @@ export class RunPanel {
       a.data.can_execute ? null : h("p", { class: "muted small" }, "Running commands is disabled on this server. The agent can still plan and propose; results will be marked as not verified."),
       note,
       h("div", { class: "row" }, h("button", { class: "primary", onclick: () => this.decide("approve", {
-        steps: edited ? steps.map((s) => ({ title: s.title, description: s.description, kind: s.kind, files: s.files, depends_on: s.depends_on })) : null,
+        steps: edited ? steps.map((s) => ({ title: s.title, description: s.description, kind: s.kind, files: s.files, covers: s.covers, depends_on: s.depends_on })) : null,
         criteria: chosen.filter(([c]) => c.checked).map(([, t]) => t), answers: answered(),
         ignore_questions: ignore.checked, command: command.value, run_baseline: baseline.checked, note: note.value,
       }) }, "Approve plan")),
-      this.refuse("plan", "Ask for a different plan", () => ({ answers: answered() })));
+      this.refuse("plan", "Ask for a different plan", () => ({ answers: answered() })),
+      r.strategy.name ? h("details", {}, h("summary", {}, "Work more or less thoroughly"), h("div", { class: "row" }, other, h("button", { onclick: () => {
+        if (other.value) this.decide("reject", { strategy: other.value }); else toast("Choose another strategy first.", "warn");
+      } }, "Plan again like this"))) : null);
   }
 
   lastTest(title) {
@@ -440,24 +471,30 @@ export class RunPanel {
       this.showDiff ? h("button", { class: "link", onclick: (e) => { e.preventDefault(); this.showDiff(`${f.path} (proposed)`, f.diff); } }, "Open") : null,
       boxes.get(f.path)];
     const mark = h("div");
-    return h("section", { class: "card decision" }, h("h3", {}, `Accept this change? `, h("span", { class: "muted small" }, `Step: ${item.title}`)),
+    const tests = a.tests || null; // written from the task, before the change
+    const can = a.data.can_execute;
+    return h("section", { class: "card decision" }, h("h3", {}, tests ? "Do these tests say what you want?" : "Accept this change? ", tests ? null : h("span", { class: "muted small" }, `Step: ${item.title}`)),
+      tests ? h("p", { class: "info-box small" }, a.data.model ? "A model wrote them from your task, before the program is changed. Whoever writes the change does not see them. Compare each expected value with your words: a wrong test leads to a wrong program." : "The application took them from the examples in your task, word for word. No model was asked.") : null,
       a.data.summary ? said(`${a.data.provider_id || "model"}${a.data.model ? " / " + a.data.model : ""} says (not checked)`, a.data.summary) : null,
       this.lastTest("The last test run, which this change answers"),
       warnings.length ? h("ul", { class: "warnings" }, ...warnings.map((w) => h("li", { class: a.needs_confirmation.includes(w.code) ? "serious" : "small" }, w.text))) : null,
       a.needs_confirmation.length ? h("label", { class: "inline" }, seen, "I have looked at these warnings and accept them") : null,
-      fileDiffs(a.patch.files, { open: !this.compact, extra: controls }), mark,
+      tests ? testsToApprove(r, tests) : null,
+      tests ? h("details", {}, h("summary", {}, "The complete file, to look at or edit"), fileDiffs(a.patch.files, { open: !this.compact, extra: controls })) : fileDiffs(a.patch.files, { open: !this.compact, extra: controls }), mark,
+      a.data.also_without ? h("p", { class: "muted small" }, "The tests from the task run a second time without the change, to see whether they notice it.") : null,
       h("p", { class: "muted small" }, "Accepted changes go to the working copy of this run, not to your project."),
       h("label", {}, "Test command", command), commandHint, note,
       h("div", { class: "row wrap" },
-        h("button", { class: a.data.can_execute ? "primary" : "", disabled: !a.data.can_execute, title: a.data.can_execute ? "" : "Running commands is disabled on this server", onclick: () => accept(true) }, "Accept and run this command"),
-        h("button", { class: a.data.can_execute ? "" : "primary", onclick: () => accept(false) }, "Accept without running")),
+        h("button", { class: a.data.can_execute ? "primary" : "", disabled: !a.data.can_execute, title: a.data.can_execute ? "" : "Running commands is disabled on this server", onclick: () => accept(true) }, tests ? "Accept and run them before the change" : "Accept and run this command"),
+        h("button", { class: can ? "" : "primary", onclick: () => accept(false) }, "Accept without running"),
+        tests ? h("button", { onclick: () => this.decide("reject", { leave_out: true }) }, "Go on without these tests") : null),
       this.refuse("patch", "Ask for a different change"));
   }
 
   runCard() {
     const a = this.run.approval;
     const [command, commandHint] = commandInput(a, "Command");
-    const why = { baseline: "To know what fails before any change.", step: "To test the change of this step.", final: "To test the complete change." }[a.data.purpose] || "";
+    const why = { baseline: "To know what fails before any change.", acceptance: "To see that the tests from the task notice what is missing.", counter: "To run the tests from the task without the change.", step: "To test the change of this step.", final: "To test the complete change." }[a.data.purpose] || "";
     return h("section", { class: "card decision" }, h("h3", {}, "Run this command?"), h("p", {}, why, this.run.reason ? ` (${this.run.reason})` : ""),
       h("label", {}, "Command", command), commandHint, h("p", { class: "muted small" }, "It runs in an isolated container without network, on a copy that is thrown away."),
       h("div", { class: "row" }, h("button", { class: "primary", onclick: () => this.decide("approve", { command: command.value }) }, "Run it"),
@@ -473,8 +510,15 @@ export class RunPanel {
     const holder = h("div", {}, h("p", { class: "muted" }, "Loading the complete change…"));
     get(this.url("/diff")).then((d) => fill(holder, d.files.length ? fileDiffs(d.files, { open: !this.compact, extra: this.showDiff ? (f) => h("button", { class: "link", onclick: (e) => { e.preventDefault(); this.showDiff(f.path, f.diff); } }, "Open") : null })
       : h("p", {}, "No file was changed."))).catch(errorToast);
-    const send = (extra) => this.decide("approve", { criteria_met: met.filter(([, b]) => b.checked).map(([c]) => c.id), ...extra });
+    const seen = h("input", { type: "checkbox" });
+    const must = (a.needs_confirmation || []).length > 0;
+    const send = (extra) => {
+      if (must && !seen.checked) { toast("Confirm that not everything works.", "warn"); return false; }
+      return this.decide("approve", { criteria_met: met.filter(([, b]) => b.checked).map(([c]) => c.id), acknowledge: seen.checked, ...extra });
+    };
     return h("section", { class: "card decision" }, h("h3", {}, files.length ? "Apply the result to your project?" : "The run is done. Close it?"),
+      completionBox(r),
+      must ? h("label", { class: "inline" }, seen, "I know that not everything works, and want it anyway") : null,
       r.result.verified ? h("p", { class: "info-box" }, `Exactly this content was tested, ${r.result.tests_text}. ${r.result.tests_show || ""}`)
         : h("p", { class: "warn-box" }, `Not verified: ${r.result.tests_text}.`, r.result.tests_skipped ? " You decided not to run the tests." : ""),
       verdictList(r.result.last_verdict),
@@ -559,6 +603,7 @@ export class RunPanel {
     if (r.state === "CANCELLED") return h("section", { class: "card decision" }, h("h3", {}, "Cancelled"), h("p", {}, "The project was not changed."));
     if (r.state === "FAILED") return h("section", { class: "card decision stopped" }, h("h3", {}, "Failed"), h("p", {}, r.reason));
     return h("section", { class: "card decision done" }, h("h3", {}, r.result.applied ? "Applied to the project" : r.result.patch_id ? "Stored as a patch proposal" : "Closed without a change"),
+      completionBox(r),
       h("p", {}, r.result.verified ? `Exactly this content was tested, ${r.result.tests_text}. ${r.result.tests_show || ""}` : `Not verified: ${r.result.tests_text}.`),
       this.reviewBox(false),
       r.result.patch_id ? h("p", { class: "muted small" }, "You find the patch under Code → Patches. There you can ", r.result.applied ? "revert it." : "apply it.") : null);
@@ -566,12 +611,14 @@ export class RunPanel {
 
   // -- details ----------------------------------------------------------------------------------------------------------
   drawTabs() {
-    const tabs = [["changes", "Changes"], ["tests", "Tests"], ["timeline", "History"], ["requests", "Requests"], ["task", "Task"]];
+    const tabs = [...(this.run.requirements.length ? [["requirements", "Requirements"]] : []), ["changes", "Changes"], ["tests", "Tests"], ["timeline", "History"], ["requests", "Requests"], ["task", "Task"]];
     fill(this.tabsEl, tabs.map(([k, label]) => h("button", { role: "tab", class: this.tab === k ? "active" : "", "aria-selected": String(this.tab === k), onclick: () => { this.tab = k; this.drawTabs(); } }, label)));
     const el = h("div"); // of this drawing alone: an answer that arrives after another tab was chosen has no place to appear
     fill(this.detail, el);
     this[`tab_${this.tab}`](el).catch(errorToast);
   }
+
+  async tab_requirements(el) { fill(el, requirementsTable(this, config.requirement_types)); }
 
   async tab_changes(el) {
     const d = await get(this.url("/diff"));
@@ -661,6 +708,9 @@ export class RunPanel {
   }
 }
 
+/** Passed tests are only good news if they look at what was asked for. */
+const passedColour = (r) => (!r.completion || r.completion.level === "verified" ? "ok" : "info");
+
 /** Why a result does not count (reasons), what it leaves open (unsure) and what else was noticed (notes). */
 function verdictList(v) {
   const all = v ? [...(v.reasons || []).map((x) => ["serious", x]), ...(v.unsure || []).map((x) => ["", x]), ...(v.notes || []).map((x) => ["muted", x])] : [];
@@ -695,13 +745,14 @@ async function dashboard(body) {
       draw(runs);
     } }, h("strong", {}, runs.filter((r) => r.group === k).length), label))));
     const shown = runs.filter((r) => !filter || r.group === filter);
-    area.append(h("table", { class: "grid runs" }, h("thead", {}, h("tr", {}, ...["Run", "State", "Next", "Steps", "Tests", "Used", "Changed"].map((x) => h("th", {}, x)))),
+    area.append(h("table", { class: "grid runs" }, h("thead", {}, h("tr", {}, ...["Run", "State", "Next", "Steps", "Requirements", "Tests", "Used", "Changed"].map((x) => h("th", {}, x)))),
       h("tbody", {}, ...shown.map((r) => h("tr", {},
         h("td", {}, h("a", { href: `#/agent/run/${r.id}` }, r.title), h("div", { class: "muted small" }, `${r.project_name} · ${r.model}`)),
         h("td", {}, stateBadge(r), r.live ? h("div", { class: "muted small" }, `${r.live.provider_id}, ${minutes(Math.max(0, Date.now() / 1000 - r.live.since))}`) : null),
         h("td", { class: "small" }, r.group === "finished" ? "" : r.next, r.group === "stopped" ? h("div", { class: "muted" }, r.reason) : null),
         h("td", {}, r.steps.total ? `${r.steps.done} of ${r.steps.total}` : "–", r.steps.verified ? h("div", { class: "muted small" }, `${r.steps.verified} with passed tests`) : null),
-        h("td", {}, r.result.verified ? badge("tests passed", "ok") : r.result.tests_text === "not tested" ? h("span", { class: "muted small" }, "not tested") : badge("not passed", "warn")),
+        h("td", {}, levelBadge(r.completion) || h("span", { class: "muted small" }, "–"), r.completion && r.completion.level !== "empty" ? h("div", { class: "muted small" }, r.completion.text) : null),
+        h("td", {}, r.result.verified ? badge("tests passed", passedColour(r)) : r.result.tests_text === "not tested" ? h("span", { class: "muted small" }, "not tested") : badge("not passed", "warn")),
         h("td", { class: "small" }, `${r.usage.requests} requests`, h("div", { class: "muted" }, `${r.usage.input_tokens + r.usage.output_tokens} tokens · ${minutes(r.usage.active_s)}`)),
         h("td", { class: "small" }, r.files ? `${r.files} file(s)` : "–", h("div", { class: "muted" }, fmtTime(r.updated_at))))))));
     if (!shown.length) area.append(h("p", { class: "muted" }, "Nothing here."));

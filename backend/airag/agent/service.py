@@ -324,6 +324,8 @@ class AgentService:
             d["files"] = self.db.scalar(
                 "SELECT COUNT(*) FROM agent_base_files WHERE run_id=? AND content IS NOT NULL", (r["id"],)
             )
+            done = loads(r["result_json"], {}).get("completion") or self.requirements(dict(r))["completion"]
+            d["completion"] = {"level": done["level"], "level_name": evidence.LEVELS[done["level"]], "text": done["text"]} if done else None
             main = loads(r["options_json"], {}).get("roles", {}).get("default", {})
             d["model"] = " / ".join(x for x in (main.get("provider_id"), main.get("model")) if x)
             out.append(d)
@@ -340,7 +342,7 @@ class AgentService:
         d["baseline"] = loads(r["baseline_json"], {}) or None
         d["result"] = {**loads(r["result_json"], {}), **report.outcome(loads(r["result_json"], {}))}
         d["items"] = [
-            _loads(x, "files_json", "depends_json", "evidence_json")
+            _loads(x, "files_json", "depends_json", "evidence_json", "covers_json")
             for x in self.db.query("SELECT * FROM agent_items WHERE run_id=? ORDER BY seq", (run_id,))
         ]
         d["criteria"] = [
@@ -378,7 +380,8 @@ class AgentService:
             return {"requirements": [], "completion": None}
         result = loads(run["result_json"], {})
         final = self.db.one("SELECT status FROM agent_approvals WHERE run_id=? AND kind='final' ORDER BY created_at DESC LIMIT 1", (run["id"],))
-        planned = [p for i in self.db.query("SELECT files_json FROM agent_items WHERE run_id=?", (run["id"],)) for p in loads(i["files_json"], [])]
+        named = [loads(i["files_json"], []) for i in self.db.query("SELECT files_json FROM agent_items WHERE run_id=? AND role!='acceptance_author'", (run["id"],))]
+        planned = [p for files in named for p in files] if all(named) else []  # a step that names no file may change any
         completion = evidence.completion(
             table,
             changed=self.engine.changed_paths(run),
@@ -473,6 +476,15 @@ class AgentService:
                 old = self.briefing.text_of(run["copy_id"], f["path"])
                 f["diff"] = unified_diff(f["path"], old, new.get(f["path"]))
                 f["lines"] = proposal.changed_lines(old, new.get(f["path"]))
+            if d["data"].get("role") == "acceptance_author":  # what each test is for, and its text next to the words of the task
+                words = {r["key"]: r["text"] for r in self.engine.req.rows(run["id"])}
+                task = f"{run['request_text']}\n{run['spec_text']}\n" + "\n".join(words.values())
+                d["tests"] = [
+                    {"path": path, "name": t.name, "keys": t.keys, "source": t.source, "own_values": t.values}
+                    for path, text in new.items()
+                    if text and acceptance.is_acceptance(path)
+                    for t in acceptance.read_tests(text, task)
+                ]
             d["needs_confirmation"] = sorted({w["code"] for w in d["data"].get("warnings", [])} & MUST_CONFIRM)
         if a["kind"] == "final":
             d["drift"] = self.copies.drift(run, [f["path"] for f in d["data"].get("files", [])])
@@ -852,17 +864,23 @@ class AgentService:
         for nid, text in (opt.get("answers") or {}).items():
             self._answer(run, nid, str(text))
         if not ok:
-            if not note and not opt.get("answers"):
+            other = opt.get("strategy") or ""
+            if other and other not in strategies.NAMES:
+                raise AgentError("unknown strategy")
+            if not note and not opt.get("answers") and not other:
                 raise AgentError("say what should be different, or cancel the run")
             with self.db.tx():
                 self._close(a, False, user_id, note)
                 self._say(run, note, status="plan")
-                opts["skip_planning"], opts["plan"] = False, "always"
-                how = loads(run["strategy_json"], {})
-                if "plan" in how:
-                    self.engine.set_strategy(run, {**how, "plan": True})
+                if other:  # the facts are counted again; what was switched off for this run stays off
+                    self.engine.set_strategy(run, {"asked": other})
+                if note or opt.get("answers"):
+                    opts["skip_planning"], opts["plan"] = False, "always"
+                    how = loads(run["strategy_json"], {})
+                    if "plan" in how:
+                        self.engine.set_strategy(run, {**how, "plan": True})
                 self.db.execute("UPDATE agent_runs SET options_json=? WHERE id=?", (dumps(opts), run["id"]))
-                transition(self.db, run, S.PLANNING, actor="user", reason="a different plan was asked for")
+                transition(self.db, run, S.PLANNING, actor="user", reason="a different plan was asked for" if note or not other else f"{other} instead")
             return
         plan = loads(run["plan_json"], {})
         if opt.get("steps") is not None:

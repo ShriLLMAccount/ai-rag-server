@@ -201,7 +201,7 @@ def markdown(
     lines += [
         "## Effort",
         "",
-        *([f"* Strategy: {how['name']} ({'chosen by the user' if how.get('asked') != 'auto' else 'chosen by the application'})" + "".join(f"; {c['name']} later: {_cell(c['why'])}" for c in how.get("changes", []))] if how.get("name") else []),
+        *([f"* Strategy: {how['name']} ({'chosen by the user' if how.get('asked') != 'auto' else 'chosen by the application'})" + "".join(f"; {c['to']} later, because {_cell(c['why'])}" for c in how.get("changes", []))] if how.get("name") else []),
         f"* Models: {', '.join(models) or 'none'}",
         f"* Requests: {u['requests']}; tokens in {u['input_tokens']}, out {u['output_tokens']}"
         + (

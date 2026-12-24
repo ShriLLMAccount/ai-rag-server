@@ -194,6 +194,7 @@ class DecisionBody(Strict):
     criteria: list[Item] | None = Field(default=None, max_length=100)
     answers: dict[str, str] = Field(default_factory=dict, max_length=20)
     ignore_questions: bool = False
+    strategy: Literal["auto", "quick", "standard", "thorough"] | None = None  # when rejecting: plan again like this
     run_baseline: bool = False
     # patch and execution
     command: str | None = Field(default=None, max_length=2000)

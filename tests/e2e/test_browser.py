@@ -25,6 +25,7 @@ from conftest import TEST_PASSWORD, make_settings
 from fixtures.agent_harness import CALC, FIX, PLAN, WRONG, Harness
 from fixtures.scripted_provider import install
 from fixtures.servers import LiveServer
+from integration.test_rc6_flow import HALF, REST, TESTS
 
 pytestmark = [pytest.mark.browser, pytest.mark.slow]
 
@@ -113,7 +114,7 @@ def test_agent_walkthrough(tmp_path: Path) -> None:
     ctx = build_context(make_settings(tmp_path))
     ctx.auth.create_user("admin", TEST_PASSWORD, is_admin=True)
     h = Harness(ctx)
-    h.model(PLAN, WRONG, FIX.replace("return price - percent", "return price * percent"), PLAN,
+    h.model(PLAN, WRONG, FIX.replace("return price - percent", "return price * percent"),
             PLAN.replace("discounted subtracts the number instead of a percentage", "the second plan"), first_token_delay_s=0.5)
     h.project()
     _walk(ctx, SCRIPT.with_name("agent_walk.cjs"), tmp_path / "screenshots")
@@ -130,3 +131,16 @@ def test_agent_edges_walkthrough(tmp_path: Path) -> None:
     slow = CALC["tests/test_prices.py"].replace("def test_total", "def test_slow():\n    import time\n\n    time.sleep(3)\n\n\ndef test_total", 1)
     h.project({**CALC, "tests/test_prices.py": slow})
     _walk(ctx, SCRIPT.with_name("agent_edges_walk.cjs"), tmp_path / "screenshots")
+
+
+@pytest.mark.skipif(not _playwright_available(), reason="Node.js Playwright is not available")
+def test_requirements_walkthrough(tmp_path: Path) -> None:
+    """The points of a task, tests from the task, evidence and the result (docs/rc6/)."""
+    ctx = build_context(make_settings(tmp_path))
+    ctx.auth.create_user("admin", TEST_PASSWORD, is_admin=True)
+    h = Harness(ctx)
+    tests = TESTS.replace("== 180\n", "== 180\n    assert discounted(300, 10) == 270\n")
+    total = "SUMMARY: s\n<<<EDIT calc/prices.py\n<<<<<<< SEARCH\n    return sum(prices)\n=======\n    return round(sum(prices), 2)\n>>>>>>> REPLACE\nEDIT>>>\n"
+    h.model(tests, HALF, REST, total, first_token_delay_s=0.3)
+    h.project()
+    _walk(ctx, SCRIPT.with_name("requirements_walk.cjs"), tmp_path / "screenshots")

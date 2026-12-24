@@ -41,6 +41,9 @@ BODIES: dict[tuple[str, str], dict] = {
     ("PUT", "/api/tasks/{task_id}"): {"objective": "pwned"},
     ("POST", "/api/projects/{project_id}/agent/runs"): {"request": "pwned", "roles": {"default": {"provider_id": "simulated"}}},
     ("POST", "/api/agent/runs/{run_id}/decision"): {"approval_id": "aa_x", "digest": "x", "decision": "approve"},
+    ("POST", "/api/agent/runs/{run_id}/requirements"): {"text": "pwned"},
+    ("PATCH", "/api/agent/runs/{run_id}/requirements/{key}"): {"decision": "confirmed"},
+    ("POST", "/api/agent/runs/{run_id}/requirements/{key}/test"): {"path": "a.txt", "name": "pwned"},
     ("POST", "/api/projects/{project_id}/memory"): {"kind": "decision", "text": "pwned"},
     ("PATCH", "/api/projects/{project_id}/memory/{entry_id}"): {"text": "pwned"},
     ("PUT", "/api/providers/{provider_id}"): {"kind": "simulated", "enabled": True},
@@ -89,7 +92,7 @@ def world(app_ctx):
     }
     agent = client_a.post(f"/api/projects/{pid}/agent/runs",
                           json={"request": "change a.txt", "roles": {"default": {"provider_id": "simulated"}}}).json()
-    ids["agent_run_id"], ids["step_id"] = agent["id"], "as_x"
+    ids["agent_run_id"], ids["step_id"], ids["key"] = agent["id"], "as_x", "R1"
     ids["entry_id"] = client_a.post(f"/api/projects/{pid}/memory",
                                     json={"kind": "decision", "text": "use sqlite"}).json()["id"]
     ctx.auth.create_user("bob", TEST_PASSWORD, is_admin=False)
