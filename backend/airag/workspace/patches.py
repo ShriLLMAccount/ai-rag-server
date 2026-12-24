@@ -783,21 +783,27 @@ class PatchService:
         return failed
 
     def revert(self, project_id: str, patch_id: str, user_id: str) -> dict[str, Any]:
-        """Undo an applied patch if the files still match what the patch wrote."""
+        """Undo an applied patch if the files still match what the patch wrote. A file that already is as it was before the patch stays so:
+        an undo that was interrupted half way can be repeated."""
         r = self.db.one("SELECT * FROM patches WHERE id=? AND project_id=?", (patch_id, project_id))
         if r is None:
             raise PatchError("patch not found", 404)
         if r["status"] != "applied":
             raise PatchError("only applied patches can be reverted", 409)
         files = loads(r["files_json"], [])
+        back = set()
         for f in files:
             cur = self.ws.current_hash(project_id, f["path"])
             expected = None if f["op"] == "delete" else sha256(f["new_content"].encode("utf-8"))
-            if cur != expected:
+            if cur != expected and cur == f["base_sha256"]:
+                back.add(f["path"])
+            elif cur != expected:
                 raise PatchError(f"{f['path']} changed after the patch was applied; revert manually", 409)
         root = self.ws.ensure(project_id)
         bdir = self.backups_dir / patch_id
         for i, f in enumerate(files):
+            if f["path"] in back:
+                continue
             if f["op"] == "create":
                 safefs.delete(root, f["path"])
             else:

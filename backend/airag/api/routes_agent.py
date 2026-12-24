@@ -198,7 +198,7 @@ class DecisionBody(Strict):
     run_baseline: bool = False
     # patch and execution
     command: str | None = Field(default=None, max_length=2000)
-    run_tests: bool = False
+    run_tests: bool = False  # when rejecting the final result: only run the tests again
     acknowledge: bool = False
     leave_out: bool = False  # go on without the tests from the task
     paths: list[str] | None = Field(default=None, max_length=200)
@@ -226,6 +226,8 @@ class RequirementPatch(Strict):
     answer: str | None = Field(default=None, max_length=4000)
     decision: Literal["", "confirmed", "waived", "not_applicable"] | None = None
     decision_note: str | None = Field(default=None, max_length=1000)
+    rev: int | None = Field(default=None, ge=1)  # the wording that the person saw
+    content: str | None = Field(default=None, max_length=64)  # the files that the person saw; needed to confirm something
 
 
 class TestName(Strict):

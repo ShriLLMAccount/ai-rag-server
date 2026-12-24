@@ -1,7 +1,7 @@
 """What was observed about each requirement, and what follows from it.
 
 Nothing a model says raises a state here. A requirement counts as shown only if a test that names it passed for exactly the
-present content of the working copy, and either failed without the change or states what was true before and has to stay true; if
+present content of the working copy, makes an assertion, and either failed without the change or states what was true before and has to stay true; if
 the application could look it up itself; or if a person confirmed it for this content. When a file changes, all of this is void.
 """
 
@@ -10,6 +10,7 @@ from __future__ import annotations
 import ast
 import re
 import sys
+from collections.abc import Callable
 from typing import Any
 
 from ..db import Database, dumps, loads, new_id, now
@@ -52,10 +53,13 @@ LEVELS = {
     "failed": "Something that was asked for does not work.",
     "empty": "Nothing was changed.",
 }
+# "Add `mean(values)` to calc/prices.py." and "Correct `mean`." say nothing that the other points do not say more exactly, so their tests show it.
+# Every word more is a wish of its own.
 _DECLARES = re.compile(
-    r"^(?:please\s+|also\s+)?(?:add|write|create|implement|introduce|provide|define|there is|new|correct|fix|repair|change|extend|adapt|update|improve)\b", re.I
+    r"^(?:please |also )?(?:add|write|create|implement|introduce|provide|define|correct|fix|repair|change|extend|adapt|update|improve)(?: an?| the)?(?: new)?(?: (?:function|method|class|module|command|constant|helper|exception|type))? `[^`]+`"
+    r"(?:(?: to| in| into| of)(?: the)?(?: new)?(?: (?:file|module|class|package))? (?:`[^`]+`|[\w./-]+\.py|[\w/]+))?[.:]?$",
+    re.I,
 )
-_BEHAVES = re.compile(r"\b(?:returns?|raises?|must|should|if|when|unless|only|never|always|sorted|default|at (?:least|most)|instead)\b", re.I)
 
 
 class Evidence:
@@ -72,8 +76,13 @@ class Evidence:
             out.append(d)
         return out
 
-    def register(self, run: dict[str, Any], path: str, text: str | None, *, origin: str, provider_id: str | None = None, model: str | None = None) -> int:
-        """Take over the tests of an approved file. A test with the same body keeps what is known about it."""
+    def register(
+        self, run: dict[str, Any], path: str, text: str | None, *, origin: str, provider_id: str | None = None, model: str | None = None,
+        revs: dict[str, int] | None = None, renewed: set[str] | None = None,
+    ) -> int:
+        """Take over the tests of an approved file. ``revs``: the wording of each requirement when the file was written. An unchanged test
+        keeps what is known about it, also for which wording it was written: if that has changed since, the test says nothing about the new
+        one, unless it is among those that were written again (``renewed``, ``*`` for all). Without ``revs`` the file is an earlier state that came back."""
         task = f"{run['request_text']}\n{run['spec_text']}\n" + "\n".join(r["text"] for r in self.req.rows(run["id"]))
         try:
             found = acceptance.read_tests(text or "", task) if path.endswith(".py") else []
@@ -81,6 +90,10 @@ class Evidence:
             found = []
         rows = {r["key"]: r for r in self.req.rows(run["id"])}
         have = {(t["name"], t["requirement"]): t for t in self.tests(run["id"]) if t["path"] == path and t["origin"] != "owner"}
+        once = {} if revs is not None else {
+            (r["name"], r["requirement"], r["body_sha256"]): dict(r)
+            for r in self.db.query("SELECT * FROM agent_tests WHERE run_id=? AND path=? AND status='replaced' AND origin!='owner' ORDER BY created_at", (run["id"], path))
+        }
         t, n = now(), 0
         with self.db.tx() as c:
             for w in found:
@@ -89,21 +102,29 @@ class Evidence:
                         continue
                     n += 1
                     old = have.pop((w.name, key), None)
-                    if old and old["body_sha256"] == w.sha256 and old["requirement_rev"] == rows[key]["rev"]:
+                    rev, before = (revs or {}).get(key, rows[key]["rev"]), ""
+                    if old and old["body_sha256"] == w.sha256:
+                        if renewed and renewed & {w.name, "*"} and rev > old["requirement_rev"]:
+                            c.execute("UPDATE agent_tests SET requirement_rev=? WHERE id=?", (rev, old["id"]))
                         continue
+                    if known := once.get((w.name, key, w.sha256)):
+                        rev, before = known["requirement_rev"], known["before"]
+                    info = {**w.info(), "source": w.source[:4000]}
+                    if old and old["info"].get("rechecked"):  # one comparison for each test, not for each version of it
+                        info["rechecked"] = True
                     if old:
                         c.execute("UPDATE agent_tests SET status='replaced' WHERE id=?", (old["id"],))
                     c.execute(
-                        "INSERT INTO agent_tests(id, run_id, requirement, requirement_rev, path, name, origin, body_sha256, info_json, provider_id, model, created_at)"
-                        " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-                        (new_id("at_"), run["id"], key, rows[key]["rev"], path, w.name, old["origin"] if old else origin, w.sha256, dumps({**w.info(), "source": w.source[:4000]}), provider_id, model, t),
+                        "INSERT INTO agent_tests(id, run_id, requirement, requirement_rev, path, name, origin, body_sha256, before, info_json, provider_id, model, created_at)"
+                        " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (new_id("at_"), run["id"], key, rev, path, w.name, old["origin"] if old else origin, w.sha256, before, dumps(info), provider_id, model, t),
                     )
             for old in have.values():  # no longer in the file
                 c.execute("UPDATE agent_tests SET status='replaced' WHERE id=?", (old["id"],))
         return n
 
-    def own(self, run: dict[str, Any], key: str, path: str, name: str, text: str | None) -> None:
-        """A test that a person names for a requirement."""
+    def own(self, run: dict[str, Any], key: str, path: str, name: str, text: str | None, *, content: str = "", last: Result | None = None, before: Result | None = None) -> None:
+        """A test that a person names for a requirement. ``last``: a run of exactly the present files (``content``), if there is one."""
         r = self.req.get(run["id"], key)
         try:
             found = next((t for t in acceptance.read_tests(text or "") if t.name in (name, name.replace(".", "::"))), None)
@@ -111,12 +132,29 @@ class Evidence:
             found = None
         if found is None:
             raise ValueError(f"{path} has no test {name}")
+        if not found.asserts:
+            raise ValueError(f"{name} makes no assertion, so it cannot show anything")
+        t = {"path": path, "name": found.name}
+        first = _outcome(t, before)[0] if before is not None else ""
         with self.db.tx() as c:
             c.execute("UPDATE agent_tests SET status='replaced' WHERE run_id=? AND requirement=? AND path=? AND name=?", (run["id"], key, path, found.name))
             c.execute(
-                "INSERT INTO agent_tests(id, run_id, requirement, requirement_rev, path, name, origin, body_sha256, info_json, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
-                (new_id("at_"), run["id"], key, r["rev"], path, found.name, "owner", found.sha256, dumps({**found.info(), "source": found.source[:4000]}), now()),
+                "INSERT INTO agent_tests(id, run_id, requirement, requirement_rev, path, name, origin, body_sha256, before, info_json, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                (new_id("at_"), run["id"], key, r["rev"], path, found.name, "owner", found.sha256, first if first in ("passed", "failed") else "", dumps({**found.info(), "source": found.source[:4000]}), now()),
             )
+            if last is not None and content:
+                outcome, detail = _outcome(t, last)
+                self._row(c, run, key, r["rev"], "test", f"{path}::{found.name}", "owner", "failed" if outcome == "not_loaded" else outcome, detail, content, None)
+
+    def refresh_named(self, run_id: str, read: Callable[[str], str | None]) -> None:
+        """A test that a person named was changed since: with an approval, but it is no longer the test that was named."""
+        texts: dict[str, dict[str, str]] = {}
+        for t in self.tests(run_id):
+            if t["origin"] == "owner":
+                if t["path"] not in texts:
+                    texts[t["path"]] = {w.name: w.sha256 for w in _tests_of(read(t["path"]))}
+                if texts[t["path"]].get(t["name"]) != t["body_sha256"]:
+                    self.db.execute("UPDATE agent_tests SET status='replaced' WHERE id=?", (t["id"],))
 
     def ours(self, run_id: str, result: Result) -> dict[str, str]:
         """Failed names of a run that belong to approved tests: name in the output → ``path::name``, or only the path if the file
@@ -129,6 +167,14 @@ class Evidence:
                         out[i] = f"{t['path']}::{t['name']}"
                     elif _is_file(t, i):
                         out[i] = t["path"]
+        return out
+
+    def from_task(self, run_id: str) -> set[str]:
+        """Files with tests that were written from the task of this run. Their name says nothing: a finished run leaves such a file in the
+        project, and for the next run it is a test like any other."""
+        out = {r["path"] for r in self.db.query("SELECT DISTINCT path FROM agent_tests WHERE run_id=? AND origin='acceptance'", (run_id,))}
+        for r in self.db.query("SELECT files_json FROM agent_items WHERE run_id=? AND role='acceptance_author'", (run_id,)):
+            out |= set(loads(r["files_json"], []))
         return out
 
     def rechecked(self, run_id: str) -> set[str]:
@@ -148,14 +194,19 @@ class Evidence:
                 self.db.execute("UPDATE agent_tests SET info_json=? WHERE id=?", (dumps({**t["info"], "rechecked": True}), t["id"]))
 
     # -- observing -----------------------------------------------------------------------------------------------------
-    def before(self, run: dict[str, Any], result: Result) -> None:
-        """A run without the change: which tests notice that something is missing?"""
+    def before(self, run: dict[str, Any], result: Result, needs: Callable[[str], dict[str, list[str]]] = lambda path: {}) -> None:
+        """A run without the change: which tests notice that something is missing? ``needs(path)``: for each test of a file the names that do
+        not exist without the change. A file that cannot be loaded says nothing about its tests, except about those that need such a name."""
         for t in self.tests(run["id"]):
             outcome = _outcome(t, result)[0]
+            if outcome == "not_loaded" and t["before"] == "" and needs(t["path"]).get(t["name"]):
+                outcome = "failed"
             if t["before"] == "" and outcome in ("passed", "failed", "not_loaded"):
                 self.db.execute("UPDATE agent_tests SET before=? WHERE id=?", (outcome, t["id"]))
 
-    def record(self, run: dict[str, Any], result: Result, verdict: Verdict, content: str, execution_id: str | None, before: Result | None) -> None:
+    def record(
+        self, run: dict[str, Any], result: Result, verdict: Verdict, content: str, execution_id: str | None, before: Result | None, read: Callable[[str], str | None] = lambda path: None
+    ) -> None:
         """A run of the present content. One row for each test and requirement, and one for the tests that existed before."""
         rows = {r["key"]: r for r in self.req.active(run["id"])}
         with self.db.tx() as c:
@@ -166,13 +217,22 @@ class Evidence:
                     outcome = "failed" if outcome == "not_loaded" else outcome
                     self._row(c, run, t["requirement"], t["requirement_rev"], "test", f"{t['path']}::{t['name']}", t["origin"], outcome, detail, content, execution_id)
             named = {f"{t['path']}::{t['name']}" for t in self.tests(run["id"])}
-            old = [i for i in (before.passed_ids if before else []) if i.split("[")[0] not in named]
+            still = set(result.passed_ids)
+            old = [i for i in (before.passed_ids if before else []) if i.split("[")[0] not in named and i in still]
             broken = [i for i in (*verdict.regressions, *verdict.lost) if i.split("[")[0] not in named]
-            if old and verdict.compared:
-                for r in rows.values():
-                    if r["type"] == "compatibility":
-                        text = f"{len(old)} test(s) of the project passed before and still pass" if not broken else f"passed before, not now: {', '.join(broken[:5])}"
-                        self._row(c, run, r["key"], r["rev"], "existing", "tests of the project", "project", "failed" if broken else "passed", text, content, execution_id)
+            sources: dict[str, dict[str, str]] = {}
+            for r in rows.values() if (old or broken) and verdict.compared else ():
+                if r["type"] != "compatibility":
+                    continue
+                outcome = "supports"
+                text = f"{len(old)} test(s) of the project passed before and still pass; whether one of them looks at this cannot be told"
+                if broken:
+                    outcome, text = "failed", f"passed before, not now: {', '.join(broken[:5])}"
+                elif names := acceptance.names_in(r["text"]):
+                    using = [i for i in old if names <= _words_of(i, sources, read)]
+                    if using:
+                        outcome, text = "passed", f"{len(using)} test(s) of the project that use {', '.join(sorted(names)[:4])} passed before and still pass, for example {using[0]}"
+                self._row(c, run, r["key"], r["rev"], "existing", "tests of the project", "project", outcome, text, content, execution_id)
 
     @staticmethod
     def _row(c: Any, run: dict[str, Any], key: str, rev: int, kind: str, subject: str, origin: str, outcome: str, detail: str, content: str, execution_id: str | None) -> None:
@@ -184,10 +244,11 @@ class Evidence:
 
     def look_up(self, run: dict[str, Any], changes: list[dict[str, Any]], content: str, *, project_imports: set[str], tested: Result | None) -> None:
         """Requirements that need no test and no model: which files changed, what they import, whether there are new tests."""
+        from_task = self.from_task(run["id"])
         with self.db.tx() as c:
             c.execute("DELETE FROM agent_evidence WHERE run_id=? AND content=? AND kind='check'", (run["id"], content))
             for r in self.req.active(run["id"]):
-                found = _check(r, changes, project_imports, tested, run["kind"])
+                found = _check(r, changes, project_imports, tested, run["kind"], from_task)
                 if found:
                     self._row(c, run, r["key"], r["rev"], "check", "looked up by the application", "app", *found, content, None)
 
@@ -206,9 +267,10 @@ class Evidence:
         seen: dict[str, list[dict[str, Any]]] = {}
         for e in self.db.query("SELECT * FROM agent_evidence WHERE run_id=? ORDER BY created_at", (run["id"],)):
             seen.setdefault(e["requirement"], []).append(dict(e))
+        revs = {r["key"]: r["rev"] for r in rows}
         passing = [
             t for t in tests
-            if t["before"] in ("failed", "not_loaded", "")
+            if t["before"] == "failed" and t["info"].get("asserts", 1) and t["requirement_rev"] == revs.get(t["requirement"])
             and any(e["kind"] == "test" and e["subject"] == f"{t['path']}::{t['name']}" and e["outcome"] == "passed" and e["content"] == content for e in seen.get(t["requirement"], []))
         ]
         out = []
@@ -253,6 +315,16 @@ def _is_file(t: dict[str, Any], i: str) -> bool:
     return "::" not in i and (i == t["path"] or i.split(".")[-1] == t["path"].rsplit("/", 1)[-1].removesuffix(".py"))
 
 
+def _words_of(i: str, known: dict[str, dict[str, str]], read: Callable[[str], str | None]) -> set[str]:
+    """Names in the source of a test that a run named. Empty if its source cannot be found."""
+    path, _, name = i.split("[")[0].partition("::")
+    if not name:
+        return set()
+    if path not in known:
+        known[path] = {t.name: t.source for t in _tests_of(read(path)) if t.asserts}
+    return set(re.findall(r"[A-Za-z_]\w*", known[path].get(name, "")))
+
+
 def _outcome(t: dict[str, Any], result: Result) -> tuple[str, str]:
     """What a run of the tests says about one test function (all its parameters together)."""
 
@@ -262,10 +334,11 @@ def _outcome(t: dict[str, Any], result: Result) -> tuple[str, str]:
     if bad := [i for i in result.failed_ids if same(i)]:
         f = next((f for f in result.failures if f.test in bad), None)
         return "failed", " ".join((f.message if f else "").split())[:600]
-    if any(same(i) for i in result.passed_ids):
+    passed, skipped = ([i for i in ids if same(i)] for ids in (result.passed_ids, result.skipped_ids))
+    if skipped:  # also a single case: it may be the one that matters
+        return "skipped", f"{len(skipped)} of its {len(skipped) + len(passed)} cases were skipped or expected to fail" if passed else "the test was skipped"
+    if passed:
         return "passed", ""
-    if any(same(i) for i in result.skipped_ids):
-        return "skipped", "the test was skipped"
     if any(_is_file(t, i) for i in result.failed_ids):
         f = next((f for f in result.failures if _is_file(t, f.test)), None)
         return "not_loaded", "the test file could not be loaded: " + " ".join((f.message if f else "").split())[:500]
@@ -296,21 +369,30 @@ def _state(
         return "outdated", "You confirmed this for an earlier version of the files.", "Look at it again."
     passed = [e for e in now_ if e["kind"] == "test" and e["outcome"] == "passed"]
     by_name = {f"{t['path']}::{t['name']}": t for t in current}
+    empty = [t for t in current if not t["info"].get("asserts", 1)]
     if passed:
         good = [e for e in passed if e["subject"] in by_name]
-        proof = [e for e in good if by_name[e["subject"]]["before"] in ("failed", "not_loaded") or by_name[e["subject"]]["origin"] == "owner"]
+        sound = [e for e in good if by_name[e["subject"]] not in empty]
+        proof = [e for e in sound if by_name[e["subject"]]["before"] == "failed"]
+        named = [e for e in sound if by_name[e["subject"]]["origin"] == "owner"]
         skipped = [e for e in now_ if e["kind"] == "test" and e["outcome"] in ("skipped", "missing")]
         if skipped:
             return "implemented", f"{skipped[0]['subject']}: {skipped[0]['detail']}", "Find out why this test did not run."
         if proof:
             return "verified", f"{len(proof)} test(s) that failed without the change pass" + (f", {len(good) - len(proof)} more pass" if len(good) > len(proof) else "") + ".", ""
-        if r["type"] == "compatibility" and good:
-            known = all(by_name[e["subject"]]["before"] == "passed" for e in good)
-            return "verified", f"{len(good)} test(s) for this pass" + (", before the change and after it." if known else "."), ""
+        if named:
+            return "verified", f"The test that you named passes ({named[0]['subject'].split('::', 1)[1]}).", ""
+        if r["type"] == "compatibility" and sound and all(by_name[e["subject"]]["before"] == "passed" for e in sound):
+            return "verified", f"{len(sound)} test(s) for this pass, before the change and after it.", ""
+        if good and not sound:
+            return "implemented", "Its test makes no assertion, so it shows nothing.", "Ask for a test that checks the result."
         if good and all(by_name[e["subject"]]["before"] == "passed" for e in good):
             return "weak", "Its test also passes without the change: either it was true before, or the test shows nothing.", "Decide whether it was true before, or ask for a better test."
+        if good and any(by_name[e["subject"]]["before"] == "not_loaded" for e in good):
+            return "implemented", "Its test passes, but its file could not be loaded without the change, so nobody knows whether this test would have noticed anything.", "Look at the test."
         if good:
             return "implemented", "Its test passes, but it was never run without the change, so it may pass in any case.", "Look at the test."
+        return "outdated", "The wording was changed after its test was written, so the test says nothing about it.", "Ask for a new test, or name one."
     if silent := [e for e in now_ if e["kind"] == "test" and e["outcome"] in ("skipped", "missing")]:
         return "implemented", f"{silent[0]['subject']}: {silent[0]['detail']}", "Run the tests with a command that names every test, for example with pytest -v."
     if any(e["kind"] in ("existing", "check") and e["outcome"] == "passed" for e in now_):
@@ -323,13 +405,12 @@ def _state(
         return "outdated", "It was looked at for an earlier version of the files.", "Run the tests again."
     if not done:
         return ("test_ready", "", "") if current else ("planned", "", "") if steps else ("open", "", "")
-    if any(e["kind"] == "check" and e["outcome"] == "supports" for e in now_):
-        return "look", next(e["detail"] for e in now_ if e["kind"] == "check" and e["outcome"] == "supports"), "Read the change."
+    if hint := next((e["detail"] for e in now_ if e["kind"] in ("check", "existing") and e["outcome"] == "supports"), ""):
+        return "look", hint, "Read the change."
     if r["type"] in TESTABLE and (names := acceptance.names_in(r["text"])):
         uses = sorted({t["requirement"] for t in passing if names <= set(re.findall(r"[A-Za-z_]\w*", t["info"].get("source", "")))})
         if uses:
-            declared = bool(_DECLARES.search(r["text"])) and not _BEHAVES.search(r["text"])
-            if declared:
+            if _DECLARES.match(" ".join(r["text"].split())):
                 return "verified", f"The tests of {', '.join(uses[:4])} use it, and they failed without the change.", ""
             return "indirect", f"No test of its own; the tests of {', '.join(uses[:4])} use what it names.", "Look at it in the change."
     opinion = next((e for e in reversed(now_) if e["kind"] == "inspection"), None)
@@ -345,47 +426,85 @@ def _named(path: str, names: list[str]) -> bool:
     return any(path == n or path.endswith("/" + n) for n in names)
 
 
-def _check(r: dict[str, Any], changes: list[dict[str, Any]], known: set[str], tested: Result | None, kind: str) -> tuple[str, str] | None:
+_EXCEPT = re.compile(r"\b(?:except(?: for)?|other than|outside(?: of)?|apart from|besides|but)\b", re.I)
+
+
+def _new_words(changes: list[dict[str, Any]], name: str) -> list[str]:
+    """Changed files in which a name occurs more often than before."""
+    rx = re.compile(rf"(?<!\w){re.escape(name)}(?!\w)")
+    return [c["path"] for c in changes if len(rx.findall(c["new"] or "")) > len(rx.findall(c["old"] or ""))]
+
+
+def _restriction(text: str, changes: list[dict[str, Any]], known: set[str], from_task: set[str]) -> tuple[str, str]:
+    """Everything that a restriction names has to hold. What is not understood completely is only a hint: a person has to look."""
+    low, found = text.lower(), []
+    changed = [c["path"] for c in changes]
+    source = [c["path"] for c in changes if role_of(c["path"], language_of(c["path"])) == "source"]
+    old_tests = [c["path"] for c in changes if role_of(c["path"], language_of(c["path"])) == "test" and c["old"] is not None]
+    unclear = f"changed files: {', '.join(changed[:8]) or 'none'}"
+    paths, names = _paths_in(text), acceptance.names_in(text)
+    if re.search(r"\b(?:use|using|import|call)\b", low) and names and re.match(r"(?:please )?(?:do not|don['’]t|never|avoid|must not)", low):
+        used = [f"{n} in {p}" for n in sorted(names) for p in _new_words(changes, n)]
+        return ("failed", f"the change uses {', '.join(used[:4])}") if used else ("passed", f"the change does not use {', '.join(sorted(names)[:4])}")
+    if re.search(r"\b(?:dependenc|packages?\b|librar|frameworks?\b|third[- ]party|(?:new|other|external|additional) (?:\w+ )?modules?\b)", low):
+        new = sorted({m for c in changes if c["path"].endswith(".py") for m in _imports(c["new"]) - _imports(c["old"])} - known - set(sys.stdlib_module_names))
+        setup = [p for p in changed if re.search(r"(?:^|/)(?:requirements[^/]*\.txt|pyproject\.toml|setup\.(?:py|cfg)|package\.json)$", p)]
+        if new:
+            return "failed", f"new imports from outside of the project: {', '.join(new[:5])}"
+        found.append(("supports", f"no new import, but {setup[0]} was changed") if setup else ("passed", "no file imports a package that the project did not use before"))
+    if paths and (_EXCEPT.search(low) or re.search(r"^(?:please )?(?:only (?:change|touch|edit|modify)|(?:change|touch|edit|modify) only)\b", low)):
+        other = [p for p in changed if not _named(p, paths) and p not in from_task]
+        return ("failed", f"also changed: {', '.join(other[:5])}") if other else ("passed", f"only {', '.join(changed[:5]) or 'nothing'} was changed")
+    if _EXCEPT.search(low):
+        return "supports", unclear
+    for n in paths:
+        hit = [p for p in changed if _named(p, [n])]
+        found.append(("failed", f"{hit[0]} was changed") if hit else ("passed", f"{n} was not changed"))
+    for name in sorted(names):
+        was = [(c, d) for c in changes if c["old"] and (d := definition(c["path"], c["old"], name))]
+        if was:
+            c = next((c for c, d in was if d != definition(c["path"], c["new"] or "", name)), None)
+            found.append(("failed", f"{name} in {c['path']} was changed") if c else ("passed", f"{name} in {was[0][0]['path']} is as it was"))
+        elif any(name in (c["old"] or "") for c in changes):
+            found.append(("supports", f"{name} stands in a changed file, but where it is defined was not recognised"))
+        else:
+            found.append(("passed", f"no changed file contains {name}"))
+    if not paths and not names and not found:
+        if re.search(r"\btests?\b", low) and not re.search(r"\b(?:code|program|source)\b", low):
+            found.append(("failed", f"existing tests were changed: {', '.join(old_tests[:5])}") if old_tests else ("passed", "no existing test was changed"))
+        elif re.search(r"\b(?:program|code|implementation|source)\b", low) and not re.search(r"\b(?:tests?|signature|interface|api|style)\b", low):
+            found.append(("failed", f"the program was changed: {', '.join(source[:5])}") if source else ("passed", "no file of the program was changed"))
+    if not found:
+        return "supports", unclear
+    for outcome in ("failed", "supports"):
+        if bad := [d for o, d in found if o == outcome]:
+            return outcome, "; ".join(bad[:4])
+    return "passed", "; ".join(d for _, d in found[:5])
+
+
+def _check(r: dict[str, Any], changes: list[dict[str, Any]], known: set[str], tested: Result | None, kind: str, from_task: set[str]) -> tuple[str, str] | None:
     """``(outcome, detail)`` for a requirement that can be looked up, otherwise ``None``."""
     text, low = r["text"], r["text"].lower()
     changed = [c["path"] for c in changes]
-    source = [c for c in changes if role_of(c["path"], language_of(c["path"])) == "source"]
-    tests = [c for c in changes if role_of(c["path"], language_of(c["path"])) == "test"]
     if r["type"] == "restriction":
-        if re.search(r"\b(?:new|other|additional|external|third[- ]party) (?:\w+ )?(?:dependenc|packages?|librar|modules?)|standard library", low):
-            new = sorted({m for c in changes if c["path"].endswith(".py") for m in _imports(c["new"]) - _imports(c["old"])} - known - set(sys.stdlib_module_names))
-            setup = [p for p in changed if re.search(r"(?:^|/)(?:requirements[^/]*\.txt|pyproject\.toml|setup\.(?:py|cfg)|package\.json)$", p)]
-            if new:
-                return "failed", f"new imports from outside of the project: {', '.join(new[:5])}"
-            return ("supports", f"no new import, but {setup[0]} was changed") if setup else ("passed", "no file imports a package that the project did not use before")
-        names = _paths_in(text)
-        if re.search(r"^(?:please )?only\b", low) and names:
-            other = [p for p in changed if not _named(p, names) and not acceptance.is_acceptance(p)]
-            return ("failed", f"also changed: {', '.join(other[:5])}") if other else ("passed", f"only {', '.join(changed[:5]) or 'nothing'} was changed")
-        if names and (hit := [p for p in changed if _named(p, names)]):
-            return "failed", f"{', '.join(hit[:5])} was changed"
-        if names:
-            return "passed", f"{', '.join(names[:5])} was not changed"
-        if re.search(r"\b(?:the |any )?(?:program|code|implementation|source)\b", low) and not re.search(r"\btests?\b", low):
-            return ("failed", f"the program was changed: {', '.join(c['path'] for c in source[:5])}") if source else ("passed", "no file of the program was changed")
-        if re.search(r"\b(?:existing |the )?tests?\b", low) and not re.search(r"\b(?:code|program)\b", low):
-            old = [c["path"] for c in tests if c["old"] is not None]
-            return ("failed", f"existing tests were changed: {', '.join(old[:5])}") if old else ("passed", "no existing test was changed")
-        if not re.search(r"\b(?:except|unless|but|only)\b", low):  # "do not change `total`"
-            for name in acceptance.names_in(text):
-                for c in changes:
-                    if c["old"] and (was := definition(c["path"], c["old"], name)):
-                        same = was == definition(c["path"], c["new"] or "", name)
-                        return ("passed", f"{name} in {c['path']} is as it was") if same else ("failed", f"{name} in {c['path']} was changed")
-        return "supports", f"changed files: {', '.join(changed[:8]) or 'none'}"
+        return _restriction(text, changes, known, from_task)
     if r["type"] == "testing":
-        new = [t.name for c in tests for t in _tests_of(c["new"]) if t.name not in {x.name for x in _tests_of(c["old"])}]
+        new = [
+            (f"{c['path']}::{t.name}", t.asserts)
+            for c in changes if role_of(c["path"], language_of(c["path"])) == "test"
+            for t in _tests_of(c["new"]) if t.name not in {x.name for x in _tests_of(c["old"])}
+        ]
         if not new:
             return "failed", "no test was added"
-        ran = {i.split("[")[0].split("::", 1)[-1].replace("::", ".").split(".")[-1] for i in tested.passed_ids} if tested else set()
-        if kind == "tests" or not ran:  # whether they are good tests is a question for a person
-            return "supports", f"{len(new)} new test(s)" + (" that pass" if ran and {n.split("::")[-1] for n in new} <= ran else "")
-        return "passed", f"{len(new)} new test(s): {', '.join(new[:4])}"
+        names = [n.split("::", 1)[1] for n, _ in new]
+        ran = [_outcome({"path": n.split("::")[0], "name": n.split("::", 1)[1]}, tested)[0] if tested else "missing" for n, _ in new]
+        idle = [n for n, (_, asserts), o in zip(names, new, ran, strict=True) if not asserts or o == "skipped"]
+        if len(idle) == len(new):
+            return "failed", f"no new test checks anything: {', '.join(idle[:4])} (skipped, or without an assertion)"
+        good = [n for n, o in zip(names, ran, strict=True) if o == "passed" and n not in idle]
+        if kind == "tests" or len(good) < len(new):  # whether they are good tests is a question for a person
+            return "supports", f"{len(new)} new test(s)" + (" that pass" if len(good) == len(new) else f", {len(good)} of them pass and check something" if tested else "")
+        return "passed", f"{len(new)} new test(s): {', '.join(names[:4])}"
     if r["type"] == "docs":
         docs = [p for p in changed if role_of(p, language_of(p)) == "docs"]
         names = [n for n in _paths_in(text) if role_of(n, language_of(n)) == "docs"]

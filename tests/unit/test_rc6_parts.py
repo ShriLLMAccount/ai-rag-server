@@ -89,7 +89,7 @@ def test_the_points_that_people_marked_in_the_development_tasks_are_found() -> N
     for t in _dev_tasks():
         h = t.head
         rows = extract(h["request"], h.get("spec", ""), h.get("criteria", []), [], h["kind"])
-        counted = " ".join(re.sub(r"\W+", " ", r.text) for r in rows if r.type not in ("context", "excluded"))
+        counted = " ".join(re.sub(r"\W+", " ", r.quote).strip() for r in rows if r.type not in ("context", "excluded"))
         for q in h["requirement"]:
             words = re.sub(r"\W+", " ", q["quote"]).strip()
             if words not in counted and q["quote"] not in h.get("answer", ""):

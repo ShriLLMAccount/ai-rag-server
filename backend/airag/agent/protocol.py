@@ -166,6 +166,7 @@ class Answer:
     text: str = ""  # what is left: explanations, never acted on
     errors: list[str] = field(default_factory=list)
     truncated: bool = False
+    unfinished: bool = False  # the text ends inside of a file that was not given completely before
     recovered: list[str] = field(default_factory=list)  # deviations from the format that were understood anyway
 
     @property
@@ -218,6 +219,24 @@ _THINK = re.compile(r"^\s*(?:<think>.*?</think>|<\|channel>thought.*?<channel\|>
 # A comma before a closing bracket, but not inside a string: strings are matched first and stay as they are.
 _TRAILING_COMMA = re.compile(r'"(?:[^"\\]|\\.)*+(?:"|\Z)|,(\s*+[}\]])', re.S)
 _ASKS = re.compile(r"<<<[ \t]*(?:FILE|EDIT|DELETE|CALL)\b|<{5,9}[ \t]*SEARCH\b")
+
+
+REPEATED = 3000  # characters at the end of an answer that are looked at for a loop
+
+
+def repeats(text: str) -> bool:
+    """Does an answer end in a loop: the same lines ten times or more, over a length that no useful text has? Small and strongly
+    compressed models do that until the limit of the answer is reached."""
+    tail = text[-REPEATED:]
+    if len(tail) < REPEATED or not re.search(r"\w", tail):
+        return False
+    fail, k = [0] * len(tail), 0  # length of the longest beginning that is also an end
+    for i in range(1, len(tail)):
+        while k and tail[i] != tail[k]:
+            k = fail[k - 1]
+        k += tail[i] == tail[k]
+        fail[i] = k
+    return len(tail) - fail[-1] <= REPEATED // 10
 
 
 def strip_thinking(text: str) -> str:
@@ -414,6 +433,7 @@ def _fenced(text: str, ans: Answer, known: set[str]) -> None:
         name = _name_near(text, a, known)
         if j is None:
             if name:
+                ans.unfinished = name not in named
                 ans.recovered.append(f"{name}: the code block was not closed")
             return
         body = text[a.end() + 1 : marks[j].start()]
@@ -476,6 +496,8 @@ def parse_answer(text: str, *, known_paths: set[str] | None = None, finish_reaso
         text = text[:MAX_ANSWER_CHARS]
     text = strip_thinking(text)
     blocks, rest, _ = change_blocks(text, known_paths or ())
+    if ans.truncated and len(blocks) > 1 and not blocks[-1].closed and any(b.path == blocks[-1].path and b.closed for b in blocks[:-1]):
+        blocks.pop()  # it had begun to repeat a file that it had given completely
     whole: set[str] = set()
     for b in blocks:
         if not b.closed:  # without a length limit the model just forgot the end mark; the checks see what is missing
@@ -507,6 +529,9 @@ def parse_answer(text: str, *, known_paths: set[str] | None = None, finish_reaso
         rest = "".join(kept) + rest[pos:]
     if not ans.calls and not ans.changes and not ans.errors:
         _fenced(rest, ans, known_paths or set())
+    if ans.truncated and ans.changes and not ans.errors and all(b.closed for b in blocks) and not ans.unfinished and not re.search(r"^[ \t]*<<<", rest, re.M):
+        ans.truncated = False  # it broke off in the words behind the change, which nobody needs
+        ans.recovered.append("the answer was cut off after the change; look whether a file is missing")
     ans.text = rest.strip()[:8000]
     if not ans.usable and not ans.errors and not ans.truncated:
         ans.errors.append("the answer contains neither a tool call nor a change in the required format")

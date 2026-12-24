@@ -28,7 +28,7 @@ from ..workers import batch
 from ..workspace.patches import PatchError, PatchService
 from ..workspace.service import WorkspaceError, WorkspaceService
 from . import acceptance, diagnosis, evidence, examples, prompts, proposal, strategy, testing
-from .author import AcceptanceAuthor
+from .author import AcceptanceAuthor, Modules
 from .briefing import Briefing
 from .budget import Meter
 from .context import ContextTooSmall, build, data_block, room_for_input
@@ -40,6 +40,7 @@ from .protocol import (
     native_tools,
     parse_answer,
     read_object,
+    repeats,
     strip_thinking,
 )
 from .repomap import Graph, RepoMap, definition, language_of, role_of, search_text, stems
@@ -375,7 +376,7 @@ class Engine:
 
     def forget_tests(self, run: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
         """The content of the working copy changed: what was measured and reviewed before says nothing about it."""
-        for k in ("tests_skipped", "review", "last_verdict", "last_result", "last_execution", "tested_content"):
+        for k in ("tests_skipped", "review", "last_verdict", "last_result", "last_execution", "tested_content", "content"):
             result.pop(k, None)
         return result
 
@@ -411,6 +412,32 @@ class Engine:
             "" if key == role else f", also used for {prompts.ROLE_NAMES[role].lower()}"
         )
         return cand
+
+    async def _complete(
+        self, cand: Candidate, req: ChatRequest, stop: asyncio.Event, live: dict[str, Any], info: dict[str, Any], timeout: float
+    ) -> tuple[str, dict[str, Any]]:
+        """One request. An answer that only repeats itself is ended early and treated like one that was cut off."""
+        halt, said = asyncio.Event(), ""
+        relay = asyncio.ensure_future(stop.wait())
+        relay.add_done_callback(lambda _: halt.set())
+
+        def got(text: str) -> None:
+            nonlocal said
+            said += text
+            live["chars"] += len(text)
+            if len(said) // 1000 > (len(said) - len(text)) // 1000 and repeats(said):
+                info["loop"] = True
+                halt.set()
+
+        try:
+            return await wait_for(self.providers.complete(cand, req, halt, on_delta=got, info=info), timeout=timeout)
+        except ProviderError as exc:
+            if exc.code != ErrorCode.CANCELLED or not info.get("loop") or stop.is_set():
+                raise
+            info["finish_reason"] = "length"
+            return said, {}
+        finally:
+            relay.cancel()
 
     async def ask(
         self,
@@ -466,9 +493,6 @@ class Engine:
                 "chars": 0,
             }
 
-            def got(text: str, live: dict[str, Any] = live) -> None:
-                live["chars"] += len(text)
-
             req = ChatRequest(
                 messages=messages,
                 model=cand.model,
@@ -480,10 +504,7 @@ class Engine:
                 timeout_s=float(limits["request_timeout_s"]),
             )
             try:
-                text, use = await wait_for(
-                    self.providers.complete(cand, req, stop, on_delta=got, info=info),
-                    timeout=limits["request_timeout_s"],
-                )
+                text, use = await self._complete(cand, req, stop, live, info, limits["request_timeout_s"])
             except TimeoutError:
                 self.meter.settle(run["id"], None, est, live["chars"] // 4)
                 self.end(step, "failed", error=f"no complete answer within {limits['request_timeout_s']} s")
@@ -531,7 +552,7 @@ class Engine:
                 output_text=text[:200_000],
                 prompt_tokens=measured[0],
                 completion_tokens=measured[1],
-                detail_json={"finish_reason": info.get("finish_reason", "")},
+                detail_json={"finish_reason": info.get("finish_reason", ""), **({"loop": True} if info.get("loop") else {})},
             )
             return text, str(info.get("finish_reason") or "stop").lower()
 
@@ -975,6 +996,11 @@ class Engine:
                 spec_unseen=unseen,
             )
 
+    def seal(self, run_id: str, digest: str) -> str:
+        """What a person decides on: the change (its digest) and the points of the task as they stand next to it."""
+        points = self.req.digest_part(run_id)
+        return digest if points == "[]" else hashlib.sha256(f"{digest}\0{points}".encode()).hexdigest()
+
     def plan_digest(self, run_id: str, plan: dict[str, Any]) -> str:
         """A person approves the steps together with the list of requirements that they are for."""
         return hashlib.sha256(f"{dumps(plan)}\0{self.req.digest_part(run_id)}".encode()).hexdigest()
@@ -1186,7 +1212,7 @@ class Engine:
             run,
             "final",
             S.AWAITING_FINAL_APPROVAL,
-            digest=self.digest_of(changed),
+            digest=self.seal(run["id"], self.digest_of(changed)),
             files=[
                 {
                     "path": c["path"],
@@ -1523,6 +1549,9 @@ class Engine:
         at the result) it is possible, but has to be confirmed."""
         plan = loads(run["plan_json"], {}).get("steps", [])
         for path, names in self.evidence.protected(run["id"]).items():
+            around = path.split("/")[:-1]
+            if near := [p for p in checked.edits if p.rsplit("/", 1)[-1] == "conftest.py" and around[: len(p.split("/")) - 1] == p.split("/")[:-1]]:
+                checked.warn("changes_acceptance", f"{near[0]} decides what the tests get that you approved ({path})")
             if path not in checked.edits:
                 continue
             try:
@@ -1568,8 +1597,17 @@ class Engine:
         return out
 
     def _propose_patch(
-        self, run: dict[str, Any], item: dict[str, Any], ans: Answer, checked: proposal.Checked, *, by_model: bool = True
+        self,
+        run: dict[str, Any],
+        item: dict[str, Any],
+        ans: Answer,
+        checked: proposal.Checked,
+        *,
+        by_model: bool = True,
+        renewed: set[str] | None = None,
+        recheck: bool = False,
     ) -> None:
+        """``renewed``: the tests that were written again for the present wording of the task; ``None`` for all of a test author."""
         summary = redact(ans.summary or ans.text[:500])[0]
         try:
             patch = self.patches.propose(
@@ -1593,7 +1631,7 @@ class Engine:
             run,
             "patch",
             S.AWAITING_PATCH_APPROVAL,
-            digest=hashlib.sha256(patch["diff_text"].encode()).hexdigest(),
+            digest=self.seal(run["id"], hashlib.sha256(patch["diff_text"].encode()).hexdigest()),
             subject_id=patch["id"],
             warnings=checked.warnings,
             stats=checked.stats,
@@ -1604,6 +1642,9 @@ class Engine:
             command=self.offered_command(run, opts, checked.edits),
             can_execute=self.executions.enabled,
             role=item["role"],
+            revs={r["key"]: r["rev"] for r in self.req.rows(run["id"])},
+            renewed=sorted(renewed) if renewed is not None else None,
+            recheck=recheck,
             also_without=self.unproven(run, checked.edits) or item["role"] != "acceptance_author" and any(acceptance.is_acceptance(p) for p in checked.edits),
         )
 
@@ -1954,8 +1995,9 @@ class Engine:
             await asyncio.to_thread(self._tests_ready, run, result)
             return
         if purpose == "counter":
+            needs = await asyncio.to_thread(self._needs, run)
             with self.db.tx():
-                self.evidence.before(run, result)
+                self.evidence.before(run, result, needs)
                 self.set_work(run)
                 transition(self.db, run, S.READY, reason=f"without the change: {self.summary(result)}", item_id=None)
             return
@@ -2007,13 +2049,20 @@ class Engine:
                     item_id=None,
                 )
 
+    def _needs(self, run: dict[str, Any]) -> Callable[[str], dict[str, list[str]]]:
+        """For the tests that are not proven yet: which names of the project do they need that did not exist before the change?"""
+        modules = Modules(self, run, self.repo.graph(run["copy_id"]))
+        known = {p: modules.missing(p) for p in {t["path"] for t in self.evidence.tests(run["id"]) if t["before"] == ""}}
+        return lambda path: known.get(path, {})
+
     def _tests_ready(self, run: dict[str, Any], result: testing.Result) -> None:
         """The tests from the task ran without the change. They should fail now; one that cannot work at all is corrected once."""
         item = self._item(run)
         before = testing.Result.from_dict(loads(run["baseline_json"], {}))
         merged = testing.with_new_tests(before, result, set(loads(item["files_json"], [])))
+        needs = self._needs(run)
         with self.db.tx() as c:
-            self.evidence.before(run, result)
+            self.evidence.before(run, result, needs)
             c.execute("UPDATE agent_runs SET baseline_json=? WHERE id=?", (dumps(merged.to_dict()), run["id"]))
             ours = self.evidence.ours(run["id"], result)
             broken = {ours[f.test] for f in result.failures if diagnosis.broken_test(f, ours)} - self.evidence.rechecked(run["id"])
@@ -2072,7 +2121,7 @@ class Engine:
             },
         )
         if self.req.rows(run["id"]):
-            self.evidence.record(run, result, verdict, content, execution_id, before)
+            self.evidence.record(run, result, verdict, content, execution_id, before, lambda p: self.briefing.text_of(run["copy_id"], p))
         return verdict
 
     @staticmethod
@@ -2142,8 +2191,15 @@ class Engine:
                 (item["id"],),
             )
         ]
+        previous = testing.Result.from_dict((seen.get("previous") or {}).get("result"))
+        taken_back = loads(run["work_json"], {}).get("taking_back", "")
+        if not taken_back and item["repairs"] and last and last["status"] == "applied" and diagnosis.progress(result, previous) == "worse":
+            self.set_work(run, taking_back=(taken_back := last["id"]))  # written down first: an interruption from here on is made good
+        if taken_back and not await asyncio.to_thread(self._take_back, run, taken_back):
+            taken_back = ""
         with self.db.tx():
-            self._next_attempt(run, item, limits, result, verdict, sign, diff, earlier, last, seen, finding, ours)
+            self.set_work(run)
+            self._next_attempt(run, item, limits, result, verdict, sign, diff, earlier, last, seen, finding, ours, previous, bool(taken_back))
 
     def _next_attempt(
         self,
@@ -2159,6 +2215,8 @@ class Engine:
         seen: dict[str, Any],
         finding: diagnosis.Finding,
         ours: dict[str, str],
+        previous: testing.Result | None,
+        taken_back: bool,
     ) -> None:
         """Note the attempt and decide, all or nothing: an attempt that is noted twice would look like no progress."""
         first = result.failures[0] if result.failures else None
@@ -2179,13 +2237,15 @@ class Engine:
             failed=result.failed + result.errors,
         )
         self.db.execute("UPDATE agent_items SET status='failed', updated_at=? WHERE id=?", (now(), item["id"]))
-        previous = testing.Result.from_dict((seen.get("previous") or {}).get("result"))
         again: set[str] = set(finding.tests)
         if item["repairs"] and previous is not None:  # a correction did not help: is it the test?
             again |= set(ours.values()) & set(self.evidence.ours(run["id"], previous).values())
         again -= self.evidence.rechecked(run["id"])
-        taken_back = item["repairs"] and diagnosis.progress(result, previous) == "worse" and self._take_back(run, last)
         if taken_back:
+            for p in self.evidence.protected(run["id"]):
+                self.evidence.register(run, p, self.briefing.text_of(run["copy_id"], p), origin="acceptance")
+            self.set_result(run, self.forget_tests(run, loads(run["result_json"], {})))
+            event(self.db, run["id"], "taken_back", "the last correction made more tests fail and was taken back in the working copy")
             seen = {**seen["previous"], "previous": None}
             finding.text = f"Your last correction made more tests fail, so it was taken back; the files are as they were before it. {(seen.get('finding') or {}).get('text', '')}".strip()
         store = dumps({**seen, "finding": finding.to_dict()})
@@ -2238,19 +2298,13 @@ class Engine:
         )
         return False
 
-    def _take_back(self, run: dict[str, Any], last: Any) -> bool:
-        """Undo the last correction in the working copy. Nothing that a person has not approved comes into it that way."""
-        if last is None or last["status"] != "applied":
-            return False
+    def _take_back(self, run: dict[str, Any], patch_id: str) -> bool:
+        """Undo the last correction in the working copy. Nothing that a person has not approved comes into it that way. Can be repeated
+        after an interruption: files that are back already stay as they are."""
         try:
-            self.patches.revert(run["copy_id"], last["id"], run["owner_id"])
+            return bool(self.patches.revert(run["copy_id"], patch_id, run["owner_id"])["status"] == "reverted")
         except PatchError:
-            return False
-        for p in self.evidence.protected(run["id"]):
-            self.evidence.register(run, p, self.briefing.text_of(run["copy_id"], p), origin="acceptance")
-        self.set_result(run, self.forget_tests(run, loads(run["result_json"], {})))
-        event(self.db, run["id"], "taken_back", "the last correction made more tests fail and was taken back in the working copy")
-        return True
+            return bool(self.db.scalar("SELECT status FROM patches WHERE id=?", (patch_id,)) == "reverted")
 
     async def _reviewing(self, run: dict[str, Any]) -> None:
         changes = await asyncio.to_thread(self.total_changes, run)
@@ -2289,12 +2343,14 @@ class Engine:
             return
         if run["copy_id"]:
             texts = [(c["new"], run_id, c["path"]) for c in changes]
+            content = self.copies.fingerprint(run)
             unchanged = (
                 "UPDATE agent_base_files SET result=content WHERE run_id=? AND content IS NOT NULL AND sha256!=''"
             )
             with self.db.tx() as c:
                 c.execute(unchanged, (run_id,))
                 c.executemany("UPDATE agent_base_files SET result=? WHERE run_id=? AND path=?", texts)
+                self.set_result(run, {**loads(run["result_json"], {}), "content": content})  # evidence counts only for these files
                 self.set_work(run, closed=True)
         self.copies.empty(run)
 

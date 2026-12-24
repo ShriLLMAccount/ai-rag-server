@@ -31,16 +31,28 @@ class Example:
     name: str  # of the function
 
 
+# Two values for one call: one of them is what the program does wrongly at the moment, and code cannot tell which.
+_CONTRAST = re.compile(
+    r"\b(?:but|instead of|rather than|although|even though|until now|up to now|so far|at the moment|currently|right now|at present|wrong(?:ly)?|incorrect(?:ly)?|expected|only until|must not|should not|shouldn['’]t|not)\b", re.I
+)
+
+
 def find(text: str) -> list[Example]:
     """Examples in one requirement, in their order."""
     out: list[Example] = []
+    if _CONTRAST.search(re.sub(r"`[^`\n]*`|\"[^\"\n]*\"|'[^'\n]*'", " ", text)):
+        return out
     for a, b in [*_IS.findall(text), *_PLAIN.findall(text), *_DOCTEST.findall(text)]:
         call, result = a.strip("` "), b.strip("` ")
         if (name := _called(call)) and _literal(result):
             out.append(Example(call, result, "", name))
+    calls = [e.call for e in out]
+    out = [e for e in out if len({x.result for x in out if x.call == e.call}) == 1]  # "`f(1)` is `2` and must be `3`"
     for a, exc in _RAISES.findall(text):
         call = a.strip("` ")
         if (name := _called(call)) and isinstance(getattr(builtins, exc, None), type):
+            if call in calls:
+                return []
             out.append(Example(call, "", exc, name))
     return list(dict.fromkeys(out))
 

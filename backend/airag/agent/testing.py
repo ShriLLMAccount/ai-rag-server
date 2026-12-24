@@ -465,8 +465,7 @@ def with_new_tests(before: Result | None, again: Result, files: set[str]) -> Res
     def new(ids: list[str]) -> list[str]:
         return [i for i in ids if _in_files(i, files)]
 
-    r = Result.from_dict(before.to_dict())
-    assert r is not None
+    r = without_files(before, files)  # what an earlier version of these files showed says nothing about this one
     r.passed_ids += new(again.passed_ids)
     r.failed_ids += new(again.failed_ids)
     r.skipped_ids += new(again.skipped_ids)
@@ -476,6 +475,23 @@ def with_new_tests(before: Result | None, again: Result, files: set[str]) -> Res
     r.collection_error = again.collection_error
     r.failures += [f for f in again.failures if _in_files(f.test, files)]
     r.exit_code = again.exit_code
+    return r
+
+
+def without_files(result: Result, files: set[str]) -> Result:
+    """The same run as if these test files had not been there."""
+    r = Result.from_dict(result.to_dict())
+    assert r is not None
+    if not r.counts_known:
+        return r
+    passed, failed, skipped = ([i for i in ids if _in_files(i, files)] for ids in (r.passed_ids, r.failed_ids, r.skipped_ids))
+    unread = [i for i in failed if i.endswith(".py")]
+    r.passed, r.skipped = max(r.passed - len(passed), 0), max(r.skipped - len(skipped), 0)
+    r.errors, r.failed = max(r.errors - len(unread), 0), max(r.failed - (len(failed) - len(unread)), 0)
+    r.passed_ids, r.failed_ids, r.skipped_ids = ([i for i in ids if not _in_files(i, files)] for ids in (r.passed_ids, r.failed_ids, r.skipped_ids))
+    r.failures = [f for f in r.failures if not _in_files(f.test, files)]
+    if unread and not r.errors:
+        r.collection_error = False
     return r
 
 

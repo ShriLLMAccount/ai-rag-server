@@ -9,12 +9,13 @@ from __future__ import annotations
 
 import ast
 import re
+import sys
 from typing import TYPE_CHECKING, Any
 
 from ..db import dumps, loads, now
 from . import acceptance, examples, prompts, proposal
 from .context import ContextTooSmall, build
-from .protocol import Answer, parse_answer, strip_thinking
+from .protocol import Answer, parse_answer, repeats, strip_thinking
 from .repomap import Graph
 from .requirements import TESTABLE
 from .states import State, event, transition
@@ -50,6 +51,15 @@ class Modules:
                 for cut in (name.replace(".", "/"), name.rpartition(".")[0].replace(".", "/")):
                     if cut and plain.endswith(cut) and (root := plain[: -len(cut)]) not in self.roots and (not root or root.endswith("/")):
                         self.roots.insert(0, root)
+
+    def own(self, module: str) -> bool:
+        """Does a module belong to the project, or will it (because nothing else provides it)?"""
+        top = module.split(".")[0]
+        return not (top in sys.stdlib_module_names or top in ("pytest", "__future__") or top in self.imported and self.defined(top) is None)
+
+    def missing(self, path: str) -> dict[str, list[str]]:
+        """For each test of a file the names that do not exist without the change."""
+        return acceptance.missing(self.e.briefing.text_of(self.run["copy_id"], path) or "", self.defined, self.own)
 
     def path_of(self, module: str) -> str:
         rel = module.replace(".", "/")
@@ -130,7 +140,8 @@ class AcceptanceAuthor:
         if not text:
             self._without(e, run, item, "; ".join(why) or "the task has no example that can be tested as it is")
             return
-        self._propose(e, run, item, path, text.rstrip() + "\n", keys, answer)
+        text = acceptance.defer(text.rstrip() + "\n", modules.defined, modules.own)
+        self._propose(e, run, item, path, text, keys, answer)
 
     async def _ask(
         self, e: Engine, run: dict[str, Any], item: dict[str, Any], path: str, keys: list[str], graph: Graph, modules: Modules, strategy: dict[str, Any]
@@ -142,7 +153,7 @@ class AcceptanceAuthor:
         rows = {r["key"]: r for r in e.req.active(run["id"])}
         task = "\n".join([run["request_text"], run["spec_text"], *(r["text"] for r in rows.values())])
         need = [k for k in keys if rows[k]["type"] != "compatibility" and rows[k]["priority"] == "must"]
-        shrink, talk, why = 1.0, [], []
+        shrink, talk, why, loop = 1.0, [], [], False
         best: tuple[str, Answer] | None = None
         for n in range(ATTEMPTS):
             size = int(room * shrink) - prompts.tokens(system)
@@ -154,13 +165,14 @@ class AcceptanceAuthor:
                     [{"role": "system", "content": system}, {"role": "user", "content": built.text}, *talk],
                     answer_tokens=answer,
                     context={**built.manifest(), "turn": n + 1},
-                    temperature=0.1 if n < 2 else 0.4,
+                    temperature=0.1 if n < 2 and not loop else 0.5,
                 )
             except ContextTooSmall as exc:
                 if shrink < 0.4:
                     return best[0] if best else "", [exc.message], best[1] if best else None
                 shrink, talk = shrink * 0.6, []
                 continue
+            loop = finish == "length" and repeats(said)  # the same words again at the same temperature end the same way
             ans = parse_answer(said, known_paths={path}, finish_reason=finish)
             text, why = self._text(said, ans, path)
             if text:
@@ -186,7 +198,12 @@ class AcceptanceAuthor:
 
     @staticmethod
     def _text(said: str, ans: Answer, path: str) -> tuple[str, list[str]]:
-        if ans.truncated:
+        if ans.truncated:  # its complete tests are as good as those of a complete answer
+            begun = re.split(r"^(?:<<<FILE[ \t].*|```(?:python|py)?[ \t]*)\n", strip_thinking(said), flags=re.M)[-1]
+            if part := acceptance.complete_part(begun):
+                ans.truncated = False
+                ans.recovered.append("the answer was cut off; its complete tests are used")
+                return part, []
             return "", ["the answer was cut off; write fewer and shorter tests"]
         files = [c for c in ans.changes if c["action"] == "write" and str(c["path"]).endswith(".py")]
         found = next((c["content"] for c in files if c["path"] == path), "") or (files[0]["content"] if files else "")
@@ -258,19 +275,29 @@ class AcceptanceAuthor:
         except ContextTooSmall:
             pass
         new, what = acceptance.take_over(old, text, names) if text else (old, [])
-        rows = e.req.active(run["id"])
+        rows = e.req.rows(run["id"])  # all of them: a test for a point that was waived since is no reason to refuse the file
         modules = Modules(e, run, graph)
-        if what and new != old and not acceptance.problems(path, new, rows, task=f"{run['request_text']}\n{run['spec_text']}", defined=modules.defined, imported=modules.imported):
+        why: list[str] = []
+        if what and new != old:
+            task = "\n".join([run["request_text"], run["spec_text"], *(r["text"] for r in rows)])
+            why = acceptance.problems(path, new, rows, task=task, defined=modules.defined, imported=modules.imported)
+        if what and new != old and not why:
             checked = proposal.check([{"path": path, "action": "write", "content": new}], lambda p: e.patches.current_text(run["copy_id"], p), e._bounds(opts, loads(run["budget_json"], {})))
-            if not checked.errors:
+            why = checked.errors
+            if not why:
                 checked.warnings = [{"code": "changes_acceptance", "text": f"changes a test that you approved: {w}"} for w in what]
                 e.set_work(run)
-                e._propose_patch(run, item, Answer(summary=f"Failing tests were compared with the task again and corrected: {', '.join(sorted(names)) or path}."), checked)
+                e._propose_patch(run, item, Answer(summary=f"Failing tests were compared with the task again and corrected: {', '.join(sorted(names)) or path}."), checked, renewed=names or None, recheck=True)
                 return
         said = ", ".join(sorted(names)) or path
         with e.db.tx() as c:
-            e.note(run, "decision", "app", f"{said}: compared with the task once more and kept as it is.", item_id=item["id"])
-            event(e.db, run["id"], "test_rechecked", f"kept: {said}")
+            if why:
+                e.note(run, "decision", "app", f"{said}: a correction was proposed, but it cannot be used ({'; '.join(why)[:600]}). The test stays as it is.", item_id=item["id"])
+            elif not text:
+                e.note(run, "decision", "app", f"{said}: the comparison with the task gave no usable answer. The test stays as it is.", item_id=item["id"])
+            else:
+                e.note(run, "decision", "app", f"{said}: compared with the task once more and kept as it is.", item_id=item["id"])
+            event(e.db, run["id"], "test_rechecked", f"{'kept' if text and not why else 'no usable answer, kept'}: {said}")
             e.set_work(run)
             if item["role"] == "acceptance_author":
                 return  # the engine ends the step

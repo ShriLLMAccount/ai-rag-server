@@ -29,7 +29,7 @@ from ..workspace.patches import (
     unified_diff,
 )
 from ..workspace.service import WorkspaceError, WorkspaceService
-from . import acceptance, evidence, proposal, report
+from . import acceptance, evidence, proposal, report, testing
 from . import budget as budgets
 from . import spec as specs
 from . import strategy as strategies
@@ -39,10 +39,9 @@ from .engine import Engine
 from .memory import MAX_TEXT, TESTS_RUN_WITH, ProjectMemory
 from .prompts import ROLE_FALLBACK, ROLE_NAMES
 from .repomap import RepoMap, language_of, role_of
-from .requirements import PRIORITIES, TESTABLE, TYPES
+from .requirements import MAX_POINTS, PRIORITIES, TESTABLE, TYPES, extract
 from .review import AgentReview
 from .states import ACTIVE, STOPPED, TERMINAL, WAITING, State, StateConflict, event, transition
-from .testing import Result
 from .workcopy import NO_FILE, CopyError, WorkCopies
 
 log = logging.getLogger("airag.agent")
@@ -204,7 +203,7 @@ class AgentService:
             except PatchError:
                 self._ask_anew(run)
                 return
-            subject, digest = patch["id"], _digest(patch["diff_text"])  # of what is shown now
+            subject, digest = patch["id"], self.engine.seal(run["id"], _digest(patch["diff_text"]))  # of what is shown now
         with self.db.tx() as c:
             c.execute("UPDATE agent_approvals SET status='superseded' WHERE id=?", (a["id"],))
             c.execute(
@@ -353,6 +352,7 @@ class AgentService:
             for x in self.db.query("SELECT * FROM agent_notes WHERE run_id=? ORDER BY created_at", (run_id,))
         ]
         d["strategy"] = loads(r["strategy_json"], {})
+        d["content"] = self.engine.content(r)  # which files the states of the points are about
         d.update(self.requirements(r))
         a = self.db.one("SELECT * FROM agent_approvals WHERE run_id=? AND status='pending'", (run_id,))
         d["approval"] = self._approval(r, dict(a)) if a else None
@@ -405,14 +405,17 @@ class AgentService:
             raise AgentError("say what is required, of which type, and whether it is a must")
         with self._lock:
             run = self._open_run(user_id, run_id)
+            if len(self.engine.req.rows(run_id)) >= MAX_POINTS:
+                raise AgentError(f"a run has room for {MAX_POINTS} points; put the rest into a task of its own", 409)
             with self.db.tx():
                 r = self.engine.req.add(run_id, text, type_=type, priority=priority)
                 event(self.db, run_id, "requirement", f"{r['key']} added: {r['text'][:200]}", actor="user")
                 self._reassign(run)
         return self.get(user_id, run_id)
 
-    def change_requirement(self, user_id: str, run_id: str, key: str, **new: Any) -> dict[str, Any]:
-        """Correct a point, answer its question, confirm that it is fulfilled, or waive it. The words of the task stay stored."""
+    def change_requirement(self, user_id: str, run_id: str, key: str, *, rev: int | None = None, content: str | None = None, **new: Any) -> dict[str, Any]:
+        """Correct a point, answer its question, confirm that it is fulfilled, or waive it. The words of the task stay stored. ``rev`` and
+        ``content``: the wording and the files that the person had before them. A confirmation needs both."""
         new = {k: v for k, v in new.items() if v is not None}
         if new.get("type", "functional") not in TYPES or new.get("priority", "must") not in PRIORITIES or "text" in new and not new["text"].strip():
             raise AgentError("unknown type or priority, or an empty text")
@@ -422,12 +425,23 @@ class AgentService:
             raise AgentError("say why, so that the report can explain it")
         with self._lock:
             run = self._open_run(user_id, run_id)
-            content = self.copies.fingerprint(run) if new.get("decision") == "confirmed" and run["copy_id"] else ""
-            if new.get("decision") == "confirmed" and not content:
-                raise AgentError("there is nothing yet that could be confirmed", 409)
+            present, confirms = "", new.get("decision") == "confirmed"
+            row = next((r for r in self.engine.evidence.table(run, self.engine.content(run)) if r["key"] == key), None)
+            if row is None:
+                raise AgentError("there is no such point", 404)
+            if rev is not None and rev != row["rev"] or confirms and rev is None:
+                raise AgentError(f"{key} was changed since it was shown to you; reload the run and look again", 409)
+            if confirms:
+                present = self.copies.fingerprint(run) if run["copy_id"] else ""
+                if not present:
+                    raise AgentError("there is nothing yet that could be confirmed", 409)
+                if content != present:
+                    raise AgentError("the files were changed since they were shown to you; reload the run and look again", 409)
+                if row["state"] == "failed":
+                    raise AgentError(f"{key} cannot be confirmed: {row['why']} Correct the wording, or say that the point is not needed", 409)
             try:
                 with self.db.tx():
-                    r = self.engine.req.change(run_id, key, user_id=user_id, content=content, **new)
+                    r = self.engine.req.change(run_id, key, user_id=user_id, content=present, **new)
                     what = {"confirmed": "confirmed", "waived": "waived", "not_applicable": "does not apply"}.get(new.get("decision", ""), "changed")
                     event(self.db, run_id, "requirement", f"{key} {what}: {r['decision_note'] or r['text'][:200]}", actor="user")
                     self._reassign(run)
@@ -441,18 +455,28 @@ class AgentService:
             run = self._open_run(user_id, run_id)
             path = self._paths([path])[0]
             text = self.briefing.text_of(run["copy_id"], path) if run["copy_id"] else None
+            result, content = loads(run["result_json"], {}), self.copies.fingerprint(run) if run["copy_id"] else ""
+            last = testing.Result.from_dict(result.get("last_result")) if result.get("tested_content") == content else None
             try:
-                self.engine.evidence.own(run, key, path, name.strip(), text)
+                with self.db.tx():
+                    self.engine.evidence.own(run, key, path, name.strip(), text, content=content, last=last, before=testing.Result.from_dict(loads(run["baseline_json"], {})))
+                    self._reassign(run)
             except (KeyError, ValueError) as exc:
                 raise AgentError(str(exc).strip("'") if isinstance(exc, ValueError) else "there is no such point", 404) from exc
             event(self.db, run_id, "requirement", f"{key} is shown by {path}::{name}", actor="user")
         return self.get(user_id, run_id)
 
     def _reassign(self, run: dict[str, Any]) -> None:
-        """After a change of the points: every one of them belongs to a step, and a pending approval of the plan is for this list."""
-        a = self.db.one("SELECT * FROM agent_approvals WHERE run_id=? AND status='pending' AND kind='plan'", (run["id"],))
+        """After a change of the points: every one of them belongs to a step, and a pending decision is for this list. Whoever still sees the
+        old one (in another window) is asked to look again."""
+        self.db.execute("UPDATE agent_runs SET rev=rev+1 WHERE id=?", (run["id"],))
+        run["rev"] += 1
+        a = self.db.one("SELECT * FROM agent_approvals WHERE run_id=? AND status='pending'", (run["id"],))
         plan = loads(run["plan_json"], {})
-        if a is not None:
+        if a is not None and a["kind"] in ("patch", "final"):
+            shown = _digest(self.patches.get(run["copy_id"], a["subject_id"])["diff_text"]) if a["kind"] == "patch" else self.engine.digest_of(self.engine.total_changes(run))
+            self.db.execute("UPDATE agent_approvals SET digest=? WHERE id=?", (self.engine.seal(run["id"], shown), a["id"]))
+        if a is not None and a["kind"] == "plan":
             plan = self.engine._assign(run, plan)
             self.db.execute("UPDATE agent_runs SET plan_json=? WHERE id=?", (dumps(plan), run["id"]))
             self.db.execute("UPDATE agent_approvals SET digest=? WHERE id=?", (self.engine.plan_digest(run["id"], plan), a["id"]))
@@ -480,10 +504,16 @@ class AgentService:
             if d["data"].get("role") == "acceptance_author":  # what each test is for, and its text next to the words of the task
                 words = {r["key"]: r["text"] for r in self.engine.req.rows(run["id"])}
                 task = f"{run['request_text']}\n{run['spec_text']}\n" + "\n".join(words.values())
+                ours = self.engine.evidence.from_task(run["id"])
+                revs = {r["key"]: r["rev"] for r in self.engine.req.rows(run["id"])}
+                old = d["data"].get("revs") or revs
+                if changed := [k for k, v in revs.items() if v != old.get(k, v)]:
+                    text = f"{', '.join(changed)} was changed after these tests were written. They say nothing about the new wording: ask for other tests, or correct them yourself"
+                    d["data"]["warnings"] = [*d["data"].get("warnings", []), {"code": "outdated", "text": text}]
                 d["tests"] = [
                     {"path": path, "name": t.name, "keys": t.keys, "source": t.source, "own_values": t.values}
                     for path, text in new.items()
-                    if text and acceptance.is_acceptance(path)
+                    if text and path in ours
                     for t in acceptance.read_tests(text, task)
                 ]
             d["needs_confirmation"] = sorted({w["code"] for w in d["data"].get("warnings", [])} & MUST_CONFIRM)
@@ -680,6 +710,7 @@ class AgentService:
         title = " ".join((title or request.splitlines()[0]).split())[:120]
         rid, t = new_id("ar_"), now()
         sha = hashlib.sha256(spec.encode()).hexdigest() if spec else ""
+        points = extract(request, spec, _texts(criteria), opts["restrictions"], kind) if kind != "review" else []
         with self._lock, self.db.tx() as c:
             known = key and c.execute(
                 "SELECT id FROM agent_runs WHERE owner_id=? AND project_id=? AND request_text=? AND spec_sha256=?"
@@ -714,10 +745,7 @@ class AgentService:
                     (new_id("ac_"), rid, i, text),
                 )
             c.execute("UPDATE agent_runs SET strategy_json=? WHERE id=?", (dumps({"asked": strategy}), rid))
-            if kind != "review":
-                self.engine.req.create(
-                    {"id": rid, "request_text": request, "spec_text": spec, "kind": kind}, _texts(criteria), opts["restrictions"]
-                )
+            self.engine.req.create({"id": rid}, points)
             event(c, rid, "created", title, actor="user", to_state=S.CREATED)
         audit(self.db, user_id, "agent_run_created", "agent_run", rid, project_id=project["id"], kind=kind)
         self.engine.wake()
@@ -1027,7 +1055,7 @@ class AgentService:
     ) -> None:
         copy, data, pid = run["copy_id"], loads(a["data_json"], {}), a["subject_id"]
         patch = self.patches.get(copy, pid)
-        if _digest(patch["diff_text"]) != a["digest"] or patch["status"] != "proposed":
+        if self.engine.seal(run["id"], _digest(patch["diff_text"])) != a["digest"] or patch["status"] != "proposed":
             raise AgentError("the proposed change is no longer current; reload the run", 409)
         item = self.engine._item(run)
         if not ok and opt.get("leave_out") and item["role"] == "acceptance_author":
@@ -1035,6 +1063,7 @@ class AgentService:
                 self._close(a, False, user_id, note)
                 self.patches.reject(copy, pid, user_id)
                 self._say(run, note or "Goes on without tests from the task.", item_id=item["id"])
+                self._undo_step(run, item["id"], user_id)  # an earlier version may be in the working copy already
                 c.execute("UPDATE agent_items SET status='skipped', updated_at=? WHERE id=?", (now(), item["id"]))
                 transition(self.db, run, S.READY, actor="user", reason="without tests from the task", item_id=None)
             return
@@ -1046,6 +1075,10 @@ class AgentService:
                 self.patches.reject(copy, pid, user_id)
                 self._say(run, note, item_id=item["id"])
                 verdict = loads(item["evidence_json"], {}).get("verdict")
+                if data.get("recheck") and verdict:  # the test stays, so the program has to change: that is one more correction
+                    if not self.engine.may_correct(run, item, "the corrected test was not accepted"):
+                        return
+                    self.db.execute("UPDATE agent_items SET repairs=repairs+1, status='active', updated_at=? WHERE id=?", (now(), item["id"]))
                 transition(
                     self.db,
                     run,
@@ -1104,11 +1137,11 @@ class AgentService:
                 self.patches.reject(copy, shown, user_id)
                 c.execute(
                     "UPDATE agent_approvals SET subject_id=?, digest=? WHERE id=?",
-                    (pid, _digest(self.patches.get(copy, pid)["diff_text"]), a["id"]),
+                    (pid, self.engine.seal(run["id"], _digest(self.patches.get(copy, pid)["diff_text"])), a["id"]),
                 )
             for text in (*said, note):
                 self._say(run, text, item_id=item["id"])
-            self._close(a, True, user_id, note, run_tests=run_tests, command=command)
+            self._close(a, True, user_id, note, run_tests=run_tests, command=command, own=sorted(own))
             self.engine.set_work(run, **work)
         step = self.engine.begin(run, "apply", subject_id=pid)
         try:
@@ -1152,23 +1185,36 @@ class AgentService:
         if not self.engine.req.rows(run["id"]):
             return
         approved = self.engine.evidence.protected(run["id"])
+        revs, now_ = data.get("revs"), {r["key"]: r["rev"] for r in self.engine.req.rows(run["id"])}
         for f in files if files is not None else self._patch_files(run["copy_id"], patch_id):
             p = f["path"]
             if role_of(p, language_of(p)) != "test" and p not in approved:
                 continue
-            origin = "acceptance" if data.get("role") == "acceptance_author" or acceptance.is_acceptance(p) else "change"
+            author = data.get("role") == "acceptance_author"
             text = self.briefing.text_of(run["copy_id"], p)
-            self.engine.evidence.register(run, p, text, origin=origin, provider_id=data.get("provider_id"), model=data.get("model"))
+            renewed = set(data["renewed"]) if data.get("renewed") else {"*"} if author else set()
+            self.engine.evidence.register(
+                run,
+                p,
+                text,
+                origin="acceptance" if author or data.get("recheck") else "change",
+                provider_id=data.get("provider_id"),
+                model=data.get("model"),
+                revs=now_ if p in data.get("own", []) else revs,  # what a person wrote now is for the wording of now
+                renewed=renewed,
+            )
+        self.engine.evidence.refresh_named(run["id"], lambda path: self.briefing.text_of(run["copy_id"], path))
 
     def _decide_execution(
         self, run: dict[str, Any], a: dict[str, Any], ok: bool, user_id: str, note: str, opt: dict[str, Any]
     ) -> None:
         data = loads(a["data_json"], {})
         if not ok:
+            content = self.copies.fingerprint(run)
             with self.db.tx() as c:
                 self._close(a, False, user_id, note)
                 result = loads(run["result_json"], {})
-                if data["purpose"] == "final":
+                if data["purpose"] == "final" and result.get("tested_content") != content:
                     result["tests_skipped"] = True
                     c.execute("UPDATE agent_runs SET result_json=? WHERE id=?", (dumps(result), run["id"]))
                 elif run["item_id"] and data["purpose"] != "counter":
@@ -1193,6 +1239,14 @@ class AgentService:
     def _decide_final(
         self, run: dict[str, Any], a: dict[str, Any], ok: bool, user_id: str, note: str, opt: dict[str, Any]
     ) -> None:
+        if not ok and opt.get("run_tests"):  # nothing is decided yet: the person wants to see the tests of exactly these files
+            if not self.executions.enabled:
+                raise AgentError("running commands is disabled on this server", 409)
+            command = str(opt.get("command") or "").strip() or self.engine.command_of(loads(run["options_json"], {}))
+            if not command:
+                raise AgentError("enter the command that runs the tests")
+            self.engine.ask_to_run(run, command, "final", reason="you asked for another run of the tests")
+            return
         if not ok:  # one more step with what is still missing
             if not note:
                 raise AgentError("say what is still missing or wrong")
@@ -1204,6 +1258,7 @@ class AgentService:
                     "SELECT COALESCE(MAX(seq),0)+1 FROM agent_items WHERE run_id=?", (run["id"],)
                 ).fetchone()[0]
                 files = [f["path"] for f in loads(a["data_json"], {}).get("files", [])]
+                from_task = self.engine.evidence.from_task(run["id"])
                 c.execute(
                     "INSERT INTO agent_items(id, run_id, seq, key, title, description, role, files_json, covers_json, created_at, updated_at)"
                     " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
@@ -1215,7 +1270,7 @@ class AgentService:
                         " ".join(note.split())[:100],
                         note,
                         "implementer",
-                        dumps([p for p in files if not acceptance.is_acceptance(p)]),
+                        dumps([p for p in files if p not in from_task]),
                         dumps(missing),
                         now(),
                         now(),
@@ -1224,7 +1279,7 @@ class AgentService:
                 transition(self.db, run, S.READY, actor="user", reason="more changes were asked for", item_id=None)
             return
         changes = self.engine.total_changes(run)
-        if self.engine.digest_of(changes) != a["digest"]:
+        if self.engine.seal(run["id"], self.engine.digest_of(changes)) != a["digest"]:
             raise AgentError("the result changed since it was shown; reload the run", 409)
         completion = self.requirements(run)["completion"] or {}
         if completion.get("level") == "failed" and not opt.get("acknowledge"):
@@ -1322,7 +1377,7 @@ class AgentService:
         self.memory.add(
             pid, "history", f"{run['title']} ({tests['tests_text']})", "observed", run_id=run["id"], created_by="app"
         )
-        last = Result.from_dict(result.get("last_result"))
+        last = testing.Result.from_dict(result.get("last_result"))
         if last is not None and last.ok:
             # Valid until the file that sets up the tests changes.
             setup = next(
@@ -1532,6 +1587,12 @@ class AgentService:
             except PatchError as exc:
                 raise AgentError(f"the changes of this step cannot be taken back: {exc.message}", exc.status) from exc
             self._register_tests(run, r["id"], {}, files)
+        item = self.db.one("SELECT role, files_json FROM agent_items WHERE id=?", (item_id,))
+        before = testing.Result.from_dict(loads(run["baseline_json"], {}))
+        if item is not None and item["role"] == "acceptance_author" and before is not None:
+            before = testing.without_files(before, set(loads(item["files_json"], [])))
+            run["baseline_json"] = dumps(before.to_dict())
+            self.db.execute("UPDATE agent_runs SET baseline_json=? WHERE id=?", (run["baseline_json"], run["id"]))
         self.engine.set_result(run, self.engine.forget_tests(run, loads(run["result_json"], {})))
 
     def notebook_answered(self, user_id: str, job_id: str) -> str | None:
@@ -1621,6 +1682,7 @@ class AgentService:
             )
             c.execute("UPDATE agent_approvals SET status='superseded' WHERE run_id=? AND status='pending'", (run["id"],))
             c.execute("UPDATE agent_items SET status='unverified' WHERE run_id=? AND status='verified'", (run["id"],))
+            c.execute("UPDATE agent_tests SET before='' WHERE run_id=?", (run["id"],))  # that was with other files of the project
             result = self.engine.forget_tests(run, loads(run["result_json"], {}))
             c.execute("UPDATE agent_runs SET work_json='{}', result_json=? WHERE id=?", (dumps(result), run["id"]))
             text = f"{len(work['merging'])} file(s) that you changed were taken over"

@@ -54,7 +54,7 @@ def _by_reading(t: str) -> None:
     row: dict[str, Any] = {"key": "R1", "text": t[:4000], "type": "restriction", "quote": t[:4000]}
     changes = [{"path": "a.py", "old": t, "new": t + "\nx = 1\n"}]
     for type_ in ("restriction", "docs", "testing", "functional"):
-        evidence._check(row | {"type": type_}, changes, set(), None, "feature")
+        evidence._check(row | {"type": type_}, changes, set(), None, "feature", set())
 
 
 READERS: dict[str, Callable[[str], Any]] = {

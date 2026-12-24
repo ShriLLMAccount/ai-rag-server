@@ -52,7 +52,8 @@ def file_name(title: str, paths: list[str], roles: dict[str, str]) -> str:
 
 @dataclass
 class Written:
-    """One test function, read from its text."""
+    """One test function, read from its text. ``sha256`` stands for the test with everything that it uses in its file: helpers, constants,
+    fixtures, imports. A test whose helper no longer checks anything is another test."""
 
     name: str  # Class::name for methods
     keys: list[str]
@@ -69,7 +70,7 @@ class Written:
 def read_tests(text: str, task: str = "") -> list[Written]:
     """Raises ``SyntaxError``. ``task``: expected values that do not occur in it are listed; a person should work them out again."""
     tree = ast.parse(text)
-    shapes = _shape(tree)
+    checks, ids = _checks(tree), _identities(tree)
     lines = text.split("\n")
     out = []
     for node in tree.body:
@@ -79,19 +80,240 @@ def read_tests(text: str, task: str = "") -> list[Written]:
                 continue
             first = min([f.lineno, *(d.lineno for d in f.decorator_list)])
             source = "\n".join(lines[first - 1 : f.end_lineno])
-            shape = shapes.get(prefix + f.name)
             out.append(
                 Written(
                     prefix + f.name,
                     keys_of(f.name),
                     first,
                     source,
-                    hashlib.sha256(ast.dump(f).encode()).hexdigest(),
-                    shape.asserts if shape else 0,
+                    ids[prefix + f.name],
+                    checks[prefix + f.name],
                     _own_values(f, task) if task else [],
                 )
             )
     return out
+
+
+def _tests(tree: ast.Module) -> list[tuple[str, ast.FunctionDef | ast.AsyncFunctionDef, ast.ClassDef | None]]:
+    out: list[tuple[str, ast.FunctionDef | ast.AsyncFunctionDef, ast.ClassDef | None]] = []
+    for node in tree.body:
+        cls = node if isinstance(node, ast.ClassDef) else None
+        for f in cls.body if cls else [node]:
+            if isinstance(f, ast.FunctionDef | ast.AsyncFunctionDef) and f.name.startswith("test"):
+                out.append((f"{cls.name}::{f.name}" if cls else f.name, f, cls))
+    return out
+
+
+def _real(node: ast.AST) -> int:
+    """Assertions that can fail. ``assert (a == b, "text")`` cannot, and neither can ``assert True`` or ``assert x == x``."""
+    n = 0
+    for x in ast.walk(node):
+        if isinstance(x, ast.Assert):
+            t = x.test
+            same = isinstance(t, ast.Compare) and all(ast.dump(c) == ast.dump(t.left) for c in t.comparators)
+            n += not (isinstance(t, ast.Constant | ast.JoinedStr | ast.Lambda) or isinstance(t, ast.Tuple) and t.elts or same or not any(isinstance(y, ast.Name | ast.Call | ast.Attribute) for y in ast.walk(t)))
+        elif isinstance(x, ast.Raise) and x.exc is not None and "AssertionError" in ast.unparse(x.exc):
+            n += 1
+        elif isinstance(x, ast.Call) and re.search(r"(?:^|\.)(?:assert\w*|raises|warns)$", ast.unparse(x.func)):
+            n += not x.args or not all(isinstance(a, ast.Constant) for a in x.args)
+    return n
+
+
+def _checks(tree: ast.Module) -> dict[str, int]:
+    """How many assertions a test makes, also through helpers in its file. None if it is never really executed."""
+    helpers = {n.name: n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef) and not n.name.startswith("test")}
+    out = {}
+    for name, f, cls in _tests(tree):
+        bases = " ".join(ast.unparse(b) for b in cls.bases) if cls else ""
+        if isinstance(f, ast.AsyncFunctionDef) and "TestCase" in bases and "IsolatedAsyncio" not in bases:
+            out[name] = 0  # unittest calls it and nobody awaits the result
+            continue
+        todo, seen, n = [f], {f.name}, 0
+        while todo:
+            node = todo.pop()
+            n += _real(node)
+            for called in {(x.func.id if isinstance(x.func, ast.Name) else x.func.attr) for x in ast.walk(node) if isinstance(x, ast.Call) and isinstance(x.func, ast.Name | ast.Attribute)}:
+                if called in helpers and called not in seen:
+                    seen.add(called)
+                    todo.append(helpers[called])
+        out[name] = n
+    return out
+
+
+def _bound(node: ast.stmt) -> list[str]:
+    """Names that a statement at the top of a file defines."""
+    if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+        return [node.name]
+    if isinstance(node, ast.Import | ast.ImportFrom):
+        return [(a.asname or a.name).split(".")[0] for a in node.names]
+    if isinstance(node, ast.Assign | ast.AnnAssign | ast.AugAssign):
+        return [x.id for t in (node.targets if isinstance(node, ast.Assign) else [node.target]) for x in ast.walk(t) if isinstance(x, ast.Name)]
+    return []
+
+
+def _used(node: ast.AST) -> set[str]:
+    """Names that a piece of code may refer to: also the parameters of a test (its fixtures) and names in strings (``usefixtures``)."""
+    out = set()
+    for x in ast.walk(node):
+        if isinstance(x, ast.Name):
+            out.add(x.id)
+        elif isinstance(x, ast.arg):
+            out.add(x.arg)
+        elif isinstance(x, ast.Constant) and isinstance(x.value, str) and x.value.isidentifier():
+            out.add(x.value)
+    return out
+
+
+_AROUND = ("pytestmark", "__test__", "setup_module", "teardown_module", "setup_function", "teardown_function", "setUpModule", "tearDownModule", "load_tests", "pytest_generate_tests")
+
+
+def _identities(tree: ast.Module) -> dict[str, str]:
+    where: dict[str, list[ast.stmt]] = {}
+    around = []  # what has an effect on every test
+    for node in tree.body:
+        names = _bound(node)
+        for n in names:
+            where.setdefault(n, []).append(node)
+        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant):
+            continue
+        if not names or set(names) & set(_AROUND) or "autouse" in " ".join(ast.unparse(d) for d in getattr(node, "decorator_list", [])):
+            around.append(node)
+        elif isinstance(node, ast.Assign) and any(not isinstance(t, ast.Name | ast.Tuple | ast.List) for t in node.targets):  # module.x = ...
+            around.append(node)
+
+    def text(node: ast.AST, wanted: set[str]) -> str:
+        if isinstance(node, ast.Import | ast.ImportFrom):  # only the names that are used: another import more changes nothing
+            head = f"from {'.' * node.level}{node.module} " if isinstance(node, ast.ImportFrom) else ""
+            return "\n".join(f"{head}import {a.name} as {a.asname or a.name}" for a in node.names if (a.asname or a.name).split(".")[0] in wanted)
+        if isinstance(node, ast.ClassDef):  # without its tests: they are compared one by one
+            rest = [x for x in node.body if not (isinstance(x, ast.FunctionDef | ast.AsyncFunctionDef) and x.name.startswith("test"))]
+            return ast.dump(ast.ClassDef(node.name, node.bases, node.keywords, rest, node.decorator_list))
+        return ast.dump(node)
+
+    out = {}
+    for name, f, cls in _tests(tree):
+        parts, seen = [ast.dump(f)], {f.name}
+        todo: list[ast.AST] = [f, *around]
+        if cls is not None:
+            shell = ast.ClassDef(cls.name, cls.bases, cls.keywords, [x for x in cls.body if not (isinstance(x, ast.FunctionDef | ast.AsyncFunctionDef) and x.name.startswith("test"))], cls.decorator_list)
+            parts.append(ast.dump(shell))
+            seen.add(cls.name)
+            todo.append(shell)
+        parts += [text(x, set()) for x in around if not isinstance(x, ast.Import | ast.ImportFrom)]
+        while todo:
+            for n in sorted(_used(todo.pop()) - seen):
+                seen.add(n)
+                for node in where.get(n, []):
+                    if node is not f:
+                        parts.append(text(node, {n}))
+                        if not isinstance(node, ast.Import | ast.ImportFrom):
+                            todo.append(node)
+        out[name] = hashlib.sha256("\n".join([parts[0], *sorted(parts[1:])]).encode()).hexdigest()
+    return out
+
+
+def missing(text: str, defined: Callable[[str], set[str] | None], project: Callable[[str], bool]) -> dict[str, list[str]]:
+    """For each test the names of the project that it needs and that do not exist (before the change). Such a test cannot pass without the
+    change, even if its whole file could not be loaded."""
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return {}
+    gone = _gone(tree, defined, project)
+    where: dict[str, list[ast.stmt]] = {}
+    for node in tree.body:
+        for n in _bound(node):
+            where.setdefault(n, []).append(node)
+    out = {}
+    for name, f, cls in _tests(tree):
+        seen, todo, found = {f.name}, [f, *([] if cls is None else [x for x in cls.body if x is not f and not getattr(x, "name", "").startswith("test")])], set()
+        inside = _gone(ast.Module(body=[x for x in ast.walk(f) if isinstance(x, ast.Import | ast.ImportFrom)], type_ignores=[]), defined, project)
+        found |= set(inside)
+        while todo:
+            for n in _used(todo.pop()) - seen:
+                seen.add(n)
+                if n in gone:
+                    found.add(n)
+                todo += [x for x in where.get(n, []) if not isinstance(x, ast.Import | ast.ImportFrom)]
+        out[name] = sorted(found)
+    return out
+
+
+def _gone(tree: ast.Module, defined: Callable[[str], set[str] | None], project: Callable[[str], bool]) -> dict[str, str]:
+    """Names at the top of the file that are imported from the project and do not exist there: name → its import as one line."""
+    out = {}
+    for node in tree.body:
+        if isinstance(node, ast.ImportFrom) and not node.level and node.module and project(node.module):
+            there = defined(node.module)
+            for a in node.names:
+                if a.name != "*" and (there is None or a.name not in there and defined(f"{node.module}.{a.name}") is None):
+                    out[a.asname or a.name] = f"from {node.module} import {a.name}" + (f" as {a.asname}" if a.asname else "")
+        elif isinstance(node, ast.Import):
+            for a in node.names:
+                if project(a.name) and defined(a.name) is None:
+                    out[(a.asname or a.name).split(".")[0]] = f"import {a.name}" + (f" as {a.asname}" if a.asname else "")
+    return out
+
+
+def defer(text: str, defined: Callable[[str], set[str] | None], project: Callable[[str], bool]) -> str:
+    """The same tests, but names that do not exist yet are imported inside of the tests that need them. Otherwise the whole file cannot be
+    loaded before the change, and nobody knows whether the other tests would have noticed anything. Unchanged if it is not certain."""
+    try:
+        tree = ast.parse(text)
+        need, gone = missing(text, defined, project), _gone(tree, defined, project)
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return text
+    if not gone or all(need.values()):
+        return text
+    lines = text.split("\n")
+    insert: dict[int, list[str]] = {}  # before this line (from 0)
+    drop: dict[int, tuple[int, str]] = {}  # first line → last line, new text
+
+    def into(f: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+        outside = set().union(set(), *(_used(x) for x in [*f.decorator_list, f.args, *([f.returns] if f.returns else [])])) - {a.arg for a in ast.walk(f.args) if isinstance(a, ast.arg)}
+        if outside & gone.keys():
+            return False
+        want = [gone[n] for n in sorted(_used(ast.Module(body=f.body, type_ignores=[])) & gone.keys())]
+        if want:
+            first = f.body[1] if len(f.body) > 1 and isinstance(f.body[0], ast.Expr) and isinstance(f.body[0].value, ast.Constant) else f.body[0]
+            if first.lineno == f.lineno or first.lineno <= (f.body[0].lineno if first is not f.body[0] else f.lineno):
+                return False
+            at = min([first.lineno, *(d.lineno for d in getattr(first, "decorator_list", []))]) - 1
+            insert[at] = [" " * first.col_offset + w for w in want]
+        return True
+
+    for node in tree.body:
+        if isinstance(node, ast.Import | ast.ImportFrom):
+            stay = [a for a in node.names if (a.asname or a.name).split(".")[0] not in gone]
+            if len(stay) < len(node.names):
+                new = "" if not stay else ast.unparse(ast.ImportFrom(node.module, stay, node.level) if isinstance(node, ast.ImportFrom) else ast.Import(stay))
+                drop[node.lineno - 1] = (node.end_lineno or node.lineno) - 1, new
+        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            if not into(node):
+                return text
+        elif isinstance(node, ast.ClassDef):
+            if set().union(set(), *(_used(x) for x in [*node.bases, *node.decorator_list, *(b for b in node.body if not isinstance(b, ast.FunctionDef | ast.AsyncFunctionDef))])) & gone.keys():
+                return text
+            if not all(into(f) for f in node.body if isinstance(f, ast.FunctionDef | ast.AsyncFunctionDef)):
+                return text
+        elif _used(node) & gone.keys():
+            return text
+    out, i = [], 0
+    while i < len(lines):
+        out += insert.get(i, [])
+        if i in drop:
+            last, new = drop[i]
+            out += [new] if new else []
+            i = last + 1
+            continue
+        out.append(lines[i])
+        i += 1
+    result = re.sub(r"\n{4,}", "\n\n\n", "\n".join(out)).lstrip("\n")
+    try:
+        same = [t[0] for t in _tests(ast.parse(result))] == [t[0] for t in _tests(tree)]
+    except SyntaxError:
+        return text
+    return result if same else text
 
 
 def _own_values(f: ast.AST, task: str) -> list[str]:
@@ -110,13 +332,30 @@ def _own_values(f: ast.AST, task: str) -> list[str]:
     return list(dict.fromkeys(out))
 
 
+def complete_part(text: str) -> str:
+    """What of a cut-off test file can be used: everything before the statement at which it broke off. Empty if there is no test in it."""
+    lines = text.split("\n")
+    starts = [i for i, ln in enumerate(lines) if re.match(r"(?:@|def |async def |class |[A-Za-z_])", ln)]
+    for i in reversed(starts[-200:]):
+        if i and lines[i - 1].startswith("@"):
+            continue
+        part = "\n".join(lines[:i]).rstrip()
+        try:
+            if _tests(ast.parse(part)):
+                return part + "\n"
+        except (SyntaxError, ValueError, RecursionError, MemoryError):
+            continue
+        return ""
+    return ""
+
+
 def prune(text: str, known: set[str]) -> tuple[str, list[str]]:
     """Take out single tests that cannot serve, instead of asking a model for the whole file once more. Returns also what and why."""
+    why: dict[str, str] = {}
     try:
-        found, tree = read_tests(text), ast.parse(text)
+        found, shapes = read_tests(text), _shape(ast.parse(text))
     except (SyntaxError, ValueError, RecursionError, MemoryError):
         return text, []
-    shapes, why = _shape(tree), {}
     names = [t.name for t in found]
     for t in found:
         shape = shapes.get(t.name)
@@ -158,8 +397,9 @@ def _without(text: str, names: set[str]) -> str:
 
 
 def take_over(old: str, new: str, names: set[str]) -> tuple[str, list[str]]:
-    """``old`` with the tests ``names`` as they are in ``new``; everything else stays, whatever a model did to it. Without names (the file
-    could not be loaded) all of ``new``, if no test is missing in it. Returns also the differences in words."""
+    """``old`` with the tests ``names`` as they are in ``new``, together with what they use; every other test stays as it is, whatever a
+    model did to it. Without names (the file could not be loaded) all of ``new``, if no test is missing in it. Returns also the
+    differences in words."""
     if not names:
         try:
             lost = {t.name for t in read_tests(old)} - {t.name for t in read_tests(new)}
@@ -173,16 +413,24 @@ def take_over(old: str, new: str, names: set[str]) -> tuple[str, list[str]]:
         have = {ast.unparse(n) for n in ast.parse(old).body if isinstance(n, ast.Import | ast.ImportFrom)}
     except (SyntaxError, ValueError, RecursionError, MemoryError):
         return old, []
+    others = before.keys() - names
+    if {n for n in names & before.keys() if n not in after or after[n].sha256 != before[n].sha256} and all(n in after and after[n].sha256 == before[n].sha256 for n in others):
+        what = [_difference(n, before[n], after.get(n)) for n in sorted(names & before.keys()) if n not in after or after[n].sha256 != before[n].sha256]
+        if extra := after.keys() - before.keys():
+            what.append(f"new: {', '.join(sorted(extra)[:5])}")
+        had = {ast.unparse(n) for n in ast.parse(old).body}
+        if around := [ast.unparse(n).split("\n")[0][:100] for n in ast.parse(new).body if ast.unparse(n) not in had and not set(_bound(n)) & {t.split("::")[0] for t in after}]:
+            what.append(f"besides the tests: {'; '.join(around[:4])}")
+        return new, what
     lines, what = old.split("\n"), []
     for name in sorted(names & before.keys(), key=lambda n: -spans[n][0]):
         a, b = spans[name]
         if name not in after:
             lines[a - 1 : b] = []
             what.append(f"{name} is taken out")
-        elif after[name].sha256 != before[name].sha256:
+        elif after[name].source != before[name].source:
             lines[a - 1 : b] = after[name].source.split("\n")
-            gone, come = ([" ".join(ln.split()) for ln in t.source.split("\n") if "assert" in ln or "raises" in ln.lower()] for t in (before[name], after[name]))
-            what.append(f"{name}: “{'; '.join(x for x in gone if x not in come)[:200] or 'the same assertions'}” becomes “{'; '.join(x for x in come if x not in gone)[:200] or 'the same assertions'}”")
+            what.append(_difference(name, before[name], after[name]))
     if not what:
         return old, []
     text = "\n".join(lines)
@@ -192,6 +440,15 @@ def take_over(old: str, new: str, names: set[str]) -> tuple[str, list[str]]:
         rows = text.split("\n")
         text = "\n".join([*rows[:last], *more, *rows[last:]])
     return re.sub(r"\n{4,}", "\n\n\n", text), what[::-1]
+
+
+def _difference(name: str, a: Written, b: Written | None) -> str:
+    if b is None:
+        return f"{name} is taken out"
+    if a.source == b.source:
+        return f"{name}: its own lines stay, but what it uses changes"
+    gone, come = ([" ".join(ln.split()) for ln in t.source.split("\n") if "assert" in ln or "raises" in ln.lower()] for t in (a, b))
+    return f"{name}: “{'; '.join(x for x in gone if x not in come)[:200] or 'the same assertions'}” becomes “{'; '.join(x for x in come if x not in gone)[:200] or 'the same assertions'}”"
 
 
 def problems(
@@ -208,6 +465,7 @@ def problems(
     try:
         found = read_tests(text)
         tree = ast.parse(text)
+        shapes = _shape(tree)
     except (SyntaxError, ValueError, RecursionError, MemoryError) as exc:
         return [f"{path} is not valid Python: {exc}"]
     out = []
@@ -223,7 +481,6 @@ def problems(
         out.append(f"there is no requirement {', '.join(strange[:4])}")
     if empty := [t.name for t in found if not t.asserts]:
         out.append(f"these tests check nothing: {', '.join(empty[:4])}")
-    shapes = _shape(tree)
     if off := [n for n, s in shapes.items() if s.skipped or s.trivial]:
         out.append(f"these tests are skipped or always pass: {', '.join(off[:4])}")
     out += _imports(tree, task, defined, imported)
