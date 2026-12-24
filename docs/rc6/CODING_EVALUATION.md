@@ -27,7 +27,7 @@ the same script with the same model, server, window (12,000 tokens), limit for a
 
 | Model | Size | Use here |
 |---|---|---|
-| gpt-oss 20B, `MXFP4` | 12.1 GB, about 7 tokens per second | the strong model; its server runs with "reasoning effort: low" for every version that is compared |
+| gpt-oss 20B, `MXFP4` | 12.1 GB, about 7 tokens per second | the strong model. For every version that is compared, its server runs with "reasoning effort: low" and the provider has `"native_tools": true`: llama.cpp throws away what this model asks for if the tools are not declared to it |
 | Granite 4.1 3B, `Q4_K_M` | 2.1 GB, about 6 to 8 tokens per second | the small model, the same file as in the measurements of RC5 |
 | Qwen3-Coder 30B-A3B, `Q2_K` | 11.3 GB, 3 to 7 tokens per second | only development tasks. We compressed it ourselves from 32 GB so that it fits, and it loses too much by that |
 

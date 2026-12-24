@@ -158,7 +158,7 @@ RC6 at `e6fbc04`: d-13 wrong (both requirements are met, but the program did tha
 
 These are corrections for general weaknesses; no text of a benchmark task is used in the application.
 
-## 2026-12-24, 21:30 UTC: d-17, and calls that got lost
+## 2026-12-24, 20:50 UTC: d-17, and calls that got lost
 
 RC6 at `e6fbc04`: d-17 wrong (0 of 2, says "failed", 17,968 tokens). Two of three answers were empty although the model had written 45 and 51 tokens.
 
