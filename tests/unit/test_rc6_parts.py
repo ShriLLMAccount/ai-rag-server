@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from airag.agent import acceptance, diagnosis, examples, strategy, testing
+from airag.agent.repomap import folders
 from airag.agent.requirements import annotate, extract, pieces
 from airag.agent.testing import Failure, Result, Verdict
 
@@ -268,3 +269,25 @@ def test_new_tests_join_the_run_before_the_change() -> None:
     now.passed_ids = [*before.passed_ids, "tests/test_acceptance_t.py::test_r2_b"]
     assert testing.judge(now, both, last=False, removed_tests=set(), changed_tests=set()).passed
     assert not testing.judge(now, both, last=True, removed_tests=set(), changed_tests=set()).passed
+
+
+# ---- the list of folders ---------------------------------------------------------------------------------------------------------
+def test_a_large_project_is_listed_without_cutting_it_off_in_the_middle() -> None:
+    names = [f"n{i}" for i in range(70)]
+    paths = [f"shop/{n}/{f}.py" for n in names for f in ("api", "rules", "store")] + ["README.md"]
+    text = folders(paths, [], 600)
+    assert "n0" in text and "n69" in text and "rules.py" in text and text.count("\n") == 1 and "(top): README.md" in text
+    # Folders of different shape: what does not fit is counted, and the folder of an important file is written out.
+    odd = [f"lib/{n}/{n}_{i}.py" for k, n in enumerate(names) for i in range(3 + k % 5)]
+    text = folders(odd, ["lib/n7/n7_1.py"], 300)
+    assert "lib/n7/: n7_1.py n7_0.py" in text or "n7_1.py" in text
+    assert "files)" in text and len(text) < 1500
+    mixed = [f"src/a/{n}.py" for n in names[:10]] + [f"data/{n}/{n}{i}.json" for n in names for i in range(9)]
+    text = folders(mixed, [], 700, {p for p in mixed if p.endswith(".py")})
+    assert "n3.py" in text and "(9 files)" in text, "names of the program are kept longer than names of data"
+
+
+def test_a_folder_with_very_many_files_is_shortened_but_not_the_file_that_matters() -> None:
+    paths = [f"m/f{i:03}.py" for i in range(200)]
+    assert "f150.py" in folders(paths, ["m/f150.py"], 10_000)
+    assert "186 more" in folders(paths, [], 10_000)

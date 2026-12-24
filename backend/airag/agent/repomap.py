@@ -23,6 +23,7 @@ from typing import Any
 
 from ..core.redaction import is_secret_path, redact
 from ..db import Database, dumps, loads, now
+from ..retrieval.chunking import estimate_tokens
 from ..workspace import safefs
 from ..workspace.service import WorkspaceService, sha256
 from .workcopy import SKIP_DIRS
@@ -902,6 +903,39 @@ class Graph:
 
 def _stem(path: str) -> str:
     return path.rsplit("/", 1)[-1].split(".")[0]
+
+
+def folders(paths: list[str], first: list[str], max_tokens: int, program: set[str] | None = None) -> str:
+    """All folders of a project on few lines: ``shop/{order, voucher}/: api.py rules.py store.py``. Folders with the same files
+    stand together. A list of single files would end somewhere in the middle of a large project, and what is missing in it cannot
+    be asked for. ``first``: files that matter most; their folders are always written out. ``program``: files of the program itself;
+    if there is no room for all names, the names of tests, documents and data go first."""
+    names: dict[str, list[str]] = defaultdict(list)
+    for p in sorted(paths):
+        folder, _, name = p.rpartition("/")
+        names[folder].append(name)
+    near = {p.rpartition("/")[0] for p in first}
+
+    def lines(whole: Callable[[str], bool]) -> list[str]:
+        same: dict[tuple[str, str], list[str]] = defaultdict(list)
+        for folder, files in names.items():
+            parent, _, last = folder.rpartition("/")
+            many = f" and {len(files) - 14} more" if len(files) > 16 and folder not in near else ""
+            shown = [*(f for f in files if f"{folder}/{f}" in first), *(f for f in files if f"{folder}/{f}" not in first)][:14] if many else files
+            text = ": " + " ".join(shown) + many if whole(folder) else f" ({len(files)} files)" if len(files) > 1 else " (1 file)"
+            same[parent + "/" if parent else "", text].append(last)
+        out = []
+        for (parent, text), last in same.items():
+            place = f"{parent}{{{', '.join(last)}}}/" if len(last) > 1 else f"{parent}{last[0]}/" if last[0] else "(top)"
+            out.append(place + text)
+        return out
+
+    main = near | {p.rpartition("/")[0] for p in program or ()}
+    for whole in (lambda f: True, lambda f: f in main, lambda f: f in near, lambda f: False):
+        text = "\n".join(lines(whole))
+        if estimate_tokens(text) <= max_tokens:
+            return text
+    return f"{len(paths)} files in {len(names)} folders\n" + text[: max_tokens * 3].rsplit("\n", 1)[0] + "\n(cut off)"
 
 
 def definition(path: str, text: str, qualname: str) -> str:

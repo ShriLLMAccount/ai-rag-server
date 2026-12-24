@@ -14,7 +14,7 @@ from . import spec as specs
 from .context import Part, data_block, excerpt
 from .memory import KINDS as MEMORY_KINDS
 from .memory import ProjectMemory
-from .repomap import Graph, RepoMap, analyze, language_of, outline_of, role_of, stems
+from .repomap import Graph, RepoMap, analyze, folders, language_of, outline_of, role_of, stems
 from .requirements import Requirements, annotate
 
 SMALL_FILE_LINES = 160
@@ -190,7 +190,8 @@ class Briefing:
             Part(
                 "memory",
                 "Known about this project",
-                "\n".join(f"- {MEMORY_KINDS[r['kind']]}: {r['text']}" for r in rows),
+                "\n".join(f"- {MEMORY_KINDS[r['kind']]}: {r['text']}" for r in rows) + "\nWhere the task says something else, the task is right.",
+                ref=",".join(r["id"] for r in rows),
                 rank=4,
                 why=f"{len(rows)} entries from the project memory",
             )
@@ -305,20 +306,11 @@ class Briefing:
             room -= n
         return out
 
-    def overview(self, run: dict[str, Any], ranked: list[str], limit: int = 120) -> Part | None:
+    def overview(self, run: dict[str, Any], ranked: list[str], tokens: int = 900) -> Part | None:
         files = [f for f in self.repo.files(run["copy_id"]) if not acceptance.is_acceptance(f["path"])]
         if not files:
             return Part("overview", "Project files", "(The project is empty.)", required=True)
-        order = {p: i for i, p in enumerate(ranked)}
-        shown = sorted(
-            files, key=lambda f: (order.get(f["path"], 10_000), f["role"] == "other", f["path"].count("/"), f["path"])
-        )[:limit]
-        text = "\n".join(
-            f"{f['path']} ({f['lines']} lines{', ' + f['role'] if f['role'] != 'source' else ''})"
-            for f in sorted(shown, key=lambda f: f["path"])
-        )
-        if len(files) > len(shown):
-            text += f"\n({len(files) - len(shown)} more files)"
+        text = folders([f["path"] for f in files if f["lines"] or not f["path"].endswith("__init__.py")], ranked[:5], tokens, {f["path"] for f in files if f["role"] == "source"})
         return Part("overview", "Project files", text, rank=6, mode="outline")
 
     # -- whole requests ----------------------------------------------------------------------------------------------
@@ -563,7 +555,7 @@ class Briefing:
                     spare -= part.tokens
                 parts.append(part)
                 shown.add(p)
-        ov = self.overview(run, targets, 60)
+        ov = self.overview(run, targets, 600)
         # A list of files says nothing new if every file is in the request.
         if ov and any(n and p not in shown and not acceptance.is_acceptance(p) for p, n in lines.items()):
             parts.append(ov)
@@ -617,6 +609,7 @@ class Briefing:
             (run["id"], item["id"]),
         )
         others = [r["seq"] for r in self.db.query("SELECT seq FROM agent_items WHERE run_id=? AND role!='acceptance_author' ORDER BY seq", (run["id"],))]
+        others = others or [item["seq"]]
         if len(others) == 1 and (not item["description"].strip() or item["description"].strip() == run["request_text"].strip()[:3000]):
             step = "Do the whole task."
         else:
@@ -629,6 +622,8 @@ class Briefing:
                 p if p in graph.role else f"{p} (does not exist yet)" for p in named[:12]
             )
             step += ". Leave files that stay as they are out of your answer."
+        if not shown and ov and result is None:
+            step += "\n\nNo file could be told from the words of the task. Find the right one first: read or search with the lines described above."
         if made:
             step += (
                 f"\n\nThe mistake can be in the test or in {', '.join(made)}, which an earlier step changed. Compare both with the task:"

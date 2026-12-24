@@ -162,6 +162,11 @@ class ProjectMemory:
                 changed += 1
         return changed
 
+    def given(self, entry_ids: list[str]) -> None:
+        """Count that these entries were part of a request. An entry that is never used, or used often, is worth a look."""
+        with self.db.tx() as c:
+            c.executemany("UPDATE project_memory SET used=used+1, used_at=? WHERE id=?", [(now(), i) for i in entry_ids])
+
     def test_command(self, project_id: str) -> str:
         """The command with which the tests of this project passed last, if nothing it depends on has changed since."""
         r = self.db.one(

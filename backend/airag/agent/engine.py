@@ -306,6 +306,8 @@ class Engine:
             }
             sql = f"INSERT INTO agent_steps({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})"  # noqa: S608
             c.execute(sql, tuple(cols.values()))
+        if kind == "model" and (ids := [i for p in f.get("context_json", {}).get("included", []) if p["kind"] == "memory" for i in p.get("ref", "").split(",") if i]):
+            self.briefing.memory.given(ids)
         return sid
 
     def end(self, step_id: str, status: str, **f: Any) -> None:

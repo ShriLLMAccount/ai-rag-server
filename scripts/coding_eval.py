@@ -178,6 +178,8 @@ class Bench:
                 self.seen["warnings"] += [w["code"] for w in approval.get("warnings") or approval.get("data", {}).get("warnings", [])]
                 command = self.command(approval)
                 opt = {"run_tests": bool(command), "command": command, "acknowledge": True}
+            elif approval["kind"] == "final" and approval.get("needs_confirmation"):
+                opt = {"acknowledge": True}  # taken although the application says that it is not fulfilled: a false claim would be another matter
             service.decide(self.user, rid, approval["id"], decision=decision, digest=approval["digest"], note=note, **opt)
             if t.head.get("restart") and approval["kind"] == "plan" and decision == "approve" and not self.seen["restarts"]:
                 while service.get(self.user, rid)["state"] == "TESTING":  # the tests before the change

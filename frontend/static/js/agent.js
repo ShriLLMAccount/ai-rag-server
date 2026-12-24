@@ -685,7 +685,7 @@ export class RunPanel {
         try {
           const full = await get(this.url(`/steps/${s.id}`));
           fill(more, h("p", { class: "small" }, h("strong", {}, "Why this model: "), s.routing || "chosen for this run"), s.error ? h("p", { class: "error small" }, s.error) : null,
-            c.included ? h("div", { class: "small" }, h("strong", {}, `Sent: ${c.used_tokens} of ${c.room_tokens} tokens (estimated)`), h("ul", {}, ...c.included.map((x) => h("li", {}, `${x.title}${x.ref ? ` ${x.ref}` : ""}${x.mode && x.mode !== "complete" ? `, ${x.mode}` : ""}: ${x.tokens}`, x.why ? h("span", { class: "muted" }, ` (${x.why})`) : null)))) : null,
+            c.included ? h("div", { class: "small" }, h("strong", {}, `Sent: ${c.used_tokens} of ${c.room_tokens} tokens (estimated)`), h("ul", {}, ...c.included.map((x) => h("li", {}, `${x.title}${x.ref && x.kind !== "memory" ? ` ${x.ref}` : ""}${x.mode && x.mode !== "complete" ? `, ${x.mode}` : ""}: ${x.tokens}`, x.why ? h("span", { class: "muted" }, ` (${x.why})`) : null)))) : null,
             c.left_out && c.left_out.length ? h("div", { class: "small" }, h("strong", {}, "Left out for lack of room"), h("ul", {}, ...c.left_out.map((x) => h("li", {}, x.title || String(x), x.why ? ` (${x.why})` : "")))) : null,
             h("details", {}, h("summary", { class: "small" }, "Answer of the model"), h("pre", { class: "console" }, full.output_text || "(empty)")));
         } catch (e) { errorToast(e); }
@@ -785,7 +785,7 @@ export async function memoryView(body, projectId) {
       ["Out of date or retired", m.items.filter((e) => (m.trusted.includes(e.provenance) && e.status !== "active") || e.status === "retired")]]) {
       if (!items.length) continue;
       listEl.append(h("h3", {}, title), h("table", { class: "grid" }, h("tbody", {}, ...items.map((e) => h("tr", {},
-        h("td", {}, badge(m.kinds[e.kind]), e.status === "stale" ? badge("its file changed", "warn") : null, h("div", {}, e.text), h("div", { class: "muted small" }, `${m.provenance[e.provenance]} · ${fmtTime(e.updated_at)}${e.source_path ? ` · ${e.source_path}` : ""}`)),
+        h("td", {}, badge(m.kinds[e.kind]), e.status === "stale" ? badge("its file changed", "warn") : null, h("div", {}, e.text), h("div", { class: "muted small" }, `${m.provenance[e.provenance]} · ${fmtTime(e.updated_at)}${e.source_path ? ` · ${e.source_path}` : ""}${e.used ? ` · part of ${e.used} request(s), last ${fmtTime(e.used_at)}` : m.trusted.includes(e.provenance) ? " · not used yet" : ""}`)),
         h("td", { style: "width:1%;white-space:nowrap" },
           m.trusted.includes(e.provenance) && e.status === "active" ? null : h("button", { class: "link", onclick: () => act(() => patch(url(e), { confirm: true })) }, "Confirm"),
           h("button", { class: "link", onclick: async () => {
