@@ -122,7 +122,7 @@ def sentences(text: str) -> list[tuple[int, str]]:
     masked = _CODE.sub(lambda m: m[0][0] + "x" * (len(m[0]) - 2) + m[0][-1], text)
     out, start = [], 0
     for m in _ENDS.finditer(masked):
-        if _SHORT.search(masked[start : m.start() + 1]):
+        if _SHORT.search(masked[max(start, m.start() - 12) : m.start() + 1]):  # only the last word counts
             continue
         out.append((start, text[start : m.end()]))
         start = m.end()
