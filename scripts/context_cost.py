@@ -7,7 +7,10 @@ application's own function (the same for all versions). Nothing here says how go
 
     python scripts/context_cost.py --split dev --strategy auto --out rc6.json       # --app-root PATH for another version
 
-Only the project's own solutions and tests are executed, directly on this machine and not in the sandbox.
+With --real acceptance_author (and --llm-url, --model) a real model writes the tests from the task, and everything else is still perfect. This measures those
+tests: a right one fails before the change and passes with the solution; a useless one passes before; a wrong one fails with the solution.
+
+Only the project's own solutions and tests are executed, directly on this machine; with a real model everything runs in the sandbox.
 """
 
 from __future__ import annotations
@@ -46,7 +49,7 @@ def perfect(t: Task, role: str, text: str) -> str:
     return "SUMMARY: The whole task.\n" + "\n".join(out) + "\n"
 
 
-def stand_in(b: Bench) -> Any:
+def stand_in(b: Bench, real: Any = None, roles: tuple[str, ...] = ()) -> Any:
     from airag.providers.base import ChatRequest, HealthStatus, Provider, StreamEvent
     from airag.retrieval.chunking import estimate_tokens
 
@@ -59,6 +62,11 @@ def stand_in(b: Bench) -> Any:
         async def stream_chat(self, req: ChatRequest, cancel: asyncio.Event) -> AsyncIterator[StreamEvent]:
             role = b.ctx.db.scalar("SELECT role FROM agent_steps WHERE kind='model' ORDER BY rowid DESC LIMIT 1")
             sent = "\n".join(str(m["content"]) for m in req.messages)
+            if role in roles:
+                b.trace.append((role, estimate_tokens(sent)))
+                async for ev in real.stream_chat(req, cancel):
+                    yield ev
+                return
             answer = perfect(b.task, role, sent)
             b.trace.append((role, estimate_tokens(sent)))
             yield StreamEvent(type="delta", text=answer)
@@ -66,6 +74,24 @@ def stand_in(b: Bench) -> Any:
             yield StreamEvent(type="done", finish_reason="stop")
 
     return Perfect
+
+
+def tests_of(b: Bench, t: Task) -> dict[str, Any]:
+    """What became of the tests that the real model wrote, in the first run with the solution."""
+    db = b.ctx.db
+    first = db.scalar("SELECT content FROM agent_evidence WHERE run_id=? AND kind='test' ORDER BY rowid LIMIT 1", (b.rid,))
+    after = {r["subject"]: r["outcome"] for r in db.query("SELECT subject, outcome FROM agent_evidence WHERE run_id=? AND kind='test' AND content=?", (b.rid, first))}
+    asked = [r["key"] for r in db.query("SELECT key FROM agent_requirements WHERE run_id=? AND type IN ('functional','compatibility','performance') ORDER BY seq", (b.rid,))]
+    found: dict[str, str] = {}
+    by_key: dict[str, set[str]] = {k: set() for k in asked}
+    for r in db.query("SELECT * FROM agent_tests WHERE run_id=? AND origin='acceptance' ORDER BY rowid", (b.rid,)):
+        name = f"{r['path']}::{r['name']}"
+        kind = "wrong" if after.get(name) == "failed" else "useless" if r["before"] == "passed" else "right" if after.get(name) == "passed" else "unknown"
+        found[name] = kind
+        by_key.setdefault(r["requirement"], set()).add(kind)
+    said = [r["output_text"] for r in db.query("SELECT output_text FROM agent_steps WHERE run_id=? AND role='acceptance_author' ORDER BY seq", (b.rid,))]
+    return {"tests": found, "requirements": {k: sorted(v) for k, v in by_key.items()}, "answers": said,
+            "output": db.scalar("SELECT SUM(completion_tokens) FROM agent_steps WHERE run_id=? AND role='acceptance_author'", (b.rid,))}
 
 
 async def one(t: Task, a: argparse.Namespace) -> dict[str, Any]:
@@ -76,17 +102,22 @@ async def one(t: Task, a: argparse.Namespace) -> dict[str, Any]:
     await b.open()
     try:
         await b.ctx.startup(background=False)
-        b.ctx.executions.backend = LocalRunner(b.ctx.settings.workspaces_dir)
-        b.ctx.providers.get("model")
-        b.ctx.providers._providers["model"] = stand_in(b)(b.ctx.providers.get_config("model"))
+        real = b.ctx.providers.get("model")
+        roles = tuple(x for x in a.real.split(",") if x)
+        if not roles:  # code written by a model is executed only in the sandbox
+            b.ctx.executions.backend = LocalRunner(b.ctx.settings.workspaces_dir)
+        b.ctx.providers._providers["model"] = stand_in(b, real, roles)(b.ctx.providers.get_config("model"))
         sent = b.trace
         run = await b.agent()
-        roles: dict[str, list[int]] = {}
+        sizes: dict[str, list[int]] = {}
         for role, n in sent:
-            roles.setdefault(role, []).append(n)
+            sizes.setdefault(role, []).append(n)
         parts = parts_of([dict(r) for r in b.ctx.db.query("SELECT * FROM agent_steps WHERE run_id=? ORDER BY seq", (b.rid,))])
-        return {"id": t.id, "state": run["state"], "level": run["level"], "tests_passed": run["claims_verified"], "strategy": run["strategy"], "requests": len(sent),
-                "input": sum(n for _, n in sent), "largest": max((n for _, n in sent), default=0), "by_role": roles, "by_part": parts, "test_runs": run["executions"]}
+        out = {"id": t.id, "state": run["state"], "level": run["level"], "tests_passed": run["claims_verified"], "strategy": run["strategy"], "requests": len(sent),
+                "input": sum(n for _, n in sent), "largest": max((n for _, n in sent), default=0), "by_role": sizes, "by_part": parts, "test_runs": run["executions"]}
+        if roles:
+            out |= tests_of(b, t)
+        return out
     finally:
         await b.close()
 
@@ -101,10 +132,13 @@ def main() -> int:
     ap.add_argument("--one-step", action="store_true")
     ap.add_argument("--context", type=int, default=12000)
     ap.add_argument("--only", default="")
+    ap.add_argument("--real", default="", help="roles that a real model answers, for example acceptance_author")
+    ap.add_argument("--llm-url", default="http://127.0.0.1:9/v1")
+    ap.add_argument("--model", default="scripted")
     ap.add_argument("--quiet", action="store_true", help="only the summary")
     ap.add_argument("--out", default="")
     a = ap.parse_args()
-    a.__dict__ |= {"answer": 3000, "repairs": 2, "max_requests": 16, "model": "scripted", "model_config": "{}", "llm_url": "http://127.0.0.1:9/v1"}
+    a.__dict__ |= {"answer": 3000, "repairs": 0 if a.real else 2, "max_requests": 16, "model_config": "{}"}
     sys.path[:0] = [str((Path(a.app_root).resolve() if a.app_root else ROOT) / "backend"), str(ROOT / "tests")]
     logging.disable(logging.WARNING)
     rows = []
@@ -114,7 +148,9 @@ def main() -> int:
         rows.append(r := asyncio.run(one(t, a)))
         if not a.quiet:
             print(f"{r['id']}: {r['state']} {r['level'] or r['tests_passed']} {r['strategy'] or ''}, {r['requests']} requests, {r['input']} tokens, largest {r['largest']}, {r['test_runs']} test runs, "
-                  + ", ".join(f"{k} {v}" for k, v in r["by_role"].items()), flush=True)
+                  + ", ".join(f"{k} {v}" for k, v in r["by_role"].items()) + (f"; {r['requirements']}, {r['output']} tokens written" if a.real else ""), flush=True)
+        if a.real and a.out:
+            Path(a.out).write_text(json.dumps(rows, indent=1) + "\n")
     parts: dict[str, int] = {}
     for r in rows:
         for k, v in r["by_part"].items():
@@ -123,7 +159,12 @@ def main() -> int:
     print(f"{n} tasks, completed {sum(r['state'] == 'COMPLETED' for r in rows)}, requests {sum(r['requests'] for r in rows) / n:.2f}, input tokens mean {sum(r['input'] for r in rows) / n:.0f},"
           f" median {statistics.median(r['input'] for r in rows):.0f}, largest request {max(r['largest'] for r in rows)}, test runs {sum(r['test_runs'] for r in rows) / n:.1f}")
     print("by part, mean for a task: " + ", ".join(f"{k} {v / n:.0f}" for k, v in sorted(parts.items(), key=lambda x: -x[1]) if k != "requests"))
-    if a.out:
+    if a.real:
+        kinds = [k for r in rows for k in r["tests"].values()]
+        points = [v for r in rows for v in r["requirements"].values()]
+        print(f"{len(kinds)} tests: " + ", ".join(f"{k} {kinds.count(k)}" for k in ("right", "useless", "wrong", "unknown"))
+              + f"; {len(points)} requirements: only right tests {sum(bool(v) and 'wrong' not in v and 'right' in v for v in points)}, a wrong test {sum('wrong' in v for v in points)}, no test {sum(not v for v in points)}")
+    elif a.out:
         Path(a.out).write_text(json.dumps({"app": Path(a.app_root).name or "this", "strategy": a.strategy, "options": a.options, "tasks": rows}, indent=1) + "\n")
     return 0
 

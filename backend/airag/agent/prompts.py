@@ -88,9 +88,11 @@ the complete text of the test file
 FILE>>>"""
 
 ACCEPTANCE_RULES = [
-    "The task marks its requirements with [R1], [R2] and so on. The name of every test begins with the requirement it checks: test_r2_short_name.",
+    "The change does not exist yet. Each test says what has to be true AFTER it. A test that describes what the present code does is useless: if the task asks for something new, the test has to fail now.",
+    "The task marks its requirements with [R1], [R2] and so on. The name of a test begins with test_ and the requirement that it checks, then a few words about the case, for example test_r2_empty_list.",
     "Write at least one test for each requirement that can be checked by running the code. If a requirement names several cases, limits or invalid values, test each of them.",
-    "Take every expected value from the task. Work it out from the words of the task, never from what the present code does. If the task does not say what should happen, do not test it.",
+    "Take every expected value from the words of the task. If the task does not say what should happen, do not test it. If you are not sure about a value, leave the test out.",
+    "Every test compares something that the code returns or changes with such a value, by assert{raises}. Keep tests short. No comments, no pass, no explanations.",
     "Test what a caller can see: results, exceptions, changed data. Do not test the wording of messages unless the task gives it, private names, or how it is done.",
     "Use names that exist in the code shown here or that the task gives. Import only from the project and the standard library{pytest}. No network, no waiting.",
     "Leave out requirements about documentation, about tests, and about which files may change.",
@@ -212,9 +214,10 @@ def tidy_plan(value: dict[str, Any]) -> None:
         if isinstance(s["files"], list):
             s["files"] = [f["path"] if isinstance(f, dict) and isinstance(f.get("path"), str) else f for f in s["files"]]
             s["files"] = [f for f in s["files"] if f != ""]
-        covers = s.get("covers", [])
+        covers = s.pop("covers", None) or []  # without the key nothing is claimed; the engine assigns the points then
         covers = [covers] if isinstance(covers, str) else covers if isinstance(covers, list) else []
-        s["covers"] = [f"R{int(m[1])}" for c in covers if (m := re.match(r"\W*R?(\d{1,3})\b", str(c), re.I))]
+        if covers:
+            s["covers"] = [f"R{int(m[1])}" for c in covers if (m := re.match(r"\W*R?(\d{1,3})\b", str(c), re.I))]
         before = s.get("depends_on", [])
         before = before if isinstance(before, list) else [before]
         s["depends_on"] = [int(d) if isinstance(d, str) and d.strip().isdecimal() and len(d) < 4 else d for d in before]
@@ -225,7 +228,10 @@ def tokens(text: str) -> int:
 
 
 def acceptance_system(path: str, *, pytest: bool, again: bool = False) -> str:
-    rules = [r.replace("{pytest}", " and pytest" if pytest else "; the tests are methods of a unittest.TestCase") for r in ACCEPTANCE_RULES]
+    rules = [
+        r.replace("{pytest}", " and pytest" if pytest else "; the tests are methods of a unittest.TestCase").replace("{raises}", " or pytest.raises" if pytest else "Equal or assertRaises")
+        for r in ACCEPTANCE_RULES
+    ]
     out = [ROLES["acceptance_author"], UNTRUSTED, "Rules:\n" + "\n".join(f"- {r}" for r in rules), ACCEPTANCE_FORMAT.replace("{path}", path)]
     if again:
         out.append("If the tests are right as they are, answer only with this line:\n" + tool_help(["report_done"]))

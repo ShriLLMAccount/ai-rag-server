@@ -20,6 +20,7 @@ from .requirements import Requirements, annotate
 SMALL_FILE_LINES = 160
 EXCERPT_LINES = 120  # of the definitions that share words with a task, if it does not name any
 NEAR_TOKENS = 2000  # for small files next to the ones to change, shown as a whole
+SMALL_PROJECT = 2500  # tokens of a program that is shown as a whole: a few files, of which nobody can say yet which one has to change
 SPEC_LEAST = 300  # tokens of a specification that every request contains, however small the window is
 
 
@@ -169,6 +170,11 @@ class Briefing:
             )
         assert part is not None
         return part
+
+    def small(self, run: dict[str, Any], room: int) -> bool:
+        """Is the whole program (without tests and documents) short enough to be shown completely?"""
+        size = sum(f["size"] for f in self.repo.files(run["copy_id"]) if f["role"] in ("source", "config"))
+        return size / 3.5 <= min(SMALL_PROJECT, room / 3)
 
     def refresh_memory(self, project_id: str) -> None:
         """Entries that name a file are marked when that file is no longer the same."""
@@ -370,10 +376,13 @@ class Briefing:
         ]
         order = [p for p, _, _ in graph.rank(about, 8)]
         source = [p for p in dict.fromkeys([*opts.get("files", []), *named, *order]) if graph.role.get(p) == "source" and self.original(run, p) is not None]
-        for i, p in enumerate(source[:5]):
-            if part := self._as_it_was(run, p, "Code before the change", rank=1 if i < 2 else 3, whole=i < 2):
+        small = self.small(run, room)
+        if small:
+            source += [p for p, r in sorted(graph.role.items()) if r == "source" and p not in source and (self.original(run, p) or "").strip()]
+        for i, p in enumerate(source if small else source[:5]):
+            if part := self._as_it_was(run, p, "Code before the change", rank=1 if i < 2 else 3, whole=small or i < 2):
                 parts.append(part)
-        used = [q for p in source[:2] for q in sorted(graph.imports.get(p, set())) if q not in source[:5] and graph.role.get(q) == "source"]
+        used = [q for p in source[:2] for q in sorted(graph.imports.get(p, set())) if q not in (source if small else source[:5]) and graph.role.get(q) == "source"]
         for p in dict.fromkeys(used[:4]):
             if part := self._as_it_was(run, p, "Code before the change", rank=4, whole=False):
                 parts.append(part)
@@ -452,6 +461,11 @@ class Briefing:
         if not out and not named:
             out = [p for p, _, _ in graph.rank(f"{run['request_text']}\n{item['title']}\n{item['description']}", 5) if not acceptance.is_acceptance(p)][:3]
         return list(dict.fromkeys(out))
+
+    @staticmethod
+    def _stated(item: dict[str, Any], graph: Graph) -> bool:
+        """Does the step name its files, or a folder with them?"""
+        return any(p.strip("/") in graph.role or any(q.startswith(p.strip("/") + "/") for q in graph.role) for p in loads(item["files_json"], []))
 
     def for_work(
         self,
@@ -538,20 +552,25 @@ class Briefing:
         near += [p for p, _, _ in graph.rank(about, 6)]
         if item["role"] != "documenter" and not any(r["type"] == "docs" and (not covers or r["key"] in covers) for r in self.req.active(run["id"])):
             near = [p for p in near if graph.role[p] != "docs" or p in run["request_text"]]
-        spare = min(NEAR_TOKENS, room // 6)
+        spare, small = min(NEAR_TOKENS, room // 6), self.small(run, room)
         lines = {f["path"]: f["lines"] for f in self.repo.files(run["copy_id"])}
-        for p in [q for q in dict.fromkeys(near) if q not in shown and not acceptance.is_acceptance(q)][:6]:
-            whole = lines.get(p, 0) <= SMALL_FILE_LINES and lines.get(p, 0) * 8 <= spare
+        if small:
+            near += [p for p, r in sorted(graph.role.items()) if r in ("source", "config") and lines.get(p)]
+        # Without a plan the files of the step are only a guess from words. Then no other file may look like one that must not be changed.
+        guessed = not self._stated(item, graph)
+        for p in [q for q in dict.fromkeys(near) if q not in shown and not acceptance.is_acceptance(q)][: None if small else 6]:
+            program = graph.role[p] in ("source", "config")
+            whole = small and program or lines.get(p, 0) <= SMALL_FILE_LINES and lines.get(p, 0) * 8 <= spare
             part = self.file_part(
                 run,
                 p,
-                title="Other files, only to look at",
+                title="Files" if guessed and whole and program else "Other files" if guessed else "Other files, only to look at",
                 why="used by or similar to these files",
                 rank=5,
                 outline_only=not whole,
             )
             if part:
-                if whole:
+                if whole and not (small and program):
                     spare -= part.tokens
                 parts.append(part)
                 shown.add(p)

@@ -60,7 +60,7 @@ _MODAL = re.compile(
 # count" describes what is wanted, unless something is wrong at the moment.
 _SYMPTOM = re.compile(
     r"\b(?:(?:is|are|goes|shows?|prints?|writes?|has|have|with|throws away the) (?:the )?(?:\w+ )?(?:wrong(?:ly)?|incorrect|broken|negative)|wrong(?:ly)? (?:totals?|results?|values?|numbers?)|crash(?:es|ed)?|fails|at the moment|currently|right now|so far|until now"
-    r"|complain\w*|noticed|reported|has no tests|is red|no longer (?:match|work)\w*|nonsense|does not exist yet|by mistake|two errors|derzeit|im moment)\b",
+    r"|still (?:gave|got|had|was|were|did|came|went|showed|printed|said)|complain\w*|noticed|reported|has no tests|is red|no longer (?:match|work)\w*|nonsense|does not exist yet|by mistake|two errors|derzeit|im moment)\b",
     re.I,
 )
 _MISTAKE = re.compile(

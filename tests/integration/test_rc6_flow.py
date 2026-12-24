@@ -253,3 +253,30 @@ async def test_a_thorough_run_looks_at_what_no_test_shows(h: Harness) -> None:
     assert "You check whether a finished change" in m.prompt_text(4)
     r1 = point(run, "R1")
     assert r1["state"] == "implemented" and "quotes nothing that is in the change" in r1["why"], "an invented quotation is noticed"
+
+
+# ---- which files a request shows -------------------------------------------------------------------------------------------
+def sent(m: Any, n: int) -> str:
+    return "\n".join(str(x["content"]) for x in m.requests[n].messages)
+
+
+async def test_a_small_program_is_shown_completely_to_both_authors(h: Harness) -> None:
+    """The mistake is in a file that no word of the task points at. A real model saw only the list of its definitions and tested the present behaviour."""
+    files = {
+        "meet/protocol.py": "from meet.ranking import places\n\n\ndef protocol(swims):\n    return [f'{p}. {s}' for p, s in places(swims)]\n",
+        "meet/ranking.py": "def places(rows):\n    return list(enumerate(sorted(rows), start=1))  # THE_CAUSE\n",
+        "meet/other.py": "def unrelated():\n    return 'ALSO_SHOWN'\n",
+        "tests/test_protocol.py": "from meet.protocol import protocol\n\n\ndef test_one():\n    assert protocol(['a']) == ['1. a']\n",
+    }
+    new_file = "SUMMARY: s\n<<<FILE meet/more.py\nX = 1\nFILE>>>\n"
+    run, m = await ready(h, new_file, files=files, request="In the protocol two equal swimmers must get the same place.", run_tests=False)
+    author, coder = sent(m, 0), sent(m, 1)
+    for text in (author, coder):
+        assert "THE_CAUSE" in text and "ALSO_SHOWN" in text and "list of its definitions" not in text
+    assert "only to look at" not in coder  # which file has to change is only a guess here
+
+
+async def test_a_program_that_is_not_small_is_not_shown_completely(h: Harness) -> None:
+    files = {f"meet/part{i}.py": f"def f{i}():\n    return 'BODY_{i}'\n" + "".join(f"\n\ndef g{i}_{k}(a):\n    return a + {k}\n" for k in range(40)) for i in range(12)}
+    run, m = await ready(h, "SUMMARY: s\n<<<FILE meet/more.py\nX = 1\nFILE>>>\n", files=files | {"meet/__init__.py": ""}, request="`f3` in meet/part3.py must return `'x'`.", run_tests=False)
+    assert "BODY_3" in sent(m, 0) and sum(f"BODY_{i}'" in sent(m, 0) for i in range(12)) < 4

@@ -417,6 +417,9 @@ def _fenced(text: str, ans: Answer, known: set[str]) -> None:
                 ans.recovered.append(f"{name}: the code block was not closed")
             return
         body = text[a.end() + 1 : marks[j].start()]
+        if name in named and any(c["path"] == name and c["content"].rstrip("\n") == body.rstrip("\n") for c in ans.changes):
+            i = j + 1  # the same text once more says nothing new
+            continue
         if name in named:
             ans.changes = [c for c in ans.changes if c["path"] != name]
             ans.errors.append(f"{name}: there are several code blocks for this file; give one change in the required format")

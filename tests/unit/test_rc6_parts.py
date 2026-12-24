@@ -10,7 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from airag.agent import acceptance, diagnosis, examples, strategy, testing
+from airag.agent import acceptance, diagnosis, examples, prompts, strategy, testing
+from airag.agent.protocol import parse_answer
 from airag.agent.repomap import folders
 from airag.agent.requirements import annotate, extract, pieces
 from airag.agent.testing import Failure, Result, Verdict
@@ -291,3 +292,34 @@ def test_a_folder_with_very_many_files_is_shortened_but_not_the_file_that_matter
     paths = [f"m/f{i:03}.py" for i in range(200)]
     assert "f150.py" in folders(paths, ["m/f150.py"], 10_000)
     assert "186 more" in folders(paths, [], 10_000)
+
+
+# ---- what real models did (docs/rc6/CODING_EVALUATION.md) -----------------------------------------------------------------
+def test_a_report_of_what_went_wrong_is_no_requirement_but_a_wish_with_the_same_word_is_one() -> None:
+    text = "Two swimmers were equally fast, and our protocol still gave them places 2 and 3. Swimmers with the same time must get the same place."
+    assert [t for t, _, _ in points(text, "bugfix")] == ["context", "functional"]
+    assert [t for t, _, _ in points("Show the orders of last week. Old files must still work.", "feature")][0] == "functional"
+
+
+def test_the_author_of_the_tests_is_told_that_the_change_does_not_exist_yet() -> None:
+    """A real model copied the name of the example, tested the present behaviour and wrote tests that end in ``pass``."""
+    for pytest_there in (True, False):
+        text = prompts.acceptance_system("tests/test_acceptance_x.py", pytest=pytest_there)
+        assert "short_name" not in text and "{" not in text
+        assert "does not exist yet" in text and "has to fail now" in text and "no pass" in text
+        assert ("pytest.raises" in text) == pytest_there and ("assertRaises" in text) != pytest_there
+
+
+def test_the_same_code_block_twice_is_no_contradiction() -> None:
+    """A real model gave all files as code blocks and one of them twice, word for word. The whole answer was asked for again."""
+    a, b = "FILE: a.py\n```python\nx = 1\n```\n", "FILE: b.py\n```python\ny = 2\n```\n"
+    ans = parse_answer(a + b + a, known_paths={"a.py", "b.py"})
+    assert not ans.errors and [(c["path"], c["content"]) for c in ans.changes] == [("a.py", "x = 1\n"), ("b.py", "y = 2\n")]
+    ans = parse_answer(a + b + a.replace("1", "3"), known_paths={"a.py", "b.py"})
+    assert ans.errors and "a.py" not in [c["path"] for c in ans.changes]
+
+
+def test_a_plan_without_requirements_claims_none() -> None:
+    plan = {"steps": [{"title": "a"}, {"title": "b", "covers": "R2"}, {"title": "c", "covers": ["[r3] rounding", "R01", 7, None]}]}
+    prompts.tidy_plan(plan)
+    assert [s.get("covers") for s in plan["steps"]] == [None, ["R2"], ["R3", "R1", "R7"]]

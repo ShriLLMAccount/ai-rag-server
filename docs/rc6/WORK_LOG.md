@@ -66,3 +66,27 @@ requests for each task, 1,311 tokens for one request; 53 of 60 refused answers w
   that starts with an indented block had a wrong position; restrictions such as "do not change `total`" were never decided, now the
   definition is compared.
 * Not done yet: restarts in the new phases, page, memory, measurements.
+
+## 2026-12-24, 04:20 UTC: page, memory, larger projects, first look at a real model
+
+* Page: requirements with evidence, tests to approve, strategy, honest completion, usage of memory entries, and a line that says whether the
+  tests from the task and the change come from the same model. Browser walks for these pages pass.
+* Memory: decisions of the person and shown requirements are remembered after the change was taken over; each entry counts how often it was used.
+* Upgrade: `tests/integration/test_rc6_migration.py` opens a data directory that RC5's own code wrote.
+* `scripts/repo_scale.py` (which files a request shows in projects of 10 to 2,000 files) and `scripts/context_cost.py` (how much the application
+  asks a perfect model to read; no statement about correctness).
+* **First run with a real coding model** (Qwen3-Coder 30B-A3B, Q2_K, on this CPU; development task d-01): the author of the tests copied the
+  example name of the rules word for word, tested what the program does *now*, wrote a test that ends in `pass`, and saw the file with the
+  mistake only as a list of definitions, although the whole program has 60 lines.
+
+## 2026-12-24, 11:30 UTC: container restarted, corrections from the first look
+
+The container was restarted at 11:04 UTC. No file was lost; the measurement with the real model had not finished a task and starts again.
+
+* CI of `a311c78` failed in one test of RC5 (`test_c27…`): the correction of a plan added an empty `covers` to every step. Now the key is only
+  there if the plan names requirements. The test of RC5 was not changed.
+* A program of up to about 2,500 tokens is shown completely to the author of the tests and the author of the change.
+* The rules for the author of the tests say first that the change does not exist yet and that a test for something new has to fail now; the
+  example name can no longer be taken over as it is.
+* "still gave them places 2 and 3" is a report of the mistake, not a requirement.
+* An answer that contains the same code block for a file twice, word for word, is no longer refused (seen in the RC5 run of the same task).
