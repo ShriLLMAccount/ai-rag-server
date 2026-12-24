@@ -252,11 +252,14 @@ Edit = tuple[str, str] | tuple[str, str, list[tuple[str, str]]]
 
 # These run over whole answers. A model can loop on spaces or line breaks, so every line is stripped first and no pattern has
 # two neighbouring parts that match the same characters: the time stays proportional to the length.
-_KIND = re.compile(r"<<<[ \t]*(FILE|EDIT|DELETE)(?=[ \t:])")
+# Seen with real models: "FILE: <<<FILE a.py" and "<<<<<<< FILE a.py".
+_KIND = re.compile(r"(?:(?:FILE|EDIT|DELETE)[ \t:*`]*)?<{3,9}[ \t]*(FILE|EDIT|DELETE)(?=[ \t:])")
 # DATA>>> is how files are ended when the agent shows them; small models copy it. It never stands in a shown text itself.
 _CLOSE = re.compile(r"(?:<<<[ \t]*)?(?:(?:END[ _]?)?(?:FILE|EDIT)|END|DATA)[ \t]*>>>")
 # Only looked for in a block without a proper end mark: </FILE>, FILE>>, >>>FILE, <<<FILE>>>, FILE>>>. DATA>>}> or just >>>
 _CLOSE_LIKE = re.compile(r"(?:(?:<{0,3}/?(?:END[ _]?)?(?:FILE|EDIT)|DATA[ \t]*>)[ \t]*>[>})\]]{0,3}|>>>[ \t]*(?:/?(?:END[ _]?)?(?:FILE|EDIT))?)\.?")
+# The same for whole files only, because it ends a part of an EDIT block: >>>>>>>, >>>>>>> REPLACE, >>>>>>> FILE
+_CLOSE_WHOLE = re.compile(r">{4,9}[ \t]*(?:REPLACE|FILE|END)?")
 _SEARCH = re.compile(r"^[ \t]*<{5,9}[ \t]*(?:SEARCH|ORIGINAL|OLD|HEAD)\b")
 _SPLIT = re.compile(r"^[ \t]*={5,9}[ \t]*$")
 _REPLACE = re.compile(r"^[ \t]*>{5,9}[ \t]*(?:$|(?:REPLACE|UPDATED|NEW)\b)")
@@ -315,8 +318,13 @@ def change_blocks(text: str, known: Container[str] = ()) -> tuple[list[EditBlock
             prose = False
             if not closed and not loose:
                 cur.closed = False
-                at = next((i for i in range(len(body) - 1, -1, -1) if _closes(body[i], _CLOSE_LIKE)), None)
-                if at is not None:
+                whole = cur.kind == "write" and not any(_SEARCH.match(x) for x in body)
+                at = next((i for i in range(len(body) - 1, -1, -1)
+                           if _closes(body[i], _CLOSE_LIKE) or whole and _closes(body[i], _CLOSE_WHOLE)), None)
+                if at is None and whole and not _is_markdown(cur.path) and (end := _fence_end(body)):
+                    rest.extend(body[end:])
+                    body = body[:end]
+                elif at is not None:
                     rest.extend(body[at + 1:])
                     body = body[:at]
             parts = any(_SEARCH.match(x) for x in body)
@@ -378,8 +386,21 @@ def change_blocks(text: str, known: Container[str] = ()) -> tuple[list[EditBlock
     return merged, "\n".join(rest), unfinished
 
 
+def _is_markdown(path: str) -> bool:
+    return path.lower().endswith((".md", ".markdown", ".mdx"))
+
+
+def _fence_end(body: list[str]) -> int:
+    """How many lines belong to a file whose end mark is missing and that a code fence ends; words may follow. 0: no such fence."""
+    marks = [i for i, x in enumerate(body) if _is_fence(x)]
+    if not marks or body[marks[-1]].strip() not in ("```", "~~~"):
+        return 0
+    opened = not any(x.strip() for x in body[:marks[0]])
+    return marks[-1] + 1 if opened == (len(marks) % 2 == 0) else 0
+
+
 def _file_text(path: str, body: list[str]) -> str:
-    """The lines of a file; without the code fence that many models put around them."""
+    """The lines of a file; without the code fence that many models put around them, or only at the end."""
     lines = list(body)
     while lines and not lines[0].strip():
         lines.pop(0)
@@ -388,8 +409,10 @@ def _file_text(path: str, body: list[str]) -> str:
         tail -= 1
     if tail >= 2 and _is_fence(lines[0]) and lines[tail - 1].strip() in ("```", "~~~"):
         info = lines[0].strip().strip("`~").strip().lower()
-        if not path.lower().endswith((".md", ".markdown", ".mdx")) or info in ("markdown", "md"):
+        if not _is_markdown(path) or info in ("markdown", "md"):
             lines = lines[1:tail - 1]
+    elif tail >= 2 and not _is_markdown(path) and lines[tail - 1].strip() in ("```", "~~~") and sum(map(_is_fence, lines)) % 2:
+        lines = lines[:tail - 1]                 # a fence that nothing has opened
     return "\n".join(lines).rstrip("\n") + "\n" if lines else ""
 
 

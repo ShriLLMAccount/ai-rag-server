@@ -323,8 +323,42 @@ def test_the_same_code_block_twice_is_no_contradiction() -> None:
     a, b = "FILE: a.py\n```python\nx = 1\n```\n", "FILE: b.py\n```python\ny = 2\n```\n"
     ans = parse_answer(a + b + a, known_paths={"a.py", "b.py"})
     assert not ans.errors and [(c["path"], c["content"]) for c in ans.changes] == [("a.py", "x = 1\n"), ("b.py", "y = 2\n")]
-    ans = parse_answer(a + b + a.replace("1", "3"), known_paths={"a.py", "b.py"})
-    assert ans.errors and "a.py" not in [c["path"] for c in ans.changes]
+
+
+
+def test_a_model_that_corrects_itself_means_the_last_version_of_a_file() -> None:
+    """With ``FILE:`` above, as with two FILE blocks. A block that only explains something about a file is not mistaken for the file."""
+    a, b = "FILE: a.py\n```python\nx = 1\n```\n", "FILE: b.py\n```python\ny = 2\n```\n"
+    ans = parse_answer(a + b + "Wait, that is wrong.\n" + a.replace("1", "3"), known_paths={"a.py", "b.py"})
+    assert not ans.errors and {c["path"]: c["content"] for c in ans.changes} == {"a.py": "x = 3\n", "b.py": "y = 2\n"}
+    assert any("twice; the last version is used" in r for r in ans.recovered)
+    for first, second in (("`a.py`:", "FILE: a.py"), ("FILE: a.py", "This line in `a.py`:")):
+        text = f"{first}\n```python\nx = 1\n```\n{second}\n```python\nx = 3\n```\n"
+        ans = parse_answer(text, known_paths={"a.py"})
+        assert ans.errors and not ans.changes, (first, second)
+
+
+@pytest.mark.parametrize("begin", ["<<<FILE a.py", "FILE: <<<FILE a.py", "<<<<<<< FILE a.py", "**FILE:** <<<FILE a.py", "```python\n<<<<<<< FILE a.py"])
+@pytest.mark.parametrize("end", ["FILE>>>", ">>>", ">>>>>>>", ">>>>>>> REPLACE", ">>>>>>> FILE", "```", "```\n\nThis corrects the ties.", ">>>>>>> REPLACE\n```"])
+def test_marks_of_a_file_as_a_real_model_writes_them(begin: str, end: str) -> None:
+    """Ten of the first 13 refused answers of a coding model with 30 billion parameters were only about these marks."""
+    ans = parse_answer(f"SUMMARY: s\n\n{begin}\nX = 1\nY = 2\n{end}\n", known_paths={"a.py"})
+    assert not ans.errors and not ans.truncated and [(c["path"], c["content"]) for c in ans.changes] == [("a.py", "X = 1\nY = 2\n")]
+
+
+def test_marks_inside_of_a_file_or_an_edit_are_not_the_end() -> None:
+    doc = '"""Use it:\n\n```\nrun()\n```\n"""\nX = 1\n'
+    for end in ("FILE>>>", ">>>>>>>", "```", ""):
+        ans = parse_answer(f"<<<FILE a.py\n{doc}{end}\n")
+        assert [c["content"] for c in ans.changes] == [doc], end
+    ans = parse_answer(f"<<<FILE a.py\n```python\n{doc}```\nDone.\n")
+    assert [c["content"] for c in ans.changes] == [doc]
+    text = "# A\n\n```\nrun\n```\n"
+    assert [c["content"] for c in parse_answer(f"<<<FILE a.md\n{text}").changes] == [text], "an example at the end of a document"
+    edit = "<<<EDIT a.py\n<<<<<<< SEARCH\na\n=======\nb\n>>>>>>> REPLACE\n"
+    for end in ("EDIT>>>", "", "```"):
+        ans = parse_answer(edit + end)
+        assert [c["edits"] for c in ans.changes] == [[("a", "b")]] and not ans.errors, end
 
 
 def test_a_plan_without_requirements_claims_none() -> None:

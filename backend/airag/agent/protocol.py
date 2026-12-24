@@ -419,7 +419,7 @@ def _json_change(c: dict[str, Any], ans: Answer) -> None:
 def _fenced(text: str, ans: Answer, known: set[str]) -> None:
     """Code blocks with a file name next to them, as models write them when they forget the format."""
     marks = list(_FENCE.finditer(text))[:400]
-    i, named = 0, set()
+    i, named, labelled = 0, set(), set()
     while i < len(marks):
         a = marks[i]
         j = next(
@@ -440,7 +440,11 @@ def _fenced(text: str, ans: Answer, known: set[str]) -> None:
         if name in named and any(c["path"] == name and c["content"].rstrip("\n") == body.rstrip("\n") for c in ans.changes):
             i = j + 1  # the same text once more says nothing new
             continue
-        if name in named:
+        if name in labelled and _labelled(text, a) and body.strip():  # like two FILE blocks: a model that corrects itself
+            ans.changes = [c for c in ans.changes if c["path"] != name]
+            ans.recovered.append(f"{name}: the answer contains this file twice; the last version is used")
+            named.discard(name)
+        elif name in named:
             ans.changes = [c for c in ans.changes if c["path"] != name]
             ans.errors.append(f"{name}: there are several code blocks for this file; give one change in the required format")
             return
@@ -449,6 +453,8 @@ def _fenced(text: str, ans: Answer, known: set[str]) -> None:
             return
         if name and body.strip():
             named.add(name)
+            if _labelled(text, a):
+                labelled.add(name)
             first = body.split("\n", 1)[0]
             if name in first and re.match(r"\s*(?:#|//|/\*|<!--|--)", first) and name not in known:
                 body = body.split("\n", 1)[1] if "\n" in body else ""
@@ -463,6 +469,11 @@ def _fenced(text: str, ans: Answer, known: set[str]) -> None:
             )
             ans.recovered.append(f"{name}: taken from a code block")
         i = j + 1
+
+
+def _labelled(text: str, fence: re.Match[str]) -> bool:
+    """Is the line above ``FILE: path``? Then the block is meant as the whole file, not as an excerpt in an explanation."""
+    return text[max(0, fence.start() - 300) : fence.start()].rstrip().rsplit("\n", 1)[-1].lstrip(" \t*#`<").startswith(("FILE:", "FILE "))
 
 
 def _single(marks: list[re.Match[str]], i: int, j: int) -> bool:
@@ -532,6 +543,7 @@ def parse_answer(text: str, *, known_paths: set[str] | None = None, finish_reaso
     if ans.truncated and ans.changes and not ans.errors and all(b.closed for b in blocks) and not ans.unfinished and not re.search(r"^[ \t]*<<<", rest, re.M):
         ans.truncated = False  # it broke off in the words behind the change, which nobody needs
         ans.recovered.append("the answer was cut off after the change; look whether a file is missing")
+    ans.recovered = list(dict.fromkeys(ans.recovered))
     ans.text = rest.strip()[:8000]
     if not ans.usable and not ans.errors and not ans.truncated:
         ans.errors.append("the answer contains neither a tool call nor a change in the required format")
