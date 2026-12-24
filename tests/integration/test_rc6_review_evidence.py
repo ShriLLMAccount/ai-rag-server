@@ -259,6 +259,17 @@ async def test_reading_a_long_task_does_not_hold_up_other_writes(h: Harness, mon
     assert seen == [False]
 
 
+async def test_a_test_that_leaves_out_what_a_point_names_does_not_verify_it(h: Harness) -> None:
+    """The point names two exceptions, its test looks at one. It is for a person to look at, and a confirmation settles it."""
+    task = "Add `mean(values)`.\n\n- `mean([])` raises `ValueError`, and `mean(None)` raises `TypeError`.\n"
+    good = add("def mean(values):\n    if values is None:\n        raise RuntimeError\n    if not values:\n        raise ValueError\n    return sum(values) / len(values)\n")
+    test = "import pytest\n\n\ndef test_r2_empty():\n    from calc.prices import mean\n    with pytest.raises(ValueError):\n        mean([])\n"
+    run = await whole(h, task, file("tests/x.py", test), good)
+    assert states(run)["R2"] == "look" and "TypeError" in point(run, "R2")["why"] and run["completion"]["level"] != "verified"
+    run = h.agent.change_requirement(h.user, run["id"], "R2", decision="confirmed", decision_note="Read it.", rev=point(run, "R2")["rev"], content=run["content"])
+    assert states(run)["R2"] == "confirmed"
+
+
 # ---- C-9 -----------------------------------------------------------------------------------------------------------------------------------
 async def test_every_requirement_met_but_an_old_test_broken_is_failed(h: Harness) -> None:
     """Each requirement has its own passing test, and yet the change breaks a test that passed before."""

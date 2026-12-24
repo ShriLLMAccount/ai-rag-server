@@ -241,6 +241,9 @@ def _requirements(run: dict[str, Any]) -> list[str]:
         by = "; ".join(f"{e['subject']}: {e['outcome']}" for e in shown) or r["why"]
         lines.append(f"| {r['key']} | {_cell(r['text'])[:300]} | {r['type_name']} | **{r['state_name']}** | {_cell(by)[:300]} | {_cell(r['todo'])[:200]} |")
     lines.append("")
+    if talk := [r for r in run["requirements"] if r["type"] == "context"]:
+        lines += ["Read as an explanation, so not counted and not checked. If one of them is a requirement, the result does not say whether it is met:", ""]
+        lines += [f"* {r['key']}: {_cell(r['text'])[:300]}" for r in talk] + [""]
     if asked := [r for r in rows if r["question"]]:
         lines += ["Not clear in the task:", ""] + [f"* {r['key']}: {_cell(r['question'])}" + (f" Answer: {_cell(r['answer'])}" if r["answer"] else " Not answered.") for r in asked] + [""]
     if decided := [r for r in rows if r["decision"]]:

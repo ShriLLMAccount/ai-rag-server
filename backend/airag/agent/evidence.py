@@ -293,9 +293,9 @@ class Evidence:
             mine = [t for t in tests if t["requirement"] == r["key"]]
             facts = [e for e in seen.get(r["key"], []) if e["requirement_rev"] == r["rev"]]
             steps = [i for i in items if r["key"] in loads(i["covers_json"], []) and i["role"] != "acceptance_author"]
-            state, why, todo = _state(r, mine, [e for e in facts if e["content"] == content and content], facts, steps, passing, content, bool(items))
             current = [t["info"].get("source", "") for t in mine if t["requirement_rev"] == r["rev"]]
             missing = acceptance.gaps(r["text"], current) if current and r["type"] in TESTABLE else []
+            state, why, todo = _state(r, mine, [e for e in facts if e["content"] == content and content], facts, steps, passing, content, bool(items), missing)
             out.append(
                 {
                     **{k: r[k] for k in ("key", "text", "quote", "source", "section", "type", "priority", "question", "answer", "decision", "decision_note", "rev")},
@@ -370,8 +370,10 @@ def _state(
     passing: list[dict[str, Any]],
     content: str,
     planned: bool,
+    missing: list[str],
 ) -> tuple[str, str, str]:
-    """State, reason and what remains, for one requirement. ``planned``: the steps are decided. The order matters: a failure beats everything but a person's decision."""
+    """State, reason and what remains, for one requirement. ``planned``: the steps are decided. ``missing``: what the requirement names and its
+    tests do not contain. The order matters: a failure beats everything but a person's decision."""
     if r["type"] in ("context", "excluded"):
         return r["type"], "", ""
     if r["decision"] in ("waived", "not_applicable"):
@@ -395,6 +397,8 @@ def _state(
         skipped = [e for e in now_ if e["kind"] == "test" and e["outcome"] in ("skipped", "missing")]
         if skipped:
             return "implemented", f"{skipped[0]['subject']}: {skipped[0]['detail']}", "Find out why this test did not run."
+        if proof and missing and not named:
+            return "look", f"Its tests pass and failed without the change, but none of them contains {', '.join(missing[:4])}.", "Look whether they show the whole requirement. Confirm it, or ask for a test."
         if proof:
             return "verified", f"{len(proof)} test(s) that failed without the change pass" + (f", {len(good) - len(proof)} more pass" if len(good) > len(proof) else "") + ".", ""
         if named:

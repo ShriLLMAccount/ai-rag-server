@@ -90,3 +90,12 @@ The container was restarted at 11:04 UTC. No file was lost; the measurement with
   example name can no longer be taken over as it is.
 * "still gave them places 2 and 3" is a report of the mistake, not a requirement.
 * An answer that contains the same code block for a file twice, word for word, is no longer refused (seen in the RC5 run of the same task).
+
+## 2026-12-24, 13:00 UTC: review finished and corrected
+
+* Five separate contexts found 73 defects, 6 of them critical. All are corrected, each with a test: [ENGINEERING_REVIEW.md](ENGINEERING_REVIEW.md). The most important
+  ones would have made RC6 say "verified" without reason: tests whose file could not be loaded before, sentences with a condition read as explanations, "without new
+  dependencies" taken for the whole requirement.
+* The review of the benchmark (group C) changed how results are counted before any number was published. Two of the defects favoured RC6, two handicapped it or the
+  single request. Files of results that were made before are not used.
+* CI: `3065715` and `9e8f7f3` failed because a helper was collected as a test and because the page did not yet send what the server had begun to demand; corrected in `187e42d`.

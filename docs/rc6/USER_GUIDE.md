@@ -31,7 +31,8 @@ For people who use the application. Replaces the guide of RC5; how it works insi
 | standard | for large tasks | yes, by a model | no | most tasks |
 | thorough | yes | yes, asked again for points without a test | yes | long specifications |
 
-If you leave the choice to the application, it becomes more thorough after a failure, within the limits of the run. Your own choice is never changed.
+The plan says what will really happen in this run, for example "no tests are written from the task". If you leave the choice to the application, it adds work after a
+failure (another correction, a last look), within the limits of the run. Your own choice is never changed.
 
 ## From start to end
 
@@ -51,12 +52,14 @@ your text and shows you a corrected test; it never changes one silently.
 
 | It says | It means |
 |---|---|
-| Every requirement is verified | for each point there is a test that failed before and passes now, a look-up, or your own confirmation |
-| … The rest needs your eyes | documentation and similar points that no test can judge |
+| Every requirement is verified | for each point there is a test that failed before and passes now, or a look-up. If you confirmed some by hand it says "or confirmed by you", and the box is blue, not green |
+| Every required point … | the same, but something optional is open, or you waived a point |
+| … The rest needs your eyes | documentation, points that no test can judge, and points whose tests leave out something that the point names |
 | Only a part of the requirements is verified | the table shows which are not, and why |
 | Something that was asked for does not work | a point is contradicted. You can still accept the result, after a confirmation |
 
-For a point that no test shows, look at the change and press *It is fulfilled*. That holds until a file changes. *Apply to the project* writes one patch, which can be undone under *Code → Patches*.
+For a point that no test shows, look at the change and press *It is fulfilled*. That holds until a file changes. *Name a test* ties an existing test to a
+point, and *Run the tests again* shows its result before you decide. If the list was changed in another window, the page shows the new list first. *Apply to the project* writes one patch, which can be undone under *Code → Patches*.
 Committing is up to you.
 
 "Verified" means that the tests you approved say so. Read the tests: a wrong test that you approve proves the wrong thing.

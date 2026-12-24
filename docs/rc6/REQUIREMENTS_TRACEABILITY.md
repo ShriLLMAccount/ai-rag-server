@@ -31,13 +31,14 @@ A specification with more than 300 points is summed up by section, visibly.
 
 ## What you can do
 
-Before the plan is approved: correct, add, waive, answer a question. Afterwards you can still waive, confirm by your own judgement, or name an existing test for a
-requirement. A change of the list makes an open approval of the plan invalid, because the approval was for another list.
+At any time: correct, add, waive, answer a question. After the plan you can also confirm by your own judgement, or name an existing test for a requirement. A new wording
+ends the evidence for the old one; a point that is added after the plan has no step, and the table says what you can do about it. A decision counts only for the list and
+the files that you saw: from an old window it is refused. A change of the list makes an open approval of the plan invalid, because the approval was for another list.
 
 ## What a model may do
 
-It sees the task with the keys in the text (`[R3] An empty list returns 0.`) and says which step is for which key. Steps for points that no step names are not
-invented; the table shows "no step". A model cannot delete, reword or fulfil a requirement.
+It sees the task with the keys in the text (`[R3] An empty list returns 0.`) and says which step is for which key. If no step names a point, the application
+gives it to the step that fits best and says so; it never invents a step. A model cannot delete, reword or fulfil a requirement.
 
 ## States
 

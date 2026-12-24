@@ -567,6 +567,8 @@ def aspects(text: str) -> list[str]:
         s = next(g for g in m.groups() if g is not None).strip()
         if re.fullmatch(r"[\w./-]+\.(?:py|md|txt|toml|json|ini|cfg|ya?ml|csv)", s) or s in _COMMON_NAMES:
             continue
+        if re.fullmatch(r"[(\[]\s*[a-z_]\w*(?:\s*,\s*[a-z_]\w*)+\s*,?\s*[)\]]", s):  # `(day, value)` describes a form, no test contains it word for word
+            continue
         out.append(s)
     plain = _LITERAL.sub(" ", text)
     out += _RAISED.findall(plain) + _NUMBER.findall(plain)

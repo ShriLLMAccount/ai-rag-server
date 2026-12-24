@@ -19,8 +19,8 @@ and not in counts of failures. They are protected: a change that touches one is 
 
 | For | Verified if | Otherwise |
 |---|---|---|
-| behaviour, speed | a test for it failed without the change and passes with it | test passes in both cases: "shows nothing". No test: "not verified" |
-| what has to stay as it is | its test passes before and after, or the tests of the project that passed before still pass | failed, if one of them no longer passes |
+| behaviour, speed | a test for it failed without the change, passes with it, and contains what the point names (values, names, exceptions) | test passes in both cases, or its file could not be loaded before: "shows nothing". Something named is in no test: "please look at it". No test: "not verified" |
+| what has to stay as it is | its own test passes before and after, or a test of the project that uses the named function passed before and still passes | "please look at it" if nobody can tell whether a test looks at it; failed, if a test that passed before no longer passes |
 | a test that you named | it passes | failed |
 | new tests are asked for | new test functions exist and pass | if the task *is* to write tests: "please look at it" |
 | "do not change `x`", "only change `a.py`", "no new dependency" | compared with the original files | failed, or "please look at it" if the sentence cannot be looked up |
@@ -50,8 +50,8 @@ The level follows from the required points; the number of passed tests alone nev
 
 | Level | When |
 |---|---|
-| `verified` | every required point is verified or confirmed by you |
-| `look` | everything that can be tested is verified; documentation and similar points need your eyes |
+| `verified` | every required point is verified or confirmed by you; the sentence says which of both, and mentions optional and waived points |
+| `look` | everything that can be tested is verified; documentation and similar points need your eyes, or something optional failed |
 | `partial` | some points are not verified, were not started or left out |
 | `unverified` | nothing is verified |
 | `failed` | a point is contradicted, or the tests do not pass |
