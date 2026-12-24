@@ -1,0 +1,39 @@
+# Does the change do what was asked for?
+
+**In short.** The measurements are running; this page states the method first and gets its numbers when they are finished.
+
+Real local inference on a processor, invented tasks, real test runs in the Docker sandbox. No external provider, no large model and no real project was measured.
+
+## Method
+
+**Tasks.** 66 invented Python projects with one task each ([format](../../tests/fixtures/coding_eval_rc6/README.md)): 18 for development, 14 for validation, 34 held out. New for RC6; they are longer than those of
+RC5 and state several requirements each (315 in all), some of them easy to overlook. 16 tasks live in projects of about 50 files. They include configuration, dates, amounts, file formats, compatibility, refactoring,
+documentation, writing tests, speed, tasks in which something is missing that only the person can say, and tasks in which nothing has to be done.
+
+**Hidden tests.** Every requirement has its own tests, which neither the model nor the application sees. They run after the end, in the sandbox, on a copy of the result, together with the project's *original*
+tests. For each task it is proved that they fail before the change, pass with a prepared solution, and that a plausible incomplete change fails exactly for the requirements that it misses
+(`scripts/coding_tasks.py check`).
+
+**Held-out tasks** were written by one separate context, reviewed by another, and frozen by a hash before any variant of RC6 was measured. The agent was improved with the development tasks only.
+*Known exposure:* one line and one file name of one held-out task (h-18) appeared in a search while RC6 was developed. They show only that this task is about writing tests.
+
+**What is measured** is the application itself, with its approvals and the Docker sandbox. A script takes the place of the person. It approves every plan, test, change, command and result, also with warnings; it
+gives no hints, answers a question only if the model asks, and uses the two buttons that the page offers after a step failed for good. The application has no such function. RC5 (`fc962ef`) runs through
+the same script with the same model, server, window (12,000 tokens), limit for an answer (3,000), requests (16) and corrections (2).
+
+**The single request** is one question to the same model with the same general rules and format, the task, and as many files as fit (the others are listed by name); no tests, no correction.
+
+| Word | Meaning |
+|---|---|
+| solved | the hidden tests of all required points and the project's original tests pass. A point that the task calls optional is counted on its own |
+| wrong | a change was applied, but some of these tests fail |
+| gave up | the agent stopped, nothing was applied |
+| unusable answer | (single request) no change that could be applied |
+| says: the tests pass | the application shows "tests passed on exactly this content". RC5 and RC6 use the same sentence, so this can be compared |
+| says: every requirement is verified | the highest level of RC6. RC5 has nothing like it |
+
+**Statistics.** 95 % intervals (Wilson for proportions; drawing whole tasks for requirements and tokens). Versions are compared task by task with an exact test of the tasks on which they differ. Where several
+comparisons are made, the p-values are not corrected for that.
+
+**Weak points of this method.** The tasks are small and tidy, and were written by contexts of the same AI system as the agent. The script approves tests and changes that a careful person would refuse. One run for
+each task: with a temperature of 0.1 to 0.4 the results still vary. Few tasks give wide intervals.

@@ -72,6 +72,7 @@ You can close the browser at any time. The badge on *Agent* counts the runs that
 |---|---|
 | corrections used up, same failure again | a hint in one sentence ("the rounding happens in `money.py`"), then continue |
 | answers could not be used | another model, or a smaller step. Models under about 3 billion parameters often fail here |
+| the model repeats itself | the application ends such an answer and uses what was complete before. If it happens often, start the server with the settings that the maker of the model recommends, for Qwen3-Coder and llama.cpp `--repeat-penalty 1.05 --repeat-last-n 16384 --top-k 20 --top-p 0.8`; strongly compressed files (Q2, Q3) do it most |
 | the answer was cut off | a higher limit *size of one answer*, above all for models that think before they answer |
 | context too small | fewer files in the step, a larger context window |
 | something is missing in the sandbox | add the package to the sandbox image, or say that the change must do without it |
