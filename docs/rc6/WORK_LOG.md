@@ -169,7 +169,7 @@ RC6 at `e6fbc04`: d-17 wrong (0 of 2, says "failed", 17,968 tokens). Two of thre
 * **For the comparison** both RC5 and RC6 get `native_tools: true` with this model. Otherwise a missing setting of the provider would count against RC5.
 * The development results with gpt-oss so far were made without this setting. They stay recorded as what they are; the development tasks run again with it.
 
-## 2026-12-24, 21:55 UTC: tests that never could have worked
+## 2026-12-24, 21:45 UTC: tests that never could have worked
 
 RC6 at `24ab627` with declared tools: **d-13 solved** (2 requests, 2,408 tokens; the model says that nothing is missing). **d-17 still wrong** (0 of 2, says "failed", 16 requests, 85,260 tokens).
 
@@ -180,3 +180,8 @@ RC6 at `24ab627` with declared tools: **d-13 solved** (2 requests, 2,408 tokens;
   a program that gets something of another kind than it works with (3 of 3 with gpt-oss).
 * **Two causes in RC6 itself.** Lists of definitions showed only `class Tree`, without fields; they now show them. And the second look at a test did not see the files which that test imports; now it does.
 * **A gap from RC5, found on the way:** `password: str = "..."` was not hidden from the model, because of the type. It is now, also in logs and in the index, and the secret scanner knows it. The repository itself has no such finding.
+
+## 2026-12-24, 21:55 UTC: RC5 on two development tasks
+
+With the same model and declared tools, RC5 (`fc962ef`) solved d-01 (7 requests, 18,989 tokens, 2 corrections, 17 minutes; it says "tests fail") and d-13 (2 requests, 2,800 tokens). RC6 solved both as well: d-01 at `91656f2`, still without declared
+tools (2 requests, 2,829 tokens, 5 minutes, says "verified"), d-13 at `24ab627` (2 requests, 2,408 tokens). So far no difference in what is solved, only in the effort and in what is said about it. Two tasks prove nothing; this was a test of the setup.
