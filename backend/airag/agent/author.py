@@ -213,11 +213,14 @@ class AcceptanceAuthor:
         try:
             built = build(parts, room - prompts.tokens(system))
             messages = [{"role": "system", "content": system}, {"role": "user", "content": built.text}]
-            said, _ = await e.ask(run, "acceptance_author", messages, answer_tokens=min(answer, 1500), context=built.manifest())
+            said, finish = await e.ask(run, "acceptance_author", messages, answer_tokens=min(answer, 1500), context=built.manifest())
         except ContextTooSmall:
             return ""
-        keys = acceptance.assigned(strip_thinking(said), names, set(rows))
-        return acceptance.with_keys(text, keys) if keys else ""
+        if keys := acceptance.assigned(strip_thinking(said), names, set(rows)):
+            return acceptance.with_keys(text, keys)
+        ans = parse_answer(said, known_paths={path}, finish_reason=finish)  # the whole file with the right names is an answer as well
+        whole = "" if ans.truncated else self._text(said, ans, path)[0]
+        return whole if whole and not acceptance.unnamed(whole) else ""
 
     @staticmethod
     def _text(said: str, ans: Answer, path: str) -> tuple[str, list[str]]:
