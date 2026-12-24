@@ -212,3 +212,14 @@ RC6 at `48e7730`: d-15 wrong (2 of 5, says "failed", 11 requests, 48,928 tokens,
   fragment is much shorter than the file.
 * **Found on the way:** in a project without any test, "no test was found" was shown as "something does not work", and the agent tried to correct it. It now says that nothing was tested. If tests existed before and are gone, that is still a failure.
 * What this changes with a real model is not measured yet. Only one test of this kind was kept so far, so this is a decision by reason, not by numbers.
+
+## 2026-12-24, 23:30 UTC: one function instead of the complete file
+
+RC6 at `45b1070`, d-17: the file with the mistake is now in the first request. The model still wrote a special rule for December in another file, so it treated the symptom. That is its own decision; nothing in the application hides the cause any more.
+
+* **Seen again and again:** as "complete file" the model sends only the function that it changed, sometimes with `-` and `+` in front of lines. That was refused each time, for a request of about 5,000 tokens.
+* **Corrected.** If such an answer cannot be a complete file, because it uses names that only the rest of the file brings, exactly these definitions are replaced and the rest stays. The person sees a remark. Whatever is not clear is sent back as before:
+  something new in it, a decorator that is missing, a name that exists twice, or a function that could stand alone.
+* **Checked with all 58 recorded answers** of the development runs that contain a change (against the original project): 44 instead of 42 can be used, none got worse. A small gain.
+* GitHub Actions for `3843852`: all five jobs passed. Locally 691 tests of the agent passed.
+* **Now the version gets frozen.** What the development tasks still show are decisions of the model.

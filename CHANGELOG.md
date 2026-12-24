@@ -23,6 +23,7 @@ limits: `docs/rc6/`. **Not production-ready.**
 - **A test that calls the present program wrongly** (creates something without its values, sets what cannot be set) is compared with the task and the definition before the change, so that the program is not bent to fit it. Lists of definitions now show what a data class is created from. If it has the same fault after that, you are asked to leave it out; its requirement then stays unproven.
 - **If a task is about a failing test**, the request shows the definitions that this test runs through, also in files that share no word with the task. A question that the model has asked already is not answered again.
 - **Before anything runs**, a change that uses a name which nobody defines is sent back once; if it stays, you see a warning. A task that the program fulfils already can end without a change.
+- **Answers in a slightly wrong form are used if their meaning is clear**: a single function instead of the complete file, replacements that come together with a fragment. You see a remark; everything else is sent back as before.
 - **Calls that a server throws away** (llama.cpp with gpt-oss, if the tools are only described in the text) are noticed, and the tools are declared from then on; `native_tools: false` still switches that off.
 - **Other models for single roles**, now also for the tests; the result says whether tests and change come from the same or from related models.
 - Memory keeps your decisions and points that tests showed, counts how often an entry was used, and forgets what belongs to changed files.

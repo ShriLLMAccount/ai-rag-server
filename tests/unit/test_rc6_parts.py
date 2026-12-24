@@ -568,3 +568,42 @@ def test_no_test_is_not_a_failure_but_lost_tests_are() -> None:
 )
 def test_the_task_may_want_what_a_doubtful_test_does(message: str, task: str, expected: bool) -> None:
     assert diagnosis.asked_for(Failure("t.py::t", message, "", "t.py:1"), task) is expected
+
+
+# ---- a "complete file" that is only a part of it ------------------------------------------------------------------------------
+PART_OF = "from dates import later\n\nLIMIT = 3\n\n\n@cached\ndef first(day):\n    return later(day)\n\n\n# about second\ndef second(day):\n    return later(day, LIMIT)\n\n\nclass Third:\n    pass\n"
+
+
+def whole(text: str, before: str = PART_OF, path: str = "m.py") -> proposal.Checked:
+    return proposal.check([{"path": path, "action": "write", "content": text}], {path: before}.get, proposal.Boundaries([], [], 5, 500))
+
+
+def test_a_single_definition_replaces_this_definition() -> None:
+    got = whole("def second(day):\n    return later(day, 12)\n")
+    assert got.errors == [] and got.edits["m.py"] == PART_OF.replace("later(day, LIMIT)", "later(day, 12)")
+    assert any("contained only second" in w["text"] for w in got.warnings), "a person sees that the application put it together"
+    marked = whole("def second(day):\n-    return later(day, LIMIT)\n+    # one year\n+    return later(day, 12)\n")
+    assert marked.edits["m.py"] == PART_OF.replace("    return later(day, LIMIT)", "    # one year\n    return later(day, 12)")
+    windows = PART_OF.replace("\n", "\r\n")
+    assert whole("def second(day):\n    return later(day, 12)\n", windows).edits["m.py"] == windows.replace("later(day, LIMIT)", "later(day, 12)")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "def second(day):\n    return 12\n",  # could be a complete file: perhaps the rest has to go
+        "def second(day):\n    return later(day, 12)\n\n\ndef fourth():\n    pass\n",  # something new as well
+        "LIMIT = 4\n\n\ndef second(day):\n    return later(day, LIMIT)\n",
+        "def first(day):\n    return later(day, 1)\n",  # what about the decorator?
+        "def second(day):\n    return sooner(day)\n",  # not known in the file either
+        "def second(day):\n-    return earlier(day)\n+    return later(day, 12)\n",  # a line that is not there
+    ],
+)
+def test_what_is_not_clear_is_still_sent_back(text: str) -> None:
+    got = whole(text)
+    assert got.errors and not any("contained only" in w["text"] or "marks" in w["text"] for w in got.warnings)
+
+
+def test_a_definition_that_exists_twice_is_not_replaced() -> None:
+    twice = PART_OF + "\n\ndef second(day):\n    return later(day, 9)\n"
+    assert whole("def second(day):\n    return later(day, 12)\n", twice).errors

@@ -171,6 +171,8 @@ def check(
                 if c.get("must_be_new") and old[path] is not None:
                     out.warn("replaced", f"{path} already existed and is replaced as a whole")
                 text = _without_numbers(path, c["content"], out)
+                if before is not None and language_of(path) == "python":
+                    text = _put_back(path, _unix(before), _without_marks(path, _unix(before), text, out), out)
                 if c.get("guessed") and before is not None and changed_lines(before, text)[1] > max(5, before.count("\n") * 0.3):
                     out.errors.append(
                         f"{path}: the code block seems to be only a part of this file. Use an EDIT block for the lines to change, or a FILE"
@@ -217,6 +219,48 @@ def _without_numbers(path: str, text: str, out: Checked) -> str:
         return text
     out.warn("adjusted", f"{path}: line numbers in front of the lines were removed")
     return plain
+
+
+def _without_marks(path: str, before: str, text: str, out: Checked) -> str:
+    """Some models put ``-`` and ``+`` in front of single lines of a file, as in a comparison. Taken as such only if the file is no Python with them
+    and is Python without, and if every line marked ``-`` is in the file now."""
+    lines = text.split("\n")
+    if not any(ln[:1] in "+-" for ln in lines if ln) or not syntax_problem(path, text):
+        return text
+    had = {ln.strip() for ln in before.split("\n")}
+    plain = "\n".join(ln[1:] if ln.startswith("+") else ln for ln in lines if not ln.startswith("-"))
+    if any(ln[1:].strip() not in had for ln in lines if ln.startswith("-")) or syntax_problem(path, plain):
+        return text
+    out.warn("adjusted", f"{path}: the marks - and + in front of lines were read as removed and added")
+    return plain
+
+
+def _put_back(path: str, before: str, text: str, out: Checked) -> str:
+    """A "complete file" that is only one or two of its definitions, and that uses names which only the rest of the file brings: then these
+    definitions are meant. In every other case the text is left as it is, and what is missing in it is noticed later."""
+    kinds = ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
+    if "\r" in before or "\r" in text:  # Python counts lines in another way then
+        return text
+    try:
+        old, new = ast.parse(before).body, ast.parse(text).body
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return text
+    parts = {n.name: n for n in new if isinstance(n, kinds)}
+    there = {n.name: n for n in old if isinstance(n, kinds)}
+    names = [n.name for n in old if isinstance(n, kinds)]
+    if not parts or len(parts) != len(new) or not parts.keys() < there.keys() or any(names.count(n) > 1 for n in parts):
+        return text
+    if not undefined(text) - undefined(before) or any(there[n].decorator_list and not parts[n].decorator_list for n in parts):
+        return text
+    lines, source = before.split("\n"), text.split("\n")
+    for name in sorted(parts, key=lambda n: -there[n].lineno):
+        (a, b), (x, y) = ((min([n.lineno, *(d.lineno for d in n.decorator_list)]) - 1, n.end_lineno) for n in (there[name], parts[name]))
+        lines[a:b] = source[x:y]
+    whole = "\n".join(lines)
+    if syntax_problem(path, whole) or undefined(whole) - undefined(before):
+        return text
+    out.warn("adjusted", f"{path}: the answer contained only {', '.join(sorted(parts))}; the rest of the file stays as it is")
+    return whole
 
 
 def _unix(text: str) -> str:
