@@ -128,7 +128,7 @@ def test_agent_edges_walkthrough(tmp_path: Path) -> None:
     h = Harness(ctx)
     h.model(ProviderError(ErrorCode.BAD_REQUEST, "scripted outage", retryable=False))
     h.model(PLAN, FIX.replace("price * percent / 100", "price * percent / 100  # \u202e", 1), name="other")
-    slow = CALC["tests/test_prices.py"].replace("def test_total", "def test_slow():\n    import time\n\n    time.sleep(3)\n\n\ndef test_total", 1)
+    slow = CALC["tests/test_prices.py"].replace("def test_total", "def test_slow():\n    import time\n\n    time.sleep(6)\n\n\ndef test_total", 1)
     h.project({**CALC, "tests/test_prices.py": slow})
     _walk(ctx, SCRIPT.with_name("agent_edges_walk.cjs"), tmp_path / "screenshots")
 
