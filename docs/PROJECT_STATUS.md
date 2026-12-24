@@ -4,8 +4,8 @@
 model have run through the application and were measured; no external provider, accelerator session or physical deployment
 has been validated; no independent review.**
 
-Version `0.1.0rc5` (built on `0.1.0rc4`, commit `fc3209a`; before that `0.1.0rc3`, `ca37008`, `0.1.0rc2`, `ab501f8`, and `0.1.0rc1`, `821916d`;
-see [rc5/RC5_READINESS_REPORT.md](rc5/RC5_READINESS_REPORT.md), [rc4/RC4_READINESS_REPORT.md](rc4/RC4_READINESS_REPORT.md), [rc3/RC3_READINESS_REPORT.md](rc3/RC3_READINESS_REPORT.md) and
+Version `0.1.0rc6` (built on `0.1.0rc5`, commit `fc962ef`; before that `0.1.0rc4`, `fc3209a`, `0.1.0rc3`, `ca37008`, `0.1.0rc2`, `ab501f8`, and `0.1.0rc1`, `821916d`;
+see [rc6/RC6_READINESS_REPORT.md](rc6/RC6_READINESS_REPORT.md), [rc5/RC5_READINESS_REPORT.md](rc5/RC5_READINESS_REPORT.md), [rc4/RC4_READINESS_REPORT.md](rc4/RC4_READINESS_REPORT.md), [rc3/RC3_READINESS_REPORT.md](rc3/RC3_READINESS_REPORT.md) and
 [audit/RC2_READINESS_REPORT.md](audit/RC2_READINESS_REPORT.md)). Not production-ready. Built with substantial AI assistance; nothing here has had an
 independent (external) security review. See [KNOWN_ISSUES.md](KNOWN_ISSUES.md) before using it.
 
@@ -39,6 +39,8 @@ Every "tested" claim below refers to runs recorded in [TEST_RESULTS.md](TEST_RES
 | Pinecone | **Not implemented** (optional in the brief; SQLite is the base) | — | — |
 | Coding workspace: tree, editor (textarea + highlight overlay), upload, ZIP import/export | Yes | Integration, security (traversal, symlinks, bombs), browser | Monaco/code-server (not used; see ADR-007) |
 | Patches: proposal from AI output, diff preview, explicit approval, drift detection, atomic apply, revert, crash recovery, audit | Yes | Integration, browser | — |
+| Requirements of a task as stored points; tests written from them before the change and run without it; evidence per point, bound to exact files; completion levels | Yes (RC6) | Unit/integration (faults, restarts, stale evidence), browser, **real local models** ([rc6/CODING_EVALUATION.md](rc6/CODING_EVALUATION.md)) | Real projects, larger models, languages other than Python |
+| Strategies quick, standard, thorough; diagnosis of failures; taking back a worse correction | Yes (RC6) | Unit/integration, browser, real local models | Whether the automatic choice is the best one for a given model |
 | Coding agent: stored state machine, plan, bounded requests, change, tests, correction, pause and resume, approvals bound to the content | Yes (RC5) | Unit/integration (faults, restarts, races), browser, containerized, **real local models** ([rc5/CODING_EVALUATION.md](rc5/CODING_EVALUATION.md)) | Larger models, real projects, external providers |
 | Repository map, specification import, context within a limit, project memory, roles, review of a change | Yes (RC5) | Unit/integration, browser; file selection measured on synthetic tasks and one real library | Quality of reviews; large repositories of other languages |
 | Sandboxed execution (Docker via separate broker), approval for model-originated commands | Yes, **disabled by default** | Containerized (isolation checks as root and non-root), compose stack | Debian 13 host; rootless Docker; gVisor |

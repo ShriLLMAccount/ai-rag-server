@@ -69,6 +69,12 @@ Used for the RC5 measurements in the same way (Docker Hub, digest-verified by `s
 | Qwen3.5 4B `Q4_K_M` GGUF (`ai/qwen3.5:4b-q4_K_M`, layer `sha256:00fe7986ff5f…`) | Apache-2.0 | 2.7 GB, not in the repository |
 | LFM2.5 8B-A1B `Q4_K_M` GGUF (`ai/lfm2.5:8b-a1b-q4_K_M`, layer `sha256:4923ec14f06b…`) | "lfm1.0", the model's own licence, **not read here**; read it before you use the model, above all in a company | 5.2 GB, not in the repository |
 
+Used for the RC6 measurements: Granite 4.1 3B as above, and
+
+| Item | Licence | Notes |
+|---|---|---|
+| Qwen3-Coder 30B-A3B Instruct `Q8_0` GGUF (`ai/qwen3-coder:30b-a3b-q8_0`, layer `sha256:4ff1cff60780…`), reduced on the machine to `Q2_K` with `llama-quantize` so that it fits into 16 GB | Apache-2.0 | 32.5 GB downloaded, 11.3 GB used; neither is in the repository. `Q2_K` of a file that was already `Q8_0` loses quality; numbers for it say nothing about the original model |
+
 Model weights are **never** committed (`*.gguf` is git-ignored) and not redistributed. Models named in the notebook
 catalogue (Qwen2.5-Coder, Qwen2.5, Qwen3-Coder, DeepSeek-Coder-V2-Lite) carry their own licences: Qwen2.5-Coder 1.5B/7B/14B/32B
 and Qwen2.5-32B are listed as Apache-2.0 on their model cards *as remembered by the author (not re-read; the Hub was

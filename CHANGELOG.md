@@ -3,7 +3,39 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow semantic versioning.
 
-## [Unreleased] — 0.1.0rc5 (coding agent)
+## [Unreleased] — 0.1.0rc6 (requirements and evidence)
+
+Sixth release candidate, built on the exact RC5 commit `fc962ef`. Focus: does the finished change do what the task asked for, and how does anybody know? Evidence and
+limits: `docs/rc6/`. **Not production-ready.**
+
+**Measurements with real models against RC5 are still running**; until they are finished: `docs/rc6/CURRENT_STATE.md`.
+
+### Added
+- **Every point of a task is listed and followed to the end.** Sentences, list entries and acceptance criteria become stored requirements with their own words. No model
+  can drop, reword or fulfil one. You can correct, add, answer, waive or confirm them.
+- **Tests from the task, written before the change** in a request of their own that sees no plan and no change. You approve them next to the words they check; then they run
+  *without* the change, because a test that passes already shows nothing. The author of the change learns about a test only when it fails.
+- **Evidence for each point**, bound to exactly these files and this wording: a test that failed before and passes now, a look-up in the difference, or your own confirmation.
+- **Completion levels** (verified, please look, partly, not verified, failed) decided by the weakest required point instead of "tests passed".
+- **Strategies** quick, standard and thorough, chosen by what can be counted and explained; you can choose another one. Limits and approvals are the same for all.
+- **Diagnosis of failed tests** without a model: broken behaviour, missing name, wrong value, mistake in the test, something missing in the sandbox. A correction that makes things
+  worse is taken back; a doubtful approved test is compared with the task once and never changed without you.
+- **Other models for single roles**, now also for the tests; the result says whether tests and change come from the same or from related models.
+- Memory keeps your decisions and points that tests showed, counts how often an entry was used, and forgets what belongs to changed files.
+- **Benchmark**: 66 new invented tasks (18 development, 14 validation, 34 held out and frozen) with hidden tests for each single requirement; the runner compares versions,
+  strategies and a single request, and is tested itself. `scripts/context_cost.py`, `scripts/repo_scale.py`.
+
+### Changed
+- Requests contain only the formats, rules and tools that the step can use; small programs are shown completely, large projects by folders instead of a list of files.
+- A model that repeats itself without end is stopped; what was complete before is used.
+- Migration 0007 is forward-only: make a backup before the upgrade. Runs that RC5 started can be finished; they have no list of requirements. Nothing has to be indexed again.
+
+### Fixed
+- 73 findings of five separate-context reviewers in RC6 itself and its benchmark, 6 of them critical, corrected with regression tests (`docs/rc6/ENGINEERING_REVIEW.md`).
+- Defects that RC5 has as well: a request could be larger than the model's window after several files were read; content could end its own data block; a plan was not tried again with
+  less when the provider refused the length; the tokens of native tools were not counted.
+
+## 0.1.0rc5 (coding agent)
 
 Fifth release candidate, built on the exact RC4 commit `fc3209a`. Focus: a coding agent that works in small steps, stops at every decision, survives a
 restart, and does not call its own work correct. Evidence and limits: `docs/rc5/`. **Not production-ready.**

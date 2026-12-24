@@ -11,7 +11,8 @@ in [docs/SECURITY_MODEL.md](docs/SECURITY_MODEL.md) and [docs/KNOWN_ISSUES.md](d
 
 | Version | Supported |
 |---|---|
-| `0.1.0rc5` (coding-agent development branch) | Best effort |
+| `0.1.0rc6` (requirements and evidence, development branch) | Best effort |
+| `0.1.0rc5` (coding-agent development branch) | Superseded by rc6 |
 | `0.1.0rc4` (grounded-answers development branch) | Superseded by rc5 |
 | `0.1.0rc3` (inference-integration development branch) | Superseded by rc4 |
 | `0.1.0rc2` (hardened development branch) | Superseded by rc3 |

@@ -114,6 +114,7 @@ async def test_an_option_that_no_version_knows_is_an_error_and_one_that_this_ver
 
     def old(self: Any, user_id: str, *, request: str, add_tests: bool = True) -> None: ...
 
+    b.tmp.rmdir()
     assert b.options(old) == {"add_tests": False} and b.seen["not_in_this_version"] == ["acceptance_tests", "plan", "strategy"]
 
 
