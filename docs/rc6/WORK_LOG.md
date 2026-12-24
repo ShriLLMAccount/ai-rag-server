@@ -148,7 +148,7 @@ RC6 at `e6fbc04`: d-09 wrong (2 of 3 requirements; times over one hour in one of
 * In d-09 RC6 called one single requirement "verified" that is not met ("the texts must stay as they are, for long pieces too"): the approved tests contain no such long case in that text. This is limit 7 of [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md).
 * In d-11 a correction used a name that does not exist. RC6 took it back, which was right, but also had the *tests* compared with the task, which cost 5,000 tokens. A wrong name inside the program is no longer a reason to doubt a test.
 
-## 2026-12-24, 21:45 UTC: d-13 and d-15, three corrections
+## 2026-12-24, 20:45 UTC: d-13 and d-15, three corrections
 
 RC6 at `e6fbc04`: d-13 wrong (both requirements are met, but the program did that already and was changed needlessly; RC6 says "not verified"), d-15 wrong (3 of 5, says "partly", 22,496 tokens).
 
@@ -157,3 +157,14 @@ RC6 at `e6fbc04`: d-13 wrong (both requirements are met, but the program did tha
 * **Patches in a FILE block** (d-15): one answer contained lines with + and - instead of the complete file. They are now read as replacements, with the same exact comparison as an EDIT block.
 
 These are corrections for general weaknesses; no text of a benchmark task is used in the application.
+
+## 2026-12-24, 21:30 UTC: d-17, and calls that got lost
+
+RC6 at `e6fbc04`: d-17 wrong (0 of 2, says "failed", 17,968 tokens). Two of three answers were empty although the model had written 45 and 51 tokens.
+
+* **Cause**, found by asking the model server directly: gpt-oss asks for files in its own form. llama.cpp reads that itself and *throws it away* if the request declares no tools; the application got an empty answer. With declared
+  tools the same model asked for the right file, and in a second small question it delivered a correct change.
+* `native_tools` has existed since RC5 but is off by default, and nobody could see what was missing. RC6 now notices "tokens written, no text" and declares the tools to this model from then on. An explicit `native_tools: false` is respected;
+  if declaring does not help, it is switched off again. Calls that a server delivers although none were declared (Ollama, other servers) are kept as well. Every call goes through the same checks as before.
+* **For the comparison** both RC5 and RC6 get `native_tools: true` with this model. Otherwise a missing setting of the provider would count against RC5.
+* The development results with gpt-oss so far were made without this setting. They stay recorded as what they are; the development tasks run again with it.

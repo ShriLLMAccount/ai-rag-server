@@ -20,6 +20,8 @@ limits: `docs/rc6/`. **Not production-ready.**
 - **Strategies** quick, standard and thorough, chosen by what can be counted and explained; you can choose another one. Limits and approvals are the same for all.
 - **Diagnosis of failed tests** without a model: broken behaviour, missing name, wrong value, mistake in the test, something missing in the sandbox. A correction that makes things
   worse is taken back; a doubtful approved test is compared with the task once and never changed without you.
+- **Before anything runs**, a change that uses a name which nobody defines is sent back once; if it stays, you see a warning. A task that the program fulfils already can end without a change.
+- **Calls that a server throws away** (llama.cpp with gpt-oss, if the tools are only described in the text) are noticed, and the tools are declared from then on; `native_tools: false` still switches that off.
 - **Other models for single roles**, now also for the tests; the result says whether tests and change come from the same or from related models.
 - Memory keeps your decisions and points that tests showed, counts how often an entry was used, and forgets what belongs to changed files.
 - **Benchmark**: 66 new invented tasks (18 development, 14 validation, 34 held out and frozen) with hidden tests for each single requirement; the runner compares versions,

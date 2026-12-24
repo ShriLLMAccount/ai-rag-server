@@ -34,7 +34,7 @@ from .http_common import (
     parse_retry_after,
     read_limited,
 )
-from .openai_compatible import OpenAICompatibleProvider
+from .openai_compatible import OpenAICompatibleProvider, _ToolCalls
 
 DEFAULT_BASE_URL = "http://127.0.0.1:11434"
 _DATA_URL = re.compile(r"^data:image/[a-z0-9.+-]+;base64,([A-Za-z0-9+/=\s]+)$", re.IGNORECASE)
@@ -213,6 +213,7 @@ class OllamaProvider(OpenAICompatibleProvider):
             payload["format"] = req.response_schema
         started = finished = False
         finish_reason = "stop"
+        calls = _ToolCalls()
         usage: dict[str, Any] = {}
         timeout = req.timeout_s or self.cfg.timeout_s
         try:
@@ -242,6 +243,8 @@ class OllamaProvider(OpenAICompatibleProvider):
                     if isinstance(text, str) and text:
                         started = True
                         yield StreamEvent(type="delta", text=text)
+                    if req.described_tools:
+                        calls.add((chunk.get("message") or {}).get("tool_calls"))
                     if chunk.get("done") is True:
                         finished = True
                         finish_reason = str(chunk.get("done_reason") or "stop")
@@ -257,6 +260,8 @@ class OllamaProvider(OpenAICompatibleProvider):
                                     provider_id=self.id, retryable=True, started_output=False)
             if usage:
                 yield StreamEvent(type="usage", usage=usage)
+            if text := calls.text():
+                yield StreamEvent(type="delta", text=text)
             yield StreamEvent(type="done", finish_reason=finish_reason)
         except ProviderError:
             raise

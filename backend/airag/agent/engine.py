@@ -20,7 +20,7 @@ from typing import Any
 from ..aio import wait_for
 from ..core.redaction import redact
 from ..db import Database, dumps, loads, new_id, now
-from ..providers.base import ChatRequest, ErrorCode, GenerationParams, ProviderError, retry_delay
+from ..providers.base import ChatRequest, ErrorCode, GenerationParams, Provider, ProviderError, retry_delay
 from ..providers.registry import Candidate, ProviderRegistry, RoutingError, RoutingPolicy
 from ..retrieval.chunking import estimate_tokens
 from ..sandbox.service import ExecutionError, ExecutionService
@@ -517,6 +517,7 @@ class Engine:
                 request_id=step,
                 response_schema=use_schema,
                 tools=use_tools,
+                described_tools=True,
                 params=GenerationParams(max_tokens=answer_tokens, temperature=temperature),
                 timeout_s=float(limits["request_timeout_s"]),
             )
@@ -571,7 +572,23 @@ class Engine:
                 completion_tokens=measured[1],
                 detail_json={"finish_reason": info.get("finish_reason", ""), **({"loop": True} if info.get("loop") else {})},
             )
+            if tools and self._swallowed(p, cand.model, text, measured[1], str(info.get("finish_reason") or ""), bool(use_tools)):
+                event(self.db, run["id"], "tools_declared", f"{cand.model} wrote {measured[1]} tokens, but the server delivered no text; the tools are declared to it from now on", role=role)
+                return await self.ask(run, role, messages, answer_tokens=answer_tokens, context=context, schema=schema, tools=tools, temperature=temperature)
             return text, str(info.get("finish_reason") or "stop").lower()
+
+    @staticmethod
+    def _swallowed(p: Provider, model: str, text: str, written: int | None, finish: str, declared: bool) -> bool:
+        """Some servers read the calls of a model themselves and drop them if the request declared no tools: tokens were written, but no
+        text arrives. Then the tools have to be declared. If that does not help either, it was something else."""
+        if text.strip() or not written or finish.lower() == "length":
+            return False
+        if declared and model in p.tools_needed:
+            p.tools_refused.add(model)
+        if declared or model in p.tools_needed:
+            return False
+        p.tools_needed.add(model)
+        return p.accepts_tools(model)
 
     def _ask_notebook(
         self,

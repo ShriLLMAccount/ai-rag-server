@@ -460,7 +460,7 @@ class OpenAICompatibleProvider(Provider):
         started = False
         finished = False  # a finish_reason or [DONE] was seen: the server says the answer is complete
         finish_reason = "stop"
-        calls = _ToolCalls() if req.tools else None
+        calls = _ToolCalls() if req.tools or req.described_tools else None
         timeout = req.timeout_s or self.cfg.timeout_s
         try:
             async with self.client.stream(
