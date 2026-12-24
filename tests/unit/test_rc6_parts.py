@@ -12,7 +12,7 @@ import pytest
 
 from airag.agent import acceptance, diagnosis, examples, prompts, proposal, strategy, testing
 from airag.agent.protocol import parse_answer
-from airag.agent.repomap import folders
+from airag.agent.repomap import analyze, folders, outline_of
 from airag.agent.requirements import annotate, extract, pieces
 from airag.agent.testing import Failure, Result, Verdict
 
@@ -281,6 +281,29 @@ def test_a_regression_with_a_certain_cause_names_it() -> None:
 
 
 @pytest.mark.parametrize(
+    ("message", "where", "doubt"),
+    [
+        ("TypeError: Tree.__init__() missing 5 required positional arguments: 'number', 'species'", "tests/test_acc.py:20", True),
+        ("TypeError: save() missing 1 required keyword-only argument: 'day'", "tests/test_acc.py:20", True),
+        ("dataclasses.FrozenInstanceError: cannot assign to field 'is_standing'", "tests/test_acc.py:20", True),
+        ("AttributeError: property 'is_standing' of 'Tree' object has no setter", "tests/test_acc.py:20", True),
+        ("AttributeError: 'datetime.date' object has no attribute 'defects'", "shop/rules.py:9", True),
+        # What a new parameter, a new method or the mistake of the task looks like:
+        ("TypeError: load() got an unexpected keyword argument 'environ'", "tests/test_acc.py:20", False),
+        ("TypeError: load() takes 1 positional argument but 2 were given", "tests/test_acc.py:20", False),
+        ("AttributeError: 'Store' object has no attribute 'late'", "tests/test_acc.py:20", False),
+        ("AttributeError: 'NoneType' object has no attribute 'strip'", "shop/form.py:21", False),
+        ("TypeError: rate() missing 1 required positional argument: 'day'", "shop/form.py:21", False),
+        ("AttributeError: 'str' object has no attribute 'name'", "/usr/lib/python3.12/pathlib.py:9", False),
+    ],
+)
+def test_before_the_change_a_test_that_calls_the_program_wrongly_gets_a_second_look(message: str, where: str, doubt: bool) -> None:
+    f = Failure("tests/test_acc.py::test_r1_x", message=message, excerpt=message, where=where)
+    assert diagnosis.doubtful_before(f, {f.test: f.test}) is doubt
+    assert not diagnosis.doubtful_before(f, {}), "only tests from the task"
+
+
+@pytest.mark.parametrize(
     ("message", "where", "slip"),
     [
         ("AttributeError: 'Service' object has no attribute 'MAX'", "almanac/bulletin.py:23", True),
@@ -325,6 +348,18 @@ def test_a_new_undefined_name_is_sent_back_once_and_then_shown_to_the_person() -
     again = look(old, told=True)
     assert not again.errors and [w["code"] for w in again.warnings] == ["undefined"]
     assert "_tree, gone" in look(None).errors[0]
+
+
+def test_the_outline_says_what_a_class_is_created_from() -> None:
+    secret = "hunter2" * 2
+    text = (
+        "@dataclass(frozen=True)\nclass A:\n    x: int\n    y: str = ''\n    def f(self): ...\n"
+        "class B(NamedTuple):\n    z: float\n    api_key: str = " + repr(secret) + "\n"
+        "class C:\n    z: int = 3\n"
+    )
+    lines = outline_of(vars(s) for s in analyze("a.py", text).symbols).split("\n")
+    assert lines[0] == "- line 1: `@dataclass(frozen=True) class A: x: int; y: str = ''`" and lines[-1] == "- line 9: `class C`"
+    assert lines[2].startswith("- line 6: `class B(NamedTuple): z: float; api_key") and "hunter2" not in "".join(lines)
 
 
 def test_lines_with_plus_and_minus_in_a_file_block_are_read_as_replacements() -> None:

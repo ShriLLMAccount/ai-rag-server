@@ -8,6 +8,7 @@ is still possible, and the result says so.
 from __future__ import annotations
 
 import ast
+import asyncio
 import re
 import sys
 from typing import TYPE_CHECKING, Any
@@ -282,6 +283,7 @@ class AcceptanceAuthor:
         names = set() if path in tests else {t.split("::", 1)[1] for t in tests if t.startswith(f"{path}::")}
         old = e.briefing.text_of(run["copy_id"], path) or ""
         ours = e.evidence.ours(run["id"], result)
+        await asyncio.to_thread(e.repo.update, run["copy_id"])  # it does not know the new test file yet, nor what that imports
         opts, graph = loads(run["options_json"], {}), e.repo.graph(run["copy_id"])
         room, answer = e.window(run, "acceptance_author")
         made = item["role"] != "acceptance_author"  # is there a change yet?

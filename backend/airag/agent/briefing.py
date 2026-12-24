@@ -429,10 +429,16 @@ class Briefing:
         order = [p for p, _, _ in graph.rank(about, 8)]
         source = [p for p in dict.fromkeys([*opts.get("files", []), *named, *order]) if graph.role.get(p) == "source" and self.original(run, p) is not None]
         small = self.small(run, room)
+        needed: list[str] = []
+        if again is not None:  # what the tests themselves import decides whether they can work, first of all what the output names
+            said = "\n".join(f"{f.message}\n{f.excerpt}" for f in again.failures)
+            names = {p: {s["name"] for s in self.repo.symbols(run["copy_id"], p)} for p in graph.imports.get(path, set()) if graph.role.get(p) == "source"}
+            needed = sorted((p for p in names if self.original(run, p) is not None), key=lambda p: (not any(re.search(rf"\b{re.escape(n)}\b", said) for n in names[p]), p))[:4]
+            source = list(dict.fromkeys([*needed, *source]))
         if small:
             source += [p for p, r in sorted(graph.role.items()) if r == "source" and p not in source and (self.original(run, p) or "").strip()]
         for i, p in enumerate(source if small else source[:5]):
-            if part := self._as_it_was(run, p, "Code before the change", rank=1 if i < 2 else 3, whole=small or i < 2):
+            if part := self._as_it_was(run, p, "Code before the change", rank=1 if i < 2 else 3, whole=small or i < 2 or p in needed):
                 parts.append(part)
         used = [q for p in source[:2] for q in sorted(graph.imports.get(p, set())) if q not in (source if small else source[:5]) and graph.role.get(q) == "source"]
         for p in dict.fromkeys(used[:4]):

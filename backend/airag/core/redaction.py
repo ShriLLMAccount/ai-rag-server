@@ -32,6 +32,13 @@ SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("jwt", re.compile(r"\beyJ[A-Za-z0-9_\-]{10,4000}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\b")),
     ("airag_token", re.compile(r"\b(?:s|wk|we)_[A-Za-z0-9_\-]{40,}\b")),
     (
+        "typed_assignment",  # Python: ``password: str = "..."``. Only with quotes, and before the next one, which takes a long type for the value.
+        re.compile(
+            r"(?i)\b((?>[A-Za-z0-9_]*(?:password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|private[_-]?key|client[_-]?secret)[A-Za-z0-9_]*))"
+            r"([ \t]*:[ \t]*[A-Za-z_][^:'\"\n]{0,80}?(?<![=!<>])=[ \t]*)(['\"])([^\s'\"]{8,})(\3)"
+        ),
+    ),
+    (
         "assignment",
         re.compile(
             # (?>...): what follows the last of these words in a name follows the others as well, so they are not tried one by one
@@ -198,7 +205,7 @@ def redact(text: str) -> tuple[str, int]:
 def _redact_block(text: str) -> tuple[str, int]:
     count = 0
     for name, pat in SECRET_PATTERNS[1:]:
-        if name == "assignment":
+        if name.endswith("assignment"):
             def _sub(m: re.Match[str]) -> str:
                 nonlocal count
                 out = _assignment_sub(m)

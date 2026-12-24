@@ -177,6 +177,20 @@ def _signature(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
     return f"{'async ' if isinstance(node, ast.AsyncFunctionDef) else ''}def {node.name}({redact(a)[0] if node.args.defaults or node.args.kw_defaults else a}){ret}"[:400]
 
 
+_BY_FIELDS = re.compile(r"(?:^|\.)(?:dataclass|define|frozen|mutable|attrs?|NamedTuple|TypedDict|BaseModel|Struct)\b")
+
+
+def _class_signature(node: ast.ClassDef) -> str:
+    """For a class that is created from its fields (a data class, a named tuple) with these fields: nobody can call it without them."""
+    bases = ", ".join(ast.unparse(b) for b in node.bases)
+    head = f"class {node.name}({bases})" if bases else f"class {node.name}"
+    marks = [d for d in map(ast.unparse, node.decorator_list) if _BY_FIELDS.search(d)]
+    fields = [ast.unparse(x) for x in node.body if isinstance(x, ast.AnnAssign) and isinstance(x.target, ast.Name)]
+    if not fields or not (marks or _BY_FIELDS.search(bases)):
+        return head
+    return redact(f"{''.join(f'@{m} ' for m in marks[:1])}{head}: {'; '.join(fields)}")[0][:600]
+
+
 def _python(tree: ast.Module, text: str, f: FileMap) -> None:
     package = f.path.split("/")[:-1]
 
@@ -208,7 +222,6 @@ def _python(tree: ast.Module, text: str, f: FileMap) -> None:
             elif isinstance(node, ast.ClassDef):
                 q = f"{prefix}{node.name}"
                 start = min([node.lineno, *(d.lineno for d in node.decorator_list)])
-                bases = ", ".join(ast.unparse(b) for b in node.bases)
                 f.symbols.append(
                     Symbol(
                         node.name,
@@ -216,7 +229,7 @@ def _python(tree: ast.Module, text: str, f: FileMap) -> None:
                         "class",
                         start,
                         node.end_lineno or start,
-                        f"class {node.name}({bases})" if bases else f"class {node.name}",
+                        _class_signature(node),
                         _doc(node),
                     )
                 )

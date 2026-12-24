@@ -129,6 +129,27 @@ def broken_test(f: Failure, ours: dict[str, str]) -> bool:
     return ("NameError" in said or _NO_MOCK.search(said) is not None) and f.where.split(":")[0].endswith(path)
 
 
+# The test creates something of the project without what it needs, or sets what cannot be set.
+_UNMET = re.compile(
+    r"TypeError: \S+\(\) missing \d+ required (?:positional|keyword-only) argument"
+    r"|FrozenInstanceError: |AttributeError: (?:property '\w+' of '[\w.]+' object has no setter|can't set attribute|can't delete attribute)"
+)
+# The program gets something of another kind than it works with. ``None`` is left out: that is often the mistake which the task is about.
+_OTHER_KIND = re.compile(r"AttributeError: '(?!NoneType')[\w.]+' object has no attribute '\w+'")
+
+
+def doubtful_before(f: Failure, ours: dict[str, str]) -> bool:
+    """Before the change, a test from the task should fail because something is missing or wrong in the program. This one fails because of
+    how it calls the present program, so it is worth a second look. An argument that does not exist *yet* is no such sign."""
+    if f.test not in ours:
+        return False
+    path = f.where.split(":")[0]
+    said = f"{f.message}\n{f.excerpt}"
+    if path.endswith(ours[f.test].split("::")[0]):
+        return _UNMET.search(said) is not None
+    return bool(path) and not path.startswith("/") and role_of(path, language_of(path)) != "test" and _OTHER_KIND.search(said) is not None
+
+
 _SLIP = re.compile(r"(?:\w+\.)*(?:AttributeError|NameError|UnboundLocalError|ImportError|ModuleNotFoundError|SyntaxError|IndentationError|TabError)\b")
 
 

@@ -168,3 +168,15 @@ RC6 at `e6fbc04`: d-17 wrong (0 of 2, says "failed", 17,968 tokens). Two of thre
   if declaring does not help, it is switched off again. Calls that a server delivers although none were declared (Ollama, other servers) are kept as well. Every call goes through the same checks as before.
 * **For the comparison** both RC5 and RC6 get `native_tools: true` with this model. Otherwise a missing setting of the provider would count against RC5.
 * The development results with gpt-oss so far were made without this setting. They stay recorded as what they are; the development tasks run again with it.
+
+## 2026-12-24, 21:55 UTC: tests that never could have worked
+
+RC6 at `24ab627` with declared tools: **d-13 solved** (2 requests, 2,408 tokens; the model says that nothing is missing). **d-17 still wrong** (0 of 2, says "failed", 16 requests, 85,260 tokens).
+
+* **What happened in d-17.** The model now looked for files by itself, as intended. But the tests that it had written before were useless: `Tree()` without its five required values. RC6 took "fails before the change" as a good sign, and
+  the model then made these values optional so that the tests would run. This is the most harmful pattern so far: broken tests steer the change.
+* **Measured before correcting.** The 110 or so tests that Qwen3-Coder had written for 15 development tasks were run again without a change, in the sandbox. "Missing required arguments" inside a test: 4 of 4 tests were wrong (with gpt-oss 5 of 5).
+  "Unexpected keyword argument": 6 of 6 were *right*, since a new parameter does not exist yet. So only the first kind is a reason to doubt a test, and only before the change. The same goes for setting something that cannot be set, and for
+  a program that gets something of another kind than it works with (3 of 3 with gpt-oss).
+* **Two causes in RC6 itself.** Lists of definitions showed only `class Tree`, without fields; they now show them. And the second look at a test did not see the files which that test imports; now it does.
+* **A gap from RC5, found on the way:** `password: str = "..."` was not hidden from the model, because of the type. It is now, also in logs and in the index, and the secret scanner knows it. The repository itself has no such finding.

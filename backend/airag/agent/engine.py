@@ -2158,7 +2158,7 @@ class Engine:
             self.evidence.before(run, result, needs)
             c.execute("UPDATE agent_runs SET baseline_json=? WHERE id=?", (dumps(merged.to_dict()), run["id"]))
             ours = self.evidence.ours(run["id"], result)
-            broken = {ours[f.test] for f in result.failures if diagnosis.broken_test(f, ours)} - self.evidence.rechecked(run["id"])
+            broken = {ours[f.test] for f in result.failures if diagnosis.broken_test(f, ours) or diagnosis.doubtful_before(f, ours)} - self.evidence.rechecked(run["id"])
             found = {"result": result.to_dict(), "acceptance": True}
             c.execute("UPDATE agent_items SET evidence_json=?, updated_at=? WHERE id=?", (dumps(found), now(), item["id"]))
             if broken:

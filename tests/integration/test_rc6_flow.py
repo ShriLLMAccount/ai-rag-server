@@ -210,6 +210,25 @@ async def test_after_a_correction_that_crashes_nobody_doubts_the_tests(h: Harnes
     assert run["state"] == "AWAITING_FINAL_APPROVAL" and run["completion"]["level"] == "verified"
 
 
+async def test_a_test_that_creates_something_without_its_values_gets_a_second_look_with_the_definition(h: Harness) -> None:
+    """In a larger project the author of the tests does not see every file. Otherwise the model bends the program to fit the test."""
+    files = {
+        "calc/prices.py": "def discounted(price, percent):\n    return price - percent\n\n\ndef total(prices):\n    return sum(prices)\n",
+        "calc/model/order.py": "from dataclasses import dataclass\n\n\n@dataclass(frozen=True)\nclass Order:\n    number: int\n    price: int\n    # the unit is a cent\n",
+        **{f"other/part{i}.py": "".join(f"def filler_{i}_{j}(a):\n    return a + {j}\n\n\n" for j in range(60)) for i in range(40)},
+    }
+    empty = TESTS.replace("import discounted\n", "import discounted\nfrom calc.model.order import Order\n").replace("discounted(200, 10)", "discounted(Order().price, 10)")
+    m = h.model(empty, empty.replace("Order()", "Order(1, 200)"), RIGHT)
+    run = await h.go(await h.settle(new(h, files=files)), command=COMMAND)
+    assert "the unit is a cent" not in m.prompt_text(0)
+    run = await h.go(run, **RUN)
+    assert run["state"] == "AWAITING_PATCH_APPROVAL" and run["approval"]["data"]["role"] == "acceptance_author" and len(m.requests) == 2, run["reason"]
+    asked = m.prompt_text(1)
+    assert "You check acceptance tests" in asked and "missing 2 required positional arguments" in asked and "the unit is a cent" in asked
+    run = await h.go(await h.go(run, **RUN, acknowledge=True), **RUN)
+    assert run["state"] == "AWAITING_FINAL_APPROVAL" and run["completion"]["level"] == "verified", run["reason"]
+
+
 async def test_a_test_that_cannot_work_is_corrected_before_the_change(h: Harness) -> None:
     broken = TESTS.replace("def test_r2_ten_percent():", "def test_r2_ten_percent(prices):")
     m = h.model(broken, TESTS, RIGHT)
