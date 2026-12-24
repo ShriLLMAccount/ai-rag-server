@@ -112,3 +112,14 @@ Qwen3-Coder 30B-A3B (Q2_K), RC6 at `2e53ec7`, development tasks d-01, d-03, d-05
 * CI of `5416f4d` failed in one browser walk: tests that should be stopped were over too quickly on the slow runner. The walk got more time (`5cc495c`, all five jobs green).
 * Token measurement repeated with the present version: [CONTEXT_EFFICIENCY.md](CONTEXT_EFFICIENCY.md). The mean saving is 25 % and not 38 % as before the review, because the corrected reader of the task finds more points and
   two tasks now get the strategy *thorough*.
+
+## 2026-12-24, 17:55 UTC: how good the tests of the model are; a better model
+
+* **Tests that Qwen3-Coder (Q2_K) wrote** for 17 of the 18 development tasks, compared with the known solutions (`scripts/context_cost.py --real acceptance_author`, `c0d9799`; the 18th task was cut off by a time limit of this
+  environment): 114 tests, of which 53 are right, 35 pass already without the change and so show nothing, and 26 are wrong. RC6 recognises the 35 by itself. The 26 need the person, or the later comparison with the task.
+  Raw data: [results/author_tests_qwen3_coder.json](results/author_tests_qwen3_coder.json).
+* Two causes were general and are corrected (`5daa9db`): 11 of the wrong tests used a normal function like a mock; the three answers for d-13 were refused because of one more spelling of the end mark.
+* **Second run on d-01, d-03, d-05** (`5daa9db`): again none solved, 3 of 11 hidden requirements met, all three called "failed" by RC6. The traces show no fault of RC6 that decided a result: the model writes a correct file and replaces it in the
+  same answer by a broken one, or puts `import os` into the same wrong place three times. The run was stopped after these three tasks (40 minutes each). They stay in the record.
+* One weakness of RC6 in these traces: when a test that had passed fails now, the hint said only that it had passed before, although the cause was known (a missing import). The hint names a certain cause now.
+* **The strong model is now gpt-oss 20B** (Apache-2.0, another family than Granite and Qwen, published by its maker in 4 bits, so nothing is lost by our own compression). The choice was made on the development tasks, before any final task was run.

@@ -255,6 +255,18 @@ def test_a_failure_of_the_project_is_named_before_all_others() -> None:
     assert diagnosis.diagnose(result(status="timeout"), Verdict(passed=False), project_modules=set(), ours={}).kind == "time"
 
 
+def test_a_regression_with_a_certain_cause_names_it() -> None:
+    def hint(said: str) -> str:
+        r = Result(command="pytest", status="failed", exit_code=1, counts_known=True, failed=1, failed_ids=["tests/test_app.py::test_main"],
+                   failures=[Failure("tests/test_app.py::test_main", message=said, excerpt=said, where="shop/app.py:12")])
+        found = diagnosis.diagnose(r, Verdict(passed=False, regressions=["tests/test_app.py::test_main"]), project_modules={"shop"}, ours={})
+        assert found.kind == "regression" and found.text.startswith("tests/test_app.py::test_main passed before your change.")
+        return found.text
+
+    assert "Now shop/app.py uses os without defining or importing it. Imports belong at the top of the file. Keep" in hint("NameError: name 'os' is not defined")
+    assert "Now" not in hint("AssertionError: assert 3 == 4"), "a wrong value has no certain cause"
+
+
 def test_progress_is_judged_by_the_tests_not_by_their_number() -> None:
     a, b, c = (("t.py::a", "x"), ("t.py::b", "x"), ("t.py::c", "x"))
     assert diagnosis.progress(result(a), result(a, b)) == "better"

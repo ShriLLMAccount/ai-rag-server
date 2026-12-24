@@ -1,0 +1,988 @@
+[
+ {
+  "id": "d-01",
+  "state": "COMPLETED",
+  "level": "partial",
+  "tests_passed": true,
+  "strategy": "standard",
+  "requests": 2,
+  "input": 2493,
+  "largest": 1286,
+  "by_role": {
+   "acceptance_author": [
+    1286
+   ],
+   "implementer": [
+    1207
+   ]
+  },
+  "by_part": {
+   "earlier answers": 0,
+   "file": 720,
+   "request": 84,
+   "requests": 1,
+   "step": 11,
+   "system": 393
+  },
+  "test_runs": 3,
+  "tests": {
+   "tests/test_acceptance_district_championship_two.py::test_r2_same_time_gives_same_place": "right"
+  },
+  "requirements": {
+   "R2": [
+    "right"
+   ],
+   "R3": []
+  },
+  "output": null
+ },
+ {
+  "id": "d-02",
+  "state": "COMPLETED",
+  "level": "verified",
+  "tests_passed": true,
+  "strategy": "standard",
+  "requests": 2,
+  "input": 2221,
+  "largest": 1151,
+  "by_role": {
+   "acceptance_author": [
+    1151
+   ],
+   "implementer": [
+    1070
+   ]
+  },
+  "by_part": {
+   "earlier answers": 0,
+   "file": 1168,
+   "request": 192,
+   "requests": 2,
+   "step": 41,
+   "system": 860
+  },
+  "test_runs": 3,
+  "tests": {
+   "tests/test_acceptance_add_function_longest.py::test_r1_function_exists": "right",
+   "tests/test_acceptance_add_function_longest.py::test_r2_empty_list": "right",
+   "tests/test_acceptance_add_function_longest.py::test_r3_example": "right",
+   "tests/test_acceptance_add_function_longest.py::test_r4_unsorted_journal": "right",
+   "tests/test_acceptance_add_function_longest.py::test_r5_zero_days": "right"
+  },
+  "requirements": {
+   "R1": [
+    "right"
+   ],
+   "R2": [
+    "right"
+   ],
+   "R3": [
+    "right"
+   ],
+   "R4": [
+    "right"
+   ],
+   "R5": [
+    "right"
+   ]
+  },
+  "output": 476
+ },
+ {
+  "id": "d-03",
+  "state": "COMPLETED",
+  "level": "failed",
+  "tests_passed": false,
+  "strategy": "standard",
+  "requests": 2,
+  "input": 3026,
+  "largest": 1553,
+  "by_role": {
+   "acceptance_author": [
+    1473
+   ],
+   "implementer": [
+    1553
+   ]
+  },
+  "by_part": {
+   "earlier answers": 0,
+   "file": 1437,
+   "overview": 27,
+   "request": 496,
+   "requests": 2,
+   "step": 45,
+   "system": 979
+  },
+  "test_runs": 3,
+  "tests": {
+   "tests/test_acceptance_run_greenhouse_controller.py::test_r3_load_settings_with_environ": "right",
+   "tests/test_acceptance_run_greenhouse_controller.py::test_r4_environment_variable_overrides_setting": "right",
+   "tests/test_acceptance_run_greenhouse_controller.py::test_r5_order_of_precedence": "right",
+   "tests/test_acceptance_run_greenhouse_controller.py::test_r6_types_preserved": "right",
+   "tests/test_acceptance_run_greenhouse_controller.py::test_r7_empty_env_var_ignored": "right",
+   "tests/test_acceptance_run_greenhouse_controller.py::test_r8_night_mode_values": "right",
+   "tests/test_acceptance_run_greenhouse_controller.py::test_r10_main_uses_real_environ": "wrong"
+  },
+  "requirements": {
+   "R1": [],
+   "R2": [],
+   "R3": [
+    "right"
+   ],
+   "R4": [
+    "right"
+   ],
+   "R5": [
+    "right"
+   ],
+   "R6": [
+    "right"
+   ],
+   "R7": [
+    "right"
+   ],
+   "R8": [
+    "right"
+   ],
+   "R9": [],
+   "R10": [
+    "wrong"
+   ]
+  },
+  "output": 676
+ },
+ {
+  "id": "d-04",
+  "state": "COMPLETED",
+  "level": "failed",
+  "tests_passed": false,
+  "strategy": "standard",
+  "requests": 3,
+  "input": 4342,
+  "largest": 1521,
+  "by_role": {
+   "planner": [
+    1348
+   ],
+   "acceptance_author": [
+    1521
+   ],
+   "implementer": [
+    1473
+   ]
+  },
+  "by_part": {
+   "criteria": 183,
+   "earlier answers": 0,
+   "file": 2292,
+   "instruction": 18,
+   "overview": 21,
+   "request": 595,
+   "requests": 3,
+   "step": 86,
+   "system": 1248
+  },
+  "test_runs": 3,
+  "tests": {
+   "tests/test_acceptance_half_applications_drone.py::test_r1_height_120_open_zone": "useless",
+   "tests/test_acceptance_half_applications_drone.py::test_r1_height_51_airport_zone": "right",
+   "tests/test_acceptance_half_applications_drone.py::test_r2_empty_list": "right",
+   "tests/test_acceptance_half_applications_drone.py::test_r3_height_1_to_120": "useless",
+   "tests/test_acceptance_half_applications_drone.py::test_r3_height_120_airport": "wrong",
+   "tests/test_acceptance_half_applications_drone.py::test_r4_height_50_airport_zone": "useless",
+   "tests/test_acceptance_half_applications_drone.py::test_r5_weight_0": "right",
+   "tests/test_acceptance_half_applications_drone.py::test_r5_weight_25": "right",
+   "tests/test_acceptance_half_applications_drone.py::test_r6_phone_needed_for_2kg": "useless",
+   "tests/test_acceptance_half_applications_drone.py::test_r6_phone_not_needed_for_less_than_2kg": "wrong",
+   "tests/test_acceptance_half_applications_drone.py::test_r7_end_before_start": "right",
+   "tests/test_acceptance_half_applications_drone.py::test_r8_all_fields_filled": "useless",
+   "tests/test_acceptance_half_applications_drone.py::test_r9_returns_wrong_field_names": "useless",
+   "tests/test_acceptance_half_applications_drone.py::test_r10_order_of_fields": "useless",
+   "tests/test_acceptance_half_applications_drone.py::test_r11_airport_zone_51_metres": "right",
+   "tests/test_acceptance_half_applications_drone.py::test_r12_phone_needed_for_2kg": "useless",
+   "tests/test_acceptance_half_applications_drone.py::test_r13_multiple_mistakes": "right"
+  },
+  "requirements": {
+   "R1": [
+    "right",
+    "useless"
+   ],
+   "R2": [
+    "right"
+   ],
+   "R3": [
+    "useless",
+    "wrong"
+   ],
+   "R4": [
+    "useless"
+   ],
+   "R5": [
+    "right"
+   ],
+   "R6": [
+    "useless",
+    "wrong"
+   ],
+   "R7": [
+    "right"
+   ],
+   "R8": [
+    "useless"
+   ],
+   "R9": [
+    "useless"
+   ],
+   "R10": [
+    "useless"
+   ],
+   "R11": [
+    "right"
+   ],
+   "R12": [
+    "useless"
+   ],
+   "R13": [
+    "right"
+   ]
+  },
+  "output": 1807
+ },
+ {
+  "id": "d-05",
+  "state": "COMPLETED",
+  "level": "partial",
+  "tests_passed": true,
+  "strategy": "standard",
+  "requests": 2,
+  "input": 2197,
+  "largest": 1140,
+  "by_role": {
+   "acceptance_author": [
+    1140
+   ],
+   "implementer": [
+    1057
+   ]
+  },
+  "by_part": {
+   "earlier answers": 0,
+   "file": 970,
+   "request": 407,
+   "requests": 2,
+   "step": 45,
+   "system": 891
+  },
+  "test_runs": 3,
+  "tests": {
+   "tests/test_acceptance_treasurer_our_allotment.py::test_r2_split_bill": "useless",
+   "tests/test_acceptance_treasurer_our_allotment.py::test_r3_rounding": "useless",
+   "tests/test_acceptance_treasurer_our_allotment.py::test_r4_half_cent_rounding": "useless",
+   "tests/test_acceptance_treasurer_our_allotment.py::test_r5_total_amounts": "useless",
+   "tests/test_acceptance_treasurer_our_allotment.py::test_r6_highest_usage": "useless",
+   "tests/test_acceptance_treasurer_our_allotment.py::test_r7_no_usage": "right",
+   "tests/test_acceptance_treasurer_our_allotment.py::test_r5_total_amounts_not_equal": "useless",
+   "tests/test_acceptance_treasurer_our_allotment.py::test_r6_alphabetical_order": "useless",
+   "tests/test_acceptance_treasurer_our_allotment.py::test_r7_zero_usage": "right",
+   "tests/test_acceptance_treasurer_our_allotment.py::test_r6_same_usage": "useless"
+  },
+  "requirements": {
+   "R2": [
+    "useless"
+   ],
+   "R3": [
+    "useless"
+   ],
+   "R4": [
+    "useless"
+   ],
+   "R5": [
+    "useless"
+   ],
+   "R6": [
+    "useless"
+   ],
+   "R7": [
+    "right"
+   ]
+  },
+  "output": 846
+ },
+ {
+  "id": "d-06",
+  "state": "COMPLETED",
+  "level": "failed",
+  "tests_passed": false,
+  "strategy": "standard",
+  "requests": 2,
+  "input": 3033,
+  "largest": 1559,
+  "by_role": {
+   "acceptance_author": [
+    1559
+   ],
+   "implementer": [
+    1474
+   ]
+  },
+  "by_part": {
+   "earlier answers": 0,
+   "file": 1646,
+   "request": 511,
+   "requests": 2,
+   "step": 46,
+   "system": 856
+  },
+  "test_runs": 3,
+  "tests": {
+   "tests/test_acceptance_problem_seed_bank.py::test_r1_move_lots_all_or_nothing": "right",
+   "tests/test_acceptance_problem_seed_bank.py::test_r2_move_lots_all_or_nothing": "right",
+   "tests/test_acceptance_problem_seed_bank.py::test_r4_unknown_lots_numbers": "wrong",
+   "tests/test_acceptance_problem_seed_bank.py::test_r5_vault_capacity": "useless",
+   "tests/test_acceptance_problem_seed_bank.py::test_r6_vault_full": "wrong",
+   "tests/test_acceptance_problem_seed_bank.py::test_r8_existing_lots": "wrong",
+   "tests/test_acceptance_problem_seed_bank.py::test_r9_scanner_reads_twice": "right",
+   "tests/test_acceptance_problem_seed_bank.py::test_r10_unique_numbers": "right",
+   "tests/test_acceptance_problem_seed_bank.py::test_r11_return_number_moved": "useless",
+   "tests/test_acceptance_problem_seed_bank.py::test_r2_and_r3_error_handling": "right"
+  },
+  "requirements": {
+   "R1": [
+    "right"
+   ],
+   "R2": [
+    "right"
+   ],
+   "R3": [],
+   "R4": [
+    "wrong"
+   ],
+   "R5": [
+    "useless"
+   ],
+   "R6": [
+    "wrong"
+   ],
+   "R7": [],
+   "R8": [
+    "wrong"
+   ],
+   "R9": [
+    "right"
+   ],
+   "R10": [
+    "right"
+   ],
+   "R11": [
+    "useless"
+   ]
+  },
+  "output": 3000
+ },
+ {
+  "id": "d-07",
+  "state": "COMPLETED",
+  "level": "failed",
+  "tests_passed": false,
+  "strategy": "standard",
+  "requests": 2,
+  "input": 3155,
+  "largest": 1622,
+  "by_role": {
+   "acceptance_author": [
+    1533
+   ],
+   "implementer": [
+    1622
+   ]
+  },
+  "by_part": {
+   "earlier answers": 0,
+   "file": 1720,
+   "overview": 23,
+   "request": 477,
+   "requests": 2,
+   "step": 47,
+   "system": 1057
+  },
+  "test_runs": 3,
+  "tests": {
+   "tests/test_acceptance_get_episodes_answers.py::test_r1_all_episodes": "useless",
+   "tests/test_acceptance_get_episodes_answers.py::test_r2_pages": "right",
+   "tests/test_acceptance_get_episodes_answers.py::test_r3_page_size_params": "right",
+   "tests/test_acceptance_get_episodes_answers.py::test_r4_large_size": "wrong",
+   "tests/test_acceptance_get_episodes_answers.py::test_r5_total_pages_fields": "right",
+   "tests/test_acceptance_get_episodes_answers.py::test_r6_filter_show": "right",
+   "tests/test_acceptance_get_episodes_answers.py::test_r7_invalid_page_size": "right",
+   "tests/test_acceptance_get_episodes_answers.py::test_r8_page_out_of_range": "right",
+   "tests/test_acceptance_get_episodes_answers.py::test_r9_show_endpoint_same_params": "useless"
+  },
+  "requirements": {
+   "R1": [
+    "useless"
+   ],
+   "R2": [
+    "right"
+   ],
+   "R3": [
+    "right"
+   ],
+   "R4": [
+    "wrong"
+   ],
+   "R5": [
+    "right"
+   ],
+   "R6": [
+    "right"
+   ],
+   "R7": [
+    "right"
+   ],
+   "R8": [
+    "right"
+   ],
+   "R9": [
+    "useless"
+   ]
+  },
+  "output": 812
+ },
+ {
+  "id": "d-08",
+  "state": "COMPLETED",
+  "level": "unverified",
+  "tests_passed": true,
+  "strategy": "standard",
+  "requests": 1,
+  "input": 1401,
+  "largest": 1401,
+  "by_role": {
+   "documenter": [
+    1401
+   ]
+  },
+  "by_part": {
+   "earlier answers": 0,
+   "file": 915,
+   "request": 99,
+   "requests": 1,
+   "step": 11,
+   "system": 376
+  },
+  "test_runs": 2,
+  "tests": {},
+  "requirements": {},
+  "output": null
+ },
+ {
+  "id": "d-09",
+  "state": "COMPLETED",
+  "level": "partial",
+  "tests_passed": true,
+  "strategy": "standard",
+  "requests": 3,
+  "input": 4764,
+  "largest": 2076,
+  "by_role": {
+   "acceptance_author": [
+    1385,
+    2076
+   ],
+   "implementer": [
+    1303
+   ]
+  },
+  "by_part": {
+   "earlier answers": 784,
+   "file": 2342,
+   "request": 593,
+   "requests": 3,
+   "step": 79,
+   "system": 1369
+  },
+  "test_runs": 3,
+  "tests": {
+   "tests/test_acceptance_programme_stage_recording.py::test_r2_clock_function_exists": "right",
+   "tests/test_acceptance_programme_stage_recording.py::test_r3_programme_uses_clock": "useless",
+   "tests/test_acceptance_programme_stage_recording.py::test_r3_recording_uses_clock": "useless",
+   "tests/test_acceptance_programme_stage_recording.py::test_r3_stage_plan_uses_clock": "useless",
+   "tests/test_acceptance_programme_stage_recording.py::test_r3_clock_with_seconds": "right",
+   "tests/test_acceptance_programme_stage_recording.py::test_r4_clock_with_optional_parameter": "right"
+  },
+  "requirements": {
+   "R1": [],
+   "R2": [
+    "right"
+   ],
+   "R3": [
+    "right",
+    "useless"
+   ],
+   "R4": [
+    "right"
+   ],
+   "R6": [],
+   "R7": []
+  },
+  "output": 3759
+ },
+ {
+  "id": "d-10",
+  "state": "COMPLETED",
+  "level": "failed",
+  "tests_passed": false,
+  "strategy": "standard",
+  "requests": 3,
+  "input": 5811,
+  "largest": 2095,
+  "by_role": {
+   "planner": [
+    1679
+   ],
+   "acceptance_author": [
+    2095
+   ],
+   "implementer": [
+    2037
+   ]
+  },
+  "by_part": {
+   "earlier answers": 0,
+   "file": 3058,
+   "instruction": 18,
+   "overview": 24,
+   "points": 153,
+   "request": 93,
+   "requests": 3,
+   "spec": 1188,
+   "step": 105,
+   "system": 1213
+  },
+  "test_runs": 3,
+  "tests": {
+   "tests/test_acceptance_implement_imported_specification.py::test_r4_wait_method": "wrong",
+   "tests/test_acceptance_implement_imported_specification.py::test_r5_only_in_work_can_wait": "right",
+   "tests/test_acceptance_implement_imported_specification.py::test_r6_wait_raises_wrong_status": "right",
+   "tests/test_acceptance_implement_imported_specification.py::test_r8_value_error_on_empty_part": "wrong",
+   "tests/test_acceptance_implement_imported_specification.py::test_r9_resume_resets_fields": "wrong",
+   "tests/test_acceptance_implement_imported_specification.py::test_r14_waiting_counts_as_open": "useless",
+   "tests/test_acceptance_implement_imported_specification.py::test_r15_late_parts_function_exists": "wrong"
+  },
+  "requirements": {
+   "R1": [],
+   "R3": [],
+   "R4": [
+    "wrong"
+   ],
+   "R5": [
+    "right"
+   ],
+   "R6": [
+    "right"
+   ],
+   "R7": [],
+   "R8": [
+    "wrong"
+   ],
+   "R9": [
+    "wrong"
+   ],
+   "R10": [],
+   "R11": [],
+   "R12": [],
+   "R13": [],
+   "R14": [
+    "useless"
+   ],
+   "R15": [
+    "wrong"
+   ],
+   "R16": []
+  },
+  "output": 1060
+ },
+ {
+  "id": "d-11",
+  "state": "COMPLETED",
+  "level": "failed",
+  "tests_passed": false,
+  "strategy": "standard",
+  "requests": 2,
+  "input": 3052,
+  "largest": 1568,
+  "by_role": {
+   "acceptance_author": [
+    1568
+   ],
+   "implementer": [
+    1484
+   ]
+  },
+  "by_part": {
+   "earlier answers": 0,
+   "file": 1770,
+   "request": 426,
+   "requests": 2,
+   "step": 44,
+   "system": 841
+  },
+  "test_runs": 3,
+  "tests": {
+   "tests/test_acceptance_our_contract_weather.py::test_r1_morning_mail_calls_correct_number_of_requests": "wrong",
+   "tests/test_acceptance_our_contract_weather.py::test_r2_fetch_many_allows_up_to_20_places": "useless",
+   "tests/test_acceptance_our_contract_weather.py::test_r3_request_count_is_rounded_up": "wrong",
+   "tests/test_acceptance_our_contract_weather.py::test_r4_request_count_for_ranges": "wrong",
+   "tests/test_acceptance_our_contract_weather.py::test_r5_bulleton_and_frost_warnings_also_respect_limits": "wrong",
+   "tests/test_acceptance_our_contract_weather.py::test_r6_duplicate_places_are_not_fetched_twice": "wrong",
+   "tests/test_acceptance_our_contract_weather.py::test_r7_duplicate_places_appear_twice_in_text": "useless",
+   "tests/test_acceptance_our_contract_weather.py::test_r8_no_requests_when_empty_list": "wrong",
+   "tests/test_acceptance_our_contract_weather.py::test_r9_no_change_in_text_for_unknown_place": "wrong",
+   "tests/test_acceptance_our_contract_weather.py::test_r1_fetches_multiple_times_if_needed": "wrong",
+   "tests/test_acceptance_our_contract_weather.py::test_r2_fetch_many_raises_on_invalid_count": "useless",
+   "tests/test_acceptance_our_contract_weather.py::test_r3_fetch_many_returns_correct_number_of_results": "useless",
+   "tests/test_acceptance_our_contract_weather.py::test_r4_fetch_many_returns_correct_number_of_requests": "wrong",
+   "tests/test_acceptance_our_contract_weather.py::test_r5_fetch_many_with_different_functions": "wrong",
+   "tests/test_acceptance_our_contract_weather.py::test_r6_fetch_many_handles_duplicates": "useless",
+   "tests/test_acceptance_our_contract_weather.py::test_r7_fetch_many_preserves_ordering": "useless",
+   "tests/test_acceptance_our_contract_weather.py::test_r8_fetch_many_handles_empty_list": "wrong",
+   "tests/test_acceptance_our_contract_weather.py::test_r9_fetch_many_handles_missing_data": "useless"
+  },
+  "requirements": {
+   "R1": [
+    "wrong"
+   ],
+   "R2": [
+    "useless"
+   ],
+   "R3": [
+    "useless",
+    "wrong"
+   ],
+   "R4": [
+    "wrong"
+   ],
+   "R5": [
+    "wrong"
+   ],
+   "R6": [
+    "useless",
+    "wrong"
+   ],
+   "R7": [
+    "useless"
+   ],
+   "R8": [
+    "wrong"
+   ],
+   "R9": [
+    "useless",
+    "wrong"
+   ]
+  },
+  "output": 3000
+ },
+ {
+  "id": "d-12",
+  "state": "COMPLETED",
+  "level": "unverified",
+  "tests_passed": true,
+  "strategy": "standard",
+  "requests": 2,
+  "input": 2111,
+  "largest": 1063,
+  "by_role": {
+   "acceptance_author": [
+    1063
+   ],
+   "implementer": [
+    1048
+   ]
+  },
+  "by_part": {
+   "earlier answers": 0,
+   "file": 1162,
+   "request": 96,
+   "requests": 2,
+   "step": 38,
+   "system": 883
+  },
+  "test_runs": 3,
+  "tests": {
+   "tests/test_acceptance_timekeepers_forest_run.py::test_r1_start_list_has_correct_columns": "useless",
+   "tests/test_acceptance_timekeepers_forest_run.py::test_r2_empty_list": "useless"
+  },
+  "requirements": {
+   "R1": [
+    "useless"
+   ],
+   "R2": [
+    "useless"
+   ]
+  },
+  "output": 522
+ },
+ {
+  "id": "d-13",
+  "state": "COMPLETED",
+  "level": "empty",
+  "tests_passed": false,
+  "strategy": "standard",
+  "requests": 6,
+  "input": 6499,
+  "largest": 1372,
+  "by_role": {
+   "acceptance_author": [
+    1051,
+    1372,
+    1051
+   ],
+   "implementer": [
+    974,
+    1014,
+    1037
+   ]
+  },
+  "by_part": {
+   "earlier answers": 457,
+   "file": 3058,
+   "request": 421,
+   "requests": 6,
+   "step": 117,
+   "system": 2635
+  },
+  "test_runs": 1,
+  "tests": {},
+  "requirements": {
+   "R1": [],
+   "R2": [],
+   "R3": [],
+   "R4": []
+  },
+  "output": 844
+ },
+ {
+  "id": "d-14",
+  "state": "COMPLETED",
+  "level": "partial",
+  "tests_passed": true,
+  "strategy": "standard",
+  "requests": 2,
+  "input": 3249,
+  "largest": 1664,
+  "by_role": {
+   "acceptance_author": [
+    1585
+   ],
+   "implementer": [
+    1664
+   ]
+  },
+  "by_part": {
+   "earlier answers": 0,
+   "file": 1451,
+   "overview": 22,
+   "request": 858,
+   "requests": 2,
+   "step": 57,
+   "system": 1056
+  },
+  "test_runs": 3,
+  "tests": {
+   "tests/test_acceptance_measuring_stakes_glacier.py::test_r1_new_format": "right",
+   "tests/test_acceptance_measuring_stakes_glacier.py::test_r2_version_field": "right",
+   "tests/test_acceptance_measuring_stakes_glacier.py::test_r4_add_observer_parameter": "right",
+   "tests/test_acceptance_measuring_stakes_glacier.py::test_r5_cm_to_mm_conversion": "right",
+   "tests/test_acceptance_measuring_stakes_glacier.py::test_r6_readings_method": "right",
+   "tests/test_acceptance_measuring_stakes_glacier.py::test_r7_series_method_unchanged": "right",
+   "tests/test_acceptance_measuring_stakes_glacier.py::test_r8_load_old_format": "right",
+   "tests/test_acceptance_measuring_stakes_glacier.py::test_r9_default_empty_observer": "right",
+   "tests/test_acceptance_measuring_stakes_glacier.py::test_r10_save_new_format": "right",
+   "tests/test_acceptance_measuring_stakes_glacier.py::test_r13_save_temporary_file": "right",
+   "tests/test_acceptance_measuring_stakes_glacier.py::test_r14_os_replace": "right"
+  },
+  "requirements": {
+   "R1": [
+    "right"
+   ],
+   "R2": [
+    "right"
+   ],
+   "R3": [],
+   "R4": [
+    "right"
+   ],
+   "R5": [
+    "right"
+   ],
+   "R6": [
+    "right"
+   ],
+   "R7": [
+    "right"
+   ],
+   "R8": [
+    "right"
+   ],
+   "R9": [
+    "right"
+   ],
+   "R10": [
+    "right"
+   ],
+   "R11": [],
+   "R12": [],
+   "R13": [
+    "right"
+   ],
+   "R14": [
+    "right"
+   ],
+   "R15": []
+  },
+  "output": 1458
+ },
+ {
+  "id": "d-15",
+  "state": "COMPLETED",
+  "level": "partial",
+  "tests_passed": true,
+  "strategy": "standard",
+  "requests": 3,
+  "input": 7750,
+  "largest": 3006,
+  "by_role": {
+   "acceptance_author": [
+    2316,
+    3006
+   ],
+   "implementer": [
+    2428
+   ]
+  },
+  "by_part": {
+   "earlier answers": 782,
+   "file": 5003,
+   "overview": 195,
+   "request": 780,
+   "requests": 3,
+   "step": 84,
+   "system": 1508
+  },
+  "test_runs": 3,
+  "tests": {
+   "tests/test_acceptance_council_has_passed.py::test_r1_old_bylaw_still_works": "useless",
+   "tests/test_acceptance_council_has_passed.py::test_r2_new_limit": "right",
+   "tests/test_acceptance_council_has_passed.py::test_r3_ye_protected_from_30": "right",
+   "tests/test_acceptance_council_has_passed.py::test_r4_fruit_trees_unaffected": "useless",
+   "tests/test_acceptance_council_has_passed.py::test_r5_limits_used": "right",
+   "tests/test_acceptance_council_has_passed.py::test_r6_letter_refers_correct_limit": "right",
+   "tests/test_acceptance_council_has_passed.py::test_r7_correct_limit_per_tree": "right"
+  },
+  "requirements": {
+   "R1": [
+    "useless"
+   ],
+   "R2": [
+    "right"
+   ],
+   "R3": [
+    "right"
+   ],
+   "R4": [
+    "useless"
+   ],
+   "R5": [
+    "right"
+   ],
+   "R6": [
+    "right"
+   ],
+   "R7": [
+    "right"
+   ],
+   "R9": [],
+   "R10": []
+  },
+  "output": 1605
+ },
+ {
+  "id": "d-16",
+  "state": "COMPLETED",
+  "level": "failed",
+  "tests_passed": false,
+  "strategy": "standard",
+  "requests": 1,
+  "input": 3286,
+  "largest": 3286,
+  "by_role": {
+   "test_author": [
+    3286
+   ]
+  },
+  "by_part": {
+   "earlier answers": 0,
+   "file": 2368,
+   "overview": 196,
+   "request": 206,
+   "requests": 1,
+   "step": 11,
+   "system": 505
+  },
+  "test_runs": 2,
+  "tests": {},
+  "requirements": {},
+  "output": null
+ },
+ {
+  "id": "d-17",
+  "state": "COMPLETED",
+  "level": "failed",
+  "tests_passed": false,
+  "strategy": "standard",
+  "requests": 2,
+  "input": 6082,
+  "largest": 3990,
+  "by_role": {
+   "acceptance_author": [
+    2092
+   ],
+   "implementer": [
+    3990
+   ]
+  },
+  "by_part": {
+   "earlier answers": 0,
+   "file": 4717,
+   "overview": 196,
+   "request": 231,
+   "requests": 2,
+   "step": 41,
+   "system": 1008,
+   "test_result": 155
+  },
+  "test_runs": 3,
+  "tests": {
+   "tests/test_acceptance_since_last_update.py::test_r2_december": "wrong",
+   "tests/test_acceptance_since_last_update.py::test_r3_correct_behavior": "wrong",
+   "tests/test_acceptance_since_last_update.py::test_r4_inspection_logic": "wrong",
+   "tests/test_acceptance_since_last_update.py::test_r5_general_fix": "wrong"
+  },
+  "requirements": {
+   "R2": [
+    "wrong"
+   ],
+   "R3": [
+    "wrong"
+   ],
+   "R4": [
+    "wrong"
+   ],
+   "R5": [
+    "wrong"
+   ]
+  },
+  "output": 811
+ }
+]

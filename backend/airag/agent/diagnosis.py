@@ -75,7 +75,10 @@ def diagnose(result: Result, verdict: Verdict, *, project_modules: set[str], our
         return Finding("test", f"{_id(broken[0].test)} does not work by itself.", "recheck", sorted({ours[f.test] for f in broken}), _quote(broken[0]))
     if verdict.regressions:
         first = next((f for f in result.failures if f.test in verdict.regressions), None)
-        return Finding("regression", f"{', '.join(_id(t) for t in verdict.regressions[:3])} passed before your change. Keep that behaviour and still do what the task asks for.",
+        # the cause belongs to it where it is certain: "passed before" alone does not tell that only an import is missing
+        kind, what = _kind(first) if first else ("", "")
+        cause = f" Now {what}" if kind in ("import", "syntax", "signature") else ""
+        return Finding("regression", f"{', '.join(_id(t) for t in verdict.regressions[:3])} passed before your change.{cause} Keep that behaviour and still do what the task asks for.",
                        quote=_quote(first) if first else "")
     if not result.failures:
         return Finding("nothing", "No test ran.")
@@ -97,7 +100,7 @@ def _kind(f: Failure) -> tuple[str, str]:
     if m := _HAS.search(said):
         return "import", f"{m[2]} is missing in {m[1]}. The task says how it has to be called and where it belongs."
     if m := _UNDEFINED.search(said):
-        return ("import", f"the test uses {m[1]}, which is not defined.") if in_test else ("import", f"{path} uses {m[1]} without defining or importing it.")
+        return ("import", f"the test uses {m[1]}, which is not defined.") if in_test else ("import", f"{path} uses {m[1]} without defining or importing it. Imports belong at the top of the file.")
     if _CALL.search(said):
         return "signature", "the call does not fit the function."
     if _RAISE.search(said):
