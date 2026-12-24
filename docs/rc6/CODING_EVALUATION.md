@@ -23,6 +23,16 @@ the same script with the same model, server, window (12,000 tokens), limit for a
 
 **The single request** is one question to the same model with the same general rules and format, the task, and as many files as fit (the others are listed by name); no tests, no correction.
 
+**Models**, all on 4 processor cores with llama.cpp, all from another family, none trained or changed for this:
+
+| Model | Size | Use here |
+|---|---|---|
+| gpt-oss 20B, `MXFP4` | 12.1 GB, about 7 tokens per second | the strong model; its server runs with "reasoning effort: low" for every version that is compared |
+| Granite 4.1 3B, `Q4_K_M` | 2.1 GB, about 6 to 8 tokens per second | the small model, the same file as in the measurements of RC5 |
+| Qwen3-Coder 30B-A3B, `Q2_K` | 11.3 GB, 3 to 7 tokens per second | only development tasks. We compressed it ourselves from 32 GB so that it fits, and it loses too much by that |
+
+The strong model was changed from Qwen3-Coder to gpt-oss after three development tasks and before any held-out task.
+
 | Word | Meaning |
 |---|---|
 | solved | the hidden tests of all required points and the project's original tests pass. A point that the task calls optional is counted on its own |

@@ -74,6 +74,7 @@ Used for the RC6 measurements: Granite 4.1 3B as above, and
 | Item | Licence | Notes |
 |---|---|---|
 | Qwen3-Coder 30B-A3B Instruct `Q8_0` GGUF (`ai/qwen3-coder:30b-a3b-q8_0`, layer `sha256:4ff1cff60780…`), reduced on the machine to `Q2_K` with `llama-quantize` so that it fits into 16 GB | Apache-2.0 | 32.5 GB downloaded, 11.3 GB used; neither is in the repository. `Q2_K` of a file that was already `Q8_0` loses quality; numbers for it say nothing about the original model |
+| gpt-oss 20B `MXFP4` GGUF (`ai/gpt-oss:20B-MXFP4`, layer `sha256:be37a636aca0…`) | Apache-2.0 (licence layer of the OCI manifest, read) | 12.1 GB, not in the repository. `MXFP4` is the form in which the maker publishes the weights |
 
 Model weights are **never** committed (`*.gguf` is git-ignored) and not redistributed. Models named in the notebook
 catalogue (Qwen2.5-Coder, Qwen2.5, Qwen3-Coder, DeepSeek-Coder-V2-Lite) carry their own licences: Qwen2.5-Coder 1.5B/7B/14B/32B
