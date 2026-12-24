@@ -177,7 +177,8 @@ class ProjectMemory:
         return r["text"][len(TESTS_RUN_WITH) :].strip() if r else ""
 
     def select(self, project_id: str, about: str, budget_tokens: int) -> list[dict[str, Any]]:
-        """Trusted, current entries for one request: conventions and requirements first, then what shares words with ``about``."""
+        """Trusted, current entries for one request: conventions and requirements first, then what shares words with ``about``.
+        What the application noted itself has to share words: there can be much of it, and most of it is about something else."""
         want = _words(about)
         rows = [
             dict(r)
@@ -189,6 +190,10 @@ class ProjectMemory:
 
         def score(e: dict[str, Any]) -> float:
             words = _words(e["text"])
+            if e["created_by"] == "app" and e["kind"] in ("requirement", "decision"):
+                named = _words(" ".join(re.findall(r"`([^`]+)`", e["text"])))
+                if not named & want and len(words & want) < 2:
+                    return 0.0
             return {"convention": 2.0, "requirement": 1.5, "limitation": 1.0, "decision": 1.0}.get(
                 e["kind"], 0.0
             ) + 4 * len(words & want) / (1 + len(words)) ** 0.5

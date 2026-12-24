@@ -21,13 +21,18 @@ import asyncio
 import inspect
 import json
 import logging
+import math
 import os
+import random
+import re
 import resource
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
+from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -439,41 +444,151 @@ def run(a: argparse.Namespace) -> int:
 
 
 # -- table ----------------------------------------------------------------------------------------------------------------
+def says_complete(r: dict[str, Any]) -> bool:
+    """Does the application tell the user that the task is done and checked? RC6 has a level for it; RC5 said "the tests pass"."""
+    return r["level"] == "verified" if r.get("level") else bool(r["claims_verified"])
+
+
+def _words(text: str) -> set[str]:
+    return set(re.findall(r"\w+", text.lower()))
+
+
+def same_passage(a: str, b: str) -> bool:
+    """Two quotations of one text that mean the same passage, or one a part of the other."""
+    x, y = _words(a), _words(b)
+    return bool(x and y) and len(x & y) >= 0.7 * min(len(x), len(y))
+
+
+def points(r: dict[str, Any]) -> dict[str, int]:
+    """What the application says about single requirements, against the hidden tests of the requirements of the benchmark.
+
+    A statement "verified" counts as wrong if any requirement whose passage it shares is not met. That is strict: a passage can hold
+    two statements of which only the other one is not met."""
+    wanted, held = r.get("wanted") or {}, r["held"]
+    out = {"wanted": len(held), "met": sum(held.values()), "recognised": 0, "verified": 0, "verified, but not met": 0, "met, but not verified": 0}
+    if not r.get("claims"):
+        return out
+    shared = {c["key"]: [w for w, q in wanted.items() if w in held and same_passage(c["quote"], q)] for c in r["claims"]}
+    out["recognised"] = len({w for ws in shared.values() for w in ws})
+    for c in r["claims"]:
+        if c["state"] == "verified" and shared[c["key"]]:
+            out["verified"] += 1
+            out["verified, but not met"] += not all(held[w] for w in shared[c["key"]])
+    sure = {w for c in r["claims"] if c["state"] == "verified" for w in shared[c["key"]]}
+    out["met, but not verified"] = sum(ok and w not in sure for w, ok in held.items())
+    return out
+
+
+def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
+    """95 % interval of a proportion; also usable for few tasks and for 0 of n."""
+    if not n:
+        return 0.0, 1.0
+    p, d = k / n, 1 + z * z / n
+    mid, half = (p + z * z / (2 * n)) / d, z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / d
+    return max(0.0, mid - half), min(1.0, mid + half)
+
+
+def share(k: int, n: int) -> str:
+    lo, hi = wilson(k, n)
+    return f"{k} of {n} ({100 * lo:.0f}–{100 * hi:.0f} %)"
+
+
+def sign_test(better: int, worse: int) -> float:
+    """Exact two-sided test of the tasks on which two versions differ (McNemar)."""
+    n = better + worse
+    return min(1.0, 2 * sum(math.comb(n, i) for i in range(min(better, worse) + 1)) / 2**n) if n else 1.0
+
+
+def ratio(a: list[float], b: list[float], rounds: int = 4000) -> tuple[float, float, float]:
+    """Sum of ``a`` divided by the sum of ``b``, with a 95 % interval from drawing the tasks again (fixed seed)."""
+    rng, n = random.Random(6), len(a)  # noqa: S311 - reproducible statistics
+    drawn = []
+    for _ in range(rounds):
+        ids = [rng.randrange(n) for _ in range(n)]
+        drawn.append(sum(a[i] for i in ids) / (sum(b[i] for i in ids) or 1))
+    drawn.sort()
+    return sum(a) / (sum(b) or 1), drawn[int(0.025 * rounds)], drawn[int(0.975 * rounds) - 1]
+
+
 def summarise(rows: list[dict[str, Any]]) -> dict[str, Any]:
     n, solved = len(rows), [r for r in rows if r["outcome"] == "solved"]
     asks = [r for r in rows if r["expect"] == "ask"]
+    pts = [points(r) for r in rows]
 
     def mean(k: str) -> float:
         return round(sum(r[k] or 0 for r in rows) / n, 1)
 
-    return {
-        "tasks": n, "solved": len(solved), "solved without a correction": sum(r["repairs"] == 0 and not r["left_out"] for r in solved),
+    def total(k: str) -> int:
+        return sum(p[k] for p in pts)
+
+    levels = Counter(r["level"] for r in rows if r.get("level"))
+    says = [r for r in rows if says_complete(r)]
+    out = {
+        "tasks": n, "solved": share(len(solved), n), "solved without a correction": sum(r["repairs"] == 0 and not r["left_out"] for r in solved),
         "solved after a correction": sum(r["repairs"] > 0 and not r["left_out"] for r in solved),
         "solved, but a step was left out": sum(r["left_out"] > 0 for r in solved),
         "wrong result": sum(r["outcome"] == "wrong" for r in rows), "gave up or unusable": sum(r["outcome"] in ("gave up", "unusable answer") for r in rows),
-        "tests passed, but wrong": sum(r["claims_verified"] and r["outcome"] != "solved" for r in rows),
+        "requirements met": share(total("met"), total("wanted")),
+        "says that it is done and checked": len(says), "says so, but it is wrong": sum(r["outcome"] != "solved" for r in says),
+        "solved, but does not say so": sum(not says_complete(r) for r in solved),
         "change applied": sum(r["applied"] for r in rows), "own tests of the project fail afterwards": sum(not r["own"] for r in rows),
         "with unnecessary files": sum(bool(r["unnecessary"]) for r in rows),
         "with tests that were not asked for": sum(bool(r.get("extra_tests")) for r in rows), "refused answers": sum(len(r["refused_answers"]) for r in rows),
         "asked when it had to": f"{sum(r['asked'] > 0 for r in asks)} of {len(asks)}", "asked without need": sum(r["asked"] > 0 for r in rows if r["expect"] != "ask"),
         "requests (mean)": mean("requests"), "input tokens (mean)": mean("input_tokens"), "output tokens (mean)": mean("output_tokens"),
+        "input tokens for each solved task": round(sum(r["input_tokens"] or 0 for r in rows) / len(solved)) if solved else "–",
         "test runs (mean)": mean("executions"), "minutes (mean)": round(mean("seconds") / 60, 1), "peak memory MB": max(r["peak_mb"] for r in rows),
     }
+    if levels:
+        out |= {f"level: {k}": v for k, v in sorted(levels.items())}
+        out |= {"requirements recognised": f"{total('recognised')} of {total('wanted')}", "single requirements called verified": total("verified"),
+                "of them not met": total("verified, but not met"), "met, but not called verified": total("met, but not verified")}
+    return out
 
 
-def table(files: list[str], as_json: str) -> int:
+def compare(a: list[dict[str, Any]], b: list[dict[str, Any]]) -> dict[str, str]:
+    """``b`` against ``a`` on the same tasks."""
+    first, second = {r["id"]: r for r in a}, {r["id"]: r for r in b}
+    ids = sorted(first)
+
+    def pair(name: str, yes: Callable[[dict[str, Any]], bool]) -> str:
+        more = sum(yes(second[i]) and not yes(first[i]) for i in ids)
+        less = sum(yes(first[i]) and not yes(second[i]) for i in ids)
+        return f"{more} more, {less} fewer, p = {sign_test(more, less):.2f}"
+
+    out = {"solved": pair("solved", lambda r: r["outcome"] == "solved"),
+           "says that it is done, but it is wrong": pair("claims", lambda r: says_complete(r) and r["outcome"] != "solved")}
+    for k in ("input_tokens", "output_tokens", "requests", "seconds"):
+        mid, lo, hi = ratio([second[i][k] or 0 for i in ids], [first[i][k] or 0 for i in ids])
+        out[k.replace("_", " ")] = f"{100 * mid:.0f} % ({100 * lo:.0f}–{100 * hi:.0f} %)"
+    return out
+
+
+def table(files: list[str], as_json: str, *, summary_only: bool = False) -> int:
     all_rows = {f: [json.loads(line) for line in Path(f).read_text().splitlines()] for f in files}
     common = set.intersection(*({r["id"] for r in rows} for rows in all_rows.values()))
-    sums = {f: summarise([r for r in rows if r["id"] in common]) for f, rows in all_rows.items()}
-    print("| | " + " | ".join(Path(f).stem for f in files) + " |\n|---|" + "---|" * len(files))
-    for k in next(iter(sums.values())):
-        print(f"| {k} | " + " | ".join(str(s[k]) for s in sums.values()) + " |")
-    print("\n| task | " + " | ".join(Path(f).stem for f in files) + " |\n|---|" + "---|" * len(files))
-    for i in sorted(common):
-        cells = [next(r for r in rows if r["id"] == i) for rows in all_rows.values()]
-        print(f"| {i} | " + " | ".join(r["outcome"] + (f" ({r['repairs']} corr.)" if r["repairs"] else "") for r in cells) + " |")
+    all_rows = {f: [r for r in rows if r["id"] in common] for f, rows in all_rows.items()}
+    sums = {f: summarise(rows) for f, rows in all_rows.items()}
+    names = [Path(f).stem for f in files]
+    keys = list(dict.fromkeys(k for s in sums.values() for k in s))
+    print("| | " + " | ".join(names) + " |\n|---|" + "---|" * len(files))
+    for k in keys:
+        print(f"| {k} | " + " | ".join(str(s.get(k, "–")) for s in sums.values()) + " |")
+    against = {names[i]: compare(all_rows[files[0]], all_rows[files[i]]) for i in range(1, len(files))}
+    if against:
+        print(f"\nAgainst {names[0]}, task by task (95 % intervals; p: exact test of the tasks that differ)\n")
+        print("| | " + " | ".join(against) + " |\n|---|" + "---|" * len(against))
+        for k in next(iter(against.values())):
+            print(f"| {k} | " + " | ".join(c[k] for c in against.values()) + " |")
+    if not summary_only:
+        print("\n| task | " + " | ".join(names) + " |\n|---|" + "---|" * len(files))
+        for i in sorted(common):
+            cells = [next(r for r in rows if r["id"] == i) for rows in all_rows.values()]
+            print(f"| {i} | " + " | ".join(
+                f"{r['outcome']}, {sum(r['held'].values())}/{len(r['held'])}" + (f" ({r['repairs']} corr.)" if r["repairs"] else "") + (" – claims done" if says_complete(r) and r["outcome"] != "solved" else "")
+                for r in cells) + " |")
     if as_json:
-        Path(as_json).write_text(json.dumps(sums, indent=1) + "\n")
+        Path(as_json).write_text(json.dumps({"summary": sums, f"against {names[0]}": against}, indent=1, ensure_ascii=False) + "\n")
     return 0
 
 
@@ -491,7 +606,7 @@ def main() -> int:
     r.add_argument("--answer", type=int, default=3000)
     r.add_argument("--repairs", type=int, default=2)
     r.add_argument("--max-requests", type=int, default=16)
-    r.add_argument("--task-minutes", type=float, default=45, help="a task that takes longer is ended and counts as given up")
+    r.add_argument("--task-minutes", type=float, default=240, help="stops only a run that hangs; the limits that count are requests and tokens, which do not depend on the load of the machine")
     r.add_argument("--model-config", default="{}", help="JSON merged into the model's entry")
     r.add_argument("--one-step", action="store_true", help="agent: the one-step plan that the page offers for small tasks, not a plan of the model")
     r.add_argument("--strategy", default="", help="agent: quick, standard, thorough or auto (versions that know it)")
@@ -503,8 +618,9 @@ def main() -> int:
     t = sub.add_parser("table")
     t.add_argument("files", nargs="+")
     t.add_argument("--json", default="")
+    t.add_argument("--summary-only", action="store_true", help="do not print single tasks (for held-out tasks before the final evaluation)")
     a = ap.parse_args()
-    return run(a) if a.do == "run" else table(a.files, a.json)
+    return run(a) if a.do == "run" else table(a.files, a.json, summary_only=a.summary_only)
 
 
 if __name__ == "__main__":

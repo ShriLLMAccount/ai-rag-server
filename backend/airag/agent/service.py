@@ -36,10 +36,10 @@ from . import strategy as strategies
 from .briefing import Briefing
 from .budget import BudgetError, Meter
 from .engine import Engine
-from .memory import TESTS_RUN_WITH, ProjectMemory
+from .memory import MAX_TEXT, TESTS_RUN_WITH, ProjectMemory
 from .prompts import ROLE_FALLBACK, ROLE_NAMES
 from .repomap import RepoMap, language_of, role_of
-from .requirements import PRIORITIES, TYPES
+from .requirements import PRIORITIES, TESTABLE, TYPES
 from .review import AgentReview
 from .states import ACTIVE, STOPPED, TERMINAL, WAITING, State, StateConflict, event, transition
 from .testing import Result
@@ -1290,7 +1290,8 @@ class AgentService:
         result = loads(run["result_json"], {})
         result["patch_id"] = work["applying"]
         result["applied"] = bool(work["applying"]) and not work.get("propose_only")
-        if completion := self.requirements(run)["completion"]:
+        said, changed = self.requirements(run), self.engine.changed_paths(run)
+        if completion := said["completion"]:
             result["completion"] = {k: completion[k] for k in ("level", "text")}
         if run["state"] in STOPPED:
             run = self.engine.load(run["id"]) or run
@@ -1310,11 +1311,11 @@ class AgentService:
             transition(self.db, run, S.COMPLETED, actor="user", reason=why)
         self.engine.close(run["id"])
         try:
-            self._remember(run, result)
+            self._remember(run, result, said["requirements"], changed)
         except Exception:  # memory is a convenience; it must never undo a finished run
             log.exception("could not write the project memory of run %s", run["id"])
 
-    def _remember(self, run: dict[str, Any], result: dict[str, Any]) -> None:
+    def _remember(self, run: dict[str, Any], result: dict[str, Any], table: list[dict[str, Any]], changed: list[str]) -> None:
         pid = run["project_id"]
         tests = report.outcome(result)
         self.memory.add(
@@ -1342,6 +1343,25 @@ class AgentService:
             (run["id"],),
         ):
             self.memory.add(pid, "failed", r["text"][:600], "observed", run_id=run["id"], created_by="app")
+        if result.get("applied"):
+            self._remember_requirements(run, table, [p for p in changed if role_of(p, language_of(p)) == "source"])
+
+    def _remember_requirements(self, run: dict[str, Any], table: list[dict[str, Any]], changed: list[str]) -> None:
+        """What a person decided about the task, and what the tests showed: the latter only as long as the file that does it is the same."""
+        pid = run["project_id"]
+        steps = {i["seq"]: loads(i["files_json"], []) for i in self.db.query("SELECT seq, files_json FROM agent_items WHERE run_id=?", (run["id"],))}
+        for r in table:
+            if r["answer"]:
+                self.memory.add(pid, "decision", f"{r['question']} {r['answer']}"[:MAX_TEXT], "user", run_id=run["id"], created_by="app")
+            elif r["source"] == "user" and r["type"] != "restriction":
+                self.memory.add(pid, "decision", r["text"][:MAX_TEXT], "user", run_id=run["id"], created_by="app")
+        shown = [r for r in table if r["state"] == "verified" and r["type"] in TESTABLE and r["source"] != "user" and not r["answer"]]
+        for r in shown[:8]:
+            of = {p for n in r["steps"] for p in steps.get(n, []) if p in changed} or set(changed)
+            if len(of) == 1 and (sha := self.ws.current_hash(pid, path := next(iter(of)))):
+                self.memory.add(
+                    pid, "requirement", f"{path}: {r['text']}"[:600], "verified", run_id=run["id"], created_by="app", source_path=path, source_sha256=sha
+                )
 
     # -- stopping and continuing ------------------------------------------------------------------------------------------
     def pause(self, user_id: str, run_id: str, *, immediately: bool = False) -> dict[str, Any]:

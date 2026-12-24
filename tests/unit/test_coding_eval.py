@@ -8,6 +8,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import pytest
 
@@ -70,3 +71,38 @@ def test_the_words_for_an_outcome() -> None:
     assert ce.outcome({**row, "own": False}) == ce.outcome({**row, "accepted": False}) == "wrong"
     assert ce.outcome({**row, "applied": False, "accepted": False, "changed": []}) == "gave up"
     assert ce.outcome({**row, "mode": "single", "applied": False, "changed": []}) == "unusable answer"
+
+
+# ---- counting ------------------------------------------------------------------------------------------------------------------------
+def _row(**f: Any) -> dict[str, Any]:
+    base = {"id": "x", "mode": "agent", "expect": "", "outcome": "solved", "applied": True, "accepted": True, "own": True, "changed": ["a.py"], "unnecessary": [], "extra_tests": [],
+            "refused_answers": [], "repairs": 0, "left_out": 0, "asked": 0, "requests": 2, "input_tokens": 100, "output_tokens": 10, "executions": 1, "seconds": 60.0, "peak_mb": 1,
+            "claims_verified": True, "level": None, "held": {"A1": True, "A2": True}, "wanted": {"A1": "It returns the sum of both.", "A2": "An empty list gives 0."}, "claims": []}
+    return base | f
+
+
+def test_a_claim_is_what_the_user_is_told_not_what_the_tests_said() -> None:
+    assert ce.says_complete(_row()) and not ce.says_complete(_row(level="partial")) and ce.says_complete(_row(level="verified"))
+    s = ce.summarise([_row(outcome="wrong"), _row(outcome="wrong", level="partial"), _row(level="look")])
+    assert s["says that it is done and checked"] == 1 == s["says so, but it is wrong"] and s["solved, but does not say so"] == 1
+    assert s["level: partial"] == 1 and s["solved"].startswith("1 of 3")
+
+
+def test_statements_about_single_requirements_are_compared_with_the_hidden_tests() -> None:
+    claims = [{"key": "R1", "quote": "returns the sum of both", "state": "verified"}, {"key": "R2", "quote": "An empty list gives 0.", "state": "verified"},
+              {"key": "R3", "quote": "Something else entirely", "state": "verified"}]
+    p = ce.points(_row(level="partial", held={"A1": True, "A2": False}, claims=claims))
+    assert p == {"wanted": 2, "met": 1, "recognised": 2, "verified": 2, "verified, but not met": 1, "met, but not verified": 0}
+    p = ce.points(_row(level="partial", claims=[claims[0] | {"state": "unverified"}]))
+    assert p["recognised"] == 1 and p["met, but not verified"] == 2 and p["verified"] == 0
+
+
+def test_intervals_and_paired_tests_agree_with_known_values() -> None:
+    lo, hi = ce.wilson(10, 24)
+    assert (round(lo, 3), round(hi, 3)) == (0.245, 0.612)
+    assert ce.wilson(0, 10)[0] == 0 and round(ce.wilson(0, 10)[1], 3) == 0.278
+    assert ce.sign_test(5, 0) == 0.0625 and ce.sign_test(3, 3) == 1.0 and ce.sign_test(0, 0) == 1.0
+    assert ce.ratio([1, 2, 3], [2, 4, 6]) == (0.5, 0.5, 0.5)
+    c = ce.compare([_row(outcome="wrong"), _row(id="y")], [_row(input_tokens=50), _row(id="y", input_tokens=50)])
+    assert c["solved"].startswith("1 more, 0 fewer") and c["says that it is done, but it is wrong"].startswith("0 more, 1 fewer")
+    assert c["input tokens"].startswith("50 %")

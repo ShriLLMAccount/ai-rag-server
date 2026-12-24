@@ -72,3 +72,36 @@ async def test_files_that_no_step_names_are_only_reported_if_the_steps_name_file
     run = await h.settle(new(h, roles={"default": {"provider_id": "second"}}, acceptance_tests="never", add_tests=False))
     run = await h.go(await h.go(run, command=COMMAND, steps=steps), **RUN)
     assert run["completion"]["unexpected"] == ["calc/prices.py"]
+
+
+async def test_what_was_shown_and_decided_is_remembered_with_its_source(h: Harness) -> None:
+    m = h.model(TESTS, RIGHT)
+    run = await h.settle(new(h))
+    pid = run["project_id"]
+    h.agent.add_requirement(h.user, run["id"], text="The currency is never rounded silently.")
+    run = await h.settle(h.agent.get(h.user, run["id"]))
+    run = await h.go(await h.go(await h.go(run, command=COMMAND), **RUN), **RUN)
+    assert run["approval"]["kind"] == "final"
+    assert not [e for e in h.agent.memory.list(pid) if e["kind"] == "requirement"], "nothing is a fact before a person accepted the change"
+    run = await h.go(run, acknowledge=True)
+    facts = {e["text"]: e for e in h.agent.memory.list(pid)}
+    met = [e for e in facts.values() if e["kind"] == "requirement"]
+    assert met and {(e["provenance"], e["source_path"], e["status"]) for e in met} == {("verified", "calc/prices.py", "active")}
+    decided = facts["The currency is never rounded silently."]
+    assert (decided["kind"], decided["provenance"]) == ("decision", "user")
+    # Only what is about the next task is given to a model, and nothing about a file that has changed since.
+    about = "`discounted` should also accept a percentage of 0"
+    assert {e["id"] for e in h.agent.memory.select(pid, about, 2000)} & {e["id"] for e in met}
+    assert not {e["id"] for e in h.agent.memory.select(pid, "Write a page about animals", 2000)} & {e["id"] for e in met}
+    h.agent.ws.write(pid, "calc/prices.py", "def discounted(price, percent):\n    return 0\n")
+    h.agent.briefing.refresh_memory(pid)
+    assert not {e["id"] for e in h.agent.memory.select(pid, about, 2000)} & {e["id"] for e in met}
+    assert m.requests
+
+
+async def test_a_change_that_is_only_proposed_leaves_no_facts(h: Harness) -> None:
+    h.model(TESTS, RIGHT)
+    run = await h.settle(new(h))
+    run = await h.go(await h.go(await h.go(run, command=COMMAND), **RUN), **RUN)
+    run = await h.go(run, propose_only=True, acknowledge=True)
+    assert run["state"] == "COMPLETED" and not [e for e in h.agent.memory.list(run["project_id"]) if e["kind"] == "requirement"]
