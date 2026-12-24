@@ -1,0 +1,44 @@
+# RC6 work log
+
+Newest section last. Every number says where it was measured.
+
+## 0. Baseline and plan (2026-12-24)
+
+**Verified.** Remote `claude/stoic-lamport-7bolsc` is at `fc962ef`; the CI runs 51429207331 and 51493238692 belong to this commit and passed; pull request #5 is an open draft. The
+assigned branch began at `main` (`783debc`) and was moved forward to `fc962ef` without a rewrite. The preferred branch name `claude/rc6-coding-reliability` could not be used: this environment
+only allows pushes to the assigned branch.
+
+**RC5 reproduced here** (cloud container, 4 virtual CPUs, 15 GB, Python 3.13): 1,812 tests passed, 2 expected failures, 9 skipped (4 for a missing tool or account, 5 for `tests/live`),
+18 tests with real containers passed, 4 browser walks passed, lint, notebooks and the 42 tasks of the RC5 benchmark clean.
+
+**Raw data of the RC5 evaluation read again** (`docs/rc5/results/coding`). Confirmed: 21 of 24 held-out results were shown as "tests passed", 11 of these were wrong; 9,617 input tokens and 7.3
+requests for each task, 1,311 tokens for one request; 53 of 60 refused answers were the unchanged file.
+
+### What the code shows (assessment)
+
+| # | Finding | Class | Evidence |
+|---|---|---|---|
+| 1 | "Tests passed" is decided for the whole run. Nothing connects a test with a sentence of the task. `agent_criteria` has the states `tested` and `not_met`, but no code ever sets them | missing functionality | `engine._judge`, `report.outcome`; migration 0006 |
+| 2 | Tests are written after the change, in a step whose request shows the changed code; the same model writes both | architectural limitation | `briefing.for_work` puts files of earlier steps into the request of the test step |
+| 3 | New tests are never run against the unchanged program, so a test that proves nothing looks like one that proves something | missing functionality | the run before the change happens when the plan is approved, before any test exists |
+| 4 | Sentences of the request are not listed anywhere. A point that the plan does not mention is only present as prose in later requests | missing functionality | `PLAN_SCHEMA` has `acceptance`, which the model fills freely; nothing compares it with the task |
+| 5 | Every request carries the complete rules, formats and tool list, also when all files are already shown. No model used a tool in the RC5 evaluation | performance inefficiency | `prompts.system`; section "Use of tools" of the RC5 evaluation |
+| 6 | An answer that repeats the unchanged file is asked for again up to three times | performance inefficiency, partly model limitation | 53 of 176 requests |
+| 7 | A correction that makes things worse stays, and the next one starts from it | architectural limitation | `_analyzing_failure` compares only the signature of the failure |
+| 8 | The plan request is made for every task, also for a one-line change | performance inefficiency | `_planning` |
+| 9 | The RC5 tasks have up to 8 files, so finding files was never needed | evaluation defect | RC5 evaluation, "Use of tools" |
+| 10 | RC5 counts a task as solved or not. How many of the requested points were met was not measured | evaluation defect | `coding_eval.outcome` |
+| 11 | Whether a small model writes a wrong program or a wrong test cannot be told by the application | model limitation | three RC5 tasks lost their corrections to a wrong test |
+
+### Plan
+
+| Milestone | Content |
+|---|---|
+| 1 | new tasks (development, validation, held out and frozen), runner that saves each result and continues, RC5 measured on them |
+| 2 | requirements as stored records: taken from the text without a model, completed by the plan, corrected by the person |
+| 3 | acceptance tests from the requirements **before** the change, in their own request that shows no plan or change; run before and after; evidence for each requirement that belongs to one exact content |
+| 4 | completion report made from this evidence |
+| 5 | strategies (quick, standard, thorough), chosen by measurable facts, raised after a failure within the limits |
+| 6 | shorter requests, measured by part |
+| 7 | diagnosis of failures, progress by requirement, taking back a correction that makes it worse |
+| 8 | page, memory, several models, larger projects; final evaluation, review, release documents |
