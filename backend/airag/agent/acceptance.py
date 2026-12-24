@@ -375,7 +375,15 @@ def complete_part(text: str) -> str:
             continue
         part = "\n".join(lines[:i]).rstrip()
         try:
-            if _tests(ast.parse(part)):
+            tree = ast.parse(part)
+            if _tests(tree):
+                seen: set[str] = set()
+                for node in tree.body:  # an answer that broke off in a loop has written the same thing several times
+                    if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+                        if node.name in seen:
+                            first = min([node.lineno, *(d.lineno for d in node.decorator_list)])
+                            return "\n".join(lines[: first - 1]).rstrip() + "\n"
+                        seen.add(node.name)
                 return part + "\n"
         except (SyntaxError, ValueError, RecursionError, MemoryError):
             continue

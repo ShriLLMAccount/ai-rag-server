@@ -33,7 +33,9 @@ class Example:
 
 # Two values for one call: one of them is what the program does wrongly at the moment, and code cannot tell which.
 _CONTRAST = re.compile(
-    r"\b(?:but|instead of|rather than|although|even though|until now|up to now|so far|at the moment|currently|right now|at present|wrong(?:ly)?|incorrect(?:ly)?|expected|only until|must not|should not|shouldn['’]t|not)\b", re.I
+    r"\b(?:but|instead of|rather than|although|even though|until now|up to now|so far|at the moment|currently|right now|at present|wrong(?:ly)?|incorrect(?:ly)?|expected|only until|must not|should not|shouldn['’]t|not"
+    r"|(?:and|it|this|that) (?:must|should|shall|has to|have to|needs? to|ought to))\b",
+    re.I,
 )
 
 
