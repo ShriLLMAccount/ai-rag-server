@@ -1,126 +1,43 @@
 #!/usr/bin/env python3
 """Measure the coding agent on small invented tasks with acceptance tests that it never sees.
 
-    python scripts/coding_eval.py check                    # every task is solvable and its acceptance tests notice the difference
-    python scripts/coding_eval.py freeze                   # (re)write heldout.sha256
-    python scripts/coding_eval.py run --split dev --mode agent --llm-url http://127.0.0.1:18080/v1 --model NAME --out agent.jsonl
+    python scripts/coding_eval.py run --data rc6 --split dev --mode agent --llm-url http://127.0.0.1:18080/v1 --model NAME --out agent.jsonl
     python scripts/coding_eval.py run --split dev --mode single ... --out single.jsonl     # one request, no tests, no correction
+    python scripts/coding_eval.py run ... --app-root ../other-version                      # the same tasks with another version of the application
     python scripts/coding_eval.py table agent.jsonl single.jsonl
+
+Each finished task is one line in ``--out``; the same call again continues with the tasks that are missing. ``--blind`` prints no result (for
+held-out tasks while the agent is still being changed). The tasks themselves are checked and frozen by ``coding_tasks.py``.
 
 ``run`` uses the application itself: the agent service, its approvals and the Docker sandbox. **It approves every step by itself.** That is
 only acceptable because each task lives in a temporary directory that is deleted afterwards; the application has no such function. Code
-written by a model is executed in the sandbox only, also for the acceptance tests. ``check`` runs the repository's own solutions directly.
+written by a model is executed in the sandbox only, also for the acceptance tests.
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
-import hashlib
+import inspect
 import json
 import logging
 import os
-import re
 import resource
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
-import tomllib
-from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from coding_tasks import SETS, SPLITS, Task, by_requirement, hidden_names, tasks
+
 ROOT = Path(__file__).resolve().parents[1]
-DATA = ROOT / "tests" / "fixtures" / "coding_eval"
 KIND = {"bug": "bugfix"}
-ACCEPT = "python -m pytest -q -p no:cacheprovider"
-
-
-@dataclass
-class Task:
-    id: str
-    head: dict[str, Any]
-    project: dict[str, str] = field(default_factory=dict)
-    hidden: dict[str, str] = field(default_factory=dict)
-    solution: dict[str, str] = field(default_factory=dict)
-
-    def solved(self) -> dict[str, str]:
-        return {**self.project, **self.solution}
-
-
-def read_task(path: Path) -> Task:
-    _, head, body = path.read_text(encoding="utf-8").split("+++\n", 2)
-    meta = tomllib.loads(head)
-    t = Task(meta["id"], meta)
-    for part in re.split(r"^=== ", body, flags=re.MULTILINE)[1:]:
-        name, _, text = part.partition("\n")
-        place, _, rel = name.strip().partition("/")
-        getattr(t, place)[rel] = text
-    return t
-
-
-def tasks(split: str) -> list[Task]:
-    return [read_task(p) for p in sorted((DATA / split).glob("*.txt"))]
-
-
-def digest(split: str) -> str:
-    h = hashlib.sha256()
-    for p in sorted((DATA / split).glob("*.txt")):
-        h.update(p.name.encode() + b"\0" + p.read_bytes() + b"\0")
-    return h.hexdigest()
-
-
-def write(root: Path, files: dict[str, str]) -> None:
-    for rel, text in files.items():
-        p = root / rel
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(text, encoding="utf-8")
-
-
-# -- check: the repository's own solutions --------------------------------------------------------------------------------
-def _pytest(root: Path, *args: str) -> int:
-    r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *args], cwd=root, capture_output=True, text=True,
-                       env={"PATH": os.environ["PATH"], "PYTHONPATH": ".", "PYTHONDONTWRITEBYTECODE": "1"}, check=False)
-    return r.returncode
-
-
-def check_task(t: Task) -> list[str]:
-    problems = []
-    with tempfile.TemporaryDirectory() as tmp:
-        for name, files, hidden_ok in (("before", t.project, False), ("solved", t.solved(), True)):
-            root = Path(tmp) / name
-            write(root, {**files, **{f"_accept/{k}": v for k, v in t.hidden.items()}})
-            code = _pytest(root, "_accept")
-            if (code == 0) != hidden_ok:
-                problems.append(f"acceptance tests {name}: exit code {code}")
-            own = _pytest(root, "tests") if any(k.startswith("tests/") for k in files) else 0
-            if hidden_ok and own != 0:
-                problems.append(f"own tests fail with the solution (exit code {own})")
-    outside = set(t.solution) - set(t.head.get("scope", []))
-    if outside:
-        problems.append(f"the solution changes files outside the scope: {sorted(outside)}")
-    return problems
-
-
-def check() -> int:
-    from concurrent.futures import ThreadPoolExecutor
-
-    all_tasks = [t for split in ("dev", "heldout") for t in tasks(split)]
-    with ThreadPoolExecutor(4) as pool:
-        found = list(pool.map(check_task, all_tasks))
-    bad = 0
-    for t, problems in zip(all_tasks, found, strict=True):
-        for p in problems:
-            bad += 1
-            print(f"{t.id}: {p}")
-    stated = (DATA / "heldout.sha256").read_text().split()[0] if (DATA / "heldout.sha256").exists() else ""
-    if stated != digest("heldout"):
-        bad += 1
-        print("heldout.sha256 does not match the held-out tasks")
-    print(f"{len(all_tasks)} tasks, {bad} problem(s)")
-    return 1 if bad else 0
+ACCEPT = "python -m pytest -v --tb=short -p no:cacheprovider"
+STEP_STOPS = ("unusable_answers", "no_change", "no_progress", "repair_limit", "no_result")
 
 
 # -- run ------------------------------------------------------------------------------------------------------------------
@@ -131,7 +48,8 @@ class Bench:
         self.task, self.a = task, a
         self.tmp = Path(tempfile.mkdtemp(prefix="airag-coding-"))
         self.trace: list[Any] = []  # for reading afterwards what the model said; not part of the result
-        self.seen: dict[str, Any] = {"approvals": 0, "asked": 0, "answered": False, "restarts": 0, "stops": [], "warnings": [], "left_out": 0}
+        self.seen: dict[str, Any] = {"approvals": 0, "asked": 0, "answered": False, "restarts": 0, "stops": [], "warnings": [], "left_out": 0, "kept": 0}
+        self.rid = self.pid = ""
 
     async def open(self) -> None:
         from airag.config import load_settings
@@ -196,6 +114,11 @@ class Bench:
         await self.ctx.startup(background=False)
         self.seen["restarts"] += 1
 
+    def options(self, create: Any) -> dict[str, Any]:
+        """What only some versions of the application know."""
+        known, wanted = inspect.signature(create).parameters, {"strategy": self.a.strategy, **json.loads(self.a.options)}
+        return {k: v for k, v in wanted.items() if k in known and v != ""}
+
     async def agent(self) -> dict[str, Any]:
         t, a = self.task, self.a
         project = self.project()
@@ -204,8 +127,9 @@ class Bench:
         run = service.create(
             self.user, project, request=t.head["request"], kind=KIND.get(t.head["kind"], t.head["kind"]), spec=t.head.get("spec", ""),
             criteria=t.head.get("criteria"), test_command=t.head.get("test", ""), skip_planning=a.one_step, roles={"default": {"provider_id": "model", "model": a.model}},
-            budget={"answer_tokens": a.answer, "max_requests": a.max_requests, "max_repairs": a.repairs, "test_timeout_s": 60, "request_timeout_s": 1800})
-        rid = run["id"]
+            budget={"answer_tokens": a.answer, "max_requests": a.max_requests, "max_repairs": a.repairs, "test_timeout_s": 60, "request_timeout_s": 1800,
+                    "context_tokens": a.context}, **self.options(service.create))
+        self.rid = rid = run["id"]
         run = await self.drive(rid)
         replans = 0
         for _ in range(60):
@@ -224,10 +148,12 @@ class Bench:
                     service.resume(self.user, rid)
                     run = await self.drive(rid)
                     continue
-                if run["reason_code"] in ("unusable_answers", "no_change", "no_progress", "repair_limit", "no_result") and self.seen["left_out"] < 6:
-                    # No hint is ever given. The only help is the button that the page offers: leave this step out, go on with the others.
-                    self.seen["left_out"] += 1
-                    service.resume(self.user, rid, action="skip")
+                if run["reason_code"] in STEP_STOPS and self.seen["left_out"] + self.seen["kept"] < 6:
+                    # No hint is ever given. The only help are the two buttons that the page offers: keep a change although its tests fail
+                    # (then the result is not called verified), or leave a step without a change out, and go on.
+                    there = self.ctx.db.scalar("SELECT COUNT(*) FROM agent_approvals WHERE run_id=? AND item_id=? AND kind='patch' AND status='approved'", (rid, run["item_id"]))
+                    self.seen["kept" if there else "left_out"] += 1
+                    service.resume(self.user, rid, action="accept" if there else "skip")
                     run = await self.drive(rid)
                     continue
                 break
@@ -277,14 +203,16 @@ class Bench:
         kinds = {r["kind"]: r["n"] for r in db.query("SELECT type AS kind, COUNT(*) AS n FROM agent_events WHERE run_id=? GROUP BY type", (rid,))}
         tools = db.query("SELECT message AS text FROM agent_events WHERE run_id=? AND type='answer_refused'", (rid,))
         self.trace = [dict(r) for r in db.query(
-            "SELECT seq, phase, kind, status, prompt_tokens, completion_tokens, output_text, detail_json, error FROM agent_steps WHERE run_id=? ORDER BY seq", (rid,))]
+            "SELECT seq, phase, kind, role, status, est_prompt_tokens, context_json, prompt_tokens, completion_tokens, output_text, detail_json, error FROM agent_steps WHERE run_id=? ORDER BY seq", (rid,))]
         return {
             "state": run["state"], "reason_code": run["reason_code"], "reason": run["reason"][:500], "applied": bool(run["result"].get("applied")),
             "claims_verified": bool(run["result"].get("verified")) and run["state"] == "COMPLETED",
             "requests": run["usage"]["requests"], "input_tokens": run["usage"]["measured_input_tokens"], "output_tokens": run["usage"]["measured_output_tokens"],
             "tool_calls": run["usage"]["tool_calls"], "executions": run["usage"]["executions"], "active_s": round(run["usage"]["active_s"], 1),
             "repairs": sum(i["repairs"] for i in run["items"]), "steps": len(run["items"]), "refused_answers": [r["text"][:300] for r in tools],
-            "events": kinds, "plan_source": (run["plan"] or {}).get("source", "model"), "files": [f["path"] for f in run["result"].get("files", [])] or None,
+            "level": (run.get("completion") or {}).get("level"), "strategy": (run.get("strategy") or {}).get("name"),
+            "claims": [{k: r[k] for k in ("key", "quote", "text", "type", "state")} | {"tests": len(r["tests"])} for r in run.get("requirements") or []],
+            "tokens_by_part": parts_of(self.trace), "events": kinds, "plan_source": (run["plan"] or {}).get("source", "model"), "files": [f["path"] for f in run["result"].get("files", [])] or None,
         }
 
     # .. the comparison: one request, no tests, no correction .................................................................
@@ -301,7 +229,7 @@ class Bench:
             ask.append(f"# Specification\n{t.head['spec']}")
         if t.head.get("criteria"):
             ask.append("# Acceptance criteria\n" + "\n".join(f"- {c}" for c in t.head["criteria"]))
-        ask.append("# Files of the project\n" + "\n".join(f"<<<DATA {p}\n{x}DATA>>>" for p, x in t.project.items()))
+        ask.append("# Files of the project\n" + "\n".join(f"<<<DATA {p}\n{x}DATA>>>" for p, x in self.fitting(sum(map(len, ask))).items()))
         # The same format text as the agent, with a real path in its example (the first source file).
         source = sorted((p for p in t.project if not p.startswith("tests/")), key=lambda p: (not p.endswith((".py", ".js")), p.endswith("__init__.py"), p))
         system = prompts.system("implementer", whole_files=True, example=(source or ["app/main.py"])[0], rules=[
@@ -338,6 +266,19 @@ class Bench:
                 "claims_verified": False, "requests": n, "input_tokens": usage_in, "output_tokens": usage_out, "tool_calls": 0, "executions": 0,
                 "active_s": round(time.monotonic() - t0, 1), "repairs": 0, "steps": 1, "refused_answers": errors[:3], "events": {}, "plan_source": None}
 
+    def fitting(self, used: int) -> dict[str, str]:
+        """All files; of a large project those that the application's own search ranks first, as many as the context can take."""
+        room = (self.a.context - self.a.answer - 700) * 3 - used
+        project = self.task.project
+        if sum(len(x) + len(p) + 20 for p, x in project.items()) <= room:
+            return project
+        repo, out = self.ctx.agent.repo, {}
+        repo.update(self.pid)
+        for p, _, _ in repo.graph(self.pid).rank(self.task.head["request"], 60):
+            if p in project and (n := len(project[p]) + len(p) + 20) <= room:
+                out[p], room = project[p], room - n
+        return out
+
     # .. the acceptance tests ..............................................................................................
     async def judge(self) -> dict[str, Any]:
         """In the sandbox, on a copy: first the project's own original tests, then the hidden ones."""
@@ -371,6 +312,8 @@ class Bench:
                 elif ev["type"] == "exit":
                     code = ev.get("exit_code")
             out[name] = code == 0
+            if name == "accepted":
+                out["held"] = by_requirement(text, hidden_names(self.task))
             out[f"{name}_output"] = text[-1500:] if code != 0 else ""
         return out
 
@@ -398,8 +341,32 @@ def _give(root: Path) -> None:
             p.chmod(0o777 if p.is_dir() else 0o666)
 
 
+def parts_of(steps: list[dict[str, Any]]) -> dict[str, int]:
+    """Input tokens of a run by the part of the request they were used for, scaled to what the provider counted."""
+    out: dict[str, float] = {}
+    system = 0
+    for s in steps:
+        if s["kind"] != "model" or not s["prompt_tokens"]:
+            continue
+        ctx = json.loads(s["context_json"])
+        parts: dict[str, int] = {}
+        for p in ctx.get("included", []):
+            parts[p["kind"]] = parts.get(p["kind"], 0) + p["tokens"]
+        rest = max(0, s["est_prompt_tokens"] - sum(parts.values()))
+        if ctx.get("turn", 1) == 1 or not system:
+            system = rest
+        parts["system"], parts["earlier answers"] = min(system, rest), max(0, rest - system)
+        whole = sum(parts.values()) or 1
+        for k, n in parts.items():
+            out[k] = out.get(k, 0) + n * s["prompt_tokens"] / whole
+        out["requests"] = out.get("requests", 0) + 1
+    return {k: round(v) for k, v in sorted(out.items())}
+
+
 def outcome(r: dict[str, Any]) -> str:
     """One word for what became of the task."""
+    if r.get("expect") == "none" and r["accepted"] and r["own"] and not r["unnecessary"] and not r["applied"]:
+        return "solved"
     if r["applied"] and r["accepted"] and r["own"]:
         return "solved"
     if r["applied"] and r["changed"]:
@@ -416,11 +383,19 @@ async def one(t: Task, a: argparse.Namespace) -> dict[str, Any]:
     await b.open()
     try:
         await b.ctx.startup(background=False)
-        facts = await (b.agent() if a.mode == "agent" else b.single())
+        try:
+            async with asyncio.timeout(a.task_minutes * 60 or None):
+                facts = await (b.agent() if a.mode == "agent" else b.single())
+        except TimeoutError:
+            if a.mode == "single":
+                raise
+            for work in b.ctx.agent.engine._running.values():
+                work.cancel()
+            facts = b.facts(b.ctx.agent.cancel(b.user, b.rid)) | {"state": "TIMEOUT"}
         facts |= {k: v for k, v in (await b.judge()).items()}
     finally:
         await b.close()
-    r = {"id": t.id, "category": t.head["category"], "expect": t.head.get("expect", "change"), "mode": "one step" if a.one_step and a.mode == "agent" else a.mode, "model": a.label or a.model,
+    r = {"id": t.id, "category": t.head["category"], "size": t.head.get("size", ""), "expect": t.expect, "app": a.app, "wanted": {x["id"]: x["quote"] for x in t.requirements}, "mode": "one step" if a.one_step and a.mode == "agent" else a.mode, "model": a.label or a.model,
          "seconds": round(time.monotonic() - t0, 1), **b.seen, **facts,
          "peak_mb": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024)}
     r["outcome"] = outcome(r)
@@ -430,7 +405,9 @@ async def one(t: Task, a: argparse.Namespace) -> dict[str, Any]:
 
 
 def run(a: argparse.Namespace) -> int:
-    sys.path.insert(0, str(ROOT / "backend"))
+    root = Path(a.app_root).resolve() if a.app_root else ROOT
+    sys.path.insert(0, str(root / "backend"))
+    a.app = subprocess.run(["git", "describe", "--always", "--dirty", "--abbrev=7"], cwd=root, capture_output=True, text=True, check=False).stdout.strip()
     logging.disable(logging.WARNING)
     if subprocess.run(["docker", "image", "inspect", "airag-sandbox:latest"], capture_output=True, check=False).returncode:
         print("the Docker sandbox image is needed: code written by a model is not executed outside of it", file=sys.stderr)
@@ -438,19 +415,24 @@ def run(a: argparse.Namespace) -> int:
     out = Path(a.out)
     done = {json.loads(line)["id"] for line in out.read_text().splitlines()} if out.exists() else set()
     only = {x for x in a.only.split(",") if x}
-    todo = [t for t in tasks(a.split) if t.id not in done and (not only or t.id in only or t.id.split("-", 2)[1] in only)]
+    todo = [t for t in tasks(a.split, a.data) if t.id not in done and (not only or t.id in only or t.id.split("-", 2)[1] in only)]
+    settings = {k: v for k, v in vars(a).items() if k not in ("do", "out", "only", "blind", "llm_url", "app_root")}
+    (out.with_suffix(".config.json")).write_text(json.dumps(settings, indent=1) + "\n")
     failed: list[str] = []
     for i, t in enumerate(todo, 1):
         try:
             r = asyncio.run(one(t, a))
         except Exception as exc:  # an error of the application or of this script; tried again by the next call
             failed.append(t.id)
-            print(f"[{i}/{len(todo)}] {t.id}: no result, {type(exc).__name__}: {str(exc)[:300]}", flush=True)
+            print(f"[{i}/{len(todo)}] {t.id}: no result, {type(exc).__name__}: {'' if a.blind else str(exc)[:300]}", flush=True)
             continue
         with out.open("a") as f:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
-        print(f"[{i}/{len(todo)}] {t.id}: {r['outcome']} ({r['state']} {r['reason_code']}), {r['requests']} requests, {r['repairs']} corrections,"
-              f" {r['seconds']:.0f} s{', unnecessary: ' + ', '.join(r['unnecessary']) if r['unnecessary'] else ''}", flush=True)
+        print(f"[{i}/{len(todo)}] {t.id}: " + (f"done, {r['seconds']:.0f} s" if a.blind else
+              f"{r['outcome']} ({r['state']} {r['reason_code']}), {sum(r['held'].values())}/{len(r['held'])} requirements, says {r['level'] or r['claims_verified']}, {r['requests']} requests, {r['input_tokens']} tokens,"
+              f" {r['repairs']} corrections, {r['seconds']:.0f} s{', unnecessary: ' + ', '.join(r['unnecessary']) if r['unnecessary'] else ''}"), flush=True)
+    left = [t.id for t in tasks(a.split, a.data) if not only and t.id not in {json.loads(x)["id"] for x in (out.read_text().splitlines() if out.exists() else [])}]
+    print(f"complete: {not left}" + (f", missing {len(left)}: {', '.join(left)}" if left else ""), flush=True)
     return 1 if failed else 0
 
 
@@ -496,31 +478,30 @@ def table(files: list[str], as_json: str) -> int:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="do", required=True)
-    sub.add_parser("check")
-    sub.add_parser("freeze")
     r = sub.add_parser("run")
-    r.add_argument("--split", choices=["dev", "heldout"], required=True)
+    r.add_argument("--data", choices=sorted(SETS), default="rc6")
+    r.add_argument("--split", choices=sorted({s for x in SPLITS.values() for s in x}), required=True)
     r.add_argument("--mode", choices=["agent", "single"], required=True)
     r.add_argument("--llm-url", required=True)
     r.add_argument("--model", required=True)
     r.add_argument("--label", default="")
-    r.add_argument("--context", type=int, default=8192)
-    r.add_argument("--answer", type=int, default=1500)
+    r.add_argument("--context", type=int, default=12000)
+    r.add_argument("--answer", type=int, default=3000)
     r.add_argument("--repairs", type=int, default=2)
     r.add_argument("--max-requests", type=int, default=16)
+    r.add_argument("--task-minutes", type=float, default=45, help="a task that takes longer is ended and counts as given up")
     r.add_argument("--model-config", default="{}", help="JSON merged into the model's entry")
     r.add_argument("--one-step", action="store_true", help="agent: the one-step plan that the page offers for small tasks, not a plan of the model")
+    r.add_argument("--strategy", default="", help="agent: quick, standard, thorough or auto (versions that know it)")
+    r.add_argument("--options", default="{}", help="agent: JSON with more options for a run, for comparisons that switch one thing off")
     r.add_argument("--only", default="", help="comma-separated ids or numbers")
+    r.add_argument("--app-root", default="", help="another checkout of the application")
+    r.add_argument("--blind", action="store_true")
     r.add_argument("--out", required=True)
     t = sub.add_parser("table")
     t.add_argument("files", nargs="+")
     t.add_argument("--json", default="")
     a = ap.parse_args()
-    if a.do == "check":
-        return check()
-    if a.do == "freeze":
-        (DATA / "heldout.sha256").write_text(f"{digest('heldout')}  heldout/*.txt\n")
-        return 0
     return run(a) if a.do == "run" else table(a.files, a.json)
 
 

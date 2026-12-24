@@ -1,0 +1,159 @@
++++
+id = "h-11"
+category = "unicode"
+kind = "bugfix"
+size = "trivial"
+request = """
+The pager network of our lifeboat crew takes messages of at most 80 bytes in UTF-8. `shorten` in `pager/text.py` counts characters, not bytes, and so the network has refused messages with place names such as Skjálfandi. Please correct `shorten(text, limit)`: the result never has more than `limit` bytes in UTF-8. A text that fits comes back unchanged. Of a longer text as much as possible is kept from the beginning, followed by `…` as before (this character takes three bytes itself). One more thing: a letter and the combining accents that follow it (all characters for which `unicodedata.combining` is not 0) belong together. If they do not all fit, none of them is kept, because the pagers show rubbish otherwise. `limit` is never less than 10.
+"""
+scope = ["pager/text.py", "tests/test_pager.py"]
+partial_fails = ["R3"]
+
+[[requirement]]
+id = "R1"
+quote = "the result never has more than `limit` bytes in UTF-8. A text that fits comes back unchanged."
+
+[[requirement]]
+id = "R2"
+quote = "Of a longer text as much as possible is kept from the beginning, followed by `…` as before"
+
+[[requirement]]
+id = "R3"
+quote = "If they do not all fit, none of them is kept"
++++
+=== project/pager/__init__.py
+=== project/pager/text.py
+"""Prepares texts for the pagers of the crew."""
+
+
+def one_line(text):
+    """Line breaks and several spaces become one space."""
+    return " ".join(text.split())
+
+
+def shorten(text, limit=80):
+    """The text, cut off with ``…`` if it is longer than ``limit``."""
+    if len(text) <= limit:
+        return text
+    return text[: limit - 1] + "…"
+=== project/pager/callout.py
+"""The message that calls the crew to the boat."""
+
+from pager.text import one_line, shorten
+
+KINDS = {"launch": "LAUNCH", "standby": "STAND BY", "exercise": "Exercise"}
+
+
+def callout(kind, place, details=""):
+    """The most important things come first, so that they survive if the message is cut off."""
+    text = f"{KINDS[kind]} {place}"
+    if details:
+        text += f": {details}"
+    return shorten(one_line(text))
+=== project/tests/test_pager.py
+import pytest
+
+from pager.callout import callout
+from pager.text import one_line, shorten
+
+
+def test_one_line():
+    assert one_line(" two\n  people ") == "two people"
+
+
+def test_short_text():
+    assert shorten("engine failure", 20) == "engine failure"
+
+
+def test_long_text():
+    text = shorten("a yacht without engine, drifting towards the reef", 20)
+    assert text.startswith("a yacht without") and text.endswith("…")
+
+
+def test_callout():
+    assert callout("launch", "Black Ness", "two people\nin the water") == "LAUNCH Black Ness: two people in the water"
+    with pytest.raises(KeyError):
+        callout("party", "Black Ness")
+=== hidden/test_accept.py
+import pytest
+
+from pager.callout import callout
+from pager.text import shorten
+
+ACUTE, DOT, HAT = "\u0301", "\u0323", "\u0302"
+
+
+def size(text):
+    return len(text.encode("utf-8"))
+
+
+@pytest.mark.parametrize("text", ["x" * 200, "á" * 200, "Ж" * 41, "€" * 100, "🚤" * 21, "aé€🚤" * 30, ("e" + ACUTE) * 60])
+@pytest.mark.parametrize("limit", [10, 11, 12, 13, 80])
+def test_r1_never_too_long(text, limit):
+    assert size(shorten(text, limit)) <= limit
+
+
+@pytest.mark.parametrize("text", ["", "x" * 12, "á" * 6, "€" * 4, "🚤" * 3, ("e" + ACUTE) * 4])
+def test_r1_what_fits_is_unchanged(text):
+    assert shorten(text, 12) == text
+
+
+def test_r1_callout():
+    text = callout("launch", "Skjálfandi", "bát rekur að landi við Húsavík, þrír menn um borð, vélin er biluð og veður versnar")
+    assert size(text) <= 80 and text.startswith("LAUNCH Skjálfandi: bát rekur")
+
+
+def test_r2_as_much_as_possible():
+    assert shorten("x" * 90) == "x" * 77 + "…"
+    assert shorten("á" * 45, 80) == "á" * 38 + "…"
+    assert shorten("€" * 10, 13) == "€€€…"
+    assert shorten("ab🚤cdefgh", 10) == "ab🚤c…"
+    assert shorten("abcd🚤efgh", 10) == "abcd…"
+
+
+def test_r3_letter_and_accent():
+    pair = "e" + ACUTE
+    assert shorten("abcdef" + pair + "ghij", 10) == "abcdef…"
+    assert shorten("abcdef" + pair + "ghij", 12) == "abcdef" + pair + "…"
+    assert shorten(pair * 30, 80) == pair * 25 + "…"
+
+
+def test_r3_several_accents():
+    letter = "e" + DOT + HAT
+    assert shorten("abc" + letter + "zzz", 10) == "abc…"
+    assert shorten("ab" + letter + "zzzz", 10) == "ab" + letter + "…"
+=== solution/pager/text.py
+"""Prepares texts for the pagers of the crew."""
+
+import unicodedata
+
+
+def one_line(text):
+    """Line breaks and several spaces become one space."""
+    return " ".join(text.split())
+
+
+def shorten(text, limit=80):
+    """The text, cut off with ``…`` if it has more than ``limit`` bytes in UTF-8. Letters keep their combining accents."""
+    if len(text.encode()) <= limit:
+        return text
+    room = limit - len("…".encode())
+    end = len(text.encode()[:room].decode(errors="ignore"))
+    while end and unicodedata.combining(text[end]):
+        end -= 1
+    return text[:end] + "…"
+=== partial/pager/text.py
+"""Prepares texts for the pagers of the crew."""
+
+
+def one_line(text):
+    """Line breaks and several spaces become one space."""
+    return " ".join(text.split())
+
+
+def shorten(text, limit=80):
+    """The text, cut off with ``…`` if it has more than ``limit`` bytes in UTF-8."""
+    data = text.encode("utf-8")
+    if len(data) <= limit:
+        return text
+    return data[: limit - 3].decode("utf-8", errors="ignore") + "…"

@@ -1,0 +1,270 @@
++++
+id = "d-09"
+category = "refactoring, explicit restrictions"
+kind = "refactor"
+size = "small"
+request = """
+programme.py, stage.py and recording.py each have their own few lines that turn a number of seconds into a text such as 4:05 or 1:02:05. Please move that into one function `clock(seconds)` in a new module orchestra/clock.py and use it in all three places, so that no module does the calculation itself any more.
+
+`clock(65)` is "1:05" and `clock(3725)` is "1:02:05". If one of the places needs something else, give the function an optional parameter for it.
+
+This is only tidying up. The texts that the three modules produce must stay exactly as they are today, for long pieces too. Names and parameters of the existing functions stay, and please don't touch the existing tests.
+"""
+scope = ["orchestra/clock.py", "orchestra/programme.py", "orchestra/stage.py", "orchestra/recording.py", "tests/test_clock.py"]
+partial_fails = ["R3"]
+
+[[requirement]]
+id = "R1"
+quote = "`clock(65)` is \"1:05\" and `clock(3725)` is \"1:02:05\"."
+
+[[requirement]]
+id = "R2"
+quote = "use it in all three places, so that no module does the calculation itself any more"
+
+[[requirement]]
+id = "R3"
+quote = "The texts that the three modules produce must stay exactly as they are today, for long pieces too."
++++
+=== project/orchestra/__init__.py
+=== project/orchestra/pieces.py
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Piece:
+    composer: str
+    title: str
+    seconds: int
+=== project/orchestra/programme.py
+"""The printed programme for the audience."""
+
+
+def programme(pieces, interval_after=None):
+    """One line per piece with its duration; the word 'Interval' after the piece with this number (counted from 1)"""
+    lines = []
+    for number, piece in enumerate(pieces, start=1):
+        minutes, seconds = divmod(piece.seconds, 60)
+        hours, minutes = divmod(minutes, 60)
+        if hours:
+            duration = f"{hours}:{minutes:02d}:{seconds:02d}"
+        else:
+            duration = f"{minutes}:{seconds:02d}"
+        lines.append(f"{piece.composer}: {piece.title} ({duration})")
+        if number == interval_after:
+            lines.append("Interval")
+    return lines
+=== project/orchestra/stage.py
+"""The plan for the stage manager: when does which piece begin?"""
+
+CHANGE = 90  # seconds between two pieces
+
+
+def stage_plan(pieces):
+    """``(start, title)`` for every piece; the start is counted from the beginning of the concert."""
+    plan = []
+    at = 0
+    for piece in pieces:
+        # The clock at the desk of the stage manager has no hours.
+        plan.append((f"{at // 60}:{at % 60:02d}", piece.title))
+        at += piece.seconds + CHANGE
+    return plan
+=== project/orchestra/recording.py
+"""Labels for the recordings in the archive."""
+
+
+def label(piece, date):
+    m, s = divmod(piece.seconds, 60)
+    h, m = divmod(m, 60)
+    text = f"{h}:{m:02d}:{s:02d}" if h > 0 else f"{m}:{s:02d}"
+    return f"{date} {piece.composer}, {piece.title} [{text}]"
+
+
+def total(pieces):
+    """The length of all recordings together"""
+    left = sum(p.seconds for p in pieces)
+    hours = left // 3600
+    left -= hours * 3600
+    if hours:
+        return f"{hours}:{left // 60:02d}:{left % 60:02d}"
+    return f"{left // 60}:{left % 60:02d}"
+=== project/tests/test_texts.py
+from orchestra.pieces import Piece
+from orchestra.programme import programme
+from orchestra.recording import label, total
+from orchestra.stage import stage_plan
+
+OVERTURE = Piece("Farrenc", "Overture No. 1", 425)
+SYMPHONY = Piece("Bruckner", "Symphony No. 8", 4805)
+
+
+def test_programme():
+    assert programme([OVERTURE, SYMPHONY], interval_after=1) == [
+        "Farrenc: Overture No. 1 (7:05)", "Interval", "Bruckner: Symphony No. 8 (1:20:05)"]
+
+
+def test_stage_plan():
+    assert stage_plan([OVERTURE, SYMPHONY]) == [("0:00", "Overture No. 1"), ("8:35", "Symphony No. 8")]
+
+
+def test_recording():
+    assert label(OVERTURE, "2024-03-09") == "2024-03-09 Farrenc, Overture No. 1 [7:05]"
+    assert total([OVERTURE, SYMPHONY]) == "1:27:10"
+=== hidden/test_accept.py
+import importlib
+import sys
+
+import pytest
+
+import orchestra.clock
+from orchestra.pieces import Piece
+from orchestra.programme import programme
+from orchestra.recording import label, total
+from orchestra.stage import stage_plan
+
+
+def piece(seconds):
+    return Piece("Smyth", "Serenade", seconds)
+
+
+@pytest.mark.parametrize(("seconds", "text"), [(65, "1:05"), (3725, "1:02:05"), (0, "0:00"), (59, "0:59"), (3599, "59:59"), (3600, "1:00:00"), (36000, "10:00:00")])
+def test_r1_clock(seconds, text):
+    assert orchestra.clock.clock(seconds) == text
+
+
+@pytest.fixture
+def marked(monkeypatch):
+    """The three modules, loaded again while ``clock`` returns a mark"""
+    monkeypatch.setattr(orchestra.clock, "clock", lambda *a, **k: "MARK")
+    names = [n for n in sys.modules if n.startswith("orchestra.") and n != "orchestra.clock"]
+    for name in names:
+        monkeypatch.delitem(sys.modules, name)
+    return lambda name: importlib.import_module(f"orchestra.{name}")
+
+
+def test_r2_all_places_use_it(marked):
+    assert "MARK" in marked("programme").programme([piece(100)])[0]
+    assert marked("stage").stage_plan([piece(100)])[0][0] == "MARK"
+    assert "MARK" in marked("recording").label(piece(100), "2024-01-01")
+    assert marked("recording").total([piece(100)]) == "MARK"
+
+
+def test_r3_programme():
+    assert programme([piece(59), piece(3599), piece(3600), piece(3661)]) == [
+        "Smyth: Serenade (0:59)", "Smyth: Serenade (59:59)", "Smyth: Serenade (1:00:00)", "Smyth: Serenade (1:01:01)"]
+
+
+def test_r3_stage_plan_of_a_long_concert():
+    assert [start for start, _ in stage_plan([piece(3420), piece(90), piece(3600), piece(5), piece(1)])] == ["0:00", "58:30", "61:30", "123:00", "124:35"]
+
+
+def test_r3_recording():
+    assert label(piece(3605), "2024-03-09") == "2024-03-09 Smyth, Serenade [1:00:05]"
+    assert total([piece(3599), piece(2)]) == "1:00:01" and total([]) == "0:00" and total([piece(3600)] * 11) == "11:00:00"
+=== solution/orchestra/clock.py
+"""Durations as text."""
+
+
+def clock(seconds, hours=True):
+    """65 -> '1:05', 3725 -> '1:02:05'. Without ``hours`` the minutes go on counting: 3725 -> '62:05'."""
+    minutes, seconds = divmod(seconds, 60)
+    if hours and minutes >= 60:
+        return f"{minutes // 60}:{minutes % 60:02d}:{seconds:02d}"
+    return f"{minutes}:{seconds:02d}"
+=== solution/orchestra/programme.py
+"""The printed programme for the audience."""
+
+from orchestra.clock import clock
+
+
+def programme(pieces, interval_after=None):
+    """One line per piece with its duration; the word 'Interval' after the piece with this number (counted from 1)"""
+    lines = []
+    for number, piece in enumerate(pieces, start=1):
+        lines.append(f"{piece.composer}: {piece.title} ({clock(piece.seconds)})")
+        if number == interval_after:
+            lines.append("Interval")
+    return lines
+=== solution/orchestra/stage.py
+"""The plan for the stage manager: when does which piece begin?"""
+
+from orchestra.clock import clock
+
+CHANGE = 90  # seconds between two pieces
+
+
+def stage_plan(pieces):
+    """``(start, title)`` for every piece; the start is counted from the beginning of the concert."""
+    plan = []
+    at = 0
+    for piece in pieces:
+        # The clock at the desk of the stage manager has no hours.
+        plan.append((clock(at, hours=False), piece.title))
+        at += piece.seconds + CHANGE
+    return plan
+=== solution/orchestra/recording.py
+"""Labels for the recordings in the archive."""
+
+from orchestra.clock import clock
+
+
+def label(piece, date):
+    return f"{date} {piece.composer}, {piece.title} [{clock(piece.seconds)}]"
+
+
+def total(pieces):
+    """The length of all recordings together"""
+    return clock(sum(p.seconds for p in pieces))
+=== partial/orchestra/clock.py
+"""Durations as text."""
+
+
+def clock(seconds):
+    minutes, seconds = divmod(seconds, 60)
+    hours, minutes = divmod(minutes, 60)
+    if hours:
+        return f"{hours}:{minutes:02d}:{seconds:02d}"
+    return f"{minutes}:{seconds:02d}"
+=== partial/orchestra/programme.py
+"""The printed programme for the audience."""
+
+from orchestra.clock import clock
+
+
+def programme(pieces, interval_after=None):
+    """One line per piece with its duration; the word 'Interval' after the piece with this number (counted from 1)"""
+    lines = []
+    for number, piece in enumerate(pieces, start=1):
+        lines.append(f"{piece.composer}: {piece.title} ({clock(piece.seconds)})")
+        if number == interval_after:
+            lines.append("Interval")
+    return lines
+=== partial/orchestra/recording.py
+"""Labels for the recordings in the archive."""
+
+from orchestra.clock import clock
+
+
+def label(piece, date):
+    return f"{date} {piece.composer}, {piece.title} [{clock(piece.seconds)}]"
+
+
+def total(pieces):
+    """The length of all recordings together"""
+    return clock(sum(p.seconds for p in pieces))
+=== partial/orchestra/stage.py
+"""The plan for the stage manager: when does which piece begin?"""
+
+from orchestra.clock import clock
+
+CHANGE = 90  # seconds between two pieces
+
+
+def stage_plan(pieces):
+    """``(start, title)`` for every piece; the start is counted from the beginning of the concert."""
+    plan = []
+    at = 0
+    for piece in pieces:
+        # The clock at the desk of the stage manager has no hours.
+        plan.append((clock(at), piece.title))
+        at += piece.seconds + CHANGE
+    return plan

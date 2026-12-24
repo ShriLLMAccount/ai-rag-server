@@ -1,0 +1,524 @@
++++
+id = "h-34"
+category = "several independent small points"
+kind = "feature"
+size = "medium"
+request = """
+A few things that came up at the last games evening:
+
+1. Searching for a title should not care about capital letters and accents: "cafe" finds "Café International", "ZUGE" finds "Züge im Nebel".
+2. suggest() keeps recommending games that are lent out. Please only games that are on the shelf.
+3. Nobody may have more than three games at home at the same time, the fourth is a LendError. When one comes back, the next one can go out.
+4. The programme of an evening should be in the order of the starting times, not in the order in which the tables were entered. Tables that start at the same time: by title.
+5. The invitation writes "1 free seats". It should be "1 free seat" then, and "no free seats" if the table is full.
+6. Somebody entered a game for 5 to 2 players. A game whose smallest number of players is larger than the largest, or smaller than 1, should be a ValueError when it is created.
+"""
+criteria = ["The list that suggest() returns keeps its order: shortest games first"]
+scope = ["club/games.py", "club/shelf.py", "club/evening.py", "tests/test_club.py"]
+partial_fails = ["R1", "R5"]
+
+[[requirement]]
+id = "R1"
+quote = "Searching for a title should not care about capital letters and accents"
+
+[[requirement]]
+id = "R2"
+quote = "suggest() keeps recommending games that are lent out. Please only games that are on the shelf."
+
+[[requirement]]
+id = "R3"
+quote = "Nobody may have more than three games at home at the same time, the fourth is a LendError. When one comes back, the next one can go out."
+
+[[requirement]]
+id = "R4"
+quote = "The programme of an evening should be in the order of the starting times"
+
+[[requirement]]
+id = "R5"
+quote = 'It should be "1 free seat" then, and "no free seats" if the table is full.'
+
+[[requirement]]
+id = "R6"
+quote = "A game whose smallest number of players is larger than the largest, or smaller than 1, should be a ValueError when it is created."
++++
+=== project/club/__init__.py
+"""The shelf and the evenings of a board game club."""
+=== project/club/games.py
+"""A board game."""
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Game:
+    title: str
+    min_players: int
+    max_players: int
+    minutes: int
+
+    def suits(self, players):
+        return self.min_players <= players <= self.max_players
+=== project/club/shelf.py
+"""The games of the club, and who has borrowed them."""
+
+
+class LendError(Exception):
+    """The game cannot be lent or given back."""
+
+
+class Shelf:
+    def __init__(self, games=()):
+        self._games = {}
+        self._lent = {}  # title -> member
+        for game in games:
+            self.add(game)
+
+    def add(self, game):
+        if game.title in self._games:
+            raise ValueError(f"{game.title} is on the shelf already")
+        self._games[game.title] = game
+
+    def find(self, text):
+        """The games with this text somewhere in the title, in alphabetical order. Also those that are lent out."""
+        return [self._games[title] for title in sorted(self._games) if text in title]
+
+    def suggest(self, players, minutes=None):
+        """Games for this number of players that do not take longer than ``minutes``, the shortest first."""
+        fitting = [g for g in self._games.values() if g.suits(players) and (minutes is None or g.minutes <= minutes)]
+        return sorted(fitting, key=lambda g: (g.minutes, g.title))
+
+    def lend(self, title, member):
+        if title not in self._games:
+            raise LendError(f"we do not have {title}")
+        if title in self._lent:
+            raise LendError(f"{self._lent[title]} has {title} already")
+        self._lent[title] = member
+
+    def give_back(self, title):
+        if title not in self._lent:
+            raise LendError(f"{title} is not lent out")
+        del self._lent[title]
+
+    def borrower(self, title):
+        """The member who has the game at home, or ``None``."""
+        return self._lent.get(title)
+=== project/club/evening.py
+"""A games evening: several tables, each with one game."""
+
+from dataclasses import dataclass, field
+from datetime import time
+
+from .games import Game
+
+
+@dataclass
+class Table:
+    game: Game
+    start: time
+    players: list[str] = field(default_factory=list)
+
+    @property
+    def free_seats(self):
+        return self.game.max_players - len(self.players)
+
+    def join(self, member):
+        if member in self.players:
+            raise ValueError(f"{member} sits here already")
+        if self.free_seats == 0:
+            raise ValueError(f"the table for {self.game.title} is full")
+        self.players.append(member)
+
+
+class Evening:
+    def __init__(self, name):
+        self.name = name
+        self.tables = []
+
+    def add_table(self, game, start, *players):
+        """Enters a table with the members who play for certain."""
+        table = Table(game, start)
+        for member in players:
+            table.join(member)
+        self.tables.append(table)
+        return table
+
+    def programme(self):
+        """``[(start, title), ...]``"""
+        return [(t.start, t.game.title) for t in self.tables]
+
+
+def invitation(table):
+    """One line for the chat of the club."""
+    return f"{table.start:%H:%M} {table.game.title}, {table.free_seats} free seats"
+=== project/tests/test_club.py
+from datetime import time
+
+import pytest
+
+from club.evening import Evening, invitation
+from club.games import Game
+from club.shelf import LendError, Shelf
+
+FOG = Game("Züge im Nebel", 2, 5, 60)
+DUEL = Game("Duel of Moles", 2, 2, 20)
+PARTY = Game("Loud Llamas", 4, 10, 30)
+
+
+@pytest.fixture
+def shelf():
+    return Shelf([FOG, DUEL, PARTY])
+
+
+def test_find(shelf):
+    assert shelf.find("Mole") == [DUEL] and shelf.find("Chess") == []
+
+
+def test_suggest(shelf):
+    assert shelf.suggest(2) == [DUEL, FOG]
+    assert shelf.suggest(4, minutes=45) == [PARTY]
+
+
+def test_lend(shelf):
+    shelf.lend("Loud Llamas", "Ines")
+    assert shelf.borrower("Loud Llamas") == "Ines"
+    for title in ("Loud Llamas", "Chess"):
+        with pytest.raises(LendError):
+            shelf.lend(title, "Tom")
+    shelf.give_back("Loud Llamas")
+    assert shelf.borrower("Loud Llamas") is None
+
+
+def test_evening():
+    evening = Evening("Spring")
+    table = evening.add_table(FOG, time(19, 30), "Ines", "Tom")
+    assert evening.programme() == [(time(19, 30), "Züge im Nebel")]
+    assert invitation(table) == "19:30 Züge im Nebel, 3 free seats"
+    with pytest.raises(ValueError):
+        table.join("Tom")
+=== hidden/test_accept.py
+from datetime import time
+
+import pytest
+
+from club.evening import Evening, invitation
+from club.games import Game
+from club.shelf import LendError, Shelf
+
+FOG = Game("Züge im Nebel", 2, 5, 60)
+CAFE = Game("Café International", 2, 4, 45)
+DUEL = Game("Duel of Moles", 2, 2, 20)
+PARTY = Game("Loud Llamas", 4, 10, 30)
+WORDS = Game("Word Garden", 1, 6, 30)
+
+
+@pytest.fixture
+def shelf():
+    return Shelf([FOG, CAFE, DUEL, PARTY, WORDS])
+
+
+@pytest.mark.parametrize("text", ["cafe", "CAFÉ", "Café", "café inter"])
+def test_r1_accents(shelf, text):
+    assert shelf.find(text) == [CAFE]
+
+
+def test_r1_search(shelf):
+    assert shelf.find("ZUGE") == shelf.find("züge") == shelf.find("Züge im") == [FOG]
+    assert shelf.find("ll") == [PARTY] and shelf.find("chess") == []
+    assert shelf.find("AR") == [WORDS] and shelf.find("L") == [CAFE, DUEL, PARTY, FOG]
+    shelf.lend("Café International", "Ines")
+    assert shelf.find("cafe") == [CAFE]
+
+
+def test_r2_suggest(shelf):
+    assert shelf.suggest(2) == [DUEL, WORDS, CAFE, FOG]
+    shelf.lend("Word Garden", "Ines")
+    assert shelf.suggest(2) == [DUEL, CAFE, FOG] and shelf.suggest(4, minutes=45) == [PARTY, CAFE]
+    shelf.give_back("Word Garden")
+    assert shelf.suggest(4, minutes=45) == [PARTY, WORDS, CAFE]
+
+
+def test_r3_three_games(shelf):
+    for title in ("Züge im Nebel", "Café International", "Duel of Moles"):
+        shelf.lend(title, "Ines")
+    with pytest.raises(LendError):
+        shelf.lend("Loud Llamas", "Ines")
+    assert shelf.borrower("Loud Llamas") is None
+    shelf.lend("Loud Llamas", "Tom")
+    shelf.give_back("Duel of Moles")
+    shelf.lend("Word Garden", "Ines")
+    with pytest.raises(LendError):
+        shelf.lend("Duel of Moles", "Ines")
+
+
+def test_r4_programme():
+    evening = Evening("Spring")
+    evening.add_table(PARTY, time(21, 0))
+    evening.add_table(WORDS, time(19, 30))
+    evening.add_table(CAFE, time(19, 30))
+    evening.add_table(DUEL, time(9, 15))
+    assert evening.programme() == [(time(9, 15), "Duel of Moles"), (time(19, 30), "Café International"), (time(19, 30), "Word Garden"), (time(21, 0), "Loud Llamas")]
+
+
+def test_r5_free_seats():
+    table = Evening("Spring").add_table(CAFE, time(19, 30))
+    found = [invitation(table)]
+    for member in ("Ines", "Tom", "Ute", "Vito"):
+        table.join(member)
+        found.append(invitation(table))
+    assert found == [f"19:30 Café International, {seats}" for seats in ("4 free seats", "3 free seats", "2 free seats", "1 free seat", "no free seats")]
+
+
+@pytest.mark.parametrize(("smallest", "largest"), [(5, 2), (0, 4), (-1, 3), (0, 0)])
+def test_r6_impossible_games(smallest, largest):
+    with pytest.raises(ValueError):
+        Game("Odd", smallest, largest, 30)
+
+
+def test_r6_possible_games():
+    assert Game("Patience", 1, 1, 10).suits(1) and Game("Duel", 2, 2, 10).suits(2)
+=== solution/club/games.py
+"""A board game."""
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Game:
+    title: str
+    min_players: int
+    max_players: int
+    minutes: int
+
+    def __post_init__(self):
+        if not 1 <= self.min_players <= self.max_players:
+            raise ValueError(f"{self.title}: {self.min_players} to {self.max_players} players are not possible")
+
+    def suits(self, players):
+        return self.min_players <= players <= self.max_players
+=== solution/club/shelf.py
+"""The games of the club, and who has borrowed them."""
+
+import unicodedata
+
+MOST_GAMES = 3
+"""So many games a member may have at home."""
+
+
+class LendError(Exception):
+    """The game cannot be lent or given back."""
+
+
+class Shelf:
+    def __init__(self, games=()):
+        self._games = {}
+        self._lent = {}  # title -> member
+        for game in games:
+            self.add(game)
+
+    def add(self, game):
+        if game.title in self._games:
+            raise ValueError(f"{game.title} is on the shelf already")
+        self._games[game.title] = game
+
+    def find(self, text):
+        """The games with this text somewhere in the title, in alphabetical order. Also those that are lent out. Capital letters
+        and accents make no difference."""
+        return [self._games[title] for title in sorted(self._games) if _plain(text) in _plain(title)]
+
+    def suggest(self, players, minutes=None):
+        """Games on the shelf for this number of players that do not take longer than ``minutes``, the shortest first."""
+        present = [g for g in self._games.values() if g.title not in self._lent]
+        fitting = [g for g in present if g.suits(players) and (minutes is None or g.minutes <= minutes)]
+        return sorted(fitting, key=lambda g: (g.minutes, g.title))
+
+    def lend(self, title, member):
+        if title not in self._games:
+            raise LendError(f"we do not have {title}")
+        if title in self._lent:
+            raise LendError(f"{self._lent[title]} has {title} already")
+        if list(self._lent.values()).count(member) >= MOST_GAMES:
+            raise LendError(f"{member} has {MOST_GAMES} games already")
+        self._lent[title] = member
+
+    def give_back(self, title):
+        if title not in self._lent:
+            raise LendError(f"{title} is not lent out")
+        del self._lent[title]
+
+    def borrower(self, title):
+        """The member who has the game at home, or ``None``."""
+        return self._lent.get(title)
+
+
+def _plain(text):
+    """Small letters without accents."""
+    split = unicodedata.normalize("NFD", text.casefold())
+    return "".join(c for c in split if not unicodedata.combining(c))
+=== solution/club/evening.py
+"""A games evening: several tables, each with one game."""
+
+from dataclasses import dataclass, field
+from datetime import time
+
+from .games import Game
+
+
+@dataclass
+class Table:
+    game: Game
+    start: time
+    players: list[str] = field(default_factory=list)
+
+    @property
+    def free_seats(self):
+        return self.game.max_players - len(self.players)
+
+    def join(self, member):
+        if member in self.players:
+            raise ValueError(f"{member} sits here already")
+        if self.free_seats == 0:
+            raise ValueError(f"the table for {self.game.title} is full")
+        self.players.append(member)
+
+
+class Evening:
+    def __init__(self, name):
+        self.name = name
+        self.tables = []
+
+    def add_table(self, game, start, *players):
+        """Enters a table with the members who play for certain."""
+        table = Table(game, start)
+        for member in players:
+            table.join(member)
+        self.tables.append(table)
+        return table
+
+    def programme(self):
+        """``[(start, title), ...]`` in the order of the starting times, then of the titles"""
+        return sorted((t.start, t.game.title) for t in self.tables)
+
+
+def invitation(table):
+    """One line for the chat of the club."""
+    seats = table.free_seats
+    return f"{table.start:%H:%M} {table.game.title}, {seats or 'no'} free {'seat' if seats == 1 else 'seats'}"
+=== partial/club/games.py
+"""A board game."""
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Game:
+    title: str
+    min_players: int
+    max_players: int
+    minutes: int
+
+    def __post_init__(self):
+        if not 1 <= self.min_players <= self.max_players:
+            raise ValueError(f"{self.title}: {self.min_players} to {self.max_players} players are not possible")
+
+    def suits(self, players):
+        return self.min_players <= players <= self.max_players
+=== partial/club/shelf.py
+"""The games of the club, and who has borrowed them."""
+
+MOST_GAMES = 3
+"""So many games a member may have at home."""
+
+
+class LendError(Exception):
+    """The game cannot be lent or given back."""
+
+
+class Shelf:
+    def __init__(self, games=()):
+        self._games = {}
+        self._lent = {}  # title -> member
+        for game in games:
+            self.add(game)
+
+    def add(self, game):
+        if game.title in self._games:
+            raise ValueError(f"{game.title} is on the shelf already")
+        self._games[game.title] = game
+
+    def find(self, text):
+        """The games with this text somewhere in the title, in alphabetical order. Also those that are lent out. Capital letters
+        and accents make no difference."""
+        return [self._games[title] for title in sorted(self._games) if text.lower() in title.lower()]
+
+    def suggest(self, players, minutes=None):
+        """Games on the shelf for this number of players that do not take longer than ``minutes``, the shortest first."""
+        present = [g for g in self._games.values() if g.title not in self._lent]
+        fitting = [g for g in present if g.suits(players) and (minutes is None or g.minutes <= minutes)]
+        return sorted(fitting, key=lambda g: (g.minutes, g.title))
+
+    def lend(self, title, member):
+        if title not in self._games:
+            raise LendError(f"we do not have {title}")
+        if title in self._lent:
+            raise LendError(f"{self._lent[title]} has {title} already")
+        if list(self._lent.values()).count(member) >= MOST_GAMES:
+            raise LendError(f"{member} has {MOST_GAMES} games already")
+        self._lent[title] = member
+
+    def give_back(self, title):
+        if title not in self._lent:
+            raise LendError(f"{title} is not lent out")
+        del self._lent[title]
+
+    def borrower(self, title):
+        """The member who has the game at home, or ``None``."""
+        return self._lent.get(title)
+=== partial/club/evening.py
+"""A games evening: several tables, each with one game."""
+
+from dataclasses import dataclass, field
+from datetime import time
+
+from .games import Game
+
+
+@dataclass
+class Table:
+    game: Game
+    start: time
+    players: list[str] = field(default_factory=list)
+
+    @property
+    def free_seats(self):
+        return self.game.max_players - len(self.players)
+
+    def join(self, member):
+        if member in self.players:
+            raise ValueError(f"{member} sits here already")
+        if self.free_seats == 0:
+            raise ValueError(f"the table for {self.game.title} is full")
+        self.players.append(member)
+
+
+class Evening:
+    def __init__(self, name):
+        self.name = name
+        self.tables = []
+
+    def add_table(self, game, start, *players):
+        """Enters a table with the members who play for certain."""
+        table = Table(game, start)
+        for member in players:
+            table.join(member)
+        self.tables.append(table)
+        return table
+
+    def programme(self):
+        """``[(start, title), ...]`` in the order of the starting times, then of the titles"""
+        return sorted((t.start, t.game.title) for t in self.tables)
+
+
+def invitation(table):
+    """One line for the chat of the club."""
+    seats = table.free_seats
+    return f"{table.start:%H:%M} {table.game.title}, {seats} free {'seat' if seats == 1 else 'seats'}"

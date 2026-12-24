@@ -1,0 +1,299 @@
++++
+id = "h-33"
+category = "report with sorting, grouping and totals"
+kind = "feature"
+size = "medium"
+request = """
+hi, for the yearly meeting of the volunteer fire brigade I need the hours of duty as a text. please write a function `hours_report(members, duties, since, until)` in a new module `brigade/report.py` that returns this:
+
+Unit Harbour
+  Ivers, Marta         12.50
+  Boyd, Sam             3.25
+  sum                  15.75
+
+Unit Upper Town
+  Adler, Jo             0.00
+  sum                   0.00
+
+all units              15.75
+
+how it works:
+* the units in alphabetical order. within a unit the most hours come first; if two have the same number, by last name and then by first name
+* `since` and `until` are days (`datetime.date`). only duties that begin in the time from `since` to `until` count, both days included. how the hours of a duty are counted is solved already in the program (we round), please use that
+* everybody who is active is in the list, also with 0.00. somebody who has left the brigade is only listed if he or she has hours in that time
+* a unit in which nobody is to be listed does not appear
+* the exact number of blanks is up to you, but hours always have two decimals
+
+if it is not much trouble: it would be nice to be able to say `unit="Harbour"` and get only this one unit, without the last line for all units. but we can live without it.
+"""
+scope = ["brigade/report.py", "tests/test_report.py", "tests/test_brigade.py"]
+partial_fails = ["R3", "R5"]
+
+[[requirement]]
+id = "R1"
+quote = "within a unit the most hours come first; if two have the same number, by last name and then by first name"
+
+[[requirement]]
+id = "R2"
+quote = "only duties that begin in the time from `since` to `until` count, both days included"
+
+[[requirement]]
+id = "R3"
+quote = "how the hours of a duty are counted is solved already in the program (we round), please use that"
+
+[[requirement]]
+id = "R4"
+quote = "everybody who is active is in the list, also with 0.00"
+
+[[requirement]]
+id = "R5"
+quote = "somebody who has left the brigade is only listed if he or she has hours in that time"
+
+[[requirement]]
+id = "R6"
+quote = "a unit in which nobody is to be listed does not appear"
+
+[[requirement]]
+id = "R7"
+quote = "it would be nice to be able to say `unit=\"Harbour\"` and get only this one unit, without the last line for all units"
+optional = true
++++
+=== project/brigade/__init__.py
+"""Members and duties of a volunteer fire brigade."""
+=== project/brigade/members.py
+"""Who belongs to the brigade."""
+
+import csv
+import io
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Member:
+    id: int
+    first_name: str
+    last_name: str
+    unit: str
+    active: bool = True  # False: has left the brigade
+
+
+def read_members(text):
+    """CSV with the columns ``id, first_name, last_name, unit, left``; ``left`` is the day of leaving or empty."""
+    return [
+        Member(int(row["id"]), row["first_name"].strip(), row["last_name"].strip(), row["unit"].strip(), not row["left"].strip())
+        for row in csv.DictReader(io.StringIO(text), skipinitialspace=True)
+    ]
+=== project/brigade/duties.py
+"""Duties: fires, exercises, and the long evenings of cleaning hoses."""
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+QUARTER = timedelta(minutes=15)
+
+
+@dataclass(frozen=True)
+class Duty:
+    kind: str
+    begin: datetime
+    end: datetime
+    members: tuple[int, ...]  # their ids
+
+    def __post_init__(self):
+        if self.end <= self.begin:
+            raise ValueError("a duty ends after its beginning")
+
+
+def quarters(duty):
+    """How many quarters of an hour the duty counts for each of its members. A started quarter counts."""
+    return -((duty.begin - duty.end) // QUARTER)
+
+
+def longest(duties):
+    """The longest duty, the first of them if there are several."""
+    return max(duties, key=lambda d: d.end - d.begin, default=None)
+=== project/brigade/badges.py
+"""Badges for years of loyal service."""
+
+BADGES = ((40, "gold"), (25, "silver"), (10, "bronze"))
+
+
+def badge(years):
+    """``None`` for beginners."""
+    for needed, name in BADGES:
+        if years >= needed:
+            return name
+    return None
+=== project/tests/test_brigade.py
+from datetime import datetime
+
+import pytest
+
+from brigade.badges import badge
+from brigade.duties import Duty, longest, quarters
+from brigade.members import read_members
+
+
+def duty(begin, end):
+    return Duty("exercise", datetime.fromisoformat(begin), datetime.fromisoformat(end), (1,))
+
+
+def test_started_quarters_count():
+    assert quarters(duty("2024-03-01 19:00", "2024-03-01 20:30")) == 6
+    assert quarters(duty("2024-03-01 19:00", "2024-03-01 19:01")) == 1
+    assert quarters(duty("2024-03-01 23:50", "2024-03-02 00:06")) == 2
+    with pytest.raises(ValueError):
+        duty("2024-03-01 19:00", "2024-03-01 19:00")
+
+
+def test_longest():
+    long = duty("2024-03-01 19:00", "2024-03-02 01:00")
+    assert longest([duty("2024-03-01 19:00", "2024-03-01 20:00"), long]) is long
+    assert longest([]) is None
+
+
+def test_members():
+    marta, sam = read_members("id,first_name,last_name,unit,left\n1, Marta, Ivers, Harbour,\n2, Sam, Boyd, Harbour, 2023-05-31\n")
+    assert (marta.id, marta.last_name, marta.active, sam.active) == (1, "Ivers", True, False)
+
+
+def test_badges():
+    assert [badge(y) for y in (3, 10, 39, 41)] == [None, "bronze", "silver", "gold"]
+=== hidden/test_accept.py
+from datetime import date, datetime, timedelta
+
+import pytest
+
+from brigade.duties import Duty
+from brigade.members import Member
+from brigade.report import hours_report
+
+SINCE, UNTIL = date(2024, 1, 1), date(2024, 12, 31)
+MARTA, SAM, JO = Member(1, "Marta", "Ivers", "Harbour"), Member(2, "Sam", "Boyd", "Harbour"), Member(3, "Jo", "Adler", "Upper Town")
+
+
+def duty(begin, minutes, *ids):
+    begin = datetime.fromisoformat(begin)
+    return Duty("fire", begin, begin + timedelta(minutes=minutes), ids)
+
+
+def lines(members, duties, since=SINCE, until=UNTIL, **more):
+    """The lines that are not empty, with single blanks."""
+    return [" ".join(line.split()) for line in hours_report(members, duties, since, until, **more).splitlines() if line.strip()]
+
+
+def test_r1_groups_sums_and_order():
+    duties = [duty("2024-02-01 18:00", 195, 1, 2), duty("2024-05-01 08:00", 555, 1)]
+    assert lines([JO, SAM, MARTA], duties) == [
+        "Unit Harbour", "Ivers, Marta 12.50", "Boyd, Sam 3.25", "sum 15.75", "Unit Upper Town", "Adler, Jo 0.00", "sum 0.00", "all units 15.75",
+    ]
+
+
+def test_r1_same_hours():
+    crew = [Member(i, first, last, "Harbour") for i, (first, last) in enumerate([("Zoe", "Moss"), ("Adam", "Moss"), ("Yan", "Lund"), ("Bea", "Noor")])]
+    duties = [duty("2024-02-01 18:00", 60, 0, 1, 2, 3), duty("2024-02-02 18:00", 60, 3)]
+    assert lines(crew, duties)[1:5] == ["Noor, Bea 2.00", "Lund, Yan 1.00", "Moss, Adam 1.00", "Moss, Zoe 1.00"]
+
+
+def test_r2_period():
+    duties = [
+        duty("2023-12-31 23:00", 180, 1),
+        duty("2024-01-01 00:00", 60, 1),
+        duty("2024-12-31 23:00", 120, 1),
+        duty("2025-01-01 00:00", 240, 1),
+    ]
+    assert lines([MARTA], duties)[1] == "Ivers, Marta 3.00"
+    assert lines([MARTA], duties, date(2024, 12, 31), date(2024, 12, 31))[1] == "Ivers, Marta 2.00"
+
+
+def test_r3_started_quarters_of_every_duty():
+    duties = [duty(f"2024-02-0{day} 18:00", 50, 1) for day in (1, 2, 3)] + [duty("2024-03-01 10:00", 1, 1)]
+    assert lines([MARTA], duties) == ["Unit Harbour", "Ivers, Marta 3.25", "sum 3.25", "all units 3.25"]
+
+
+def test_r4_active_without_hours():
+    assert lines([MARTA, JO], []) == ["Unit Harbour", "Ivers, Marta 0.00", "sum 0.00", "Unit Upper Town", "Adler, Jo 0.00", "sum 0.00", "all units 0.00"]
+
+
+def test_r5_left_the_brigade():
+    gone, helped = Member(8, "Ole", "Quist", "Harbour", active=False), Member(9, "Pia", "Rask", "Harbour", active=False)
+    duties = [duty("2024-02-01 18:00", 60, 9), duty("2023-02-01 18:00", 60, 8)]
+    assert lines([MARTA, gone, helped], duties) == ["Unit Harbour", "Rask, Pia 1.00", "Ivers, Marta 0.00", "sum 1.00", "all units 1.00"]
+
+
+def test_r6_unit_without_lines():
+    gone = Member(8, "Ole", "Quist", "Airfield", active=False)
+    assert lines([gone, JO], []) == ["Unit Upper Town", "Adler, Jo 0.00", "sum 0.00", "all units 0.00"]
+
+
+@pytest.mark.parametrize("unit", ["Harbour", "Upper Town"])
+def test_r7_one_unit(unit):
+    found = lines([MARTA, JO], [duty("2024-02-01 18:00", 60, 1, 3)], unit=unit)
+    person = "Ivers, Marta" if unit == "Harbour" else "Adler, Jo"
+    assert found == [f"Unit {unit}", f"{person} 1.00", "sum 1.00"]
+=== solution/brigade/report.py
+"""The hours of duty of every member as a text."""
+
+from collections import defaultdict
+
+from .duties import quarters
+
+_NAME, _HOURS = 20, 7
+
+
+def hours_report(members, duties, since, until, unit=None):
+    """Units with their members and sums. ``since`` and ``until`` are days and both included. With ``unit`` only this unit is
+    listed, without the sum of all units."""
+    counted = _quarters_by_member(duties, since, until)
+    units = defaultdict(list)
+    for m in members:
+        if (m.active or counted[m.id]) and unit in (None, m.unit):
+            units[m.unit].append(m)
+    blocks = [_block(name, units[name], counted) for name in sorted(units)]
+    if unit is None:
+        blocks.append(_line("all units", sum(counted[m.id] for listed in units.values() for m in listed), indent=0))
+    return "\n\n".join(blocks)
+
+
+def _quarters_by_member(duties, since, until):
+    counted = defaultdict(int)
+    for duty in duties:
+        if since <= duty.begin.date() <= until:
+            for member in duty.members:
+                counted[member] += quarters(duty)
+    return counted
+
+
+def _block(unit, members, counted):
+    ordered = sorted(members, key=lambda m: (-counted[m.id], m.last_name, m.first_name))
+    lines = [f"Unit {unit}", *(_line(f"{m.last_name}, {m.first_name}", counted[m.id]) for m in ordered)]
+    return "\n".join([*lines, _line("sum", sum(counted[m.id] for m in members))])
+
+
+def _line(text, number_of_quarters, indent=2):
+    return f"{' ' * indent}{text:<{_NAME + 2 - indent}} {number_of_quarters / 4:>{_HOURS}.2f}"
+=== partial/brigade/report.py
+"""The hours of duty of every member as a text."""
+
+
+def hours_report(members, duties, since, until, unit=None):
+    hours = {m.id: 0.0 for m in members}
+    for duty in duties:
+        if since <= duty.begin.date() <= until:
+            for member in duty.members:
+                if member in hours:
+                    hours[member] += (duty.end - duty.begin).total_seconds() / 3600
+    present = [m for m in members if m.active]
+    lines, total = [], 0
+    for name in sorted({m.unit for m in present}):
+        if unit and name != unit:
+            continue
+        lines.append(f"Unit {name}")
+        crew = sorted((m for m in present if m.unit == name), key=lambda m: (-hours[m.id], m.last_name, m.first_name))
+        for m in crew:
+            lines.append(f"  {m.last_name + ', ' + m.first_name:<20}{hours[m.id]:>7.2f}")
+        total += sum(hours[m.id] for m in crew)
+        lines += [f"  {'sum':<20}{sum(hours[m.id] for m in crew):>7.2f}", ""]
+    if not unit:
+        lines.append(f"{'all units':<22}{total:>7.2f}")
+    return "\n".join(lines)

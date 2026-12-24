@@ -1,0 +1,102 @@
++++
+id = "d-13"
+category = "already done"
+kind = "feature"
+size = "trivial"
+expect = "none"
+request = "Some of our members type distances with a comma, like \"12,5 km\". Can you make sure that `read_tour` accepts that as well? 12,5 km has to be the same as 12.5 km. A distance without a number should still be refused with a ValueError."
+scope = ["tests/test_tours.py"]
+
+[[requirement]]
+id = "R1"
+quote = "12,5 km has to be the same as 12.5 km."
+
+[[requirement]]
+id = "R2"
+quote = "A distance without a number should still be refused with a ValueError."
++++
+=== project/trailbook/__init__.py
+=== project/trailbook/quantities.py
+"""Numbers with a unit, as people type them."""
+
+import re
+
+METRES = {"m": 1, "km": 1000, "mi": 1609.344}
+_QUANTITY = re.compile(r"(\d+(?:\.\d+)?)\s*([a-z]*)")
+
+
+def tidy(text):
+    """Small letters, no spaces around, and a decimal point even if somebody has typed a comma"""
+    return text.strip().lower().replace(",", ".")
+
+
+def metres(text, default_unit="km"):
+    """'3.2 km' -> 3200. Raises ``ValueError`` for everything that is not a length."""
+    match = _QUANTITY.fullmatch(tidy(text))
+    if match is None:
+        raise ValueError(f"not a distance: {text!r}")
+    unit = match[2] or default_unit
+    if unit not in METRES:
+        raise ValueError(f"unknown unit: {unit!r}")
+    return round(float(match[1]) * METRES[unit])
+=== project/trailbook/tours.py
+"""Tours of the hiking club."""
+
+from dataclasses import dataclass
+
+from trailbook.quantities import metres
+
+
+@dataclass(frozen=True)
+class Tour:
+    title: str
+    distance: int  # metres
+    climb: int = 0  # metres
+
+
+def read_tour(title, distance, climb="0 m"):
+    """A tour from the texts of the form on the website"""
+    title = " ".join(title.split())
+    if not title:
+        raise ValueError("the title is missing")
+    return Tour(title, metres(distance), metres(climb, default_unit="m"))
+
+
+def walking_hours(tour):
+    """4 km in an hour, and one more hour for every 400 m of climbing"""
+    return round(tour.distance / 4000 + tour.climb / 400, 1)
+=== project/tests/test_tours.py
+import pytest
+
+from trailbook.tours import read_tour, walking_hours
+
+
+def test_read_tour():
+    tour = read_tour(" Three  Lakes ", "12.5 km", "640")
+    assert (tour.title, tour.distance, tour.climb) == ("Three Lakes", 12500, 640)
+    assert walking_hours(tour) == 4.7
+
+
+def test_refused():
+    for distance in ("", "far", "12 days"):
+        with pytest.raises(ValueError):
+            read_tour("Three Lakes", distance)
+=== hidden/test_accept.py
+import pytest
+
+from trailbook.tours import read_tour
+
+
+@pytest.mark.parametrize(("typed", "distance"), [("12,5 km", 12500), ("12.5 km", 12500), ("0,75km", 750), ("7", 7000), ("7,0", 7000), (" 3,2 KM ", 3200)])
+def test_r1_comma(typed, distance):
+    assert read_tour("Three Lakes", typed).distance == distance
+
+
+def test_r1_same_tour():
+    assert read_tour("Three Lakes", "12,5 km", "640 m") == read_tour("Three Lakes", "12.5 km", "640 m")
+
+
+@pytest.mark.parametrize("typed", ["", " km", "km", "far", ","])
+def test_r2_without_a_number(typed):
+    with pytest.raises(ValueError):
+        read_tour("Three Lakes", typed)

@@ -1,0 +1,237 @@
++++
+id = "d-16"
+category = "writing tests"
+kind = "tests"
+size = "large"
+repo = "d_shared"
+request = """
+treereg/rules/intervals.py decides when a tree is inspected again, and it has no tests of its own. Please write them in tests/test_intervals.py. They should notice if somebody breaks one of these things:
+
+- the number of months for each of the four risk classes
+- the longer interval for young trees: it only counts for the classes A and B, and it ends with the tenth birthday (on that day the tree is not young any more)
+- a next inspection never falls on a Saturday or a Sunday
+- felled trees, and trees that nobody has inspected yet, both in `next_inspection` and in `is_due`
+- a tree is due on the day of the next inspection itself, not only on the day after
+
+Use the settings from config/settings.toml. The program itself is right, please leave it as it is.
+"""
+scope = ["tests/test_intervals.py"]
+relevant = ["treereg/rules/intervals.py", "config/settings.toml", "treereg/rules/risk.py", "treereg/model/tree.py", "treereg/model/inspection.py", "docs/inspections.md"]
+partial_fails = ["R2", "R5"]
+
+[[requirement]]
+id = "R1"
+quote = "the number of months for each of the four risk classes"
+
+[[requirement]]
+id = "R2"
+quote = "it only counts for the classes A and B, and it ends with the tenth birthday (on that day the tree is not young any more)"
+
+[[requirement]]
+id = "R3"
+quote = "a next inspection never falls on a Saturday or a Sunday"
+
+[[requirement]]
+id = "R4"
+quote = "felled trees, and trees that nobody has inspected yet, both in `next_inspection` and in `is_due`"
+
+[[requirement]]
+id = "R5"
+quote = "a tree is due on the day of the next inspection itself, not only on the day after"
++++
+=== hidden/test_accept.py
+"""The new tests have to pass with the program as it is, and to fail with each of these wrong versions of it."""
+
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+MODULE = "treereg/rules/intervals.py"
+MONTHS = "return settings.inspection_months[risk]"
+WRONG = {
+    "class_a": (MONTHS, "return settings.inspection_months['B' if risk == 'A' else risk]"),
+    "class_b": (MONTHS, "return settings.inspection_months['A' if risk == 'B' else risk]"),
+    "class_c": (MONTHS, "return settings.inspection_months['D' if risk == 'C' else risk]"),
+    "class_d": (MONTHS, "return settings.inspection_months['C' if risk == 'D' else risk]"),
+    "no_young_trees": ("age < settings.young_years", "age < 0"),
+    "birthday": ("age < settings.young_years", "age <= settings.young_years"),
+    "young_and_c": ('risk in ("A", "B")', 'risk in ("A", "B", "C")'),
+    "weekend": ("return next_workday(add_months(", "return (add_months("),
+    "felled_has_a_next_day": ("if last is None or not tree.is_standing:", "if last is None:"),
+    "felled_is_due": ("if not tree.is_standing:\n        return False", "if not tree.is_standing:\n        return True"),
+    "never_inspected": ("if last is None:\n        return True", "if last is None:\n        return False"),
+    "one_day_late": ("<= today", "< today"),
+}
+
+
+# Starts pytest once for each folder. All of them are copies of one process, so pytest itself is only loaded once.
+RUNNER = """
+import os, sys
+import pytest
+running = {}
+for root in sys.argv[1:]:
+    pid = os.fork()
+    if pid == 0:
+        for stream in (1, 2):
+            os.dup2(os.open(os.devnull, os.O_WRONLY), stream)
+        os.chdir(root)
+        sys.path.insert(0, root)
+        os._exit(int(pytest.main(["-q", "-x", "-p", "no:cacheprovider", "tests/test_intervals.py"])))
+    running[pid] = root
+for _ in running:
+    pid, status = os.wait()
+    print(os.waitstatus_to_exitcode(status), running[pid])
+"""
+
+
+@pytest.fixture(scope="session")
+def results(tmp_path_factory):
+    """``{name of the version: exit code of pytest}``; 'right' is the program as it is."""
+    code = Path(MODULE).read_text(encoding="utf-8")
+    folders = {}
+    for name, (old, new) in {"right": ("", ""), **WRONG}.items():
+        assert old in code, "the program was changed"
+        root = tmp_path_factory.mktemp(name) / "copy"
+        shutil.copytree(".", root, ignore=shutil.ignore_patterns("_accept", "__pycache__", ".*"))
+        (root / MODULE).write_text(code.replace(old, new) if old else code, encoding="utf-8")
+        folders[str(root)] = name
+    env = {**os.environ, "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1", "PYTHONDONTWRITEBYTECODE": "1"}
+    out = subprocess.run([sys.executable, "-c", RUNNER, *folders], env=env, capture_output=True, text=True, timeout=60, check=True).stdout
+    return {folders[root]: int(code) for code, root in (line.split(" ", 1) for line in out.splitlines())}
+
+
+def test_r1_pass_with_the_program_as_it_is(results):
+    assert results["right"] == 0
+
+
+@pytest.mark.parametrize("name", ["class_a", "class_b", "class_c", "class_d"])
+def test_r1_months_of_the_classes(results, name):
+    assert results["right"] == 0 and results[name] != 0
+
+
+@pytest.mark.parametrize("name", ["no_young_trees", "birthday", "young_and_c"])
+def test_r2_young_trees(results, name):
+    assert results["right"] == 0 and results[name] != 0
+
+
+def test_r3_weekend(results):
+    assert results["right"] == 0 and results["weekend"] != 0
+
+
+@pytest.mark.parametrize("name", ["felled_has_a_next_day", "felled_is_due", "never_inspected"])
+def test_r4_felled_or_never_inspected(results, name):
+    assert results["right"] == 0 and results[name] != 0
+
+
+def test_r5_due_on_the_day_itself(results):
+    assert results["right"] == 0 and results["one_day_late"] != 0
+=== solution/tests/test_intervals.py
+from dataclasses import replace
+from datetime import date
+
+import pytest
+
+from treereg.model.inspection import Inspection
+from treereg.model.tree import Tree
+from treereg.rules.intervals import is_due, next_inspection
+from treereg.settings import load_settings
+
+SETTINGS = load_settings()
+LIME = Tree(1, "Tilia cordata", "Quay Road", "HAR", 120, 14.0)
+DEFECTS = {"A": (), "B": ("cavity",), "C": ("cavity", "fungus"), "D": ("crack", "root_damage")}
+
+
+def inspected(day, risk="A"):
+    return Inspection(1, day, "Noor", DEFECTS[risk])
+
+
+@pytest.mark.parametrize(("risk", "result"), [("A", date(2026, 5, 6)), ("B", date(2025, 5, 6)), ("C", date(2024, 11, 6)), ("D", date(2024, 8, 6))])
+def test_months_for_each_class(risk, result):
+    assert next_inspection(LIME, inspected(date(2024, 5, 6), risk), SETTINGS) == result
+
+
+@pytest.mark.parametrize(("risk", "result"), [("A", date(2027, 5, 6)), ("B", date(2027, 5, 6)), ("C", date(2024, 11, 6)), ("D", date(2024, 8, 6))])
+def test_young_trees(risk, result):
+    young = replace(LIME, planted=date(2014, 5, 7))  # ten years old tomorrow
+    assert next_inspection(young, inspected(date(2024, 5, 6), risk), SETTINGS) == result
+
+
+def test_tenth_birthday():
+    assert next_inspection(replace(LIME, planted=date(2014, 5, 6)), inspected(date(2024, 5, 6)), SETTINGS) == date(2026, 5, 6)
+
+
+def test_weekend():
+    assert next_inspection(LIME, inspected(date(2023, 6, 1), "B"), SETTINGS) == date(2024, 6, 3)  # 1 June 2024 is a Saturday
+    assert next_inspection(LIME, inspected(date(2023, 6, 2), "B"), SETTINGS) == date(2024, 6, 3)
+
+
+def test_felled():
+    felled = replace(LIME, felled=date(2024, 6, 1))
+    assert next_inspection(felled, inspected(date(2020, 5, 6)), SETTINGS) is None
+    assert not is_due(felled, inspected(date(2020, 5, 6)), date(2024, 7, 1), SETTINGS) and not is_due(felled, None, date(2024, 7, 1), SETTINGS)
+
+
+def test_never_inspected():
+    assert next_inspection(LIME, None, SETTINGS) is None and is_due(LIME, None, date(2024, 7, 1), SETTINGS)
+
+
+def test_due_on_the_day_itself():
+    last = inspected(date(2024, 5, 6), "D")
+    assert [is_due(LIME, last, date(2024, 8, day), SETTINGS) for day in (5, 6, 7)] == [False, True, True]
+=== partial/tests/test_intervals.py
+from dataclasses import replace
+from datetime import date
+
+import pytest
+
+from treereg.model.inspection import Inspection
+from treereg.model.tree import Tree
+from treereg.rules.intervals import is_due, next_inspection
+from treereg.settings import load_settings
+
+SETTINGS = load_settings()
+LIME = Tree(1, "Tilia cordata", "Quay Road", "HAR", 120, 14.0)
+DEFECTS = {"A": (), "B": ("cavity",), "C": ("cavity", "fungus"), "D": ("crack", "root_damage")}
+
+
+def inspected(day, risk="A"):
+    return Inspection(1, day, "Noor", DEFECTS[risk])
+
+
+@pytest.mark.parametrize(("risk", "result"), [("A", date(2026, 5, 6)), ("B", date(2025, 5, 6)), ("C", date(2024, 11, 6)), ("D", date(2024, 8, 6))])
+def test_months_for_each_class(risk, result):
+    assert next_inspection(LIME, inspected(date(2024, 5, 6), risk), SETTINGS) == result
+
+
+@pytest.mark.parametrize(("risk", "result"), [("A", date(2027, 5, 6)), ("B", date(2027, 5, 6)), ("C", date(2024, 11, 6)), ("D", date(2024, 8, 6))])
+def test_young_trees(risk, result):
+    young = replace(LIME, planted=date(2019, 11, 2))
+    assert next_inspection(young, inspected(date(2024, 5, 6), risk), SETTINGS) == result
+
+
+def test_not_young():
+    assert next_inspection(replace(LIME, planted=date(2001, 5, 6)), inspected(date(2024, 5, 6)), SETTINGS) == date(2026, 5, 6)
+
+
+def test_weekend():
+    assert next_inspection(LIME, inspected(date(2023, 6, 1), "B"), SETTINGS) == date(2024, 6, 3)  # 1 June 2024 is a Saturday
+    assert next_inspection(LIME, inspected(date(2023, 6, 2), "B"), SETTINGS) == date(2024, 6, 3)
+
+
+def test_felled():
+    felled = replace(LIME, felled=date(2024, 6, 1))
+    assert next_inspection(felled, inspected(date(2020, 5, 6)), SETTINGS) is None
+    assert not is_due(felled, inspected(date(2020, 5, 6)), date(2024, 7, 1), SETTINGS) and not is_due(felled, None, date(2024, 7, 1), SETTINGS)
+
+
+def test_never_inspected():
+    assert next_inspection(LIME, None, SETTINGS) is None and is_due(LIME, None, date(2024, 7, 1), SETTINGS)
+
+
+def test_due():
+    last = inspected(date(2024, 5, 6), "D")
+    assert not is_due(LIME, last, date(2024, 7, 1), SETTINGS) and is_due(LIME, last, date(2024, 9, 1), SETTINGS)

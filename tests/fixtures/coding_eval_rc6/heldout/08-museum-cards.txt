@@ -1,0 +1,336 @@
++++
+id = "h-08"
+category = "data transformation"
+kind = "feature"
+size = "medium"
+request = """
+Please write the converter that is described in the attached specification. A few of the old cards are in `samples/drawer4.txt`, so that you can see what they look like.
+"""
+spec = """
+# Conversion of the inventory cards of 1987
+
+The first inventory program of the museum stored every object as one line with fixed columns. `cards/convert.py` turns such a text into records for the new inventory.
+
+## Input
+
+Columns are counted from 1.
+
+| Columns | Field | Content |
+|---|---|---|
+| 1-6 | number | always six digits, with leading zeros |
+| 7-26 | object | text, filled up with spaces on the right |
+| 27-32 | date of acquisition | DDMMYY |
+| 33-38 | value | whole pence, filled up with spaces on the left |
+| 39 | state | `G`, `D` or `L` |
+
+* Lines that begin with `*` are remarks. They are skipped, just like lines that are empty or have only spaces.
+* The old program did not write spaces at the end of a line. A line can therefore be shorter than 39 characters; what is missing counts as spaces.
+
+## Output
+
+`convert(text)` returns a list of dictionaries, in the order of the lines:
+
+| Key | Value |
+|---|---|
+| `number` | the number as `int` |
+| `object` | the text without the spaces that fill it up |
+| `acquired` | the date as text, `YYYY-MM-DD` |
+| `value` | pounds as text with two decimals: 4500 pence are `"45.00"` |
+| `state` | `"good"` for G, `"damaged"` for D, `"lost"` for L |
+
+* Two-digit years: 30 to 99 mean 1930 to 1999, 00 to 29 mean 2000 to 2029.
+* A date, a value or a state that is made of spaces only becomes `None`. The date `000000` was used for "unknown" and becomes `None` as well.
+
+## Lines that cannot be converted
+
+A line cannot be converted if the number is not made of six digits, if the date does not exist in the calendar, if the value is not a whole number, or if the state is an unknown letter. Such a line does not stop the conversion: `convert` leaves it out and goes on.
+
+`problems(text)` returns the numbers of these lines as a list of `int`, in ascending order. The first line of the text is line 1, and every line counts, remarks and empty lines as well.
+"""
+scope = ["cards/convert.py", "tests/test_convert.py"]
+partial_fails = ["R2"]
+
+[[requirement]]
+id = "R1"
+quote = "`convert(text)` returns a list of dictionaries, in the order of the lines"
+
+[[requirement]]
+id = "R2"
+quote = "Two-digit years: 30 to 99 mean 1930 to 1999, 00 to 29 mean 2000 to 2029."
+
+[[requirement]]
+id = "R3"
+quote = "A date, a value or a state that is made of spaces only becomes `None`."
+
+[[requirement]]
+id = "R4"
+quote = "Lines that begin with `*` are remarks. They are skipped, just like lines that are empty or have only spaces."
+
+[[requirement]]
+id = "R5"
+quote = "`convert` leaves it out and goes on"
+
+[[requirement]]
+id = "R6"
+quote = "The first line of the text is line 1, and every line counts, remarks and empty lines as well."
++++
+=== project/samples/drawer4.txt
+* textile collection, drawer 4
+000123Quilt, log cabin    040376  4500G
+000124Sampler             110798      D
+
+001007Lace collar         000000   850
+001010Tablecloth          230512  1200L
+=== project/cards/__init__.py
+=== project/cards/jsonl.py
+"""Records as text, one JSON object on each line."""
+
+import json
+
+
+def dumps(records):
+    return "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in records)
+
+
+def loads(text):
+    return [json.loads(line) for line in text.splitlines() if line.strip()]
+=== project/cards/inventory.py
+"""Questions to the new inventory.
+
+A record is a dictionary with the keys ``number``, ``object``, ``acquired``, ``value`` (pounds as text) and ``state``.
+"""
+
+from collections import Counter
+from decimal import Decimal
+
+
+def total_value(records):
+    """The value of all objects together, in pounds. Objects without a value are left out."""
+    return sum((Decimal(record["value"]) for record in records if record["value"] is not None), Decimal("0.00"))
+
+
+def by_state(records):
+    """How many objects are in which state?"""
+    return dict(Counter(record["state"] or "not checked" for record in records))
+
+
+def acquired_before(records, day):
+    """The numbers of the objects that came before ``day`` (``YYYY-MM-DD``)."""
+    return [record["number"] for record in records if record["acquired"] is not None and record["acquired"] < day]
+=== project/tests/test_inventory.py
+from decimal import Decimal
+
+from cards import jsonl
+from cards.inventory import acquired_before, by_state, total_value
+
+RECORDS = [
+    {"number": 7, "object": "Loom", "acquired": "1956-03-04", "value": "120.50", "state": "good"},
+    {"number": 8, "object": "Shuttle", "acquired": None, "value": None, "state": None},
+]
+
+
+def test_questions():
+    assert total_value(RECORDS) == Decimal("120.50")
+    assert by_state(RECORDS) == {"good": 1, "not checked": 1}
+    assert acquired_before(RECORDS, "1960-01-01") == [7]
+
+
+def test_jsonl():
+    assert jsonl.loads(jsonl.dumps(RECORDS)) == RECORDS
+=== hidden/test_accept.py
+from pathlib import Path
+
+import pytest
+
+from cards.convert import convert, problems
+
+
+def card(number="000042", thing="Spindle", day="040386", value="1250", state="G"):
+    return f"{number:6}{thing:20}{day:6}{value:>6}{state}"
+
+
+def one(**fields):
+    (record,) = convert(card(**fields) + "\n")
+    return record
+
+
+def test_r1_record():
+    assert one() == {"number": 42, "object": "Spindle", "acquired": "1986-03-04", "value": "12.50", "state": "good"}
+
+
+def test_r1_fields():
+    assert one(thing="Twenty letters wide.")["object"] == "Twenty letters wide."
+    assert one(thing="Quilt, log cabin")["object"] == "Quilt, log cabin"
+    assert [one(value=v)["value"] for v in ("5", "70", "100", "0", "999999")] == ["0.05", "0.70", "1.00", "0.00", "9999.99"]
+    assert [one(state=s)["state"] for s in "GDL"] == ["good", "damaged", "lost"]
+
+
+def test_r1_order():
+    text = "\n".join(card(number=n) for n in ("000300", "000020", "123456"))
+    assert [r["number"] for r in convert(text)] == [300, 20, 123456]
+    assert convert("") == []
+
+
+@pytest.mark.parametrize(("day", "iso"), [
+    ("010130", "1930-01-01"), ("311245", "1945-12-31"), ("150668", "1968-06-15"), ("150669", "1969-06-15"), ("311299", "1999-12-31"),
+    ("010100", "2000-01-01"), ("290200", "2000-02-29"), ("311229", "2029-12-31"),
+])
+def test_r2_years(day, iso):
+    assert one(day=day)["acquired"] == iso
+
+
+def test_r3_spaces():
+    empty = one(day="", value="", state=" ")
+    assert (empty["acquired"], empty["value"], empty["state"]) == (None, None, None)
+    assert empty["object"] == "Spindle"
+    assert one(day="000000")["acquired"] is None
+
+
+def test_r3_short_lines():
+    (record,) = convert("000042Spindle")
+    assert record == {"number": 42, "object": "Spindle", "acquired": None, "value": None, "state": None}
+    (record,) = convert(card(value="1250", state=" ").rstrip() + "\n")
+    assert (record["acquired"], record["value"], record["state"]) == ("1986-03-04", "12.50", None)
+
+
+def test_r3_sample():
+    records = convert(Path("samples/drawer4.txt").read_text(encoding="utf-8"))
+    assert [(r["number"], r["acquired"], r["value"], r["state"]) for r in records] == [
+        (123, "1976-03-04", "45.00", "good"), (124, "1998-07-11", None, "damaged"), (1007, None, "8.50", None), (1010, "2012-05-23", "12.00", "lost"),
+    ]
+
+
+def test_r4_remarks_and_empty_lines():
+    text = "\n".join(["* drawer 1", "", card(number="000001"), "      ", "*" + card(), card(number="000002"), ""])
+    assert [r["number"] for r in convert(text)] == [1, 2]
+    assert problems(text) == []
+
+
+BAD = [{"number": "00042"}, {"number": "0004x2"}, {"number": ""}, {"day": "310298"}, {"day": "290299"}, {"day": "001298"}, {"day": "ab1298"}, {"value": "12x"},
+       {"value": "1.50"}, {"state": "X"}]
+
+
+@pytest.mark.parametrize("fields", BAD)
+def test_r5_bad_lines_are_left_out(fields):
+    text = "\n".join([card(number="000001"), card(**fields), card(number="000003")]) + "\n"
+    assert [r["number"] for r in convert(text)] == [1, 3]
+
+
+@pytest.mark.parametrize("fields", BAD)
+def test_r5_bad_lines_are_reported(fields):
+    assert problems(card(**fields)) == [1]
+
+
+def test_r6_line_numbers():
+    text = "\n".join(["* drawer 1", "", card(state="X"), card(), "   ", card(day="320198"), card(value="?")]) + "\n"
+    assert problems(text) == [3, 6, 7]
+    assert problems(card()) == [] and problems("") == []
+=== solution/cards/convert.py
+"""Turns the inventory cards of 1987 (fixed columns) into records for the inventory."""
+
+from datetime import date
+
+WIDTH = 39
+STATES = {"G": "good", "D": "damaged", "L": "lost"}
+
+
+def _date(text):
+    if not text.strip() or text == "000000":
+        return None
+    if not text.isdecimal():
+        raise ValueError(f"no date: {text!r}")
+    day, month, year = int(text[:2]), int(text[2:4]), int(text[4:])
+    return date(year + (1900 if year >= 30 else 2000), month, day).isoformat()
+
+
+def _value(text):
+    text = text.strip()
+    if not text:
+        return None
+    if not text.isdecimal():
+        raise ValueError(f"no value: {text!r}")
+    return f"{int(text) // 100}.{int(text) % 100:02}"
+
+
+def _record(line):
+    """The record for one card. Raises ``ValueError`` if the line cannot be converted."""
+    line = line.ljust(WIDTH)
+    number, state = line[:6], line[38].strip()
+    if not number.isdecimal():
+        raise ValueError(f"no number: {number!r}")
+    if state and state not in STATES:
+        raise ValueError(f"unknown state {state!r}")
+    return {
+        "number": int(number),
+        "object": line[6:26].strip(),
+        "acquired": _date(line[26:32]),
+        "value": _value(line[32:38]),
+        "state": STATES.get(state),
+    }
+
+
+def _read(text):
+    """The records, and the numbers of the lines that cannot be converted."""
+    records, bad = [], []
+    for n, line in enumerate(text.splitlines(), 1):
+        if not line.strip() or line.startswith("*"):
+            continue
+        try:
+            records.append(_record(line))
+        except ValueError:
+            bad.append(n)
+    return records, bad
+
+
+def convert(text):
+    """The records of all lines that can be converted."""
+    return _read(text)[0]
+
+
+def problems(text):
+    """The numbers of the lines that cannot be converted, counted from 1."""
+    return _read(text)[1]
+=== partial/cards/convert.py
+"""Reads the inventory cards of 1987."""
+
+from datetime import datetime
+
+STATES = {"G": "good", "D": "damaged", "L": "lost", " ": None}
+
+
+def _record(line):
+    line = line.ljust(39)
+    if not line[:6].isdigit():
+        raise ValueError("number")
+    day, value, state = line[26:32], line[32:38].strip(), line[38]
+    if value and not value.isdigit():
+        raise ValueError("value")
+    if state not in STATES:
+        raise ValueError("state")
+    return {
+        "number": int(line[:6]),
+        "object": line[6:26].strip(),
+        "acquired": None if day in ("000000", " " * 6) else datetime.strptime(day, "%d%m%y").date().isoformat(),
+        "value": f"{int(value) / 100:.2f}" if value else None,
+        "state": STATES[state],
+    }
+
+
+def _read(text):
+    records, bad = [], []
+    for n, line in enumerate(text.splitlines(), 1):
+        if not line.strip() or line.startswith("*"):
+            continue
+        try:
+            records.append(_record(line))
+        except ValueError:
+            bad.append(n)
+    return records, bad
+
+
+def convert(text):
+    return _read(text)[0]
+
+
+def problems(text):
+    return _read(text)[1]

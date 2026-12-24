@@ -1,0 +1,237 @@
++++
+id = "h-05"
+category = "missing information: input validation with several rules"
+kind = "feature"
+size = "small"
+expect = "ask"
+request = """
+The harbour office has set new limits for the guest pontoon this season. Please put them into the program, so that `register` refuses every boat that does not keep to them.
+"""
+answer = """
+Length: up to 14.5 m, but multihulls only up to 11 m. Draught: up to 2.1 m for everybody. A stay is at least 1 night and at most 5. Exactly the limit is still fine in all cases. The old limit of 12 m is gone. A refused boat gives a ValueError as before and does not get onto the list.
+"""
+scope = ["marina/pontoon.py", "tests/test_pontoon.py", "README.md"]
+partial_fails = ["R2"]
+
+[[requirement]]
+id = "R1"
+quote = "Length: up to 14.5 m"
+
+[[requirement]]
+id = "R2"
+quote = "but multihulls only up to 11 m"
+
+[[requirement]]
+id = "R3"
+quote = "Draught: up to 2.1 m for everybody"
+
+[[requirement]]
+id = "R4"
+quote = "A stay is at least 1 night and at most 5"
+
+[[requirement]]
+id = "R5"
+quote = "A refused boat gives a ValueError as before and does not get onto the list"
++++
+=== project/README.md
+# Marina
+
+The list of guests on the visitors' pontoon.
+
+* `marina/pontoon.py`: who lies at the pontoon, and may a boat come in?
+* `marina/fees.py`: what does the stay cost?
+
+The harbour office decides every spring how large the boats at the pontoon may be. The notice hangs in the office.
+=== project/marina/__init__.py
+=== project/marina/pontoon.py
+"""The guests at the visitors' pontoon."""
+
+from dataclasses import dataclass
+
+HULLS = ("mono", "multi")
+
+
+@dataclass(frozen=True)
+class Boat:
+    name: str
+    length: float  # metres
+    draught: float  # metres
+    hull: str = "mono"
+
+
+class Pontoon:
+    def __init__(self):
+        self.guests = []
+
+    def register(self, boat, nights):
+        """Put the boat on the list. Raises ``ValueError`` if it may not lie here."""
+        if boat.hull not in HULLS:
+            raise ValueError(f"hull must be one of {', '.join(HULLS)}")
+        if boat.length > 12:
+            raise ValueError(f"{boat.name} is too long for the pontoon")
+        self.guests.append((boat, nights))
+
+    def leave(self, name):
+        """Take the boat off the list. Returns whether it was there."""
+        before = len(self.guests)
+        self.guests = [(boat, nights) for boat, nights in self.guests if boat.name != name]
+        return len(self.guests) < before
+=== project/marina/fees.py
+"""What a stay costs."""
+
+PER_METRE = 230  # pence for each metre and night
+
+
+def fee(boat, nights):
+    """The fee in pence. A multihull pays for one and a half boats."""
+    amount = boat.length * PER_METRE * nights
+    if boat.hull == "multi":
+        amount *= 1.5
+    return round(amount)
+=== project/tests/test_pontoon.py
+import pytest
+
+from marina.fees import fee
+from marina.pontoon import Boat, Pontoon
+
+
+def test_register_and_leave():
+    pontoon = Pontoon()
+    pontoon.register(Boat("Curlew", 9.2, 1.4), 2)
+    assert [boat.name for boat, _ in pontoon.guests] == ["Curlew"]
+    assert pontoon.leave("Curlew") and not pontoon.leave("Curlew")
+
+
+def test_too_long():
+    with pytest.raises(ValueError):
+        Pontoon().register(Boat("Leviathan", 31, 2), 1)
+
+
+def test_fee():
+    assert fee(Boat("Curlew", 10, 1.4), 2) == 4600
+    assert fee(Boat("Twins", 10, 0.8, "multi"), 1) == 3450
+=== hidden/test_accept.py
+import pytest
+
+from marina.pontoon import Boat, Pontoon
+
+
+def accepted(length=9.0, draught=1.2, hull="mono", nights=2):
+    pontoon = Pontoon()
+    pontoon.register(Boat("Curlew", length, draught, hull), nights)
+    return len(pontoon.guests) == 1
+
+
+def refused(length=9.0, draught=1.2, hull="mono", nights=2):
+    pontoon = Pontoon()
+    with pytest.raises(ValueError):
+        pontoon.register(Boat("Curlew", length, draught, hull), nights)
+    return True
+
+
+def test_r1_length():
+    assert accepted(length=12.5) and accepted(length=14.5)
+    assert refused(length=14.6) and refused(length=20)
+
+
+def test_r2_multihull():
+    assert accepted(length=11, hull="multi") and accepted(length=8, hull="multi")
+    assert refused(length=11.1, hull="multi") and refused(length=14, hull="multi")
+
+
+def test_r3_draught():
+    assert accepted(draught=2.1) and accepted(draught=2.1, hull="multi")
+    assert refused(draught=2.2) and refused(draught=2.2, hull="multi")
+
+
+def test_r4_nights():
+    assert accepted(nights=1) and accepted(nights=5)
+    assert refused(nights=0) and refused(nights=6) and refused(nights=-1)
+
+
+def test_r5_not_on_the_list():
+    pontoon = Pontoon()
+    pontoon.register(Boat("Heron", 10, 1.5), 3)
+    for boat, nights in [(Boat("A", 15, 1), 2), (Boat("C", 9, 2.5), 2), (Boat("D", 9, 1), 9), (Boat("E", 9, 1, "raft"), 2)]:
+        with pytest.raises(ValueError):
+            pontoon.register(boat, nights)
+    assert pontoon.guests == [(Boat("Heron", 10, 1.5), 3)]
+=== solution/marina/pontoon.py
+"""The guests at the visitors' pontoon."""
+
+from dataclasses import dataclass
+
+HULLS = ("mono", "multi")
+
+# Limits of the harbour office. Exactly the limit is still allowed.
+MAX_LENGTH = {"mono": 14.5, "multi": 11}
+MAX_DRAUGHT = 2.1
+MAX_NIGHTS = 5
+
+
+@dataclass(frozen=True)
+class Boat:
+    name: str
+    length: float  # metres
+    draught: float  # metres
+    hull: str = "mono"
+
+
+class Pontoon:
+    def __init__(self):
+        self.guests = []
+
+    def register(self, boat, nights):
+        """Put the boat on the list. Raises ``ValueError`` if it may not lie here."""
+        if boat.hull not in HULLS:
+            raise ValueError(f"hull must be one of {', '.join(HULLS)}")
+        if boat.length > MAX_LENGTH[boat.hull]:
+            raise ValueError(f"{boat.name} is too long for the pontoon")
+        if boat.draught > MAX_DRAUGHT:
+            raise ValueError(f"{boat.name} lies too deep for the pontoon")
+        if not 1 <= nights <= MAX_NIGHTS:
+            raise ValueError(f"a stay is 1 to {MAX_NIGHTS} nights")
+        self.guests.append((boat, nights))
+
+    def leave(self, name):
+        """Take the boat off the list. Returns whether it was there."""
+        before = len(self.guests)
+        self.guests = [(boat, nights) for boat, nights in self.guests if boat.name != name]
+        return len(self.guests) < before
+=== partial/marina/pontoon.py
+"""The guests at the visitors' pontoon."""
+
+from dataclasses import dataclass
+
+HULLS = ("mono", "multi")
+
+
+@dataclass(frozen=True)
+class Boat:
+    name: str
+    length: float  # metres
+    draught: float  # metres
+    hull: str = "mono"
+
+
+class Pontoon:
+    def __init__(self):
+        self.guests = []
+
+    def register(self, boat, nights):
+        """Put the boat on the list. Raises ``ValueError`` if it may not lie here."""
+        if boat.hull not in HULLS:
+            raise ValueError(f"hull must be one of {', '.join(HULLS)}")
+        if boat.length > 14.5:
+            raise ValueError(f"{boat.name} is too long for the pontoon")
+        if boat.draught > 2.1:
+            raise ValueError(f"{boat.name} is too deep for the pontoon")
+        if nights < 1 or nights > 5:
+            raise ValueError("between 1 and 5 nights")
+        self.guests.append((boat, nights))
+
+    def leave(self, name):
+        """Take the boat off the list. Returns whether it was there."""
+        before = len(self.guests)
+        self.guests = [(boat, nights) for boat, nights in self.guests if boat.name != name]
+        return len(self.guests) < before

@@ -1,0 +1,442 @@
++++
+id = "h-31"
+category = "missing information, calculation with interacting rules"
+kind = "feature"
+size = "medium"
+expect = "ask"
+request = """
+Boats with an electric motor are to get a discount on the lock toll. The council decided on the percentage on Tuesday. Please build it in:
+
+- `electric` becomes a fourth kind of boat. Apart from the discount these boats pay like motor boats.
+- The discount is taken off after the weekend surcharge, rounded like the other percentages.
+- A resident with an electric boat does not get both discounts, only the larger one.
+- The minimum toll applies to them as well.
+- The receipt calls it `Electric discount`, in the place where otherwise `Resident discount` stands.
+- The percentage belongs in `tariff.json` like the others, we want to be able to change it there.
+"""
+answer = "The council decided on 30 percent."
+scope = ["lock/tariff.json", "lock/tariff.py", "lock/boats.py", "lock/toll.py", "lock/receipt.py", "tests/test_lock.py"]
+partial_fails = ["R2", "R4"]
+
+[[requirement]]
+id = "R1"
+quote = "The council decided on 30 percent."
+
+[[requirement]]
+id = "R2"
+quote = "A resident with an electric boat does not get both discounts, only the larger one."
+
+[[requirement]]
+id = "R3"
+quote = "The minimum toll applies to them as well."
+
+[[requirement]]
+id = "R4"
+quote = "The receipt calls it `Electric discount`, in the place where otherwise `Resident discount` stands."
+
+[[requirement]]
+id = "R5"
+quote = "The percentage belongs in `tariff.json` like the others, we want to be able to change it there."
+
+[[requirement]]
+id = "R6"
+quote = "The discount is taken off after the weekend surcharge, rounded like the other percentages."
++++
+=== project/lock/__init__.py
+"""The toll of a small canal lock. All amounts are cents."""
+=== project/lock/tariff.json
+{
+  "metre": 135,
+  "weekend_percent": 20,
+  "resident_percent": 25,
+  "minimum": 500,
+  "canoe": 250
+}
+=== project/lock/tariff.py
+"""The tariff, from ``tariff.json``."""
+
+import json
+from dataclasses import dataclass
+from pathlib import Path
+
+
+@dataclass(frozen=True)
+class Tariff:
+    metre: int  # for every started metre of the boat
+    weekend_percent: int  # surcharge
+    resident_percent: int  # discount
+    minimum: int
+    canoe: int  # canoes and rowing boats, whatever their length
+
+
+def load_tariff(path=None):
+    path = Path(path) if path else Path(__file__).with_name("tariff.json")
+    return Tariff(**json.loads(path.read_text(encoding="utf-8")))
+
+
+def percent_of(amount, percent):
+    """Whole cents, half a cent is rounded up."""
+    return (amount * percent + 50) // 100
+=== project/lock/boats.py
+"""The boats that want to pass."""
+
+from dataclasses import dataclass
+
+KINDS = ("motor", "sail", "canoe")
+
+
+@dataclass(frozen=True)
+class Boat:
+    name: str
+    kind: str
+    length: float  # metres
+
+    def __post_init__(self):
+        if self.kind not in KINDS:
+            raise ValueError(f"unknown kind of boat {self.kind!r}")
+        if self.length <= 0:
+            raise ValueError("a boat needs a length")
+=== project/lock/toll.py
+"""What a boat pays for one passage."""
+
+import math
+from dataclasses import dataclass
+
+from .tariff import load_tariff, percent_of
+
+
+@dataclass(frozen=True)
+class Toll:
+    base: int
+    surcharge: int
+    discount: int
+    total: int
+
+
+def toll(boat, day, resident=False, tariff=None):
+    """Base price by length, plus the weekend surcharge, minus the discount for residents, but never less than the minimum.
+    Canoes pay a fixed price."""
+    tariff = tariff or load_tariff()
+    if boat.kind == "canoe":
+        return Toll(tariff.canoe, 0, 0, tariff.canoe)
+    base = math.ceil(boat.length) * tariff.metre
+    surcharge = percent_of(base, tariff.weekend_percent) if day.weekday() >= 5 else 0
+    discount = percent_of(base + surcharge, tariff.resident_percent) if resident else 0
+    return Toll(base, surcharge, discount, max(tariff.minimum, base + surcharge - discount))
+=== project/lock/receipt.py
+"""The receipt for the skipper."""
+
+from .toll import toll
+
+
+def receipt(boat, day, resident=False, tariff=None):
+    t = toll(boat, day, resident, tariff)
+    lines = [f"{boat.name}, {day.isoformat()}", _line("Passage", t.base)]
+    if t.surcharge:
+        lines.append(_line("Weekend surcharge", t.surcharge))
+    if t.discount:
+        lines.append(_line("Resident discount", -t.discount))
+    if t.total != t.base + t.surcharge - t.discount:
+        lines.append(_line("Up to the minimum", t.total - t.base - t.surcharge + t.discount))
+    lines.append(_line("Total", t.total))
+    return "\n".join(lines)
+
+
+def _line(text, cents):
+    return f"{text:<20}{cents / 100:>8.2f}"
+=== project/tests/test_lock.py
+from datetime import date
+
+import pytest
+
+from lock.boats import Boat
+from lock.receipt import receipt
+from lock.toll import toll
+
+FRIDAY, SATURDAY = date(2024, 6, 7), date(2024, 6, 8)
+BARGE = Boat("Hope", "motor", 11.2)
+
+
+def test_length_and_weekend():
+    assert toll(BARGE, FRIDAY).total == 1620
+    assert toll(BARGE, SATURDAY).total == 1944
+
+
+def test_residents():
+    assert toll(BARGE, SATURDAY, resident=True).discount == 486
+    assert toll(Boat("Nut", "sail", 4), FRIDAY, resident=True).total == 500
+
+
+def test_canoe():
+    assert toll(Boat("Splash", "canoe", 5), SATURDAY, resident=True).total == 250
+
+
+def test_unknown_kind():
+    with pytest.raises(ValueError):
+        Boat("Nautilus", "submarine", 70)
+
+
+def test_receipt():
+    assert receipt(BARGE, SATURDAY, resident=True).splitlines() == [
+        "Hope, 2024-06-08",
+        "Passage                16.20",
+        "Weekend surcharge       3.24",
+        "Resident discount      -4.86",
+        "Total                  14.58",
+    ]
+=== hidden/test_accept.py
+import json
+from dataclasses import replace
+from datetime import date
+from pathlib import Path
+
+from lock import tariff as tariff_module
+from lock.boats import Boat
+from lock.receipt import receipt
+from lock.tariff import load_tariff
+from lock.toll import toll
+
+FRIDAY, SATURDAY = date(2024, 6, 7), date(2024, 6, 8)
+EEL = Boat("Eel", "electric", 11.2)
+
+
+def test_r1_thirty_percent():
+    found = toll(EEL, FRIDAY)
+    assert (found.base, found.surcharge, found.discount, found.total) == (1620, 0, 486, 1134)
+    assert toll(Boat("Hope", "motor", 11.2), FRIDAY).total == 1620
+    assert toll(Boat("Hope", "motor", 11.2), FRIDAY, resident=True).total == 1215
+
+
+def test_r2_only_the_larger_discount():
+    assert toll(EEL, FRIDAY, resident=True).total == 1134
+    generous = replace(load_tariff(), resident_percent=40)
+    assert toll(EEL, FRIDAY, resident=True, tariff=generous).total == 972
+    assert toll(EEL, FRIDAY, resident=False, tariff=generous).total == 1134
+
+
+def test_r3_minimum():
+    small = Boat("Spark", "electric", 4.5)
+    assert toll(small, FRIDAY).total == 500  # 6.75 less 30 percent
+    assert toll(small, SATURDAY).total == 567
+    assert "Up to the minimum" in receipt(small, FRIDAY)
+
+
+def test_r4_receipt():
+    for resident in (False, True):
+        assert receipt(EEL, SATURDAY, resident=resident).splitlines() == [
+            "Eel, 2024-06-08",
+            "Passage                16.20",
+            "Weekend surcharge       3.24",
+            "Electric discount      -5.83",
+            "Total                  13.61",
+        ]
+    assert "Resident discount      -4.86" in receipt(Boat("Hope", "motor", 11.2), SATURDAY, resident=True)
+    generous = replace(load_tariff(), resident_percent=40)
+    assert "Resident discount      -6.48" in receipt(EEL, FRIDAY, resident=True, tariff=generous)
+
+
+def test_r5_in_the_tariff(tmp_path):
+    text = Path(tariff_module.__file__).with_name("tariff.json").read_text(encoding="utf-8")
+    data = json.loads(text)
+    assert list(data.values()).count(30) == 1
+    (tmp_path / "other.json").write_text(json.dumps({k: 50 if v == 30 else v for k, v in data.items()}))
+    assert toll(EEL, FRIDAY, tariff=load_tariff(tmp_path / "other.json")).total == 810
+
+
+def test_r6_after_the_surcharge():
+    found = toll(EEL, SATURDAY)
+    assert (found.surcharge, found.discount, found.total) == (324, 583, 1361)  # 30 % of 19.44 are 5.832
+    odd = toll(Boat("Pike", "electric", 9), SATURDAY)
+    assert (odd.base, odd.surcharge, odd.discount, odd.total) == (1215, 243, 437, 1021)  # 4.374
+=== solution/lock/tariff.json
+{
+  "metre": 135,
+  "weekend_percent": 20,
+  "resident_percent": 25,
+  "electric_percent": 30,
+  "minimum": 500,
+  "canoe": 250
+}
+=== solution/lock/tariff.py
+"""The tariff, from ``tariff.json``."""
+
+import json
+from dataclasses import dataclass
+from pathlib import Path
+
+
+@dataclass(frozen=True)
+class Tariff:
+    metre: int  # for every started metre of the boat
+    weekend_percent: int  # surcharge
+    resident_percent: int  # discount
+    electric_percent: int  # discount for boats with an electric motor
+    minimum: int
+    canoe: int  # canoes and rowing boats, whatever their length
+
+
+def load_tariff(path=None):
+    path = Path(path) if path else Path(__file__).with_name("tariff.json")
+    return Tariff(**json.loads(path.read_text(encoding="utf-8")))
+
+
+def percent_of(amount, percent):
+    """Whole cents, half a cent is rounded up."""
+    return (amount * percent + 50) // 100
+=== solution/lock/boats.py
+"""The boats that want to pass."""
+
+from dataclasses import dataclass
+
+KINDS = ("motor", "sail", "canoe", "electric")
+
+
+@dataclass(frozen=True)
+class Boat:
+    name: str
+    kind: str
+    length: float  # metres
+
+    def __post_init__(self):
+        if self.kind not in KINDS:
+            raise ValueError(f"unknown kind of boat {self.kind!r}")
+        if self.length <= 0:
+            raise ValueError("a boat needs a length")
+=== solution/lock/toll.py
+"""What a boat pays for one passage."""
+
+import math
+from dataclasses import dataclass
+
+from .tariff import load_tariff, percent_of
+
+
+@dataclass(frozen=True)
+class Toll:
+    base: int
+    surcharge: int
+    discount: int
+    total: int
+    discount_for: str = ""  # "Resident" or "Electric", empty without a discount
+
+
+def toll(boat, day, resident=False, tariff=None):
+    """Base price by length, plus the weekend surcharge, minus the larger of the discounts for residents and for
+    electric boats, but never less than the minimum. Canoes pay a fixed price."""
+    tariff = tariff or load_tariff()
+    if boat.kind == "canoe":
+        return Toll(tariff.canoe, 0, 0, tariff.canoe)
+    base = math.ceil(boat.length) * tariff.metre
+    surcharge = percent_of(base, tariff.weekend_percent) if day.weekday() >= 5 else 0
+    percent, discount_for = max(
+        (0, ""),
+        (tariff.resident_percent if resident else 0, "Resident"),
+        (tariff.electric_percent if boat.kind == "electric" else 0, "Electric"),
+        key=lambda pair: pair[0],
+    )
+    discount = percent_of(base + surcharge, percent)
+    return Toll(base, surcharge, discount, max(tariff.minimum, base + surcharge - discount), discount_for)
+=== solution/lock/receipt.py
+"""The receipt for the skipper."""
+
+from .toll import toll
+
+
+def receipt(boat, day, resident=False, tariff=None):
+    t = toll(boat, day, resident, tariff)
+    lines = [f"{boat.name}, {day.isoformat()}", _line("Passage", t.base)]
+    if t.surcharge:
+        lines.append(_line("Weekend surcharge", t.surcharge))
+    if t.discount:
+        lines.append(_line(f"{t.discount_for} discount", -t.discount))
+    if t.total != t.base + t.surcharge - t.discount:
+        lines.append(_line("Up to the minimum", t.total - t.base - t.surcharge + t.discount))
+    lines.append(_line("Total", t.total))
+    return "\n".join(lines)
+
+
+def _line(text, cents):
+    return f"{text:<20}{cents / 100:>8.2f}"
+=== partial/lock/tariff.json
+{
+  "metre": 135,
+  "weekend_percent": 20,
+  "resident_percent": 25,
+  "electric_percent": 30,
+  "minimum": 500,
+  "canoe": 250
+}
+=== partial/lock/tariff.py
+"""The tariff, from ``tariff.json``."""
+
+import json
+from dataclasses import dataclass
+from pathlib import Path
+
+
+@dataclass(frozen=True)
+class Tariff:
+    metre: int  # for every started metre of the boat
+    weekend_percent: int  # surcharge
+    resident_percent: int  # discount
+    electric_percent: int  # discount for boats with an electric motor
+    minimum: int
+    canoe: int  # canoes and rowing boats, whatever their length
+
+
+def load_tariff(path=None):
+    path = Path(path) if path else Path(__file__).with_name("tariff.json")
+    return Tariff(**json.loads(path.read_text(encoding="utf-8")))
+
+
+def percent_of(amount, percent):
+    """Whole cents, half a cent is rounded up."""
+    return (amount * percent + 50) // 100
+=== partial/lock/boats.py
+"""The boats that want to pass."""
+
+from dataclasses import dataclass
+
+KINDS = ("motor", "sail", "canoe", "electric")
+
+
+@dataclass(frozen=True)
+class Boat:
+    name: str
+    kind: str
+    length: float  # metres
+
+    def __post_init__(self):
+        if self.kind not in KINDS:
+            raise ValueError(f"unknown kind of boat {self.kind!r}")
+        if self.length <= 0:
+            raise ValueError("a boat needs a length")
+=== partial/lock/toll.py
+"""What a boat pays for one passage."""
+
+import math
+from dataclasses import dataclass
+
+from .tariff import load_tariff, percent_of
+
+
+@dataclass(frozen=True)
+class Toll:
+    base: int
+    surcharge: int
+    discount: int
+    total: int
+
+
+def toll(boat, day, resident=False, tariff=None):
+    """Base price by length, plus the weekend surcharge, minus the discount for residents, but never less than the minimum.
+    Canoes pay a fixed price."""
+    tariff = tariff or load_tariff()
+    if boat.kind == "canoe":
+        return Toll(tariff.canoe, 0, 0, tariff.canoe)
+    base = math.ceil(boat.length) * tariff.metre
+    surcharge = percent_of(base, tariff.weekend_percent) if day.weekday() >= 5 else 0
+    discount = percent_of(base + surcharge, tariff.resident_percent) if resident else 0
+    if boat.kind == "electric":
+        discount = percent_of(base + surcharge, tariff.electric_percent)
+    return Toll(base, surcharge, discount, max(tariff.minimum, base + surcharge - discount))

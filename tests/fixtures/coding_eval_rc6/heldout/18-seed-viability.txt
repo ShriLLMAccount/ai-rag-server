@@ -1,0 +1,244 @@
++++
+id = "h-18"
+category = "writing tests"
+kind = "tests"
+size = "small"
+request = """
+`next_test` in `seedbank/viability.py` decides when the seeds in the cold store are tested again, and it has no tests at all. Please write some in `tests/test_viability.py`. What matters to us:
+
+1. the two limits: 85 and 60 percent themselves, and 84 and 59 just below them
+2. a lot that was tested on 29 February
+3. rates that do not exist: -1 and 101 are refused with `ValueError`, whereas 0 and 100 are fine
+
+The tests must pass with the code as it is. Do not change `seedbank/viability.py`.
+"""
+scope = ["tests/test_viability.py"]
+partial_fails = ["R3"]
+
+[[requirement]]
+id = "R1"
+quote = "the two limits: 85 and 60 percent themselves, and 84 and 59 just below them"
+
+[[requirement]]
+id = "R2"
+quote = "a lot that was tested on 29 February"
+
+[[requirement]]
+id = "R3"
+quote = "-1 and 101 are refused with `ValueError`, whereas 0 and 100 are fine"
+
+[[requirement]]
+id = "R4"
+quote = "The tests must pass with the code as it is. Do not change `seedbank/viability.py`."
++++
+=== project/seedbank/__init__.py
+=== project/seedbank/viability.py
+"""When do the seeds in the cold store have to be tested again?"""
+
+from datetime import date
+
+
+def next_test(tested, rate):
+    """The day of the next germination test of a lot that was tested on the day ``tested``.
+
+    ``rate`` is the share of the seeds that germinated, in percent. From 85 percent on the lot rests for ten years, from 60 percent on
+    for five years. Below that there is no further test, the result is ``None``: the lot has to be grown for fresh seeds.
+    The test is on the same day of the year; a lot that was tested on 29 February is due on 28 February.
+    Raises ``ValueError`` if ``rate`` is not between 0 and 100.
+    """
+    if not 0 <= rate <= 100:
+        raise ValueError(f"{rate} is not a percentage")
+    if rate < 60:
+        return None
+    year = tested.year + (10 if rate >= 85 else 5)
+    try:
+        return tested.replace(year=year)
+    except ValueError:
+        return date(year, 2, 28)
+=== project/seedbank/lots.py
+"""The lots in the cold store."""
+
+from dataclasses import dataclass
+from datetime import date
+
+from seedbank.viability import next_test
+
+
+@dataclass(frozen=True)
+class Lot:
+    number: str
+    species: str
+    tested: date
+    rate: int
+
+
+def due(lots, day):
+    """The numbers of the lots whose next test is on or before ``day``."""
+    return sorted(lot.number for lot in lots if (when := next_test(lot.tested, lot.rate)) is not None and when <= day)
+
+
+def label(lot):
+    """The text on the bag."""
+    return f"{lot.number} {lot.species.capitalize()} ({lot.rate} %)"
+=== project/tests/test_lots.py
+from datetime import date
+
+from seedbank.lots import Lot, label
+
+
+def test_label():
+    assert label(Lot("V-0031", "vicia faba", date(2019, 4, 2), 91)) == "V-0031 Vicia faba (91 %)"
+=== hidden/test_accept.py
+"""The new tests have to pass with the code as it was, and to fail for each of these wrong versions of it."""
+
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+CODE = '''"""When do the seeds in the cold store have to be tested again?"""
+
+from datetime import date
+
+
+def next_test(tested, rate):
+    """The day of the next germination test of a lot that was tested on the day ``tested``.
+
+    ``rate`` is the share of the seeds that germinated, in percent. From 85 percent on the lot rests for ten years, from 60 percent on
+    for five years. Below that there is no further test, the result is ``None``: the lot has to be grown for fresh seeds.
+    The test is on the same day of the year; a lot that was tested on 29 February is due on 28 February.
+    Raises ``ValueError`` if ``rate`` is not between 0 and 100.
+    """
+    if not 0 <= rate <= 100:
+        raise ValueError(f"{rate} is not a percentage")
+    if rate < 60:
+        return None
+    year = tested.year + (10 if rate >= 85 else 5)
+    try:
+        return tested.replace(year=year)
+    except ValueError:
+        return date(year, 2, 28)
+'''
+WRONG = {
+    "85 is too low": ("rate >= 85", "rate > 85"),
+    "84 is enough": ("rate >= 85", "rate >= 84"),
+    "60 is too low": ("rate < 60", "rate <= 60"),
+    "59 is enough": ("rate < 60", "rate < 59"),
+    "first of March": ("date(year, 2, 28)", "date(year, 3, 1)"),
+    "no such day": ("except ValueError", "except KeyError"),
+    "-1 is accepted": ("0 <= rate <= 100", "-1 <= rate <= 100"),
+    "101 is accepted": ("0 <= rate <= 100", "0 <= rate <= 101"),
+    "0 is refused": ("0 <= rate <= 100", "0 < rate <= 100"),
+    "100 is refused": ("0 <= rate <= 100", "0 <= rate < 100"),
+}
+
+
+DRIVER = """
+import contextlib, os, sys
+import pytest
+
+base = [p for p in sys.path if os.path.realpath(p or ".") != os.path.realpath(os.getcwd())]
+for root in sys.argv[1:]:
+    os.chdir(root)
+    sys.path[:] = [root, *base]
+    with contextlib.redirect_stdout(sys.stderr):
+        code = pytest.main(["-q", "-p", "no:cacheprovider", "--rootdir", root, "tests"])
+    print(int(code), flush=True)
+    for name, module in list(sys.modules.items()):
+        if str(getattr(module, "__file__", None) or "").startswith(root) or name.split(".")[0] in ("seedbank", "tests"):
+            del sys.modules[name]
+"""
+
+
+@pytest.fixture(scope="module")
+def results(tmp_path_factory):
+    """The exit code of the project's tests for each version of the module, all in one process to save time."""
+    versions = {"right": CODE, **{name: CODE.replace(a, b) for name, (a, b) in WRONG.items()}}
+    top = tmp_path_factory.mktemp("versions").resolve()
+    roots = []
+    for i, code in enumerate(versions.values()):
+        roots.append(top / f"v{i}" / "project")
+        shutil.copytree(Path.cwd(), roots[-1], ignore=shutil.ignore_patterns("_accept", "__pycache__", ".*"))
+        (roots[-1] / "seedbank" / "viability.py").write_text(code, encoding="utf-8")
+    (top / "driver.py").write_text(DRIVER, encoding="utf-8")
+    run = subprocess.run([sys.executable, str(top / "driver.py"), *map(str, roots)], cwd=top, capture_output=True, text=True, check=True)
+    return dict(zip(versions, map(int, run.stdout.split()), strict=True))
+
+
+@pytest.mark.parametrize("name", ["85 is too low", "84 is enough", "60 is too low", "59 is enough"])
+def test_r1_limits(results, name):
+    assert results["right"] == 0 and results[name] == 1
+
+
+@pytest.mark.parametrize("name", ["first of March", "no such day"])
+def test_r2_leap_day(results, name):
+    assert results["right"] == 0 and results[name] == 1
+
+
+@pytest.mark.parametrize("name", ["-1 is accepted", "101 is accepted", "0 is refused", "100 is refused"])
+def test_r3_rates_that_do_not_exist(results, name):
+    assert results["right"] == 0 and results[name] == 1
+
+
+def test_r4_pass_with_the_code(results):
+    assert Path("tests/test_viability.py").exists() and results["right"] == 0
+
+
+def test_r4_code_is_the_same():
+    assert Path("seedbank/viability.py").read_text(encoding="utf-8").strip() == CODE.strip()
+=== solution/tests/test_viability.py
+from datetime import date
+
+import pytest
+
+from seedbank.viability import next_test
+
+DAY = date(2021, 9, 14)
+
+
+@pytest.mark.parametrize(("rate", "due"), [
+    (100, date(2031, 9, 14)),
+    (85, date(2031, 9, 14)),
+    (84, date(2026, 9, 14)),
+    (60, date(2026, 9, 14)),
+    (59, None),
+    (0, None),
+])
+def test_rates(rate, due):
+    assert next_test(DAY, rate) == due
+
+
+def test_leap_day():
+    assert next_test(date(2024, 2, 29), 90) == date(2034, 2, 28)
+    assert next_test(date(2024, 2, 29), 70) == date(2029, 2, 28)
+
+
+@pytest.mark.parametrize("rate", [-1, 101])
+def test_no_percentage(rate):
+    with pytest.raises(ValueError):
+        next_test(DAY, rate)
+=== partial/tests/test_viability.py
+from datetime import date
+
+import pytest
+
+from seedbank.viability import next_test
+
+
+def test_limits():
+    assert next_test(date(2020, 5, 1), 85) == date(2030, 5, 1)
+    assert next_test(date(2020, 5, 1), 84) == date(2025, 5, 1)
+    assert next_test(date(2020, 5, 1), 60) == date(2025, 5, 1)
+    assert next_test(date(2020, 5, 1), 59) is None
+
+
+def test_leap_day():
+    assert next_test(date(2020, 2, 29), 95) == date(2030, 2, 28)
+
+
+def test_refused():
+    for rate in (-1, 101):
+        with pytest.raises(ValueError):
+            next_test(date(2020, 5, 1), rate)

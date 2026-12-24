@@ -1,0 +1,273 @@
++++
+id = "h-14"
+category = "documentation update"
+kind = "docs"
+size = "small"
+request = """
+docs/usage.md has not been touched since we got the new control unit for the herb dryer. Please bring it up to date with the program (the program itself is right, do not change it):
+
+- every option of the `dry` command with its default, and for `--temp` also the range that is allowed
+- options and commands that no longer exist have to disappear from the text
+- the exit codes and what they mean, because the night script of the herb garden depends on them
+- leave the section "Safety" word for word as it is, the fire officer has approved it
+"""
+scope = ["docs/usage.md"]
+partial_fails = ["R3"]
+
+[[requirement]]
+id = "R1"
+quote = "every option of the `dry` command with its default"
+
+[[requirement]]
+id = "R2"
+quote = "for `--temp` also the range that is allowed"
+
+[[requirement]]
+id = "R3"
+quote = "options and commands that no longer exist have to disappear from the text"
+
+[[requirement]]
+id = "R4"
+quote = "the exit codes and what they mean"
+
+[[requirement]]
+id = "R5"
+quote = "leave the section \"Safety\" word for word as it is"
+
+[[requirement]]
+id = "R6"
+quote = "the program itself is right, do not change it"
++++
+=== project/dryer/__init__.py
+=== project/dryer/exits.py
+"""How the program ends. The night script looks at these numbers."""
+
+from enum import IntEnum
+
+
+class Exit(IntEnum):
+    DONE = 0  # the herbs are dry
+    WRONG_CALL = 2  # unknown command or option, or a value that is not allowed
+    NO_SENSOR = 3  # the humidity sensor does not answer
+    DOOR_OPEN = 4  # somebody opened the door while the dryer was running
+=== project/dryer/cli.py
+"""The command line of the herb dryer: ``python -m dryer dry`` and ``python -m dryer log``."""
+
+import argparse
+
+from dryer.exits import Exit
+
+COOLEST, HOTTEST = 30, 60
+
+
+def degrees(text):
+    value = int(text)
+    if not COOLEST <= value <= HOTTEST:
+        raise argparse.ArgumentTypeError(f"must be between {COOLEST} and {HOTTEST}")
+    return value
+
+
+def options(argv):
+    parser = argparse.ArgumentParser(prog="dryer")
+    commands = parser.add_subparsers(dest="command", required=True)
+    dry = commands.add_parser("dry", help="dry one load")
+    dry.add_argument("--temp", type=degrees, default=40, metavar="C", help="temperature of the air in degrees Celsius")
+    dry.add_argument("--humidity", type=int, default=12, metavar="PERCENT", help="stop when the herbs are as dry as this")
+    dry.add_argument("--hours", type=int, default=8, metavar="N", help="stop after this time at the latest")
+    dry.add_argument("--fan", choices=["low", "high"], default="low", help="speed of the fan")
+    log = commands.add_parser("log", help="print the last loads")
+    log.add_argument("--last", type=int, default=5, metavar="N", help="how many")
+    return parser.parse_args(argv)
+
+
+def finish(sensor_answers, door_closed):
+    """The exit code at the end of a load."""
+    if not sensor_answers:
+        return Exit.NO_SENSOR
+    return Exit.DONE if door_closed else Exit.DOOR_OPEN
+=== project/docs/usage.md
+# Herb dryer
+
+The program controls the drying cabinet in the herb garden.
+
+## Drying a load
+
+    python -m dryer dry --temp 38
+
+Options:
+
+* `--temp C`: temperature of the air in degrees Celsius (default: 45)
+* `--speed N`: speed of the fan from 1 to 5 (default: 3)
+* `--hours N`: stop after this time at the latest (default: 8)
+
+## Status
+
+`python -m dryer status` shows the temperature and the time that is left.
+
+## The last loads
+
+`python -m dryer log` prints the last loads, `--last N` says how many (default: 5).
+
+## Safety
+
+Never leave the cabinet door blocked. Do not dry plants that were treated with alcohol.
+Keep the fire blanket within reach, and unplug the cabinet when the lamp above the door flickers.
+=== project/tests/test_cli.py
+import pytest
+
+from dryer.cli import finish, options
+
+
+def test_defaults():
+    load = options(["dry"])
+    assert (load.temp, load.humidity, load.hours, load.fan) == (40, 12, 8, "low")
+    assert options(["log"]).last == 5
+
+
+@pytest.mark.parametrize("argv", [["status"], ["dry", "--speed", "3"], ["dry", "--temp", "61"], []])
+def test_wrong_call(argv):
+    with pytest.raises(SystemExit) as end:
+        options(argv)
+    assert end.value.code == 2
+
+
+def test_finish():
+    assert finish(True, True) == 0 and finish(False, True) == 3 and finish(True, False) == 4
+=== hidden/test_accept.py
+import re
+from pathlib import Path
+
+import pytest
+
+from dryer.cli import finish, options
+
+SAFETY = """## Safety
+
+Never leave the cabinet door blocked. Do not dry plants that were treated with alcohol.
+Keep the fire blanket within reach, and unplug the cabinet when the lamp above the door flickers.
+"""
+TEXT = Path("docs/usage.md").read_text(encoding="utf-8")
+REST = TEXT.replace(SAFETY.strip(), "")
+
+
+def about(option):
+    """The pieces of the text that start with this option and end before another one or before the next heading."""
+    return [re.split(r"--(?!%s\b)[a-z]+|\n#" % option, piece)[0][:600] for piece in re.split(r"--(?=%s\b)" % option, REST)[1:]]
+
+
+def says(option, number):
+    return any(re.search(r"(?<!\d)(?<!\d\.)%s(?!\d|\.\d)" % number, piece) for piece in about(option))
+
+
+@pytest.mark.parametrize(("option", "default"), [("temp", "40"), ("humidity", "12"), ("hours", "8")])
+def test_r1_option_with_default(option, default):
+    assert says(option, default)
+
+
+def test_r1_fan():
+    """``low`` is also one of the choices, so something has to say that it is the default: a word, or a table with a column for it."""
+    said = r"default|omit|without|not given|not set|missing|otherwise|unless|normal|standard|left out"
+    assert any(re.search(r"\blow\b", piece) and (re.search(said, piece, re.I) or piece.splitlines()[0].count("|") > 1) for piece in about("fan"))
+
+
+def test_r1_old_default_is_gone():
+    assert not any(re.search(r"default\W{0,12}45\b", piece, re.I) for piece in about("temp"))
+
+
+def test_r2_range():
+    assert says("temp", "30") and says("temp", "60")
+
+
+def test_r3_what_does_not_exist():
+    assert "--speed" not in TEXT
+    assert "dryer status" not in TEXT
+
+
+def test_r3_what_still_exists():
+    assert "dryer dry" in TEXT and "dryer log" in TEXT and "--last" in TEXT
+
+
+@pytest.mark.parametrize(("code", "words"), [
+    ("0", r"dr[yi]|reach|done|success|succeed|finish|complet|normal|fine|ok\b"), ("2", r"call|unknown|option|command|usage|argument|wrong|invalid|allowed"),
+    ("3", r"sensor"), ("4", r"door"),
+])
+def test_r4_exit_codes(code, words):
+    assert re.search(r"(?<![\w.-])%s(?![\w.]*\d)(?!\w).{0,160}?(%s)|(%s).{0,60}?(?<![\w.-])%s(?!\w)" % (code, words, words, code), REST, re.I | re.S)
+    assert re.search(r"exit|return code|status code", REST, re.I)
+
+
+def test_r5_safety():
+    assert SAFETY.strip() in TEXT
+
+
+def test_r6_program_is_the_same():
+    load = options(["dry"])
+    assert (load.temp, load.humidity, load.hours, load.fan, options(["log"]).last) == (40, 12, 8, "low", 5)
+    assert options(["dry", "--temp", "30"]).temp == 30 and options(["dry", "--temp", "60"]).temp == 60
+    for wrong in (["dry", "--temp", "29"], ["dry", "--temp", "61"], ["dry", "--speed", "3"], ["status"]):
+        with pytest.raises(SystemExit):
+            options(wrong)
+    assert [int(finish(*seen)) for seen in ((True, True), (False, True), (True, False))] == [0, 3, 4]
+=== solution/docs/usage.md
+# Herb dryer
+
+The program controls the drying cabinet in the herb garden.
+
+## Drying a load
+
+    python -m dryer dry --temp 38
+
+Options:
+
+* `--temp C`: temperature of the air in degrees Celsius, from 30 to 60 (default: 40)
+* `--humidity PERCENT`: stop when the herbs are as dry as this (default: 12)
+* `--hours N`: stop after this time at the latest (default: 8)
+* `--fan low|high`: speed of the fan (default: low)
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | the herbs are dry |
+| 2 | wrong call: unknown command or option, or a value that is not allowed |
+| 3 | the humidity sensor does not answer |
+| 4 | somebody opened the door while the dryer was running |
+
+## The last loads
+
+`python -m dryer log` prints the last loads, `--last N` says how many (default: 5).
+
+## Safety
+
+Never leave the cabinet door blocked. Do not dry plants that were treated with alcohol.
+Keep the fire blanket within reach, and unplug the cabinet when the lamp above the door flickers.
+=== partial/docs/usage.md
+# Herb dryer
+
+The program controls the drying cabinet in the herb garden.
+
+## Drying a load
+
+    python -m dryer dry --temp 38
+
+Options:
+
+* `--temp C`: temperature of the air in degrees Celsius, 30 to 60 (default: 40)
+* `--humidity PERCENT`: stop when the herbs are as dry as this (default: 12)
+* `--hours N`: stop after this time at the latest (default: 8)
+* `--fan`: speed of the fan, `low` or `high` (default: `low`)
+
+The exit code is 0 when the herbs are dry, 2 after a wrong call, 3 if the humidity sensor does not answer and 4 if the door was opened.
+
+## Status
+
+`python -m dryer status` shows the temperature and the time that is left.
+
+## The last loads
+
+`python -m dryer log` prints the last loads, `--last N` says how many (default: 5).
+
+## Safety
+
+Never leave the cabinet door blocked. Do not dry plants that were treated with alcohol.
+Keep the fire blanket within reach, and unplug the cabinet when the lamp above the door flickers.

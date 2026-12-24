@@ -1,12 +1,12 @@
 # Coding tasks for the RC6 evaluation
 
-Invented Python projects with one task each. All data is fictional. `python scripts/coding_eval.py check` proves the properties listed below.
+Invented Python projects with one task each. All data is fictional. `python scripts/coding_tasks.py check --data rc6` proves the properties listed below.
 
 | Split | Use |
 |---|---|
 | `dev/` | may be read and used to improve the agent |
 | `validation/` | results may be looked at to choose between variants; the tasks are not read to improve the agent |
-| `heldout/` | frozen by hash (`heldout.sha256`) before the RC6 agent was written. Written and reviewed by contexts that did not work on the agent. **Do not read them to improve the agent.** |
+| `heldout/` | frozen by hash (`heldout.sha256`) before any variant of the RC6 agent was measured. Written by one context and reviewed by another; neither worked on the agent. **Do not read them to improve the agent.** |
 | `repos/` | projects of about 40 to 100 files that several tasks share |
 
 The tasks of RC5 (`../coding_eval/`) were read after its evaluation. They are only good for regression tests now.
@@ -61,12 +61,13 @@ quote = "an empty list has one page"
 | `relevant` | for tasks with `repo`: the files that somebody has to read or change to solve the task |
 | `[[requirement]]` | every separate thing that is asked for. `quote`: exact words from `request`, `spec`, `criteria` or `answer`. `optional = true` if the request says so |
 | `partial_fails` | the requirements that the incomplete change in `partial/` misses |
+| `failing_before` | `true`: a visible test of the project fails before the change, because the task is about it |
 
 | Place | Meaning |
 |---|---|
 | `project/` | what the agent gets. Has its own visible tests in `tests/`, which pass before the change unless the task is about a failing test |
 | `hidden/` | acceptance tests, never shown to the agent. Every test function is named `test_r<N>_...` for the requirement it checks, for example `test_r2_empty_list` |
-| `solution/` | a correct solution: only the files that differ from the project |
+| `solution/` | a correct solution: only the files that differ from the project. A file whose whole text is `DELETED` is removed |
 | `partial/` | a plausible incomplete change, such as a hasty programmer would make. It passes the project's visible tests, but misses the requirements in `partial_fails` |
 
 ## What a good task looks like

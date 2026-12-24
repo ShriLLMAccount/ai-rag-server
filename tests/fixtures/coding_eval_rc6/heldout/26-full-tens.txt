@@ -1,0 +1,230 @@
++++
+id = "h-26"
+category = "the obvious file is the wrong one"
+kind = "feature"
+size = "large"
+repo = "h_shared"
+request = """
+Growers sow in tens, and our packets with 137 or 45 seeds annoy them. A packet for a requester should only ever hold full tens, always rounded down.
+
+The letter to the requester, the reservation, the packet and the entry in the journal must all have the same number, we have had enough trouble with the auditors. What the requester does not get because of the rounding simply stays free for others. If nothing is left after rounding, this accession is treated just like one of which we have nothing to spare today.
+
+The seeds that we sow for our own germination tests and the safety duplicates for the partners have their own sizes, please do not touch them.
+"""
+scope = ["seedbank/requests/allocation.py", "seedbank/core/amounts.py", "docs/architecture.md", "tests/test_requests.py"]
+relevant = ["seedbank/requests/allocation.py", "seedbank/requests/dispatch.py", "seedbank/app.py"]
+partial_fails = ["R2", "R4"]
+
+[[requirement]]
+id = "R1"
+quote = "A packet for a requester should only ever hold full tens, always rounded down."
+
+[[requirement]]
+id = "R2"
+quote = "The letter to the requester, the reservation, the packet and the entry in the journal must all have the same number"
+
+[[requirement]]
+id = "R3"
+quote = "What the requester does not get because of the rounding simply stays free for others."
+
+[[requirement]]
+id = "R4"
+quote = "If nothing is left after rounding, this accession is treated just like one of which we have nothing to spare today."
+
+[[requirement]]
+id = "R5"
+quote = "The seeds that we sow for our own germination tests and the safety duplicates for the partners have their own sizes, please do not touch them."
++++
+=== hidden/test_accept.py
+import re
+from datetime import date
+
+import pytest
+
+from seedbank import settings
+from seedbank.app import SeedBank
+from seedbank.core.amounts import free_seeds
+from seedbank.exchange.duplicates import send_duplicate
+from seedbank.requests.allocation import letter
+from seedbank.requests.model import RequestItem, Requester, SeedRequest
+
+OAT, LENTIL = "OST-2021-00001", "OST-2021-00002"
+DAY = date(2022, 3, 1)
+
+
+def make(oat=4000, **sections):
+    b = SeedBank(settings.from_dict(sections))
+    for taxon, seeds in (("Avena strigosa", oat), ("Lens culinaris", 2000)):
+        b.receive(taxon, seeds, collected=date(2021, 8, 14), day=date(2021, 9, 1), place="K1-01")
+    return b
+
+
+def ask(*items, kind="research"):
+    return SeedRequest("R-9", Requester("Grower", kind), tuple(RequestItem(n, s) for n, s in items), DAY)
+
+
+def packets(bank, request):
+    bank.approve(request)
+    return {p.number: p.seeds for p in bank.send(request, DAY)}
+
+
+@pytest.mark.parametrize(("asked", "sent"), [(137, 130), (45, 40), (49, 40), (10, 10), (120, 120), (1000, 200)])
+def test_r1_full_tens(asked, sent):
+    assert packets(make(), ask((OAT, asked))) == {OAT: sent}
+
+
+def test_r1_limits_and_reserve():
+    assert packets(make(requests={"max_seeds": 100}), ask((OAT, 90), kind="school")) == {OAT: 20}  # 25 are allowed
+    assert packets(make(oat=577), ask((OAT, 100))) == {OAT: 70}  # 77 are free
+
+
+def test_r2_the_same_number_everywhere():
+    bank = make()
+    request = ask((OAT, 137), (LENTIL, 60))
+    bank.approve(request)
+    assert bank.catalog.get(OAT).reserved == 130
+    line = next(line for line in letter(request, bank).splitlines() if line.startswith(OAT))
+    assert re.search(r"\b130 seeds", line)
+    packet = next(p for p in bank.send(request, DAY) if p.number == OAT)
+    assert packet.seeds == 130 and "130 seeds" in packet.text
+    assert [e.seeds for e in bank.journal.entries(OAT)] == [4000, -130]
+
+
+def test_r3_the_rest_stays_free():
+    bank = make(oat=577)
+    assert packets(bank, ask((OAT, 57))) == {OAT: 50}
+    accession = bank.catalog.get(OAT)
+    assert (accession.seeds, accession.reserved, free_seeds(accession)) == (527, 0, 27)
+    assert packets(bank, ask((OAT, 25))) == {OAT: 20}
+
+
+def test_r4_nothing_left():
+    bank = make()
+    request = ask((OAT, 9), (LENTIL, 60))
+    bank.approve(request)
+    assert bank.catalog.get(OAT).reserved == 0
+    assert f"{OAT}  Avena strigosa: none" in letter(request, bank)
+    assert [p.number for p in bank.send(request, DAY)] == [LENTIL]
+    assert [e.seeds for e in bank.journal.entries(OAT)] == [4000]
+
+
+def test_r5_tests_and_duplicates():
+    bank = make(viability={"sample_size": 25}, duplicates={"seeds": 305})
+    assert bank.record_test(OAT, 20, DAY).sown == 25
+    send_duplicate(bank, OAT, "NRD", DAY)
+    assert bank.catalog.get(OAT).seeds == 4000 - 25 - 305
+    assert bank.seeds_of("Avena strigosa") == 3670
+=== solution/seedbank/requests/allocation.py
+"""How many seeds of every accession a requester gets."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING
+
+from ..core.amounts import describe, free_seeds
+from .model import SeedRequest
+from .policy import limit_for
+
+if TYPE_CHECKING:
+    from ..app import SeedBank
+
+
+PACKET_STEP = 10
+"""Requesters only get full tens."""
+
+
+@dataclass(frozen=True)
+class Allocation:
+    number: str
+    asked: int
+    granted: int
+
+
+def allocate(request: SeedRequest, bank: SeedBank) -> list[Allocation]:
+    """Grants what is asked, but not more than the requester may get and than the seed bank can spare,
+    rounded down to full tens."""
+    limit = limit_for(request.requester, bank.settings.requests)
+    found = []
+    for item in request.items:
+        granted = min(item.seeds, limit, free_seeds(bank.catalog.get(item.number)))
+        found.append(Allocation(item.number, item.seeds, granted - granted % PACKET_STEP))
+    return found
+
+
+def reserve(bank: SeedBank, allocations: list[Allocation]) -> None:
+    for a in allocations:
+        _change_reservation(bank, a.number, a.granted)
+
+
+def release(bank: SeedBank, allocation: Allocation) -> None:
+    """The opposite of :func:`reserve`, for one accession."""
+    _change_reservation(bank, allocation.number, -allocation.granted)
+
+
+def _change_reservation(bank: SeedBank, number: str, change: int) -> None:
+    accession = bank.catalog.get(number)
+    bank.catalog.update(replace(accession, reserved=accession.reserved + change))
+
+
+def letter(request: SeedRequest, bank: SeedBank) -> str:
+    """The answer to the requester: what will be sent."""
+    lines = [f"Dear {request.requester.name},", "", f"of your request {request.id} we can send you:", ""]
+    for a in request.allocations:
+        accession = bank.catalog.get(a.number)
+        amount = describe(a.granted, bank.info(accession).thousand_seed_weight) if a.granted else "none"
+        lines.append(f"{a.number}  {accession.taxon}: {amount}")
+    lines += ["", bank.settings.bank.name]
+    return "\n".join(lines)
+=== partial/seedbank/requests/dispatch.py
+"""Packing and sending an approved request."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date
+from typing import TYPE_CHECKING
+
+from ..core.amounts import describe
+from ..core.taxa import SpeciesInfo
+from ..errors import NotAllowed
+from .allocation import release
+from .model import SeedRequest
+
+if TYPE_CHECKING:
+    from ..app import SeedBank
+
+
+@dataclass(frozen=True)
+class Packet:
+    number: str
+    taxon: str
+    seeds: int
+    text: str  # what is printed on the packet
+
+
+def pack(number: str, taxon: str, seeds: int, info: SpeciesInfo) -> Packet:
+    lines = [number, taxon]
+    if info.common:
+        lines.append(f"({info.common})")
+    lines.append(describe(seeds, info.thousand_seed_weight))
+    return Packet(number, taxon, seeds, "\n".join(lines))
+
+
+def dispatch(request: SeedRequest, bank: SeedBank, day: date) -> list[Packet]:
+    """Packs every granted accession, books it as withdrawn and lifts the reservation. Accessions of which nothing was
+    granted get no packet."""
+    if request.state != "approved":
+        raise NotAllowed(f"request {request.id} is {request.state}, not approved")
+    packets = []
+    for a in request.allocations:
+        seeds = a.granted // 10 * 10  # growers sow in tens
+        if seeds == 0:
+            release(bank, a)
+            continue
+        accession = bank.catalog.get(a.number)
+        packets.append(pack(a.number, accession.taxon, seeds, bank.info(accession)))
+        bank.journal.withdraw(a.number, seeds, f"request {request.id}", day)
+        release(bank, a)
+    request.state = "sent"
+    return packets

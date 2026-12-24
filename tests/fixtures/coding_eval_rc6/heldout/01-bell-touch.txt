@@ -1,0 +1,161 @@
++++
+id = "h-01"
+category = "logic correction"
+kind = "bugfix"
+size = "trivial"
+request = """
+`is_true` in `belfry/touch.py` calls every complete touch false, because the band starts in rounds and comes back to rounds at the end. Please correct it: coming back to rounds with the very last row is not a repetition. Everything else that is rung twice still makes the touch false, also rounds somewhere in the middle, and also a last row that repeats an earlier row other than rounds.
+"""
+scope = ["belfry/touch.py", "tests/test_touch.py"]
+partial_fails = ["R3"]
+
+[[requirement]]
+id = "R1"
+quote = "coming back to rounds with the very last row is not a repetition"
+
+[[requirement]]
+id = "R2"
+quote = "also rounds somewhere in the middle"
+
+[[requirement]]
+id = "R3"
+quote = "also a last row that repeats an earlier row other than rounds"
++++
+=== project/belfry/__init__.py
+=== project/belfry/rows.py
+"""Rows of a ring of bells: every bell strikes once, one character for each bell."""
+
+BELLS = "1234567890ET"
+
+
+def rounds(bells):
+    """The row in which the bells strike in order, from the lightest to the heaviest."""
+    if not 3 <= bells <= len(BELLS):
+        raise ValueError(f"no ring of {bells} bells")
+    return BELLS[:bells]
+
+
+def swap(row, first):
+    """Neighbours change places in pairs, starting at place ``first`` (0 or 1)."""
+    bells = list(row)
+    for i in range(first, len(bells) - 1, 2):
+        bells[i], bells[i + 1] = bells[i + 1], bells[i]
+    return "".join(bells)
+
+
+def plain_hunt(bells):
+    """The simplest touch: every bell moves steadily through all the places, until rounds come up again."""
+    rows = [rounds(bells)]
+    for change in range(2 * bells):
+        rows.append(swap(rows[-1], change % 2))
+    return rows
+=== project/belfry/touch.py
+"""Checks for a touch: the list of the rows that a band rings one after the other."""
+
+
+def is_true(touch):
+    """A touch is true if no row is rung twice."""
+    return len(set(touch)) == len(touch)
+
+
+def changes(touch):
+    """How often the bells change from one row to the next."""
+    return max(len(touch) - 1, 0)
+=== project/belfry/board.py
+"""What is written on the peal board."""
+
+from belfry.touch import changes, is_true
+
+
+def board_line(name, touch):
+    verdict = "true" if is_true(touch) else "FALSE"
+    return f"{name}: {changes(touch)} changes, {verdict}"
+=== project/tests/test_touch.py
+from belfry.board import board_line
+from belfry.rows import plain_hunt, rounds
+from belfry.touch import changes, is_true
+
+
+def test_rounds():
+    assert rounds(5) == "12345"
+
+
+def test_plain_hunt():
+    assert plain_hunt(3) == ["123", "213", "231", "321", "312", "132", "123"]
+    assert changes(plain_hunt(6)) == 12
+
+
+def test_open_touch():
+    assert is_true([])
+    assert is_true(["1234", "2143", "2413"])
+    assert not is_true(["1234", "2143", "2413", "2143", "1234"])
+
+
+def test_board():
+    assert board_line("Practice", ["1234", "2143"]) == "Practice: 1 changes, true"
+=== hidden/test_accept.py
+import pytest
+
+from belfry.board import board_line
+from belfry.rows import plain_hunt
+from belfry.touch import is_true
+
+
+@pytest.mark.parametrize("bells", [3, 4, 5, 8, 12])
+def test_r1_complete_touch(bells):
+    assert is_true(plain_hunt(bells))
+
+
+def test_r1_board():
+    assert board_line("Evening", plain_hunt(4)) == "Evening: 8 changes, true"
+
+
+def test_r1_touch_without_return():
+    assert is_true(["1234", "2143", "2413"])
+
+
+def test_r2_rounds_in_the_middle():
+    assert not is_true(["1234", "2143", "1234", "1324", "1234"])
+    assert not is_true(["1234", "2143", "1234", "1324"])
+
+
+def test_r2_other_row_in_the_middle():
+    assert not is_true(["1234", "2143", "2413", "2143", "1234"])
+
+
+def test_r3_last_row_repeats_another():
+    assert not is_true(["1234", "2143", "2413", "2143"])
+
+
+def test_r3_first_and_last_row_are_the_same_but_not_rounds():
+    assert not is_true(["2143", "2413", "4231", "2143"])
+=== solution/belfry/touch.py
+"""Checks for a touch: the list of the rows that a band rings one after the other."""
+
+from belfry.rows import rounds
+
+
+def is_true(touch):
+    """A touch is true if no row is rung twice. Only rounds may come back, as the very last row."""
+    rows = list(touch)
+    if len(rows) > 1 and rows[-1] == rounds(len(rows[-1])):
+        rows.pop()
+    return len(set(rows)) == len(rows)
+
+
+def changes(touch):
+    """How often the bells change from one row to the next."""
+    return max(len(touch) - 1, 0)
+=== partial/belfry/touch.py
+"""Checks for a touch: the list of the rows that a band rings one after the other."""
+
+
+def is_true(touch):
+    """A touch is true if no row is rung twice, except for the return to the beginning."""
+    rows = touch[:-1] if touch and touch[0] == touch[-1] else touch
+    return len(set(rows)) == len(rows)
+
+
+def changes(touch):
+    """How often the bells change from one row to the next."""
+    return max(len(touch) - 1, 0)

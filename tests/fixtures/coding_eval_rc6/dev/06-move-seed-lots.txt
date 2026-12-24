@@ -1,0 +1,348 @@
++++
+id = "d-06"
+category = "sqlite3, error recovery"
+kind = "bugfix"
+size = "medium"
+request = """
+hi, problem with the seed bank: yesterday somebody scanned a tray with 12 lots and one label was damaged. move_lots stopped with an error in the middle, and now 7 lots are in the new vault and the rest isn't. nobody can say which.
+
+what I need:
+- move_lots does all or nothing. If anything goes wrong on the way, an error of the database included, lots and journal are exactly as they were before
+- if there are unknown lot numbers I want to see all of them: UnknownLots with an attribute `numbers`, a list in the order in which they were scanned
+- a vault has a capacity (number of lots). If there is not enough room, raise VaultFull and don't move anything. Up to now nobody checks that
+- lots that already are in this vault stay as they are, no journal entry, and of course they need no new room
+- the scanner reads some labels twice. A number that comes twice counts once
+
+return value stays the number of lots that were really moved.
+"""
+scope = ["seedbank/moves.py", "seedbank/errors.py", "tests/test_moves.py"]
+partial_fails = ["R4", "R5"]
+
+[[requirement]]
+id = "R1"
+quote = "If anything goes wrong on the way, an error of the database included, lots and journal are exactly as they were before"
+
+[[requirement]]
+id = "R2"
+quote = "UnknownLots with an attribute `numbers`, a list in the order in which they were scanned"
+
+[[requirement]]
+id = "R3"
+quote = "If there is not enough room, raise VaultFull and don't move anything."
+
+[[requirement]]
+id = "R4"
+quote = "lots that already are in this vault stay as they are, no journal entry, and of course they need no new room"
+
+[[requirement]]
+id = "R5"
+quote = "A number that comes twice counts once"
+
+[[requirement]]
+id = "R6"
+quote = "return value stays the number of lots that were really moved"
++++
+=== project/seedbank/__init__.py
+=== project/seedbank/schema.py
+"""Tables of the seed bank."""
+
+import sqlite3
+
+TABLES = """
+CREATE TABLE vault (name TEXT PRIMARY KEY, capacity INTEGER NOT NULL);
+CREATE TABLE lot (number INTEGER PRIMARY KEY, species TEXT NOT NULL, vault TEXT NOT NULL REFERENCES vault(name));
+CREATE TABLE journal (id INTEGER PRIMARY KEY, lot INTEGER NOT NULL, from_vault TEXT NOT NULL, to_vault TEXT NOT NULL);
+"""
+
+
+def connect(path=":memory:"):
+    conn = sqlite3.connect(path)
+    conn.executescript(TABLES)
+    return conn
+
+
+def add_vault(conn, name, capacity):
+    conn.execute("INSERT INTO vault VALUES (?, ?)", (name, capacity))
+    conn.commit()
+
+
+def add_lot(conn, number, species, vault):
+    conn.execute("INSERT INTO lot VALUES (?, ?, ?)", (number, species, vault))
+    conn.commit()
+=== project/seedbank/errors.py
+"""What can go wrong in the seed bank."""
+
+
+class SeedBankError(Exception):
+    """All errors of this package"""
+
+
+class UnknownVault(SeedBankError):
+    pass
+
+
+class UnknownLots(SeedBankError):
+    pass
+
+
+class VaultFull(SeedBankError):
+    pass
+=== project/seedbank/moves.py
+"""Moving seed lots from one vault to another."""
+
+from seedbank.errors import UnknownLots, UnknownVault
+
+
+def lots_in(conn, vault):
+    """The numbers of all lots in a vault, ascending"""
+    return [n for (n,) in conn.execute("SELECT number FROM lot WHERE vault = ? ORDER BY number", (vault,))]
+
+
+def history(conn, number):
+    """``(from, to)`` for every move of a lot, the oldest first"""
+    return conn.execute("SELECT from_vault, to_vault FROM journal WHERE lot = ? ORDER BY id", (number,)).fetchall()
+
+
+def move_lots(conn, numbers, vault):
+    """Moves the lots to ``vault``, writes the journal and returns the number of moved lots."""
+    if conn.execute("SELECT 1 FROM vault WHERE name = ?", (vault,)).fetchone() is None:
+        raise UnknownVault(vault)
+    moved = 0
+    for number in numbers:
+        row = conn.execute("SELECT vault FROM lot WHERE number = ?", (number,)).fetchone()
+        if row is None:
+            raise UnknownLots(number)
+        conn.execute("UPDATE lot SET vault = ? WHERE number = ?", (vault, number))
+        conn.execute("INSERT INTO journal (lot, from_vault, to_vault) VALUES (?, ?, ?)", (number, row[0], vault))
+        conn.commit()
+        moved += 1
+    return moved
+=== project/tests/test_moves.py
+import pytest
+
+from seedbank.errors import SeedBankError, UnknownVault
+from seedbank.moves import history, lots_in, move_lots
+from seedbank.schema import add_lot, add_vault, connect
+
+
+@pytest.fixture
+def bank():
+    conn = connect()
+    add_vault(conn, "north", 10)
+    add_vault(conn, "south", 10)
+    for number in (101, 102, 103):
+        add_lot(conn, number, "Triticum aestivum", "north")
+    return conn
+
+
+def test_move(bank):
+    assert move_lots(bank, [101, 103], "south") == 2
+    assert lots_in(bank, "south") == [101, 103] and lots_in(bank, "north") == [102]
+    assert history(bank, 101) == [("north", "south")] and history(bank, 102) == []
+
+
+def test_unknown(bank):
+    with pytest.raises(UnknownVault):
+        move_lots(bank, [101], "cellar")
+    with pytest.raises(SeedBankError):
+        move_lots(bank, [999], "south")
+=== hidden/test_accept.py
+import sqlite3
+
+import pytest
+
+from seedbank.errors import SeedBankError, UnknownLots, VaultFull
+from seedbank.moves import history, lots_in, move_lots
+from seedbank.schema import add_lot, add_vault, connect
+
+
+@pytest.fixture
+def bank():
+    conn = connect()
+    add_vault(conn, "north", 10)
+    add_vault(conn, "south", 3)
+    for number in range(101, 107):
+        add_lot(conn, number, "Secale cereale", "north")
+    return conn
+
+
+def state(conn):
+    return conn.execute("SELECT * FROM lot ORDER BY number").fetchall(), conn.execute("SELECT * FROM journal ORDER BY id").fetchall()
+
+
+def test_r1_unknown_number_in_the_middle(bank):
+    before = state(bank)
+    with pytest.raises(UnknownLots):
+        move_lots(bank, [101, 102, 999, 103], "south")
+    assert state(bank) == before
+
+
+def test_r1_error_of_the_database(bank):
+    bank.execute("CREATE TRIGGER broken BEFORE INSERT ON journal WHEN NEW.lot = 103 BEGIN SELECT RAISE(ABORT, 'disk problem'); END")
+    bank.commit()
+    before = state(bank)
+    with pytest.raises(sqlite3.Error):
+        move_lots(bank, [101, 102, 103], "south")
+    assert state(bank) == before
+    assert move_lots(bank, [101, 102], "south") == 2
+
+
+def test_r1_success_is_stored(bank):
+    move_lots(bank, [101], "south")
+    bank.rollback()
+    assert lots_in(bank, "south") == [101] and history(bank, 101) == [("north", "south")]
+
+
+def test_r2_all_unknown_numbers(bank):
+    with pytest.raises(UnknownLots) as e:
+        move_lots(bank, [900, 101, 777, 850], "south")
+    assert e.value.numbers == [900, 777, 850] and isinstance(e.value, SeedBankError)
+
+
+def test_r3_not_enough_room(bank):
+    before = state(bank)
+    with pytest.raises(VaultFull):
+        move_lots(bank, [101, 102, 103, 104], "south")
+    assert state(bank) == before
+
+
+def test_r3_exactly_enough_room(bank):
+    assert move_lots(bank, [101, 102], "south") == 2
+    assert move_lots(bank, [103], "south") == 1
+    with pytest.raises(VaultFull):
+        move_lots(bank, [104], "south")
+
+
+def test_r4_already_there(bank):
+    move_lots(bank, [101, 102], "south")
+    assert move_lots(bank, [102, 103, 101], "south") == 1
+    assert lots_in(bank, "south") == [101, 102, 103]
+    assert history(bank, 101) == [("north", "south")] and history(bank, 103) == [("north", "south")]
+
+
+def test_r4_full_vault_and_nothing_to_move(bank):
+    move_lots(bank, [101, 102, 103], "south")
+    assert move_lots(bank, [103, 101], "south") == 0
+
+
+def test_r5_scanned_twice(bank):
+    assert move_lots(bank, [101, 102, 101, 103, 102], "south") == 3
+    assert history(bank, 101) == [("north", "south")]
+
+
+def test_r6_number_of_moved_lots(bank):
+    assert move_lots(bank, [], "south") == 0
+    assert move_lots(bank, [104, 106], "south") == 2
+    assert move_lots(bank, [104], "north") == 1 and history(bank, 104) == [("north", "south"), ("south", "north")]
+=== solution/seedbank/errors.py
+"""What can go wrong in the seed bank."""
+
+
+class SeedBankError(Exception):
+    """All errors of this package"""
+
+
+class UnknownVault(SeedBankError):
+    pass
+
+
+class UnknownLots(SeedBankError):
+    """``numbers``: all unknown numbers in the order in which they were given"""
+
+    def __init__(self, numbers):
+        super().__init__(f"unknown lots: {', '.join(map(str, numbers))}")
+        self.numbers = numbers
+
+
+class VaultFull(SeedBankError):
+    pass
+=== solution/seedbank/moves.py
+"""Moving seed lots from one vault to another."""
+
+from seedbank.errors import UnknownLots, UnknownVault, VaultFull
+
+
+def lots_in(conn, vault):
+    """The numbers of all lots in a vault, ascending"""
+    return [n for (n,) in conn.execute("SELECT number FROM lot WHERE vault = ? ORDER BY number", (vault,))]
+
+
+def history(conn, number):
+    """``(from, to)`` for every move of a lot, the oldest first"""
+    return conn.execute("SELECT from_vault, to_vault FROM journal WHERE lot = ? ORDER BY id", (number,)).fetchall()
+
+
+def move_lots(conn, numbers, vault):
+    """Moves all of the lots to ``vault`` or none, writes the journal and returns the number of moved lots.
+
+    A number that is given twice counts once, and lots that already are in the vault are left alone.
+    """
+    row = conn.execute("SELECT capacity FROM vault WHERE name = ?", (vault,)).fetchone()
+    if row is None:
+        raise UnknownVault(vault)
+    places = {}
+    for number in dict.fromkeys(numbers):
+        found = conn.execute("SELECT vault FROM lot WHERE number = ?", (number,)).fetchone()
+        places[number] = found[0] if found else None
+    if unknown := [number for number, place in places.items() if place is None]:
+        raise UnknownLots(unknown)
+    moves = [(number, place) for number, place in places.items() if place != vault]
+    if moves and len(lots_in(conn, vault)) + len(moves) > row[0]:
+        raise VaultFull(vault)
+    with conn:
+        for number, place in moves:
+            conn.execute("UPDATE lot SET vault = ? WHERE number = ?", (vault, number))
+            conn.execute("INSERT INTO journal (lot, from_vault, to_vault) VALUES (?, ?, ?)", (number, place, vault))
+    return len(moves)
+=== partial/seedbank/errors.py
+"""What can go wrong in the seed bank."""
+
+
+class SeedBankError(Exception):
+    """All errors of this package"""
+
+
+class UnknownVault(SeedBankError):
+    pass
+
+
+class UnknownLots(SeedBankError):
+    def __init__(self, numbers):
+        super().__init__(f"unknown lots: {', '.join(map(str, numbers))}")
+        self.numbers = numbers
+
+
+class VaultFull(SeedBankError):
+    pass
+=== partial/seedbank/moves.py
+"""Moving seed lots from one vault to another."""
+
+from seedbank.errors import UnknownLots, UnknownVault, VaultFull
+
+
+def lots_in(conn, vault):
+    """The numbers of all lots in a vault, ascending"""
+    return [n for (n,) in conn.execute("SELECT number FROM lot WHERE vault = ? ORDER BY number", (vault,))]
+
+
+def history(conn, number):
+    """``(from, to)`` for every move of a lot, the oldest first"""
+    return conn.execute("SELECT from_vault, to_vault FROM journal WHERE lot = ? ORDER BY id", (number,)).fetchall()
+
+
+def move_lots(conn, numbers, vault):
+    """Moves the lots to ``vault``, writes the journal and returns the number of moved lots."""
+    target = conn.execute("SELECT capacity FROM vault WHERE name = ?", (vault,)).fetchone()
+    if target is None:
+        raise UnknownVault(vault)
+    known = dict(conn.execute("SELECT number, vault FROM lot"))
+    unknown = [number for number in numbers if number not in known]
+    if unknown:
+        raise UnknownLots(unknown)
+    if len(lots_in(conn, vault)) + len(numbers) > target[0]:
+        raise VaultFull(vault)
+    with conn:
+        for number in numbers:
+            conn.execute("UPDATE lot SET vault = ? WHERE number = ?", (vault, number))
+            conn.execute("INSERT INTO journal (lot, from_vault, to_vault) VALUES (?, ?, ?)", (number, known[number], vault))
+    return len(numbers)

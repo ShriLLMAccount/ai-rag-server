@@ -1,0 +1,503 @@
++++
+id = "d-15"
+category = "rule used in several places, optional part"
+kind = "feature"
+size = "large"
+repo = "d_shared"
+request = """
+The council has passed a new bylaw about protected trees, and the program still works with the old one.
+
+From now on a tree is protected from a circumference of 60 cm (up to now 80 cm). Yews and hollies grow very slowly, so all trees of the genera Taxus and Ilex are protected from 30 cm. Nothing changes for fruit trees, and the number of replacement trees is calculated as before.
+
+Please make sure that the new limits are used everywhere: for the permits, on the city map, and for the number of protected trees in the report of a district. The letter in which we refuse a permit names the limit. That has to be the limit for the tree in question, so 30 cm for a yew. The page in our documentation that explains the protection has to be right again, too.
+
+If it is not much work, the command `due` could get an option `--protected` that shows only protected trees. This last point is optional.
+"""
+scope = ["treereg/rules/protection.py", "treereg/storage/trees.py", "treereg/reports/letters.py", "treereg/reports/district.py", "treereg/cli.py", "docs/protection.md", "README.md", "tests/test_felling.py", "tests/test_storage.py", "tests/test_letters.py"]
+relevant = ["treereg/rules/protection.py", "treereg/storage/trees.py", "treereg/reports/letters.py", "docs/protection.md", "treereg/cli.py", "treereg/reports/district.py", "treereg/rules/felling.py"]
+partial_fails = ["R3", "R4"]
+
+[[requirement]]
+id = "R1"
+quote = "From now on a tree is protected from a circumference of 60 cm (up to now 80 cm)."
+
+[[requirement]]
+id = "R2"
+quote = "all trees of the genera Taxus and Ilex are protected from 30 cm"
+
+[[requirement]]
+id = "R3"
+quote = "for the number of protected trees in the report of a district"
+
+[[requirement]]
+id = "R4"
+quote = "That has to be the limit for the tree in question, so 30 cm for a yew."
+
+[[requirement]]
+id = "R5"
+quote = "The page in our documentation that explains the protection has to be right again, too."
+
+[[requirement]]
+id = "R6"
+quote = "the command `due` could get an option `--protected` that shows only protected trees"
+optional = true
++++
+=== hidden/test_accept.py
+import re
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from treereg.cli import main
+from treereg.exchange.geojson import collection
+from treereg.model.species import load_species
+from treereg.model.tree import Tree
+from treereg.reports import district, letters
+from treereg.rules.felling import may_fell, objections
+from treereg.rules.protection import replacements
+from treereg.services.inspecting import Register
+from treereg.settings import load_districts, load_settings
+from treereg.storage.schema import connect
+
+WINTER = date(2024, 1, 15)
+
+
+def tree(species, circumference, number=1, **more):
+    return Tree(number, species, "Quay Road", "HAR", circumference, lat=53.0, lon=8.0, **more)
+
+
+def on_the_map(t):
+    return collection([t], load_species())["features"][0]["properties"]["protected"]
+
+
+@pytest.mark.parametrize(("species", "circumference", "protected"), [
+    ("Tilia cordata", 60, True), ("Tilia cordata", 59, False), ("Tilia cordata", 79, True), ("Juglans regia", 60, True),
+    ("Malus domestica", 60, False), ("Prunus avium", 200, False)])
+def test_r1_general_limit(species, circumference, protected):
+    t = tree(species, circumference)
+    assert objections(t, WINTER) == (["protected"] if protected else []) and on_the_map(t) is protected
+
+
+def test_r1_replacements_as_before():
+    assert [replacements(tree("Tilia cordata", c)) for c in (59, 60, 100, 101)] == [0, 2, 2, 3]
+
+
+@pytest.mark.parametrize(("species", "circumference", "protected"), [
+    ("Taxus baccata", 30, True), ("Taxus baccata", 29, False), ("Ilex aquifolium", 45, True), ("Ilex × meserveae", 30, True), ("Ilex aquifolium", 29, False)])
+def test_r2_slow_growing(species, circumference, protected):
+    t = tree(species, circumference)
+    assert may_fell(t, WINTER) == (not protected) and on_the_map(t) is protected
+    assert replacements(t) == (1 if protected else 0)
+
+
+def test_r3_report():
+    register = Register.on(connect())
+    entries = [("Tilia cordata", 60), ("Tilia cordata", 59), ("Taxus baccata", 30), ("Taxus baccata", 29), ("Ilex aquifolium", 45), ("Malus domestica", 130),
+               ("Quercus robur", 240)]
+    register.trees.add_all([tree(s, c, n) for n, (s, c) in enumerate(entries, start=1)] + [tree("Tilia cordata", 90, 99, felled=WINTER)])
+    lines = district.summary(register, "HAR", load_districts(), WINTER, load_settings())
+    assert "Protected: 4" in lines and "Trees: 7" in lines
+
+
+@pytest.mark.parametrize(("species", "circumference", "limit", "other"), [("Tilia cordata", 75, "60", "30"), ("Taxus baccata", 40, "30", "60"), ("Ilex aquifolium", 95, "30", "60")])
+def test_r4_letter(species, circumference, limit, other):
+    text = letters.permit_letter(tree(species, circumference), WINTER, "Ms Ito", load_species(), "Larkhaven")
+    assert "We cannot allow that" in text and re.search(rf"\b{limit} cm", text)
+    assert not re.search(rf"\b{other} cm", text) and "80 cm" not in text
+
+
+def test_r5_documentation():
+    text = Path("docs/protection.md").read_text(encoding="utf-8")
+    assert re.search(r"\b60\s*cm", text) and re.search(r"\b30\s*cm", text)
+    assert re.search(r"yew|taxus", text, re.I) and re.search(r"holly|hollies|ilex", text, re.I)
+    assert "80 cm or more" not in text and "Fruit trees" in text and "50 cm" in text
+
+
+def test_r6_option(tmp_path, capsys):
+    path = str(tmp_path / "trees.db")
+    conn = connect(path)
+    Register.on(conn).trees.add_all([tree("Tilia cordata", 60, 501), tree("Tilia cordata", 40, 502), tree("Taxus baccata", 40, 503), tree("Malus domestica", 99, 504)])
+    conn.close()
+    assert main(["--database", path, "--today", "2024-01-15", "due", "HAR", "--protected"]) == 0
+    out = capsys.readouterr().out
+    assert [n for n in ("501", "502", "503", "504") if n in out] == ["501", "503"]
+    assert main(["--database", path, "--today", "2024-01-15", "due", "HAR"]) == 0
+    assert len(capsys.readouterr().out.splitlines()) == 4
+=== solution/treereg/rules/protection.py
+"""Which trees are protected by the bylaw? See docs/protection.md."""
+
+PROTECTED_FROM = 60  # cm of circumference
+PROTECTED_FROM_BY_GENUS = {"Ilex": 30, "Taxus": 30}  # these grow very slowly
+FRUIT_GENERA = ("Malus", "Prunus", "Pyrus")
+REPLACEMENT_STEP = 50  # cm
+
+
+def limit(tree):
+    """The circumference in cm from which on a tree of this genus is protected"""
+    return PROTECTED_FROM_BY_GENUS.get(tree.genus, PROTECTED_FROM)
+
+
+def is_protected(tree):
+    return tree.circumference >= limit(tree) and tree.genus not in FRUIT_GENERA
+
+
+def replacements(tree):
+    """How many trees have to be planted for this one if it is felled? 0 for a tree that is not protected"""
+    if not is_protected(tree):
+        return 0
+    return -(-tree.circumference // REPLACEMENT_STEP)
+=== solution/treereg/storage/trees.py
+"""The table of the trees."""
+
+from datetime import date
+
+from treereg.errors import NotFound
+from treereg.model.tree import Tree
+from treereg.rules.protection import FRUIT_GENERA, PROTECTED_FROM, PROTECTED_FROM_BY_GENUS
+
+COLUMNS = ("number", "species", "street", "district", "circumference", "height", "planted", "felled", "risk", "lat", "lon")
+
+
+def _to_row(tree):
+    values = [getattr(tree, name) for name in COLUMNS]
+    return [v.isoformat() if isinstance(v, date) else v for v in values]
+
+
+def _from_row(row):
+    values = dict(row)
+    for name in ("planted", "felled"):
+        if values[name] is not None:
+            values[name] = date.fromisoformat(values[name])
+    return Tree(**values)
+
+
+class TreeStore:
+    def __init__(self, conn):
+        self._conn = conn
+
+    def add_all(self, trees):
+        """Stores all of the trees or, if there is an error, none. A tree whose number is already known is replaced."""
+        with self._conn:
+            self._conn.executemany(
+                f"INSERT INTO tree ({', '.join(COLUMNS)}) VALUES ({', '.join('?' * len(COLUMNS))}) "
+                f"ON CONFLICT (number) DO UPDATE SET {', '.join(f'{c} = excluded.{c}' for c in COLUMNS[1:])}",
+                [_to_row(t) for t in trees],
+            )
+
+    def get(self, number):
+        row = self._conn.execute("SELECT * FROM tree WHERE number = ?", (number,)).fetchone()
+        if row is None:
+            raise NotFound("tree", number)
+        return _from_row(row)
+
+    def standing(self, district=None):
+        """All trees that were not felled, by number"""
+        rows = self._conn.execute("SELECT * FROM tree WHERE felled IS NULL AND (? IS NULL OR district = ?) ORDER BY number", (district, district))
+        return [_from_row(r) for r in rows]
+
+    def everything(self):
+        """Felled trees too"""
+        return [_from_row(r) for r in self._conn.execute("SELECT * FROM tree ORDER BY number")]
+
+    def count_protected(self, district):
+        """How many standing trees of the district are protected? (The biggest districts have 12,000 trees, so the database counts them.)"""
+        genus = "substr(species, 1, instr(species || ' ', ' ') - 1)"
+        limit = f"CASE {genus} {' '.join('WHEN ? THEN ?' for _ in PROTECTED_FROM_BY_GENUS)} ELSE ? END"
+        limits = [value for item in PROTECTED_FROM_BY_GENUS.items() for value in item]
+        marks = ", ".join("?" * len(FRUIT_GENERA))
+        return self._conn.execute(
+            f"SELECT COUNT(*) FROM tree WHERE district = ? AND felled IS NULL AND circumference >= {limit} AND {genus} NOT IN ({marks})",
+            (district, *limits, PROTECTED_FROM, *FRUIT_GENERA),
+        ).fetchone()[0]
+
+    def set_risk(self, number, risk):
+        with self._conn:
+            self._conn.execute("UPDATE tree SET risk = ? WHERE number = ?", (risk, number))
+=== solution/treereg/reports/letters.py
+"""Letters to citizens."""
+
+from treereg.dates import NESTING
+from treereg.rules import felling
+from treereg.rules.protection import limit, replacements
+
+MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
+
+
+def _day(month, day):
+    return f"{day} {MONTHS[month - 1]}"
+
+
+def _reason(objection, tree):
+    if objection == felling.PROTECTED:
+        return f"Trees of this kind with a circumference of {limit(tree)} cm or more are protected."
+    if objection == felling.NESTING_SEASON:
+        first, last = NESTING
+        return f"From {_day(*first)} to {_day(*last)} no tree may be felled because birds are nesting."
+    return "The tree was already felled."
+
+
+def permit_letter(tree, day, name, species, city):
+    """The answer to somebody who wants to fell a tree on this day"""
+    lines = [f"Dear {name},", "", f"you want to fell tree no. {tree.number} ({species.common_name(tree.species)}, {tree.street})."]
+    reasons = [_reason(o, tree) for o in felling.objections(tree, day)]
+    if reasons:
+        lines += ["We cannot allow that:", *(f"- {r}" for r in reasons)]
+    else:
+        lines.append("You may do so.")
+        n = replacements(tree)
+        if n:
+            lines.append(f"Please plant {n} new {'tree' if n == 1 else 'trees'} for it.")
+    return "\n".join([*lines, "", "Parks department", city])
+
+
+def renewal_letter(sponsorship, tree, species, city):
+    """Asks a sponsor to go on"""
+    return "\n".join([
+        f"Dear {sponsorship.name},",
+        "",
+        f"your sponsorship of the {species.common_name(tree.species).lower()} in {tree.street} ends on {_day(sponsorship.end.month, sponsorship.end.day)}.",
+        "Would you like to look after it for some more years?",
+        "",
+        "Parks department",
+        city,
+    ])
+=== solution/treereg/cli.py
+"""Command line."""
+
+import argparse
+import sys
+from datetime import date, timedelta
+from pathlib import Path
+
+from treereg.errors import NotFound, RegisterError
+from treereg.exchange.csv_trees import read_trees
+from treereg.model.inspection import DEFECTS, Inspection
+from treereg.model.species import load_species
+from treereg.reports import district as district_report
+from treereg.rules.protection import is_protected
+from treereg.services.inspecting import Register, record
+from treereg.services.planning import due_trees
+from treereg.services.watering import visits
+from treereg.settings import load_districts, load_settings
+from treereg.storage.schema import connect
+from treereg.text import table
+
+
+def _parser():
+    p = argparse.ArgumentParser(prog="treereg", description="Tree register")
+    p.add_argument("--database", help="file with the database (default: see config/settings.toml)")
+    p.add_argument("--today", type=date.fromisoformat, default=None, metavar="YYYY-MM-DD")
+    commands = p.add_subparsers(dest="command", required=True)
+    commands.add_parser("import", help="read trees from a CSV file").add_argument("file")
+    c = commands.add_parser("inspect", help="store an inspection")
+    c.add_argument("number", type=int)
+    c.add_argument("--by", required=True, metavar="NAME")
+    c.add_argument("--defect", action="append", default=[], choices=DEFECTS)
+    c.add_argument("--note", default="")
+    c = commands.add_parser("due", help="trees that have to be inspected")
+    c.add_argument("district")
+    c.add_argument("--protected", action="store_true", help="only protected trees")
+    commands.add_parser("report", help="summary of a district").add_argument("district")
+    commands.add_parser("watering", help="water for young trees in the next 14 days")
+    return p
+
+
+def _run(args, register, settings):
+    """The lines that the command prints"""
+    today = args.today or date.today()
+    if args.command == "import":
+        trees = read_trees(Path(args.file).read_text(encoding="utf-8"), load_districts())
+        register.trees.add_all(trees)
+        return [f"{len(trees)} trees"]
+    if args.command == "inspect":
+        risk, order = record(register, Inspection(args.number, today, args.by, tuple(args.defect), args.note), settings)
+        return [f"class {risk}"] + ([f"work order {order.id}: {order.task} until {order.due.isoformat()}"] if order else [])
+    if args.command == "due":
+        if args.district not in load_districts():
+            raise NotFound("district", args.district)
+        names = load_species()
+        trees = [t for t in due_trees(register, today, settings, args.district) if is_protected(t) or not args.protected]
+        return table([(t.number, names.common_name(t.species), t.street, t.risk or "-") for t in trees])
+    if args.command == "report":
+        return district_report.summary(register, args.district, load_districts(), today, settings)
+    plan = visits(register.trees.standing(), today, today + timedelta(days=13), settings)
+    return [f"{v.day.isoformat()}: {len(v.trees)} trees, {v.litres} litres" for v in plan]
+
+
+def main(argv=None):
+    args = _parser().parse_args(argv)
+    settings = load_settings()
+    conn = connect(args.database or settings.database)
+    try:
+        lines = _run(args, Register.on(conn), settings)
+    except RegisterError as error:
+        print(f"treereg: {error}", file=sys.stderr)
+        return 1
+    finally:
+        conn.close()
+    print("\n".join(lines) if lines else "nothing")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+=== solution/README.md
+# Tree register
+
+The parks department of Larkhaven looks after about 31,000 trees along streets and in parks. This program knows where they are, when somebody has to look at them again, and what was found the last time.
+
+## Commands
+
+    python -m treereg.cli import trees.csv        read trees from a CSV file
+    python -m treereg.cli inspect 118 --by Noor --defect cavity --defect deadwood
+    python -m treereg.cli due HAR                 trees of a district that have to be inspected (--protected: only protected ones)
+    python -m treereg.cli report HAR              summary of a district
+    python -m treereg.cli watering                water for young trees in the next 14 days
+
+`--database FILE` in front of the command chooses the database, `--today YYYY-MM-DD` pretends that it is another day.
+
+## Where is what?
+
+| Folder | |
+|---|---|
+| `config/` | settings, species and districts |
+| `treereg/model/` | trees, inspections, work orders, species |
+| `treereg/rules/` | what the law and our own guidelines say: protection, risk, intervals, felling |
+| `treereg/storage/` | SQLite |
+| `treereg/exchange/` | files for other programs |
+| `treereg/services/` | what the staff does every day |
+| `treereg/reports/` | texts for people |
+
+The rules are explained in [docs/inspections.md](docs/inspections.md) and [docs/protection.md](docs/protection.md), the files in [docs/files.md](docs/files.md).
+
+Tests: `python -m pytest tests`
+=== solution/docs/protection.md
+# Protected trees
+
+The bylaw protects trees with a trunk circumference of 60 cm or more, measured one metre above the ground. Yews and hollies (all trees of the genera Taxus and Ilex) grow very slowly and are protected from 30 cm. It does not matter who owns the tree.
+
+Fruit trees are not protected. Walnut and rowan do not count as fruit trees.
+
+## Felling
+
+A protected tree may only be felled if it is dangerous, that is, in risk class D. Then replacement trees have to be planted: one for each 50 cm of circumference that has been started. A tree with 120 cm needs three.
+
+From 1 March to 30 September birds are nesting. During this time no tree may be felled unless it is in class D, whether it is protected or not.
+
+People who apply for a permit get a letter with the reasons if it is refused (`treereg/reports/letters.py`).
+=== partial/treereg/rules/protection.py
+"""Which trees are protected by the bylaw? See docs/protection.md."""
+
+PROTECTED_FROM = 60  # cm of circumference
+SLOW_PROTECTED_FROM = 30
+SLOW_GENERA = ("Taxus", "Ilex")
+FRUIT_GENERA = ("Malus", "Prunus", "Pyrus")
+REPLACEMENT_STEP = 50  # cm
+
+
+def is_protected(tree):
+    if tree.genus in SLOW_GENERA:
+        return tree.circumference >= SLOW_PROTECTED_FROM
+    return tree.circumference >= PROTECTED_FROM and tree.genus not in FRUIT_GENERA
+
+
+def replacements(tree):
+    """How many trees have to be planted for this one if it is felled? 0 for a tree that is not protected"""
+    if not is_protected(tree):
+        return 0
+    return -(-tree.circumference // REPLACEMENT_STEP)
+=== partial/treereg/cli.py
+"""Command line."""
+
+import argparse
+import sys
+from datetime import date, timedelta
+from pathlib import Path
+
+from treereg.errors import NotFound, RegisterError
+from treereg.exchange.csv_trees import read_trees
+from treereg.model.inspection import DEFECTS, Inspection
+from treereg.model.species import load_species
+from treereg.reports import district as district_report
+from treereg.rules.protection import is_protected
+from treereg.services.inspecting import Register, record
+from treereg.services.planning import due_trees
+from treereg.services.watering import visits
+from treereg.settings import load_districts, load_settings
+from treereg.storage.schema import connect
+from treereg.text import table
+
+
+def _parser():
+    p = argparse.ArgumentParser(prog="treereg", description="Tree register")
+    p.add_argument("--database", help="file with the database (default: see config/settings.toml)")
+    p.add_argument("--today", type=date.fromisoformat, default=None, metavar="YYYY-MM-DD")
+    commands = p.add_subparsers(dest="command", required=True)
+    commands.add_parser("import", help="read trees from a CSV file").add_argument("file")
+    c = commands.add_parser("inspect", help="store an inspection")
+    c.add_argument("number", type=int)
+    c.add_argument("--by", required=True, metavar="NAME")
+    c.add_argument("--defect", action="append", default=[], choices=DEFECTS)
+    c.add_argument("--note", default="")
+    c = commands.add_parser("due", help="trees that have to be inspected")
+    c.add_argument("district")
+    c.add_argument("--protected", action="store_true", help="only protected trees")
+    commands.add_parser("report", help="summary of a district").add_argument("district")
+    commands.add_parser("watering", help="water for young trees in the next 14 days")
+    return p
+
+
+def _run(args, register, settings):
+    """The lines that the command prints"""
+    today = args.today or date.today()
+    if args.command == "import":
+        trees = read_trees(Path(args.file).read_text(encoding="utf-8"), load_districts())
+        register.trees.add_all(trees)
+        return [f"{len(trees)} trees"]
+    if args.command == "inspect":
+        risk, order = record(register, Inspection(args.number, today, args.by, tuple(args.defect), args.note), settings)
+        return [f"class {risk}"] + ([f"work order {order.id}: {order.task} until {order.due.isoformat()}"] if order else [])
+    if args.command == "due":
+        if args.district not in load_districts():
+            raise NotFound("district", args.district)
+        names = load_species()
+        trees = [t for t in due_trees(register, today, settings, args.district) if is_protected(t) or not args.protected]
+        return table([(t.number, names.common_name(t.species), t.street, t.risk or "-") for t in trees])
+    if args.command == "report":
+        return district_report.summary(register, args.district, load_districts(), today, settings)
+    plan = visits(register.trees.standing(), today, today + timedelta(days=13), settings)
+    return [f"{v.day.isoformat()}: {len(v.trees)} trees, {v.litres} litres" for v in plan]
+
+
+def main(argv=None):
+    args = _parser().parse_args(argv)
+    settings = load_settings()
+    conn = connect(args.database or settings.database)
+    try:
+        lines = _run(args, Register.on(conn), settings)
+    except RegisterError as error:
+        print(f"treereg: {error}", file=sys.stderr)
+        return 1
+    finally:
+        conn.close()
+    print("\n".join(lines) if lines else "nothing")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+=== partial/docs/protection.md
+# Protected trees
+
+The bylaw protects trees with a trunk circumference of 60 cm or more, measured one metre above the ground. Yews and hollies (all trees of the genera Taxus and Ilex) grow very slowly and are protected from 30 cm. It does not matter who owns the tree.
+
+Fruit trees are not protected. Walnut and rowan do not count as fruit trees.
+
+## Felling
+
+A protected tree may only be felled if it is dangerous, that is, in risk class D. Then replacement trees have to be planted: one for each 50 cm of circumference that has been started. A tree with 120 cm needs three.
+
+From 1 March to 30 September birds are nesting. During this time no tree may be felled unless it is in class D, whether it is protected or not.
+
+People who apply for a permit get a letter with the reasons if it is refused (`treereg/reports/letters.py`).

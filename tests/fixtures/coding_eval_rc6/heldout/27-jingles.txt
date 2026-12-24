@@ -1,0 +1,495 @@
++++
+id = "h-27"
+category = "multi-file feature from a specification"
+kind = "feature"
+size = "medium"
+request = "Please implement the attached specification for the jingles completely."
+spec = """
+# Jingles in the hourly plan
+
+## Goals
+
+Listeners who tune in should soon know which station they hear. For this we play short jingles between the songs. The editors
+should not have to do anything by hand.
+
+## Behaviour
+
+* A jingle is a `Jingle(name, seconds)`; the class belongs in `onair/tracks.py` next to `Track`.
+* `plan_hour` gets the new keyword argument `jingles`, a list of jingles. In the plan a jingle is a `Slot` like every song, with
+  the `Jingle` as its `item`.
+* After every third song of the hour comes one jingle: after song 3, 6, 9 and so on.
+* The jingles take turns in the order of the list. After the last one it starts again with the first.
+* A jingle leads over to the next song. It is only planned if a song follows it. If the next song does not fit into the hour
+  together with the jingle, that song is left out and the one after it is tried, as today.
+* On the running sheet a jingle is shown as its name in square brackets, `09:40 [Morning]`.
+* We own the rights to the jingles. They do not appear in the statement for the collecting society and do not change its numbers.
+* Without jingles (argument missing or empty list) the plan is the same as today.
+
+## Limits
+
+* A jingle lasts between 1 and 20 seconds. Anything else is refused with a `ValueError` as soon as the jingle is created.
+* The plan with its jingles never gets longer than the hour.
+
+## Out of scope
+
+* Choosing jingles by the time of day.
+* Jingles in the file of the music library.
+"""
+scope = ["onair/tracks.py", "onair/hour.py", "onair/sheet.py", "onair/rights.py", "tests/test_onair.py"]
+partial_fails = ["R3", "R5"]
+
+[[requirement]]
+id = "R1"
+quote = "After every third song of the hour comes one jingle: after song 3, 6, 9 and so on."
+
+[[requirement]]
+id = "R2"
+quote = "The jingles take turns in the order of the list. After the last one it starts again with the first."
+
+[[requirement]]
+id = "R3"
+quote = "It is only planned if a song follows it."
+
+[[requirement]]
+id = "R4"
+quote = "On the running sheet a jingle is shown as its name in square brackets"
+
+[[requirement]]
+id = "R5"
+quote = "They do not appear in the statement for the collecting society and do not change its numbers."
+
+[[requirement]]
+id = "R6"
+quote = "A jingle lasts between 1 and 20 seconds. Anything else is refused with a `ValueError` as soon as the jingle is created."
+
+[[requirement]]
+id = "R7"
+quote = "Without jingles (argument missing or empty list) the plan is the same as today."
++++
+=== project/onair/__init__.py
+"""Plans the music programme of a small radio station."""
+=== project/onair/tracks.py
+"""What can be played."""
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Track:
+    """A song of the music library."""
+
+    artist: str
+    title: str
+    seconds: int
+
+    def __post_init__(self):
+        if self.seconds <= 0:
+            raise ValueError(f"{self.title}: a song needs a length")
+=== project/onair/library.py
+"""The music library: a text file with one song per line, ``artist;title;m:ss``."""
+
+from .tracks import Track
+
+
+def read_library(text):
+    songs = []
+    for number, line in enumerate(text.splitlines(), 1):
+        if not line.strip() or line.startswith("#"):
+            continue
+        parts = [p.strip() for p in line.split(";")]
+        if len(parts) != 3:
+            raise ValueError(f"line {number}: artist;title;length expected")
+        songs.append(Track(parts[0], parts[1], _seconds(parts[2])))
+    return songs
+
+
+def _seconds(text):
+    minutes, _, seconds = text.partition(":")
+    return int(minutes) * 60 + int(seconds)
+=== project/onair/hour.py
+"""The plan of one hour."""
+
+from dataclasses import dataclass
+
+from .tracks import Track
+
+HOUR = 3600
+
+
+@dataclass(frozen=True)
+class Slot:
+    start: int  # seconds after the full hour
+    item: Track
+
+
+def plan_hour(songs, length=HOUR):
+    """Fills ``length`` seconds with the songs in the given order. A song that does not fit any more is left out, and the next
+    one is tried."""
+    slots = []
+    clock = 0
+    for song in songs:
+        if clock + song.seconds > length:
+            continue
+        slots.append(Slot(clock, song))
+        clock += song.seconds
+    return slots
+=== project/onair/sheet.py
+"""The running sheet that lies in the studio."""
+
+
+def running_sheet(slots):
+    """One line for every slot: ``03:25 Artist - Title``"""
+    return "\n".join(f"{_clock(s.start)} {s.item.artist} - {s.item.title}" for s in slots)
+
+
+def _clock(seconds):
+    return f"{seconds // 60:02d}:{seconds % 60:02d}"
+=== project/onair/rights.py
+"""The statement for the collecting society: who was played, how often and how long."""
+
+from collections import defaultdict
+
+
+def statement(slots):
+    """``(artist, number of songs, seconds)`` for every artist, in alphabetical order."""
+    played = defaultdict(lambda: [0, 0])
+    for slot in slots:
+        entry = played[slot.item.artist]
+        entry[0] += 1
+        entry[1] += slot.item.seconds
+    return [(artist, songs, seconds) for artist, (songs, seconds) in sorted(played.items())]
+
+
+def music_share(slots, length=3600):
+    """Percent of the hour that is filled with songs, as a whole number."""
+    return round(100 * sum(s.item.seconds for s in slots) / length)
+=== project/tests/test_onair.py
+import pytest
+
+from onair.hour import plan_hour
+from onair.library import read_library
+from onair.rights import music_share, statement
+from onair.sheet import running_sheet
+
+LIBRARY = """
+# Monday
+The Kettles; Steam ; 3:20
+Ada Moor; Low Tide; 4:05
+The Kettles; Whistle; 2:30
+"""
+
+
+def test_library():
+    songs = read_library(LIBRARY)
+    assert [(s.artist, s.seconds) for s in songs] == [("The Kettles", 200), ("Ada Moor", 245), ("The Kettles", 150)]
+    with pytest.raises(ValueError):
+        read_library("only a title")
+
+
+def test_songs_that_do_not_fit_are_left_out():
+    slots = plan_hour(read_library(LIBRARY), length=400)
+    assert [(s.start, s.item.title) for s in slots] == [(0, "Steam"), (200, "Whistle")]
+
+
+def test_sheet():
+    assert running_sheet(plan_hour(read_library(LIBRARY))) == "00:00 The Kettles - Steam\n03:20 Ada Moor - Low Tide\n07:25 The Kettles - Whistle"
+
+
+def test_statement():
+    slots = plan_hour(read_library(LIBRARY))
+    assert statement(slots) == [("Ada Moor", 1, 245), ("The Kettles", 2, 350)]
+    assert music_share(slots, 1190) == 50
+=== hidden/test_accept.py
+import pytest
+
+from onair.hour import Slot, plan_hour
+from onair.rights import music_share, statement
+from onair.sheet import running_sheet
+from onair.tracks import Jingle, Track
+
+ONE, TWO = Jingle("Morning", 10), Jingle("Coffee", 20)
+
+
+def songs(number, seconds=100):
+    return [Track(f"Artist {i % 2}", f"Song {i}", seconds) for i in range(1, number + 1)]
+
+
+def short(slots):
+    return [(s.start, getattr(s.item, "title", None) or s.item.name) for s in slots]
+
+
+def names(slots):
+    return [name for _, name in short(slots)]
+
+
+def test_r1_after_every_third_song():
+    slots = plan_hour(songs(7), jingles=[ONE])
+    assert short(slots) == [
+        (0, "Song 1"), (100, "Song 2"), (200, "Song 3"), (300, "Morning"), (310, "Song 4"), (410, "Song 5"), (510, "Song 6"), (610, "Morning"), (620, "Song 7"),
+    ]
+    assert slots[3] == Slot(300, ONE)
+
+
+def test_r1_songs_that_were_left_out_do_not_count():
+    playlist = [*songs(2), Track("Long", "Opera", 5000), *songs(4)[2:]]
+    assert names(plan_hour(playlist, jingles=[ONE])) == ["Song 1", "Song 2", "Song 3", "Morning", "Song 4"]
+
+
+def test_r2_take_turns():
+    found = [n for n in names(plan_hour(songs(13), jingles=[ONE, TWO, Jingle("Rain", 5)])) if not n.startswith("Song")]
+    assert found == ["Morning", "Coffee", "Rain", "Morning"]
+
+
+def test_r3_no_jingle_at_the_end():
+    assert names(plan_hour(songs(3), jingles=[ONE])) == ["Song 1", "Song 2", "Song 3"]
+    assert names(plan_hour(songs(6), jingles=[ONE]))[-1] == "Song 6"
+    assert names(plan_hour(songs(9), length=405, jingles=[ONE])) == ["Song 1", "Song 2", "Song 3"]
+
+
+def test_r3_jingle_and_song_fit_together_or_not_at_all():
+    playlist = [*songs(3), Track("A", "Too long", 95), Track("B", "Short", 90), Track("C", "Tiny", 1)]
+    assert short(plan_hour(playlist, length=400, jingles=[ONE])) == [(0, "Song 1"), (100, "Song 2"), (200, "Song 3"), (300, "Morning"), (310, "Short")]
+
+
+def test_r3_turns_are_not_lost_by_songs_that_do_not_fit():
+    playlist = [*songs(3), Track("A", "Opera", 5000), *songs(7)[3:]]
+    assert [n for n in names(plan_hour(playlist, jingles=[ONE, TWO])) if not n.startswith("Song")] == ["Morning", "Coffee"]
+
+
+def test_r4_sheet():
+    lines = running_sheet(plan_hour(songs(4), jingles=[ONE])).splitlines()
+    assert lines[2:] == ["03:20 Artist 1 - Song 3", "05:00 [Morning]", "05:10 Artist 0 - Song 4"]
+
+
+def test_r5_statement():
+    with_jingles, without = plan_hour(songs(10), jingles=[ONE, TWO]), plan_hour(songs(10))
+    assert len(with_jingles) == 13
+    assert statement(with_jingles) == statement(without) == [("Artist 0", 5, 500), ("Artist 1", 5, 500)]
+    assert music_share(with_jingles, 1000) == music_share(without, 1000) == 100
+
+
+@pytest.mark.parametrize("seconds", [0, -5, 21])
+def test_r6_length(seconds):
+    with pytest.raises(ValueError):
+        Jingle("Morning", seconds)
+
+
+def test_r6_length_that_is_allowed():
+    assert Jingle("Morning", 1).seconds == 1 and Jingle("Morning", 20).seconds == 20
+
+
+def test_r7_without_jingles():
+    playlist = [*songs(5), Track("Long", "Opera", 3200), Track("B", "End", 60)]
+    assert plan_hour(playlist, jingles=[]) == plan_hour(playlist)
+    assert names(plan_hour(playlist)) == ["Song 1", "Song 2", "Song 3", "Song 4", "Song 5", "End"]
+=== solution/onair/tracks.py
+"""What can be played."""
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Track:
+    """A song of the music library."""
+
+    artist: str
+    title: str
+    seconds: int
+
+    def __post_init__(self):
+        if self.seconds <= 0:
+            raise ValueError(f"{self.title}: a song needs a length")
+
+
+@dataclass(frozen=True)
+class Jingle:
+    """A few seconds with the name of the station."""
+
+    name: str
+    seconds: int
+
+    def __post_init__(self):
+        if not 1 <= self.seconds <= 20:
+            raise ValueError(f"{self.name}: a jingle lasts between 1 and 20 seconds")
+=== solution/onair/hour.py
+"""The plan of one hour."""
+
+from dataclasses import dataclass
+
+from .tracks import Jingle, Track
+
+HOUR = 3600
+SONGS_BETWEEN_JINGLES = 3
+
+
+@dataclass(frozen=True)
+class Slot:
+    start: int  # seconds after the full hour
+    item: Track | Jingle
+
+
+def plan_hour(songs, length=HOUR, jingles=()):
+    """Fills ``length`` seconds with the songs in the given order. A song that does not fit any more is left out, and the next
+    one is tried. After every third song one of the ``jingles`` leads over to the next song; they take turns."""
+    slots = []
+    clock = 0
+    played = turns = 0
+    for song in songs:
+        jingle = None
+        if jingles and played and played % SONGS_BETWEEN_JINGLES == 0:
+            jingle = jingles[turns % len(jingles)]
+        if clock + (jingle.seconds if jingle else 0) + song.seconds > length:
+            continue
+        if jingle:
+            slots.append(Slot(clock, jingle))
+            clock += jingle.seconds
+            turns += 1
+        played += 1
+        slots.append(Slot(clock, song))
+        clock += song.seconds
+    return slots
+=== solution/onair/sheet.py
+"""The running sheet that lies in the studio."""
+
+from .tracks import Jingle
+
+
+def running_sheet(slots):
+    """One line for every slot: ``03:25 Artist - Title``, or ``03:25 [Name]`` for a jingle"""
+    return "\n".join(f"{_clock(s.start)} {_text(s.item)}" for s in slots)
+
+
+def _text(item):
+    return f"[{item.name}]" if isinstance(item, Jingle) else f"{item.artist} - {item.title}"
+
+
+def _clock(seconds):
+    return f"{seconds // 60:02d}:{seconds % 60:02d}"
+=== solution/onair/rights.py
+"""The statement for the collecting society: who was played, how often and how long."""
+
+from collections import defaultdict
+
+from .tracks import Track
+
+
+def statement(slots):
+    """``(artist, number of songs, seconds)`` for every artist, in alphabetical order."""
+    played = defaultdict(lambda: [0, 0])
+    for slot in _songs(slots):
+        entry = played[slot.item.artist]
+        entry[0] += 1
+        entry[1] += slot.item.seconds
+    return [(artist, songs, seconds) for artist, (songs, seconds) in sorted(played.items())]
+
+
+def music_share(slots, length=3600):
+    """Percent of the hour that is filled with songs, as a whole number."""
+    return round(100 * sum(s.item.seconds for s in _songs(slots)) / length)
+
+
+def _songs(slots):
+    """The jingles are our own and nobody's business."""
+    return [s for s in slots if isinstance(s.item, Track)]
+=== partial/onair/tracks.py
+"""What can be played."""
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Track:
+    """A song of the music library."""
+
+    artist: str
+    title: str
+    seconds: int
+
+    def __post_init__(self):
+        if self.seconds <= 0:
+            raise ValueError(f"{self.title}: a song needs a length")
+
+
+@dataclass(frozen=True)
+class Jingle:
+    """A few seconds with the name of the station."""
+
+    name: str
+    seconds: int
+
+    def __post_init__(self):
+        if not 1 <= self.seconds <= 20:
+            raise ValueError(f"{self.name}: a jingle lasts between 1 and 20 seconds")
+=== partial/onair/hour.py
+"""The plan of one hour."""
+
+from dataclasses import dataclass
+
+from .tracks import Jingle, Track
+
+HOUR = 3600
+
+
+@dataclass(frozen=True)
+class Slot:
+    start: int  # seconds after the full hour
+    item: Track | Jingle
+
+
+def plan_hour(songs, length=HOUR, jingles=()):
+    """Fills ``length`` seconds with the songs in the given order. A song that does not fit any more is left out, and the next
+    one is tried."""
+    slots = []
+    clock = 0
+    played = turns = 0
+    for song in songs:
+        if clock + song.seconds > length:
+            continue
+        slots.append(Slot(clock, song))
+        clock += song.seconds
+        played += 1
+        if jingles and played % 3 == 0:
+            jingle = jingles[turns % len(jingles)]
+            if clock + jingle.seconds <= length:
+                slots.append(Slot(clock, jingle))
+                clock += jingle.seconds
+                turns += 1
+    return slots
+=== partial/onair/sheet.py
+"""The running sheet that lies in the studio."""
+
+from .tracks import Jingle
+
+
+def running_sheet(slots):
+    """One line for every slot: ``03:25 Artist - Title``, or ``03:25 [Name]`` for a jingle"""
+    return "\n".join(f"{_clock(s.start)} {_text(s.item)}" for s in slots)
+
+
+def _text(item):
+    return f"[{item.name}]" if isinstance(item, Jingle) else f"{item.artist} - {item.title}"
+
+
+def _clock(seconds):
+    return f"{seconds // 60:02d}:{seconds % 60:02d}"
+=== partial/onair/rights.py
+"""The statement for the collecting society: who was played, how often and how long."""
+
+from collections import defaultdict
+
+
+def statement(slots):
+    """``(artist, number of songs, seconds)`` for every artist, in alphabetical order."""
+    played = defaultdict(lambda: [0, 0])
+    for slot in slots:
+        if not hasattr(slot.item, "artist"):
+            continue
+        entry = played[slot.item.artist]
+        entry[0] += 1
+        entry[1] += slot.item.seconds
+    return [(artist, songs, seconds) for artist, (songs, seconds) in sorted(played.items())]
+
+
+def music_share(slots, length=3600):
+    """Percent of the hour that is filled with songs, as a whole number."""
+    return round(100 * sum(s.item.seconds for s in slots) / length)

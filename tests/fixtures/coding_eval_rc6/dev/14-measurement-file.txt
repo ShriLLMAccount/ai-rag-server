@@ -1,0 +1,372 @@
++++
+id = "d-14"
+category = "backward compatibility, file handling, interrupted work"
+kind = "feature"
+size = "medium"
+restart = true
+request = """
+The measuring stakes on the glacier are read to the millimetre now, and we want to know who has read them. That needs a new version of the file in glacier/book.py.
+
+New format: the object in the file has `"version": 2` next to `"stakes"`, and every reading is an object with the keys `day`, `mm` (whole number) and `observer`:
+
+    {"version": 2, "stakes": {"S1": [{"day": "2024-06-01", "mm": 1205, "observer": "Lhamo"}]}}
+
+What has to work:
+
+* `Book.add` gets an optional fourth parameter `observer` (default: empty text). The third one stays centimetres and may have a fraction: 120.5 cm are 1205 mm.
+* New method `Book.readings(stake)`: a list of tuples `(day, mm, observer)`, sorted by day; an empty list for a stake without readings.
+* `Book.series` stays as it is, because the melt tables use it: tuples `(day, centimetres)`, sorted by day.
+* `load` can still read our old files (they have no `version`, and their readings are pairs of day and centimetres). The observer is an empty text then. `save` always writes the new format.
+* A file with any other version was written by a newer program. `load` has to refuse it with `UnknownVersion`, a new subclass of `ValueError` in glacier/book.py.
+* Last winter the battery died during `save` and the file was gone. So `save` writes a temporary file in the same folder first and then puts it in the place of the old one with `os.replace`. If something goes wrong on the way, the error reaches the caller, the old file is unchanged and no temporary file is left behind.
+"""
+scope = ["glacier/book.py", "tests/test_book.py", "README.md"]
+partial_fails = ["R5", "R6"]
+
+[[requirement]]
+id = "R1"
+quote = "every reading is an object with the keys `day`, `mm` (whole number) and `observer`"
+
+[[requirement]]
+id = "R2"
+quote = "a list of tuples `(day, mm, observer)`, sorted by day; an empty list for a stake without readings"
+
+[[requirement]]
+id = "R3"
+quote = "`Book.series` stays as it is, because the melt tables use it"
+
+[[requirement]]
+id = "R4"
+quote = "`load` can still read our old files"
+
+[[requirement]]
+id = "R5"
+quote = "A file with any other version was written by a newer program. `load` has to refuse it with `UnknownVersion`"
+
+[[requirement]]
+id = "R6"
+quote = "If something goes wrong on the way, the error reaches the caller, the old file is unchanged and no temporary file is left behind."
++++
+=== project/README.md
+# Glacier book
+
+Readings of the measuring stakes. A stake is drilled into the ice; the more ice melts, the more of the stake can be seen. `glacier.book` keeps the readings in a JSON file, `glacier.melt` makes the table for the yearbook.
+=== project/glacier/__init__.py
+=== project/glacier/book.py
+"""The book with the readings of all stakes."""
+
+import json
+from datetime import date
+from pathlib import Path
+
+
+class Book:
+    def __init__(self):
+        self._stakes = {}
+
+    @property
+    def stakes(self):
+        return sorted(self._stakes)
+
+    def add(self, stake, day, cm):
+        """``cm``: how much of the stake can be seen. A second reading on the same day replaces the first."""
+        self._stakes.setdefault(stake, {})[day] = cm
+
+    def series(self, stake):
+        """``(day, centimetres)`` sorted by day; an empty list for an unknown stake"""
+        return sorted(self._stakes.get(stake, {}).items())
+
+
+def save(book, path):
+    stakes = {stake: [[day.isoformat(), cm] for day, cm in book.series(stake)] for stake in book.stakes}
+    Path(path).write_text(json.dumps({"stakes": stakes}, indent=1), encoding="utf-8")
+
+
+def load(path):
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    book = Book()
+    for stake, readings in data["stakes"].items():
+        for day, cm in readings:
+            book.add(stake, date.fromisoformat(day), cm)
+    return book
+=== project/glacier/melt.py
+"""How much ice has melted?"""
+
+
+def melt(book, stake, first, last):
+    """Centimetres between two days (both included), ``None`` with less than two readings"""
+    values = [cm for day, cm in book.series(stake) if first <= day <= last]
+    if len(values) < 2:
+        return None
+    return values[-1] - values[0]
+
+
+def table(book, first, last):
+    """One line for every stake"""
+    lines = []
+    for stake in book.stakes:
+        cm = melt(book, stake, first, last)
+        lines.append(f"{stake:<6}" + ("     -" if cm is None else f"{cm:6.1f}"))
+    return "\n".join(lines)
+=== project/tests/test_book.py
+from datetime import date
+
+from glacier.book import Book, load, save
+from glacier.melt import melt, table
+
+JUNE, JULY, AUGUST = date(2023, 6, 1), date(2023, 7, 1), date(2023, 8, 1)
+
+
+def book():
+    b = Book()
+    b.add("S2", JULY, 88)
+    b.add("S1", AUGUST, 210)
+    b.add("S1", JUNE, 120)
+    b.add("S1", JULY, 151)
+    return b
+
+
+def test_series():
+    assert book().series("S1") == [(JUNE, 120), (JULY, 151), (AUGUST, 210)] and book().stakes == ["S1", "S2"]
+
+
+def test_melt():
+    assert melt(book(), "S1", JUNE, JULY) == 31 and melt(book(), "S2", JUNE, AUGUST) is None
+    assert table(book(), JUNE, AUGUST) == "S1      90.0\nS2         -"
+
+
+def test_file(tmp_path):
+    save(book(), tmp_path / "book.json")
+    again = load(tmp_path / "book.json")
+    assert again.stakes == ["S1", "S2"] and again.series("S1") == book().series("S1")
+=== hidden/test_accept.py
+import json
+import os
+from datetime import date
+
+import pytest
+
+from glacier.book import Book, load, save
+from glacier.melt import melt, table
+
+JUNE, JULY, AUGUST = date(2023, 6, 1), date(2023, 7, 1), date(2023, 8, 1)
+OLD = '{"stakes": {"S1": [["2023-06-01", 120], ["2023-07-01", 151.5]], "S9": [["2023-06-01", 7]]}}'
+
+
+@pytest.fixture
+def book():
+    b = Book()
+    b.add("S1", JULY, 151)
+    b.add("S1", JUNE, 120.5, "Lhamo")
+    b.add("S2", JUNE, 88, observer="Jón")
+    return b
+
+
+def test_r1_new_format(book, tmp_path):
+    save(book, tmp_path / "book.json")
+    data = json.loads((tmp_path / "book.json").read_text(encoding="utf-8"))
+    assert data == {"version": 2, "stakes": {
+        "S1": [{"day": "2023-06-01", "mm": 1205, "observer": "Lhamo"}, {"day": "2023-07-01", "mm": 1510, "observer": ""}],
+        "S2": [{"day": "2023-06-01", "mm": 880, "observer": "Jón"}]}}
+    assert all(type(r["mm"]) is int for readings in data["stakes"].values() for r in readings)
+
+
+def test_r2_readings(book, tmp_path):
+    assert book.readings("S1") == [(JUNE, 1205, "Lhamo"), (JULY, 1510, "")] and book.readings("S7") == []
+    save(book, tmp_path / "book.json")
+    assert load(tmp_path / "book.json").readings("S1") == book.readings("S1")
+
+
+def test_r2_no_error_of_fractions():
+    b = Book()
+    for number, cm in enumerate((0.7, 32.3, 100.9, 1.1), start=1):
+        b.add("S1", date(2023, 6, number), cm)
+    assert [mm for _, mm, _ in b.readings("S1")] == [7, 323, 1009, 11]
+
+
+def test_r2_second_reading_replaces_the_first(book):
+    book.add("S1", JUNE, 119, "Pema")
+    assert book.readings("S1")[0] == (JUNE, 1190, "Pema") and len(book.readings("S1")) == 2
+
+
+def test_r3_series_and_tables(book, tmp_path):
+    assert book.series("S1") == [(JUNE, 120.5), (JULY, 151)] and book.series("S7") == []
+    save(book, tmp_path / "book.json")
+    again = load(tmp_path / "book.json")
+    assert again.series("S1") == [(JUNE, 120.5), (JULY, 151)] and again.stakes == ["S1", "S2"]
+    assert melt(again, "S1", JUNE, JULY) == 30.5 and table(again, JUNE, AUGUST) == "S1      30.5\nS2         -"
+
+
+def test_r4_old_file(tmp_path):
+    path = tmp_path / "book.json"
+    path.write_text(OLD, encoding="utf-8")
+    old = load(path)
+    assert old.readings("S1") == [(JUNE, 1200, ""), (JULY, 1515, "")] and old.series("S9") == [(JUNE, 7)]
+    save(old, path)
+    assert json.loads(path.read_text(encoding="utf-8"))["version"] == 2 and load(path).readings("S1") == old.readings("S1")
+
+
+@pytest.mark.parametrize("version", [3, 12, 1])
+def test_r5_other_versions(version, tmp_path):
+    from glacier.book import UnknownVersion
+
+    path = tmp_path / "book.json"
+    path.write_text(json.dumps({"version": version, "stakes": {}}), encoding="utf-8")
+    with pytest.raises(UnknownVersion):
+        load(path)
+    assert issubclass(UnknownVersion, ValueError)
+
+
+def test_r6_replacing_fails(book, tmp_path, monkeypatch):
+    path = tmp_path / "book.json"
+    path.write_text(OLD, encoding="utf-8")
+
+    def broken(source, target, **_):
+        raise OSError("battery")
+
+    monkeypatch.setattr(os, "replace", broken)
+    with pytest.raises(OSError, match="battery"):
+        save(book, path)
+    assert [p.name for p in tmp_path.iterdir()] == ["book.json"] and path.read_text(encoding="utf-8") == OLD
+
+
+def test_r6_writing_fails(book, tmp_path):
+    path = tmp_path / "book.json"
+    path.write_text(OLD, encoding="utf-8")
+    book.add("S2", JULY, 90, observer=object())
+    with pytest.raises(TypeError):
+        save(book, path)
+    assert [p.name for p in tmp_path.iterdir()] == ["book.json"] and path.read_text(encoding="utf-8") == OLD
+
+
+def test_r6_success_leaves_one_file(book, tmp_path):
+    save(book, tmp_path / "book.json")
+    save(book, str(tmp_path / "book.json"))
+    assert [p.name for p in tmp_path.iterdir()] == ["book.json"]
+=== solution/glacier/book.py
+"""The book with the readings of all stakes."""
+
+import json
+import os
+import tempfile
+from datetime import date
+from pathlib import Path
+
+VERSION = 2
+
+
+class UnknownVersion(ValueError):
+    """The file was written by a newer program."""
+
+
+class Book:
+    def __init__(self):
+        self._stakes = {}  # {stake: {day: (mm, observer)}}
+
+    @property
+    def stakes(self):
+        return sorted(self._stakes)
+
+    def add(self, stake, day, cm, observer=""):
+        """``cm``: how much of the stake can be seen. A second reading on the same day replaces the first."""
+        self._add_mm(stake, day, round(cm * 10), observer)
+
+    def _add_mm(self, stake, day, mm, observer):
+        self._stakes.setdefault(stake, {})[day] = (mm, observer)
+
+    def readings(self, stake):
+        """``(day, millimetres, observer)`` sorted by day; an empty list for an unknown stake"""
+        found = self._stakes.get(stake, {})
+        return [(day, *found[day]) for day in sorted(found)]
+
+    def series(self, stake):
+        """``(day, centimetres)`` sorted by day; an empty list for an unknown stake"""
+        return [(day, mm / 10) for day, mm, _ in self.readings(stake)]
+
+
+def save(book, path):
+    """Writes the whole file anew. The old one stays complete until the new one is."""
+    path = Path(path)
+    stakes = {
+        stake: [{"day": day.isoformat(), "mm": mm, "observer": observer} for day, mm, observer in book.readings(stake)]
+        for stake in book.stakes
+    }
+    text = json.dumps({"version": VERSION, "stakes": stakes}, indent=1)
+    handle, name = tempfile.mkstemp(dir=path.parent, prefix=path.name, suffix=".tmp")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as file:
+            file.write(text)
+        os.replace(name, path)
+    except BaseException:
+        Path(name).unlink(missing_ok=True)
+        raise
+
+
+def load(path):
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    book = Book()
+    if "version" not in data:
+        for stake, readings in data["stakes"].items():
+            for day, cm in readings:
+                book.add(stake, date.fromisoformat(day), cm)
+        return book
+    if data["version"] != VERSION:
+        raise UnknownVersion(f"version {data['version']} of the file is not known")
+    for stake, readings in data["stakes"].items():
+        for r in readings:
+            book._add_mm(stake, date.fromisoformat(r["day"]), r["mm"], r["observer"])
+    return book
+=== partial/glacier/book.py
+"""The book with the readings of all stakes."""
+
+import json
+import os
+from datetime import date
+from pathlib import Path
+
+
+class UnknownVersion(ValueError):
+    pass
+
+
+class Book:
+    def __init__(self):
+        self._stakes = {}
+
+    @property
+    def stakes(self):
+        return sorted(self._stakes)
+
+    def add(self, stake, day, cm, observer=""):
+        """``cm``: how much of the stake can be seen. A second reading on the same day replaces the first."""
+        self._stakes.setdefault(stake, {})[day] = (round(cm * 10), observer)
+
+    def readings(self, stake):
+        """``(day, mm, observer)`` sorted by day"""
+        return [(day, mm, observer) for day, (mm, observer) in sorted(self._stakes.get(stake, {}).items())]
+
+    def series(self, stake):
+        """``(day, centimetres)`` sorted by day; an empty list for an unknown stake"""
+        return [(day, mm / 10) for day, mm, _ in self.readings(stake)]
+
+
+def save(book, path):
+    stakes = {}
+    for stake in book.stakes:
+        stakes[stake] = [{"day": day.isoformat(), "mm": mm, "observer": observer} for day, mm, observer in book.readings(stake)]
+    temporary = Path(f"{path}.tmp")
+    with temporary.open("w", encoding="utf-8") as file:
+        json.dump({"version": 2, "stakes": stakes}, file, indent=1)
+    os.replace(temporary, path)
+
+
+def load(path):
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    book = Book()
+    for stake, readings in data["stakes"].items():
+        for reading in readings:
+            if data.get("version") == 2:
+                book.add(stake, date.fromisoformat(reading["day"]), reading["mm"] / 10, reading["observer"])
+            else:
+                book.add(stake, date.fromisoformat(reading[0]), reading[1])
+    return book

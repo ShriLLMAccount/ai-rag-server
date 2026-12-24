@@ -42,3 +42,15 @@ requests for each task, 1,311 tokens for one request; 53 of 60 refused answers w
 | 6 | shorter requests, measured by part |
 | 7 | diagnosis of failures, progress by requirement, taking back a correction that makes it worse |
 | 8 | page, memory, several models, larger projects; final evaluation, review, release documents |
+
+## 2026-12-24, 03:40 UTC: benchmark frozen
+
+* 34 final tasks were written by one separate context and reviewed by another. The review changed the hidden tests of 2 tasks (a test that
+  demanded something unstated, and three demands that were not really tested) and no request. 32 deliberately wrong variants over 18
+  tasks were all noticed. `coding_tasks.py check` proves for each task: hidden tests fail before, pass with the solution, and an
+  incomplete change fails exactly for the requirements that it misses.
+* Frozen in `heldout.sha256` before any RC6 variant was measured. **Known exposure:** while searching the test directory, one line (a
+  `pytest.main` call) and one file name of one final task were printed to the developing context. It reveals only that this task is about
+  writing tests. Searches exclude the directory since then.
+* 18 development tasks are finished; 14 validation tasks are being written.
+* RC5 is being measured on the development tasks with the larger local coding model.

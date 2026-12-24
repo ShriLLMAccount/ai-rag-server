@@ -1,0 +1,516 @@
++++
+id = "d-18"
+category = "several independent points, Unicode, explicit restrictions"
+kind = "feature"
+size = "large"
+repo = "d_shared"
+request = """
+Four things that have piled up since spring:
+
+1. In both lists of sponsors (the running sponsorships, and the ones that have to be renewed when several end on the same day) the names are in a strange order: Élodie comes after Zoe, and "van Dijk" after everybody else. Accents and capital letters should make no difference for the order.
+
+2. The surveyors have a new spreadsheet program. `import` refuses their files with "missing columns", although all of the columns are there. Their files start with a byte order mark, have a semicolon between the columns, and the numbers in them have a decimal comma (height 14,5 for example, the position too). Both kinds of files have to work, the old ones with commas between the columns and the new ones. The first line shows which kind it is: a street may well contain the other character.
+
+3. The renewal letters talk about "the norway maple" and "the london plane". The words Norway, English and London keep their capital letter in the middle of a sentence, all other names stay small as they are now.
+
+4. Please do not change the files that we write ourselves (`write_trees`). The water company reads them, and they have to stay exactly as they are.
+"""
+scope = ["treereg/services/sponsors.py", "treereg/exchange/csv_trees.py", "treereg/cli.py", "treereg/reports/letters.py", "treereg/model/species.py", "docs/files.md", "tests/test_sponsors.py", "tests/test_letters.py", "tests/test_csv_trees.py"]
+relevant = ["treereg/services/sponsors.py", "treereg/text.py", "treereg/exchange/csv_trees.py", "treereg/cli.py", "treereg/reports/letters.py", "config/species.toml"]
+partial_fails = ["R1", "R4"]
+
+[[requirement]]
+id = "R1"
+quote = "Accents and capital letters should make no difference for the order."
+
+[[requirement]]
+id = "R2"
+quote = "Their files start with a byte order mark, have a semicolon between the columns"
+
+[[requirement]]
+id = "R3"
+quote = "The first line shows which kind it is: a street may well contain the other character."
+
+[[requirement]]
+id = "R4"
+quote = "the numbers in them have a decimal comma (height 14,5 for example, the position too)"
+
+[[requirement]]
+id = "R5"
+quote = "The words Norway, English and London keep their capital letter in the middle of a sentence, all other names stay small as they are now."
+
+[[requirement]]
+id = "R6"
+quote = "Please do not change the files that we write ourselves (`write_trees`)."
++++
+=== hidden/test_accept.py
+from datetime import date
+
+import pytest
+
+from treereg.cli import main
+from treereg.exchange.csv_trees import read_trees, write_trees
+from treereg.model.species import load_species
+from treereg.model.tree import Tree
+from treereg.reports.letters import renewal_letter
+from treereg.services.sponsors import Sponsorship, renewals, running
+from treereg.settings import load_districts
+from treereg.storage.schema import connect
+from treereg.storage.trees import TreeStore
+
+DAY = date(2024, 3, 1)
+NAMES = ["Zoe", "van Dijk", "Élodie", "adam", "Edgar", "Özlem", "Peter"]
+SORTED = ["adam", "Edgar", "Élodie", "Özlem", "Peter", "van Dijk", "Zoe"]
+OLD = "number,species,street,district,circumference,height\n7,Tilia cordata,Quay Road; north side,HAR,1.2 m,14.5\n8,Taxus baccata,Elm Lane,OLD,40,\n"
+NEW = "number;species;street;district;circumference;height;planted\n7;Tilia cordata;Quay Road, north side;HAR;120;14;1998-11-03\n8;Taxus baccata;Elm Lane;OLD;40;;\n"
+DECIMAL = "number;species;street;district;circumference;height;lat;lon\n7;Tilia cordata;Quay Road;HAR;120,4;14,5;53,125;8,25\n8;Taxus baccata;Elm Lane;OLD;40,6;5;;\n"
+
+
+@pytest.fixture
+def load(tmp_path, capsys):
+    def load(content):
+        file, database = tmp_path / "trees.csv", tmp_path / "trees.db"
+        file.write_bytes(content)
+        assert main(["--database", str(database), "import", str(file)]) == 0, capsys.readouterr().err
+        conn = connect(str(database))
+        trees = TreeStore(conn).everything()
+        conn.close()
+        return trees
+
+    return load
+
+
+def test_r1_running():
+    assert [s.name for s in running([Sponsorship(n, 1, DAY) for n in NAMES], DAY)] == SORTED
+
+
+def test_r1_renewals():
+    found = renewals([Sponsorship("Aaron", 9, date(2024, 3, 2))] + [Sponsorship(n, 1, DAY) for n in NAMES], date(2025, 2, 1))
+    assert [s.name for s in found] == [*SORTED, "Aaron"]
+
+
+def test_r2_new_files(load):
+    first, second = load(b"\xef\xbb\xbf" + NEW.encode())
+    assert (first.number, first.species, first.district, first.circumference, first.height, first.planted) == (
+        7, "Tilia cordata", "HAR", 120, 14.0, date(1998, 11, 3))
+    assert (second.number, second.species, second.height, second.planted, second.lat) == (8, "Taxus baccata", 0.0, None, None)
+
+
+def test_r3_other_character_in_a_street(load):
+    assert [t.street for t in load(b"\xef\xbb\xbf" + NEW.encode())] == ["Quay Road, north side", "Elm Lane"]
+    first, second = load(OLD.encode())
+    assert (first.street, first.circumference, first.height, second.street) == ("Quay Road; north side", 120, 14.5, "Elm Lane")
+
+
+def test_r3_old_files_with_quotes(load):
+    text = 'number,species,street,district,circumference,height\n7,Tilia cordata,"Quay Road; mile 1,5; north, left",HAR,120,14.5\n'
+    assert [(t.street, t.height) for t in load(text.encode())] == [("Quay Road; mile 1,5; north, left", 14.5)]
+
+
+def test_r4_decimal_comma(load):
+    first, second = load(b"\xef\xbb\xbf" + DECIMAL.encode())
+    assert (first.height, first.lat, first.lon) == (14.5, 53.125, 8.25)
+    assert (first.circumference, second.circumference, second.height, second.lat) == (120, 41, 5.0, None)
+
+
+@pytest.mark.parametrize(("species", "words"), [
+    ("Acer platanoides", "the Norway maple in"), ("Quercus robur", "the English oak in"), ("Platanus × hispanica", "the London plane in"),
+    ("Aesculus hippocastanum", "the horse chestnut in"), ("Betula pendula", "the silver birch in"), ("Taxus baccata", "the yew in"),
+    ("Tilia cordata", "the small-leaved lime in")])
+def test_r5_renewal_letter(species, words):
+    text = renewal_letter(Sponsorship("Ada", 1, DAY), Tree(1, species, "Quay Road", "HAR", 120), load_species(), "Larkhaven")
+    assert words in text
+
+
+def test_r6_written_files():
+    trees = [Tree(7, "Tilia cordata", "Quay Road; north, left", "HAR", 120, 14.5, date(1998, 11, 3), None, "B", 53.125, 8.25), Tree(8, "Taxus baccata", "Elm Lane", "OLD", 40)]
+    text = write_trees(trees)
+    assert text == (
+        "number,species,street,district,circumference,height,planted,felled,risk,lat,lon\n"
+        '7,Tilia cordata,"Quay Road; north, left",HAR,120,14.5,1998-11-03,,B,53.125,8.25\n'
+        "8,Taxus baccata,Elm Lane,OLD,40,0.0,,,,,\n")
+    assert read_trees(text, load_districts()) == trees
+=== solution/treereg/services/sponsors.py
+"""People who pay for a tree. A sponsorship runs for whole years from the day on which it starts."""
+
+from dataclasses import dataclass
+from datetime import date
+
+from treereg.dates import add_months
+from treereg.text import fold
+
+
+@dataclass(frozen=True)
+class Sponsorship:
+    name: str
+    tree: int
+    start: date
+    years: int = 1
+    amount: int = 0  # whole euros for all years together
+
+    @property
+    def end(self):
+        """The first day on which the sponsorship does not run any more"""
+        return add_months(self.start, 12 * self.years)
+
+
+def running(sponsorships, day):
+    """The sponsorships that run on this day, by name of the sponsor"""
+    return sorted((s for s in sponsorships if s.start <= day < s.end), key=lambda s: (fold(s.name), s.tree))
+
+
+def renewals(sponsorships, today, months=2):
+    """Whom do we have to ask now, because the sponsorship ends within the next months? The first to end comes first."""
+    limit = add_months(today, months)
+    return sorted((s for s in sponsorships if today < s.end <= limit), key=lambda s: (s.end, fold(s.name)))
+
+
+def plaque(sponsorship, tree, species):
+    """The text of the small sign at the tree"""
+    return f"{species.common_name(tree.species)} no. {tree.number}\nin the care of {sponsorship.name}"
+
+
+def income(sponsorships, year):
+    """Euros of all sponsorships that have started in a year"""
+    return sum(s.amount for s in sponsorships if s.start.year == year)
+=== solution/treereg/exchange/csv_trees.py
+"""Trees as CSV. The columns are described in docs/files.md."""
+
+import csv
+import io
+
+from treereg.dates import parse_day
+from treereg.errors import ImportProblem
+from treereg.model.tree import Tree
+from treereg.rules import old_score
+from treereg.settings import CLASSES
+from treereg.text import squeeze
+from treereg.units import centimetres
+
+NEEDED = ("number", "species", "street", "district", "circumference")
+OPTIONAL = ("height", "planted", "felled", "risk", "lat", "lon")
+
+
+def _risk(row):
+    grade = (row.get("grade") or "").strip()
+    if grade:
+        return old_score.risk_class(int(grade))
+    risk = (row.get("risk") or "").strip().upper()
+    if risk and risk not in CLASSES:
+        raise ValueError(f"unknown risk class {risk!r}")
+    return risk
+
+
+def _number(text):
+    """Files with semicolons have a decimal comma."""
+    return float(text.replace(",", ".")) if text and text.strip() else None
+
+
+def _tree(row, districts):
+    for name in NEEDED:
+        if not (row[name] or "").strip():
+            raise ValueError(f"{name} is empty")
+    district = row["district"].strip().upper()
+    if district not in districts:
+        raise ValueError(f"unknown district {district!r}")
+    return Tree(
+        number=int(row["number"]),
+        species=squeeze(row["species"]),
+        street=squeeze(row["street"]),
+        district=district,
+        circumference=centimetres(row["circumference"]),
+        height=_number(row.get("height")) or 0.0,
+        planted=parse_day(row.get("planted") or ""),
+        felled=parse_day(row.get("felled") or ""),
+        risk=_risk(row),
+        lat=_number(row.get("lat")),
+        lon=_number(row.get("lon")),
+    )
+
+
+def read_trees(text, districts):
+    """All trees of a CSV text. Raises ``ImportProblem`` for the first line that is wrong.
+
+    The names of the columns show whether there is a comma or a semicolon between them. A byte order mark at the beginning is left out.
+    """
+    text = text.removeprefix("\ufeff")
+    delimiter = ";" if ";" in text.partition("\n")[0] else ","
+    reader = csv.DictReader(io.StringIO(text), delimiter=delimiter)
+    missing = [name for name in NEEDED if name not in (reader.fieldnames or ())]
+    if missing:
+        raise ImportProblem(1, f"missing columns: {', '.join(missing)}")
+    trees = []
+    for row in reader:
+        try:
+            trees.append(_tree(row, districts))
+        except ValueError as error:
+            raise ImportProblem(reader.line_num, str(error)) from error
+    return trees
+
+
+def write_trees(trees):
+    out = io.StringIO()
+    writer = csv.writer(out, lineterminator="\n")
+    writer.writerow(NEEDED + OPTIONAL)
+    for tree in trees:
+        values = (getattr(tree, name) for name in NEEDED + OPTIONAL)
+        writer.writerow(["" if v is None else v for v in values])
+    return out.getvalue()
+=== solution/treereg/reports/letters.py
+"""Letters to citizens."""
+
+from treereg.dates import NESTING
+from treereg.rules import felling
+from treereg.rules.protection import PROTECTED_FROM, replacements
+
+PROPER_NAMES = ("Norway", "English", "London")  # keep their capital letter inside a sentence
+MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
+
+
+def _day(month, day):
+    return f"{day} {MONTHS[month - 1]}"
+
+
+def _inside_a_sentence(name):
+    return " ".join(word if word in PROPER_NAMES else word.lower() for word in name.split(" "))
+
+
+def _reason(objection):
+    if objection == felling.PROTECTED:
+        return f"Trees with a circumference of {PROTECTED_FROM} cm or more are protected."
+    if objection == felling.NESTING_SEASON:
+        first, last = NESTING
+        return f"From {_day(*first)} to {_day(*last)} no tree may be felled because birds are nesting."
+    return "The tree was already felled."
+
+
+def permit_letter(tree, day, name, species, city):
+    """The answer to somebody who wants to fell a tree on this day"""
+    lines = [f"Dear {name},", "", f"you want to fell tree no. {tree.number} ({species.common_name(tree.species)}, {tree.street})."]
+    reasons = [_reason(o) for o in felling.objections(tree, day)]
+    if reasons:
+        lines += ["We cannot allow that:", *(f"- {r}" for r in reasons)]
+    else:
+        lines.append("You may do so.")
+        n = replacements(tree)
+        if n:
+            lines.append(f"Please plant {n} new {'tree' if n == 1 else 'trees'} for it.")
+    return "\n".join([*lines, "", "Parks department", city])
+
+
+def renewal_letter(sponsorship, tree, species, city):
+    """Asks a sponsor to go on"""
+    return "\n".join([
+        f"Dear {sponsorship.name},",
+        "",
+        f"your sponsorship of the {_inside_a_sentence(species.common_name(tree.species))} in {tree.street} ends on {_day(sponsorship.end.month, sponsorship.end.day)}.",
+        "Would you like to look after it for some more years?",
+        "",
+        "Parks department",
+        city,
+    ])
+=== solution/docs/files.md
+# Files
+
+## Trees as CSV
+
+The first line has the names of the columns. The separator is a comma. The files of the surveyors have a semicolon instead, a decimal comma in the numbers and a byte order mark at the beginning; the import recognises them by their first line. We always write commas.
+
+| Column | | |
+|---|---|---|
+| `number` | needed | number on the badge of the tree |
+| `species` | needed | botanical name |
+| `street` | needed | |
+| `district` | needed | code from `config/districts.ini` |
+| `circumference` | needed | in cm |
+| `height` | | in m |
+| `planted` | | YYYY-MM-DD |
+| `felled` | | YYYY-MM-DD |
+| `risk` | | class A to D of the last inspection |
+| `lat`, `lon` | | position |
+
+Files from the time before 2020 have a column `grade` (1 to 5) instead of `risk`. It is translated: 1 is class A, 2 and 3 are B, 4 is C, 5 is D.
+
+The import stops at the first line that is wrong and says which one it was. Then no tree is stored.
+
+## GeoJSON for the city map
+
+`treereg.exchange.geojson.collection` makes one feature for each tree that has a position. Felled trees are left out. The properties are `number`, `species`, `common`, `diameter` (cm), `protected` and `risk`.
+=== partial/treereg/services/sponsors.py
+"""People who pay for a tree. A sponsorship runs for whole years from the day on which it starts."""
+
+from dataclasses import dataclass
+from datetime import date
+
+from treereg.dates import add_months
+from treereg.text import fold
+
+
+@dataclass(frozen=True)
+class Sponsorship:
+    name: str
+    tree: int
+    start: date
+    years: int = 1
+    amount: int = 0  # whole euros for all years together
+
+    @property
+    def end(self):
+        """The first day on which the sponsorship does not run any more"""
+        return add_months(self.start, 12 * self.years)
+
+
+def running(sponsorships, day):
+    """The sponsorships that run on this day, by name of the sponsor"""
+    return sorted((s for s in sponsorships if s.start <= day < s.end), key=lambda s: (fold(s.name), s.tree))
+
+
+def renewals(sponsorships, today, months=2):
+    """Whom do we have to ask now, because the sponsorship ends within the next months? The first to end comes first."""
+    limit = add_months(today, months)
+    return sorted((s for s in sponsorships if today < s.end <= limit), key=lambda s: (s.end, s.name))
+
+
+def plaque(sponsorship, tree, species):
+    """The text of the small sign at the tree"""
+    return f"{species.common_name(tree.species)} no. {tree.number}\nin the care of {sponsorship.name}"
+
+
+def income(sponsorships, year):
+    """Euros of all sponsorships that have started in a year"""
+    return sum(s.amount for s in sponsorships if s.start.year == year)
+=== partial/treereg/reports/letters.py
+"""Letters to citizens."""
+
+from treereg.dates import NESTING
+from treereg.rules import felling
+from treereg.rules.protection import PROTECTED_FROM, replacements
+
+PROPER_NAMES = ("Norway", "English", "London")  # keep their capital letter inside a sentence
+MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
+
+
+def _day(month, day):
+    return f"{day} {MONTHS[month - 1]}"
+
+
+def _inside_a_sentence(name):
+    return " ".join(word if word in PROPER_NAMES else word.lower() for word in name.split(" "))
+
+
+def _reason(objection):
+    if objection == felling.PROTECTED:
+        return f"Trees with a circumference of {PROTECTED_FROM} cm or more are protected."
+    if objection == felling.NESTING_SEASON:
+        first, last = NESTING
+        return f"From {_day(*first)} to {_day(*last)} no tree may be felled because birds are nesting."
+    return "The tree was already felled."
+
+
+def permit_letter(tree, day, name, species, city):
+    """The answer to somebody who wants to fell a tree on this day"""
+    lines = [f"Dear {name},", "", f"you want to fell tree no. {tree.number} ({species.common_name(tree.species)}, {tree.street})."]
+    reasons = [_reason(o) for o in felling.objections(tree, day)]
+    if reasons:
+        lines += ["We cannot allow that:", *(f"- {r}" for r in reasons)]
+    else:
+        lines.append("You may do so.")
+        n = replacements(tree)
+        if n:
+            lines.append(f"Please plant {n} new {'tree' if n == 1 else 'trees'} for it.")
+    return "\n".join([*lines, "", "Parks department", city])
+
+
+def renewal_letter(sponsorship, tree, species, city):
+    """Asks a sponsor to go on"""
+    return "\n".join([
+        f"Dear {sponsorship.name},",
+        "",
+        f"your sponsorship of the {_inside_a_sentence(species.common_name(tree.species))} in {tree.street} ends on {_day(sponsorship.end.month, sponsorship.end.day)}.",
+        "Would you like to look after it for some more years?",
+        "",
+        "Parks department",
+        city,
+    ])
+=== partial/treereg/exchange/csv_trees.py
+"""Trees as CSV. The columns are described in docs/files.md."""
+
+import csv
+import io
+
+from treereg.dates import parse_day
+from treereg.errors import ImportProblem
+from treereg.model.tree import Tree
+from treereg.rules import old_score
+from treereg.settings import CLASSES
+from treereg.text import squeeze
+from treereg.units import centimetres
+
+NEEDED = ("number", "species", "street", "district", "circumference")
+OPTIONAL = ("height", "planted", "felled", "risk", "lat", "lon")
+
+
+def _risk(row):
+    grade = (row.get("grade") or "").strip()
+    if grade:
+        return old_score.risk_class(int(grade))
+    risk = (row.get("risk") or "").strip().upper()
+    if risk and risk not in CLASSES:
+        raise ValueError(f"unknown risk class {risk!r}")
+    return risk
+
+
+def _number(text):
+    return float(text) if text and text.strip() else None
+
+
+def _tree(row, districts):
+    for name in NEEDED:
+        if not (row[name] or "").strip():
+            raise ValueError(f"{name} is empty")
+    district = row["district"].strip().upper()
+    if district not in districts:
+        raise ValueError(f"unknown district {district!r}")
+    return Tree(
+        number=int(row["number"]),
+        species=squeeze(row["species"]),
+        street=squeeze(row["street"]),
+        district=district,
+        circumference=centimetres(row["circumference"]),
+        height=_number((row.get("height") or "").replace(",", ".")) or 0.0,
+        planted=parse_day(row.get("planted") or ""),
+        felled=parse_day(row.get("felled") or ""),
+        risk=_risk(row),
+        lat=_number(row.get("lat")),
+        lon=_number(row.get("lon")),
+    )
+
+
+def read_trees(text, districts):
+    """All trees of a CSV text. Raises ``ImportProblem`` for the first line that is wrong.
+
+    The names of the columns show whether there is a comma or a semicolon between them. A byte order mark at the beginning is left out.
+    """
+    text = text.removeprefix("\ufeff")
+    delimiter = ";" if ";" in text.partition("\n")[0] else ","
+    reader = csv.DictReader(io.StringIO(text), delimiter=delimiter)
+    missing = [name for name in NEEDED if name not in (reader.fieldnames or ())]
+    if missing:
+        raise ImportProblem(1, f"missing columns: {', '.join(missing)}")
+    trees = []
+    for row in reader:
+        try:
+            trees.append(_tree(row, districts))
+        except ValueError as error:
+            raise ImportProblem(reader.line_num, str(error)) from error
+    return trees
+
+
+def write_trees(trees):
+    out = io.StringIO()
+    writer = csv.writer(out, lineterminator="\n")
+    writer.writerow(NEEDED + OPTIONAL)
+    for tree in trees:
+        values = (getattr(tree, name) for name in NEEDED + OPTIONAL)
+        writer.writerow(["" if v is None else v for v in values])
+    return out.getvalue()

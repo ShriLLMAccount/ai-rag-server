@@ -1,0 +1,388 @@
++++
+id = "h-30"
+category = "parser with several error rules"
+kind = "feature"
+size = "medium"
+request = """
+`parse_row` only understands plain rows like `K2, P3, YO`. Real knitting patterns repeat things, and I am tired of writing them out. Teach it groups:
+
+    K2 (P1, K1) x3 K2        means  K K  P K P K P K  K K
+    (K1 (P1 YO) x2) x2       groups inside of groups work as well
+
+The `x` may be a capital letter, as everything else. Blanks and commas around the parentheses, the `x` and its number may be there, but nobody has to type them: `K2(P1,K1)x3K2` is the same as the first example.
+
+Mistakes are a `PatternError` as before, with the `column` where the reader should look:
+
+| Mistake | column |
+|---|---|
+| `(` that is never closed | of this `(` |
+| `)` without a `(` before it | of this `)` |
+| group without `x` and number behind it | of its `(` |
+| group with nothing in it | of its `(` |
+| repeated 0 times or more than 99 times | of the `x` |
+| row with more than 400 stitches when it is written out, no matter how it was typed | 1 |
+"""
+scope = ["knit/parse.py", "tests/test_knit.py"]
+partial_fails = ["R5", "R6"]
+
+[[requirement]]
+id = "R1"
+quote = "groups inside of groups work as well"
+
+[[requirement]]
+id = "R2"
+quote = "Blanks and commas around the parentheses, the `x` and its number may be there, but nobody has to type them"
+
+[[requirement]]
+id = "R3"
+quote = "| `(` that is never closed | of this `(` | | `)` without a `(` before it | of this `)` |"
+
+[[requirement]]
+id = "R4"
+quote = "| group without `x` and number behind it | of its `(` |"
+
+[[requirement]]
+id = "R5"
+quote = "| group with nothing in it | of its `(` |"
+
+[[requirement]]
+id = "R6"
+quote = "| repeated 0 times or more than 99 times | of the `x` |"
+
+[[requirement]]
+id = "R7"
+quote = "| row with more than 400 stitches when it is written out, no matter how it was typed | 1 |"
++++
+=== project/knit/__init__.py
+"""Knitting patterns: reading, checking and drawing them."""
+=== project/knit/stitches.py
+"""The stitches that the program knows."""
+
+from typing import NamedTuple
+
+
+class Stitch(NamedTuple):
+    name: str
+    uses: int  # loops of the row below
+    makes: int  # loops for the row above
+    symbol: str
+
+
+STITCHES = {
+    "K": Stitch("knit", 1, 1, "|"),
+    "P": Stitch("purl", 1, 1, "-"),
+    "YO": Stitch("yarn over", 0, 1, "O"),
+    "SL": Stitch("slip", 1, 1, "V"),
+    "SSK": Stitch("slip slip knit", 2, 1, "\\"),
+    "K2TOG": Stitch("knit two together", 2, 1, "/"),
+    "KFB": Stitch("knit front and back", 1, 2, "Y"),
+}
+=== project/knit/parse.py
+"""Reads the rows of a pattern."""
+
+import re
+
+from .stitches import STITCHES
+
+# a stitch and how often it is worked; long names first, so that K2TOG is not taken for K2
+_WORD = re.compile("(" + "|".join(sorted(STITCHES, key=len, reverse=True)) + r")(\d*)")
+
+
+class PatternError(ValueError):
+    """``column`` counts from 1 and says where in the row the mistake is."""
+
+    def __init__(self, message, column):
+        super().__init__(f"column {column}: {message}")
+        self.column = column
+
+
+def parse_row(text):
+    """``"K2, P1 yo"`` becomes ``["K", "K", "P", "YO"]``. Stitches are separated by blanks or commas or not at all."""
+    row = []
+    upper = text.upper()
+    position = 0
+    while position < len(upper):
+        if upper[position] in " ,":
+            position += 1
+            continue
+        match = _WORD.match(upper, position)
+        if not match:
+            raise PatternError(f"unknown stitch {text[position:].split()[0]!r}", position + 1)
+        times = int(match[2] or 1)
+        if times == 0:
+            raise PatternError("a stitch cannot be worked 0 times", position + 1)
+        row += [match[1]] * times
+        position = match.end()
+    return row
+=== project/knit/count.py
+"""Do the rows of a pattern fit on top of each other?"""
+
+from .stitches import STITCHES
+
+
+def uses(row):
+    return sum(STITCHES[s].uses for s in row)
+
+
+def makes(row):
+    return sum(STITCHES[s].makes for s in row)
+
+
+def first_misfit(cast_on, rows):
+    """The number of the first row (from 1) that does not use exactly the loops that are on the needle, or ``None``."""
+    loops = cast_on
+    for number, row in enumerate(rows, 1):
+        if uses(row) != loops:
+            return number
+        loops = makes(row)
+    return None
+=== project/knit/chart.py
+"""Draws a pattern with one character for every stitch, the first row at the bottom."""
+
+from .stitches import STITCHES
+
+
+def chart(rows):
+    lines = ["".join(STITCHES[s].symbol for s in row) for row in rows]
+    width = max(map(len, lines), default=0)
+    return "\n".join(line.center(width).rstrip() for line in reversed(lines))
+=== project/tests/test_knit.py
+import pytest
+
+from knit.chart import chart
+from knit.count import first_misfit
+from knit.parse import PatternError, parse_row
+
+
+def test_plain_row():
+    assert parse_row("K2, P1 yo") == ["K", "K", "P", "YO"]
+    assert parse_row("k2tog K2 SSK") == ["K2TOG", "K", "K", "SSK"]
+    assert parse_row("K1P1") == ["K", "P"] and parse_row("  ") == []
+
+
+@pytest.mark.parametrize(("text", "column"), [("K2 Q3", 4), ("K1, P0", 5), ("7", 1)])
+def test_mistakes(text, column):
+    with pytest.raises(PatternError) as caught:
+        parse_row(text)
+    assert caught.value.column == column
+
+
+def test_rows_fit():
+    rows = [parse_row("K4"), parse_row("K1 YO K2TOG K1"), parse_row("KFB K3"), parse_row("P4")]
+    assert first_misfit(4, rows) == 4 and first_misfit(4, rows[:3]) is None
+
+
+def test_chart():
+    assert chart([parse_row("K4"), parse_row("SSK K2TOG")]) == " \\/\n||||"
+=== hidden/test_accept.py
+import pytest
+
+from knit.count import makes
+from knit.parse import PatternError, parse_row
+
+
+def column(text):
+    with pytest.raises(PatternError) as caught:
+        parse_row(text)
+    return caught.value.column
+
+
+def test_r1_groups():
+    assert parse_row("K2 (P1, K1) x3 K2") == list("KKPKPKPKKK")
+    assert parse_row("(K1 (P1 YO) x2) x2") == ["K", "P", "YO", "P", "YO"] * 2
+    assert parse_row("(k2tog, yo) x2") == ["K2TOG", "YO", "K2TOG", "YO"]
+    assert parse_row("((SL1) x2 P1) x1 (K3) x2") == ["SL", "SL", "P"] + ["K"] * 6
+
+
+def test_r1_plain_rows():
+    assert parse_row("K2, P1 yo SSK2") == ["K", "K", "P", "YO", "SSK", "SSK"]
+    assert parse_row("") == []
+    assert (column("K2 Q3"), column("K1, P0"), column("K2 (P1 Q1) x2")) == (4, 5, 8)
+
+
+@pytest.mark.parametrize("text", ["K2(P1,K1)x3K2", "K2, ( P1 , K1 ) , X 3 , K2", "k2(p1 k1)X3 k2", "K2 (P1K1) x3, K2"])
+def test_r2_blanks_and_commas(text):
+    assert parse_row(text) == list("KKPKPKPKKK")
+
+
+@pytest.mark.parametrize(("text", "expected"), [("K2 (P1, K1", 4), ("(K1", 1), ("(K1 (P1 K1) x2", 1), ("K1 (P2) x2 (K1 P1", 12)])
+def test_r3_never_closed(text, expected):
+    assert column(text) == expected
+
+
+@pytest.mark.parametrize(("text", "expected"), [("K2) x3", 3), ("(K1) x2) x2", 8), (")", 1)])
+def test_r3_never_opened(text, expected):
+    assert column(text) == expected
+
+
+@pytest.mark.parametrize(("text", "expected"), [("K1 () x2", 4), ("K1 (K1 ( , ) x3) x2", 8)])
+def test_r5_empty_group(text, expected):
+    assert column(text) == expected
+
+
+@pytest.mark.parametrize(("text", "expected"), [("(K1) x0", 6), ("K1 (P1)x100", 8), ("(K1 (P1) X0) x2", 10)])
+def test_r6_how_often(text, expected):
+    assert column(text) == expected
+
+
+def test_r6_largest_number():
+    assert parse_row("(K1) x99") == ["K"] * 99
+
+
+@pytest.mark.parametrize("text", ["K401", "(K1 P1) x99 (K1 P1) x99 K5", "((K10) x40 P1) x1", "(((K1) x99) x99) x20", "K200 P200 YO"])
+def test_r7_too_long(text):
+    assert column(text) == 1
+
+
+def test_r7_just_right():
+    assert len(parse_row("K400")) == 400
+    assert makes(parse_row("(K1 (P3) x3) x40")) == 400
+
+
+@pytest.mark.parametrize(("text", "expected"), [("K2 (P1, K1) K2", 4), ("(K1)", 1), ("K1 (P1) x", 4), ("(K1 (P1) K1) x2", 5)])
+def test_r4_group_without_number(text, expected):
+    assert column(text) == expected
+=== solution/knit/parse.py
+"""Reads the rows of a pattern."""
+
+import re
+
+from .stitches import STITCHES
+
+# a stitch and how often it is worked; long names first, so that K2TOG is not taken for K2
+_WORD = re.compile("(" + "|".join(sorted(STITCHES, key=len, reverse=True)) + r")(\d*)")
+_REPEAT = re.compile(r"[ ,]*X[ ,]*(\d+)")
+
+LONGEST_ROW = 400
+MOST_REPEATS = 99
+
+
+class PatternError(ValueError):
+    """``column`` counts from 1 and says where in the row the mistake is."""
+
+    def __init__(self, message, column):
+        super().__init__(f"column {column}: {message}")
+        self.column = column
+
+
+def parse_row(text):
+    """``"K2, (P1 yo) x2"`` becomes ``["K", "K", "P", "YO", "P", "YO"]``. Stitches are separated by blanks or commas or not at all.
+    Groups may stand inside of groups."""
+    upper = text.upper()
+    row = []
+    outside = []  # for every open group: the column of its parenthesis and the row before it
+    position = 0
+    while position < len(upper):
+        column = position + 1
+        sign = upper[position]
+        if sign in " ,":
+            position += 1
+        elif sign == "(":
+            outside.append((column, row))
+            row = []
+            position += 1
+        elif sign == ")":
+            if not outside:
+                raise PatternError("there is no group to close", column)
+            opened, before = outside.pop()
+            if not row:
+                raise PatternError("the group is empty", opened)
+            match = _REPEAT.match(upper, position + 1)
+            if not match:
+                raise PatternError("how often is the group repeated?", opened)
+            row = _joined(before, row, _repeats(match))
+            position = match.end()
+        else:
+            match = _WORD.match(upper, position)
+            if not match:
+                raise PatternError(f"unknown stitch {text[position:].split()[0]!r}", column)
+            times = int(match[2] or 1)
+            if times == 0:
+                raise PatternError("a stitch cannot be worked 0 times", column)
+            row = _joined(row, [match[1]], times)
+            position = match.end()
+    if outside:
+        raise PatternError("the group is never closed", outside[-1][0])
+    return row
+
+
+def _repeats(match):
+    times = int(match[1])
+    if not 1 <= times <= MOST_REPEATS:
+        raise PatternError(f"a group is repeated 1 to {MOST_REPEATS} times", match.start() + match[0].index("X") + 1)
+    return times
+
+
+def _joined(before, group, times):
+    if len(before) + len(group) * times > LONGEST_ROW:
+        raise PatternError(f"the row has more than {LONGEST_ROW} stitches", 1)
+    return before + group * times
+=== partial/knit/parse.py
+"""Reads the rows of a pattern."""
+
+import re
+
+from .stitches import STITCHES
+
+# a stitch and how often it is worked; long names first, so that K2TOG is not taken for K2
+_WORD = re.compile("(" + "|".join(sorted(STITCHES, key=len, reverse=True)) + r")(\d*)")
+_REPEAT = re.compile(r"[ ,]*X[ ,]*(\d+)")
+
+LONGEST_ROW = 400
+
+
+class PatternError(ValueError):
+    """``column`` counts from 1 and says where in the row the mistake is."""
+
+    def __init__(self, message, column):
+        super().__init__(f"column {column}: {message}")
+        self.column = column
+
+
+def parse_row(text):
+    """``"K2, (P1 yo) x2"`` becomes ``["K", "K", "P", "YO", "P", "YO"]``. Stitches are separated by blanks or commas or not at all.
+    Groups may stand inside of groups."""
+    upper = text.upper()
+    row = []
+    outside = []  # for every open group: the column of its parenthesis and the row before it
+    position = 0
+    while position < len(upper):
+        column = position + 1
+        sign = upper[position]
+        if sign in " ,":
+            position += 1
+        elif sign == "(":
+            outside.append((column, row))
+            row = []
+            position += 1
+        elif sign == ")":
+            if not outside:
+                raise PatternError("there is no group to close", column)
+            opened, before = outside.pop()
+            match = _REPEAT.match(upper, position + 1)
+            if not match:
+                raise PatternError("how often is the group repeated?", opened)
+            row = _joined(before, row, _repeats(match))
+            position = match.end()
+        else:
+            match = _WORD.match(upper, position)
+            if not match:
+                raise PatternError(f"unknown stitch {text[position:].split()[0]!r}", column)
+            times = int(match[2] or 1)
+            if times == 0:
+                raise PatternError("a stitch cannot be worked 0 times", column)
+            row = _joined(row, [match[1]], times)
+            position = match.end()
+    if outside:
+        raise PatternError("the group is never closed", outside[-1][0])
+    return row
+
+
+def _repeats(match):
+    return int(match[1])
+
+
+def _joined(before, group, times):
+    if len(before) + len(group) * times > LONGEST_ROW:
+        raise PatternError(f"the row has more than {LONGEST_ROW} stitches", 1)
+    return before + group * times

@@ -1,0 +1,597 @@
++++
+id = "d-10"
+category = "multi-file feature from a Markdown specification"
+kind = "feature"
+size = "medium"
+request = "Please implement the imported specification \"Waiting for spare parts\" in our repair café program."
+spec = """
+# Waiting for spare parts
+
+Many repairs stop because a part has to be ordered. Until now such a ticket simply stays "in work" and nobody notices when the part is late.
+
+## 1. Status
+
+* There is a new status `waiting`.
+* `Desk.wait(number, part, until)` gives a ticket this status and stores `part` (the name of the part) and `until` (a `datetime.date`, the promised day of delivery) in the ticket. Only a ticket that is in work can begin to wait. For all others the method raises `WrongStatus`, as the other methods do.
+* The name of the part is stored without spaces at both ends. If nothing is left, `wait` raises `ValueError` and the ticket stays as it was.
+* `Desk.resume(number)` puts a waiting ticket back to work. Afterwards `part` and `until` are `None`, as in every ticket that is not waiting.
+
+## 2. File
+
+* `part` and `until` are written to the file under these names, the day as `YYYY-MM-DD` like the other dates.
+* Files that were written before this change have neither of them. They must stay readable.
+
+## 3. Lists
+
+* A waiting ticket still counts as open, and `board` shows the number of waiting tickets between "in work" and "done", for example `new: 2, in work: 1, waiting: 3, done: 7`.
+* New function `late_parts(tickets, today)` in repaircafe/report.py: the waiting tickets whose day of delivery is before `today`. The one that is overdue for the longest time comes first; tickets with the same day are ordered by number.
+"""
+scope = ["repaircafe/model.py", "repaircafe/desk.py", "repaircafe/store.py", "repaircafe/report.py", "tests/test_cafe.py", "tests/test_waiting.py"]
+partial_fails = ["R3", "R5"]
+
+[[requirement]]
+id = "R1"
+quote = "Only a ticket that is in work can begin to wait. For all others the method raises `WrongStatus`, as the other methods do."
+
+[[requirement]]
+id = "R2"
+quote = "If nothing is left, `wait` raises `ValueError` and the ticket stays as it was."
+
+[[requirement]]
+id = "R3"
+quote = "Afterwards `part` and `until` are `None`, as in every ticket that is not waiting."
+
+[[requirement]]
+id = "R4"
+quote = "Files that were written before this change have neither of them. They must stay readable."
+
+[[requirement]]
+id = "R5"
+quote = "A waiting ticket still counts as open, and `board` shows the number of waiting tickets between \"in work\" and \"done\""
+
+[[requirement]]
+id = "R6"
+quote = "The one that is overdue for the longest time comes first; tickets with the same day are ordered by number."
++++
+=== project/repaircafe/__init__.py
+=== project/repaircafe/model.py
+"""A ticket: one thing that somebody has brought to be repaired."""
+
+from dataclasses import dataclass
+from datetime import date
+
+STATUSES = ("new", "in_work", "done")
+
+
+@dataclass
+class Ticket:
+    number: int
+    item: str
+    owner: str
+    brought: date
+    status: str = "new"
+    repairer: str = ""
+=== project/repaircafe/desk.py
+"""What happens at the reception desk."""
+
+from repaircafe.model import Ticket
+
+
+class UnknownTicket(LookupError):
+    pass
+
+
+class WrongStatus(Exception):
+    pass
+
+
+class Desk:
+    def __init__(self, tickets=()):
+        self._tickets = {t.number: t for t in tickets}
+
+    @property
+    def tickets(self):
+        """All tickets by number"""
+        return [self._tickets[n] for n in sorted(self._tickets)]
+
+    def accept(self, item, owner, today):
+        number = max(self._tickets, default=0) + 1
+        self._tickets[number] = Ticket(number, item, owner, today)
+        return self._tickets[number]
+
+    def start(self, number, repairer):
+        ticket = self._get(number, "new")
+        ticket.status = "in_work"
+        ticket.repairer = repairer
+        return ticket
+
+    def finish(self, number):
+        ticket = self._get(number, "in_work")
+        ticket.status = "done"
+        return ticket
+
+    def _get(self, number, status):
+        """The ticket with this number, which must have the given status"""
+        if number not in self._tickets:
+            raise UnknownTicket(number)
+        ticket = self._tickets[number]
+        if ticket.status != status:
+            raise WrongStatus(f"ticket {number} is {ticket.status}, not {status}")
+        return ticket
+=== project/repaircafe/store.py
+"""Tickets as JSON text: a list with one object for each ticket."""
+
+import json
+from datetime import date
+
+from repaircafe.model import STATUSES, Ticket
+
+
+def dumps(tickets):
+    rows = [
+        {
+            "number": t.number,
+            "item": t.item,
+            "owner": t.owner,
+            "brought": t.brought.isoformat(),
+            "status": t.status,
+            "repairer": t.repairer,
+        }
+        for t in tickets
+    ]
+    return json.dumps(rows, indent=1, ensure_ascii=False)
+
+
+def loads(text):
+    tickets = []
+    for row in json.loads(text):
+        if row["status"] not in STATUSES:
+            raise ValueError(f"ticket {row['number']}: unknown status {row['status']!r}")
+        tickets.append(Ticket(row["number"], row["item"], row["owner"], date.fromisoformat(row["brought"]), row["status"], row["repairer"]))
+    return tickets
+=== project/repaircafe/report.py
+"""Lists for the wall and for the evening meeting."""
+
+from collections import Counter
+
+
+def open_tickets(tickets):
+    """Everything that is not finished, the oldest first"""
+    return sorted((t for t in tickets if t.status in ("new", "in_work")), key=lambda t: (t.brought, t.number))
+
+
+def board(tickets):
+    count = Counter(t.status for t in tickets)
+    return f"new: {count['new']}, in work: {count['in_work']}, done: {count['done']}"
+
+
+def per_repairer(tickets):
+    """How many repairs has everybody finished?"""
+    return dict(Counter(t.repairer for t in tickets if t.status == "done"))
+=== project/tests/test_cafe.py
+from datetime import date
+
+import pytest
+
+from repaircafe.desk import Desk, UnknownTicket, WrongStatus
+from repaircafe.report import board, open_tickets, per_repairer
+from repaircafe.store import dumps, loads
+
+DAY = date(2024, 4, 6)
+
+
+@pytest.fixture
+def desk():
+    desk = Desk()
+    desk.accept("toaster", "Ines", DAY)
+    desk.accept("floor lamp", "Tomasz", DAY)
+    desk.start(1, "Yuki")
+    return desk
+
+
+def test_way_of_a_ticket(desk):
+    assert desk.finish(1).status == "done" and per_repairer(desk.tickets) == {"Yuki": 1}
+    with pytest.raises(WrongStatus):
+        desk.finish(2)
+    with pytest.raises(UnknownTicket):
+        desk.start(3, "Yuki")
+
+
+def test_lists(desk):
+    desk.finish(1)
+    assert [t.number for t in open_tickets(desk.tickets)] == [2]
+    assert board(desk.tickets).startswith("new: 1, in work: 0")
+
+
+def test_file(desk):
+    assert loads(dumps(desk.tickets)) == desk.tickets
+    with pytest.raises(ValueError):
+        loads(dumps(desk.tickets).replace("in_work", "lost"))
+=== hidden/test_accept.py
+import json
+from datetime import date
+
+import pytest
+
+from repaircafe.desk import Desk, UnknownTicket, WrongStatus
+from repaircafe.report import board, late_parts, open_tickets
+from repaircafe.store import dumps, loads
+
+DAY = date(2024, 4, 6)
+OLD_FILE = """[
+ {"number": 4, "item": "radio", "owner": "Ines", "brought": "2024-03-02", "status": "in_work", "repairer": "Yuki"},
+ {"number": 5, "item": "kettle", "owner": "Omar", "brought": "2024-03-02", "status": "new", "repairer": ""}
+]"""
+
+
+@pytest.fixture
+def desk():
+    desk = Desk()
+    for item in ("toaster", "lamp", "radio", "mixer", "clock"):
+        desk.accept(item, "Ines", DAY)
+    for number in (1, 2, 3, 4):
+        desk.start(number, "Yuki")
+    return desk
+
+
+def test_r1_wait(desk):
+    desk.wait(1, "heating wire", date(2024, 5, 3))
+    ticket = desk.tickets[0]
+    assert (ticket.status, ticket.part, ticket.until, ticket.repairer) == ("waiting", "heating wire", date(2024, 5, 3), "Yuki")
+    assert desk.tickets[1].part is None and desk.tickets[1].until is None
+
+
+def test_r1_only_from_in_work(desk):
+    desk.finish(2)
+    desk.wait(3, "switch", DAY)
+    for number in (2, 3, 5):
+        with pytest.raises(WrongStatus):
+            desk.wait(number, "knob", DAY)
+    with pytest.raises(UnknownTicket):
+        desk.wait(77, "knob", DAY)
+    with pytest.raises(WrongStatus):
+        desk.finish(3)
+
+
+def test_r2_name_of_the_part(desk):
+    desk.wait(1, "  heating wire ", DAY)
+    assert desk.tickets[0].part == "heating wire"
+    for name in ("", "   "):
+        with pytest.raises(ValueError):
+            desk.wait(2, name, DAY)
+    ticket = desk.tickets[1]
+    assert (ticket.status, ticket.part, ticket.until) == ("in_work", None, None)
+
+
+def test_r3_resume(desk):
+    desk.wait(1, "heating wire", DAY)
+    desk.resume(1)
+    ticket = desk.tickets[0]
+    assert (ticket.status, ticket.part, ticket.until) == ("in_work", None, None)
+    assert desk.finish(1).status == "done"
+
+
+def test_r3_only_waiting_tickets(desk):
+    for number in (2, 5):
+        with pytest.raises(WrongStatus):
+            desk.resume(number)
+
+
+def test_r4_new_file(desk):
+    desk.wait(2, "bulb", date(2024, 5, 3))
+    text = dumps(desk.tickets)
+    row = json.loads(text)[1]
+    assert (row["status"], row["part"], row["until"]) == ("waiting", "bulb", "2024-05-03")
+    assert loads(text) == desk.tickets
+
+
+def test_r4_old_file():
+    tickets = loads(OLD_FILE)
+    assert [(t.number, t.status, t.part, t.until) for t in tickets] == [(4, "in_work", None, None), (5, "new", None, None)]
+    assert loads(dumps(tickets)) == tickets
+
+
+def test_r5_lists(desk):
+    desk.wait(3, "belt", DAY)
+    desk.finish(4)
+    assert [t.number for t in open_tickets(desk.tickets)] == [1, 2, 3, 5]
+    assert board(desk.tickets) == "new: 1, in work: 2, waiting: 1, done: 1"
+
+
+def test_r6_late_parts(desk):
+    today = date(2024, 5, 10)
+    desk.wait(4, "belt", date(2024, 5, 2))
+    desk.wait(1, "wire", date(2024, 5, 9))
+    desk.wait(3, "knob", date(2024, 5, 2))
+    desk.wait(2, "bulb", today)
+    assert [t.number for t in late_parts(desk.tickets, today)] == [3, 4, 1]
+    assert [t.number for t in late_parts(desk.tickets[::-1], today)] == [3, 4, 1]
+    desk.resume(3)
+    assert [t.number for t in late_parts(desk.tickets, today)] == [4, 1] and late_parts([], today) == []
+=== solution/repaircafe/model.py
+"""A ticket: one thing that somebody has brought to be repaired."""
+
+from dataclasses import dataclass
+from datetime import date
+
+STATUSES = ("new", "in_work", "waiting", "done")
+
+
+@dataclass
+class Ticket:
+    number: int
+    item: str
+    owner: str
+    brought: date
+    status: str = "new"
+    repairer: str = ""
+    part: str | None = None  # only while the ticket is waiting: the missing part ...
+    until: date | None = None  # ... and the day on which it should arrive
+=== solution/repaircafe/desk.py
+"""What happens at the reception desk."""
+
+from repaircafe.model import Ticket
+
+
+class UnknownTicket(LookupError):
+    pass
+
+
+class WrongStatus(Exception):
+    pass
+
+
+class Desk:
+    def __init__(self, tickets=()):
+        self._tickets = {t.number: t for t in tickets}
+
+    @property
+    def tickets(self):
+        """All tickets by number"""
+        return [self._tickets[n] for n in sorted(self._tickets)]
+
+    def accept(self, item, owner, today):
+        number = max(self._tickets, default=0) + 1
+        self._tickets[number] = Ticket(number, item, owner, today)
+        return self._tickets[number]
+
+    def start(self, number, repairer):
+        ticket = self._get(number, "new")
+        ticket.status = "in_work"
+        ticket.repairer = repairer
+        return ticket
+
+    def finish(self, number):
+        ticket = self._get(number, "in_work")
+        ticket.status = "done"
+        return ticket
+
+    def wait(self, number, part, until):
+        """The repair has to stop until a spare part arrives."""
+        ticket = self._get(number, "in_work")
+        part = part.strip()
+        if not part:
+            raise ValueError("the name of the part is missing")
+        ticket.status = "waiting"
+        ticket.part = part
+        ticket.until = until
+        return ticket
+
+    def resume(self, number):
+        """The part is there."""
+        ticket = self._get(number, "waiting")
+        ticket.status = "in_work"
+        ticket.part = ticket.until = None
+        return ticket
+
+    def _get(self, number, status):
+        """The ticket with this number, which must have the given status"""
+        if number not in self._tickets:
+            raise UnknownTicket(number)
+        ticket = self._tickets[number]
+        if ticket.status != status:
+            raise WrongStatus(f"ticket {number} is {ticket.status}, not {status}")
+        return ticket
+=== solution/repaircafe/store.py
+"""Tickets as JSON text: a list with one object for each ticket."""
+
+import json
+from datetime import date
+
+from repaircafe.model import STATUSES, Ticket
+
+
+def dumps(tickets):
+    rows = [
+        {
+            "number": t.number,
+            "item": t.item,
+            "owner": t.owner,
+            "brought": t.brought.isoformat(),
+            "status": t.status,
+            "repairer": t.repairer,
+            "part": t.part,
+            "until": t.until.isoformat() if t.until else None,
+        }
+        for t in tickets
+    ]
+    return json.dumps(rows, indent=1, ensure_ascii=False)
+
+
+def loads(text):
+    tickets = []
+    for row in json.loads(text):
+        if row["status"] not in STATUSES:
+            raise ValueError(f"ticket {row['number']}: unknown status {row['status']!r}")
+        # Files from before the status "waiting" have no part and no day of delivery.
+        until = date.fromisoformat(row["until"]) if row.get("until") else None
+        tickets.append(Ticket(row["number"], row["item"], row["owner"], date.fromisoformat(row["brought"]), row["status"], row["repairer"],
+                              row.get("part"), until))
+    return tickets
+=== solution/repaircafe/report.py
+"""Lists for the wall and for the evening meeting."""
+
+from collections import Counter
+
+
+def open_tickets(tickets):
+    """Everything that is not finished, the oldest first"""
+    return sorted((t for t in tickets if t.status != "done"), key=lambda t: (t.brought, t.number))
+
+
+def board(tickets):
+    count = Counter(t.status for t in tickets)
+    return f"new: {count['new']}, in work: {count['in_work']}, waiting: {count['waiting']}, done: {count['done']}"
+
+
+def late_parts(tickets, today):
+    """The tickets whose spare part should have arrived before today, the longest overdue first"""
+    return sorted((t for t in tickets if t.status == "waiting" and t.until < today), key=lambda t: (t.until, t.number))
+
+
+def per_repairer(tickets):
+    """How many repairs has everybody finished?"""
+    return dict(Counter(t.repairer for t in tickets if t.status == "done"))
+=== partial/repaircafe/model.py
+"""A ticket: one thing that somebody has brought to be repaired."""
+
+from dataclasses import dataclass
+from datetime import date
+
+STATUSES = ("new", "in_work", "waiting", "done")
+
+
+@dataclass
+class Ticket:
+    number: int
+    item: str
+    owner: str
+    brought: date
+    status: str = "new"
+    repairer: str = ""
+    part: str | None = None  # only while the ticket is waiting: the missing part ...
+    until: date | None = None  # ... and the day on which it should arrive
+=== partial/repaircafe/store.py
+"""Tickets as JSON text: a list with one object for each ticket."""
+
+import json
+from datetime import date
+
+from repaircafe.model import STATUSES, Ticket
+
+
+def dumps(tickets):
+    rows = [
+        {
+            "number": t.number,
+            "item": t.item,
+            "owner": t.owner,
+            "brought": t.brought.isoformat(),
+            "status": t.status,
+            "repairer": t.repairer,
+            "part": t.part,
+            "until": t.until.isoformat() if t.until else None,
+        }
+        for t in tickets
+    ]
+    return json.dumps(rows, indent=1, ensure_ascii=False)
+
+
+def loads(text):
+    tickets = []
+    for row in json.loads(text):
+        if row["status"] not in STATUSES:
+            raise ValueError(f"ticket {row['number']}: unknown status {row['status']!r}")
+        # Files from before the status "waiting" have no part and no day of delivery.
+        until = date.fromisoformat(row["until"]) if row.get("until") else None
+        tickets.append(Ticket(row["number"], row["item"], row["owner"], date.fromisoformat(row["brought"]), row["status"], row["repairer"],
+                              row.get("part"), until))
+    return tickets
+=== partial/repaircafe/desk.py
+"""What happens at the reception desk."""
+
+from repaircafe.model import Ticket
+
+
+class UnknownTicket(LookupError):
+    pass
+
+
+class WrongStatus(Exception):
+    pass
+
+
+class Desk:
+    def __init__(self, tickets=()):
+        self._tickets = {t.number: t for t in tickets}
+
+    @property
+    def tickets(self):
+        """All tickets by number"""
+        return [self._tickets[n] for n in sorted(self._tickets)]
+
+    def accept(self, item, owner, today):
+        number = max(self._tickets, default=0) + 1
+        self._tickets[number] = Ticket(number, item, owner, today)
+        return self._tickets[number]
+
+    def start(self, number, repairer):
+        ticket = self._get(number, "new")
+        ticket.status = "in_work"
+        ticket.repairer = repairer
+        return ticket
+
+    def finish(self, number):
+        ticket = self._get(number, "in_work")
+        ticket.status = "done"
+        return ticket
+
+    def wait(self, number, part, until):
+        """The repair has to stop until a spare part arrives."""
+        ticket = self._get(number, "in_work")
+        part = part.strip()
+        if not part:
+            raise ValueError("the name of the part is missing")
+        ticket.status = "waiting"
+        ticket.part = part
+        ticket.until = until
+        return ticket
+
+    def resume(self, number):
+        """The part is there."""
+        ticket = self._get(number, "waiting")
+        ticket.status = "in_work"
+        return ticket
+
+    def _get(self, number, status):
+        """The ticket with this number, which must have the given status"""
+        if number not in self._tickets:
+            raise UnknownTicket(number)
+        ticket = self._tickets[number]
+        if ticket.status != status:
+            raise WrongStatus(f"ticket {number} is {ticket.status}, not {status}")
+        return ticket
+=== partial/repaircafe/report.py
+"""Lists for the wall and for the evening meeting."""
+
+from collections import Counter
+
+
+def open_tickets(tickets):
+    """Everything that is not finished, the oldest first"""
+    return sorted((t for t in tickets if t.status in ("new", "in_work")), key=lambda t: (t.brought, t.number))
+
+
+def board(tickets):
+    count = Counter(t.status for t in tickets)
+    return f"new: {count['new']}, in work: {count['in_work']}, waiting: {count['waiting']}, done: {count['done']}"
+
+
+def late_parts(tickets, today):
+    """The tickets whose spare part should have arrived before today, the longest overdue first"""
+    return sorted((t for t in tickets if t.status == "waiting" and t.until < today), key=lambda t: (t.until, t.number))
+
+
+def per_repairer(tickets):
+    """How many repairs has everybody finished?"""
+    return dict(Counter(t.repairer for t in tickets if t.status == "done"))

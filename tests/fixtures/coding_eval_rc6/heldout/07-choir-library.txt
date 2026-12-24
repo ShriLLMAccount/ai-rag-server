@@ -1,0 +1,420 @@
++++
+id = "h-07"
+category = "database operation"
+kind = "feature"
+size = "medium"
+request = """
+Before a concert every singer collects the scores of the whole programme from the library. So far somebody types in every single loan. Please give `Library` a method `lend_programme(singer, titles, day)` that does it in one go, and a method `overdue(day)` for the reminder letters. `day` is a `date`, as in the other methods.
+"""
+criteria = [
+    "`lend_programme` lends the singer one copy of each title and returns the ids of the loans in the order of `titles`; at the end everything is committed, as after `lend`",
+    "All or nothing: if one of the titles is unknown (`KeyError`) or has no copy left (`NoCopyLeft`), no loan of this programme is stored, also not for the titles before it",
+    "A singer who still holds a copy of a title does not get a second one. The id of the loan that is already there is in the result, and it does not matter whether another copy would be left",
+    "`overdue(day)` returns the pairs (singer, title) of all loans that have not been given back and were made more than six weeks before `day`; exactly six weeks is not overdue yet",
+    "The pairs are sorted by singer, for the same singer by title",
+]
+scope = ["choir/library.py", "tests/test_library.py"]
+partial_fails = ["R2"]
+
+[[requirement]]
+id = "R1"
+quote = "returns the ids of the loans in the order of `titles`; at the end everything is committed, as after `lend`"
+
+[[requirement]]
+id = "R2"
+quote = "no loan of this programme is stored, also not for the titles before it"
+
+[[requirement]]
+id = "R3"
+quote = "A singer who still holds a copy of a title does not get a second one."
+
+[[requirement]]
+id = "R4"
+quote = "exactly six weeks is not overdue yet"
+
+[[requirement]]
+id = "R5"
+quote = "The pairs are sorted by singer, for the same singer by title"
++++
+=== project/choir/__init__.py
+=== project/choir/schema.py
+"""The tables of the library."""
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS work (
+    id INTEGER PRIMARY KEY,
+    title TEXT NOT NULL UNIQUE,
+    composer TEXT NOT NULL,
+    copies INTEGER NOT NULL CHECK (copies >= 0)
+);
+CREATE TABLE IF NOT EXISTS loan (
+    id INTEGER PRIMARY KEY,
+    work INTEGER NOT NULL REFERENCES work (id),
+    singer TEXT NOT NULL,
+    lent TEXT NOT NULL,     -- 2024-05-31
+    returned TEXT           -- NULL as long as the singer has the copy
+);
+"""
+=== project/choir/library.py
+"""The sheet music of the choir, and who has it at home."""
+
+import sqlite3
+
+from choir.schema import SCHEMA
+
+
+class NoCopyLeft(Exception):
+    """All copies of the work are lent."""
+
+
+class Library:
+    def __init__(self, conn):
+        self.conn = conn
+        conn.executescript(SCHEMA)
+
+    def add_work(self, title, composer, copies):
+        with self.conn:
+            self.conn.execute("INSERT INTO work (title, composer, copies) VALUES (?, ?, ?)", (title, composer, copies))
+
+    def _work(self, title):
+        row = self.conn.execute("SELECT id, copies FROM work WHERE title = ?", (title,)).fetchone()
+        if row is None:
+            raise KeyError(title)
+        return row
+
+    def copies_left(self, title):
+        """How many copies are on the shelf? Raises ``KeyError`` for an unknown title."""
+        work, copies = self._work(title)
+        lent = self.conn.execute("SELECT count(*) FROM loan WHERE work = ? AND returned IS NULL", (work,)).fetchone()[0]
+        return copies - lent
+
+    def lend(self, singer, title, day):
+        """Lend one copy and return the id of the loan. Raises ``KeyError`` or ``NoCopyLeft``."""
+        if self.copies_left(title) < 1:
+            raise NoCopyLeft(title)
+        with self.conn:
+            cursor = self.conn.execute(
+                "INSERT INTO loan (work, singer, lent) VALUES (?, ?, ?)", (self._work(title)[0], singer, day.isoformat())
+            )
+        return cursor.lastrowid
+
+    def give_back(self, loan, day):
+        """The copy is on the shelf again. Returns whether there was such an open loan."""
+        with self.conn:
+            cursor = self.conn.execute("UPDATE loan SET returned = ? WHERE id = ? AND returned IS NULL", (day.isoformat(), loan))
+        return cursor.rowcount == 1
+
+    def scores_of(self, singer):
+        """The titles that the singer has at home, sorted."""
+        rows = self.conn.execute(
+            "SELECT title FROM loan JOIN work ON work.id = loan.work WHERE singer = ? AND returned IS NULL ORDER BY title", (singer,)
+        )
+        return [title for (title,) in rows]
+
+
+def open_library(path=":memory:"):
+    return Library(sqlite3.connect(path))
+=== project/tests/test_library.py
+from datetime import date
+
+import pytest
+
+from choir.library import NoCopyLeft, open_library
+
+DAY = date(2024, 3, 1)
+
+
+@pytest.fixture
+def library():
+    library = open_library()
+    library.add_work("Locus iste", "Bruckner", 2)
+    library.add_work("Cantique", "Fauré", 1)
+    return library
+
+
+def test_lend_and_give_back(library):
+    loan = library.lend("Mara", "Locus iste", DAY)
+    assert library.copies_left("Locus iste") == 1
+    assert library.scores_of("Mara") == ["Locus iste"]
+    assert library.give_back(loan, date(2024, 3, 9)) and not library.give_back(loan, date(2024, 3, 9))
+    assert library.copies_left("Locus iste") == 2
+
+
+def test_no_copy_left(library):
+    library.lend("Mara", "Cantique", DAY)
+    with pytest.raises(NoCopyLeft):
+        library.lend("Tom", "Cantique", DAY)
+
+
+def test_unknown_title(library):
+    with pytest.raises(KeyError):
+        library.lend("Mara", "Yesterday", DAY)
+=== hidden/test_accept.py
+from datetime import date, timedelta
+
+import pytest
+
+from choir.library import NoCopyLeft, open_library
+
+DAY = date(2024, 3, 1)
+
+
+@pytest.fixture
+def library():
+    library = open_library()
+    for title, copies in [("Ave verum", 2), ("Cantique", 1), ("Locus iste", 3), ("Sanctus", 2)]:
+        library.add_work(title, "N. N.", copies)
+    return library
+
+
+def pairs(found):
+    return [tuple(pair) for pair in found]
+
+
+def test_r1_whole_programme(library):
+    loans = library.lend_programme("Mara", ["Sanctus", "Ave verum", "Cantique"], DAY)
+    assert len(set(loans)) == 3
+    assert library.scores_of("Mara") == ["Ave verum", "Cantique", "Sanctus"]
+    assert library.copies_left("Sanctus") == 1 and library.copies_left("Cantique") == 0
+    assert library.give_back(loans[0], DAY)
+    assert library.scores_of("Mara") == ["Ave verum", "Cantique"]
+    assert library.give_back(loans[2], DAY)
+    assert library.scores_of("Mara") == ["Ave verum"]
+
+
+def test_r1_committed(library):
+    library.lend_programme("Mara", ["Sanctus", "Ave verum"], DAY)
+    library.conn.rollback()
+    assert library.scores_of("Mara") == ["Ave verum", "Sanctus"]
+
+
+def test_r1_empty_programme(library):
+    assert list(library.lend_programme("Mara", [], DAY)) == []
+
+
+@pytest.mark.parametrize(("last", "problem"), [("Cantique", NoCopyLeft), ("Yesterday", KeyError)])
+def test_r2_all_or_nothing(library, last, problem):
+    library.lend("Tom", "Cantique", DAY)
+    before = library.lend("Mara", "Locus iste", DAY)
+    with pytest.raises(problem):
+        library.lend_programme("Mara", ["Sanctus", "Ave verum", last], DAY)
+    assert library.scores_of("Mara") == ["Locus iste"]
+    assert library.copies_left("Sanctus") == 2 and library.copies_left("Ave verum") == 2
+    library.lend("Ines", "Sanctus", DAY)  # commits
+    assert library.scores_of("Mara") == ["Locus iste"]
+    assert library.give_back(before, DAY)
+
+
+def test_r3_no_second_copy(library):
+    old = library.lend("Mara", "Sanctus", date(2024, 2, 1))
+    loans = library.lend_programme("Mara", ["Ave verum", "Sanctus"], DAY)
+    assert loans[1] == old and loans[0] != old
+    assert library.copies_left("Sanctus") == 1
+    assert library.scores_of("Mara") == ["Ave verum", "Sanctus"]
+
+
+def test_r3_no_other_copy_left(library):
+    old = library.lend("Mara", "Cantique", date(2024, 2, 1))
+    assert library.lend_programme("Mara", ["Cantique", "Sanctus"], DAY)[0] == old
+    assert library.scores_of("Mara") == ["Cantique", "Sanctus"]
+
+
+def test_r3_copy_that_was_given_back(library):
+    old = library.lend("Mara", "Cantique", date(2024, 2, 1))
+    library.give_back(old, date(2024, 2, 9))
+    (new,) = library.lend_programme("Mara", ["Cantique"], DAY)
+    assert new != old and library.scores_of("Mara") == ["Cantique"]
+
+
+def test_r3_copy_of_somebody_else(library):
+    other = library.lend("Tom", "Sanctus", DAY)
+    (new,) = library.lend_programme("Mara", ["Sanctus"], DAY)
+    assert new != other and library.copies_left("Sanctus") == 0
+
+
+def test_r4_six_weeks(library):
+    library.lend("Mara", "Sanctus", DAY - timedelta(days=43))
+    library.lend("Tom", "Sanctus", DAY - timedelta(days=42))
+    library.lend("Ines", "Ave verum", DAY)
+    assert pairs(library.overdue(DAY)) == [("Mara", "Sanctus")]
+    assert pairs(library.overdue(DAY - timedelta(days=1))) == []
+    assert pairs(library.overdue(DAY + timedelta(days=1))) == [("Mara", "Sanctus"), ("Tom", "Sanctus")]
+
+
+def test_r4_given_back(library):
+    loan = library.lend("Mara", "Sanctus", date(2023, 5, 1))
+    library.lend("Mara", "Cantique", date(2023, 5, 1))
+    library.give_back(loan, date(2024, 2, 1))
+    assert pairs(library.overdue(DAY)) == [("Mara", "Cantique")]
+
+
+def test_r5_sorted(library):
+    old = date(2023, 5, 1)
+    for singer, title in [("Tom", "Sanctus"), ("Mara", "Sanctus"), ("Tom", "Ave verum"), ("Ines", "Locus iste"), ("Mara", "Ave verum")]:
+        library.lend(singer, title, old)
+    assert pairs(library.overdue(DAY)) == [
+        ("Ines", "Locus iste"), ("Mara", "Ave verum"), ("Mara", "Sanctus"), ("Tom", "Ave verum"), ("Tom", "Sanctus"),
+    ]
+=== solution/choir/library.py
+"""The sheet music of the choir, and who has it at home."""
+
+import sqlite3
+from datetime import timedelta
+
+from choir.schema import SCHEMA
+
+LOAN_PERIOD = timedelta(weeks=6)
+
+
+class NoCopyLeft(Exception):
+    """All copies of the work are lent."""
+
+
+class Library:
+    def __init__(self, conn):
+        self.conn = conn
+        conn.executescript(SCHEMA)
+
+    def add_work(self, title, composer, copies):
+        with self.conn:
+            self.conn.execute("INSERT INTO work (title, composer, copies) VALUES (?, ?, ?)", (title, composer, copies))
+
+    def _work(self, title):
+        row = self.conn.execute("SELECT id, copies FROM work WHERE title = ?", (title,)).fetchone()
+        if row is None:
+            raise KeyError(title)
+        return row
+
+    def copies_left(self, title):
+        """How many copies are on the shelf? Raises ``KeyError`` for an unknown title."""
+        work, copies = self._work(title)
+        lent = self.conn.execute("SELECT count(*) FROM loan WHERE work = ? AND returned IS NULL", (work,)).fetchone()[0]
+        return copies - lent
+
+    def _lend(self, singer, title, day):
+        """Store a loan without committing it."""
+        if self.copies_left(title) < 1:
+            raise NoCopyLeft(title)
+        cursor = self.conn.execute(
+            "INSERT INTO loan (work, singer, lent) VALUES (?, ?, ?)", (self._work(title)[0], singer, day.isoformat())
+        )
+        return cursor.lastrowid
+
+    def lend(self, singer, title, day):
+        """Lend one copy and return the id of the loan. Raises ``KeyError`` or ``NoCopyLeft``."""
+        with self.conn:
+            return self._lend(singer, title, day)
+
+    def _open_loan(self, singer, title):
+        """The id of the loan if the singer has the work at home, otherwise ``None``."""
+        row = self.conn.execute(
+            "SELECT id FROM loan WHERE work = ? AND singer = ? AND returned IS NULL", (self._work(title)[0], singer)
+        ).fetchone()
+        return row and row[0]
+
+    def lend_programme(self, singer, titles, day):
+        """Lend one copy of each title, or nothing at all. Returns the ids of the loans; copies that the singer has already stay as they are."""
+        with self.conn:
+            return [self._open_loan(singer, title) or self._lend(singer, title, day) for title in titles]
+
+    def give_back(self, loan, day):
+        """The copy is on the shelf again. Returns whether there was such an open loan."""
+        with self.conn:
+            cursor = self.conn.execute("UPDATE loan SET returned = ? WHERE id = ? AND returned IS NULL", (day.isoformat(), loan))
+        return cursor.rowcount == 1
+
+    def scores_of(self, singer):
+        """The titles that the singer has at home, sorted."""
+        rows = self.conn.execute(
+            "SELECT title FROM loan JOIN work ON work.id = loan.work WHERE singer = ? AND returned IS NULL ORDER BY title", (singer,)
+        )
+        return [title for (title,) in rows]
+
+    def overdue(self, day):
+        """(singer, title) of the open loans that are more than six weeks old, sorted."""
+        return self.conn.execute(
+            "SELECT singer, title FROM loan JOIN work ON work.id = loan.work WHERE returned IS NULL AND lent < ? ORDER BY singer, title",
+            ((day - LOAN_PERIOD).isoformat(),),
+        ).fetchall()
+
+
+def open_library(path=":memory:"):
+    return Library(sqlite3.connect(path))
+=== partial/choir/library.py
+"""The sheet music of the choir, and who has it at home."""
+
+import sqlite3
+from datetime import timedelta
+
+from choir.schema import SCHEMA
+
+
+class NoCopyLeft(Exception):
+    """All copies of the work are lent."""
+
+
+class Library:
+    def __init__(self, conn):
+        self.conn = conn
+        conn.executescript(SCHEMA)
+
+    def add_work(self, title, composer, copies):
+        with self.conn:
+            self.conn.execute("INSERT INTO work (title, composer, copies) VALUES (?, ?, ?)", (title, composer, copies))
+
+    def _work(self, title):
+        row = self.conn.execute("SELECT id, copies FROM work WHERE title = ?", (title,)).fetchone()
+        if row is None:
+            raise KeyError(title)
+        return row
+
+    def copies_left(self, title):
+        """How many copies are on the shelf? Raises ``KeyError`` for an unknown title."""
+        work, copies = self._work(title)
+        lent = self.conn.execute("SELECT count(*) FROM loan WHERE work = ? AND returned IS NULL", (work,)).fetchone()[0]
+        return copies - lent
+
+    def lend(self, singer, title, day):
+        """Lend one copy and return the id of the loan. Raises ``KeyError`` or ``NoCopyLeft``."""
+        if self.copies_left(title) < 1:
+            raise NoCopyLeft(title)
+        with self.conn:
+            cursor = self.conn.execute(
+                "INSERT INTO loan (work, singer, lent) VALUES (?, ?, ?)", (self._work(title)[0], singer, day.isoformat())
+            )
+        return cursor.lastrowid
+
+    def lend_programme(self, singer, titles, day):
+        """Lend one copy of each title and return the ids of the loans."""
+        loans = []
+        with self.conn:
+            for title in titles:
+                row = self.conn.execute(
+                    "SELECT id FROM loan WHERE work = ? AND singer = ? AND returned IS NULL", (self._work(title)[0], singer)
+                ).fetchone()
+                loans.append(row[0] if row else self.lend(singer, title, day))
+        return loans
+
+    def give_back(self, loan, day):
+        """The copy is on the shelf again. Returns whether there was such an open loan."""
+        with self.conn:
+            cursor = self.conn.execute("UPDATE loan SET returned = ? WHERE id = ? AND returned IS NULL", (day.isoformat(), loan))
+        return cursor.rowcount == 1
+
+    def scores_of(self, singer):
+        """The titles that the singer has at home, sorted."""
+        rows = self.conn.execute(
+            "SELECT title FROM loan JOIN work ON work.id = loan.work WHERE singer = ? AND returned IS NULL ORDER BY title", (singer,)
+        )
+        return [title for (title,) in rows]
+
+    def overdue(self, day):
+        """(singer, title) of the loans that are more than six weeks old."""
+        limit = (day - timedelta(weeks=6)).isoformat()
+        return self.conn.execute(
+            "SELECT singer, title FROM loan JOIN work ON work.id = loan.work WHERE returned IS NULL AND lent < ? ORDER BY singer, title", (limit,)
+        ).fetchall()
+
+
+def open_library(path=":memory:"):
+    return Library(sqlite3.connect(path))

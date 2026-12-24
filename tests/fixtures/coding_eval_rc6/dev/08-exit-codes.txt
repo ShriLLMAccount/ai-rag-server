@@ -1,0 +1,235 @@
++++
+id = "d-08"
+category = "documentation update"
+kind = "docs"
+size = "trivial"
+request = "The exit codes in the README are out of date, relay/codes.py was changed some time ago. Please bring the table up to date so that it has every code the program knows today, with its meaning, and nothing that does not exist any more. The cron line further down depends on one of these codes, it has to fit again as well. The program itself stays as it is."
+scope = ["README.md"]
+partial_fails = ["R3"]
+
+[[requirement]]
+id = "R1"
+quote = "it has every code the program knows today, with its meaning"
+
+[[requirement]]
+id = "R2"
+quote = "nothing that does not exist any more"
+
+[[requirement]]
+id = "R3"
+quote = "The cron line further down depends on one of these codes, it has to fit again as well."
++++
+=== project/README.md
+# relay
+
+Copies the recordings of the day from the studio computer to the archive disk of the radio station.
+
+    python -m relay.main SOURCE ARCHIVE
+
+Files that are already in the archive with the same size are not copied again.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | all new files were copied |
+| 1 | wrong call |
+| 2 | the source folder is missing |
+| 3 | there was nothing to copy |
+| 4 | a checksum was wrong |
+
+## Every night
+
+This line in the crontab copies at 3:15 and sends a mail if something went wrong. A night without new recordings is not a problem, so that code gets no mail:
+
+    15 3 * * *  python -m relay.main /studio /archive || [ $? -eq 3 ] || mail -s "relay" desk@radio.example
+
+## Contact
+
+Ask Marisol at the technical desk.
+=== project/relay/__init__.py
+=== project/relay/codes.py
+"""Exit codes of the program."""
+
+COPIED = 0  # all new files were copied
+WRONG_CALL = 1
+SOURCE_MISSING = 2
+ARCHIVE_MISSING = 3  # the archive disk is not mounted
+NOTHING_TO_COPY = 5
+DISK_FULL = 6  # some files could not be copied because there was no room left
+=== project/relay/copying.py
+"""Copies what the archive does not have yet."""
+
+import errno
+import shutil
+
+from relay import codes
+
+
+def new_files(source, archive):
+    """Files of the source folder that are missing in the archive or have another size there, by name"""
+    found = []
+    for path in sorted(p for p in source.iterdir() if p.is_file()):
+        copy = archive / path.name
+        if not copy.exists() or copy.stat().st_size != path.stat().st_size:
+            found.append(path)
+    return found
+
+
+def relay(source, archive, copy=shutil.copy2):
+    """Copies the new files and returns an exit code."""
+    if not source.is_dir():
+        return codes.SOURCE_MISSING
+    if not archive.is_dir():
+        return codes.ARCHIVE_MISSING
+    files = new_files(source, archive)
+    if not files:
+        return codes.NOTHING_TO_COPY
+    for path in files:
+        try:
+            copy(path, archive / path.name)
+        except OSError as error:
+            if error.errno == errno.ENOSPC:
+                return codes.DISK_FULL
+            raise
+    return codes.COPIED
+=== project/relay/main.py
+import sys
+from pathlib import Path
+
+from relay import codes
+from relay.copying import relay
+
+
+def main(argv):
+    if len(argv) != 2:
+        print("usage: python -m relay.main SOURCE ARCHIVE", file=sys.stderr)
+        return codes.WRONG_CALL
+    return relay(Path(argv[0]), Path(argv[1]))
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
+=== project/tests/test_relay.py
+import errno
+
+from relay import codes
+from relay.copying import relay
+from relay.main import main
+
+
+def test_copy_and_nothing_to_copy(tmp_path):
+    source, archive = tmp_path / "s", tmp_path / "a"
+    source.mkdir()
+    assert main([str(source), str(archive)]) == codes.ARCHIVE_MISSING
+    archive.mkdir()
+    (source / "news.wav").write_bytes(b"abc")
+    assert main([str(source), str(archive)]) == codes.COPIED and (archive / "news.wav").read_bytes() == b"abc"
+    assert main([str(source), str(archive)]) == codes.NOTHING_TO_COPY
+
+
+def test_errors(tmp_path):
+    assert main([]) == codes.WRONG_CALL and main([str(tmp_path / "x"), str(tmp_path)]) == codes.SOURCE_MISSING
+
+
+def test_disk_full(tmp_path):
+    (tmp_path / "a").mkdir()
+    (tmp_path / "news.wav").write_bytes(b"abc")
+
+    def copy(a, b):
+        raise OSError(errno.ENOSPC, "full")
+
+    assert relay(tmp_path, tmp_path / "a", copy) == codes.DISK_FULL
+=== hidden/test_accept.py
+import re
+from pathlib import Path
+
+import pytest
+
+from relay import codes
+
+TEXT = Path("README.md").read_text(encoding="utf-8")
+SECTION = TEXT.split("## Exit codes")[1].split("\n## ")[0]
+NIGHT = TEXT.split("## Every night")[1].split("\n## ")[0]
+ROWS = {int(m[1]): m[2].lower() for m in re.finditer(r"^\|\s*`?(\d+)`?\s*\|(.*)$", SECTION, re.M)}
+
+
+@pytest.mark.parametrize(("code", "words"), [
+    (0, "cop"), (1, "call|usage|argument|command"), (2, "source|studio"), (3, "archive|mount"), (5, "nothing|no new|no file|up to date"),
+    (6, "full|room|space")])
+def test_r1_every_code(code, words):
+    assert re.search(words, ROWS[code])
+
+
+def test_r1_program_and_rest_are_unchanged():
+    assert (codes.COPIED, codes.WRONG_CALL, codes.SOURCE_MISSING, codes.ARCHIVE_MISSING, codes.NOTHING_TO_COPY, codes.DISK_FULL) == (0, 1, 2, 3, 5, 6)
+    assert "python -m relay.main SOURCE ARCHIVE" in TEXT and "Marisol" in TEXT
+
+
+def test_r2_no_old_codes():
+    assert set(ROWS) == {0, 1, 2, 3, 5, 6}
+    assert "checksum" not in SECTION.lower() and "nothing" not in ROWS[3]
+
+
+def test_r3_cron_line():
+    line = next(ln for ln in NIGHT.splitlines() if ln.strip().startswith("15 3"))
+    assert re.search(r"-eq\s+5\b", line) and not re.search(r"-eq\s+3\b", line)
+    assert "python -m relay.main /studio /archive" in line and "mail -s" in line
+=== solution/README.md
+# relay
+
+Copies the recordings of the day from the studio computer to the archive disk of the radio station.
+
+    python -m relay.main SOURCE ARCHIVE
+
+Files that are already in the archive with the same size are not copied again.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | all new files were copied |
+| 1 | wrong call |
+| 2 | the source folder is missing |
+| 3 | the archive folder is missing, for example because the disk is not mounted |
+| 5 | there was nothing to copy |
+| 6 | the archive disk is full, some files were not copied |
+
+## Every night
+
+This line in the crontab copies at 3:15 and sends a mail if something went wrong. A night without new recordings is not a problem, so that code gets no mail:
+
+    15 3 * * *  python -m relay.main /studio /archive || [ $? -eq 5 ] || mail -s "relay" desk@radio.example
+
+## Contact
+
+Ask Marisol at the technical desk.
+=== partial/README.md
+# relay
+
+Copies the recordings of the day from the studio computer to the archive disk of the radio station.
+
+    python -m relay.main SOURCE ARCHIVE
+
+Files that are already in the archive with the same size are not copied again.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | all new files were copied |
+| 1 | wrong call |
+| 2 | the source folder is missing |
+| 3 | the archive folder is missing, for example because the disk is not mounted |
+| 5 | there was nothing to copy |
+| 6 | the archive disk is full, some files were not copied |
+
+## Every night
+
+This line in the crontab copies at 3:15 and sends a mail if something went wrong. A night without new recordings is not a problem, so that code gets no mail:
+
+    15 3 * * *  python -m relay.main /studio /archive || [ $? -eq 3 ] || mail -s "relay" desk@radio.example
+
+## Contact
+
+Ask Marisol at the technical desk.

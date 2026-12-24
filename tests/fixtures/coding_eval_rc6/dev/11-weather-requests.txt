@@ -1,0 +1,288 @@
++++
+id = "d-11"
+category = "performance (number of calls)"
+kind = "performance"
+size = "small"
+request = """
+Our contract with the weather service counts requests, and `morning_mail` uses far too many: for a list of 60 places it makes 120 of them, one after the other. The service can answer for up to 20 places in one request (see `fetch_many` in almanac/service.py).
+
+- For n different places `morning_mail` may make n / 20 requests, rounded up, and not one more. So 1 to 20 places cost one request, 21 to 40 places two. The same limit holds for `bulletin` and for `frost_warnings` when they are called alone.
+- Many lists contain a place twice. It must not be looked up twice for that, but it still appears twice in the text.
+- Without any place there is no request at all.
+- The text of the mail does not change, neither the order nor the line for a place the service does not know.
+"""
+scope = ["almanac/bulletin.py", "almanac/service.py", "tests/test_bulletin.py"]
+partial_fails = ["R1"]
+
+[[requirement]]
+id = "R1"
+quote = "For n different places `morning_mail` may make n / 20 requests, rounded up, and not one more."
+
+[[requirement]]
+id = "R2"
+quote = "It must not be looked up twice for that, but it still appears twice in the text."
+
+[[requirement]]
+id = "R3"
+quote = "Without any place there is no request at all."
+
+[[requirement]]
+id = "R4"
+quote = "The text of the mail does not change, neither the order nor the line for a place the service does not know."
++++
+=== project/almanac/__init__.py
+=== project/almanac/service.py
+"""Client of the weather service. Every call of ``fetch`` and of ``fetch_many`` is one request that we have to pay for."""
+
+from dataclasses import dataclass
+
+MAX_PLACES = 20
+
+
+@dataclass(frozen=True)
+class Forecast:
+    low: int
+    high: int
+    sky: str
+
+
+class WeatherService:
+    def __init__(self, request):
+        """``request(names)`` sends one request and returns ``{name: (low, high, sky)}`` for the names that the service knows."""
+        self._request = request
+
+    def fetch(self, place):
+        """The forecast for one place, ``None`` if the service does not know it"""
+        return self.fetch_many([place]).get(place)
+
+    def fetch_many(self, places):
+        """``{place: Forecast}`` for 1 to 20 places. Places that the service does not know are missing in the result."""
+        if not 1 <= len(places) <= MAX_PLACES:
+            raise ValueError(f"1 to {MAX_PLACES} places in one request, not {len(places)}")
+        return {name: Forecast(*values) for name, values in self._request(list(places)).items()}
+=== project/almanac/bulletin.py
+"""The mail that the subscribers get every morning."""
+
+
+def bulletin(service, places):
+    """One line for each place, in the order of the list"""
+    lines = []
+    for place in places:
+        forecast = service.fetch(place)
+        if forecast is None:
+            lines.append(f"{place}: no forecast")
+        else:
+            lines.append(f"{place}: {forecast.low} to {forecast.high} degrees, {forecast.sky}")
+    return lines
+
+
+def frost_warnings(service, places):
+    """The places with a temperature below zero, each once, in alphabetical order"""
+    cold = set()
+    for place in places:
+        forecast = service.fetch(place)
+        if forecast is not None and forecast.low < 0:
+            cold.add(place)
+    return sorted(cold)
+
+
+def morning_mail(service, places):
+    lines = ["Good morning!", ""] + bulletin(service, places)
+    cold = frost_warnings(service, places)
+    if cold:
+        lines += ["", f"Frost: {', '.join(cold)}"]
+    return "\n".join(lines) + "\n"
+=== project/almanac/subscribers.py
+"""Who wants to know what?"""
+
+
+def read_places(text):
+    """The places of a subscriber, separated by commas or line ends"""
+    return [name.strip() for name in text.replace("\n", ",").split(",") if name.strip()]
+=== project/tests/test_bulletin.py
+import pytest
+
+from almanac.bulletin import bulletin, frost_warnings, morning_mail
+from almanac.service import WeatherService
+from almanac.subscribers import read_places
+
+WEATHER = {"Arnsee": (-3, 4, "snow"), "Birkfeld": (5, 11, "clouds"), "Clausthal": (-1, 2, "fog")}
+
+
+@pytest.fixture
+def service():
+    return WeatherService(lambda names: {n: WEATHER[n] for n in names if n in WEATHER})
+
+
+def test_lines(service):
+    assert bulletin(service, ["Birkfeld", "Nowhere"]) == ["Birkfeld: 5 to 11 degrees, clouds", "Nowhere: no forecast"]
+    assert frost_warnings(service, ["Clausthal", "Birkfeld", "Arnsee"]) == ["Arnsee", "Clausthal"]
+
+
+def test_mail(service):
+    assert morning_mail(service, read_places("Birkfeld, Arnsee")) == (
+        "Good morning!\n\nBirkfeld: 5 to 11 degrees, clouds\nArnsee: -3 to 4 degrees, snow\n\nFrost: Arnsee\n")
+
+
+def test_limit_of_the_service(service):
+    with pytest.raises(ValueError):
+        service.fetch_many([f"P{i}" for i in range(21)])
+=== hidden/test_accept.py
+import pytest
+
+from almanac.bulletin import bulletin, frost_warnings, morning_mail
+from almanac.service import WeatherService
+
+
+class Counter:
+    """Knows the places P0, P1, ... The temperature of place n is n % 7 - 2."""
+
+    def __init__(self):
+        self.requests = []
+
+    def __call__(self, names):
+        self.requests.append(list(names))
+        assert 1 <= len(names) <= 20
+        return {n: (int(n[1:]) % 7 - 2, 15, "sun") for n in names if n.startswith("P")}
+
+
+def places(n):
+    return [f"P{i}" for i in range(n)]
+
+
+@pytest.mark.parametrize(("n", "most"), [(1, 1), (20, 1), (21, 2), (40, 2), (45, 3), (60, 3)])
+def test_r1_requests_of_the_mail(n, most):
+    counter = Counter()
+    morning_mail(WeatherService(counter), places(n))
+    assert len(counter.requests) <= most
+
+
+@pytest.mark.parametrize("function", [bulletin, frost_warnings])
+def test_r1_requests_of_the_parts(function):
+    counter = Counter()
+    function(WeatherService(counter), places(41))
+    assert len(counter.requests) <= 3
+
+
+@pytest.mark.parametrize("function", [bulletin, frost_warnings])
+def test_r2_repeated_places(function):
+    counter = Counter()
+    result = function(WeatherService(counter), places(15) + places(15) + places(12))
+    asked = [name for names in counter.requests for name in names]
+    assert sorted(asked) == sorted(set(asked)) and len(counter.requests) == 1
+    assert len(result) == (42 if function is bulletin else 5)
+
+
+def test_r2_text_has_both():
+    lines = bulletin(WeatherService(Counter()), ["P1", "P2", "P1"])
+    assert lines == ["P1: -1 to 15 degrees, sun", "P2: 0 to 15 degrees, sun", "P1: -1 to 15 degrees, sun"]
+
+
+def test_r3_no_places():
+    counter = Counter()
+    service = WeatherService(counter)
+    assert morning_mail(service, []) == "Good morning!\n\n" and bulletin(service, []) == [] and frost_warnings(service, []) == []
+    assert counter.requests == []
+
+
+def test_r4_text():
+    names = ["P9", "Atlantis"] + places(30)[::-1]
+    expected = [f"{n}: no forecast" if n == "Atlantis" else f"{n}: {int(n[1:]) % 7 - 2} to 15 degrees, sun" for n in names]
+    cold = sorted(n for n in places(30) if int(n[1:]) % 7 < 2)
+    text = morning_mail(WeatherService(Counter()), names)
+    assert text == "\n".join(["Good morning!", "", *expected, "", f"Frost: {', '.join(cold)}"]) + "\n"
+
+
+def test_r4_nobody_known():
+    assert morning_mail(WeatherService(Counter()), ["Atlantis"]) == "Good morning!\n\nAtlantis: no forecast\n"
+=== solution/almanac/bulletin.py
+"""The mail that the subscribers get every morning."""
+
+from almanac.service import MAX_PLACES
+
+
+def _forecasts(service, places):
+    """``{place: Forecast}`` with as few requests as possible"""
+    names = list(dict.fromkeys(places))
+    found = {}
+    for start in range(0, len(names), MAX_PLACES):
+        found.update(service.fetch_many(names[start:start + MAX_PLACES]))
+    return found
+
+
+def _lines(forecasts, places):
+    lines = []
+    for place in places:
+        forecast = forecasts.get(place)
+        if forecast is None:
+            lines.append(f"{place}: no forecast")
+        else:
+            lines.append(f"{place}: {forecast.low} to {forecast.high} degrees, {forecast.sky}")
+    return lines
+
+
+def _cold(forecasts):
+    return sorted(place for place, forecast in forecasts.items() if forecast.low < 0)
+
+
+def bulletin(service, places):
+    """One line for each place, in the order of the list"""
+    return _lines(_forecasts(service, places), places)
+
+
+def frost_warnings(service, places):
+    """The places with a temperature below zero, each once, in alphabetical order"""
+    return _cold(_forecasts(service, places))
+
+
+def morning_mail(service, places):
+    forecasts = _forecasts(service, places)
+    lines = ["Good morning!", ""] + _lines(forecasts, places)
+    cold = _cold(forecasts)
+    if cold:
+        lines += ["", f"Frost: {', '.join(cold)}"]
+    return "\n".join(lines) + "\n"
+=== partial/almanac/bulletin.py
+"""The mail that the subscribers get every morning."""
+
+from almanac.service import MAX_PLACES
+
+
+def fetch_all(service, places):
+    names = sorted(set(places))
+    result = {}
+    for i in range(0, len(names), MAX_PLACES):
+        result.update(service.fetch_many(names[i:i + MAX_PLACES]))
+    return result
+
+
+def bulletin(service, places):
+    """One line for each place, in the order of the list"""
+    lines = []
+    forecasts = fetch_all(service, places)
+    for place in places:
+        forecast = forecasts.get(place)
+        if forecast is None:
+            lines.append(f"{place}: no forecast")
+        else:
+            lines.append(f"{place}: {forecast.low} to {forecast.high} degrees, {forecast.sky}")
+    return lines
+
+
+def frost_warnings(service, places):
+    """The places with a temperature below zero, each once, in alphabetical order"""
+    cold = set()
+    forecasts = fetch_all(service, places)
+    for place in places:
+        forecast = forecasts.get(place)
+        if forecast is not None and forecast.low < 0:
+            cold.add(place)
+    return sorted(cold)
+
+
+def morning_mail(service, places):
+    lines = ["Good morning!", ""] + bulletin(service, places)
+    cold = frost_warnings(service, places)
+    if cold:
+        lines += ["", f"Frost: {', '.join(cold)}"]
+    return "\n".join(lines) + "\n"

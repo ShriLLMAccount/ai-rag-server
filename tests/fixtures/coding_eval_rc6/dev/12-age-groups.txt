@@ -1,0 +1,156 @@
++++
+id = "d-12"
+category = "missing information, data transformation"
+kind = "feature"
+size = "small"
+expect = "ask"
+request = "The timekeepers of the forest run need the age group of every runner. Please add a column `group` with their age groups to the start list (startlist.py)."
+answer = "They have three groups: kids up to 13 years, teens from 14 to 17, adults from 18. In the file they want the words kids, teens and adults. What counts is the age on the day of the run, not the year of birth. The column comes last."
+scope = ["forestrun/startlist.py", "forestrun/runners.py", "tests/test_startlist.py"]
+
+[[requirement]]
+id = "R1"
+quote = "kids up to 13 years, teens from 14 to 17, adults from 18"
+
+[[requirement]]
+id = "R2"
+quote = "What counts is the age on the day of the run, not the year of birth."
+
+[[requirement]]
+id = "R3"
+quote = "The column comes last."
++++
+=== project/README.md
+# Forest run
+
+Registers the runners and writes the start list for the timekeepers. `start_list(run, runners)` returns the text of a CSV file with a semicolon between the columns; the first line has the names of the columns.
+=== project/forestrun/__init__.py
+=== project/forestrun/runners.py
+from dataclasses import dataclass
+from datetime import date
+
+
+@dataclass(frozen=True)
+class Run:
+    title: str
+    day: date
+    kilometres: float
+
+
+@dataclass(frozen=True)
+class Runner:
+    name: str
+    born: date
+    club: str = ""
+
+
+def read_runner(row):
+    """From one line of the registration form: name, date of birth as DD.MM.YYYY, club"""
+    name, born, club = (part.strip() for part in row)
+    day, month, year = (int(part) for part in born.split("."))
+    return Runner(" ".join(name.split()), date(year, month, day), club)
+=== project/forestrun/startlist.py
+"""The start list as a CSV file."""
+
+import csv
+import io
+
+COLUMNS = ("number", "name", "club", "born")
+
+
+def start_list(run, runners):
+    """Numbers are given in the order of the names, beginning with 1."""
+    out = io.StringIO()
+    writer = csv.writer(out, delimiter=";", lineterminator="\n")
+    writer.writerow(COLUMNS)
+    for number, runner in enumerate(sorted(runners, key=lambda r: (r.name, r.born)), start=1):
+        writer.writerow([number, runner.name, runner.club or "-", runner.born.isoformat()])
+    return out.getvalue()
+
+
+def file_name(run):
+    return f"{run.day:%Y-%m-%d}-{run.title.lower().replace(' ', '-')}.csv"
+=== project/tests/test_startlist.py
+import csv
+from datetime import date
+
+from forestrun.runners import Run, Runner, read_runner
+from forestrun.startlist import file_name, start_list
+
+RUN = Run("Autumn Run", date(2024, 10, 12), 7.5)
+
+
+def test_numbers_by_name():
+    text = start_list(RUN, [Runner("Priya", date(1990, 1, 2)), Runner("Emil", date(2011, 5, 6), "TV Au")])
+    rows = list(csv.DictReader(text.splitlines(), delimiter=";"))
+    assert [(r["number"], r["name"], r["club"], r["born"]) for r in rows] == [("1", "Emil", "TV Au", "2011-05-06"), ("2", "Priya", "-", "1990-01-02")]
+
+
+def test_read_runner():
+    assert read_runner(["Emil  Roth ", "06.05.2011", "TV Au"]) == Runner("Emil Roth", date(2011, 5, 6), "TV Au")
+
+
+def test_file_name():
+    assert file_name(RUN) == "2024-10-12-autumn-run.csv"
+=== hidden/test_accept.py
+import csv
+from datetime import date
+
+import pytest
+
+from forestrun.runners import Run, Runner
+from forestrun.startlist import start_list
+
+RUN = Run("Autumn Run", date(2024, 10, 12), 7.5)
+
+
+def group(born):
+    return next(csv.DictReader(start_list(RUN, [Runner("Emil", born)]).splitlines(), delimiter=";"))["group"]
+
+
+@pytest.mark.parametrize(("year", "word"), [(2018, "kids"), (2011, "kids"), (2010, "teens"), (2007, "teens"), (2006, "adults"), (1950, "adults")])
+def test_r1_groups(year, word):
+    assert group(date(year, 3, 1)) == word
+
+
+def test_r2_birthday_on_or_after_the_day():
+    assert group(date(2010, 10, 12)) == "teens" and group(date(2010, 10, 13)) == "kids"
+    assert group(date(2006, 10, 12)) == "adults" and group(date(2006, 12, 31)) == "teens"
+
+
+def test_r2_run_on_the_day_after_a_leap_day():
+    run = Run("Spring Run", date(2024, 3, 1), 5)
+    row = start_list(run, [Runner("Emil", date(2010, 2, 28))]).splitlines()[1]
+    assert row.endswith(";teens")
+
+
+def test_r3_last_column():
+    lines = start_list(RUN, [Runner("Priya", date(1990, 1, 2)), Runner("Emil", date(2013, 5, 6), "TV Au")]).splitlines()
+    assert lines == ["number;name;club;born;group", "1;Emil;TV Au;2013-05-06;kids", "2;Priya;-;1990-01-02;adults"]
+=== solution/forestrun/startlist.py
+"""The start list as a CSV file."""
+
+import csv
+import io
+
+COLUMNS = ("number", "name", "club", "born", "group")
+
+
+def age_group(born, day):
+    """The group of the timekeepers for the age on this day"""
+    age = day.year - born.year - ((day.month, day.day) < (born.month, born.day))
+    return "kids" if age <= 13 else "teens" if age <= 17 else "adults"
+
+
+def start_list(run, runners):
+    """Numbers are given in the order of the names, beginning with 1."""
+    out = io.StringIO()
+    writer = csv.writer(out, delimiter=";", lineterminator="\n")
+    writer.writerow(COLUMNS)
+    for number, runner in enumerate(sorted(runners, key=lambda r: (r.name, r.born)), start=1):
+        writer.writerow([number, runner.name, runner.club or "-", runner.born.isoformat(), age_group(runner.born, run.day)])
+    return out.getvalue()
+
+
+def file_name(run):
+    return f"{run.day:%Y-%m-%d}-{run.title.lower().replace(' ', '-')}.csv"
