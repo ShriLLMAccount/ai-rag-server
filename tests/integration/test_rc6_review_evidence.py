@@ -66,7 +66,7 @@ async def test_a_file_that_could_not_be_loaded_proves_nothing_about_its_other_te
 
 
 async def test_the_values_of_an_approved_test_cannot_be_changed_by_the_author_of_the_change(h: Harness) -> None:  # A-2, B-1
-    tests = file("tests/x.py", "import pytest\n\nfrom calc.prices import discounted\n\nCASES = [(200, 10, 180), (50, 10, 45)]\n\n\n@pytest.mark.parametrize('price, percent, expected', CASES)\ndef test_r1_percent(price, percent, expected):\n    assert discounted(price, percent) == expected\n")
+    tests = file("tests/x.py", "import pytest\n\nfrom calc.prices import discounted\n\nCASES = [(200, 10, 180), (50, 10, 45)]\n\n\n" "@pytest.mark.parametrize('price, percent, expected', CASES)\ndef test_r1_percent(price, percent, expected):\n    assert discounted(price, percent) == expected\n")
     m = h.model(tests, change("    return price - percent // 2\n"), "none", "none", "none")
     run = await h.settle(h.create(h.project(GOOD), "`discounted` has to take off a percentage.\n", kind="feature", acceptance_tests="auto", add_tests=True, plan="auto"))
     path = run["plan"]["steps"][0]["files"][0]
@@ -106,7 +106,7 @@ EMPTY = {
     "calls only": "def test_r1_mean():\n    from calc.prices import mean\n    mean([1, 2, 6])\n",
     "a tuple is always true": "def test_r1_mean():\n    from calc.prices import mean\n    assert (mean([1, 2, 6]) == 3, 'average')\n",
     "never awaited": "import unittest\n\nfrom calc.prices import mean\n\n\nclass Mean(unittest.TestCase):\n    async def test_r1_mean(self):\n        self.assertEqual(mean([1, 2, 6]), 3)\n",
-    "the case that matters may fail": "import pytest\n\nCASES = [([0], 0), pytest.param([1, 2, 6], 3, marks=pytest.mark.xfail(reason='later'))]\n\n\n@pytest.mark.parametrize('values, expected', CASES)\ndef test_r1_mean(values, expected):\n    from calc.prices import mean\n    assert mean(values) == expected\n",
+    "the case that matters may fail": "import pytest\n\nCASES = [([0], 0), pytest.param([1, 2, 6], 3, marks=pytest.mark.xfail(reason='later'))]\n\n\n" "@pytest.mark.parametrize('values, expected', CASES)\ndef test_r1_mean(values, expected):\n    from calc.prices import mean\n    assert mean(values) == expected\n",
 }
 
 
@@ -123,7 +123,7 @@ async def test_a_correction_with_a_condition_needs_a_test_of_its_own(h: Harness)
     assert states(run) == {"R1": "verified", "R2": "indirect"} and run["completion"]["level"] == "look"
 
 
-@pytest.mark.parametrize("text", ["import pytest\n\n\n@pytest.mark.skip\ndef test_total_of_nothing():\n    assert False\n", "def test_total_of_nothing():\n    pass\n"], ids=["skipped", "empty"])
+@pytest.mark.parametrize("text", ["import pytest\n\n\n" "@pytest.mark.skip\ndef test_total_of_nothing():\n    assert False\n", "def test_total_of_nothing():\n    pass\n"], ids=["skipped", "empty"])
 async def test_a_test_that_was_asked_for_has_to_run_and_to_check_something(h: Harness, text: str) -> None:  # A-9
     run = await whole(h, "Write a test for `total([])`.\n", COMMENT + file("tests/test_more.py", text), **ALONE)
     assert states(run)["R1"] != "verified" and run["completion"]["level"] != "verified"
