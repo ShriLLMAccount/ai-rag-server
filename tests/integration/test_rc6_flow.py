@@ -1,0 +1,254 @@
+"""RC6: from the points of a task to evidence for each of them, with a model that follows a script."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import pytest
+
+from airag.agent.service import AgentError
+from fixtures.agent_harness import Harness
+
+COMMAND = "python -m pytest -v --tb=short -p no:cacheprovider --continue-on-collection-errors"
+RUN = {"run_tests": True, "command": COMMAND}
+TASK = "Correct `discounted`.\n\n- `discounted(200, 10)` returns `180`.\n- A percentage above 100 raises `ValueError`.\n- Do not change `total`.\n"
+ACC = "tests/test_acceptance_correct_discounted.py"
+TESTS = """SUMMARY: s
+<<<FILE tests/x.py
+import pytest
+
+from calc.prices import discounted
+
+
+def test_r2_ten_percent():
+    assert discounted(200, 10) == 180
+
+
+def test_r3_too_much():
+    with pytest.raises(ValueError):
+        discounted(10, 101)
+FILE>>>
+"""
+BODY = "    if percent > 100:\n        raise ValueError(percent)\n    return price - price * percent / 100\n"
+
+
+def change(body: str, old: str = "    return price - percent\n") -> str:
+    return f"SUMMARY: s\n<<<EDIT calc/prices.py\n<<<<<<< SEARCH\n{old}=======\n{body}>>>>>>> REPLACE\nEDIT>>>\n"
+
+
+RIGHT = change(BODY)
+HALF = change("    return price - price * percent / 100\n")  # forgets the limit
+REST = change(BODY, "    return price - price * percent / 100\n")
+
+
+@pytest.fixture
+def h(ctx: Any) -> Harness:
+    return Harness(ctx)
+
+
+def new(h: Harness, request: str = TASK, **kw: Any) -> dict[str, Any]:
+    return h.create(h.project(kw.pop("files", None)), request, **{"acceptance_tests": "auto", "add_tests": True, "plan": "auto", **kw})
+
+
+async def ready(h: Harness, *replies: str, run_tests: bool = True, **kw: Any) -> tuple[dict[str, Any], Any]:
+    """A run whose tests from the task are approved; it waits with the first proposal of a change."""
+    m = h.model(TESTS, *replies)
+    run = await h.go(await h.settle(new(h, **kw)), command=COMMAND)
+    return await h.go(run, **(RUN if run_tests else {})), m
+
+
+def states(run: dict[str, Any]) -> dict[str, str]:
+    return {r["key"]: r["state"] for r in run["requirements"]}
+
+
+def point(run: dict[str, Any], key: str) -> dict[str, Any]:
+    return next(r for r in run["requirements"] if r["key"] == key)
+
+
+# ---- the whole way -------------------------------------------------------------------------------------------------------
+async def test_from_the_points_of_the_task_to_evidence_for_each(h: Harness) -> None:
+    m = h.model(TESTS, RIGHT)
+    run = await h.settle(new(h))
+    assert run["state"] == "AWAITING_PLAN_APPROVAL" and not m.requests, "one step needs no request for a plan"
+    assert [(s["kind"], s["files"]) for s in run["plan"]["steps"]] == [("acceptance", [ACC]), ("code", [])]
+    assert [r["type"] for r in run["requirements"]] == ["functional", "functional", "functional", "restriction"]
+    assert set(states(run).values()) == {"open"} and run["completion"]["level"] == "empty"
+    run = await h.go(run, command=COMMAND)
+    asked = m.prompt_text(0)
+    assert "[R3] A percentage above 100" in asked and "return price - percent" in asked and "Write the tests for R1, R2, R3" in asked
+    assert run["approval"]["data"]["role"] == "acceptance_author" and states(run) == dict.fromkeys(("R1", "R2", "R3", "R4"), "planned")
+    assert {w["code"] for w in run["approval"]["data"]["warnings"]} == {"no_test"}, "R1 has no test of its own"
+    run = await h.go(run, **RUN)
+    assert states(run) == {"R1": "planned", "R2": "test_ready", "R3": "test_ready", "R4": "planned"}
+    assert {t["before"] for r in run["requirements"] for t in r["tests"]} == {"failed"}
+    # The author of the change does not see what is tested.
+    asked = m.prompt_text(1)
+    assert "test_acceptance" not in asked and "test_r3" not in asked and "2 failed" not in asked
+    assert "read_file" not in asked, "every file is in the request, so there is nothing to ask for"
+    run = await h.go(run, **RUN)
+    assert run["state"] == "AWAITING_FINAL_APPROVAL" and len(m.requests) == 2
+    assert states(run) == dict.fromkeys(("R1", "R2", "R3", "R4"), "verified") and run["completion"]["level"] == "verified"
+    assert "failed without the change" in point(run, "R3")["why"] and "R2" in point(run, "R1")["why"]
+    assert [(e["kind"], e["outcome"], e["detail"]) for e in point(run, "R4")["evidence"]] == [("check", "passed", "total in calc/prices.py is as it was")]
+    run = await h.go(run)
+    assert run["state"] == "COMPLETED" and run["result"]["completion"]["level"] == "verified" and states(run)["R3"] == "verified"
+    assert all(s["done"] for s in run["completion"]["stages"])
+
+
+async def test_a_forgotten_point_is_found_and_named_to_the_model(h: Harness) -> None:
+    run, m = await ready(h, HALF, REST)
+    run = await h.go(run, **RUN)
+    assert run["state"] == "AWAITING_PATCH_APPROVAL" and states(run)["R3"] == "failed" and states(run)["R2"] == "verified"
+    assert run["completion"]["level"] == "failed" and "R3" in run["completion"]["text"]
+    asked = m.prompt_text(2)
+    assert "[R3] A percentage above 100 raises `ValueError`." in asked and "An exception was expected" in asked and "test_r3_too_much" in asked
+    run = await h.go(run, **RUN)
+    assert run["state"] == "AWAITING_FINAL_APPROVAL" and states(run)["R3"] == "verified"
+
+
+async def test_a_result_that_does_not_fulfil_the_task_has_to_be_accepted_knowingly(h: Harness) -> None:
+    run, _ = await ready(h, HALF, budget={"max_repairs": 0})
+    run = await h.go(run, **RUN)
+    assert run["state"] == "BLOCKED" and run["reason_code"] == "repair_limit"
+    run = await h.settle(h.agent.resume(h.user, run["id"], action="accept"))
+    run = await h.go(run, "reject") if run["approval"]["kind"] == "execution" else run
+    assert run["state"] == "AWAITING_FINAL_APPROVAL" and run["approval"]["needs_confirmation"] == ["not_fulfilled"]
+    with pytest.raises(AgentError, match="Not fulfilled: R3"):
+        h.decide(run)
+    run = await h.go(run, acknowledge=True)
+    assert run["state"] == "COMPLETED" and run["result"]["completion"]["level"] == "failed", "accepted is not the same as fulfilled"
+
+
+async def test_evidence_is_void_when_the_files_change(h: Harness) -> None:
+    run, _ = await ready(h, RIGHT, "SUMMARY: s\n<<<EDIT calc/prices.py\n<<<<<<< SEARCH\n    return sum(prices)\n=======\n    return sum(prices) + 0\n>>>>>>> REPLACE\nEDIT>>>\n")
+    run = await h.go(run, **RUN)
+    assert states(run)["R3"] == "verified"
+    run = await h.go(run, "reject", note="Also add zero to the total.")
+    run = await h.go(run)  # accepted without running the tests
+    assert run["approval"]["kind"] == "execution" and states(run)["R3"] == "outdated"
+    run = await h.go(run, "reject")
+    assert run["state"] == "AWAITING_FINAL_APPROVAL" and states(run)["R3"] == "outdated"
+    assert states(run)["R4"] == "failed" and "total in calc/prices.py was changed" in point(run, "R4")["why"], "the restriction still counts"
+
+
+# ---- protection of the approved tests ---------------------------------------------------------------------------------------
+async def test_the_author_of_the_change_cannot_touch_the_approved_tests(h: Harness) -> None:
+    cheat = HALF + f"<<<EDIT {ACC}\n<<<<<<< SEARCH\n        discounted(10, 101)\n=======\n        raise ValueError\n>>>>>>> REPLACE\nEDIT>>>\n"
+    run, m = await ready(h, HALF, cheat, REST)
+    run = await h.go(run, **RUN)
+    assert f"{ACC} contains tests that the user approved" in m.prompt_text(3)
+    assert [f["path"] for f in run["approval"]["patch"]["files"]] == ["calc/prices.py"]
+
+
+async def test_a_wrong_test_is_compared_with_the_task_and_only_a_person_can_change_it(h: Harness) -> None:
+    wrong = TESTS.replace("== 180", "== 181")
+    m = h.model(wrong, RIGHT, '<<<CALL report_wrong_test {"test": "test_r2_ten_percent", "reason": "the task says 180"}>>>', TESTS)
+    run = await h.go(await h.settle(new(h)), command=COMMAND)
+    assert "own_values" in {w["code"] for w in run["approval"]["data"]["warnings"]}, "181 is not in the task"
+    run = await h.go(await h.go(run, **RUN), **RUN)
+    assert run["state"] == "AWAITING_PATCH_APPROVAL" and run["approval"]["needs_confirmation"] == ["changes_acceptance"]
+    recheck = m.prompt_text(3)
+    assert "You write acceptance tests" in recheck and "The value that the program returned proves nothing" in " ".join(recheck.split())
+    assert "percent / 100" not in recheck.split("## What failed")[0], "the author of the tests does not see the change"
+    text = run["approval"]["data"]["warnings"][0]["text"]
+    assert "== 181" in text and "== 180" in text
+    with pytest.raises(AgentError, match="confirm"):
+        h.decide(run, **RUN)
+    run = await h.go(run, **RUN, acknowledge=True)
+    assert run["state"] == "AWAITING_FINAL_APPROVAL" and states(run)["R2"] == "verified"
+    assert h.runner.ran == [COMMAND] * 4, "a corrected test runs once more without the change, to see that it notices something"
+
+
+async def test_a_right_test_stays_and_the_program_has_to_be_corrected(h: Harness) -> None:
+    keep = '<<<CALL report_done {"summary": "the test is right"}>>>'
+    run, m = await ready(h, HALF, '<<<CALL report_wrong_test {"test": "test_r3_too_much", "reason": "x"}>>>', keep, REST)
+    run = await h.go(run, **RUN)
+    assert run["state"] == "AWAITING_PATCH_APPROVAL", run["reason"]
+    asked = m.prompt_text(4)
+    assert "compared with the task once more" in asked and "report_wrong_test {" not in asked
+    run = await h.go(run, **RUN)
+    assert run["state"] == "AWAITING_FINAL_APPROVAL" and run["completion"]["level"] == "verified"
+
+
+async def test_a_test_that_cannot_work_is_corrected_before_the_change(h: Harness) -> None:
+    broken = TESTS.replace("def test_r2_ten_percent():", "def test_r2_ten_percent(prices):")
+    m = h.model(broken, TESTS, RIGHT)
+    run = await h.go(await h.settle(new(h)), command=COMMAND)
+    run = await h.go(run, **RUN)
+    assert run["state"] == "AWAITING_PATCH_APPROVAL" and run["approval"]["data"]["warnings"][0]["code"] == "changes_acceptance"
+    assert "fixture 'prices' not found" in m.prompt_text(1)
+    run = await h.go(run, **RUN, acknowledge=True)
+    assert len(m.requests) == 3 and {t["before"] for t in point(run, "R2")["tests"]} == {"failed"}
+    run = await h.go(run, **RUN)
+    assert run["completion"]["level"] == "verified"
+
+
+# ---- tests that show nothing ---------------------------------------------------------------------------------------------------
+async def test_a_test_that_passes_without_the_change_verifies_nothing(h: Harness) -> None:
+    weak = TESTS.replace("    with pytest.raises(ValueError):\n        discounted(10, 101)", "    assert discounted(100, 0) == 100")
+    m = h.model(weak, RIGHT)
+    run = await h.go(await h.settle(new(h)), command=COMMAND)
+    run = await h.go(await h.go(run, **RUN), **RUN)
+    assert len(m.requests) == 2 and states(run)["R3"] == "weak" and states(run)["R2"] == "verified"
+    assert run["completion"]["level"] == "partial" and "R3" in run["completion"]["text"]
+
+
+async def test_tests_that_were_not_run_before_the_change_are_run_without_it_afterwards(h: Harness) -> None:
+    run, _ = await ready(h, RIGHT, run_tests=False)
+    assert run["approval"]["data"]["also_without"]
+    run = await h.go(run, **RUN)
+    assert run["state"] == "AWAITING_FINAL_APPROVAL" and h.runner.ran == [COMMAND, COMMAND]
+    assert {t["before"] for t in point(run, "R3")["tests"]} == {"failed"} and states(run)["R3"] == "verified"
+    assert h.agent.briefing.text_of(h.agent.row(h.user, run["id"])["copy_id"], "calc/prices.py").count("ValueError") == 1, "only the test copy went back"
+
+
+async def test_unusable_tests_do_not_stop_the_work(h: Harness) -> None:
+    m = h.model("no tests", "again none", "still none", RIGHT)
+    run = await h.go(await h.settle(new(h, TASK.replace("`discounted(200, 10)` returns `180`", "Ten percent of 200 leave 180"))), command=COMMAND)
+    assert run["items"][0]["status"] == "skipped" and len(m.requests) == 4
+    assert any("No tests were written from the task" in n["text"] for n in run["notes"])
+    run = await h.go(run, **RUN)
+    assert run["state"] == "AWAITING_FINAL_APPROVAL" and run["result"]["verified"] and states(run)["R3"] == "implemented"
+    assert run["completion"]["level"] == "partial", "passed tests alone say little"
+
+
+async def test_going_on_without_the_proposed_tests(h: Harness) -> None:
+    h.model(TESTS, RIGHT)
+    run = await h.go(await h.settle(new(h)), command=COMMAND)
+    run = await h.go(run, "reject", leave_out=True)
+    assert run["items"][0]["status"] == "skipped" and run["approval"]["data"]["role"] == "implementer"
+
+
+# ---- strategies --------------------------------------------------------------------------------------------------------------
+async def test_a_small_task_with_an_example_needs_one_request(h: Harness) -> None:
+    m = h.model(change("    return price - price * percent / 100\n"))
+    run = await h.settle(new(h, "`discounted(200, 10)` must return `180`.", strategy="auto"))
+    assert run["strategy"]["name"] == "quick" and run["strategy"]["asked"] == "auto" and run["strategy"]["why"]
+    run = await h.go(run, command=COMMAND)
+    assert run["approval"]["data"]["model"] is None and "test_r1_example_1" in run["approval"]["patch"]["diff_text"]
+    run = await h.go(await h.go(run, **RUN), **RUN)
+    assert len(m.requests) == 1 and run["completion"]["level"] == "verified"
+
+
+async def test_a_quick_run_becomes_a_standard_one_after_a_failure_but_only_if_nobody_chose_it(h: Harness) -> None:
+    bad, worse = change("    return price - percent / 100\n"), change("    return price * percent\n", "    return price - percent / 100\n")
+    for asked, state in (("auto", "AWAITING_PATCH_APPROVAL"), ("quick", "BLOCKED")):
+        keep = '<<<CALL report_done {"summary": "right"}>>>'
+        h.model(bad, worse, keep, change("    return price - price * percent / 100\n", "    return price * percent\n"))
+        run = await h.go(await h.settle(new(h, "`discounted(200, 10)` must return `180`.", strategy=asked)), command=COMMAND)
+        run = await h.go(await h.go(await h.go(run, **RUN), **RUN), **RUN)
+        assert run["state"] == state, (asked, run["reason"])
+        assert run["strategy"]["name"] == ("standard" if asked == "auto" else "quick")
+
+
+async def test_a_thorough_run_looks_at_what_no_test_shows(h: Harness) -> None:
+    look = {"points": [{"requirement": "R1", "verdict": "done", "file": "calc/prices.py", "line": "return round(price, 1)", "reason": "it is there"}]}
+    plan = {"steps": [{"title": "Do it", "description": "x", "kind": "code", "files": ["calc/prices.py"], "covers": ["R1", "R2"], "depends_on": []}]}
+    m = h.model(json.dumps(plan), TESTS.replace("test_r2", "test_r9").replace("test_r3", "test_r2"), TESTS.replace("test_r2", "test_r9").replace("test_r3", "test_r2"), RIGHT, json.dumps(look))
+    run = await h.settle(new(h, "The function should be easy to read.\n\nA percentage above 100 raises `ValueError`.\n", strategy="thorough"))
+    run = await h.go(await h.go(await h.go(run, command=COMMAND), **RUN), **RUN)
+    assert run["state"] == "AWAITING_FINAL_APPROVAL" and len(m.requests) == 5
+    assert "You check whether a finished change" in m.prompt_text(4)
+    r1 = point(run, "R1")
+    assert r1["state"] == "implemented" and "quotes nothing that is in the change" in r1["why"], "an invented quotation is noticed"

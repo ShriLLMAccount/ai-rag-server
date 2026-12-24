@@ -20,7 +20,9 @@ def world(app_ctx: Any) -> tuple[Any, Any, dict[str, Any], str]:
         assert (
             client.put(f"/api/projects/{pid}/files/content", json={"path": path, "content": text}).status_code == 200
         )
-    return client, ctx, {"request": "discounted(200, 10) must be 180.", "kind": "bugfix"}, pid
+    return client, ctx, {
+        "request": "discounted(200, 10) must be 180.", "kind": "bugfix", "strategy": "standard", "plan": "always", "acceptance_tests": "never"
+    }, pid
 
 
 def drive(client: Any, ctx: Any, rid: str) -> dict[str, Any]:

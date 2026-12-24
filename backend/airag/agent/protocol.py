@@ -141,6 +141,13 @@ TOOLS: dict[str, Tool] = {
             ("summary",),
             "end",
         ),
+        Tool(
+            "report_wrong_test",
+            "Say that a test demands something that contradicts the task. The test is then compared with the task again.",
+            {"test": _s("name of the test"), "reason": _s("which words of the task it contradicts", 1000)},
+            ("test", "reason"),
+            "end",
+        ),
     )
 }
 

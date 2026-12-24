@@ -1,0 +1,278 @@
+"""Writes the tests that belong to the task, before the change and in requests of their own.
+
+The author gets the task and the code as it was. It never sees a plan, a proposed change or what the author of the change said, and the
+author of the change does not see these tests until one of them fails. Both can be the same model: then a common misunderstanding
+is still possible, and the result says so.
+"""
+
+from __future__ import annotations
+
+import ast
+import re
+from typing import TYPE_CHECKING, Any
+
+from ..db import dumps, loads, now
+from . import acceptance, examples, prompts, proposal
+from .context import ContextTooSmall, build
+from .protocol import Answer, parse_answer, strip_thinking
+from .repomap import Graph
+from .requirements import TESTABLE
+from .states import State, event, transition
+from .testing import Result
+
+if TYPE_CHECKING:
+    from .engine import Engine
+
+ATTEMPTS = 3
+_BLOCK = re.compile(r"^```(?:python|py)?[ \t]*\n(.*?)^```[ \t]*$", re.S | re.M)
+
+
+class _Everything(set):  # type: ignore[type-arg]
+    """The names of a module that imports with a star: nobody can tell from its text."""
+
+    def __contains__(self, _: object) -> bool:
+        return True
+
+
+class Modules:
+    """Python modules of a project by the names under which its tests can import them."""
+
+    def __init__(self, e: Engine, run: dict[str, Any], graph: Graph) -> None:
+        self.e, self.run, self.graph = e, run, graph
+        self.roots = ["", "src/"]
+        self.imported: set[str] = set()
+        for r in e.db.query("SELECT path, imports_json FROM repo_files WHERE project_id=? AND language='python'", (run["copy_id"],)):
+            for name in loads(r["imports_json"], []):
+                self.imported.add(name.lstrip("/").split(".")[0])
+                if graph.role.get(r["path"]) != "test" or name.startswith("/") or not (at := graph._resolve(r["path"], name)):
+                    continue
+                plain = at.removesuffix(".py").removesuffix("/__init__")
+                for cut in (name.replace(".", "/"), name.rpartition(".")[0].replace(".", "/")):
+                    if cut and plain.endswith(cut) and (root := plain[: -len(cut)]) not in self.roots and (not root or root.endswith("/")):
+                        self.roots.insert(0, root)
+
+    def path_of(self, module: str) -> str:
+        rel = module.replace(".", "/")
+        return next((p for root in self.roots for p in (f"{root}{rel}.py", f"{root}{rel}/__init__.py") if p in self.graph.role), "")
+
+    def defined(self, module: str) -> set[str] | None:
+        path, rel = self.path_of(module), module.replace(".", "/")
+        inside = {p[len(f"{root}{rel}/") :].split("/")[0].removesuffix(".py") for root in self.roots for p in self.graph.role if p.startswith(f"{root}{rel}/")}
+        if not path:
+            return inside or None
+        return _names(self.e.briefing.original(self.run, path) or "") | inside
+
+    def name_of(self, path: str) -> str:
+        """The module name of a file; the longest root that fits gives the shortest name."""
+        root = max((r for r in self.roots if path.startswith(r)), key=len, default="")
+        return path[len(root) :].removesuffix(".py").removesuffix("/__init__").replace("/", ".")
+
+    def of_function(self, name: str, task: str) -> str:
+        """For an example: where a function is, if that is certain. A function that does not exist yet belongs into the only file that the task names."""
+        if found := self.e.repo.locate(self.run["copy_id"], name):
+            return self.name_of(found[0]) if "." not in found[1] else ""
+        if "." in name or self.e.repo.find_symbol(self.run["copy_id"], name, 1):
+            return ""
+        named = [p for p, r in self.graph.role.items() if r == "source" and p.endswith(".py") and p in task]
+        return self.name_of(named[0]) if len(named) == 1 else ""
+
+
+def _names(text: str) -> set[str]:
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return _Everything()
+    out: set[str] = set()
+    todo = list(tree.body)
+    while todo:
+        n = todo.pop()
+        if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            out.add(n.name)
+        elif isinstance(n, ast.Import | ast.ImportFrom):
+            if any(a.name == "*" for a in n.names):
+                return _Everything()
+            out |= {(a.asname or a.name).split(".")[0] for a in n.names}
+        elif isinstance(n, ast.Assign | ast.AnnAssign | ast.AugAssign):
+            for t in n.targets if isinstance(n, ast.Assign) else [n.target]:
+                out |= {x.id for x in ast.walk(t) if isinstance(x, ast.Name)}
+        else:
+            todo += [x for x in ast.iter_child_nodes(n) if isinstance(x, ast.stmt)] + [y for h in getattr(n, "handlers", []) for y in h.body]
+    return out
+
+
+class AcceptanceAuthor:
+    def keys(self, e: Engine, run: dict[str, Any]) -> list[str]:
+        return [r["key"] for r in e.req.active(run["id"]) if r["type"] in TESTABLE]
+
+    def examples(self, e: Engine, run: dict[str, Any], modules: Modules) -> str:
+        """Tests that the application makes from literal examples in the task."""
+        task = f"{run['request_text']}\n{run['spec_text']}"
+        rows = [(r["key"], r["text"]) for r in e.req.active(run["id"]) if r["type"] in TESTABLE]
+        return examples.tests(rows, lambda name: modules.of_function(name, task))
+
+    # -- before the change -------------------------------------------------------------------------------------------------
+    async def write(self, e: Engine, run: dict[str, Any], item: dict[str, Any], strategy: dict[str, Any]) -> None:
+        path, keys = loads(item["files_json"], [])[0], self.keys(e, run)
+        graph = e.repo.graph(run["copy_id"])
+        modules = Modules(e, run, graph)
+        given = self.examples(e, run, modules)
+        text, why, answer = "", [], None
+        if strategy.get("tests") == "written" and keys:
+            text, why, answer = await self._ask(e, run, item, path, keys, graph, modules, strategy)
+        if given:
+            there = " ".join(text.split())  # an example that the author tests as well is not needed twice
+            blocks = [b.strip("\n") for b in re.split(r"\n\n(?=def test_)", given)]
+            more = "\n\n\n".join(b for b in blocks if (last := " ".join(b.split("\n")[-1].split())) not in there or "raise" in last)
+            if text:
+                text = f"{text.rstrip()}\n\n\n{more}" if more else text
+            else:
+                text = f'"""Examples that the task gives, taken over word for word."""\n\n\n{more}'
+        if not text:
+            self._without(e, run, item, "; ".join(why) or "the task has no example that can be tested as it is")
+            return
+        self._propose(e, run, item, path, text.rstrip() + "\n", keys, answer)
+
+    async def _ask(
+        self, e: Engine, run: dict[str, Any], item: dict[str, Any], path: str, keys: list[str], graph: Graph, modules: Modules, strategy: dict[str, Any]
+    ) -> tuple[str, list[str], Answer | None]:
+        """The text of the test file, or nothing and the reasons."""
+        opts = loads(run["options_json"], {})
+        room, answer = e.window(run, "acceptance_author")
+        system = prompts.acceptance_system(path, pytest=not self._unittest(e, run, graph))
+        rows = {r["key"]: r for r in e.req.active(run["id"])}
+        task = "\n".join([run["request_text"], run["spec_text"], *(r["text"] for r in rows.values())])
+        need = [k for k in keys if rows[k]["type"] != "compatibility" and rows[k]["priority"] == "must"]
+        shrink, talk, why = 1.0, [], []
+        best: tuple[str, Answer] | None = None
+        for n in range(ATTEMPTS):
+            size = int(room * shrink) - prompts.tokens(system)
+            try:
+                built = build(e.briefing.for_acceptance(run, opts, item, size, keys=keys), size - sum(prompts.tokens(m["content"]) for m in talk))
+                said, finish = await e.ask(
+                    run,
+                    "acceptance_author",
+                    [{"role": "system", "content": system}, {"role": "user", "content": built.text}, *talk],
+                    answer_tokens=answer,
+                    context={**built.manifest(), "turn": n + 1},
+                    temperature=0.1 if n < 2 else 0.4,
+                )
+            except ContextTooSmall as exc:
+                if shrink < 0.4:
+                    return best[0] if best else "", [exc.message], best[1] if best else None
+                shrink, talk = shrink * 0.6, []
+                continue
+            ans = parse_answer(said, known_paths={path}, finish_reason=finish)
+            text, why = self._text(said, ans, path)
+            if text:
+                text, dropped = acceptance.prune(text, set(rows))
+                why = acceptance.problems(path, text, list(rows.values()), task=task, defined=modules.defined, imported=modules.imported)
+                ans.recovered += [f"left out: {d}" for d in dropped]
+            if text and not why:
+                if best is None or len({k for t in acceptance.read_tests(text) for k in t.keys}) >= len({k for t in acceptance.read_tests(best[0]) for k in t.keys}):
+                    best = text, ans
+                have = {k for t in acceptance.read_tests(best[0]) for k in t.keys}
+                missing = [k for k in need if k not in have]
+                if not missing or not strategy.get("second_try") or n:
+                    return best[0], [], best[1]
+                reply = f"There is no test for {', '.join(missing)}. Send the complete file again with tests for these requirements added."
+            else:
+                if best is not None:
+                    return best[0], [], best[1]
+                if run["id"] not in e.replayed:
+                    event(e.db, run["id"], "answer_refused", "; ".join(why)[:600], role="acceptance_author")
+                reply = f"This file cannot be used: {'; '.join(why)}. Send the complete corrected file again."
+            talk = [{"role": "assistant", "content": e._said(said)}, {"role": "user", "content": reply}] if n == 0 else []
+        return "", why, None
+
+    @staticmethod
+    def _text(said: str, ans: Answer, path: str) -> tuple[str, list[str]]:
+        if ans.truncated:
+            return "", ["the answer was cut off; write fewer and shorter tests"]
+        files = [c for c in ans.changes if c["action"] == "write" and str(c["path"]).endswith(".py")]
+        found = next((c["content"] for c in files if c["path"] == path), "") or (files[0]["content"] if files else "")
+        if not found:
+            blocks = [b for b in _BLOCK.findall(strip_thinking(said)) if "def test" in b]
+            found = max(blocks, key=len, default="")
+        if not found.strip():
+            return "", ["it contains no test file in the required format"]
+        return found, []
+
+    @staticmethod
+    def _unittest(e: Engine, run: dict[str, Any], graph: Graph) -> bool:
+        """The command decides: a plain function is not found by unittest."""
+        return "unittest" in e.offered_command(run, loads(run["options_json"], {}))
+
+    def _without(self, e: Engine, run: dict[str, Any], item: dict[str, Any], why: str) -> None:
+        with e.db.tx():
+            e.note(run, "decision", "app", f"No tests were written from the task before the change: {why}. Its requirements stay unverified unless other tests show them.")
+            e.db.execute("UPDATE agent_items SET status='skipped', evidence_json=?, updated_at=? WHERE id=?", (dumps({"why": why[:1000]}), now(), item["id"]))
+            transition(e.db, run, State.READY, reason="no tests from the task", item_id=None)
+
+    def _propose(self, e: Engine, run: dict[str, Any], item: dict[str, Any], path: str, text: str, keys: list[str], answer: Answer | None) -> None:
+        opts, limits = loads(run["options_json"], {}), loads(run["budget_json"], {})
+        checked = proposal.check([{"path": path, "action": "write", "content": text}], lambda p: e.patches.current_text(run["copy_id"], p), e._bounds(opts, limits))
+        if checked.errors:
+            self._without(e, run, item, "; ".join(checked.errors))
+            return
+        rows = {r["key"]: r for r in e.req.active(run["id"])}
+        task = "\n".join([run["request_text"], run["spec_text"], *(r["text"] for r in rows.values())])
+        found = acceptance.read_tests(text, task)
+        have = {k for t in found for k in t.keys}
+        checked.warnings = [w for w in checked.warnings if w["code"] == "secret"]
+        for k in keys:
+            mine = [t.source for t in found if k in t.keys]
+            if not mine and rows[k]["type"] != "compatibility":
+                checked.warn("no_test", f"{k} has no test: {' '.join(rows[k]['text'].split())[:160]}")
+            elif mine and (gaps := acceptance.gaps(rows[k]["text"], mine)):
+                checked.warn("gap", f"{k}: no test looks at {', '.join(gaps[:5])}")
+        if worked_out := [f"{t.name} ({', '.join(t.values[:3])})" for t in found if t.values]:
+            checked.warn("own_values", f"expected values that the task does not contain word for word, please work them out: {'; '.join(worked_out[:6])}")
+        ans = Answer(summary=f"{len(found)} test(s) for {', '.join(k for k in keys if k in have) or 'the task'}, written before the change.")
+        ans.recovered = list(answer.recovered) if answer else []
+        e._propose_patch(run, item, ans, checked, by_model=answer is not None)
+
+    # -- after a failure ---------------------------------------------------------------------------------------------------
+    async def recheck(self, e: Engine, run: dict[str, Any], item: dict[str, Any], result: Result, tests: list[str]) -> None:
+        """Compare failing tests with the task once more, still without showing the change. Either they stay, or a corrected version is
+        proposed, which only a person can accept."""
+        path = tests[0].split("::")[0]
+        names = set() if path in tests else {t.split("::", 1)[1] for t in tests if t.startswith(f"{path}::")}
+        old = e.briefing.text_of(run["copy_id"], path) or ""
+        e.evidence.mark_rechecked(run["id"], path, names)
+        ours = e.evidence.ours(run["id"], result)
+        opts, graph = loads(run["options_json"], {}), e.repo.graph(run["copy_id"])
+        room, answer = e.window(run, "acceptance_author")
+        system = prompts.acceptance_system(path, pytest=not self._unittest(e, run, graph), again=True) + "\n\n" + prompts.RECHECK
+        size = room - prompts.tokens(system)
+        only = Result.from_dict(result.to_dict())
+        assert only is not None
+        only.failures = [f for f in only.failures if ours.get(f.test) in tests]
+        fake = {**item, "files_json": dumps([path])}
+        text = ""
+        try:
+            built = build(e.briefing.for_acceptance(run, opts, fake, size, keys=self.keys(e, run), again=only), size)
+            said, finish = await e.ask(
+                run, "acceptance_author", [{"role": "system", "content": system}, {"role": "user", "content": built.text}], answer_tokens=answer, context=built.manifest()
+            )
+            text, _ = self._text(said, parse_answer(said, known_paths={path}, finish_reason=finish), path)
+        except ContextTooSmall:
+            pass
+        new, what = acceptance.take_over(old, text, names) if text else (old, [])
+        rows = e.req.active(run["id"])
+        modules = Modules(e, run, graph)
+        if what and new != old and not acceptance.problems(path, new, rows, task=f"{run['request_text']}\n{run['spec_text']}", defined=modules.defined, imported=modules.imported):
+            checked = proposal.check([{"path": path, "action": "write", "content": new}], lambda p: e.patches.current_text(run["copy_id"], p), e._bounds(opts, loads(run["budget_json"], {})))
+            if not checked.errors:
+                checked.warnings = [{"code": "changes_acceptance", "text": f"changes a test that you approved: {w}"} for w in what]
+                e.set_work(run)
+                e._propose_patch(run, item, Answer(summary=f"Failing tests were compared with the task again and corrected: {', '.join(sorted(names)) or path}."), checked)
+                return
+        said = ", ".join(sorted(names)) or path
+        with e.db.tx() as c:
+            e.note(run, "decision", "app", f"{said}: compared with the task once more and kept as it is.", item_id=item["id"])
+            event(e.db, run["id"], "test_rechecked", f"kept: {said}")
+            e.set_work(run)
+            if item["role"] == "acceptance_author":
+                return  # the engine ends the step
+            if e.may_correct(run, item, said):
+                c.execute("UPDATE agent_items SET repairs=repairs+1, updated_at=? WHERE id=?", (now(), item["id"]))

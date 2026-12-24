@@ -7,13 +7,15 @@ from typing import Any
 
 from ..core.redaction import redact
 from ..db import Database, loads
+from ..workspace.patches import unified_diff
 from ..workspace.service import WorkspaceError, WorkspaceService, sha256
+from . import acceptance, testing
 from . import spec as specs
-from . import testing
 from .context import Part, data_block, excerpt
 from .memory import KINDS as MEMORY_KINDS
 from .memory import ProjectMemory
-from .repomap import Graph, RepoMap, analyze, stems
+from .repomap import Graph, RepoMap, analyze, language_of, outline_of, role_of, stems
+from .requirements import Requirements, annotate
 
 SMALL_FILE_LINES = 160
 EXCERPT_LINES = 120  # of the definitions that share words with a task, if it does not name any
@@ -22,8 +24,11 @@ SPEC_LEAST = 300  # tokens of a specification that every request contains, howev
 
 
 class Briefing:
-    def __init__(self, db: Database, ws: WorkspaceService, repo: RepoMap, memory: ProjectMemory) -> None:
+    def __init__(
+        self, db: Database, ws: WorkspaceService, repo: RepoMap, memory: ProjectMemory, requirements: Requirements | None = None
+    ) -> None:
         self.db = db
+        self.req = requirements or Requirements(db)
         self.ws = ws
         self.repo = repo
         self.memory = memory
@@ -44,9 +49,14 @@ class Briefing:
 
     def rules(self, run: dict[str, Any], opts: dict[str, Any], *, repair: bool) -> list[str]:
         out = [
-            "Do only what the current step asks for. Leave unrelated code, names, comments and formatting as they are.",
+            "Do everything the current step asks for, and nothing else. Leave unrelated code, names, comments and formatting as they are.",
             "Keep existing behaviour and interfaces unless the task says otherwise.",
         ]
+        if self.req.active(run["id"]):
+            out[0] = (
+                "Do everything the current step asks for, and nothing else. [R1], [R2] ... mark the points of the task: go through them one by one and"
+                " do not leave one out. Leave unrelated code, names, comments and formatting as they are."
+            )
         if opts.get("allowed_paths"):
             out.append("You may only change: " + ", ".join(opts["allowed_paths"][:30]))
         if opts.get("protected_paths"):
@@ -60,16 +70,21 @@ class Briefing:
         return out
 
     def task(self, run: dict[str, Any], opts: dict[str, Any], *, about: str, spec_tokens: int) -> list[Part]:
-        parts = [Part("request", "Task", run["request_text"], required=True)]
-        criteria = self.db.query("SELECT text FROM agent_criteria WHERE run_id=? ORDER BY seq", (run["id"],))
+        rows = self.req.rows(run["id"])
+        if not rows:  # a run that an earlier version created
+            criteria = [f"- {r['text']}" for r in self.db.query("SELECT text FROM agent_criteria WHERE run_id=? ORDER BY seq", (run["id"],))]
+            limits = [f"- {x}" for x in opts.get("restrictions", [])]
+        else:
+            left = [r for r in rows if r["decision"] not in ("waived", "not_applicable")]
+            criteria = [f"- [{r['key']}] {r['text']}" for r in left if r["source"] == "criteria"]
+            limits = [f"- [{r['key']}] {r['text']}" for r in left if r["source"] == "restriction"]
+        parts = [Part("request", "Task", annotate(run["request_text"], rows, "request"), required=True)]
         if criteria:
-            parts.append(
-                Part("criteria", "Acceptance criteria", "\n".join(f"- {r['text']}" for r in criteria), required=True)
-            )
-        if opts.get("restrictions"):
-            parts.append(
-                Part("restrictions", "Restrictions", "\n".join(f"- {x}" for x in opts["restrictions"]), required=True)
-            )
+            parts.append(Part("criteria", "Acceptance criteria", "\n".join(criteria), required=True))
+        if limits:
+            parts.append(Part("restrictions", "Restrictions", "\n".join(limits), required=True))
+        if later := self._corrections(rows):
+            parts.append(Part("corrections", "What the user corrected or added", "\n".join(later), required=True))
         said = self.db.query(
             "SELECT kind, text, answer FROM agent_notes WHERE run_id=? AND ((kind='question' AND answer!='') OR"
             " (kind='decision' AND source='user' AND item_id IS NULL)) ORDER BY created_at",
@@ -90,8 +105,46 @@ class Briefing:
                 )
             )
         if run["spec_text"]:
-            parts.append(self.spec_part(run, about, spec_tokens))
+            parts.append(self.spec_part({**run, "spec_text": annotate(run["spec_text"], rows, "spec")}, about, spec_tokens))
         return parts
+
+    @staticmethod
+    def _corrections(rows: list[dict[str, Any]]) -> list[str]:
+        """The words of a person about single points. They count more than the text they belong to."""
+        out = []
+        for r in rows:
+            if r["type"] in ("context", "excluded"):
+                continue
+            if r["decision"] in ("waived", "not_applicable"):
+                out.append(f"- Not needed any more: “{' '.join((r['quote'] or r['text']).split())[:300]}”")
+            elif r["source"] in ("user", "model"):
+                out.append(f"- [{r['key']}] {r['text']}")
+            elif r["rev"] > 1 and r["answer"]:
+                out.append(f"- [{r['key']}] {r['text']} (The user explains: {r['answer']})")
+            elif r["rev"] > 1:
+                out.append(f"- [{r['key']}] now reads: {r['text']}")
+        return out
+
+    def hidden_points(self, run: dict[str, Any], parts: list[Part], keys: list[str]) -> Part | None:
+        """Requirements of a step that a shortened specification does not show. None of them may be missing without a word."""
+        spec = next((p for p in parts if p.kind == "spec"), None)
+        if spec is None:
+            return None
+        text = spec.text if spec.smaller is None else spec.smaller.text
+        rows = [r for r in self.req.active(run["id"]) if r["source"] == "spec" and (not keys or r["key"] in keys) and f"[{r['key']}]" not in text]
+        if not rows:
+            return None
+        full = "\n".join(f"- [{r['key']}] {' '.join(r['text'].split())}" for r in rows)
+        short = "\n".join(f"- [{r['key']}] {' '.join(r['text'].split())[:80]}" for r in rows)
+        title = "Points of the specification for this step"
+        return Part("points", title, full, required=True, smaller=Part("points", title, short, mode="excerpt", required=True))
+
+    def original(self, run: dict[str, Any], path: str) -> str | None:
+        """A file as it was before the run."""
+        r = self.db.one("SELECT sha256, content FROM agent_base_files WHERE run_id=? AND path=? AND content IS NOT NULL", (run["id"], path))
+        if r is None:
+            return self.text_of(run["copy_id"], path)
+        return r["content"] if r["sha256"] else None
 
     @staticmethod
     def spec_part(run: dict[str, Any], about: str, tokens: int) -> Part:
@@ -253,7 +306,7 @@ class Briefing:
         return out
 
     def overview(self, run: dict[str, Any], ranked: list[str], limit: int = 120) -> Part | None:
-        files = self.repo.files(run["copy_id"])
+        files = [f for f in self.repo.files(run["copy_id"]) if not acceptance.is_acceptance(f["path"])]
         if not files:
             return Part("overview", "Project files", "(The project is empty.)", required=True)
         order = {p: i for i, p in enumerate(ranked)}
@@ -307,6 +360,88 @@ class Briefing:
         parts.append(Part("instruction", "Now", last, required=True))
         return parts
 
+    def for_acceptance(
+        self, run: dict[str, Any], opts: dict[str, Any], item: dict[str, Any], room: int, *, keys: list[str], again: testing.Result | None = None
+    ) -> list[Part]:
+        """What the author of the tests sees: the task and the code as it was. No plan, no step, nothing that was changed."""
+        about = f"{run['title']}\n{run['request_text']}\n{run['spec_text'][:20_000]}"
+        graph = self.repo.graph(run["copy_id"])
+        parts = self.task(run, opts, about=about, spec_tokens=int(room * 0.45))
+        if hidden := self.hidden_points(run, parts, keys):
+            parts.append(hidden)
+        parts += self.memories(run, about, int(room * 0.05))
+        path = next(iter(loads(item["files_json"], [])), "")
+        named = [
+            p
+            for r in self.db.query("SELECT files_json FROM agent_items WHERE run_id=? AND role!='acceptance_author' ORDER BY seq", (run["id"],))
+            for p in loads(r["files_json"], [])
+        ]
+        order = [p for p, _, _ in graph.rank(about, 8)]
+        source = [p for p in dict.fromkeys([*opts.get("files", []), *named, *order]) if graph.role.get(p) == "source" and self.original(run, p) is not None]
+        for i, p in enumerate(source[:5]):
+            if part := self._as_it_was(run, p, "Code before the change", rank=1 if i < 2 else 3, whole=i < 2):
+                parts.append(part)
+        used = [q for p in source[:2] for q in sorted(graph.imports.get(p, set())) if q not in source[:5] and graph.role.get(q) == "source"]
+        for p in dict.fromkeys(used[:4]):
+            if part := self._as_it_was(run, p, "Code before the change", rank=4, whole=False):
+                parts.append(part)
+        ours = {p for p in graph.role if acceptance.is_acceptance(p)}
+        there = [t for p in source[:3] for t in graph.tests_for(p) if t not in ours]
+        shared = [p for p, r in graph.role.items() if p.rsplit("/", 1)[-1] == "conftest.py"][:2]
+        for p in [*shared, *list(dict.fromkeys(there))[:1]]:
+            text = self.original(run, p)
+            if text and text.strip():
+                body = "\n".join(redact(text)[0].split("\n")[: 60 if p in there else 120])
+                parts.append(Part("file", "Existing tests, to see how tests look here", data_block(p, body)[0], p, sha256(text.encode()), why="an example", rank=3))
+        said = self.db.query(
+            "SELECT text FROM agent_notes WHERE run_id=? AND item_id=? AND kind='decision' AND source='user' ORDER BY created_at", (run["id"], item["id"])
+        )
+        if said:
+            parts.append(Part("answers", "The user looked at your earlier tests and said", "\n".join(f"- {r['text']}" for r in said), required=True))
+        if again is None:
+            step = f"Write the tests for {', '.join(keys)} into {path}." if keys else f"Write the tests into {path}."
+        else:
+            text = self.text_of(run["copy_id"], path) or ""
+            parts.append(Part("file", "The tests", data_block(path, text)[0], path, sha256(text.encode()), required=True))
+            body, _ = data_block("test output", testing.digest(again, max_failures=4, max_chars=max(1200, int(room * 0.2 * 4))))
+            parts.append(Part("test_result", "What failed", body, required=True))
+            step = "Check the failing tests against the task."
+        parts.append(Part("step", "Now", step, required=True))
+        return parts
+
+    def _as_it_was(self, run: dict[str, Any], path: str, title: str, *, rank: int, whole: bool) -> Part | None:
+        text = self.original(run, path)
+        if text is None:
+            return None
+        digest = sha256(text.encode())
+        clean = redact(text)[0]
+        outline = outline_of(vars(x) for x in analyze(path, clean).symbols)
+        small = Part("file", title, data_block(path, outline, "list of its definitions, not its text")[0], path, digest, "outline", rank=rank) if outline else None
+        if whole and text.count("\n") <= 2 * SMALL_FILE_LINES:
+            return Part("file", title, data_block(path, clean)[0], path, digest, rank=rank, smaller=small)
+        return small
+
+    def for_evaluation(self, run: dict[str, Any], opts: dict[str, Any], room: int, *, changes: list[dict[str, Any]], keys: list[str]) -> list[Part]:
+        """What the last look gets: the task and the changed files as they are now."""
+        about = f"{run['request_text']}\n{run['spec_text'][:20_000]}"
+        parts = self.task(run, opts, about=about, spec_tokens=int(room * 0.4))
+        if hidden := self.hidden_points(run, parts, keys):
+            parts.append(hidden)
+        order = sorted(changes, key=lambda c: (role_of(c["path"], language_of(c["path"])) == "test", c["path"]))
+        for i, c in enumerate(order):
+            if c["new"] is None:
+                parts.append(Part("file", "Changed files", f"{c['path']} was deleted.", c["path"], rank=2))
+                continue
+            if acceptance.is_acceptance(c["path"]):
+                continue
+            diff = unified_diff(c["path"], redact(c["old"])[0] if c["old"] is not None else None, redact(c["new"])[0])
+            short = Part("file", "Changed files", data_block(f"change of {c['path']}", diff)[0], c["path"], "", "excerpt", rank=1 if i < 4 else 3)
+            parts.append(Part("file", "Changed files", data_block(c["path"], redact(c["new"])[0])[0], c["path"], sha256(c["new"].encode()), rank=1 if i < 4 else 3, smaller=short))
+        rows = {r["key"]: r for r in self.req.active(run["id"])}
+        listed = "\n".join(f"- {k}: {' '.join(rows[k]['text'].split())[:400]}" for k in keys if k in rows)
+        parts.append(Part("step", "Now", f"Check these points against the changed files:\n{listed}", required=True))
+        return parts
+
     def targets(self, run: dict[str, Any], item: dict[str, Any], graph: Graph) -> list[str]:
         named = [p.strip("/") for p in loads(item["files_json"], [])]
         out = [p for p in named if p in graph.role]
@@ -323,7 +458,7 @@ class Briefing:
         ]
         out += [p for p in done if p in graph.role]
         if not out and not named:
-            out = [p for p, _, _ in graph.rank(f"{run['request_text']}\n{item['title']}\n{item['description']}", 3)]
+            out = [p for p, _, _ in graph.rank(f"{run['request_text']}\n{item['title']}\n{item['description']}", 5) if not acceptance.is_acceptance(p)][:3]
         return list(dict.fromkeys(out))
 
     def for_work(
@@ -335,6 +470,7 @@ class Briefing:
         *,
         result: testing.Result | None,
         verdict: testing.Verdict | None,
+        finding: str = "",
     ) -> tuple[list[Part], list[str]]:
         """Parts for a change, and the files that are shown to be edited."""
         about = f"{item['title']}\n{item['description']}\n{run['request_text']}"
@@ -351,9 +487,13 @@ class Briefing:
             # A right test can fail because of an earlier step. An assertion does not name the file with the mistake.
             tests = {p for p in (*targets, *where) if graph.role[p] == "test"}
             made = [p for p in self._made(run, graph, tests) if p not in targets]
+            targets = [p for p in targets if not acceptance.is_acceptance(p)]
             targets = list(dict.fromkeys(targets + [p for p in where if graph.role[p] != "test"] + made))
             about += "\n" + "\n".join(f"{f.test} {f.message}" for f in result.failures[:5])
+        covers = loads(item["covers_json"], [])
         parts = self.task(run, opts, about=about, spec_tokens=int(room * 0.3))
+        if hidden := self.hidden_points(run, parts, covers):
+            parts.append(hidden)
         parts += self.memories(run, about, int(room * 0.06))
         shown: set[str] = set()
         for i, p in enumerate(targets[:12]):
@@ -375,7 +515,9 @@ class Briefing:
                 shown.add(p)
         tests = list(
             dict.fromkeys(
-                [p for p in where if graph.role[p] == "test"] + [t for p in targets for t in graph.tests_for(p)]
+                [p for p in where if graph.role[p] == "test"]
+                # Tests that were written from the task are kept from the author of the change until one of them fails.
+                + [t for p in targets for t in graph.tests_for(p) if not acceptance.is_acceptance(t)]
             )
         )
         for p in [t for t in tests if t not in shown][:4]:
@@ -402,9 +544,11 @@ class Briefing:
         near += [p for p in self._changed(run) if p in graph.role]
         near += [q for p in targets[:4] for q in sorted(graph.imports.get(p, set()) | graph.imported_by.get(p, set()))]
         near += [p for p, _, _ in graph.rank(about, 6)]
+        if item["role"] != "documenter" and not any(r["type"] == "docs" and (not covers or r["key"] in covers) for r in self.req.active(run["id"])):
+            near = [p for p in near if graph.role[p] != "docs" or p in run["request_text"]]
         spare = min(NEAR_TOKENS, room // 6)
         lines = {f["path"]: f["lines"] for f in self.repo.files(run["copy_id"])}
-        for p in [q for q in dict.fromkeys(near) if q not in shown][:6]:
+        for p in [q for q in dict.fromkeys(near) if q not in shown and not acceptance.is_acceptance(q)][:6]:
             whole = lines.get(p, 0) <= SMALL_FILE_LINES and lines.get(p, 0) * 8 <= spare
             part = self.file_part(
                 run,
@@ -420,10 +564,11 @@ class Briefing:
                 parts.append(part)
                 shown.add(p)
         ov = self.overview(run, targets, 60)
-        if ov:
+        # A list of files says nothing new if every file is in the request.
+        if ov and any(n and p not in shown and not acceptance.is_acceptance(p) for p, n in lines.items()):
             parts.append(ov)
         done = self.db.query(
-            "SELECT seq, title, status FROM agent_items WHERE run_id=? AND seq<? ORDER BY seq",
+            "SELECT seq, title, status FROM agent_items WHERE run_id=? AND seq<? AND role!='acceptance_author' ORDER BY seq",
             (run["id"], item["seq"]),
         )
         if done:
@@ -449,9 +594,10 @@ class Briefing:
                 )
             )
         if result is not None:
+            head = f"{finding}\n" if finding else ""
             text = testing.digest(result, verdict, max_chars=max(1500, int(room * 0.3 * 4)))
-            body, _ = data_block("test output", text)
-            short, _ = data_block("test output", testing.digest(result, verdict, max_failures=1, max_chars=1200))
+            body = head + data_block("test output", text)[0]
+            short = head + data_block("test output", testing.digest(result, verdict, max_failures=1, max_chars=1200))[0]
             parts.append(
                 Part(
                     "test_result",
@@ -470,8 +616,13 @@ class Briefing:
             "SELECT text FROM agent_notes WHERE run_id=? AND item_id=? AND kind='decision' AND source='user' ORDER BY created_at",
             (run["id"], item["id"]),
         )
-        n = self.db.scalar("SELECT COUNT(*) FROM agent_items WHERE run_id=?", (run["id"],))
-        step = f"Step {item['seq']} of {n}: {item['title']}\n\n{item['description']}".strip()
+        others = [r["seq"] for r in self.db.query("SELECT seq FROM agent_items WHERE run_id=? AND role!='acceptance_author' ORDER BY seq", (run["id"],))]
+        if len(others) == 1 and (not item["description"].strip() or item["description"].strip() == run["request_text"].strip()[:3000]):
+            step = "Do the whole task."
+        else:
+            step = f"Step {others.index(item['seq']) + 1} of {len(others)}: {item['title']}\n\n{item['description']}".strip()
+            if covers and len(others) > 1:
+                step += f"\n\nThis step is for {', '.join(covers)}. The other points belong to other steps."
         named = [p for p in loads(item["files_json"], []) if not p.endswith("/")]
         if named and result is None:
             step += "\n\nFiles of this step: " + ", ".join(
@@ -486,6 +637,13 @@ class Briefing:
             last = self._patches(run)[:1]
             if item["repairs"] > 1 and last and all(graph.role.get(p, "test") == "test" for p in last[0]):
                 step += f" Your last correction changed only tests and they still fail, so look for the mistake in {', '.join(made)} now."
+        if result is not None and (failing := self._failing_points(run, result)):
+            step += (
+                "\n\nThese tests were written from the task before your change, and the user approved them. They fail for:\n"
+                + "\n".join(failing)
+                + "\nRead these points again and correct the program. You cannot change these tests. If a test demands something that contradicts the task,"
+                " answer only with the report_wrong_test line."
+            )
         if said:
             step += "\n\nThe user looked at your earlier change and said:\n" + "\n".join(
                 f"- {r['text']}" for r in said
@@ -494,6 +652,13 @@ class Briefing:
             parts.append(lost)
         parts.append(Part("step", "Current step", step, required=True))
         return parts, targets
+
+    def _failing_points(self, run: dict[str, Any], result: testing.Result) -> list[str]:
+        """The requirements whose tests fail, in the words of the task."""
+        rows = {r["key"]: r for r in self.req.active(run["id"])}
+        tests = [t for t in result.failed_ids if acceptance.is_acceptance(t.split("::")[0]) or f".{acceptance.PREFIX}" in f".{t}"]
+        keys = list(dict.fromkeys(k for t in tests for k in acceptance.keys_of(t)))
+        return [f"- [{k}] {' '.join(rows[k]['text'].split())[:600]}" for k in keys if k in rows] or ["- (the test file cannot be loaded)"] * bool(tests)
 
     def used_by(self, project_id: str, path: str, name: str) -> list[str]:
         """Files that import this file and mention the name."""
@@ -539,5 +704,16 @@ class Briefing:
         for stored in (result.get("last_result"), loads(run["baseline_json"], None)):
             if stored:
                 r = testing.Result.from_dict(stored)
+                assert r is not None
+                # Tests that were written from the task fail before the change; the author of the change is not told what is in them.
+
+                def ours(t: str) -> bool:
+                    return acceptance.is_acceptance(t.split("::")[0]) or f".{acceptance.PREFIX}" in f".{t}"
+
+                r.failures = [f for f in r.failures if not ours(f.test)]
+                for ids, k in ((r.failed_ids, "failed"), (r.passed_ids, "passed"), (r.skipped_ids, "skipped")):
+                    setattr(r, k, max(0, getattr(r, k) - sum(ours(t) for t in ids if not t.endswith(".py"))))
+                r.errors = max(0, r.errors - sum(ours(t) for t in r.failed_ids if t.endswith(".py")))
+                r.failed_ids, r.passed_ids = [t for t in r.failed_ids if not ours(t)], [t for t in r.passed_ids if not ours(t)]
                 return r if r.failures else None
         return None

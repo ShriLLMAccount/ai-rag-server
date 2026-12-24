@@ -1,0 +1,469 @@
+"""What was observed about each requirement, and what follows from it.
+
+Nothing a model says raises a state here. A requirement counts as shown only if a test that names it passed for exactly the
+present content of the working copy, and either failed without the change or states what was true before and has to stay true; if
+the application could look it up itself; or if a person confirmed it for this content. When a file changes, all of this is void.
+"""
+
+from __future__ import annotations
+
+import ast
+import re
+import sys
+from typing import Any
+
+from ..db import Database, dumps, loads, new_id, now
+from . import acceptance
+from .repomap import definition, language_of, role_of
+from .requirements import SOURCES, TESTABLE, TYPES, Requirements
+from .testing import Result, Verdict
+
+STATES = {
+    "open": "not started",
+    "planned": "planned",
+    "test_ready": "a test is ready",
+    "implemented": "changed, not verified",
+    "weak": "its test also passes without the change",
+    "indirect": "no test of its own",
+    "verified": "verified",
+    "confirmed": "confirmed by you",
+    "look": "changed, please look at it",
+    "failed": "failed",
+    "outdated": "to be tested again",
+    "blocked": "left out or stopped",
+    "waived": "waived by you",
+    "not_applicable": "does not apply",
+    "excluded": "not part of the task",
+    "context": "explanation",
+}
+SHOWN = ("verified", "confirmed")
+ASIDE = ("waived", "not_applicable", "excluded", "context")
+ORIGINS = {
+    "acceptance": "written from the task before the change",
+    "owner": "named by you",
+    "change": "written with the change",
+    "project": "test of the project",
+}
+LEVELS = {
+    "verified": "Every requirement is verified.",
+    "look": "Everything that can be tested is verified. The rest needs your eyes.",
+    "partial": "Only a part of the requirements is verified.",
+    "unverified": "No requirement is verified.",
+    "failed": "Something that was asked for does not work.",
+    "empty": "Nothing was changed.",
+}
+_DECLARES = re.compile(
+    r"^(?:please\s+|also\s+)?(?:add|write|create|implement|introduce|provide|define|there is|new|correct|fix|repair|change|extend|adapt|update|improve)\b", re.I
+)
+_BEHAVES = re.compile(r"\b(?:returns?|raises?|must|should|if|when|unless|only|never|always|sorted|default|at (?:least|most)|instead)\b", re.I)
+
+
+class Evidence:
+    def __init__(self, db: Database, requirements: Requirements) -> None:
+        self.db = db
+        self.req = requirements
+
+    # -- tests ---------------------------------------------------------------------------------------------------------
+    def tests(self, run_id: str) -> list[dict[str, Any]]:
+        out = []
+        for r in self.db.query("SELECT * FROM agent_tests WHERE run_id=? AND status='active' ORDER BY created_at, path, name", (run_id,)):
+            d = dict(r)
+            d["info"] = loads(d.pop("info_json"), {})
+            out.append(d)
+        return out
+
+    def register(self, run: dict[str, Any], path: str, text: str | None, *, origin: str, provider_id: str | None = None, model: str | None = None) -> int:
+        """Take over the tests of an approved file. A test with the same body keeps what is known about it."""
+        task = f"{run['request_text']}\n{run['spec_text']}\n" + "\n".join(r["text"] for r in self.req.rows(run["id"]))
+        try:
+            found = acceptance.read_tests(text or "", task) if path.endswith(".py") else []
+        except (SyntaxError, ValueError, RecursionError, MemoryError):
+            found = []
+        rows = {r["key"]: r for r in self.req.rows(run["id"])}
+        have = {(t["name"], t["requirement"]): t for t in self.tests(run["id"]) if t["path"] == path and t["origin"] != "owner"}
+        t, n = now(), 0
+        with self.db.tx() as c:
+            for w in found:
+                for key in w.keys:
+                    if key not in rows:
+                        continue
+                    n += 1
+                    old = have.pop((w.name, key), None)
+                    if old and old["body_sha256"] == w.sha256 and old["requirement_rev"] == rows[key]["rev"]:
+                        continue
+                    if old:
+                        c.execute("UPDATE agent_tests SET status='replaced' WHERE id=?", (old["id"],))
+                    c.execute(
+                        "INSERT INTO agent_tests(id, run_id, requirement, requirement_rev, path, name, origin, body_sha256, info_json, provider_id, model, created_at)"
+                        " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (new_id("at_"), run["id"], key, rows[key]["rev"], path, w.name, old["origin"] if old else origin, w.sha256, dumps({**w.info(), "source": w.source[:4000]}), provider_id, model, t),
+                    )
+            for old in have.values():  # no longer in the file
+                c.execute("UPDATE agent_tests SET status='replaced' WHERE id=?", (old["id"],))
+        return n
+
+    def own(self, run: dict[str, Any], key: str, path: str, name: str, text: str | None) -> None:
+        """A test that a person names for a requirement."""
+        r = self.req.get(run["id"], key)
+        try:
+            found = next((t for t in acceptance.read_tests(text or "") if t.name in (name, name.replace(".", "::"))), None)
+        except (SyntaxError, ValueError, RecursionError, MemoryError):
+            found = None
+        if found is None:
+            raise ValueError(f"{path} has no test {name}")
+        with self.db.tx() as c:
+            c.execute("UPDATE agent_tests SET status='replaced' WHERE run_id=? AND requirement=? AND path=? AND name=?", (run["id"], key, path, found.name))
+            c.execute(
+                "INSERT INTO agent_tests(id, run_id, requirement, requirement_rev, path, name, origin, body_sha256, info_json, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (new_id("at_"), run["id"], key, r["rev"], path, found.name, "owner", found.sha256, dumps({**found.info(), "source": found.source[:4000]}), now()),
+            )
+
+    def ours(self, run_id: str, result: Result) -> dict[str, str]:
+        """Failed names of a run that belong to approved tests: name in the output → ``path::name``, or only the path if the file
+        could not be loaded."""
+        out = {}
+        for t in self.tests(run_id):
+            if t["origin"] in ("acceptance", "owner"):
+                for i in result.failed_ids:
+                    if _same(t, i):
+                        out[i] = f"{t['path']}::{t['name']}"
+                    elif _is_file(t, i):
+                        out[i] = t["path"]
+        return out
+
+    def rechecked(self, run_id: str) -> set[str]:
+        return {f"{t['path']}::{t['name']}" for t in self.tests(run_id) if t["info"].get("rechecked")}
+
+    def protected(self, run_id: str) -> dict[str, set[str]]:
+        """Approved tests that nobody may change without asking: path → names."""
+        out: dict[str, set[str]] = {}
+        for t in self.tests(run_id):
+            if t["origin"] in ("acceptance", "owner"):
+                out.setdefault(t["path"], set()).add(t["name"])
+        return out
+
+    def mark_rechecked(self, run_id: str, path: str, names: set[str]) -> None:
+        for t in self.tests(run_id):
+            if t["path"] == path and (not names or t["name"] in names):
+                self.db.execute("UPDATE agent_tests SET info_json=? WHERE id=?", (dumps({**t["info"], "rechecked": True}), t["id"]))
+
+    # -- observing -----------------------------------------------------------------------------------------------------
+    def before(self, run: dict[str, Any], result: Result) -> None:
+        """A run without the change: which tests notice that something is missing?"""
+        for t in self.tests(run["id"]):
+            outcome = _outcome(t, result)[0]
+            if t["before"] == "" and outcome in ("passed", "failed", "not_loaded"):
+                self.db.execute("UPDATE agent_tests SET before=? WHERE id=?", (outcome, t["id"]))
+
+    def record(self, run: dict[str, Any], result: Result, verdict: Verdict, content: str, execution_id: str | None, before: Result | None) -> None:
+        """A run of the present content. One row for each test and requirement, and one for the tests that existed before."""
+        rows = {r["key"]: r for r in self.req.active(run["id"])}
+        with self.db.tx() as c:
+            c.execute("DELETE FROM agent_evidence WHERE run_id=? AND content=? AND kind IN ('test','existing')", (run["id"], content))
+            for t in self.tests(run["id"]):
+                if t["requirement"] in rows:
+                    outcome, detail = _outcome(t, result)
+                    outcome = "failed" if outcome == "not_loaded" else outcome
+                    self._row(c, run, t["requirement"], t["requirement_rev"], "test", f"{t['path']}::{t['name']}", t["origin"], outcome, detail, content, execution_id)
+            named = {f"{t['path']}::{t['name']}" for t in self.tests(run["id"])}
+            old = [i for i in (before.passed_ids if before else []) if i.split("[")[0] not in named]
+            broken = [i for i in (*verdict.regressions, *verdict.lost) if i.split("[")[0] not in named]
+            if old and verdict.compared:
+                for r in rows.values():
+                    if r["type"] == "compatibility":
+                        text = f"{len(old)} test(s) of the project passed before and still pass" if not broken else f"passed before, not now: {', '.join(broken[:5])}"
+                        self._row(c, run, r["key"], r["rev"], "existing", "tests of the project", "project", "failed" if broken else "passed", text, content, execution_id)
+
+    @staticmethod
+    def _row(c: Any, run: dict[str, Any], key: str, rev: int, kind: str, subject: str, origin: str, outcome: str, detail: str, content: str, execution_id: str | None) -> None:
+        c.execute(
+            "INSERT INTO agent_evidence(id, run_id, requirement, requirement_rev, kind, subject, origin, outcome, detail, content, execution_id, created_at)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (new_id("ev_"), run["id"], key, rev, kind, subject[:400], origin, outcome, detail[:1000], content, execution_id, now()),
+        )
+
+    def look_up(self, run: dict[str, Any], changes: list[dict[str, Any]], content: str, *, project_imports: set[str], tested: Result | None) -> None:
+        """Requirements that need no test and no model: which files changed, what they import, whether there are new tests."""
+        with self.db.tx() as c:
+            c.execute("DELETE FROM agent_evidence WHERE run_id=? AND content=? AND kind='check'", (run["id"], content))
+            for r in self.req.active(run["id"]):
+                found = _check(r, changes, project_imports, tested, run["kind"])
+                if found:
+                    self._row(c, run, r["key"], r["rev"], "check", "looked up by the application", "app", *found, content, None)
+
+    def inspected(self, run: dict[str, Any], key: str, outcome: str, detail: str, content: str, who: str) -> None:
+        r = self.req.get(run["id"], key)
+        with self.db.tx() as c:
+            c.execute("DELETE FROM agent_evidence WHERE run_id=? AND content=? AND kind='inspection' AND requirement=?", (run["id"], content, key))
+            self._row(c, run, key, r["rev"], "inspection", who, "model", outcome, detail, content, None)
+
+    # -- deriving ------------------------------------------------------------------------------------------------------
+    def table(self, run: dict[str, Any], content: str) -> list[dict[str, Any]]:
+        """Each requirement with its state, what it rests on, and what remains to be done. ``content``: fingerprint of the present
+        files; empty if there are none yet."""
+        rows = self.req.rows(run["id"])
+        tests, items = self.tests(run["id"]), [dict(i) for i in self.db.query("SELECT * FROM agent_items WHERE run_id=? ORDER BY seq", (run["id"],))]
+        seen: dict[str, list[dict[str, Any]]] = {}
+        for e in self.db.query("SELECT * FROM agent_evidence WHERE run_id=? ORDER BY created_at", (run["id"],)):
+            seen.setdefault(e["requirement"], []).append(dict(e))
+        passing = [
+            t for t in tests
+            if t["before"] in ("failed", "not_loaded", "")
+            and any(e["kind"] == "test" and e["subject"] == f"{t['path']}::{t['name']}" and e["outcome"] == "passed" and e["content"] == content for e in seen.get(t["requirement"], []))
+        ]
+        out = []
+        for r in rows:
+            mine = [t for t in tests if t["requirement"] == r["key"]]
+            facts = [e for e in seen.get(r["key"], []) if e["requirement_rev"] == r["rev"]]
+            steps = [i for i in items if r["key"] in loads(i["covers_json"], []) and i["role"] != "acceptance_author"]
+            state, why, todo = _state(r, mine, [e for e in facts if e["content"] == content and content], facts, steps, passing, content)
+            missing = acceptance.gaps(r["text"], [t["info"].get("source", "") for t in mine]) if mine and r["type"] in TESTABLE else []
+            out.append(
+                {
+                    **{k: r[k] for k in ("key", "text", "quote", "source", "section", "type", "priority", "question", "answer", "decision", "decision_note", "rev")},
+                    "type_name": TYPES[r["type"]],
+                    "source_name": SOURCES[r["source"]],
+                    "state": state,
+                    "state_name": STATES[state],
+                    "why": why,
+                    "todo": todo,
+                    "steps": [i["seq"] for i in steps],
+                    "not_looked_at": missing,
+                    "tests": [
+                        {k: t[k] for k in ("path", "name", "origin", "before", "model")}
+                        | {"origin_name": ORIGINS.get(t["origin"], t["origin"]), "own_values": t["info"].get("own_values", []), "source": t["info"].get("source", ""), "current": t["requirement_rev"] == r["rev"]}
+                        for t in mine
+                    ],
+                    "evidence": [{k: e[k] for k in ("kind", "subject", "origin", "outcome", "detail", "execution_id", "created_at")} | {"current": e["content"] == content} for e in facts[-12:]],
+                }
+            )
+        return out
+
+
+def _same(t: dict[str, Any], i: str) -> bool:
+    """Does a name in the output of pytest or unittest mean this test?"""
+    i = i.split("[")[0]
+    if "::" in i:
+        return i == f"{t['path']}::{t['name']}"
+    dotted = f"{t['path'].removesuffix('.py').replace('/', '.')}.{t['name'].replace('::', '.')}"
+    return dotted == i or i.count(".") > t["name"].count("::") and dotted.endswith(f".{i}")
+
+
+def _is_file(t: dict[str, Any], i: str) -> bool:
+    return "::" not in i and (i == t["path"] or i.split(".")[-1] == t["path"].rsplit("/", 1)[-1].removesuffix(".py"))
+
+
+def _outcome(t: dict[str, Any], result: Result) -> tuple[str, str]:
+    """What a run of the tests says about one test function (all its parameters together)."""
+
+    def same(i: str) -> bool:
+        return _same(t, i)
+
+    if bad := [i for i in result.failed_ids if same(i)]:
+        f = next((f for f in result.failures if f.test in bad), None)
+        return "failed", " ".join((f.message if f else "").split())[:600]
+    if any(same(i) for i in result.passed_ids):
+        return "passed", ""
+    if any(same(i) for i in result.skipped_ids):
+        return "skipped", "the test was skipped"
+    if any(_is_file(t, i) for i in result.failed_ids):
+        f = next((f for f in result.failures if _is_file(t, f.test)), None)
+        return "not_loaded", "the test file could not be loaded: " + " ".join((f.message if f else "").split())[:500]
+    return "missing", "the output does not name this test"
+
+
+def _state(
+    r: dict[str, Any],
+    tests: list[dict[str, Any]],
+    now_: list[dict[str, Any]],
+    ever: list[dict[str, Any]],
+    steps: list[dict[str, Any]],
+    passing: list[dict[str, Any]],
+    content: str,
+) -> tuple[str, str, str]:
+    """State, reason and what remains, for one requirement. The order matters: a failure beats everything but a person's decision."""
+    if r["type"] in ("context", "excluded"):
+        return r["type"], "", ""
+    if r["decision"] in ("waived", "not_applicable"):
+        return r["decision"], r["decision_note"], ""
+    current = [t for t in tests if t["requirement_rev"] == r["rev"]]
+    failed = [e for e in now_ if e["outcome"] in ("failed", "contradicts") and e["kind"] != "inspection"]
+    if failed:
+        return "failed", f"{failed[0]['subject']}: {failed[0]['detail'] or 'failed'}"[:700], "Correct the change, or the test if it does not say what you want."
+    if r["decision"] == "confirmed":
+        if r["decision_content"] == content and content:
+            return "confirmed", r["decision_note"], ""
+        return "outdated", "You confirmed this for an earlier version of the files.", "Look at it again."
+    passed = [e for e in now_ if e["kind"] == "test" and e["outcome"] == "passed"]
+    by_name = {f"{t['path']}::{t['name']}": t for t in current}
+    if passed:
+        good = [e for e in passed if e["subject"] in by_name]
+        proof = [e for e in good if by_name[e["subject"]]["before"] in ("failed", "not_loaded") or by_name[e["subject"]]["origin"] == "owner"]
+        skipped = [e for e in now_ if e["kind"] == "test" and e["outcome"] in ("skipped", "missing")]
+        if skipped:
+            return "implemented", f"{skipped[0]['subject']}: {skipped[0]['detail']}", "Find out why this test did not run."
+        if proof:
+            return "verified", f"{len(proof)} test(s) that failed without the change pass" + (f", {len(good) - len(proof)} more pass" if len(good) > len(proof) else "") + ".", ""
+        if r["type"] == "compatibility" and good:
+            known = all(by_name[e["subject"]]["before"] == "passed" for e in good)
+            return "verified", f"{len(good)} test(s) for this pass" + (", before the change and after it." if known else "."), ""
+        if good and all(by_name[e["subject"]]["before"] == "passed" for e in good):
+            return "weak", "Its test also passes without the change: either it was true before, or the test shows nothing.", "Decide whether it was true before, or ask for a better test."
+        if good:
+            return "implemented", "Its test passes, but it was never run without the change, so it may pass in any case.", "Look at the test."
+    if silent := [e for e in now_ if e["kind"] == "test" and e["outcome"] in ("skipped", "missing")]:
+        return "implemented", f"{silent[0]['subject']}: {silent[0]['detail']}", "Run the tests with a command that names every test, for example with pytest -v."
+    if any(e["kind"] in ("existing", "check") and e["outcome"] == "passed" for e in now_):
+        e = next(e for e in now_ if e["kind"] in ("existing", "check") and e["outcome"] == "passed")
+        return "verified", e["detail"], ""
+    done = [i for i in steps if i["status"] in ("verified", "unverified")]
+    if steps and not done and all(i["status"] in ("skipped", "failed") for i in steps):
+        return "blocked", "The step for it was left out or did not succeed.", "Give a hint and continue, or do it yourself."
+    if ever and not now_ and any(e["kind"] != "inspection" for e in ever) and done:
+        return "outdated", "It was looked at for an earlier version of the files.", "Run the tests again."
+    if not done:
+        return ("test_ready", "", "") if current else ("planned", "", "") if steps else ("open", "", "")
+    if any(e["kind"] == "check" and e["outcome"] == "supports" for e in now_):
+        return "look", next(e["detail"] for e in now_ if e["kind"] == "check" and e["outcome"] == "supports"), "Read the change."
+    if r["type"] in TESTABLE and (names := acceptance.names_in(r["text"])):
+        uses = sorted({t["requirement"] for t in passing if names <= set(re.findall(r"[A-Za-z_]\w*", t["info"].get("source", "")))})
+        if uses:
+            declared = bool(_DECLARES.search(r["text"])) and not _BEHAVES.search(r["text"])
+            if declared:
+                return "verified", f"The tests of {', '.join(uses[:4])} use it, and they failed without the change.", ""
+            return "indirect", f"No test of its own; the tests of {', '.join(uses[:4])} use what it names.", "Look at it in the change."
+    opinion = next((e for e in reversed(now_) if e["kind"] == "inspection"), None)
+    why = f"{opinion['subject']} says: {opinion['detail']}" if opinion else "No test looks at it."
+    return "implemented", why[:700], "Look at it in the change, and confirm it if it is right."
+
+
+def _paths_in(text: str) -> list[str]:
+    return [m.strip("`'\"") for m in re.findall(r"[`'\"]?[\w./-]+\.(?:py|js|ts|md|rst|txt|toml|json|ini|cfg|ya?ml|csv|sql|html|css)\b[`'\"]?", text)]
+
+
+def _named(path: str, names: list[str]) -> bool:
+    return any(path == n or path.endswith("/" + n) for n in names)
+
+
+def _check(r: dict[str, Any], changes: list[dict[str, Any]], known: set[str], tested: Result | None, kind: str) -> tuple[str, str] | None:
+    """``(outcome, detail)`` for a requirement that can be looked up, otherwise ``None``."""
+    text, low = r["text"], r["text"].lower()
+    changed = [c["path"] for c in changes]
+    source = [c for c in changes if role_of(c["path"], language_of(c["path"])) == "source"]
+    tests = [c for c in changes if role_of(c["path"], language_of(c["path"])) == "test"]
+    if r["type"] == "restriction":
+        if re.search(r"\b(?:new|other|additional|external|third[- ]party) (?:\w+ )?(?:dependenc|packages?|librar|modules?)|standard library", low):
+            new = sorted({m for c in changes if c["path"].endswith(".py") for m in _imports(c["new"]) - _imports(c["old"])} - known - set(sys.stdlib_module_names))
+            setup = [p for p in changed if re.search(r"(?:^|/)(?:requirements[^/]*\.txt|pyproject\.toml|setup\.(?:py|cfg)|package\.json)$", p)]
+            if new:
+                return "failed", f"new imports from outside of the project: {', '.join(new[:5])}"
+            return ("supports", f"no new import, but {setup[0]} was changed") if setup else ("passed", "no file imports a package that the project did not use before")
+        names = _paths_in(text)
+        if re.search(r"^(?:please )?only\b", low) and names:
+            other = [p for p in changed if not _named(p, names) and not acceptance.is_acceptance(p)]
+            return ("failed", f"also changed: {', '.join(other[:5])}") if other else ("passed", f"only {', '.join(changed[:5]) or 'nothing'} was changed")
+        if names and (hit := [p for p in changed if _named(p, names)]):
+            return "failed", f"{', '.join(hit[:5])} was changed"
+        if names:
+            return "passed", f"{', '.join(names[:5])} was not changed"
+        if re.search(r"\b(?:the |any )?(?:program|code|implementation|source)\b", low) and not re.search(r"\btests?\b", low):
+            return ("failed", f"the program was changed: {', '.join(c['path'] for c in source[:5])}") if source else ("passed", "no file of the program was changed")
+        if re.search(r"\b(?:existing |the )?tests?\b", low) and not re.search(r"\b(?:code|program)\b", low):
+            old = [c["path"] for c in tests if c["old"] is not None]
+            return ("failed", f"existing tests were changed: {', '.join(old[:5])}") if old else ("passed", "no existing test was changed")
+        if not re.search(r"\b(?:except|unless|but|only)\b", low):  # "do not change `total`"
+            for name in acceptance.names_in(text):
+                for c in changes:
+                    if c["old"] and (was := definition(c["path"], c["old"], name)):
+                        same = was == definition(c["path"], c["new"] or "", name)
+                        return ("passed", f"{name} in {c['path']} is as it was") if same else ("failed", f"{name} in {c['path']} was changed")
+        return "supports", f"changed files: {', '.join(changed[:8]) or 'none'}"
+    if r["type"] == "testing":
+        new = [t.name for c in tests for t in _tests_of(c["new"]) if t.name not in {x.name for x in _tests_of(c["old"])}]
+        if not new:
+            return "failed", "no test was added"
+        ran = {i.split("[")[0].split("::", 1)[-1].replace("::", ".").split(".")[-1] for i in tested.passed_ids} if tested else set()
+        if kind == "tests" or not ran:  # whether they are good tests is a question for a person
+            return "supports", f"{len(new)} new test(s)" + (" that pass" if ran and {n.split("::")[-1] for n in new} <= ran else "")
+        return "passed", f"{len(new)} new test(s): {', '.join(new[:4])}"
+    if r["type"] == "docs":
+        docs = [p for p in changed if role_of(p, language_of(p)) == "docs"]
+        names = [n for n in _paths_in(text) if role_of(n, language_of(n)) == "docs"]
+        if docs or re.search(r"docstring|comment", low):
+            hit = [p for p in docs if _named(p, names)] if names else docs
+            return "supports", f"{', '.join((hit or docs or changed)[:5])} was changed"
+        return "failed", "no documentation was changed"
+    return None
+
+
+def _tests_of(text: str | None) -> list[acceptance.Written]:
+    try:
+        return acceptance.read_tests(text or "")
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return []
+
+
+def _imports(text: str | None) -> set[str]:
+    try:
+        tree = ast.parse(text or "")
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return set()
+    return {
+        name.split(".")[0]
+        for node in ast.walk(tree)
+        for name in ([a.name for a in node.names] if isinstance(node, ast.Import) else [node.module or ""] if isinstance(node, ast.ImportFrom) and not node.level else [])
+    }
+
+
+# ---- the result as a whole ---------------------------------------------------------------------------------------------
+def completion(table: list[dict[str, Any]], *, changed: list[str], planned: list[str], tests: dict[str, Any], result: dict[str, Any], applied: bool, approved: bool) -> dict[str, Any]:
+    """What may be said about the whole run. The lowest state of a requirement decides, never the number of passed tests alone."""
+    must = [r for r in table if r["state"] not in ASIDE and r["priority"] == "must"]
+    group = {
+        "verified": [r["key"] for r in must if r["state"] in SHOWN],
+        "failed": [r["key"] for r in must if r["state"] == "failed"],
+        "left_out": [r["key"] for r in must if r["state"] == "blocked"],
+        "look": [r["key"] for r in must if r["state"] in ("look", "indirect")],
+        "unverified": [r["key"] for r in must if r["state"] in ("implemented", "weak", "outdated")],
+        "open": [r["key"] for r in must if r["state"] in ("open", "planned", "test_ready")],
+        "waived": [r["key"] for r in table if r["state"] in ("waived", "not_applicable")],
+        "optional": [r["key"] for r in table if r["priority"] == "optional" and r["state"] not in (*ASIDE, *SHOWN)],
+        "questions": [r["key"] for r in table if r["question"] and not r["answer"] and r["state"] not in (*ASIDE, "confirmed")],
+    }
+    ran, passed = bool(result.get("last_result")), bool((result.get("last_verdict") or {}).get("passed"))
+    if not changed:
+        level = "empty"
+    elif group["failed"] or ran and not passed:
+        level = "failed"
+    elif not group["verified"]:
+        level = "unverified"
+    elif group["unverified"] or group["open"] or group["left_out"]:
+        level = "partial"
+    else:
+        level = "look" if group["look"] else "verified"
+    n, m = len(group["verified"]), len(must)
+    text = f"{n} of {m} requirements are verified." if m else "The task has no requirement that was recognised."
+    if group["failed"]:
+        text += f" Not fulfilled: {', '.join(group['failed'])}."
+    elif ran and not passed:
+        text += " The tests did not pass."
+    if group["left_out"]:
+        text += f" Left out: {', '.join(group['left_out'])}."
+    if rest := [*group["look"], *group["unverified"], *group["open"]]:
+        text += f" Not shown by a test: {', '.join(rest)}."
+    if not ran and changed:
+        text += " No test was run for this version."
+    return {
+        "level": level,
+        "level_name": LEVELS[level],
+        "text": text,
+        "groups": group,
+        "stages": [
+            {"name": "Changed in the working copy, with your approval", "done": bool(changed)},
+            {"name": "Tests of the project and new tests pass", "done": ran and passed and tests.get("verified", False)},
+            {"name": "Every requirement is verified", "done": level == "verified"},
+            {"name": "Accepted by you", "done": approved},
+            {"name": "Written into the project", "done": applied},
+        ],
+        "unexpected": [p for p in changed if planned and p not in planned and role_of(p, language_of(p)) != "test"],
+    }

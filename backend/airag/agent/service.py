@@ -29,15 +29,17 @@ from ..workspace.patches import (
     unified_diff,
 )
 from ..workspace.service import WorkspaceError, WorkspaceService
+from . import acceptance, evidence, proposal, report
 from . import budget as budgets
-from . import proposal, report
 from . import spec as specs
+from . import strategy as strategies
 from .briefing import Briefing
 from .budget import BudgetError, Meter
 from .engine import Engine
 from .memory import TESTS_RUN_WITH, ProjectMemory
 from .prompts import ROLE_FALLBACK, ROLE_NAMES
-from .repomap import RepoMap
+from .repomap import RepoMap, language_of, role_of
+from .requirements import PRIORITIES, TYPES
 from .review import AgentReview
 from .states import ACTIVE, STOPPED, TERMINAL, WAITING, State, StateConflict, event, transition
 from .testing import Result
@@ -46,11 +48,11 @@ from .workcopy import NO_FILE, CopyError, WorkCopies
 log = logging.getLogger("airag.agent")
 S = State
 
-MUST_CONFIRM = {"weakened_test", "secret", "removed", "deletes"}
+MUST_CONFIRM = {"weakened_test", "secret", "removed", "deletes", "changes_acceptance"}
 # Stops in the middle of a step after which the user may also keep the change as it is, or leave the step out.
 LEAVE_STEP = {
     "repair_limit", "no_progress", "no_change", "unusable_answers", "no_result", "execution_failed", "question",
-    "context_too_small",
+    "context_too_small", "environment",
 }
 MAX_REQUEST = 40_000
 MAX_SPEC = 1_000_000
@@ -238,6 +240,9 @@ class AgentService:
             "defaults": budgets.defaults(self.settings),
             "max_concurrent": self.settings.max_concurrent,
             "roles": {k: {"name": v, "falls_back_to": ROLE_FALLBACK.get(k, "")} for k, v in ROLE_NAMES.items()},
+            "strategies": strategies.NAMES,
+            "requirement_types": TYPES,
+            "requirement_states": evidence.STATES,
         }
 
     def row(self, user_id: str, run_id: str) -> dict[str, Any]:
@@ -345,8 +350,12 @@ class AgentService:
             _loads(x, "data_json")
             for x in self.db.query("SELECT * FROM agent_notes WHERE run_id=? ORDER BY created_at", (run_id,))
         ]
+        d["strategy"] = loads(r["strategy_json"], {})
+        d.update(self.requirements(r))
         a = self.db.one("SELECT * FROM agent_approvals WHERE run_id=? AND status='pending'", (run_id,))
         d["approval"] = self._approval(r, dict(a)) if a else None
+        if a and a["kind"] == "final" and (d["completion"] or {}).get("level") == "failed":
+            d["approval"]["needs_confirmation"] = ["not_fulfilled"]
         job = self.db.one(
             "SELECT j.* FROM agent_steps s JOIN batch_jobs j ON j.id=s.subject_id WHERE s.run_id=? AND s.status='waiting'"
             " ORDER BY s.seq DESC LIMIT 1",
@@ -361,6 +370,96 @@ class AgentService:
             )
         ]
         return d
+
+    def requirements(self, run: dict[str, Any]) -> dict[str, Any]:
+        """The points of the task with their state, and what may be said about the whole. ``None`` for runs of earlier versions."""
+        table = self.engine.evidence.table(run, self.engine.content(run))
+        if not table:
+            return {"requirements": [], "completion": None}
+        result = loads(run["result_json"], {})
+        final = self.db.one("SELECT status FROM agent_approvals WHERE run_id=? AND kind='final' ORDER BY created_at DESC LIMIT 1", (run["id"],))
+        planned = [p for i in self.db.query("SELECT files_json FROM agent_items WHERE run_id=?", (run["id"],)) for p in loads(i["files_json"], [])]
+        completion = evidence.completion(
+            table,
+            changed=self.engine.changed_paths(run),
+            planned=planned,
+            tests=report.outcome(result),
+            result=result,
+            applied=bool(result.get("applied")),
+            approved=final is not None and final["status"] == "approved",
+        )
+        return {"requirements": table, "completion": completion}
+
+    def _open_run(self, user_id: str, run_id: str) -> dict[str, Any]:
+        run = self._current(user_id, run_id)
+        if run["state"] not in WAITING | STOPPED:
+            raise AgentError("the points of a task can be changed while the run waits for you or is stopped", 409)
+        return run
+
+    def add_requirement(self, user_id: str, run_id: str, *, text: str, type: str = "functional", priority: str = "must") -> dict[str, Any]:
+        if type not in TYPES or priority not in PRIORITIES or not text.strip():
+            raise AgentError("say what is required, of which type, and whether it is a must")
+        with self._lock:
+            run = self._open_run(user_id, run_id)
+            with self.db.tx():
+                r = self.engine.req.add(run_id, text, type_=type, priority=priority)
+                event(self.db, run_id, "requirement", f"{r['key']} added: {r['text'][:200]}", actor="user")
+                self._reassign(run)
+        return self.get(user_id, run_id)
+
+    def change_requirement(self, user_id: str, run_id: str, key: str, **new: Any) -> dict[str, Any]:
+        """Correct a point, answer its question, confirm that it is fulfilled, or waive it. The words of the task stay stored."""
+        new = {k: v for k, v in new.items() if v is not None}
+        if new.get("type", "functional") not in TYPES or new.get("priority", "must") not in PRIORITIES or "text" in new and not new["text"].strip():
+            raise AgentError("unknown type or priority, or an empty text")
+        if new.get("decision", "") not in ("", "confirmed", "waived", "not_applicable"):
+            raise AgentError("unknown decision")
+        if new.get("decision") in ("waived", "not_applicable") and not str(new.get("decision_note") or "").strip():
+            raise AgentError("say why, so that the report can explain it")
+        with self._lock:
+            run = self._open_run(user_id, run_id)
+            content = self.copies.fingerprint(run) if new.get("decision") == "confirmed" and run["copy_id"] else ""
+            if new.get("decision") == "confirmed" and not content:
+                raise AgentError("there is nothing yet that could be confirmed", 409)
+            try:
+                with self.db.tx():
+                    r = self.engine.req.change(run_id, key, user_id=user_id, content=content, **new)
+                    what = {"confirmed": "confirmed", "waived": "waived", "not_applicable": "does not apply"}.get(new.get("decision", ""), "changed")
+                    event(self.db, run_id, "requirement", f"{key} {what}: {r['decision_note'] or r['text'][:200]}", actor="user")
+                    self._reassign(run)
+            except KeyError as exc:
+                raise AgentError("there is no such point", 404) from exc
+        return self.get(user_id, run_id)
+
+    def name_test(self, user_id: str, run_id: str, key: str, *, path: str, name: str) -> dict[str, Any]:
+        """A person says which test of the project shows a point. It then counts like one that was written from the task."""
+        with self._lock:
+            run = self._open_run(user_id, run_id)
+            path = self._paths([path])[0]
+            text = self.briefing.text_of(run["copy_id"], path) if run["copy_id"] else None
+            try:
+                self.engine.evidence.own(run, key, path, name.strip(), text)
+            except (KeyError, ValueError) as exc:
+                raise AgentError(str(exc).strip("'") if isinstance(exc, ValueError) else "there is no such point", 404) from exc
+            event(self.db, run_id, "requirement", f"{key} is shown by {path}::{name}", actor="user")
+        return self.get(user_id, run_id)
+
+    def _reassign(self, run: dict[str, Any]) -> None:
+        """After a change of the points: every one of them belongs to a step, and a pending approval of the plan is for this list."""
+        a = self.db.one("SELECT * FROM agent_approvals WHERE run_id=? AND status='pending' AND kind='plan'", (run["id"],))
+        plan = loads(run["plan_json"], {})
+        if a is not None:
+            plan = self.engine._assign(run, plan)
+            self.db.execute("UPDATE agent_runs SET plan_json=? WHERE id=?", (dumps(plan), run["id"]))
+            self.db.execute("UPDATE agent_approvals SET digest=? WHERE id=?", (self.engine.plan_digest(run["id"], plan), a["id"]))
+            return
+        items = [dict(i) for i in self.db.query("SELECT * FROM agent_items WHERE run_id=? ORDER BY seq", (run["id"],))]
+        left = [i for i in items if i["status"] in ("pending", "active", "failed") and i["role"] != "acceptance_author"]
+        have = {k for i in items if i["role"] != "acceptance_author" for k in loads(i["covers_json"], [])}
+        lost = [r["key"] for r in self.engine.req.active(run["id"]) if r["key"] not in have]
+        if left and lost:  # otherwise nothing is planned for it any more, and the table says so
+            covers = [*loads(left[-1]["covers_json"], []), *lost]
+            self.db.execute("UPDATE agent_items SET covers_json=? WHERE id=?", (dumps(covers), left[-1]["id"]))
 
     def _approval(self, run: dict[str, Any], a: dict[str, Any]) -> dict[str, Any]:
         d = {k: a[k] for k in ("id", "kind", "digest", "item_id", "subject_id", "created_at")} | {
@@ -516,10 +615,14 @@ class AgentService:
         skip_planning: bool = False,
         add_tests: bool = True,
         review: dict[str, Any] | None = None,
+        strategy: str = "auto",
+        plan: str = "auto",
+        acceptance_tests: str = "auto",
         key: str = "",
     ) -> dict[str, Any]:
         """``key``: chosen by the caller for this one task. The same task with the same key (a repeated request) returns the run that exists.
-        ``add_tests``: a plan of the model that has no tests gets a step that writes some."""
+        ``add_tests``: a plan of the model that has no tests gets a step that writes some. ``strategy``: auto, quick, standard or thorough;
+        ``plan`` and ``acceptance_tests`` (tests from the task, before the change): auto, always or never."""
         if not self.settings.enabled:
             raise AgentError("coding agents are disabled on this server (agent.enabled = false)", 503)
         request = request.strip()
@@ -533,6 +636,8 @@ class AgentService:
             raise AgentError(f"the specification is longer than {MAX_SPEC} characters")
         if kind not in specs.KINDS or edit_format not in ("auto", "whole", "blocks"):
             raise AgentError("unknown kind of task or edit format")
+        if strategy not in strategies.NAMES or plan not in strategies.SWITCH or acceptance_tests not in strategies.SWITCH:
+            raise AgentError("unknown strategy, or a choice other than auto, always and never")
         roles = self.check_roles(project["classification"], roles or {}, need_default=True)
         try:
             limits = budgets.validate(budget, budgets.defaults(self.settings))
@@ -550,6 +655,8 @@ class AgentService:
             "edit_format": edit_format,
             "skip_planning": bool(skip_planning),
             "add_tests": bool(add_tests),
+            "plan": "never" if skip_planning else plan,
+            "acceptance_tests": acceptance_tests if add_tests else "never",
             "review": self._review_options(project["classification"], review, roles),
             **({"key": key} if key else {}),
         }
@@ -592,6 +699,11 @@ class AgentService:
                 c.execute(
                     "INSERT INTO agent_criteria(id, run_id, seq, text, source) VALUES (?,?,?,?,'user')",
                     (new_id("ac_"), rid, i, text),
+                )
+            c.execute("UPDATE agent_runs SET strategy_json=? WHERE id=?", (dumps({"asked": strategy}), rid))
+            if kind != "review":
+                self.engine.req.create(
+                    {"id": rid, "request_text": request, "spec_text": spec, "kind": kind}, _texts(criteria), opts["restrictions"]
                 )
             event(c, rid, "created", title, actor="user", to_state=S.CREATED)
         audit(self.db, user_id, "agent_run_created", "agent_run", rid, project_id=project["id"], kind=kind)
@@ -745,13 +857,16 @@ class AgentService:
             with self.db.tx():
                 self._close(a, False, user_id, note)
                 self._say(run, note, status="plan")
-                opts["skip_planning"] = False
+                opts["skip_planning"], opts["plan"] = False, "always"
+                how = loads(run["strategy_json"], {})
+                if "plan" in how:
+                    self.engine.set_strategy(run, {**how, "plan": True})
                 self.db.execute("UPDATE agent_runs SET options_json=? WHERE id=?", (dumps(opts), run["id"]))
                 transition(self.db, run, S.PLANNING, actor="user", reason="a different plan was asked for")
             return
         plan = loads(run["plan_json"], {})
         if opt.get("steps") is not None:
-            plan = {**plan, "steps": self._own_steps(opt["steps"]), "edited_by_user": True}
+            plan = self.engine._assign(run, {**plan, "steps": self._own_steps(opt["steps"], plan.get("steps", [])), "edited_by_user": True})
         open_questions = self.db.query(
             "SELECT text FROM agent_notes WHERE run_id=? AND kind='question' AND answer='' AND status='open'",
             (run["id"],),
@@ -782,12 +897,14 @@ class AgentService:
                 "UPDATE agent_runs SET options_json=?, plan_json=? WHERE id=?", (dumps(opts), dumps(plan), run["id"])
             )
             c.execute("DELETE FROM agent_items WHERE run_id=?", (run["id"],))
+            if (how := loads(run["strategy_json"], {})).get("tests", "none") != "none" and not any(s["kind"] == "acceptance" for s in plan["steps"]):
+                self.engine.set_strategy(run, {**how, "tests": "none"})  # the user took this step out
             t = now()
             for i, s in enumerate(plan["steps"], 1):
-                role = {"tests": "test_author", "docs": "documenter"}.get(s["kind"], "implementer")
+                role = {"tests": "test_author", "docs": "documenter", "acceptance": "acceptance_author"}.get(s["kind"], "implementer")
                 c.execute(
-                    "INSERT INTO agent_items(id, run_id, seq, key, title, description, role, files_json, depends_json, created_at, updated_at)"
-                    " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                    "INSERT INTO agent_items(id, run_id, seq, key, title, description, role, files_json, covers_json, depends_json, created_at, updated_at)"
+                    " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                     (
                         new_id("ai_"),
                         run["id"],
@@ -797,6 +914,7 @@ class AgentService:
                         s["description"],
                         role,
                         dumps(s["files"]),
+                        dumps(s.get("covers", [])),
                         dumps([str(d) for d in s["depends_on"]]),
                         t,
                         t,
@@ -819,13 +937,18 @@ class AgentService:
                 transition(self.db, run, S.READY, actor="user", reason="plan approved")
 
     @staticmethod
-    def _own_steps(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def _own_steps(steps: list[dict[str, Any]], proposed: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+        """Steps as a person edited them. The step for tests from the task belongs to the application: it can only stay or go."""
         out = []
+        first = next((s for s in proposed or [] if s["kind"] == "acceptance"), None)
         for i, s in enumerate(steps[:20], 1):
             title, text = str(s.get("title", "")).strip()[:200], str(s.get("description", "")).strip()[:6000]
             deps = [d for d in s.get("depends_on", []) if isinstance(d, int) and 0 < d < i]
             if not title:
                 raise AgentError(f"step {i} needs a title")
+            if s.get("kind") == "acceptance" and first is not None and i == 1:
+                out.append(first)
+                continue
             if s.get("kind", "code") not in ("code", "tests", "docs"):
                 raise AgentError(f"step {i}: unknown kind")
             out.append(
@@ -834,10 +957,11 @@ class AgentService:
                     "description": text,
                     "kind": s.get("kind", "code"),
                     "files": AgentService._paths(s.get("files")),
+                    "covers": _texts(s.get("covers")),
                     "depends_on": deps,
                 }
             )
-        if not out:
+        if not [s for s in out if s["kind"] != "acceptance"]:
             raise AgentError("a plan needs at least one step")
         return out
 
@@ -862,14 +986,15 @@ class AgentService:
                     run["id"],
                     run["item_id"],
                     _digest(f"{command}\0{fp}"),
-                    dumps({"command": command, "purpose": purpose, "with": a["id"]}),
+                    dumps({"command": command, "purpose": purpose, "with": a["id"], "also_without": bool(loads(a["data_json"], {}).get("also_without"))}),
                     user_id,
                     now(),
                     now(),
                 ),
             )
+        more = {"without": True} if loads(a["data_json"], {}).get("also_without") and purpose in ("step", "final") else {}
         self.engine.set_work(
-            run, command=command, purpose=purpose, fingerprint=fp, approved_by=user_id, item_id=run["item_id"]
+            run, command=command, purpose=purpose, fingerprint=fp, approved_by=user_id, item_id=run["item_id"], **more
         )
         transition(self.db, run, S.TESTING, actor="user", reason=f"running: {command}"[:300])
 
@@ -886,6 +1011,14 @@ class AgentService:
         if _digest(patch["diff_text"]) != a["digest"] or patch["status"] != "proposed":
             raise AgentError("the proposed change is no longer current; reload the run", 409)
         item = self.engine._item(run)
+        if not ok and opt.get("leave_out") and item["role"] == "acceptance_author":
+            with self.db.tx() as c:
+                self._close(a, False, user_id, note)
+                self.patches.reject(copy, pid, user_id)
+                self._say(run, note or "Goes on without tests from the task.", item_id=item["id"])
+                c.execute("UPDATE agent_items SET status='skipped', updated_at=? WHERE id=?", (now(), item["id"]))
+                transition(self.db, run, S.READY, actor="user", reason="without tests from the task", item_id=None)
+            return
         if not ok:
             if not note:
                 raise AgentError("say what should be different, so that the next proposal can be better")
@@ -974,7 +1107,9 @@ class AgentService:
         if work["command"]:
             opts["test_command"], opts["no_command"] = work["command"], False
         content = self.copies.fingerprint(run) if work["run_tests"] else ""
+        data = loads(a["data_json"], {})
         with self.db.tx() as c:
+            self._register_tests(run, a["subject_id"], data)
             c.execute(
                 "UPDATE agent_runs SET result_json=?, options_json=?, work_json='{}' WHERE id=?",
                 (dumps(result), dumps(opts), run["id"]),
@@ -983,7 +1118,8 @@ class AgentService:
             if run["state"] in STOPPED:
                 transition(self.db, run, S.READY, reason="the approved change was applied")
             elif work["run_tests"]:
-                self._start_command(run, dict(a), work["command"], "step", work["user_id"], content)
+                purpose = "acceptance" if data.get("role") == "acceptance_author" else "step"
+                self._start_command(run, dict(a), work["command"], purpose, work["user_id"], content)
             else:
                 c.execute(
                     "UPDATE agent_items SET status='unverified', updated_at=? WHERE id=?", (now(), run["item_id"])
@@ -991,6 +1127,19 @@ class AgentService:
                 transition(
                     self.db, run, S.READY, actor="user", reason="change accepted without running tests", item_id=None
                 )
+
+    def _register_tests(self, run: dict[str, Any], patch_id: str, data: dict[str, Any], files: list[dict[str, Any]] | None = None) -> None:
+        """Tests that name a point of the task (test_r2_...) are remembered with where they come from."""
+        if not self.engine.req.rows(run["id"]):
+            return
+        approved = self.engine.evidence.protected(run["id"])
+        for f in files if files is not None else self._patch_files(run["copy_id"], patch_id):
+            p = f["path"]
+            if role_of(p, language_of(p)) != "test" and p not in approved:
+                continue
+            origin = "acceptance" if data.get("role") == "acceptance_author" or acceptance.is_acceptance(p) else "change"
+            text = self.briefing.text_of(run["copy_id"], p)
+            self.engine.evidence.register(run, p, text, origin=origin, provider_id=data.get("provider_id"), model=data.get("model"))
 
     def _decide_execution(
         self, run: dict[str, Any], a: dict[str, Any], ok: bool, user_id: str, note: str, opt: dict[str, Any]
@@ -1003,7 +1152,7 @@ class AgentService:
                 if data["purpose"] == "final":
                     result["tests_skipped"] = True
                     c.execute("UPDATE agent_runs SET result_json=? WHERE id=?", (dumps(result), run["id"]))
-                elif run["item_id"]:
+                elif run["item_id"] and data["purpose"] != "counter":
                     c.execute(
                         "UPDATE agent_items SET status='unverified', updated_at=? WHERE id=?", (now(), run["item_id"])
                     )
@@ -1028,6 +1177,8 @@ class AgentService:
         if not ok:  # one more step with what is still missing
             if not note:
                 raise AgentError("say what is still missing or wrong")
+            table = self.requirements(run)["requirements"]
+            missing = [r["key"] for r in table if r["state"] not in (*evidence.SHOWN, *evidence.ASIDE)]
             with self.db.tx() as c:
                 self._close(a, False, user_id, note)
                 n = c.execute(
@@ -1035,7 +1186,8 @@ class AgentService:
                 ).fetchone()[0]
                 files = [f["path"] for f in loads(a["data_json"], {}).get("files", [])]
                 c.execute(
-                    "INSERT INTO agent_items(id, run_id, seq, key, title, description, role, files_json, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    "INSERT INTO agent_items(id, run_id, seq, key, title, description, role, files_json, covers_json, created_at, updated_at)"
+                    " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                     (
                         new_id("ai_"),
                         run["id"],
@@ -1044,7 +1196,8 @@ class AgentService:
                         " ".join(note.split())[:100],
                         note,
                         "implementer",
-                        dumps(files),
+                        dumps([p for p in files if not acceptance.is_acceptance(p)]),
+                        dumps(missing),
                         now(),
                         now(),
                     ),
@@ -1054,6 +1207,9 @@ class AgentService:
         changes = self.engine.total_changes(run)
         if self.engine.digest_of(changes) != a["digest"]:
             raise AgentError("the result changed since it was shown; reload the run", 409)
+        completion = self.requirements(run)["completion"] or {}
+        if completion.get("level") == "failed" and not opt.get("acknowledge"):
+            raise AgentError(f"confirm that you want to accept it although: {completion['text']}", 409)
 
         def changed_by_you(paths: list[str]) -> AgentError:
             return AgentError(
@@ -1116,6 +1272,8 @@ class AgentService:
         result = loads(run["result_json"], {})
         result["patch_id"] = work["applying"]
         result["applied"] = bool(work["applying"]) and not work.get("propose_only")
+        if completion := self.requirements(run)["completion"]:
+            result["completion"] = {k: completion[k] for k in ("level", "text")}
         if run["state"] in STOPPED:
             run = self.engine.load(run["id"]) or run
         with self.db.tx() as c:
@@ -1284,7 +1442,7 @@ class AgentService:
                         ("unverified" if action == "accept" else "skipped", dumps(ev), now(), item["id"]),
                     )
                     to = S.READY
-                elif code in ("repair_limit", "no_progress", "no_change") and item is not None:
+                elif code in ("repair_limit", "no_progress", "no_change") and item is not None and back != S.GENERATING:
                     limits["max_repairs"] = max(limits["max_repairs"], item["repairs"] + 1)
                     c.execute(
                         "UPDATE agent_items SET repairs=repairs+1, status='active', updated_at=? WHERE id=?",
@@ -1296,7 +1454,7 @@ class AgentService:
                     (dumps(limits), dumps(opts), run_id),
                 )
                 run.update(budget_json=dumps(limits), options_json=dumps(opts))
-                if code == "execution_failed" and action == "continue":
+                if code in ("execution_failed", "environment") and action == "continue":
                     last = self.db.one(
                         "SELECT data_json FROM agent_approvals WHERE run_id=? AND kind='execution' AND status='approved' ORDER BY created_at DESC LIMIT 1",
                         (run_id,),
@@ -1329,10 +1487,12 @@ class AgentService:
             " AND p.project_id=? AND p.status='applied' ORDER BY p.decided_at DESC, p.rowid DESC",
             (item_id, run["copy_id"]),
         ):
+            files = self._patch_files(run["copy_id"], r["id"])
             try:
                 self.patches.revert(run["copy_id"], r["id"], user_id)
             except PatchError as exc:
                 raise AgentError(f"the changes of this step cannot be taken back: {exc.message}", exc.status) from exc
+            self._register_tests(run, r["id"], {}, files)
         self.engine.set_result(run, self.engine.forget_tests(run, loads(run["result_json"], {})))
 
     def notebook_answered(self, user_id: str, job_id: str) -> str | None:

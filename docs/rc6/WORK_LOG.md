@@ -54,3 +54,15 @@ requests for each task, 1,311 tokens for one request; 53 of 60 refused answers w
   writing tests. Searches exclude the directory since then.
 * 18 development tasks are finished; 14 validation tasks are being written.
 * RC5 is being measured on the development tasks with the larger local coding model.
+
+## 2026-12-24, 03:55 UTC: backend of milestones 2 to 7
+
+* New modules in `backend/airag/agent/`: `requirements` (points of the task, taken from its words without a model), `acceptance` (checks of tests
+  that a model wrote), `author` (writes these tests before the change, compares a doubtful test with the task again), `examples` (examples of
+  the task as tests, without a model), `evidence` (state of each requirement, completion), `strategy`, `diagnosis`. Migration 0007.
+* The 13 agent test files of RC5 pass. They now name the RC5 settings explicitly, because new runs use the automatic ones.
+* First 50 tests for RC6 pass (scripted models). They found and corrected: a corrected acceptance test was not run without the change;
+  a hidden test was visible in the list of files; the limit of an automatically chosen quick run ended the run after a kept test; a point
+  that starts with an indented block had a wrong position; restrictions such as "do not change `total`" were never decided, now the
+  definition is compared.
+* Not done yet: restarts in the new phases, page, memory, measurements.

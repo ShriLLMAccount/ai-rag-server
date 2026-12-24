@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
+from ..retrieval.chunking import estimate_tokens
 from .protocol import tool_help
 
 ROLES = {
@@ -12,6 +14,8 @@ ROLES = {
     "test_author": "You write tests. Your tests describe the required behaviour, not the current implementation.",
     "documenter": "You write documentation. You describe only what the shown code really does.",
     "repairer": "You are a careful programmer. A change you made did not pass the tests. Find the cause and correct it.",
+    "acceptance_author": "You write acceptance tests for a change that somebody else will make. You see the task and the code as it is before the change.",
+    "evaluator": "You check whether a finished change does what a task asks for. You look for what is missing. You never guess in favour of the change.",
 }
 ROLE_NAMES = {
     "planner": "Planning",
@@ -20,6 +24,8 @@ ROLE_NAMES = {
     "documenter": "Documentation",
     "repairer": "Correction",
     "reviewer": "Review",
+    "acceptance_author": "Tests from the task",
+    "evaluator": "Last look",
 }
 # Which routing entry a role uses if it has none of its own.
 ROLE_FALLBACK = {
@@ -27,6 +33,8 @@ ROLE_FALLBACK = {
     "test_author": "implementer",
     "documenter": "implementer",
     "planner": "implementer",
+    "acceptance_author": "test_author",
+    "evaluator": "reviewer",
 }
 
 UNTRUSTED = (
@@ -69,8 +77,58 @@ Use one FILE block for each file that you change or create, with its own path af
 
 TEST_STEP = (
     "Write tests for what the task asks for: one for each point of the task and of the acceptance criteria, also for the limits and the"
-    " invalid values that it names. Take the expected values from the task, not from the code. Keep the existing tests as they are."
+    " invalid values that it names. The name of a new test begins with the point it checks: test_r2_short_name for [R2]. Take the expected values"
+    " from the task, not from the code. Keep the existing tests as they are."
 )
+
+ACCEPTANCE_FORMAT = """Answer with one new test file in this format, and nothing after it:
+
+<<<FILE {path}
+the complete text of the test file
+FILE>>>"""
+
+ACCEPTANCE_RULES = [
+    "The task marks its requirements with [R1], [R2] and so on. The name of every test begins with the requirement it checks: test_r2_short_name.",
+    "Write at least one test for each requirement that can be checked by running the code. If a requirement names several cases, limits or invalid values, test each of them.",
+    "Take every expected value from the task. Work it out from the words of the task, never from what the present code does. If the task does not say what should happen, do not test it.",
+    "Test what a caller can see: results, exceptions, changed data. Do not test the wording of messages unless the task gives it, private names, or how it is done.",
+    "Use names that exist in the code shown here or that the task gives. Import only from the project and the standard library{pytest}. No network, no waiting.",
+    "Leave out requirements about documentation, about tests, and about which files may change.",
+]
+RECHECK = (
+    "The tests below were written from the task before the change. Now they fail with the changed program, and it is not known whether the test or the"
+    " program is wrong. For each failing test, read the requirement again and work out the expected value step by step from its words alone. The value"
+    " that the program returned proves nothing.\nIf every failing test demands exactly what the task says, answer only with the report_done line. If a test demands"
+    " something that the task does not say, or its expected value is wrong, send the complete corrected test file. Keep all other tests as they are."
+)
+EVALUATION_FORMAT = """Answer with one JSON object and nothing else:
+{"points": [{"requirement": "R2", "verdict": "done", "file": "path", "line": "one line of the changed file that shows it, copied exactly", "reason": "one sentence"}]}
+
+verdict is done (the shown code does it, and you can point at the line), missing (it does not, or only partly) or unclear. One entry for each requirement that is listed under Now."""
+
+EVALUATION_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "points": {
+            "type": "array",
+            "maxItems": 60,
+            "items": {
+                "type": "object",
+                "properties": {
+                    "requirement": {"type": "string", "maxLength": 10},
+                    "verdict": {"type": "string", "enum": ["done", "missing", "unclear"]},
+                    "file": {"type": "string", "maxLength": 400},
+                    "line": {"type": "string", "maxLength": 1000},
+                    "reason": {"type": "string", "maxLength": 1000},
+                },
+                "required": ["requirement", "verdict", "reason"],
+                "additionalProperties": False,
+            },
+        }
+    },
+    "required": ["points"],
+    "additionalProperties": False,
+}
 
 PLAN_SCHEMA = {
     "type": "object",
@@ -85,6 +143,7 @@ PLAN_SCHEMA = {
                 "properties": {
                     "title": {"type": "string", "maxLength": 200},
                     "description": {"type": "string", "maxLength": 3000},
+                    "covers": {"type": "array", "maxItems": 100, "items": {"type": "string", "maxLength": 10}},
                     "kind": {"type": "string", "enum": ["code", "tests", "docs"]},
                     "files": {"type": "array", "maxItems": 30, "items": {"type": "string", "maxLength": 400}},
                     "depends_on": {
@@ -107,12 +166,12 @@ PLAN_SCHEMA = {
 
 PLAN_FORMAT = """Answer with one JSON object and nothing else:
 {"understanding": "what has to change and where, in a few sentences",
- "steps": [{"title": "short title", "description": "exactly what to do", "kind": "code", "files": ["path"], "depends_on": []}],
- "acceptance": ["something that can be checked at the end"],
+ "steps": [{"title": "short title", "description": "exactly what to do", "kind": "code", "files": ["path"], "covers": ["R1"], "depends_on": []}],
  "assumptions": ["what you take for granted"],
  "questions": ["what only the user can answer, if anything"]}
 
-kind is code, tests or docs. files: the files this step changes or creates. depends_on: numbers of earlier steps (the first step is 1).
+kind is code, tests or docs. files: the files this step changes or creates. covers: the requirements marked in the task that this step fulfils;
+every one of them belongs to a step. depends_on: numbers of earlier steps (the first step is 1).
 Use as few steps as possible; one step is fine for a small task. Only ask a question if the task cannot be done without the answer."""
 
 
@@ -153,9 +212,28 @@ def tidy_plan(value: dict[str, Any]) -> None:
         if isinstance(s["files"], list):
             s["files"] = [f["path"] if isinstance(f, dict) and isinstance(f.get("path"), str) else f for f in s["files"]]
             s["files"] = [f for f in s["files"] if f != ""]
+        covers = s.get("covers", [])
+        covers = [covers] if isinstance(covers, str) else covers if isinstance(covers, list) else []
+        s["covers"] = [f"R{int(m[1])}" for c in covers if (m := re.match(r"\W*R?(\d{1,3})\b", str(c), re.I))]
         before = s.get("depends_on", [])
         before = before if isinstance(before, list) else [before]
         s["depends_on"] = [int(d) if isinstance(d, str) and d.strip().isdecimal() and len(d) < 4 else d for d in before]
+
+
+def tokens(text: str) -> int:
+    return estimate_tokens(text) + 20
+
+
+def acceptance_system(path: str, *, pytest: bool, again: bool = False) -> str:
+    rules = [r.replace("{pytest}", " and pytest" if pytest else "; the tests are methods of a unittest.TestCase") for r in ACCEPTANCE_RULES]
+    out = [ROLES["acceptance_author"], UNTRUSTED, "Rules:\n" + "\n".join(f"- {r}" for r in rules), ACCEPTANCE_FORMAT.replace("{path}", path)]
+    if again:
+        out.append("If the tests are right as they are, answer only with this line:\n" + tool_help(["report_done"]))
+    return "\n\n".join(out)
+
+
+def evaluation_system() -> str:
+    return "\n\n".join([ROLES["evaluator"], UNTRUSTED, EVALUATION_FORMAT])
 
 
 def example_path(targets: list[str], named: list[str], known: set[str]) -> str:
@@ -171,7 +249,7 @@ def system(
         parts.append(PLAN_FORMAT)
         return "\n\n".join(parts)
     parts.append((WHOLE if whole_files else BLOCKS).replace("{path}", example.replace("\n", " ")))
-    ends = [t for t in tools or [] if t in END_TOOLS]
+    ends = [t for t in tools or [] if t in (*END_TOOLS, "report_wrong_test")]
     if more := [t for t in tools or [] if t not in ends]:
         parts.append(
             "If you need to see more of the project first, answer only with one or more of these lines instead of a change:\n"

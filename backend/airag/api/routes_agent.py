@@ -81,6 +81,9 @@ class RunBody(Strict):
     skip_planning: bool = False
     add_tests: bool = True
     review: ReviewBody = Field(default_factory=ReviewBody)
+    strategy: Literal["auto", "quick", "standard", "thorough"] = "auto"
+    plan: Literal["auto", "always", "never"] = "auto"
+    acceptance_tests: Literal["auto", "always", "never"] = "auto"
     key: str = Field(default="", max_length=64)  # the same key again returns the run that exists already
 
 
@@ -175,8 +178,9 @@ def run_report(run_id: str, request: Request, user: User = Depends(current_user)
 class PlanStep(Strict):
     title: str = Field(max_length=200)
     description: str = Field(default="", max_length=6000)
-    kind: Literal["code", "tests", "docs"] = "code"
+    kind: Literal["code", "tests", "docs", "acceptance"] = "code"
     files: list[str] = Field(default_factory=list, max_length=50)
+    covers: list[str] = Field(default_factory=list, max_length=300)
     depends_on: list[int] = Field(default_factory=list, max_length=20)
 
 
@@ -195,6 +199,7 @@ class DecisionBody(Strict):
     command: str | None = Field(default=None, max_length=2000)
     run_tests: bool = False
     acknowledge: bool = False
+    leave_out: bool = False  # go on without the tests from the task
     paths: list[str] | None = Field(default=None, max_length=200)
     edits: dict[str, str] = Field(default_factory=dict, max_length=20)
     # final
@@ -205,6 +210,44 @@ class DecisionBody(Strict):
 @router.post("/agent/runs/{run_id}/decision")
 def decide(run_id: str, body: DecisionBody, request: Request, user: User = Depends(current_user)) -> dict:
     return _call(get_ctx(request).agent.decide, user.id, run_id, **body.model_dump())
+
+
+class RequirementBody(Strict):
+    text: str = Field(min_length=1, max_length=4000)
+    type: str = Field(default="functional", max_length=20)
+    priority: str = Field(default="must", max_length=20)
+
+
+class RequirementPatch(Strict):
+    text: str | None = Field(default=None, max_length=4000)
+    type: str | None = Field(default=None, max_length=20)
+    priority: str | None = Field(default=None, max_length=20)
+    answer: str | None = Field(default=None, max_length=4000)
+    decision: Literal["", "confirmed", "waived", "not_applicable"] | None = None
+    decision_note: str | None = Field(default=None, max_length=1000)
+
+
+class TestName(Strict):
+    path: str = Field(min_length=1, max_length=400)
+    name: str = Field(min_length=1, max_length=200)
+
+
+@router.post("/agent/runs/{run_id}/requirements")
+def add_requirement(run_id: str, body: RequirementBody, request: Request, user: User = Depends(current_user)) -> dict:
+    return _call(get_ctx(request).agent.add_requirement, user.id, run_id, **body.model_dump())
+
+
+@router.patch("/agent/runs/{run_id}/requirements/{key}")
+def change_requirement(
+    run_id: str, key: str, body: RequirementPatch, request: Request, user: User = Depends(current_user)
+) -> dict:
+    return _call(get_ctx(request).agent.change_requirement, user.id, run_id, key, **body.model_dump(exclude_none=True))
+
+
+@router.post("/agent/runs/{run_id}/requirements/{key}/test")
+def name_test(run_id: str, key: str, body: TestName, request: Request, user: User = Depends(current_user)) -> dict:
+    """Say which existing test shows a requirement."""
+    return _call(get_ctx(request).agent.name_test, user.id, run_id, key, **body.model_dump())
 
 
 class PauseBody(Strict):

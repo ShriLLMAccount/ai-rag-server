@@ -27,7 +27,8 @@ from ..sandbox.service import ExecutionError, ExecutionService
 from ..workers import batch
 from ..workspace.patches import PatchError, PatchService
 from ..workspace.service import WorkspaceError, WorkspaceService
-from . import prompts, proposal, testing
+from . import acceptance, diagnosis, evidence, examples, prompts, proposal, strategy, testing
+from .author import AcceptanceAuthor
 from .briefing import Briefing
 from .budget import Meter
 from .context import ContextTooSmall, build, data_block, room_for_input
@@ -41,7 +42,7 @@ from .protocol import (
     read_object,
     strip_thinking,
 )
-from .repomap import Graph, RepoMap, definition, language_of, role_of, search_text
+from .repomap import Graph, RepoMap, definition, language_of, role_of, search_text, stems
 from .states import ACTIVE, STOPPED, TERMINAL, State, StateConflict, event, transition
 from .workcopy import CopyError, WorkCopies
 
@@ -86,6 +87,10 @@ class Engine:
         review: Any = None,
     ) -> None:
         self.db = db
+        self.req = briefing.req
+        self.evidence = evidence.Evidence(db, self.req)
+        self.author = AcceptanceAuthor()
+        self._content: dict[str, tuple[int, str]] = {}  # fingerprint of the files of a run at one revision, for showing only
         self.providers = providers
         self.ws = workspace
         self.patches = patches
@@ -700,9 +705,10 @@ class Engine:
         if run["kind"] == "review":  # nothing is written; the approval is about who receives which files
             self._propose_plan(run, self._review_plan(run, opts), source="app", reason="a review changes no file")
             return
-        if opts.get("skip_planning"):
-            plan = self._with_tests(run, self._simple_plan(run), opts)
-            self._propose_plan(run, plan, source="app", reason="one step, as you asked")
+        how = await asyncio.to_thread(self._choose, run, opts)
+        if not how["plan"]:
+            plan = self._with_tests(run, self._simple_plan(run), opts, how)
+            self._propose_plan(run, plan, source="app", reason="one step" + (", as you asked" if opts.get("skip_planning") else f" ({how['name']})"))
             return
         room, answer = self.window(run, "planner")
         known = {f["path"] for f in self.repo.files(run["copy_id"])}
@@ -758,16 +764,86 @@ class Engine:
             )
             self._propose_plan(
                 run,
-                self._simple_plan(run),
+                self._with_tests(run, self._simple_plan(run), opts, how),
                 source="app",
                 reason="the model gave no usable plan; one single step is proposed",
             )
             return
         plan = self._with_named_files(run, plan, opts)
-        self._propose_plan(run, self._with_tests(run, plan, opts), source="model", reason="", unseen=unseen)
+        self._propose_plan(run, self._with_tests(run, plan, opts, how), source="model", reason="", unseen=unseen)
 
-    def _with_tests(self, run: dict[str, Any], plan: dict[str, Any], opts: dict[str, Any]) -> dict[str, Any]:
-        """A plan without tests gets a step that writes some. Otherwise a wrong change passes, because no test looks at what is new."""
+    def _choose(self, run: dict[str, Any], opts: dict[str, Any]) -> dict[str, Any]:
+        """How thoroughly this run works. Chosen once; a different plan does not choose anew."""
+        how = loads(run["strategy_json"], {})
+        if "plan" in how:
+            return how
+        rows, graph = self.req.active(run["id"]), self.repo.graph(run["copy_id"])
+        task = f"{run['request_text']}\n{run['spec_text']}"
+        source = [p for p, r in graph.role.items() if r == "source"]
+        facts = strategy.Facts(
+            kind=run["kind"],
+            behaviour=sum(r["type"] in ("functional", "performance") for r in rows),
+            others=sum(r["type"] not in ("functional", "performance") for r in rows),
+            chars=len(task),
+            files_named=sum(1 for p in source if p in task),
+            examples=sum(len(examples.find(r["text"])) for r in rows),
+            python=not source or any(p.endswith(".py") for p in source),
+        )
+        how = strategy.decide(how.get("asked", "standard"), opts.get("plan", "auto"), opts.get("acceptance_tests", "auto"), facts)
+        self.set_strategy(run, how)
+        event(self.db, run["id"], "strategy", f"{how['name']}: {'; '.join(how['why'])}" if how["asked"] == "auto" else f"{how['name']}, as you asked")
+        return how
+
+    def set_strategy(self, run: dict[str, Any], how: dict[str, Any]) -> None:
+        self.db.execute("UPDATE agent_runs SET strategy_json=? WHERE id=?", (dumps(how), run["id"]))
+        run["strategy_json"] = dumps(how)
+
+    def _assign(self, run: dict[str, Any], plan: dict[str, Any]) -> dict[str, Any]:
+        """Which step is for which requirement. A requirement that the plan forgot goes to the step that shares most words with it, so
+        that none gets lost between the task and the steps."""
+        rows = self.req.active(run["id"])
+        steps = [{**s, "covers": [k for k in dict.fromkeys(s.get("covers") or []) if any(r["key"] == k for r in rows)]} for s in plan["steps"]]
+        if not rows or not steps:
+            return {**plan, "steps": steps}
+        have = {k for s in steps if s["kind"] != "acceptance" for k in s["covers"]}
+        lost = []
+        for r in rows:
+            if r["key"] in have:
+                continue
+            kinds = {"testing": ("tests", "code"), "docs": ("docs", "code")}.get(r["type"], ("code", "docs", "tests"))
+            fits = next((c for k in kinds if (c := [s for s in steps if s["kind"] == k])), steps)
+            words = stems(r["text"])
+            best = max(fits, key=lambda s: (len(words & stems(f"{s['title']} {s['description']} {' '.join(s['files'])}")), steps.index(s)))
+            best["covers"].append(r["key"])
+            lost.append(r["key"])
+        for s in steps:
+            s["covers"].sort(key=lambda k: int(k[1:]))
+        return {**plan, "steps": steps, **({"assigned": lost} if lost and plan.get("source") != "app" and len(steps) > 1 else {})}
+
+    def _with_tests(self, run: dict[str, Any], plan: dict[str, Any], opts: dict[str, Any], how: dict[str, Any]) -> dict[str, Any]:
+        """Tests from the task come first, as a step of their own. Without them, a plan without tests gets a last step that writes some:
+        otherwise a wrong change passes, because no test looks at what is new."""
+        plan = {**plan, "steps": [s for s in plan["steps"] if s["kind"] != "acceptance"]}
+        if how["tests"] != "none" and any(s["kind"] == "code" for s in plan["steps"]) and len(plan["steps"]) < 12 and self.author.keys(self, run):
+            graph = self.repo.graph(run["copy_id"])
+            path = acceptance.file_name(run["title"], list(graph.role), graph.role)
+            if not proposal.Boundaries(opts.get("allowed_paths", []), opts.get("protected_paths", [])).problem(path):
+                first = {
+                    "title": "Tests from the task" if how["tests"] == "written" else "Examples of the task as tests",
+                    "description": "Written before the change, from the task and the present code only.",
+                    "kind": "acceptance",
+                    "files": [path],
+                    "covers": self.author.keys(self, run),
+                    "depends_on": [],
+                }
+                steps = [{**s, "depends_on": [d + 1 for d in s["depends_on"]]} for s in plan["steps"]]
+                plan = {**plan, "steps": [first, *steps]}
+                # Tests that the task itself asks for in a certain file still have to be written there.
+                if not any(r["type"] == "testing" and re.search(r"[\w/-]+\.\w{1,4}\b", r["text"]) for r in self.req.active(run["id"])):
+                    return plan
+        return self._with_test_step(run, plan, opts)
+
+    def _with_test_step(self, run: dict[str, Any], plan: dict[str, Any], opts: dict[str, Any]) -> dict[str, Any]:
         steps, graph = plan["steps"], self.repo.graph(run["copy_id"])
         code = [f for s in steps if s["kind"] == "code" for f in s["files"] if role_of(f, language_of(f)) == "source"]
         if not code and any(s["kind"] == "code" and not s["files"] for s in steps):
@@ -813,7 +889,7 @@ class Engine:
             "steps": [
                 {
                     "title": title,
-                    "description": run["request_text"][:3000],
+                    "description": "",
                     "kind": kind,
                     "files": opts.get("files", []),
                     "depends_on": [],
@@ -874,7 +950,7 @@ class Engine:
     def _propose_plan(
         self, run: dict[str, Any], plan: dict[str, Any], *, source: str, reason: str, unseen: str = ""
     ) -> None:
-        plan = {**plan, "source": source}
+        plan = self._assign(run, {**plan, "source": source})
         with self.db.tx() as c:
             c.execute("UPDATE agent_runs SET plan_json=? WHERE id=?", (dumps(plan), run["id"]))
             c.execute(
@@ -890,12 +966,16 @@ class Engine:
                 run,
                 "plan",
                 S.AWAITING_PLAN_APPROVAL,
-                digest=hashlib.sha256(dumps(plan).encode()).hexdigest(),
+                digest=self.plan_digest(run["id"], plan),
                 reason=reason,
                 command=opts.get("test_command") or opts.get("suggested_command", ""),
                 can_execute=self.executions.enabled,
                 spec_unseen=unseen,
             )
+
+    def plan_digest(self, run_id: str, plan: dict[str, Any]) -> str:
+        """A person approves the steps together with the list of requirements that they are for."""
+        return hashlib.sha256(f"{dumps(plan)}\0{self.req.digest_part(run_id)}".encode()).hexdigest()
 
     async def _ready(self, run: dict[str, Any]) -> None:
         items = [
@@ -938,12 +1018,15 @@ class Engine:
                     reason="all steps are done; the complete change has not been tested in this form",
                 )
                 return
+        await asyncio.to_thread(self.look_up, run, changed)
         if (
             opts.get("review", {}).get("enabled")
             and not result.get("review")
             and (changed or run["kind"] == "review")
+            or changed
+            and await asyncio.to_thread(self.to_inspect, run)
         ):
-            transition(self.db, run, S.REVIEWING, reason="independent review", item_id=None)
+            transition(self.db, run, S.REVIEWING, reason="a last look at the complete change", item_id=None)
             return
         self.ask_final(run, changed)
 
@@ -973,7 +1056,102 @@ class Engine:
                 reason=reason,
                 command=command,
                 purpose=purpose,
+                also_without=purpose in ("step", "final") and self.unproven(run),
             )
+
+    # -- requirements ------------------------------------------------------------------------------------------------
+    def content(self, run: dict[str, Any]) -> str:
+        """Fingerprint of the files as they are, for showing what is current. Decisions never rely on this remembered value."""
+        if not run["copy_id"] or loads(run["work_json"], {}).get("closed"):
+            return str(loads(run["result_json"], {}).get("content", ""))
+        known = self._content.get(run["id"])
+        if known is None or known[0] != run["rev"]:
+            try:
+                known = run["rev"], self.copies.fingerprint(run)
+            except CopyError:
+                return ""
+            self._content[run["id"]] = known
+            while len(self._content) > 200:
+                self._content.pop(next(iter(self._content)))
+        return known[1]
+
+    def changed_paths(self, run: dict[str, Any]) -> list[str]:
+        """For showing: files that differ from the project at the start of the run."""
+        key = f"{run['id']}:changed"
+        known = self._content.get(key)
+        if known is None or known[0] != run["rev"]:
+            try:
+                known = run["rev"], "\n".join(c["path"] for c in self.total_changes(run)) if run["copy_id"] else ""
+            except CopyError:
+                return []
+            self._content[key] = known
+        return known[1].split("\n") if known[1] else []
+
+    def look_up(self, run: dict[str, Any], changed: list[dict[str, Any]], result: testing.Result | None = None) -> None:
+        """What the application can see for itself about requirements: which files changed, new imports, new tests."""
+        if not changed or not self.req.rows(run["id"]):
+            return
+        self.repo.update(run["copy_id"])
+        content = self.copies.fingerprint(run)
+        stored = loads(run["result_json"], {})
+        if result is None and stored.get("tested_content") == content:
+            result = testing.Result.from_dict(stored.get("last_result"))
+        known = {m.lstrip("/").split(".")[0] for r in self.db.query("SELECT imports_json FROM repo_files WHERE project_id=? AND language='python'", (run["project_id"],)) for m in loads(r["imports_json"], [])}
+        inside = {part for r in self.repo.files(run["copy_id"]) for part in r["path"].removesuffix(".py").split("/")}
+        self.evidence.look_up(run, changed, content, project_imports=known | inside, tested=result)
+
+    def to_inspect(self, run: dict[str, Any]) -> list[str]:
+        """Requirements that no test shows and that were not looked at in this content yet. Empty unless the run works thoroughly."""
+        if not loads(run["strategy_json"], {}).get("inspect"):
+            return []
+        content = self.copies.fingerprint(run)
+        table = self.evidence.table(run, content)
+        return [
+            r["key"]
+            for r in table
+            if r["state"] in ("implemented", "weak", "indirect", "look")
+            and not any(e["kind"] == "inspection" and e["current"] for e in r["evidence"])
+        ]
+
+    async def _inspect(self, run: dict[str, Any], changes: list[dict[str, Any]], keys: list[str]) -> None:
+        """A model looks for these points in the finished change. It has to quote the line; its opinion is shown, but verifies nothing."""
+        opts, content = loads(run["options_json"], {}), await asyncio.to_thread(self.copies.fingerprint, run)
+        room, answer = self.window(run, "evaluator")
+        system = prompts.evaluation_system()
+        size = room - prompts.tokens(system)
+        said: dict[str, dict[str, Any]] = {}
+        try:
+            built = build(self.briefing.for_evaluation(run, opts, size, changes=changes, keys=keys), size)
+            text, _ = await self.ask(
+                run,
+                "evaluator",
+                [{"role": "system", "content": system}, {"role": "user", "content": built.text}],
+                answer_tokens=min(answer, 2500),
+                context=built.manifest(),
+                schema=prompts.EVALUATION_SCHEMA,
+            )
+            value, _ = read_object(text, prompts.EVALUATION_SCHEMA)
+            said = {p["requirement"].strip("[] "): p for p in (value or {}).get("points", [])}
+        except ContextTooSmall:
+            pass
+        except Stop as exc:
+            if exc.code != "budget":
+                raise
+            event(self.db, run["id"], "not_inspected", exc.reason)
+        cand = self.candidate(run, "evaluator")
+        new = {c["path"]: c["new"] or "" for c in changes}
+        for k in keys:
+            p = said.get(k)
+            if p is None:
+                self.evidence.inspected(run, k, "missing", "it gave no usable answer about this point", content, cand.model)
+                continue
+            line = " ".join(str(p.get("line", "")).split())
+            where = [path for path, t in new.items() if line and line in " ".join(t.split())]
+            if p["verdict"] == "done" and not where:
+                self.evidence.inspected(run, k, "missing", f"it says that this is done, but quotes nothing that is in the change: {p['reason']}", content, cand.model)
+            else:
+                outcome = {"done": "supports", "missing": "contradicts"}.get(p["verdict"], "missing")
+                self.evidence.inspected(run, k, outcome, f"{p['verdict']}: {p['reason']}" + (f" ({where[0]}: {line[:200]})" if where else ""), content, cand.model)
 
     # -- the total change --------------------------------------------------------------------------------------------
     def total_changes(self, run: dict[str, Any]) -> list[dict[str, Any]]:
@@ -1000,6 +1178,8 @@ class Engine:
     def ask_final(self, run: dict[str, Any], changed: list[dict[str, Any]]) -> None:
         if not changed and run["kind"] != "review":
             self.note(run, "decision", "app", "The run ended without a change to any file.")
+        result = loads(run["result_json"], {})
+        self.set_result(run, {**result, "content": self.copies.fingerprint(run)})
         self.request_approval(
             run,
             "final",
@@ -1025,11 +1205,23 @@ class Engine:
         opts, limits = loads(run["options_json"], {}), loads(run["budget_json"], {})
         item = self._item(run)
         repair = run["state"] == S.REPAIRING
+        seen_before = loads(item["evidence_json"], {})
+        result = testing.Result.from_dict(seen_before.get("result")) if repair else None
+        verdict = testing.Verdict(**seen_before["verdict"]) if repair and seen_before.get("verdict") else None
+        if repair and result is not None and (tests := loads(run["work_json"], {}).get("recheck")):
+            await self.author.recheck(self, run, item, result, tests)
+            return
+        if item["role"] == "acceptance_author":
+            if not repair:
+                await self.author.write(self, run, item, loads(run["strategy_json"], {}))
+                return
+            with self.db.tx() as c:
+                c.execute("UPDATE agent_items SET status='verified', updated_at=? WHERE id=?", (now(), item["id"]))
+                transition(self.db, run, S.READY, reason="the tests stay as they are", item_id=None)
+            return
         role = "repairer" if repair else item["role"]
         room, answer = self.window(run, role)
-        evidence = loads(item["evidence_json"], {})
-        result = testing.Result.from_dict(evidence.get("result")) if repair else None
-        verdict = testing.Verdict(**evidence["verdict"]) if repair and evidence.get("verdict") else None
+        finding = (seen_before.get("finding") or {}).get("text", "") if repair else ""
         await asyncio.to_thread(self.repo.update, run["copy_id"])
         graph = self.repo.graph(run["copy_id"])
         known = set(graph.role)
@@ -1044,6 +1236,11 @@ class Engine:
         tools = [*(prompts.READ_TOOLS if ask else []), *prompts.END_TOOLS]
         if repair:  # it was tested and failed: "nothing to do" is no answer
             tools = [t for t in tools if t != "report_done"] + (["read_test_result"] if ask else [])
+            failing = set(self.evidence.ours(run["id"], result).values()) if result else set()
+            if failing and not failing <= self.evidence.rechecked(run["id"]):
+                tools.append("report_wrong_test")
+            elif failing:
+                finding = f"{finding} The failing test was compared with the task once more: it demands what the task says.".strip()
         spec_cut = bool(run["spec_text"])
         shrink = 1.0
         while True:
@@ -1064,6 +1261,7 @@ class Engine:
                     int(room * shrink) - sys_tokens,
                     result=result,
                     verdict=verdict,
+                    finding=finding,
                 )
                 built = build(parts, int(room * shrink) - sys_tokens)
             except ContextTooSmall as exc:
@@ -1074,6 +1272,9 @@ class Engine:
                 continue
             if spec_cut and not self._spec_note(run, built, f"step {item['seq']}"):
                 spec_cut = False
+                continue
+            if ask and not repair and any(t in tools for t in prompts.READ_TOOLS) and self._all_shown(run, seen):
+                tools = [t for t in tools if t not in prompts.READ_TOOLS]  # there is nothing else to read
                 continue
             try:
                 await self._converse(
@@ -1086,6 +1287,9 @@ class Engine:
                     raise Stop(
                         "context_too_small", "the provider refused even a much shorter request as too long"
                     ) from exc
+
+    def _all_shown(self, run: dict[str, Any], seen: set[str]) -> bool:
+        return all(f["path"] in seen or not f["lines"] or acceptance.is_acceptance(f["path"]) for f in self.repo.files(run["copy_id"]))
 
     @staticmethod
     def _named(item: dict[str, Any]) -> list[str]:
@@ -1132,6 +1336,7 @@ class Engine:
         served: dict[int, dict[str, str]] = {}  # which files an answer to the model contains, by its place in ``talk``
         bad, first_bad = 0, 0
         insisted = guarded = doubted = said_more = False
+        same = 0  # answers that contain the files exactly as they are
         for _turn in range(MAX_TURNS):
             fitted = self._fit(talk, room - built.used - estimate_tokens(system))
             # A file whose text was taken out to save space is not "shown above" any more.
@@ -1141,13 +1346,14 @@ class Engine:
                 if i < len(talk) and fitted[i] is talk[i]:
                     shown.update(files)
             messages = [{"role": "system", "content": system}, {"role": "user", "content": built.text}, *fitted]
-            fresh = len(refused) > 1
+            fresh = len(refused) > 1 or same > 0
             if fresh:  # a model that sees its own unusable answer tends to give it once more
                 messages[-1] = {
                     "role": "user",
                     "content": messages[-1]["content"]
                     + "\n\n## Note\nEarlier answers could not be used:\n"
                     + "\n".join(f"- {e[:600]}" for e in refused[-2:])
+                    + ("\nMake the change this time. Only if the files already do everything that is asked for, answer only with a report_done line." if same and role != "repairer" else "")
                     + "\nStart again from the files as they are shown above.",
                 }
             text, finish = await self.ask(
@@ -1180,6 +1386,7 @@ class Engine:
                     and role in ("repairer", "implementer")
                 ):
                     guarded = self._guard_tests(run, checked)
+                self._guard_approved(run, item, checked)
                 if not checked.errors and (only := await asyncio.to_thread(self._only_said, run, ans, checked)):
                     if said_more:
                         checked.warn("not_done", f"the model says that it changed {', '.join(only[:4])}, but the change does not contain that")
@@ -1193,6 +1400,11 @@ class Engine:
                     self._propose_patch(run, item, ans, checked)
                     return
                 insisted = insisted or any("no longer contains" in e for e in checked.errors)
+                if checked.errors == [proposal.IDENTICAL]:
+                    same += 1
+                    if same > 1:
+                        self._unchanged(run, item, role)
+                        return
                 errors = "; ".join([*checked.errors, *ans.errors][:6])
                 reply = f"The change cannot be used: {errors}. Send the complete corrected change again."
                 if proposal.IDENTICAL in checked.errors and role != "repairer":
@@ -1249,7 +1461,9 @@ class Engine:
                     f"the model did not give a usable change in {bad} attempts. The last problem: {errors[:600]}{more if ans.truncated else ''}",
                 )
             refused.append(errors)
-            if len(refused) == 1:
+            if same:  # nothing of the conversation helps against this: the same request once more, with a different start
+                talk, served = [], {}
+            elif len(refused) == 1:
                 first_bad = len(talk)
                 talk += [{"role": "assistant", "content": self._said(text)}, {"role": "user", "content": reply}]
             elif len(refused) == 2:
@@ -1302,6 +1516,39 @@ class Engine:
             )
         return bool(weak)
 
+    def _guard_approved(self, run: dict[str, Any], item: dict[str, Any], checked: proposal.Checked) -> None:
+        """Tests that a person approved before the change are not the author's to change. In a step that the user wrote (after looking
+        at the result) it is possible, but has to be confirmed."""
+        plan = loads(run["plan_json"], {}).get("steps", [])
+        for path, names in self.evidence.protected(run["id"]).items():
+            if path not in checked.edits:
+                continue
+            try:
+                old, new = ({t.name: t.sha256 for t in acceptance.read_tests(x or "")} for x in (self.briefing.text_of(run["copy_id"], path), checked.edits[path]))
+            except (SyntaxError, ValueError, RecursionError, MemoryError):
+                old, new = dict.fromkeys(names, "old"), {}
+            touched = sorted(n for n in names if old.get(n) != new.get(n))
+            if touched and item["seq"] > len(plan):
+                checked.warn("changes_acceptance", f"changes a test that you approved: {', '.join(touched[:5])} ({path})")
+            elif touched:
+                checked.errors.append(
+                    f"{path} contains tests that the user approved before your change ({', '.join(touched[:3])}). Leave this file out of your answer and correct"
+                    " the program. If a test contradicts the task, answer only with a report_wrong_test line"
+                )
+
+    def _unchanged(self, run: dict[str, Any], item: dict[str, Any], role: str) -> None:
+        """Twice the files as they are. Asking a third time does not help; new information does, if there is any."""
+        what = "the model sent the files back unchanged twice"
+        waiting = any(t["origin"] == "acceptance" and t["before"] != "passed" for t in self.evidence.tests(run["id"]))
+        if role != "implementer" or not waiting or not self.executions.enabled:
+            raise Stop("no_change", f"{what}. Say more exactly what has to change, or leave the step out")
+        with self.db.tx() as c:
+            self.note(run, "decision", "app", f"{what[0].upper()}{what[1:]}. The tests from the task run now, so that it learns what is missing.", item_id=item["id"])
+            c.execute(
+                "UPDATE agent_items SET status='unverified', evidence_json=?, updated_at=? WHERE id=?", (dumps({"no_change": True}), now(), item["id"])
+            )
+            transition(self.db, run, S.READY, reason=what, item_id=None)
+
     def _only_said(self, run: dict[str, Any], ans: Answer, checked: proposal.Checked) -> list[str]:
         """Definitions that the summary calls changed although the change does not touch them, and no earlier one did either."""
         out = []
@@ -1319,7 +1566,7 @@ class Engine:
         return out
 
     def _propose_patch(
-        self, run: dict[str, Any], item: dict[str, Any], ans: Answer, checked: proposal.Checked
+        self, run: dict[str, Any], item: dict[str, Any], ans: Answer, checked: proposal.Checked, *, by_model: bool = True
     ) -> None:
         summary = redact(ans.summary or ans.text[:500])[0]
         try:
@@ -1338,7 +1585,7 @@ class Engine:
         step = self.db.one(
             "SELECT id, provider_id, model FROM agent_steps WHERE run_id=? AND kind='model' ORDER BY seq DESC LIMIT 1",
             (run["id"],),
-        )
+        ) if by_model else None
         opts = loads(run["options_json"], {})
         self.request_approval(
             run,
@@ -1354,6 +1601,8 @@ class Engine:
             model=step["model"] if step else None,
             command=self.offered_command(run, opts, checked.edits),
             can_execute=self.executions.enabled,
+            role=item["role"],
+            also_without=self.unproven(run, checked.edits) or item["role"] != "acceptance_author" and any(acceptance.is_acceptance(p) for p in checked.edits),
         )
 
     # -- tools that only read ------------------------------------------------------------------------------------------
@@ -1395,6 +1644,19 @@ class Engine:
                 )
                 transition(self.db, run, S.READY, reason="the model reports that no change is needed", item_id=None)
                 return True, ""
+            if call.tool == "report_wrong_test":
+                known = self.evidence.rechecked(run["id"])
+                failed = testing.Result.from_dict(loads(item["evidence_json"], {}).get("result"))
+                ours = set(self.evidence.ours(run["id"], failed).values()) if failed and run["state"] == S.REPAIRING else set()
+                want = re.split(r"::|\.", call.args["test"].split("[")[0].strip())[-1]
+                hit = sorted(t for t in ours if t.split("::")[-1] == want or len(ours) == 1)
+                if not hit or set(hit) <= known:
+                    out.append("This test was already compared with the task and stays as it is, or it does not fail. Correct the program." if hit or not ours
+                               else f"Which test do you mean? These fail: {', '.join(sorted(ours)[:5])}.")
+                    continue
+                self.note(run, "claim", "model", f"{', '.join(hit)} contradicts the task: {call.args['reason']}", item_id=item["id"])
+                self.set_work(run, recheck=hit)
+                return True, ""
             if call.tool == "request_command":
                 self.note(
                     run,
@@ -1433,7 +1695,9 @@ class Engine:
     def read_tool(self, run: dict[str, Any], call: Call, shown: dict[str, str], max_chars: int) -> str:
         """Tools that look at the working copy. Paths go through the same checks as every other file access."""
         pid, a = run["copy_id"], call.args
-        paths = [f["path"] for f in self.repo.files(pid)]
+        # The author of a change learns what the tests from the task contain only from their failures.
+        hidden = {t["path"] for t in self.evidence.tests(run["id"]) if t["origin"] == "acceptance"} if run["state"] == S.GENERATING else set()
+        paths = [f["path"] for f in self.repo.files(pid) if f["path"] not in hidden]
         if call.tool == "read_file":
             return self._read(pid, a, shown, max_chars, paths)
         if call.tool == "list_files":
@@ -1466,7 +1730,7 @@ class Engine:
                 else f"No line contains {a['query'][:200]!r}."
             )
         if call.tool == "find_symbol":
-            rows = self.repo.find_symbol(pid, a["name"], 12)
+            rows = [r for r in self.repo.find_symbol(pid, a["name"], 12) if r["path"] not in hidden]
             if not rows:
                 return f"{a['name']} is not defined in this project."
             out = [f"{r['path']}:{r['line']}-{r['end_line']} {r['signature'] or r['qualname']}" for r in rows]
@@ -1479,7 +1743,7 @@ class Engine:
                 + data_block(f"{first['path']} lines {first['line']} to {first['end_line']}", body[:max_chars])[0]
             )
         if call.tool == "find_references":
-            rows = self.repo.references(pid, a["name"], 40)
+            rows = [r for r in self.repo.references(pid, a["name"], 40) if r["path"] not in hidden]
             return (
                 data_block(
                     f"uses of {a['name']}",
@@ -1595,7 +1859,8 @@ class Engine:
             try:
                 if work.get("fingerprint") != await asyncio.to_thread(self.copies.fingerprint, run):
                     raise CopyError("the files changed after the command was approved")
-                pid = await asyncio.to_thread(self.copies.fresh_test_copy, run)
+                without = await asyncio.to_thread(self._without_change, run) if work["purpose"] == "counter" else None
+                pid = await asyncio.to_thread(self.copies.fresh_test_copy, run, without)
                 await asyncio.to_thread(self._own_test_copy, pid)
                 ex = self.executions.request(
                     pid,
@@ -1641,6 +1906,19 @@ class Engine:
             raise Stop("execution_failed", f"the command gave no result: {ex['error'] or ex['status']}")
         await self._judge(run, work, result)
 
+    def _without_change(self, run: dict[str, Any]) -> dict[str, str | None]:
+        """Original texts of everything that was changed, except tests: new tests should fail with these."""
+        return {c["path"]: c["old"] for c in self.total_changes(run) if role_of(c["path"], language_of(c["path"])) != "test"}
+
+    def unproven(self, run: dict[str, Any], edits: dict[str, str | None] | None = None) -> bool:
+        """Are there tests for requirements that never ran without the change? Then nobody knows whether they show anything."""
+        if any(t["before"] == "" and t["origin"] != "owner" for t in self.evidence.tests(run["id"])):
+            return True
+        for p, text in (edits or {}).items():
+            if text and p.endswith(".py") and not acceptance.is_acceptance(p) and role_of(p, "python") == "test" and re.search(r"^\s*def test_r\d", text, re.M):
+                return bool(self.req.rows(run["id"]))
+        return False
+
     def _own_test_copy(self, project_id: str) -> None:
         """Hook for test harnesses that run as root; the application runs as the sandbox's user."""
 
@@ -1670,6 +1948,15 @@ class Engine:
                 self.set_work(run)
                 transition(self.db, run, S.READY, reason=f"before any change: {self.summary(result)}", item_id=None)
             return
+        if purpose == "acceptance":
+            await asyncio.to_thread(self._tests_ready, run, result)
+            return
+        if purpose == "counter":
+            with self.db.tx():
+                self.evidence.before(run, result)
+                self.set_work(run)
+                transition(self.db, run, S.READY, reason=f"without the change: {self.summary(result)}", item_id=None)
+            return
         changes = await asyncio.to_thread(self.total_changes, run)
         with self.db.tx() as c:
             open_items = c.execute(
@@ -1697,6 +1984,9 @@ class Engine:
                         "UPDATE agent_items SET status=?, evidence_json=?, updated_at=? WHERE id=?",
                         (status, self._evidence(result, verdict, work["execution_id"]), now(), item_id),
                     )
+                if work.get("without") and not open_items and self.unproven(run):
+                    self.set_work(run, **{k: work[k] for k in ("command", "fingerprint", "approved_by")}, purpose="counter", item_id=item_id)
+                    return
                 transition(
                     self.db,
                     run,
@@ -1714,6 +2004,29 @@ class Engine:
                     reason=f"{self.summary(result)}: {'; '.join(verdict.reasons[:3])}",
                     item_id=None,
                 )
+
+    def _tests_ready(self, run: dict[str, Any], result: testing.Result) -> None:
+        """The tests from the task ran without the change. They should fail now; one that cannot work at all is corrected once."""
+        item = self._item(run)
+        before = testing.Result.from_dict(loads(run["baseline_json"], {}))
+        merged = testing.with_new_tests(before, result, set(loads(item["files_json"], [])))
+        with self.db.tx() as c:
+            self.evidence.before(run, result)
+            c.execute("UPDATE agent_runs SET baseline_json=? WHERE id=?", (dumps(merged.to_dict()), run["id"]))
+            ours = self.evidence.ours(run["id"], result)
+            broken = {ours[f.test] for f in result.failures if diagnosis.broken_test(f, ours)} - self.evidence.rechecked(run["id"])
+            found = {"result": result.to_dict(), "acceptance": True}
+            c.execute("UPDATE agent_items SET evidence_json=?, updated_at=? WHERE id=?", (dumps(found), now(), item["id"]))
+            if broken:
+                self.set_work(run, recheck=sorted(broken))
+                transition(self.db, run, S.ANALYZING_FAILURE, reason=f"a test does not work by itself: {', '.join(sorted(broken)[:3])}")
+                return
+            tests = {(t["path"], t["name"]): t["before"] for t in self.evidence.tests(run["id"]) if t["origin"] == "acceptance"}
+            early = sum(b == "passed" for b in tests.values())
+            c.execute("UPDATE agent_items SET status='verified', updated_at=? WHERE id=?", (now(), item["id"]))
+            self.set_work(run)
+            text = f"{len(tests)} test(s) from the task are ready" + (f"; {early} of them pass without the change" if early else "")
+            transition(self.db, run, S.READY, reason=text, item_id=None)
 
     def _evaluate(
         self,
@@ -1756,11 +2069,13 @@ class Engine:
                 "tested_at": now(),
             },
         )
+        if self.req.rows(run["id"]):
+            self.evidence.record(run, result, verdict, content, execution_id, before)
         return verdict
 
     @staticmethod
-    def _evidence(result: testing.Result, verdict: testing.Verdict, execution_id: str | None) -> str:
-        return dumps({"result": result.to_dict(), "verdict": verdict.__dict__, "execution_id": execution_id})
+    def _evidence(result: testing.Result, verdict: testing.Verdict, execution_id: str | None, **more: Any) -> str:
+        return dumps({"result": result.to_dict(), "verdict": verdict.__dict__, "execution_id": execution_id, **more})
 
     def _not_passed(
         self,
@@ -1770,9 +2085,12 @@ class Engine:
         verdict: testing.Verdict,
         execution_id: str | None,
     ) -> None:
+        old = self.db.one("SELECT repairs, evidence_json FROM agent_items WHERE id=?", (item_id,))
+        last = loads(old["evidence_json"], {}) if old and old["repairs"] else {}
+        previous = {k: last.get(k) for k in ("result", "verdict", "execution_id")} if last.get("verdict") else None
         self.db.execute(
             "UPDATE agent_items SET evidence_json=?, updated_at=? WHERE id=?",
-            (self._evidence(result, verdict, execution_id), now(), item_id),
+            (self._evidence(result, verdict, execution_id, previous=previous), now(), item_id),
         )
         transition(
             self.db,
@@ -1797,14 +2115,20 @@ class Engine:
         return f"{r.status}, exit code {r.exit_code}"
 
     async def _analyzing_failure(self, run: dict[str, Any]) -> None:
-        """Is another attempt worth it? Decided from the numbers, without a model."""
+        """Is another attempt worth it, and what kind? Decided from the output of the tests, without a model."""
+        if tests := loads(run["work_json"], {}).get("recheck"):
+            transition(self.db, run, S.REPAIRING, reason=f"{', '.join(tests[:3])}: compared with the task once more")
+            return
         item, limits = self._item(run), loads(run["budget_json"], {})
-        evidence = loads(item["evidence_json"], {})
-        result, verdict = testing.Result.from_dict(evidence["result"]), testing.Verdict(**evidence["verdict"])
+        seen = loads(item["evidence_json"], {})
+        result, verdict = testing.Result.from_dict(seen["result"]), testing.Verdict(**seen["verdict"])
         assert result is not None
+        names = {part for f in self.repo.files(run["copy_id"]) for part in f["path"].removesuffix(".py").split("/")}
+        ours = self.evidence.ours(run["id"], result)
+        finding = diagnosis.diagnose(result, verdict, project_modules=names, ours=ours)
         sign = testing.signature(result)
         last = self.db.one(
-            "SELECT p.description, p.diff_text FROM agent_approvals a JOIN patches p ON p.id=a.subject_id WHERE a.item_id=? AND a.kind='patch' AND a.status='approved'"
+            "SELECT p.id, p.status, p.description, p.diff_text FROM agent_approvals a JOIN patches p ON p.id=a.subject_id WHERE a.item_id=? AND a.kind='patch' AND a.status='approved'"
             " ORDER BY a.decided_at DESC LIMIT 1",
             (item["id"],),
         )
@@ -1817,7 +2141,7 @@ class Engine:
             )
         ]
         with self.db.tx():
-            self._next_attempt(run, item, limits, result, verdict, sign, diff, earlier, last)
+            self._next_attempt(run, item, limits, result, verdict, sign, diff, earlier, last, seen, finding, ours)
 
     def _next_attempt(
         self,
@@ -1830,6 +2154,9 @@ class Engine:
         diff: str,
         earlier: list[dict[str, Any]],
         last: Any,
+        seen: dict[str, Any],
+        finding: diagnosis.Finding,
+        ours: dict[str, str],
     ) -> None:
         """Note the attempt and decide, all or nothing: an attempt that is noted twice would look like no progress."""
         first = result.failures[0] if result.failures else None
@@ -1850,6 +2177,24 @@ class Engine:
             failed=result.failed + result.errors,
         )
         self.db.execute("UPDATE agent_items SET status='failed', updated_at=? WHERE id=?", (now(), item["id"]))
+        previous = testing.Result.from_dict((seen.get("previous") or {}).get("result"))
+        again: set[str] = set(finding.tests)
+        if item["repairs"] and previous is not None:  # a correction did not help: is it the test?
+            again |= set(ours.values()) & set(self.evidence.ours(run["id"], previous).values())
+        again -= self.evidence.rechecked(run["id"])
+        taken_back = item["repairs"] and diagnosis.progress(result, previous) == "worse" and self._take_back(run, last)
+        if taken_back:
+            seen = {**seen["previous"], "previous": None}
+            finding.text = f"Your last correction made more tests fail, so it was taken back; the files are as they were before it. {(seen.get('finding') or {}).get('text', '')}".strip()
+        store = dumps({**seen, "finding": finding.to_dict()})
+        self.db.execute("UPDATE agent_items SET evidence_json=? WHERE id=?", (store, item["id"]))
+        if again:
+            self.set_work(run, recheck=sorted(again))
+            transition(self.db, run, S.REPAIRING, reason=f"{', '.join(sorted(again)[:3])}: compared with the task once more")
+            return
+        if finding.action == "stop":
+            transition(self.db, run, S.BLOCKED, code="environment", reason=finding.text, item_id=item["id"])
+            return
         same = [e for e in earlier if e.get("signature") == sign]
         if any(e.get("diff") == diff for e in same) or len(same) >= 2:
             transition(
@@ -1861,24 +2206,56 @@ class Engine:
                 item_id=item["id"],
             )
             return
-        if item["repairs"] >= limits["max_repairs"]:
-            transition(
-                self.db,
-                run,
-                S.BLOCKED,
-                code="repair_limit",
-                reason=f"the tests still fail after {item['repairs']} corrections: {'; '.join(verdict.reasons)}",
-                item_id=item["id"],
-            )
+        if not self.may_correct(run, item, "; ".join(verdict.reasons)):
             return
         self.db.execute(
             "UPDATE agent_items SET repairs=repairs+1, status='active', updated_at=? WHERE id=?", (now(), item["id"])
         )
         transition(self.db, run, S.REPAIRING, reason=f"correction {item['repairs'] + 1} of {limits['max_repairs']}")
 
+    def may_correct(self, run: dict[str, Any], item: dict[str, Any], failed: str) -> bool:
+        """Is another correction within the limits? A strategy that the application chose for a small task is raised first; the limits
+        that a person set are never exceeded. Otherwise the run stops here."""
+        limit, how = loads(run["budget_json"], {})["max_repairs"], loads(run["strategy_json"], {})
+        if how.get("repairs") is not None and how["repairs"] <= item["repairs"] < limit:
+            raised = strategy.raise_to(how, f"the tests still fail after {item['repairs']} correction(s)", now())
+            if raised is None:
+                limit = how["repairs"]
+            else:
+                self.set_strategy(run, raised)
+                event(self.db, run["id"], "strategy", f"{raised['name']} from now on: {raised['changes'][-1]['why']}. The limits of the run stay as they are.")
+        if item["repairs"] < limit:
+            return True
+        transition(
+            self.db,
+            run,
+            S.BLOCKED,
+            code="repair_limit",
+            reason=f"the tests still fail after {item['repairs']} corrections: {failed}",
+            item_id=item["id"],
+        )
+        return False
+
+    def _take_back(self, run: dict[str, Any], last: Any) -> bool:
+        """Undo the last correction in the working copy. Nothing that a person has not approved comes into it that way."""
+        if last is None or last["status"] != "applied":
+            return False
+        try:
+            self.patches.revert(run["copy_id"], last["id"], run["owner_id"])
+        except PatchError:
+            return False
+        for p in self.evidence.protected(run["id"]):
+            self.evidence.register(run, p, self.briefing.text_of(run["copy_id"], p), origin="acceptance")
+        self.set_result(run, self.forget_tests(run, loads(run["result_json"], {})))
+        event(self.db, run["id"], "taken_back", "the last correction made more tests fail and was taken back in the working copy")
+        return True
+
     async def _reviewing(self, run: dict[str, Any]) -> None:
         changes = await asyncio.to_thread(self.total_changes, run)
-        if self.review is not None and not self._reviewed(run, changes):
+        if changes and (keys := await asyncio.to_thread(self.to_inspect, run)):
+            await self._inspect(run, changes, keys)
+        wanted = loads(run["options_json"], {}).get("review", {}).get("enabled")
+        if wanted and self.review is not None and not self._reviewed(run, changes):
             await self.review.run(self, run, changes)
         if self._stop[run["id"]].is_set():
             raise Interrupted

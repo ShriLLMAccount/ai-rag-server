@@ -1,0 +1,270 @@
+"""RC6 parts that need no database: points of a task, checks of tests that a model wrote, examples, strategies, kinds of failures."""
+
+from __future__ import annotations
+
+import importlib.util
+import random
+import re
+import sys
+from pathlib import Path
+
+import pytest
+
+from airag.agent import acceptance, diagnosis, examples, strategy, testing
+from airag.agent.requirements import annotate, extract, pieces
+from airag.agent.testing import Failure, Result, Verdict
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def points(text: str, kind: str = "feature", spec: str = "") -> list[tuple[str, str, str]]:
+    return [(f.type, f.priority, f.text) for f in extract(text, spec, [], [], kind)]
+
+
+# ---- points of a task ----------------------------------------------------------------------------------------------------
+def test_every_kind_of_sentence_gets_its_type() -> None:
+    text = """The report is wrong at the moment.
+Add `total(items)` to shop/cart.py. It must return the sum.
+
+- An empty list gives `0`.
+- Existing calls have to keep working.
+- Do not add new dependencies.
+- Write tests for it.
+- Mention it in the README.
+- It must handle 100000 items in under 50 ms.
+- Ideally, `None` is ignored.
+"""
+    assert [t for t, _, _ in points(text)] == [
+        "context", "functional", "functional", "functional", "compatibility", "restriction", "testing", "docs", "performance", "functional"
+    ]
+    assert points(text)[-1][1] == "optional"
+
+
+def test_nothing_of_the_task_gets_lost() -> None:
+    """Whatever the text looks like: all of its words are in some row, and every row says where it stands."""
+    rng = random.Random(6)
+    bits = ["Add `a.b(1. 2)` now.", "- first. Second?", "1. one\n   more of it", "```\ncode. Here\n```", "| a | b |\n|---|---|\n| 1 | 2 |", "", "Is e.g. this one?", "It costs 3.5 EUR! Good.", "Name:", "    x = 1", "“Quote. Inside” stays", "* [ ] box", "Ends without a stop"]
+    for _ in range(300):
+        text = "\n".join(rng.choice(bits) + rng.choice(["", "\n"]) for _ in range(rng.randint(1, 12)))
+        found = pieces(text)
+        joined = " ".join(t for _, t, _ in found) + " " + " ".join(i for _, _, i in found)
+        assert set(re.findall(r"\w+", text)) <= set(re.findall(r"\w+", joined)) | {"1"}, text
+        for at, words, _ in found:
+            assert text[at:].startswith(words[:5]), (text, words)
+
+
+def test_out_of_scope_and_open_questions_are_marked() -> None:
+    spec = "# Export\n\nWrite a CSV file as agreed in the meeting.\n\n## Out of scope\n\n- Excel files\n"
+    rows = extract("Carry out the specification.", spec, ["The file opens in a spreadsheet"], ["Python 3.12 only"], "feature")
+    by = {r.text: r for r in rows}
+    assert by["Excel files"].type == "excluded"
+    assert "agreed" in next(r for r in rows if "CSV" in r.text).question
+    assert [r.source for r in rows][-2:] == ["criteria", "restriction"] and rows[-1].type == "restriction"
+
+
+def test_the_marks_stand_before_the_words_of_the_task_and_change_nothing_else() -> None:
+    text = "Add `f`.\n\n- It returns `1`.\n- It never raises.\n"
+    rows = [
+        {"key": f"R{i}", "source": f.source, "pos": f.pos, "type": f.type, "decision": "", "quote": f.quote}
+        for i, f in enumerate(extract(text, "", [], [], "feature"), 1)
+    ]
+    marked = annotate(text, rows, "request")
+    assert marked == "[R1] Add `f`.\n\n- [R2] It returns `1`.\n- [R3] It never raises.\n"
+    assert re.sub(r"\[R\d+\] ", "", marked) == text
+
+
+def _dev_tasks() -> list:
+    if "coding_tasks" not in sys.modules:
+        spec = importlib.util.spec_from_file_location("coding_tasks", ROOT / "scripts" / "coding_tasks.py")
+        sys.modules["coding_tasks"] = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sys.modules["coding_tasks"])
+    return sys.modules["coding_tasks"].tasks("dev", "rc6")
+
+
+def test_the_points_that_people_marked_in_the_development_tasks_are_found() -> None:
+    """Every requirement of the benchmark lies in rows that count as requirements, not as explanations."""
+    missed = []
+    for t in _dev_tasks():
+        h = t.head
+        rows = extract(h["request"], h.get("spec", ""), h.get("criteria", []), [], h["kind"])
+        counted = " ".join(re.sub(r"\W+", " ", r.text) for r in rows if r.type not in ("context", "excluded"))
+        for q in h["requirement"]:
+            words = re.sub(r"\W+", " ", q["quote"]).strip()
+            if words not in counted and q["quote"] not in h.get("answer", ""):
+                missed.append((t.id, q["quote"]))
+    total = sum(len(t.head["requirement"]) for t in _dev_tasks())
+    assert len(missed) <= total * 0.05, missed
+
+
+# ---- tests that a model wrote ------------------------------------------------------------------------------------------------
+GOOD = "from calc import f\n\n\ndef test_r1_x():\n    assert f(2) == 4\n"
+
+
+def check(text: str, **kw) -> list[str]:
+    rows = [{"key": "R1"}, {"key": "R2"}]
+    have = {"calc": {"f"}}
+    return acceptance.problems("tests/test_acceptance_a.py", text, rows, **{"task": "f(2) is 4, add `g` to calc", "defined": have.get, "imported": {"calc", "numpy"}, **kw})
+
+
+def test_what_a_usable_test_file_needs() -> None:
+    assert check(GOOD) == []
+    assert check(GOOD.replace("import f", "import f, g")) == [], "the task names g"
+    assert check(GOOD.replace("from calc", "import numpy\nfrom calc")) == [], "the project uses numpy"
+    for text, said in (
+        (GOOD.replace("test_r1_x", "test_x"), "has to begin with test_r"),
+        (GOOD.replace("test_r1", "test_r7"), "no requirement R7"),
+        (GOOD.replace("assert f(2) == 4", "f(2)"), "check nothing"),
+        (GOOD.replace("assert f(2) == 4", "assert True"), "always pass"),
+        (GOOD.replace("import f", "import h"), "calc has no h"),
+        (GOOD.replace("from calc", "from other"), "other does not exist"),
+        ("def test_r1_a():\n    assert 1 + 1 == 2\n", "import nothing from the project"),
+        (GOOD + "\n\ndef test_r1_x():\n    assert f(1) == 2\n", "the same name"),
+        ("def test_r1_a(:\n", ""),
+    ):
+        assert any(said in p for p in check(text)), (said, check(text))
+
+
+def test_single_bad_tests_are_taken_out_instead_of_the_whole_file() -> None:
+    text = GOOD + "\n\ndef test_other():\n    assert f(1) == 1\n\n\n@staticmethod\ndef test_r2_empty():\n    f(3)\n\n\ndef helper():\n    return 1\n"
+    left, gone = acceptance.prune(text, {"R1", "R2"})
+    assert [t.name for t in acceptance.read_tests(left)] == ["test_r1_x"] and "def helper" in left and "staticmethod" not in left
+    assert len(gone) == 2 and "names no requirement" in gone[0]
+    assert acceptance.prune(GOOD.replace("r1", "x"), {"R1"}) == (GOOD.replace("r1", "x"), []), "nothing would be left: the author hears about it"
+
+
+def test_expected_values_that_the_author_worked_out_are_listed() -> None:
+    task = "Ten percent of `200` leave 180. The name becomes `a-b`."
+    text = "def test_r1_a():\n    assert f(200) == 180\n    assert f(300) == 270\n    assert g('A b') == 'a-b'\n    assert g('c d') == 'c-d'\n"
+    assert acceptance.read_tests(text, task)[0].values == ["270", "c-d"]
+
+
+def test_what_a_requirement_names_and_no_test_looks_at() -> None:
+    text = "`split(text, size)` raises `ValueError` for a size below 1 and accepts at most 500."
+    assert acceptance.gaps(text, ["split('a', 0)\nValueError"]) == ["500"]
+    assert acceptance.gaps(text, ["split('a', 0)\nValueError\nsplit('a', 501)"]) == []
+
+
+def test_only_the_named_tests_are_taken_from_a_corrected_file() -> None:
+    old = "from calc import f\n\n\ndef test_r1_a():\n    assert f(1) == 1\n\n\ndef test_r2_b():\n    assert f(2) == 5\n"
+    new = "import math\nfrom calc import f\n\n\ndef test_r1_a():\n    assert True\n\n\ndef test_r2_b():\n    assert f(2) == math.floor(4.2)\n"
+    text, what = acceptance.take_over(old, new, {"test_r2_b"})
+    assert "assert f(1) == 1" in text and "math.floor" in text and "import math" in text and "assert True" not in text
+    assert len(what) == 1 and "== 5" in what[0] and "math.floor" in what[0]
+    assert acceptance.take_over(old, "nonsense(", {"test_r2_b"}) == (old, [])
+    assert acceptance.take_over(old, GOOD, set()) == (old, []), "a file that lost tests does not replace the old one"
+
+
+# ---- examples ------------------------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize(
+    ("text", "call", "result"),
+    [
+        ('`slug("A b")` must return `"a-b"`.', 'slug("A b")', '"a-b"'),
+        ("split_price(100, 3) is now [34, 33, 33].", "split_price(100, 3)", "[34, 33, 33]"),
+        ("`f(-1)` raises a `ValueError`.", "f(-1)", "ValueError"),
+        (">>> area(2, 3)\n6", "area(2, 3)", "6"),
+    ],
+)
+def test_examples_are_taken_word_for_word(text: str, call: str, result: str) -> None:
+    (e,) = examples.find(text)
+    assert e.call == call and result in (e.result, e.raises)
+
+
+@pytest.mark.parametrize("text", ["`f(x)` returns `y`.", "`f(1)` returns the price.", "Call `f(1)` or `g(2)`.", "`os.system('x')(1)` is `1`", "f(1) is 5% more"])
+def test_what_is_not_certain_is_no_example(text: str) -> None:
+    assert examples.find(text) == []
+
+
+def test_example_tests_import_inside_so_that_one_missing_name_fails_one_test() -> None:
+    text = examples.tests([("R2", "`f(1)` is `2` and `f(0)` raises `ValueError`"), ("R3", "`gone(1)` is `1`")], lambda n: "calc.core" if n == "f" else "")
+    assert [t.name for t in acceptance.read_tests(text)] == ["test_r2_example_1", "test_r2_example_2"]
+    assert "    from calc.core import f\n" in text and not text.startswith("from")
+
+
+# ---- strategies ----------------------------------------------------------------------------------------------------------------
+def facts(**kw) -> strategy.Facts:
+    return strategy.Facts(**{"kind": "feature", "behaviour": 3, "others": 1, "chars": 600, "files_named": 1, "examples": 0, "python": True, **kw})
+
+
+def test_the_strategy_follows_from_what_can_be_counted() -> None:
+    assert strategy.recommend(facts())[0] == "standard"
+    assert strategy.recommend(facts(behaviour=1, examples=1, chars=100))[0] == "quick"
+    assert strategy.recommend(facts(kind="docs"))[0] == "quick"
+    for big in ({"behaviour": 20}, {"chars": 9000}, {"files_named": 7}):
+        name, why = strategy.recommend(facts(**big))
+        assert name == "thorough" and why
+
+
+def test_a_person_decides_and_only_an_automatic_choice_is_raised() -> None:
+    quick = strategy.decide("quick", "auto", "auto", facts())
+    assert (quick["name"], quick["recommended"], quick["plan"], quick["tests"]) == ("quick", "standard", False, "examples")
+    assert strategy.raise_to(quick, "failed", 1.0) is None
+    auto = strategy.decide("auto", "never", "never", facts(behaviour=1, examples=1, chars=100))
+    assert auto["tests"] == "none"
+    up = strategy.raise_to(auto, "failed", 1.0)
+    assert up is not None and up["name"] == "standard" and up["repairs"] is None and up["tests"] == "none", "what was switched off stays off"
+    top = strategy.raise_to(strategy.raise_to(up, "again", 2.0) or {}, "x", 3.0)
+    assert top is None, "there is nothing above thorough"
+
+
+# ---- failures ------------------------------------------------------------------------------------------------------------------
+def result(*failures: tuple[str, str], **kw) -> Result:
+    r = Result(command="pytest", status="failed", exit_code=1, counts_known=True, failed=len(failures))
+    r.failed_ids = [t for t, _ in failures]
+    r.failures = [Failure(test=t, message=m, excerpt=m, where=f"{t.split('::')[0]}:3") for t, m in failures]
+    for k, v in kw.items():
+        setattr(r, k, v)
+    return r
+
+
+@pytest.mark.parametrize(
+    ("message", "kind", "action"),
+    [
+        ("AssertionError: assert 3 == 4", "value", "repair"),
+        ("ImportError: cannot import name 'g' from 'calc'", "import", "repair"),
+        ("ModuleNotFoundError: No module named 'calc.extra'", "import", "repair"),
+        ("ModuleNotFoundError: No module named 'requests'", "environment", "repair"),
+        ("TypeError: f() takes 1 positional argument but 2 were given", "signature", "repair"),
+        ("Failed: DID NOT RAISE <class 'ValueError'>", "exception", "repair"),
+        ("  File x\nSyntaxError: invalid syntax", "syntax", "repair"),
+        ("ZeroDivisionError: division by zero", "crash", "repair"),
+        ("fixture 'db' not found", "test", "recheck"),
+        ("NameError: name 'pytest' is not defined", "test", "recheck"),
+    ],
+)
+def test_the_kind_of_a_failure_decides_what_is_done(message: str, kind: str, action: str) -> None:
+    name = "tests/test_acceptance_a.py::test_r1_x"
+    found = diagnosis.diagnose(result((name, message)), Verdict(passed=False), project_modules={"calc", "extra"}, ours={name: name})
+    assert (found.kind, found.action) == (kind, action), found
+    assert found.text and (kind != "test" or found.tests == [name])
+
+
+def test_a_failure_of_the_project_is_named_before_all_others() -> None:
+    v = Verdict(passed=False, regressions=["tests/test_a.py::test_old"])
+    found = diagnosis.diagnose(result(("tests/test_a.py::test_old", "assert 1 == 2")), v, project_modules=set(), ours={})
+    assert found.kind == "regression" and "passed before your change" in found.text
+    assert diagnosis.diagnose(result(status="timeout"), Verdict(passed=False), project_modules=set(), ours={}).kind == "time"
+
+
+def test_progress_is_judged_by_the_tests_not_by_their_number() -> None:
+    a, b, c = (("t.py::a", "x"), ("t.py::b", "x"), ("t.py::c", "x"))
+    assert diagnosis.progress(result(a), result(a, b)) == "better"
+    assert diagnosis.progress(result(a, b), result(a)) == "worse"
+    assert diagnosis.progress(result(a), result(a)) == "same"
+    assert diagnosis.progress(result(c), result(a)) == "other"
+
+
+# ---- comparing with the run before the change ------------------------------------------------------------------------------------
+def test_new_tests_join_the_run_before_the_change() -> None:
+    before = Result(command="pytest", status="completed", exit_code=0, counts_known=True, passed=2)
+    before.passed_ids = ["tests/a.py::x", "tests/a.py::y"]
+    again = result(("tests/test_acceptance_t.py::test_r1_a", "assert 0"), command="pytest", passed=1)
+    again.passed_ids = ["tests/test_acceptance_t.py::test_r2_b"]
+    both = testing.with_new_tests(before, again, {"tests/test_acceptance_t.py"})
+    assert both.passed == 3 and both.failed == 1 and both.failed_ids == again.failed_ids
+    assert testing.with_new_tests(None, again, set()) is again
+    # In the middle of the work the new test may still fail, at the end it may not.
+    assert testing.judge(again, both, last=False, removed_tests=set(), changed_tests=set()).lost, "tests of the project that did not run are noticed"
+    now = result(("tests/test_acceptance_t.py::test_r1_a", "assert 0"), command="pytest", passed=3)
+    now.passed_ids = [*before.passed_ids, "tests/test_acceptance_t.py::test_r2_b"]
+    assert testing.judge(now, both, last=False, removed_tests=set(), changed_tests=set()).passed
+    assert not testing.judge(now, both, last=True, removed_tests=set(), changed_tests=set()).passed

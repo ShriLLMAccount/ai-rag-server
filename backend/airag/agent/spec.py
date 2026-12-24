@@ -102,6 +102,14 @@ class Spec:
         }
 
 
+def is_restriction(title: str) -> bool:
+    return bool(_FORBIDDEN.search(title))
+
+
+def is_criteria(title: str) -> bool:
+    return bool(_CRITERIA.search(title) or _REQUIRED.search(title))
+
+
 def _add(out: list[str], text: str) -> None:
     text = " ".join(text.split())[:1000]
     if text and text not in out and len(out) < MAX_LIST:
