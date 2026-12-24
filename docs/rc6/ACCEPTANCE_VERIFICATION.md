@@ -1,0 +1,68 @@
+# Acceptance tests and evidence
+
+Implemented in `author.py`, `acceptance.py`, `examples.py`, `evidence.py`, `diagnosis.py`.
+
+## Tests from the task, before the change
+
+1. The application turns literal examples of the task into tests (`discounted(200, 10)` returns `180`). No model is asked.
+2. In the strategies *standard* and *thorough* a model writes further tests in a request of its own. It gets the task with its keys and the original
+   code. It gets no plan and no change, because there is none yet. Another model can be chosen for this role ("Tests from the task").
+3. The answer is checked: Python that can be read, a test function that names its requirement, no test without an assertion, no copy of an example, no file outside of the
+   test directory.
+4. You see each test next to the words of the task that it checks. Values that do not appear in the task are marked: the author worked them out.
+5. The approved tests run **without** the change.
+
+The author of the change is told neither that these tests exist nor what is in them, until one fails. They are not in the list of files, not in search results
+and not in counts of failures. They are protected: a change that touches one is refused, unless you approve a corrected test.
+
+## What counts as evidence
+
+| For | Verified if | Otherwise |
+|---|---|---|
+| behaviour, speed | a test for it failed without the change and passes with it | test passes in both cases: "shows nothing". No test: "not verified" |
+| what has to stay as it is | its test passes before and after, or the tests of the project that passed before still pass | failed, if one of them no longer passes |
+| a test that you named | it passes | failed |
+| new tests are asked for | new test functions exist and pass | if the task *is* to write tests: "please look at it" |
+| "do not change `x`", "only change `a.py`", "no new dependency" | compared with the original files | failed, or "please look at it" if the sentence cannot be looked up |
+| documentation | never by itself | "please look at it", or failed if no document was changed |
+| "add a function `x`" without further behaviour | tests of other points use it and failed without the change | "no test of its own" |
+
+A test that is skipped or that the output does not name is not evidence. Neither is any statement of a model: the strategy *thorough* has a model look at points without
+a test and shows its answer as an opinion, without changing the state.
+
+**Currentness.** Each result is stored with a fingerprint of all files of the working copy and with the revision of the wording. If either differs, the result no longer
+counts. A confirmation by you is bound to the files in the same way.
+
+## If an approved test fails
+
+`diagnosis.py` reads the output without a model: something that worked is broken, a name is missing, a call does not fit, a wrong value, the mistake is in the test
+itself, too slow, something is missing in the sandbox. This selects the next action.
+
+* The test cannot work with any program (a fixture that does not exist): it is corrected, with your approval.
+* The change was corrected and the same approved test still fails: a separate request compares the test with the task, once per test. If it contradicts the
+  task, a corrected test is proposed to you. If not, the program is corrected.
+* A correction that makes things worse is taken back before the next attempt.
+* The sandbox lacks something: the run stops and says what, because no change of the project can help.
+
+## Completion
+
+The level follows from the required points; the number of passed tests alone never decides.
+
+| Level | When |
+|---|---|
+| `verified` | every required point is verified or confirmed by you |
+| `look` | everything that can be tested is verified; documentation and similar points need your eyes |
+| `partial` | some points are not verified, were not started or left out |
+| `unverified` | nothing is verified |
+| `failed` | a point is contradicted, or the tests do not pass |
+| `empty` | nothing was changed |
+
+Below it are five separate facts: changed in the working copy; tests pass; every requirement verified; accepted by you; written into the project. The report also says whether the tests
+and the change come from one model, from related models or from different ones: a misunderstanding that one model has in both is not noticed by its test.
+Accepting a result with the level `failed` needs an explicit confirmation.
+
+## Limits
+
+* Tests before the change exist for Python only. In other projects the evidence comes from existing and new tests of the project.
+* A test shows what it looks at. A wrong expected value that you approve is evidence for the wrong thing; that is why values that are not in the task are marked.
+* How often "verified" was wrong with real models is measured in [CODING_EVALUATION.md](CODING_EVALUATION.md).
