@@ -38,6 +38,7 @@ STATES = {
     "context": "explanation",
 }
 SHOWN = ("verified", "confirmed")
+RECHECKS = 2  # comparisons of a test with the task that gave no usable answer, before the test counts as it is
 ASIDE = ("waived", "not_applicable", "excluded", "context")
 ORIGINS = {
     "acceptance": "written from the task before the change",
@@ -94,11 +95,12 @@ class Evidence:
             (r["name"], r["requirement"], r["body_sha256"]): dict(r)
             for r in self.db.query("SELECT * FROM agent_tests WHERE run_id=? AND path=? AND status='replaced' AND origin!='owner' ORDER BY created_at", (run["id"], path))
         }
+        there = self.of_before(run["id"], path) if origin == "change" else set()
         t, n = now(), 0
         with self.db.tx() as c:
             for w in found:
                 for key in w.keys:
-                    if key not in rows:
+                    if key not in rows or w.name in there:
                         continue
                     n += 1
                     old = have.pop((w.name, key), None)
@@ -110,8 +112,8 @@ class Evidence:
                     if known := once.get((w.name, key, w.sha256)):
                         rev, before = known["requirement_rev"], known["before"]
                     info = {**w.info(), "source": w.source[:4000]}
-                    if old and old["info"].get("rechecked"):  # one comparison for each test, not for each version of it
-                        info["rechecked"] = True
+                    if old:  # one comparison for each test, not for each version of it
+                        info |= {k: old["info"][k] for k in ("rechecked", "unclear") if k in old["info"]}
                     if old:
                         c.execute("UPDATE agent_tests SET status='replaced' WHERE id=?", (old["id"],))
                     c.execute(
@@ -152,7 +154,7 @@ class Evidence:
         for t in self.tests(run_id):
             if t["origin"] == "owner":
                 if t["path"] not in texts:
-                    texts[t["path"]] = {w.name: w.sha256 for w in _tests_of(read(t["path"]))}
+                    texts[t["path"]] = {w.name: w.sha256 for w in tests_of(read(t["path"]))}
                 if texts[t["path"]].get(t["name"]) != t["body_sha256"]:
                     self.db.execute("UPDATE agent_tests SET status='replaced' WHERE id=?", (t["id"],))
 
@@ -177,8 +179,19 @@ class Evidence:
             out |= set(loads(r["files_json"], []))
         return out
 
-    def rechecked(self, run_id: str) -> set[str]:
-        return {f"{t['path']}::{t['name']}" for t in self.tests(run_id) if t["info"].get("rechecked")}
+    def of_before(self, run_id: str, path: str) -> set[str]:
+        """Tests that a file already had before the run. A number in their name belongs to the task of an earlier run."""
+        text = self.db.scalar("SELECT content FROM agent_base_files WHERE run_id=? AND path=? AND sha256!=''", (run_id, path))
+        return {t.name for t in tests_of(text)} if text else set()
+
+    def rechecked(self, run_id: str, *, confirmed: bool = False) -> set[str]:
+        """Tests that were compared with the task after a failure and are not compared again: the comparison said that they are right
+        (``confirmed``), or it gave no answer twice."""
+        return {
+            f"{t['path']}::{t['name']}"
+            for t in self.tests(run_id)
+            if t["info"].get("rechecked") is True or not confirmed and (t["info"].get("unclear") or 0) >= RECHECKS
+        }
 
     def protected(self, run_id: str) -> dict[str, set[str]]:
         """Approved tests that nobody may change without asking: path → names."""
@@ -188,10 +201,12 @@ class Evidence:
                 out.setdefault(t["path"], set()).add(t["name"])
         return out
 
-    def mark_rechecked(self, run_id: str, path: str, names: set[str]) -> None:
+    def mark_rechecked(self, run_id: str, path: str, names: set[str], *, clear: bool) -> None:
+        """``clear``: the model said that the test demands what the task says, or sent another version. No answer proves nothing about the test."""
         for t in self.tests(run_id):
             if t["path"] == path and (not names or t["name"] in names):
-                self.db.execute("UPDATE agent_tests SET info_json=? WHERE id=?", (dumps({**t["info"], "rechecked": True}), t["id"]))
+                more = {"rechecked": True} if clear else {"unclear": (t["info"].get("unclear") or 0) + 1}
+                self.db.execute("UPDATE agent_tests SET info_json=? WHERE id=?", (dumps({**t["info"], **more}), t["id"]))
 
     # -- observing -----------------------------------------------------------------------------------------------------
     def before(self, run: dict[str, Any], result: Result, needs: Callable[[str], dict[str, list[str]]] = lambda path: {}) -> None:
@@ -321,7 +336,7 @@ def _words_of(i: str, known: dict[str, dict[str, str]], read: Callable[[str], st
     if not name:
         return set()
     if path not in known:
-        known[path] = {t.name: t.source for t in _tests_of(read(path)) if t.asserts}
+        known[path] = {t.name: t.source for t in tests_of(read(path)) if t.asserts}
     return set(re.findall(r"[A-Za-z_]\w*", known[path].get(name, "")))
 
 
@@ -492,7 +507,7 @@ def _check(r: dict[str, Any], changes: list[dict[str, Any]], known: set[str], te
         new = [
             (f"{c['path']}::{t.name}", t.asserts)
             for c in changes if role_of(c["path"], language_of(c["path"])) == "test"
-            for t in _tests_of(c["new"]) if t.name not in {x.name for x in _tests_of(c["old"])}
+            for t in tests_of(c["new"]) if t.name not in {x.name for x in tests_of(c["old"])}
         ]
         if not new:
             return "failed", "no test was added"
@@ -515,7 +530,7 @@ def _check(r: dict[str, Any], changes: list[dict[str, Any]], known: set[str], te
     return None
 
 
-def _tests_of(text: str | None) -> list[acceptance.Written]:
+def tests_of(text: str | None) -> list[acceptance.Written]:
     try:
         return acceptance.read_tests(text or "")
     except (SyntaxError, ValueError, RecursionError, MemoryError):

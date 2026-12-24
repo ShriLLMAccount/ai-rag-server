@@ -8,6 +8,7 @@ checks R2. What is looked up here decides whether a proposal is shown to a perso
 from __future__ import annotations
 
 import ast
+import functools
 import hashlib
 import re
 import sys
@@ -33,10 +34,6 @@ def keys_of(test: str) -> list[str]:
     return [f"R{int(n)}" for n in re.findall(r"\d+", m.group(1))] if m else []
 
 
-def is_acceptance(path: str) -> bool:
-    return path.rsplit("/", 1)[-1].startswith(PREFIX)
-
-
 def file_name(title: str, paths: list[str], roles: dict[str, str]) -> str:
     """A new file next to the project's tests, so that the project's own command finds it."""
     there = [p for p, r in roles.items() if r == "test" and re.match(r"test_[^/]*\.py$|[^/]*_test\.py$", p.rsplit("/", 1)[-1])]
@@ -48,6 +45,22 @@ def file_name(title: str, paths: list[str], roles: dict[str, str]) -> str:
     while name in paths:
         name, n = f"{folder}/{stem}_{n}.py".lstrip("/"), n + 1
     return name
+
+
+def _never_deep(instead: Callable[..., Any]) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+    """An expression that is nested a thousand times can be read, but not worked on. ``instead`` gets the same arguments."""
+
+    def around(f: Callable[..., Any]) -> Callable[..., Any]:
+        @functools.wraps(f)
+        def g(*args: Any, **kw: Any) -> Any:
+            try:
+                return f(*args, **kw)
+            except (RecursionError, MemoryError):
+                return instead(*args, **kw)
+
+        return g
+
+    return around
 
 
 @dataclass
@@ -212,6 +225,7 @@ def _identities(tree: ast.Module) -> dict[str, str]:
     return out
 
 
+@_never_deep(lambda *a, **kw: {})
 def missing(text: str, defined: Callable[[str], set[str] | None], project: Callable[[str], bool]) -> dict[str, list[str]]:
     """For each test the names of the project that it needs and that do not exist (before the change). Such a test cannot pass without the
     change, even if its whole file could not be loaded."""
@@ -255,6 +269,7 @@ def _gone(tree: ast.Module, defined: Callable[[str], set[str] | None], project: 
     return out
 
 
+@_never_deep(lambda text, *a, **kw: text)
 def defer(text: str, defined: Callable[[str], set[str] | None], project: Callable[[str], bool]) -> str:
     """The same tests, but names that do not exist yet are imported inside of the tests that need them. Otherwise the whole file cannot be
     loaded before the change, and nobody knows whether the other tests would have noticed anything. Unchanged if it is not certain."""
@@ -332,6 +347,25 @@ def _own_values(f: ast.AST, task: str) -> list[str]:
     return list(dict.fromkeys(out))
 
 
+def only(text: str, shows: Callable[[str], bool]) -> str:
+    """A test file without the tests for which ``shows(name)`` is false. Everything that the others use stays."""
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return ""
+    lines, gone = text.split("\n"), set()
+    for node in tree.body:
+        group = [(x, f"{node.name}::") for x in node.body] if isinstance(node, ast.ClassDef) else [(node, "")]
+        tests = [(x, p) for x, p in group if isinstance(x, ast.FunctionDef | ast.AsyncFunctionDef) and x.name.startswith("test")]
+        hidden = [x for x, p in tests if not shows(p + x.name)]
+        if isinstance(node, ast.ClassDef) and tests and len(hidden) == len(tests):
+            hidden = [node]
+        for x in hidden:
+            gone |= set(range(min([x.lineno, *(d.lineno for d in x.decorator_list)]) - 1, x.end_lineno or x.lineno))
+    kept = "\n".join(ln for i, ln in enumerate(lines) if i not in gone and not (i + 1 in gone and ln.lstrip().startswith("#")))
+    return re.sub(r"\n{4,}", "\n\n\n", kept)
+
+
 def complete_part(text: str) -> str:
     """What of a cut-off test file can be used: everything before the statement at which it broke off. Empty if there is no test in it."""
     lines = text.split("\n")
@@ -396,6 +430,7 @@ def _without(text: str, names: set[str]) -> str:
         return text
 
 
+@_never_deep(lambda old, *a, **kw: (old, []))
 def take_over(old: str, new: str, names: set[str]) -> tuple[str, list[str]]:
     """``old`` with the tests ``names`` as they are in ``new``, together with what they use; every other test stays as it is, whatever a
     model did to it. Without names (the file could not be loaded) all of ``new``, if no test is missing in it. Returns also the

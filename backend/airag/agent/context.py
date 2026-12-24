@@ -11,6 +11,7 @@ Token counts are estimates (about four characters per token), hence the safety m
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -18,11 +19,19 @@ from ..core.redaction import redact
 from ..retrieval.chunking import estimate_tokens
 
 MARGIN = 0.12
+NAMES_TOKENS = 80  # for the names of files that do not fit
 
 
 class ContextTooSmall(Exception):
-    def __init__(self, needed: int, room: int) -> None:
+    """``refused``: a finished request was too long, which a shorter one can cure. Otherwise the task itself does not fit."""
+
+    def __init__(self, needed: int, room: int, *, refused: bool = False) -> None:
+        self.refused = refused
         self.message = (
+            f"a request of about {needed} tokens was refused as too long for this model. Choose a model with a larger context window, or lower the"
+            " limit 'context' of the run"
+            if refused
+            else
             f"the task itself needs about {needed} tokens, but one request to this model has room for about {room}."
             " Shorten the task or the criteria, split it, or choose a model with a larger context window"
         )
@@ -86,7 +95,8 @@ class Built:
 def data_block(path: str, text: str, note: str = "") -> tuple[str, int]:
     """A file as a model sees it: marked as content, secrets hidden. Returns also how many values were hidden."""
     clean, hidden = redact(text)
-    clean = clean.replace("DATA>>>", "DATA>>").rstrip("\n")
+    clean = re.sub(r"<{3,}(\s*DATA)", r"<<\1", re.sub(r"DATA(\s*)>{3,}", r"DATA\1>>", clean)).rstrip("\n")
+    path, note = (" ".join(re.sub(r"[<>]{3,}", "..", x).split()) for x in (path, note))
     return f"<<<DATA {path}{f' ({note})' if note else ''}\n{clean}\nDATA>>>", hidden
 
 
@@ -103,6 +113,9 @@ def build(parts: list[Part], room: int) -> Built:
     if needed > room:
         raise ContextTooSmall(needed, room)
     left = room - needed
+    # Files that do not fit are named, so that nobody takes them for not existing. Room for that is kept before it is given away.
+    kept = min(NAMES_TOKENS, left) if sum(p.tokens for p in parts) > room else 0
+    left -= kept
     chosen: list[tuple[int, Part]] = []
     for i, p in enumerate(parts):
         if not p.required or not p.text.strip():
@@ -135,6 +148,12 @@ def build(parts: list[Part], room: int) -> Built:
         if p.ref:
             seen.add((p.ref, p.sha256))
     out.included = [p for _, p in sorted(chosen, key=lambda x: x[0])]
+    if (gone := missing_files(out)) and kept >= 25:
+        n = len(gone)
+        while n and estimate_tokens(note := _not_shown(gone, n)) + 6 > kept:
+            n -= 1
+        if n or estimate_tokens(note := _not_shown(gone, 0)) + 6 <= kept:
+            out.included.insert(max(0, len(out.included) - 1), Part("left_out", "", note))
     sections: list[str] = []
     last = ""
     for p in out.included:
@@ -144,6 +163,18 @@ def build(parts: list[Part], room: int) -> Built:
     out.text = "\n\n".join(sections)
     out.used = estimate_tokens(out.text)
     return out
+
+
+def missing_files(built: Built) -> list[str]:
+    """Files that a request should have shown and of which it contains nothing."""
+    there = {p.ref for p in built.included if p.ref}
+    return list(dict.fromkeys(d["ref"] for d in built.left_out if d["kind"] == "file" and d["ref"] and d["ref"] not in there))
+
+
+def _not_shown(paths: list[str], n: int) -> str:
+    if not n:
+        return f"({len(paths)} more files are not shown for lack of room.)"
+    return f"(Not shown for lack of room: {', '.join(paths[:n])}{f' and {len(paths) - n} more' if len(paths) > n else ''}.)"
 
 
 def excerpt(text: str, ranges: list[tuple[int, int]], *, pad: int = 2) -> tuple[str, int]:

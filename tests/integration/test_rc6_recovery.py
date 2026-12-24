@@ -216,7 +216,11 @@ async def test_a_confirmation_holds_for_what_the_person_saw(h: Harness) -> None:
         change(h, run, "R3", decision="waived")
     run = await h.go(await h.go(run, **RUN), **RUN)
     assert states(run)["R3"] == "indirect"
-    run = change(h, run, "R3", decision="confirmed", decision_note="Tried it.")
+    seen = {"rev": point(run, "R3")["rev"], "content": run["content"]}
+    for wrong in ({}, {**seen, "rev": 7}, {**seen, "content": "x" * 64}):
+        with pytest.raises(AgentError, match="look again"):
+            change(h, run, "R3", decision="confirmed", decision_note="Tried it.", **wrong)
+    run = change(h, run, "R3", decision="confirmed", decision_note="Tried it.", **seen)
     assert states(run)["R3"] == "confirmed" and run["completion"]["level"] == "verified"
     run = await h.go(run, "reject", note="Name the price in the error.")
     run = await h.go(run, **RUN)

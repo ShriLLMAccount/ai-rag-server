@@ -14,6 +14,7 @@ import json
 import re
 import shlex
 import tomllib
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import Any
@@ -442,7 +443,7 @@ def judge(
     if more > 0:
         if len(now.skipped_ids) < now.skipped:
             v.unsure.append(f"{more} test(s) were skipped, and the output does not say which{add_v}")
-        elif ours := [t for t in now.skipped_ids if _in_files(t, changed_tests or set())]:
+        elif ours := [t for t in now.skipped_ids if in_files(t, changed_tests or set())]:
             v.unsure.append(f"{len(ours)} test(s) in files that were changed are skipped: {', '.join(ours[:5])}")
         else:
             v.notes.append(f"{now.skipped} test(s) were skipped")
@@ -450,7 +451,7 @@ def judge(
     return v
 
 
-def _in_files(test: str, files: set[str]) -> bool:
+def in_files(test: str, files: set[str]) -> bool:
     if (path := test.split("::")[0]) in files:
         return True
     return "::" not in test and any(f".{test}".find(f".{PurePosixPath(f).stem}.") >= 0 for f in files if f.endswith(".py")) and path != ""
@@ -463,7 +464,7 @@ def with_new_tests(before: Result | None, again: Result, files: set[str]) -> Res
         return again
 
     def new(ids: list[str]) -> list[str]:
-        return [i for i in ids if _in_files(i, files)]
+        return [i for i in ids if in_files(i, files)]
 
     r = without_files(before, files)  # what an earlier version of these files showed says nothing about this one
     r.passed_ids += new(again.passed_ids)
@@ -473,23 +474,28 @@ def with_new_tests(before: Result | None, again: Result, files: set[str]) -> Res
     unread = [i for i in new(again.failed_ids) if i.endswith(".py")]
     r.errors, r.failed = r.errors + len(unread), r.failed + len(new(again.failed_ids)) - len(unread)
     r.collection_error = again.collection_error
-    r.failures += [f for f in again.failures if _in_files(f.test, files)]
+    r.failures += [f for f in again.failures if in_files(f.test, files)]
     r.exit_code = again.exit_code
     return r
 
 
 def without_files(result: Result, files: set[str]) -> Result:
     """The same run as if these test files had not been there."""
+    return without(result, lambda i: in_files(i, files))
+
+
+def without(result: Result, drop: Callable[[str], bool]) -> Result:
+    """The same run as if some of its tests had not been there."""
     r = Result.from_dict(result.to_dict())
     assert r is not None
     if not r.counts_known:
         return r
-    passed, failed, skipped = ([i for i in ids if _in_files(i, files)] for ids in (r.passed_ids, r.failed_ids, r.skipped_ids))
+    passed, failed, skipped = ([i for i in ids if drop(i)] for ids in (r.passed_ids, r.failed_ids, r.skipped_ids))
     unread = [i for i in failed if i.endswith(".py")]
     r.passed, r.skipped = max(r.passed - len(passed), 0), max(r.skipped - len(skipped), 0)
     r.errors, r.failed = max(r.errors - len(unread), 0), max(r.failed - (len(failed) - len(unread)), 0)
-    r.passed_ids, r.failed_ids, r.skipped_ids = ([i for i in ids if not _in_files(i, files)] for ids in (r.passed_ids, r.failed_ids, r.skipped_ids))
-    r.failures = [f for f in r.failures if not _in_files(f.test, files)]
+    r.passed_ids, r.failed_ids, r.skipped_ids = ([i for i in ids if not drop(i)] for ids in (r.passed_ids, r.failed_ids, r.skipped_ids))
+    r.failures = [f for f in r.failures if not drop(f.test)]
     if unread and not r.errors:
         r.collection_error = False
     return r

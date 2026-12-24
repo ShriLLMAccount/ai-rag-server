@@ -97,6 +97,10 @@ ACCEPTANCE_RULES = [
     "Use names that exist in the code shown here or that the task gives. Import only from the project and the standard library{pytest}. No network, no waiting.",
     "Leave out requirements about documentation, about tests, and about which files may change.",
 ]
+RECHECK_EARLY = (
+    "The tests below were written from the task before the change. The failing ones cannot work, whatever the program will do: the output says why. Send the"
+    " complete corrected test file. Keep the expected values that the task gives, and keep all other tests as they are."
+)
 RECHECK = (
     "The tests below were written from the task before the change. Now they fail with the changed program, and it is not known whether the test or the"
     " program is wrong. For each failing test, read the requirement again and work out the expected value step by step from its words alone. The value"
@@ -227,14 +231,19 @@ def tokens(text: str) -> int:
     return estimate_tokens(text) + 20
 
 
-def acceptance_system(path: str, *, pytest: bool, again: bool = False) -> str:
+def acceptance_system(path: str, *, pytest: bool, again: bool = False, made: bool = False) -> str:
+    """``again``: tests that failed are looked at once more. ``made``: the change exists by now."""
     rules = [
         r.replace("{pytest}", " and pytest" if pytest else "; the tests are methods of a unittest.TestCase").replace("{raises}", " or pytest.raises" if pytest else "Equal or assertRaises")
         for r in ACCEPTANCE_RULES
     ]
-    out = [ROLES["acceptance_author"], UNTRUSTED, "Rules:\n" + "\n".join(f"- {r}" for r in rules), ACCEPTANCE_FORMAT.replace("{path}", path)]
+    if made:
+        rules[0] = "The change was made in the meantime; you do not see it. Each test says what the task demands, whatever the program does."
+    role = ROLES["acceptance_author"] if not again else "You check acceptance tests against the task that they were written from."
+    out = [role, UNTRUSTED, "Rules:\n" + "\n".join(f"- {r}" for r in rules), ACCEPTANCE_FORMAT.replace("{path}", path)]
     if again:
         out.append("If the tests are right as they are, answer only with this line:\n" + tool_help(["report_done"]))
+        out.append(RECHECK if made else RECHECK_EARLY)
     return "\n\n".join(out)
 
 

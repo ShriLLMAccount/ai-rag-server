@@ -255,23 +255,25 @@ class AcceptanceAuthor:
         path = tests[0].split("::")[0]
         names = set() if path in tests else {t.split("::", 1)[1] for t in tests if t.startswith(f"{path}::")}
         old = e.briefing.text_of(run["copy_id"], path) or ""
-        e.evidence.mark_rechecked(run["id"], path, names)
         ours = e.evidence.ours(run["id"], result)
         opts, graph = loads(run["options_json"], {}), e.repo.graph(run["copy_id"])
         room, answer = e.window(run, "acceptance_author")
-        system = prompts.acceptance_system(path, pytest=not self._unittest(e, run, graph), again=True) + "\n\n" + prompts.RECHECK
+        made = item["role"] != "acceptance_author"  # is there a change yet?
+        system = prompts.acceptance_system(path, pytest=not self._unittest(e, run, graph), again=True, made=made)
         size = room - prompts.tokens(system)
         only = Result.from_dict(result.to_dict())
         assert only is not None
         only.failures = [f for f in only.failures if ours.get(f.test) in tests]
         fake = {**item, "files_json": dumps([path])}
-        text = ""
+        text, stays = "", False
         try:
             built = build(e.briefing.for_acceptance(run, opts, fake, size, keys=self.keys(e, run), again=only), size)
             said, finish = await e.ask(
                 run, "acceptance_author", [{"role": "system", "content": system}, {"role": "user", "content": built.text}], answer_tokens=answer, context=built.manifest()
             )
-            text, _ = self._text(said, parse_answer(said, known_paths={path}, finish_reason=finish), path)
+            ans = parse_answer(said, known_paths={path}, finish_reason=finish)
+            text, _ = self._text(said, ans, path)
+            stays = any(c.tool == "report_done" for c in ans.calls) and not ans.truncated
         except ContextTooSmall:
             pass
         new, what = acceptance.take_over(old, text, names) if text else (old, [])
@@ -285,19 +287,26 @@ class AcceptanceAuthor:
             checked = proposal.check([{"path": path, "action": "write", "content": new}], lambda p: e.patches.current_text(run["copy_id"], p), e._bounds(opts, loads(run["budget_json"], {})))
             why = checked.errors
             if not why:
+                e.evidence.mark_rechecked(run["id"], path, names, clear=True)
                 checked.warnings = [{"code": "changes_acceptance", "text": f"changes a test that you approved: {w}"} for w in what]
                 e.set_work(run)
                 e._propose_patch(run, item, Answer(summary=f"Failing tests were compared with the task again and corrected: {', '.join(sorted(names)) or path}."), checked, renewed=names or None, recheck=True)
                 return
-        said = ", ".join(sorted(names)) or path
+        said, clear = ", ".join(sorted(names)) or path, stays or bool(text) and (not what or new == old)
         with e.db.tx() as c:
+            e.evidence.mark_rechecked(run["id"], path, names, clear=clear and not why)
             if why:
                 e.note(run, "decision", "app", f"{said}: a correction was proposed, but it cannot be used ({'; '.join(why)[:600]}). The test stays as it is.", item_id=item["id"])
-            elif not text:
-                e.note(run, "decision", "app", f"{said}: the comparison with the task gave no usable answer. The test stays as it is.", item_id=item["id"])
+            elif not clear:
+                e.note(
+                    run, "decision", "app",
+                    f"{said}: the comparison with the task gave no usable answer, so it is not known whether the test or the program is wrong. The test stays"
+                    " as it is; please look at it.",
+                    item_id=item["id"],
+                )
             else:
-                e.note(run, "decision", "app", f"{said}: compared with the task once more and kept as it is.", item_id=item["id"])
-            event(e.db, run["id"], "test_rechecked", f"{'kept' if text and not why else 'no usable answer, kept'}: {said}")
+                e.note(run, "decision", "app", f"{said}: compared with the task once more; the model says that it demands what the task says.", item_id=item["id"])
+            event(e.db, run["id"], "test_rechecked", f"{'kept' if clear and not why else 'no usable answer, kept'}: {said}")
             e.set_work(run)
             if item["role"] == "acceptance_author":
                 return  # the engine ends the step

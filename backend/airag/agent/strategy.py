@@ -79,11 +79,14 @@ def effects(name: str, plan: str, tests: str, f: Facts) -> dict[str, Any]:
 
 
 def raise_to(strategy: dict[str, Any], why: str, at: float) -> dict[str, Any] | None:
-    """The next one after a failure, if there is one and a person did not choose this one. The caller has checked the limits."""
+    """More work after a failure, if a person did not choose the strategy. The caller has checked the limits. The name stays, because what
+    a name promises for the beginning (a plan, tests written before the change) is not made up for."""
     if strategy.get("asked") != "auto" or strategy.get("name") not in ("quick", "standard"):
         return None
-    to = "standard" if strategy["name"] == "quick" else "thorough"
-    new = {**strategy, "name": to, "repairs": None, "changes": [*strategy.get("changes", []), {"to": to, "why": why, "at": at}]}
-    if to == "thorough":
-        new["inspect"] = True
-    return new
+    if strategy.get("repairs") is not None:
+        to, new = "more corrections are allowed", {"repairs": None}
+    elif not strategy.get("inspect"):
+        to, new = "a last look at what no test shows is added", {"inspect": True}
+    else:
+        return None
+    return {**strategy, **new, "changes": [*strategy.get("changes", []), {"to": to, "why": why, "at": at}]}

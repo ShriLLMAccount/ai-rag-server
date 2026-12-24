@@ -76,7 +76,7 @@ async def test_a_run_with_native_tool_calls(ctx: Any) -> None:
     assert run["state"] == "AWAITING_PLAN_APPROVAL", run["reason"]
     run = await h.go(run, command=TEST_COMMAND)
     assert run["state"] == "AWAITING_PATCH_APPROVAL", run["reason"]
-    assert "tools" not in seen[0] and {t["function"]["name"] for t in seen[1]["tools"]} == set(TOOLS)
+    assert "tools" not in seen[0] and {t["function"]["name"] for t in seen[1]["tools"]} == {n for n in TOOLS if f"<<<CALL {n} " in seen[1]["messages"][0]["content"]} | {"propose_changes"}
     assert "calc/prices.py lines 4 to 6" in seen[2]["messages"][-1]["content"]
     run = await h.go(run, run_tests=True, command=TEST_COMMAND)
     assert run["result"]["verified"]

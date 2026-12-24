@@ -31,9 +31,8 @@ from . import acceptance, diagnosis, evidence, examples, prompts, proposal, stra
 from .author import AcceptanceAuthor, Modules
 from .briefing import Briefing
 from .budget import Meter
-from .context import ContextTooSmall, build, data_block, room_for_input
+from .context import Built, ContextTooSmall, Part, build, data_block, missing_files, room_for_input
 from .protocol import (
-    AGENT_TOOLS,
     Answer,
     Call,
     names_to_change,
@@ -54,8 +53,19 @@ MAX_TURNS = 10  # answers of a model within one step
 MAX_BAD_ANSWERS = 3  # of them unusable
 MAX_RETRIES = 2  # of one request, if the provider says that trying again makes sense
 READ_LINES = 400
+EVALUATE = 30  # points in one request for a last look; the answer has room for about that many
 HOLD_S = 30
 _SCHEMA_REFUSED = re.compile(r"schema|response_format|structured|grammar|json|format", re.IGNORECASE)
+
+
+def _cut(text: str, tokens: int) -> str:
+    """A result that fits; the mark at the end of a block of data stays."""
+    if estimate_tokens(text) <= tokens:
+        return text
+    end = "\n(cut)\nDATA>>>" if text.endswith("DATA>>>") else "\n(cut)"
+    while estimate_tokens(text) > tokens - 8 and len(text) > 40:
+        text = text[: min(len(text) - 20, int(len(text) * (tokens - 8) / estimate_tokens(text)))]
+    return text + end
 
 
 class Stop(Exception):
@@ -448,20 +458,27 @@ class Engine:
         answer_tokens: int,
         context: dict[str, Any],
         schema: dict[str, Any] | None = None,
-        tools: bool = False,
+        tools: list[str] | None = None,
         temperature: float = 0.1,
     ) -> tuple[str, str]:
-        """One question to a model: counted, bounded, recorded. Returns the answer and why it ended."""
+        """One question to a model: counted, bounded, recorded. Returns the answer and why it ended. ``tools``: those that the text offers;
+        they are described to the provider as well if it wants that."""
         limits = loads(run["budget_json"], {})
         # Files are cleaned where they are read; this is for what a person typed and what a model quoted.
         messages = [m if m["role"] == "system" else {**m, "content": redact(m["content"])[0]} for m in messages]
         cand = self.candidate(run, role)
         p = cand.provider
+        est = sum(estimate_tokens(m["content"]) + 4 for m in messages) + self.tool_tokens(cand, tools)
+        if schema and p.cfg.locality != "local" and p.accepts_schema(cand.model):  # a local server makes a grammar of it, which costs no room
+            est += estimate_tokens(dumps(schema))
+        # Some servers cut the beginning of a request that is too long without a word, and with it the rules and the task.
+        if est > (most := self._window(cand, limits) - answer_tokens):
+            raise ContextTooSmall(est, max(0, most), refused=True)
+        context = {**context, "request_tokens": est}
         if p.deferred:
             return self._ask_notebook(run, role, cand, messages, answer_tokens, context, limits)
         self.replayed.discard(run["id"])
         stop = self._stop[run["id"]]
-        est = sum(estimate_tokens(m["content"]) + 4 for m in messages)
         retries, delay = MAX_RETRIES, 0.0
         while True:
             if stop.is_set():
@@ -471,7 +488,7 @@ class Engine:
             if why := self.meter.reserve(run["id"], limits, est, self.running_s(run)):
                 raise Stop("budget", f"{why}. What was done is kept; raise the limit to continue")
             use_schema = schema if schema and p.accepts_schema(cand.model) else None
-            use_tools = native_tools(AGENT_TOOLS) if tools and p.accepts_tools(cand.model) else None
+            use_tools = native_tools([*tools, "propose_changes"]) if tools and p.accepts_tools(cand.model) else None
             digest = hashlib.sha256(dumps(messages).encode()).hexdigest()[:16]
             step = self.begin(
                 run,
@@ -526,7 +543,7 @@ class Engine:
                     p.tools_refused.add(cand.model)  # the tools are described in the text as well
                     continue
                 if exc.code == ErrorCode.CONTEXT_LENGTH:
-                    raise ContextTooSmall(est, 0) from exc
+                    raise ContextTooSmall(est, 0, refused=True) from exc
                 # An answer that broke off was already worked on (and perhaps charged). As after a restart, only a local model
                 # is asked again without a decision.
                 again = exc.retryable and not (exc.started_output and p.cfg.locality != "local")
@@ -688,12 +705,20 @@ class Engine:
 
     def window(self, run: dict[str, Any], role: str) -> tuple[int, int]:
         """Estimated tokens for the input and for the answer of one request."""
-        cand = self.candidate(run, role)
         limits = loads(run["budget_json"], {})
+        return room_for_input(self._window(self.candidate(run, role), limits), limits["answer_tokens"])
+
+    @staticmethod
+    def _window(cand: Candidate, limits: dict[str, Any]) -> int:
         size = cand.provider.context_window(cand.model)
-        if limits["context_tokens"]:
-            size = min(size, limits["context_tokens"])
-        return room_for_input(size, limits["answer_tokens"])
+        return min(size, limits["context_tokens"]) if limits["context_tokens"] else size
+
+    @staticmethod
+    def tool_tokens(cand: Candidate, tools: list[str] | None) -> int:
+        """What the descriptions of the tools take from the room if the provider gets them in its own form."""
+        if not tools or cand.provider.deferred or not cand.provider.accepts_tools(cand.model):
+            return 0
+        return estimate_tokens(dumps(native_tools([*tools, "propose_changes"])))
 
     # -- handlers ----------------------------------------------------------------------------------------------------
     async def _created(self, run: dict[str, Any]) -> None:
@@ -741,7 +766,7 @@ class Engine:
         sys_tokens = estimate_tokens(system) + 20
         shrink, problems, talk, unseen = 1.0, [], [], ""
         plan: dict[str, Any] | None = None
-        for attempt in range(MAX_BAD_ANSWERS):
+        for _attempt in range(MAX_BAD_ANSWERS):
             try:
                 parts = await asyncio.to_thread(self.briefing.for_plan, run, opts, int(room * shrink) - sys_tokens)
                 built = build(
@@ -757,7 +782,7 @@ class Engine:
                     schema=prompts.PLAN_SCHEMA,
                 )
             except ContextTooSmall as exc:
-                if shrink < 0.5 or "about" in exc.message and attempt == 0 and not talk and self._needs_more(exc):
+                if shrink < 0.5 or not exc.refused and not talk:  # the task itself does not fit
                     raise Stop("context_too_small", exc.message) from exc
                 shrink *= 0.6
                 talk = []
@@ -807,8 +832,8 @@ class Engine:
             kind=run["kind"],
             behaviour=sum(r["type"] in ("functional", "performance") for r in rows),
             others=sum(r["type"] not in ("functional", "performance") for r in rows),
-            chars=len(task),
-            files_named=sum(1 for p in source if p in task),
+            chars=len(re.sub(r"^(```+|~~~+).*?^\1", "", task, flags=re.S | re.M)),  # a log or an example makes a task long, but not large
+            files_named=sum(1 for p in source if p in task and re.search(rf"(?<![\w./-]){re.escape(p)}(?![\w/-])", task)),
             examples=sum(len(examples.find(r["text"])) for r in rows),
             python=not source or any(p.endswith(".py") for p in source),
         )
@@ -898,10 +923,6 @@ class Engine:
             "depends_on": [n for n, s in enumerate(steps, 1) if s["kind"] == "code"],
         }
         return {**plan, "steps": [*steps, step], "tests_added": True}
-
-    @staticmethod
-    def _needs_more(exc: ContextTooSmall) -> bool:
-        return not exc.message.endswith("about 0")
 
     def _simple_plan(self, run: dict[str, Any]) -> dict[str, Any]:
         kind = {"tests": "tests", "docs": "docs"}.get(run["kind"], "code")
@@ -1148,24 +1169,28 @@ class Engine:
         system = prompts.evaluation_system()
         size = room - prompts.tokens(system)
         said: dict[str, dict[str, Any]] = {}
-        try:
-            built = build(self.briefing.for_evaluation(run, opts, size, changes=changes, keys=keys), size)
-            text, _ = await self.ask(
-                run,
-                "evaluator",
-                [{"role": "system", "content": system}, {"role": "user", "content": built.text}],
-                answer_tokens=min(answer, 2500),
-                context=built.manifest(),
-                schema=prompts.EVALUATION_SCHEMA,
-            )
-            value, _ = read_object(text, prompts.EVALUATION_SCHEMA)
-            said = {p["requirement"].strip("[] "): p for p in (value or {}).get("points", [])}
-        except ContextTooSmall:
-            pass
-        except Stop as exc:
-            if exc.code != "budget":
-                raise
-            event(self.db, run["id"], "not_inspected", exc.reason)
+        unseen: set[str] = set()
+        for some in (keys[i : i + EVALUATE] for i in range(0, len(keys), EVALUATE)):
+            try:
+                built = build(self.briefing.for_evaluation(run, opts, size, changes=changes, keys=some), size)
+                text, _ = await self.ask(
+                    run,
+                    "evaluator",
+                    [{"role": "system", "content": system}, {"role": "user", "content": built.text}],
+                    answer_tokens=min(answer, 2500),
+                    context=built.manifest(),
+                    schema=prompts.EVALUATION_SCHEMA,
+                )
+                unseen |= set(missing_files(built))
+                value, _ = read_object(text, prompts.EVALUATION_SCHEMA)
+                said |= {k: p for p in (value or {}).get("points", []) if (k := p["requirement"].strip("[] ")) in some}
+            except ContextTooSmall:
+                pass
+            except Stop as exc:
+                if exc.code != "budget":
+                    raise
+                event(self.db, run["id"], "not_inspected", exc.reason)
+                break
         cand = self.candidate(run, "evaluator")
         new = {c["path"]: c["new"] or "" for c in changes}
         for k in keys:
@@ -1178,7 +1203,9 @@ class Engine:
             if p["verdict"] == "done" and not where:
                 self.evidence.inspected(run, k, "missing", f"it says that this is done, but quotes nothing that is in the change: {p['reason']}", content, cand.model)
             else:
-                outcome = {"done": "supports", "missing": "contradicts"}.get(p["verdict"], "missing")
+                outcome = {"done": "supports", "missing": "missing" if unseen else "contradicts"}.get(p["verdict"], "missing")
+                if unseen and p["verdict"] != "done":  # whoever does not see a file cannot say that something is missing
+                    p = {**p, "reason": f"{p['reason']} (It did not see {', '.join(sorted(unseen)[:4])}, for which there was no room.)"}
                 self.evidence.inspected(run, k, outcome, f"{p['verdict']}: {p['reason']}" + (f" ({where[0]}: {line[:200]})" if where else ""), content, cand.model)
 
     # -- the total change --------------------------------------------------------------------------------------------
@@ -1264,34 +1291,37 @@ class Engine:
         tools = [*(prompts.READ_TOOLS if ask else []), *prompts.END_TOOLS]
         if repair:  # it was tested and failed: "nothing to do" is no answer
             tools = [t for t in tools if t != "report_done"] + (["read_test_result"] if ask else [])
-            failing = set(self.evidence.ours(run["id"], result).values()) if result else set()
+            unknown = self.briefing.unknown(run, item, verdict)
+            failing = {t for i, t in self.evidence.ours(run["id"], result).items() if not unknown(i)} if result else set()
             if failing and not failing <= self.evidence.rechecked(run["id"]):
                 tools.append("report_wrong_test")
-            elif failing:
+            if failing and failing <= self.evidence.rechecked(run["id"], confirmed=True):
                 finding = f"{finding} The failing test was compared with the task once more: it demands what the task says.".strip()
         spec_cut = bool(run["spec_text"])
         shrink = 1.0
         while True:
+            offered = [*tools, "read_spec"] if spec_cut and ask else tools
             system = prompts.system(
                 role,
-                tools=[*tools, "read_spec"] if spec_cut and ask else tools,
+                tools=offered,
                 whole_files=whole,
-                rules=self.briefing.rules(run, opts, repair=repair),
+                rules=self.briefing.rules(run, opts, repair=repair, tools=offered),
                 example=prompts.example_path(targets, self._named(item), known),
             )
-            sys_tokens = estimate_tokens(system) + 20
+            size = int(room * shrink) - estimate_tokens(system) - 20 - self.tool_tokens(self.candidate(run, role), offered)
             try:
                 parts, targets = await asyncio.to_thread(
                     self.briefing.for_work,
                     run,
                     opts,
                     item,
-                    int(room * shrink) - sys_tokens,
+                    size,
                     result=result,
                     verdict=verdict,
                     finding=finding,
+                    tools=offered,
                 )
-                built = build(parts, int(room * shrink) - sys_tokens)
+                built = build(parts, size)
             except ContextTooSmall as exc:
                 raise Stop("context_too_small", exc.message) from exc
             seen = {p.ref for p in built.included if p.kind == "file" and p.mode == "complete"}
@@ -1306,7 +1336,7 @@ class Engine:
                 continue
             try:
                 await self._converse(
-                    run, item, role, system, built, targets, answer=answer, room=room, known=known | set(self._named(item)), graph=graph
+                    run, item, role, system, built, parts, targets, answer=answer, size=size, tools=offered, known=known | set(self._named(item)), graph=graph
                 )
                 return
             except ContextTooSmall as exc:  # the provider counted differently
@@ -1317,7 +1347,8 @@ class Engine:
                     ) from exc
 
     def _all_shown(self, run: dict[str, Any], seen: set[str]) -> bool:
-        return all(f["path"] in seen or not f["lines"] or acceptance.is_acceptance(f["path"]) for f in self.repo.files(run["copy_id"]))
+        ours = self.evidence.from_task(run["id"])
+        return all(f["path"] in seen or not f["lines"] or f["path"] in ours for f in self.repo.files(run["copy_id"]))
 
     @staticmethod
     def _named(item: dict[str, Any]) -> list[str]:
@@ -1347,26 +1378,36 @@ class Engine:
         item: dict[str, Any],
         role: str,
         system: str,
-        built: Any,
+        built: Built,
+        parts: list[Part],
         targets: list[str],
         *,
         answer: int,
-        room: int,
+        size: int,
+        tools: list[str],
         known: set[str],
         graph: Graph,
     ) -> None:
-        """Up to ``MAX_TURNS`` answers: requests for more information are served, unusable proposals are sent back."""
+        """Up to ``MAX_TURNS`` answers: requests for more information are served, unusable proposals are sent back. ``size``: room for the
+        parts and the conversation together."""
         opts, limits = loads(run["options_json"], {}), loads(run["budget_json"], {})
         talk: list[dict[str, str]] = []
         refused: list[str] = []
-        in_request = {p.ref: p.sha256 for p in built.included if p.kind == "file" and p.mode == "complete"}
-        shown = dict(in_request)
+        first, shown = built, {}
+        # What the model asks for takes the place of files that were only added because there was room, never of the task or the files to change.
+        fixed = sum(p.tokens for p in built.included if p.required or p.ref in targets)
         served: dict[int, dict[str, str]] = {}  # which files an answer to the model contains, by its place in ``talk``
         bad, first_bad = 0, 0
         insisted = guarded = doubted = said_more = False
         same = 0  # answers that contain the files exactly as they are
         for _turn in range(MAX_TURNS):
-            fitted = self._fit(talk, room - built.used - estimate_tokens(system))
+            fitted = self._fit(talk, size - fixed)
+            need = sum(estimate_tokens(m["content"]) + 4 for m in fitted)
+            built = first
+            if first.used + need > size:
+                with contextlib.suppress(ContextTooSmall):  # otherwise ``ask`` refuses it, and the step starts again with less
+                    built = build([p for p in parts if p.required or p.ref in targets or p in first.included], size - need)
+            in_request = {p.ref: p.sha256 for p in built.included if p.kind == "file" and p.mode == "complete"}
             # A file whose text was taken out to save space is not "shown above" any more.
             shown.clear()
             shown.update(in_request)
@@ -1392,7 +1433,7 @@ class Engine:
                 # The same request again gives the same answer: a second correction needs another idea.
                 temperature=0.4 if fresh or run["state"] == S.REPAIRING and item["repairs"] > 1 else 0.1,
                 context={**built.manifest(), "turn": _turn + 1},
-                tools=limits["max_tool_calls"] > 0,
+                tools=tools,
             )
             ans = parse_answer(text, known_paths=known, finish_reason=finish)
             reply = ""
@@ -1406,7 +1447,7 @@ class Engine:
                     expected_files=loads(item["files_json"], []),
                     insist=insisted,
                     already=already,
-                    used_by=lambda p, name: self.briefing.used_by(run["copy_id"], p, name),
+                    used_by=lambda p, name: self.briefing.used_by(run, p, name),
                 )
                 if (
                     not guarded
@@ -1459,7 +1500,8 @@ class Engine:
                         )
                     talk += [{"role": "assistant", "content": self._said(text)}, {"role": "user", "content": reply}]
                     continue
-                ended, reply = await self._serve(run, item, ans.calls, shown, limits, room)
+                give = min(int(size * 0.35), size - fixed - estimate_tokens(self._said(text)) - 20)
+                ended, reply = await self._serve(run, item, ans.calls, shown, limits, give)
                 if ended:
                     return
                 served[len(talk) + 1] = {p: h for p, h in shown.items() if before.get(p) != h}
@@ -1645,7 +1687,7 @@ class Engine:
             revs={r["key"]: r["rev"] for r in self.req.rows(run["id"])},
             renewed=sorted(renewed) if renewed is not None else None,
             recheck=recheck,
-            also_without=self.unproven(run, checked.edits) or item["role"] != "acceptance_author" and any(acceptance.is_acceptance(p) for p in checked.edits),
+            also_without=self.unproven(run, checked.edits) or item["role"] != "acceptance_author" and bool(self.evidence.from_task(run["id"]) & set(checked.edits)),
         )
 
     # -- tools that only read ------------------------------------------------------------------------------------------
@@ -1658,9 +1700,11 @@ class Engine:
         limits: dict[str, Any],
         room: int,
     ) -> tuple[bool, str]:
-        """Answer the model's requests. Returns whether the step ended, and the text to send back."""
-        out = []
-        for call in calls[:6]:
+        """Answer the model's requests. Returns whether the step ended, and the text to send back. ``room``: tokens for all results
+        together; what a short one leaves goes to the next."""
+        out: list[str] = []
+        calls = calls[:6]
+        for n, call in enumerate(calls):
             if call.tool == "report_blocker":
                 text = call.args["problem"] + (
                     f"\nQuestion: {call.args['question']}" if call.args.get("question") else ""
@@ -1688,9 +1732,9 @@ class Engine:
                 transition(self.db, run, S.READY, reason="the model reports that no change is needed", item_id=None)
                 return True, ""
             if call.tool == "report_wrong_test":
-                known = self.evidence.rechecked(run["id"])
+                known, unknown = self.evidence.rechecked(run["id"]), self.briefing.unknown(run, item)
                 failed = testing.Result.from_dict(loads(item["evidence_json"], {}).get("result"))
-                ours = set(self.evidence.ours(run["id"], failed).values()) if failed and run["state"] == S.REPAIRING else set()
+                ours = {t for i, t in self.evidence.ours(run["id"], failed).items() if not unknown(i)} if failed and run["state"] == S.REPAIRING else set()
                 want = re.split(r"::|\.", call.args["test"].split("[")[0].strip())[-1]
                 hit = sorted(t for t in ours if t.split("::")[-1] == want or len(ours) == 1)
                 if not hit or set(hit) <= known:
@@ -1719,10 +1763,14 @@ class Engine:
                     f"The limit of {limits['max_tool_calls']} requests for information is reached. Work with what you have, or use report_blocker."
                 )
                 break
+            share = (room - sum(estimate_tokens(t) + 1 for t in out)) // (len(calls) - n)
+            if share < 60:
+                out.append(f"{call.tool}: there is no room for this in the request. Ask for a part of it, or work with what you have.")
+                continue
             self.meter.add(run["id"], tool_calls=1)
             step = self.begin(run, "tool", detail_json={"tool": call.tool, "arguments": call.args})
             try:
-                text = await asyncio.to_thread(self.read_tool, run, call, shown, max(1200, int(room * 0.35) * 4))
+                text = _cut(await asyncio.to_thread(self.read_tool, run, call, shown, max(160, share * 4 - 200), item), share)
                 self.end(
                     step,
                     "done",
@@ -1735,13 +1783,17 @@ class Engine:
             out.append(text)
         return False, "\n\n".join(out)
 
-    def read_tool(self, run: dict[str, Any], call: Call, shown: dict[str, str], max_chars: int) -> str:
+    def read_tool(self, run: dict[str, Any], call: Call, shown: dict[str, str], max_chars: int, item: dict[str, Any] | None = None) -> str:
         """Tools that look at the working copy. Paths go through the same checks as every other file access."""
         pid, a = run["copy_id"], call.args
         # The author of a change learns what the tests from the task contain only from their failures.
-        hidden = {t["path"] for t in self.evidence.tests(run["id"]) if t["origin"] == "acceptance"} if run["state"] == S.GENERATING else set()
+        hidden = self.evidence.from_task(run["id"])
         paths = [f["path"] for f in self.repo.files(pid) if f["path"] not in hidden]
         if call.tool == "read_file":
+            if (path := a["path"].strip().removeprefix("./")) in hidden and item is not None:
+                failed = testing.Result.from_dict(loads(item["evidence_json"], {}).get("result"))
+                if text := self.briefing.known_tests(run, item, path, failed):
+                    return data_block(path, text[:max_chars], "only the tests that fail")[0]
             return self._read(pid, a, shown, max_chars, paths)
         if call.tool == "list_files":
             base = a.get("path", "").strip().strip("./")
@@ -1814,13 +1866,20 @@ class Engine:
             return data_block("specification", text[(part - 1) * max_chars : part * max_chars], note)[0]
         if call.tool == "read_test_result":
             r = self.db.one(
-                "SELECT e.output FROM agent_steps s JOIN executions e ON e.id=s.subject_id WHERE s.run_id=? AND s.kind='execute'"
+                "SELECT e.output, s.detail_json FROM agent_steps s JOIN executions e ON e.id=s.subject_id WHERE s.run_id=? AND s.kind='execute'"
                 " ORDER BY s.seq DESC LIMIT 1",
                 (run["id"],),
             )
             if r is None:
                 return "No tests were run yet."
             text, want = redact(r["output"])[0], a.get("test", "")
+            last = testing.Result.from_dict(loads(r["detail_json"], {}).get("result"))
+            unknown = self.briefing.unknown(run, item)
+            if hidden and (last is None or not last.counts_known or any(unknown(t) for t in last.failed_ids)):
+                # The output as it was printed would show tests that belong to later steps, or that nobody has failed yet.
+                text = testing.digest(testing.without(last, unknown), max_failures=30, max_chars=20_000) if last and last.counts_known else ""
+                if not text:
+                    return "The output cannot be shown."
             i = text.find(want) if want else -1
             return data_block("test output", text[max(0, i - 200) : i + max_chars] if i >= 0 else text[-max_chars:])[
                 0
@@ -1957,9 +2016,12 @@ class Engine:
         """Are there tests for requirements that never ran without the change? Then nobody knows whether they show anything."""
         if any(t["before"] == "" and t["origin"] != "owner" for t in self.evidence.tests(run["id"])):
             return True
+        ours = self.evidence.from_task(run["id"])
         for p, text in (edits or {}).items():
-            if text and p.endswith(".py") and not acceptance.is_acceptance(p) and role_of(p, "python") == "test" and re.search(r"^\s*def test_r\d", text, re.M):
-                return bool(self.req.rows(run["id"]))
+            if text and p.endswith(".py") and p not in ours and role_of(p, "python") == "test":
+                before = {t.name for t in evidence.tests_of(self.briefing.original(run, p))}
+                if any(t.keys and t.name not in before for t in evidence.tests_of(text)):
+                    return bool(self.req.rows(run["id"]))
         return False
 
     def _own_test_copy(self, project_id: str) -> None:
@@ -2175,8 +2237,12 @@ class Engine:
         result, verdict = testing.Result.from_dict(seen["result"]), testing.Verdict(**seen["verdict"])
         assert result is not None
         names = {part for f in self.repo.files(run["copy_id"]) for part in f["path"].removesuffix(".py").split("/")}
-        ours = self.evidence.ours(run["id"], result)
-        finding = diagnosis.diagnose(result, verdict, project_modules=names, ours=ours)
+        ours, unknown = self.evidence.ours(run["id"], result), self.briefing.unknown(run, item, verdict)
+        # Failures of tests that belong to later steps are not what this step has to correct.
+        now_ = testing.without(result, unknown)
+        now_ = now_ if now_.failures else result
+        ours = {i: t for i, t in ours.items() if i in now_.failed_ids}
+        finding = diagnosis.diagnose(now_, verdict, project_modules=names, ours=ours, wanted=self._wanted(run, now_))
         sign = testing.signature(result)
         last = self.db.one(
             "SELECT p.id, p.status, p.description, p.diff_text FROM agent_approvals a JOIN patches p ON p.id=a.subject_id WHERE a.item_id=? AND a.kind='patch' AND a.status='approved'"
@@ -2199,7 +2265,17 @@ class Engine:
             taken_back = ""
         with self.db.tx():
             self.set_work(run)
-            self._next_attempt(run, item, limits, result, verdict, sign, diff, earlier, last, seen, finding, ours, previous, bool(taken_back))
+            self._next_attempt(run, item, limits, now_, verdict, sign, diff, earlier, last, seen, finding, ours, previous, bool(taken_back))
+
+    def _wanted(self, run: dict[str, Any], result: testing.Result) -> set[str]:
+        """Modules that could not be found and that only tests from the task import: the change has to bring them, no package can."""
+        ours = self.evidence.from_task(run["id"])
+        users: dict[str, set[bool]] = {}
+        gone = diagnosis.modules(result)
+        for r in self.db.query("SELECT path, imports_json FROM repo_files WHERE project_id=? AND language='python'", (run["copy_id"],)) if gone else ():
+            for m in {i.lstrip("/").split(".")[0] for i in loads(r["imports_json"], [])} & gone:
+                users.setdefault(m, set()).add(r["path"] in ours)
+        return {m for m, who in users.items() if who == {True}}
 
     def _next_attempt(
         self,
@@ -2248,6 +2324,7 @@ class Engine:
             event(self.db, run["id"], "taken_back", "the last correction made more tests fail and was taken back in the working copy")
             seen = {**seen["previous"], "previous": None}
             finding.text = f"Your last correction made more tests fail, so it was taken back; the files are as they were before it. {(seen.get('finding') or {}).get('text', '')}".strip()
+            finding.quote = (seen.get("finding") or {}).get("quote", "")
         store = dumps({**seen, "finding": finding.to_dict()})
         self.db.execute("UPDATE agent_items SET evidence_json=? WHERE id=?", (store, item["id"]))
         if again:
@@ -2285,7 +2362,7 @@ class Engine:
                 limit = how["repairs"]
             else:
                 self.set_strategy(run, raised)
-                event(self.db, run["id"], "strategy", f"{raised['name']} from now on: {raised['changes'][-1]['why']}. The limits of the run stay as they are.")
+                event(self.db, run["id"], "strategy", f"{raised['changes'][-1]['to']}: {raised['changes'][-1]['why']}. The limits of the run stay as they are.")
         if item["repairs"] < limit:
             return True
         transition(

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 import pytest
@@ -57,7 +58,8 @@ def test_strict_streams_no_draft_text_and_stores_none(app_ctx: Any) -> None:
     n = shown.count("[")
     assert shown.startswith("The Skerry 14 weighs 84 kg [") and n == 1
     outside_report = json.dumps([{k: v for k, v in e.items() if k != "grounding"} for e in evs])
-    assert "Reykjavik" not in outside_report and "1931" not in outside_report
+    assert "Reykjavik" not in outside_report
+    assert not re.search(r"\b1931\b", outside_report), "as a number; the same digits inside of an identifier mean nothing"
     assert evs[-1]["grounding"]["outcome"] == "partial"
     m = client.get(f"/api/conversations/{cid}").json()["messages"][-1]
     assert m["content"] == shown

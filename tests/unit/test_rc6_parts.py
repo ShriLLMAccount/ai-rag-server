@@ -203,9 +203,11 @@ def test_a_person_decides_and_only_an_automatic_choice_is_raised() -> None:
     auto = strategy.decide("auto", "never", "never", facts(behaviour=1, examples=1, chars=100))
     assert auto["tests"] == "none"
     up = strategy.raise_to(auto, "failed", 1.0)
-    assert up is not None and up["name"] == "standard" and up["repairs"] is None and up["tests"] == "none", "what was switched off stays off"
-    top = strategy.raise_to(strategy.raise_to(up, "again", 2.0) or {}, "x", 3.0)
-    assert top is None, "there is nothing above thorough"
+    assert up is not None and up["name"] == "quick" and up["repairs"] is None and up["tests"] == "none", "what was switched off stays off"
+    more = strategy.raise_to(up, "again", 2.0)
+    assert more is not None and more["inspect"] and not more["plan"] and more["name"] == "quick", "a plan is not made up for, so the name does not promise it"
+    assert [c["to"] for c in more["changes"]] == ["more corrections are allowed", "a last look at what no test shows is added"]
+    assert strategy.raise_to(more, "x", 3.0) is None, "there is nothing left to add"
 
 
 # ---- failures ------------------------------------------------------------------------------------------------------------------

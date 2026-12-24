@@ -103,7 +103,7 @@ async def test_a_forgotten_point_is_found_and_named_to_the_model(h: Harness) -> 
     assert run["state"] == "AWAITING_PATCH_APPROVAL" and states(run)["R3"] == "failed" and states(run)["R2"] == "verified"
     assert run["completion"]["level"] == "failed" and "R3" in run["completion"]["text"]
     asked = m.prompt_text(2)
-    assert "[R3] A percentage above 100 raises `ValueError`." in asked and "An exception was expected" in asked and "test_r3_too_much" in asked
+    assert "[R3] A percentage above 100 raises `ValueError`." in asked and "an exception was expected" in asked and "test_r3_too_much" in asked
     run = await h.go(run, **RUN)
     assert run["state"] == "AWAITING_FINAL_APPROVAL" and states(run)["R3"] == "verified"
 
@@ -150,7 +150,7 @@ async def test_a_wrong_test_is_compared_with_the_task_and_only_a_person_can_chan
     run = await h.go(await h.go(run, **RUN), **RUN)
     assert run["state"] == "AWAITING_PATCH_APPROVAL" and run["approval"]["needs_confirmation"] == ["changes_acceptance"]
     recheck = m.prompt_text(3)
-    assert "You write acceptance tests" in recheck and "The value that the program returned proves nothing" in " ".join(recheck.split())
+    assert "You check acceptance tests" in recheck and "does not exist yet" not in recheck and "The value that the program returned proves nothing" in " ".join(recheck.split())
     assert "percent / 100" not in recheck.split("## What failed")[0], "the author of the tests does not see the change"
     text = run["approval"]["data"]["warnings"][0]["text"]
     assert "== 181" in text and "== 180" in text
@@ -178,7 +178,7 @@ async def test_a_test_that_cannot_work_is_corrected_before_the_change(h: Harness
     run = await h.go(await h.settle(new(h)), command=COMMAND)
     run = await h.go(run, **RUN)
     assert run["state"] == "AWAITING_PATCH_APPROVAL" and run["approval"]["data"]["warnings"][0]["code"] == "changes_acceptance"
-    assert "fixture 'prices' not found" in m.prompt_text(1)
+    assert "fixture 'prices' not found" in m.prompt_text(1) and "The change does not exist yet" in m.prompt_text(1) and "changed program" not in m.prompt_text(1)
     run = await h.go(run, **RUN, acknowledge=True)
     assert len(m.requests) == 3 and {t["before"] for t in point(run, "R2")["tests"]} == {"failed"}
     run = await h.go(run, **RUN)
@@ -232,7 +232,7 @@ async def test_a_small_task_with_an_example_needs_one_request(h: Harness) -> Non
     assert len(m.requests) == 1 and run["completion"]["level"] == "verified"
 
 
-async def test_a_quick_run_becomes_a_standard_one_after_a_failure_but_only_if_nobody_chose_it(h: Harness) -> None:
+async def test_a_quick_run_gets_more_corrections_after_a_failure_but_only_if_nobody_chose_it(h: Harness) -> None:
     bad, worse = change("    return price - percent / 100\n"), change("    return price * percent\n", "    return price - percent / 100\n")
     for asked, state in (("auto", "AWAITING_PATCH_APPROVAL"), ("quick", "BLOCKED")):
         keep = '<<<CALL report_done {"summary": "right"}>>>'
@@ -240,7 +240,8 @@ async def test_a_quick_run_becomes_a_standard_one_after_a_failure_but_only_if_no
         run = await h.go(await h.settle(new(h, "`discounted(200, 10)` must return `180`.", strategy=asked)), command=COMMAND)
         run = await h.go(await h.go(await h.go(run, **RUN), **RUN), **RUN)
         assert run["state"] == state, (asked, run["reason"])
-        assert run["strategy"]["name"] == ("standard" if asked == "auto" else "quick")
+        how = run["strategy"]
+        assert how["name"] == "quick" and [c["to"] for c in how["changes"]] == (["more corrections are allowed"] if asked == "auto" else [])
 
 
 async def test_a_thorough_run_looks_at_what_no_test_shows(h: Harness) -> None:
