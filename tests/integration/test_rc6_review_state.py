@@ -46,7 +46,7 @@ async def h(settings: Any) -> Any:
     yield Harness(build_context(settings))
 
 
-def tests_of(h: Harness, run: dict[str, Any]) -> list[dict[str, Any]]:
+def recorded(h: Harness, run: dict[str, Any]) -> list[dict[str, Any]]:
     return h.ctx.db.query("SELECT * FROM agent_tests WHERE run_id=? ORDER BY created_at", (run["id"],))
 
 
@@ -136,7 +136,7 @@ async def test_going_on_without_tests_takes_the_approved_ones_out_as_well(h: Har
     run = await h.go(run, "reject", leave_out=True)
     copy = h.agent.engine.load(run["id"])["copy_id"]
     assert not h.text({"id": copy}, ACC), "the broken version that was approved before must not stay"
-    assert not [t for t in tests_of(h, run) if t["status"] == "active"] and ACC not in str(run["baseline"])
+    assert not [t for t in recorded(h, run) if t["status"] == "active"] and ACC not in str(run["baseline"])
     while run["approval"] and run["approval"]["kind"] != "final":
         run = await h.go(run, **RUN, acknowledge=True)
     assert [f["path"] for f in h.agent.diff(h.user, run["id"])["files"]] == ["calc/prices.py"]
@@ -245,6 +245,20 @@ async def test_a_result_is_not_accepted_with_points_that_were_not_seen(h: Harnes
     with pytest.raises(AgentError) as e:
         h.agent.decide(h.user, run["id"], seen["id"], decision="approve", digest=seen["digest"])
     assert e.value.status == 409 and h.agent.get(h.user, run["id"])["state"] == "AWAITING_FINAL_APPROVAL"
+
+
+async def test_the_tests_can_run_again_before_the_final_decision(h: Harness) -> None:  # E-10
+    run, m = await start(h, TESTS, RIGHT)
+    run = await h.go(await h.go(run, **RUN), **RUN)
+    asked = len(m.requests)
+    h.agent.add_requirement(h.user, run["id"], text="`total` still adds up.")
+    run = h.agent.get(h.user, run["id"])
+    assert point(run, "R5")["state"] == "open" and point(run, "R5")["todo"], "a point without a step says what can be done"
+    run = await h.go(run, "reject", run_tests=True, command=COMMAND)
+    assert run["state"] == "AWAITING_EXECUTION_APPROVAL" and run["approval"]["data"]["purpose"] == "final"
+    run = await h.go(run)
+    assert run["state"] == "AWAITING_FINAL_APPROVAL" and len(m.requests) == asked, "no model is asked"
+    assert run["completion"]["level"] == "partial" and ".**." not in h.agent.report(h.user, run["id"])
 
 
 async def test_naming_a_test_at_the_end_uses_the_last_run(h: Harness) -> None:  # B-13

@@ -94,7 +94,7 @@ async def test_from_the_points_of_the_task_to_evidence_for_each(h: Harness) -> N
     run = await h.go(run)
     assert run["state"] == "COMPLETED" and run["result"]["completion"]["level"] == "verified" and states(run)["R3"] == "verified"
     assert all(s["done"] for s in run["completion"]["stages"])
-    assert h.agent.list_runs(h.user)[0]["completion"] == {k: run["completion"][k] for k in ("level", "level_name", "text")}
+    assert h.agent.list_runs(h.user)[0]["completion"] == {k: run["completion"][k] for k in ("level", "level_name", "text")} | {"confirmed": 0, "narrowed": False}
 
 
 async def test_a_forgotten_point_is_found_and_named_to_the_model(h: Harness) -> None:

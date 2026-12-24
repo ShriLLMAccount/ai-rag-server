@@ -324,7 +324,7 @@ class AgentService:
                 "SELECT COUNT(*) FROM agent_base_files WHERE run_id=? AND content IS NOT NULL", (r["id"],)
             )
             done = loads(r["result_json"], {}).get("completion") or self.requirements(dict(r))["completion"]
-            d["completion"] = {"level": done["level"], "level_name": evidence.LEVELS[done["level"]], "text": done["text"]} if done else None
+            d["completion"] = evidence.short(done) if done else None
             main = loads(r["options_json"], {}).get("roles", {}).get("default", {})
             d["model"] = " / ".join(x for x in (main.get("provider_id"), main.get("model")) if x)
             out.append(d)
@@ -351,7 +351,9 @@ class AgentService:
             _loads(x, "data_json")
             for x in self.db.query("SELECT * FROM agent_notes WHERE run_id=? ORDER BY created_at", (run_id,))
         ]
-        d["strategy"] = loads(r["strategy_json"], {})
+        how = loads(r["strategy_json"], {})
+        author = next((i for i in d["items"] if i["role"] == "acceptance_author"), None)
+        d["strategy"] = {**how, "does": strategies.describe(how, author=author is not None and author["status"] != "skipped" if d["items"] else None)} if how else {}
         d["content"] = self.engine.content(r)  # which files the states of the points are about
         d.update(self.requirements(r))
         a = self.db.one("SELECT * FROM agent_approvals WHERE run_id=? AND status='pending'", (run_id,))
@@ -1348,7 +1350,7 @@ class AgentService:
         result["applied"] = bool(work["applying"]) and not work.get("propose_only")
         said, changed = self.requirements(run), self.engine.changed_paths(run)
         if completion := said["completion"]:
-            result["completion"] = {k: completion[k] for k in ("level", "text")}
+            result["completion"] = evidence.short(completion)
         if run["state"] in STOPPED:
             run = self.engine.load(run["id"]) or run
         with self.db.tx() as c:

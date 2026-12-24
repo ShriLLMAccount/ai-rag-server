@@ -293,8 +293,9 @@ class Evidence:
             mine = [t for t in tests if t["requirement"] == r["key"]]
             facts = [e for e in seen.get(r["key"], []) if e["requirement_rev"] == r["rev"]]
             steps = [i for i in items if r["key"] in loads(i["covers_json"], []) and i["role"] != "acceptance_author"]
-            state, why, todo = _state(r, mine, [e for e in facts if e["content"] == content and content], facts, steps, passing, content)
-            missing = acceptance.gaps(r["text"], [t["info"].get("source", "") for t in mine]) if mine and r["type"] in TESTABLE else []
+            state, why, todo = _state(r, mine, [e for e in facts if e["content"] == content and content], facts, steps, passing, content, bool(items))
+            current = [t["info"].get("source", "") for t in mine if t["requirement_rev"] == r["rev"]]
+            missing = acceptance.gaps(r["text"], current) if current and r["type"] in TESTABLE else []
             out.append(
                 {
                     **{k: r[k] for k in ("key", "text", "quote", "source", "section", "type", "priority", "question", "answer", "decision", "decision_note", "rev")},
@@ -368,8 +369,9 @@ def _state(
     steps: list[dict[str, Any]],
     passing: list[dict[str, Any]],
     content: str,
+    planned: bool,
 ) -> tuple[str, str, str]:
-    """State, reason and what remains, for one requirement. The order matters: a failure beats everything but a person's decision."""
+    """State, reason and what remains, for one requirement. ``planned``: the steps are decided. The order matters: a failure beats everything but a person's decision."""
     if r["type"] in ("context", "excluded"):
         return r["type"], "", ""
     if r["decision"] in ("waived", "not_applicable"):
@@ -419,6 +421,8 @@ def _state(
     if ever and not now_ and any(e["kind"] != "inspection" for e in ever) and done:
         return "outdated", "It was looked at for an earlier version of the files.", "Run the tests again."
     if not done:
+        if not current and not steps and planned:
+            return "open", "No step is planned for it.", "Ask for it with a remark at the end, name a test that shows it, or confirm it if the change does it already."
         return ("test_ready", "", "") if current else ("planned", "", "") if steps else ("open", "", "")
     if hint := next((e["detail"] for e in now_ if e["kind"] in ("check", "existing") and e["outcome"] == "supports"), ""):
         return "look", hint, "Read the change."
@@ -574,6 +578,25 @@ def authorship(db: Database, run_id: str) -> str:
     return f"The tests from the task ({', '.join(sorted(tests))}) and the change ({', '.join(sorted(change))}) come from different models."
 
 
+def level_name(level: str, group: dict[str, list[str]]) -> str:
+    """The sentence for a level. It never says more than the table: what a person confirmed is no test, and what is optional or was waived
+    is not part of "every requirement"."""
+    if level == "look" and group["optional_failed"]:
+        return "Everything required is verified, but something optional does not work."
+    if level != "verified":
+        return LEVELS[level]
+    what = "required point" if group["optional"] or group["waived"] else "requirement"
+    return f"Every {what} is verified{' or confirmed by you' if group['confirmed'] else ''}."
+
+
+def short(done: dict[str, Any]) -> dict[str, Any]:
+    """For a list of runs, and for a run that is over: the level with what limits it."""
+    if "groups" not in done:
+        return done
+    g = done["groups"]
+    return {**{k: done[k] for k in ("level", "level_name", "text")}, "confirmed": len(g["confirmed"]), "narrowed": bool(g["optional"] or g["waived"])}
+
+
 def completion(table: list[dict[str, Any]], *, changed: list[str], planned: list[str], tests: dict[str, Any], result: dict[str, Any], applied: bool, approved: bool) -> dict[str, Any]:
     """What may be said about the whole run. The lowest state of a requirement decides, never the number of passed tests alone."""
     must = [r for r in table if r["state"] not in ASIDE and r["priority"] == "must"]
@@ -586,6 +609,8 @@ def completion(table: list[dict[str, Any]], *, changed: list[str], planned: list
         "open": [r["key"] for r in must if r["state"] in ("open", "planned", "test_ready")],
         "waived": [r["key"] for r in table if r["state"] in ("waived", "not_applicable")],
         "optional": [r["key"] for r in table if r["priority"] == "optional" and r["state"] not in (*ASIDE, *SHOWN)],
+        "optional_failed": [r["key"] for r in table if r["priority"] == "optional" and r["state"] == "failed"],
+        "confirmed": [r["key"] for r in must if r["state"] == "confirmed"],
         "questions": [r["key"] for r in table if r["question"] and not r["answer"] and r["state"] not in (*ASIDE, "confirmed")],
     }
     ran, passed = bool(result.get("last_result")), bool((result.get("last_verdict") or {}).get("passed"))
@@ -598,9 +623,9 @@ def completion(table: list[dict[str, Any]], *, changed: list[str], planned: list
     elif group["unverified"] or group["open"] or group["left_out"]:
         level = "partial"
     else:
-        level = "look" if group["look"] else "verified"
-    n, m = len(group["verified"]), len(must)
-    text = f"{n} of {m} requirements are verified." if m else "The task has no requirement that was recognised."
+        level = "look" if group["look"] or group["optional_failed"] else "verified"
+    n, m, by_hand = len(group["verified"]), len(must), len(group["confirmed"])
+    text = f"{n - by_hand} of {m} requirements are verified{f', {by_hand} confirmed by you' if by_hand else ''}." if m else "The task has no requirement that was recognised."
     if group["failed"]:
         text += f" Not fulfilled: {', '.join(group['failed'])}."
     elif ran and not passed:
@@ -609,11 +634,15 @@ def completion(table: list[dict[str, Any]], *, changed: list[str], planned: list
         text += f" Left out: {', '.join(group['left_out'])}."
     if rest := [*group["look"], *group["unverified"], *group["open"]]:
         text += f" Not shown by a test: {', '.join(rest)}."
+    if group["optional"]:
+        text += f" Optional and not verified: {', '.join(group['optional'])}."
+    if group["waived"]:
+        text += f" Not needed, as you decided: {', '.join(group['waived'])}."
     if not ran and changed:
         text += " No test was run for this version."
     return {
         "level": level,
-        "level_name": LEVELS[level],
+        "level_name": level_name(level, group),
         "text": text,
         "groups": group,
         "stages": [

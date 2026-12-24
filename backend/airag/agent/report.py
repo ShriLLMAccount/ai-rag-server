@@ -114,7 +114,7 @@ def markdown(
         f"* Tests: **{'passed on exactly this content' if out['verified'] else 'not verified'}** ({out['tests_text']})"
         + (f". {out['tests_show']}" if out.get("tests_show") else ""),
         f"* Applied to the project: {'yes' if run['result'].get('applied') else 'no'}",
-        *([f"* Requirements: **{run['completion']['level_name']}**. {run['completion']['text']}"] if run.get("requirements") else []),
+        *([f"* Requirements: **{run['completion']['level_name']}** {run['completion']['text']}"] if run.get("requirements") else []),
         "",
         "## Task, as given",
         "",

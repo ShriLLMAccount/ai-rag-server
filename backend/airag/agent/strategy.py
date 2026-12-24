@@ -78,6 +78,23 @@ def effects(name: str, plan: str, tests: str, f: Facts) -> dict[str, Any]:
     }
 
 
+def describe(strategy: dict[str, Any], *, author: bool | None = None) -> str:
+    """What this run really does, not what the name stands for. ``author``: whether the plan has a step for tests from the task, None if the
+    steps are not decided yet."""
+    tests = strategy.get("tests", "none") if author is not False else "none"
+    parts = [
+        *(["a model plans the steps"] if strategy.get("plan") else []),
+        {
+            "written": "tests are written from the task before the change",
+            "examples": "examples in the task become tests; no model is asked for others",
+            "none": "no tests are written from the task",
+        }[tests],
+        *(["a last look at what no test shows"] if strategy.get("inspect") else []),
+        *([f"at most {n} correction(s) for each step"] if (n := strategy.get("repairs")) is not None else []),
+    ]
+    return f"{strategy.get('name', '')}: {'; '.join(parts)}"
+
+
 def raise_to(strategy: dict[str, Any], why: str, at: float) -> dict[str, Any] | None:
     """More work after a failure, if a person did not choose the strategy. The caller has checked the limits. The name stays, because what
     a name promises for the beginning (a plan, tests written before the change) is not made up for."""
