@@ -391,6 +391,7 @@ class AgentService:
             applied=bool(result.get("applied")),
             approved=final is not None and final["status"] == "approved",
         )
+        completion["authors"] = evidence.authorship(self.db, run["id"]) if completion["level"] != "empty" else ""
         return {"requirements": table, "completion": completion}
 
     def _open_run(self, user_id: str, run_id: str) -> dict[str, Any]:

@@ -105,3 +105,14 @@ async def test_a_change_that_is_only_proposed_leaves_no_facts(h: Harness) -> Non
     run = await h.go(await h.go(await h.go(run, command=COMMAND), **RUN), **RUN)
     run = await h.go(run, propose_only=True, acknowledge=True)
     assert run["state"] == "COMPLETED" and not [e for e in h.agent.memory.list(run["project_id"]) if e["kind"] == "requirement"]
+
+
+@pytest.mark.parametrize(("author", "coder", "words"), [("coder-7b", "coder-7b", "the same model"), ("qwen2.5-7b", "Qwen3-Coder-30B", "related models"), ("granite-4.1", "qwen3-coder", "different models")])
+async def test_it_is_said_whether_tests_and_change_come_from_one_model(h: Harness, author: str, coder: str, words: str) -> None:
+    first, second = h.model(TESTS, name="author"), h.model(RIGHT, name="coder")
+    roles = {"default": {"provider_id": "coder", "model": coder}, "acceptance_author": {"provider_id": "author", "model": author}}
+    run = await h.settle(new(h, roles=roles))
+    run = await h.go(run, command=COMMAND)
+    assert run["approval"]["data"]["role"] == "acceptance_author" and (len(first.requests), len(second.requests)) == (1, 0)
+    run = await h.go(await h.go(run, **RUN), **RUN)
+    assert words in run["completion"]["authors"] and run["completion"]["authors"] in h.agent.report(h.user, run["id"])

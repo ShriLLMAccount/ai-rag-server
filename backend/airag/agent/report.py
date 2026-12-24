@@ -248,6 +248,8 @@ def _requirements(run: dict[str, Any]) -> list[str]:
     names = {t["path"]: t["origin_name"] for r in rows for t in r["tests"]}
     if names:
         lines += ["Tests that belong to requirements:", ""] + [f"* `{p}`: {o}" for p, o in sorted(names.items())] + [""]
+    if done.get("authors"):
+        lines += [done["authors"], ""]
     if done["unexpected"]:
         lines += ["Changed although no step names it: " + ", ".join(f"`{p}`" for p in done["unexpected"]), ""]
     lines += ["How far it is:", ""] + [f"* [{'x' if s['done'] else ' '}] {s['name']}" for s in done["stages"]] + [""]

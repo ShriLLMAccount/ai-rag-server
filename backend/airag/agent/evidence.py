@@ -416,6 +416,30 @@ def _imports(text: str | None) -> set[str]:
 
 
 # ---- the result as a whole ---------------------------------------------------------------------------------------------
+def family(model: str) -> str:
+    """The first word of a model's name: qwen3-coder and Qwen2.5 are related. A name is only what the provider says."""
+    m = re.match(r"[a-z]+", model.rsplit("/", 1)[-1].lower())
+    return m.group() if m else model
+
+
+def authorship(db: Database, run_id: str) -> str:
+    """Did the same model write the change and the tests that are to show that it is right? In that case both can share a mistake."""
+    by: dict[bool, set[str]] = {True: set(), False: set()}
+    for r in db.query(
+        "SELECT DISTINCT role, COALESCE(model, provider_id, '') AS model FROM agent_steps WHERE run_id=? AND kind='model' AND status='done' AND role NOT IN ('planner', 'reviewer', 'evaluator')", (run_id,)
+    ):
+        if r["model"]:
+            by[r["role"] == "acceptance_author"].add(r["model"])
+    tests, change = by[True], by[False]
+    if not tests or not change:
+        return ""
+    if tests & change:
+        return f"The tests from the task and the change come from the same model ({', '.join(sorted(tests & change))}), in separate requests. A misunderstanding of the task that it has in both would not be noticed."
+    if {family(m) for m in tests} & {family(m) for m in change}:
+        return f"The tests from the task ({', '.join(sorted(tests))}) and the change ({', '.join(sorted(change))}) come from related models. They can share misunderstandings."
+    return f"The tests from the task ({', '.join(sorted(tests))}) and the change ({', '.join(sorted(change))}) come from different models."
+
+
 def completion(table: list[dict[str, Any]], *, changed: list[str], planned: list[str], tests: dict[str, Any], result: dict[str, Any], applied: bool, approved: bool) -> dict[str, Any]:
     """What may be said about the whole run. The lowest state of a requirement decides, never the number of passed tests alone."""
     must = [r for r in table if r["state"] not in ASIDE and r["priority"] == "must"]

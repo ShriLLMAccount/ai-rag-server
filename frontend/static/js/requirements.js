@@ -20,6 +20,7 @@ export function completionBox(run) {
   const ask = c.groups.questions.length ? `Not clear in the task, and nobody answered: ${c.groups.questions.join(", ")}.` : "";
   return h("div", { class: `completion ${LEVEL[c.level]}`, role: "status" }, h("strong", {}, c.level_name), h("p", {}, c.text),
     c.groups.optional.length ? h("p", { class: "small" }, `Optional and not verified: ${c.groups.optional.join(", ")}.`) : null, ask ? h("p", { class: "small" }, ask) : null,
+    c.authors ? h("p", { class: "small" }, c.authors) : null,
     c.unexpected.length ? h("p", { class: "small" }, `Changed although no step names it: ${c.unexpected.join(", ")}.`) : null,
     h("ul", { class: "stages small" }, ...c.stages.map((s) => h("li", { class: s.done ? "done" : "" }, h("span", { "aria-hidden": "true" }, s.done ? "✓" : "○"), h("span", { class: "sr-only" }, s.done ? "done: " : "not yet: "), s.name))));
 }
