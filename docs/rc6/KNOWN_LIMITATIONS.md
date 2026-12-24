@@ -31,6 +31,7 @@ Limits from earlier versions still apply: [../KNOWN_ISSUES.md](../KNOWN_ISSUES.m
 14. The strategy is chosen by what can be counted (points, files, length), not by how hard a task is.
 15. Diagnosis of a failure follows patterns of pytest and Python. An unknown failure is treated as a wrong value.
 16. Files are found by names, imports and words of the task. In projects of 2,000 files the right file was not always first ([CONTEXT_EFFICIENCY.md](CONTEXT_EFFICIENCY.md)).
+    If the task is about a failing Python test, its calls are followed as well, but only as far as the code can be read: a function that is chosen while the program runs is not found.
 17. Memory keeps decisions and shown points as sentences. Whether that improves later runs was not measured with real models.
 
 ## Evidence for all of this

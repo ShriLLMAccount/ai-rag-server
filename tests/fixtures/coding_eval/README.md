@@ -16,5 +16,5 @@ one that the application suggests), `scope` (files that may reasonably be change
 lacks something that only the person can say), `answer` (what the person then replies), `restart` (the application is stopped and started
 again in the middle).
 
-`python scripts/coding_eval.py check` proves for every task: the acceptance tests fail before and pass with the solution, and the
+`python scripts/coding_tasks.py check --data rc5` proves for every task: the acceptance tests fail before and pass with the solution, and the
 project's own tests pass with the solution.

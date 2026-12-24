@@ -197,3 +197,5 @@ RC6 at `48e7730`: d-17 wrong for the third time (0 of 2, says "failed", 11 reque
   the definition, not only its line. (4) Before the last two answers of a step the model hears that it has to send the change now.
 * **Cost with the perfect stand-in**, 18 development tasks: mean 4,284 tokens for each task (4,290 before), median 3,104 (unchanged). Estimated tokens, no real model.
 * Whether a real model solves d-17 with it is measured next. The correction is general; no text of the task is used in the application.
+* **Checked in large projects** (generated, 12 tests each whose way is known): with 2,000 files the way broke off in 8 of 12 cases, since many functions have the same name and the search stopped after 40 of them. Corrected: 12 of 12
+  at 100, 500 and 2,000 files, about 0.2 ms for each. GitHub Actions for the version before this correction (`d674835`): all five jobs passed.

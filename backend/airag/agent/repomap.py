@@ -843,17 +843,17 @@ class Graph:
                 names = dict.fromkeys([r["name"] for r in rows if r["line"] == line] + [r["name"] for r in rows])
                 near = {path, *self.imports.get(path, ())}
                 near |= {q for p in near if p.endswith("__init__.py") for q in self.imports.get(p, ())}
+                near = {p for p in near if self.role.get(p) == "source"}
                 for name in list(names)[:80]:
-                    hits = [
-                        h
-                        for h in self.db.query(
-                            "SELECT path, qualname, kind, line, end_line FROM repo_symbols WHERE project_id=? AND name=? AND kind IN ('function', 'method') ORDER BY path, line LIMIT 40",
-                            (self.project_id, name),
-                        )
-                        if self.role.get(h["path"]) == "source"
-                    ]
-                    methods = [h for h in hits if h["kind"] == "method"]
-                    for h in [h for h in hits if h["path"] in near] or (methods if len(methods) <= 2 else []):
+                    found = "SELECT path, qualname, line, end_line FROM repo_symbols WHERE project_id=? AND name=? AND "
+                    hits = self.db.query(
+                        f"{found}kind IN ('function', 'method') AND path IN (SELECT value FROM json_each(?)) ORDER BY path, line LIMIT 6",  # noqa: S608 - fixed text
+                        (self.project_id, name, dumps(sorted(near))),
+                    )
+                    if not hits:  # in a large project many things have the same name: then nobody can say which one is meant
+                        hits = self.db.query(f"{found}kind='method' LIMIT 3", (self.project_id, name))
+                        hits = [h for h in hits if self.role.get(h["path"]) == "source"] if len(hits) < 3 else []
+                    for h in hits:
                         if (h["path"], h["qualname"]) in seen or n >= most or h["path"] not in out and len(out) >= files:
                             continue
                         seen.add((h["path"], h["qualname"]))
