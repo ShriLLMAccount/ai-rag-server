@@ -167,6 +167,7 @@ class GeminiProvider(OpenAICompatibleProvider):
     """Gemini via the native REST API. Inherits the hardened HTTP client, URL validation and size bounds."""
 
     kind = "gemini"
+    TOOL_REQUESTS = False   # its own request format; tools are described in the text
 
     def __init__(self, cfg: Any, *, transport: httpx.AsyncBaseTransport | None = None) -> None:
         if not cfg.base_url:

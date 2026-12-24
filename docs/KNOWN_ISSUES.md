@@ -121,3 +121,9 @@ Status: experimental release candidate. Ordered roughly by impact. "Security" it
 ## Added by RC4
 
 37. Limits of the answer modes, the evidence check and the evaluation: [rc4/KNOWN_LIMITATIONS.md](rc4/KNOWN_LIMITATIONS.md).
+
+## Added by RC5
+
+38. Limits of the coding agent, its evidence and its evaluation: [rc5/KNOWN_LIMITATIONS.md](rc5/KNOWN_LIMITATIONS.md). The most important one: "tests passed" means that the tests of the
+    project passed on exactly this content. It does not mean that the change is right.
+39. Two installations on one Docker engine remove each other's sandbox containers when they start. This was so before RC5; the agent makes it more likely to be noticed.

@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <title>ai-rag-server</title>
+  <script src="/static/js/theme.js"></script>
   <link rel="stylesheet" href="/static/css/app.css">
   <script type="module" src="/static/js/app.js"></script>
 </head>
@@ -15,12 +16,14 @@
     <nav id="nav">
       <a href="#/chat" data-route="chat">Chat</a>
       <a href="#/code" data-route="code">Code</a>
+      <a href="#/agent" data-route="agent">Agent <span id="agent-waiting" class="badge warn" hidden></span></a>
       <a href="#/reviews" data-route="reviews">Reviews</a>
       <a href="#/admin" data-route="admin" data-admin-only hidden>Admin</a>
     </nav>
     <span class="spacer"></span>
     <span id="provider-indicator" class="indicator" title="Provider availability"></span>
     <span id="whoami" class="muted"></span>
+    <button id="btn-theme" class="link" title="Light, dark, or as the system">Theme</button>
     <button id="btn-password" class="link">Password</button>
     <button id="btn-logout" class="link">Sign out</button>
   </header>

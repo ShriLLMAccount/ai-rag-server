@@ -7,7 +7,6 @@ to Docker directly when ``sandbox.backend = "broker"``.
 
 from __future__ import annotations
 
-import asyncio
 import json
 import struct
 from collections.abc import AsyncIterator
@@ -15,6 +14,8 @@ from typing import Any
 from urllib.parse import quote
 
 import httpx
+
+from ..aio import wait_for
 
 API = "v1.43"  # Docker 24+; newer daemons accept older API versions
 
@@ -125,5 +126,5 @@ async def collect_with_timeout(gen: AsyncIterator[Any], timeout: float) -> list[
         async for x in gen:
             out.append(x)
 
-    await asyncio.wait_for(run(), timeout)
+    await wait_for(run(), timeout)
     return out

@@ -172,6 +172,9 @@ def _write_archive(settings: Settings, out: Path, stamp: str, include_workspaces
         db = Database(settings.db_path)
         try:
             db.backup_to(db_copy)
+            # Agent test copies are made anew before every use; the working copies belong to the runs and are kept.
+            scratch = {r[0] for r in db.query("SELECT test_copy_id FROM agent_runs WHERE test_copy_id IS NOT NULL")} \
+                if db.one("SELECT 1 FROM sqlite_master WHERE name='agent_runs'") else set()
         finally:
             db.close()
         integrity = _integrity(db_copy)
@@ -182,7 +185,7 @@ def _write_archive(settings: Settings, out: Path, stamp: str, include_workspaces
         members += list(_iter_tree(settings.uploads_dir, "data/uploads"))
         members += list(_iter_tree(settings.patch_backups_dir, "data/patch-backups"))
         if include_workspaces:
-            members += list(_iter_tree(settings.workspaces_dir, "data/workspaces"))
+            members += [m for m in _iter_tree(settings.workspaces_dir, "data/workspaces") if m[1].split("/")[2] not in scratch]
 
         partial = out.with_name(out.name + ".partial")
         fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)

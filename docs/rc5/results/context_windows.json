@@ -1,0 +1,188 @@
+{
+ "corpus": "RC4 (commit fc3209a) without tests/fixtures, 24 tasks of tests/fixtures/repomap_eval/tasks.json",
+ "before_excerpts_by_words": {
+  "4096": {
+   "plan": {
+    "complete": 1,
+    "excerpt": 1,
+    "missing": 3,
+    "named": 14,
+    "outline": 5
+   },
+   "step": {
+    "complete": 7,
+    "excerpt": 3,
+    "outline": 14
+   },
+   "tokens_mean": {
+    "plan": 2054,
+    "step": 1997
+   },
+   "files_left_out": 250,
+   "of_them_recorded": 250
+  },
+  "8192": {
+   "plan": {
+    "complete": 5,
+    "excerpt": 2,
+    "missing": 3,
+    "named": 5,
+    "outline": 9
+   },
+   "step": {
+    "complete": 15,
+    "excerpt": 2,
+    "outline": 7
+   },
+   "tokens_mean": {
+    "plan": 4121,
+    "step": 4073
+   },
+   "files_left_out": 164,
+   "of_them_recorded": 164
+  },
+  "16384": {
+   "plan": {
+    "complete": 17,
+    "missing": 3,
+    "named": 1,
+    "outline": 3
+   },
+   "step": {
+    "complete": 24
+   },
+   "tokens_mean": {
+    "plan": 10059,
+    "step": 8279
+   },
+   "files_left_out": 82,
+   "of_them_recorded": 82
+  },
+  "32768": {
+   "plan": {
+    "complete": 18,
+    "missing": 3,
+    "named": 1,
+    "outline": 2
+   },
+   "step": {
+    "complete": 24
+   },
+   "tokens_mean": {
+    "plan": 14083,
+    "step": 12525
+   },
+   "files_left_out": 5,
+   "of_them_recorded": 5
+  },
+  "131072": {
+   "plan": {
+    "complete": 18,
+    "missing": 3,
+    "named": 1,
+    "outline": 2
+   },
+   "step": {
+    "complete": 24
+   },
+   "tokens_mean": {
+    "plan": 14083,
+    "step": 12984
+   },
+   "files_left_out": 0,
+   "of_them_recorded": 0
+  }
+ },
+ "now": {
+  "4096": {
+   "plan": {
+    "excerpt": 1,
+    "missing": 3,
+    "named": 14,
+    "outline": 6
+   },
+   "step": {
+    "complete": 7,
+    "excerpt": 10,
+    "outline": 7
+   },
+   "tokens_mean": {
+    "plan": 2061,
+    "step": 2035
+   },
+   "files_left_out": 266,
+   "of_them_recorded": 266
+  },
+  "8192": {
+   "plan": {
+    "complete": 5,
+    "excerpt": 7,
+    "missing": 3,
+    "named": 5,
+    "outline": 4
+   },
+   "step": {
+    "complete": 15,
+    "excerpt": 8,
+    "outline": 1
+   },
+   "tokens_mean": {
+    "plan": 4150,
+    "step": 4071
+   },
+   "files_left_out": 190,
+   "of_them_recorded": 190
+  },
+  "16384": {
+   "plan": {
+    "complete": 17,
+    "missing": 3,
+    "named": 1,
+    "outline": 3
+   },
+   "step": {
+    "complete": 24
+   },
+   "tokens_mean": {
+    "plan": 10058,
+    "step": 8281
+   },
+   "files_left_out": 81,
+   "of_them_recorded": 81
+  },
+  "32768": {
+   "plan": {
+    "complete": 18,
+    "missing": 3,
+    "named": 1,
+    "outline": 2
+   },
+   "step": {
+    "complete": 24
+   },
+   "tokens_mean": {
+    "plan": 14083,
+    "step": 12525
+   },
+   "files_left_out": 5,
+   "of_them_recorded": 5
+  },
+  "131072": {
+   "plan": {
+    "complete": 18,
+    "missing": 3,
+    "named": 1,
+    "outline": 2
+   },
+   "step": {
+    "complete": 24
+   },
+   "tokens_mean": {
+    "plan": 14083,
+    "step": 12984
+   },
+   "files_left_out": 0,
+   "of_them_recorded": 0
+  }
+ }
+}

@@ -1,0 +1,132 @@
++++
+id = "ho-11-api-endpoint-delete"
+category = "API endpoint"
+kind = "feature"
+request = "Notes can be created but not deleted. Add `DELETE /notes/<id>`: it answers `204` with an empty body (`None`) and removes the note, or `404` if there is none with this number. Any other method on `/notes/<id>` except `GET` must answer `405`. Numbers of deleted notes must not be given to new notes."
+criteria = ["DELETE /notes/1 answers (204, None) and GET /notes/1 then answers 404", "after deleting the last note a new one gets a new number"]
+scope = ["notes/app.py", "notes/store.py", "tests/test_app.py"]
++++
+=== project/notes/__init__.py
+=== project/notes/store.py
+"""Notes in memory."""
+
+
+class NoteStore:
+    def __init__(self):
+        self.notes = {}
+
+    def create(self, text):
+        number = max(self.notes, default=0) + 1
+        self.notes[number] = text
+        return number
+
+    def read(self, number):
+        return self.notes.get(number)
+=== project/notes/app.py
+"""Answers requests: ``handle(method, path, body) -> (status, answer)``."""
+
+import re
+
+from .store import NoteStore
+
+
+class App:
+    def __init__(self):
+        self.store = NoteStore()
+
+    def handle(self, method, path, body=None):
+        if path == "/notes" and method == "POST":
+            return 201, {"id": self.store.create(body["text"])}
+        if m := re.fullmatch(r"/notes/(\d+)", path):
+            text = self.store.read(int(m.group(1)))
+            if text is None:
+                return 404, None
+            return 200, {"id": int(m.group(1)), "text": text}
+        return 404, None
+=== project/tests/test_app.py
+from notes.app import App
+
+
+def test_create_and_read():
+    a = App()
+    assert a.handle("POST", "/notes", {"text": "milk"}) == (201, {"id": 1})
+    assert a.handle("GET", "/notes/1") == (200, {"id": 1, "text": "milk"})
+=== hidden/test_accept.py
+import pytest
+
+from notes.app import App
+
+
+@pytest.fixture
+def app():
+    a = App()
+    for t in ("a", "", "c"):
+        a.handle("POST", "/notes", {"text": t})
+    return a
+
+
+def test_delete(app):
+    assert app.handle("DELETE", "/notes/1") == (204, None)
+    assert app.handle("GET", "/notes/1") == (404, None) and app.handle("DELETE", "/notes/1") == (404, None)
+    assert app.handle("DELETE", "/notes/77") == (404, None)
+
+
+def test_empty_note(app):
+    assert app.handle("GET", "/notes/2") == (200, {"id": 2, "text": ""}) and app.handle("DELETE", "/notes/2") == (204, None)
+
+
+def test_numbers_are_not_reused(app):
+    app.handle("DELETE", "/notes/3")
+    assert app.handle("POST", "/notes", {"text": "d"}) == (201, {"id": 4})
+
+
+def test_other_methods(app):
+    for method in ("PUT", "POST", "PATCH"):
+        assert app.handle(method, "/notes/1", {"text": "x"})[0] == 405
+    assert app.handle("GET", "/notes/1") == (200, {"id": 1, "text": "a"})
+=== solution/notes/store.py
+"""Notes in memory."""
+
+
+class NoteStore:
+    def __init__(self):
+        self.notes = {}
+        self.last = 0
+
+    def create(self, text):
+        self.last += 1
+        self.notes[self.last] = text
+        return self.last
+
+    def read(self, number):
+        return self.notes.get(number)
+
+    def delete(self, number):
+        """Was there such a note?"""
+        return self.notes.pop(number, None) is not None
+=== solution/notes/app.py
+"""Answers requests: ``handle(method, path, body) -> (status, answer)``."""
+
+import re
+
+from .store import NoteStore
+
+
+class App:
+    def __init__(self):
+        self.store = NoteStore()
+
+    def handle(self, method, path, body=None):
+        if path == "/notes" and method == "POST":
+            return 201, {"id": self.store.create(body["text"])}
+        if m := re.fullmatch(r"/notes/(\d+)", path):
+            number = int(m.group(1))
+            if method == "DELETE":
+                return (204, None) if self.store.delete(number) else (404, None)
+            if method != "GET":
+                return 405, None
+            text = self.store.read(number)
+            if text is None:
+                return 404, None
+            return 200, {"id": number, "text": text}
+        return 404, None

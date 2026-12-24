@@ -1,0 +1,215 @@
+{
+ "about": "Tasks about this repository at commit fc3209a, each with the file that has to be changed or read. Written before the first measurement.",
+ "callers": {
+  "dev": [
+   "unified_diff",
+   "redact",
+   "clean_usage",
+   "estimate_tokens",
+   "keyword_search"
+  ],
+  "held-out": [
+   "owned_project",
+   "most_restrictive",
+   "retry_delay",
+   "is_secret_path",
+   "validate_base_url"
+  ]
+ },
+ "tasks": [
+  {
+   "kind": "definition",
+   "task": "Logins from one address should be blocked for longer after repeated failures.",
+   "files": [
+    "backend/airag/auth/ratelimit.py"
+   ],
+   "split": "dev"
+  },
+  {
+   "kind": "definition",
+   "task": "The unified diff shown for a patch should contain five lines of context instead of three.",
+   "files": [
+    "backend/airag/workspace/patches.py"
+   ],
+   "split": "dev"
+  },
+  {
+   "kind": "definition",
+   "task": "An archive with an absolute path in a member name must be refused on import.",
+   "files": [
+    "backend/airag/workspace/archives.py"
+   ],
+   "split": "dev"
+  },
+  {
+   "kind": "definition",
+   "task": "keyword_search should give more weight to matches in the title.",
+   "files": [
+    "backend/airag/retrieval/search.py"
+   ],
+   "split": "dev"
+  },
+  {
+   "kind": "definition",
+   "task": "A worker's lease should be extended automatically while it is still sending tokens.",
+   "files": [
+    "backend/airag/workers/broker.py"
+   ],
+   "split": "dev"
+  },
+  {
+   "kind": "definition",
+   "task": "Add a new role documentation_writer to the review workflow.",
+   "files": [
+    "backend/airag/orchestration/roles.py"
+   ],
+   "split": "dev"
+  },
+  {
+   "kind": "tests",
+   "task": "Which tests cover redact()? Extend them with a new kind of token.",
+   "files": [
+    "tests/unit/test_rc4_prompt.py",
+    "tests/unit/test_retrieval_units.py",
+    "tests/integration/test_rc4_third_review.py"
+   ],
+   "split": "dev"
+  },
+  {
+   "kind": "tests",
+   "task": "Add a test that a broker request with too many pids is refused.",
+   "files": [
+    "tests/integration/test_sandbox_broker.py"
+   ],
+   "split": "dev"
+  },
+  {
+   "kind": "config",
+   "task": "Make the default of max_upload_mb smaller.",
+   "files": [
+    "backend/airag/config.py"
+   ],
+   "split": "dev"
+  },
+  {
+   "kind": "config",
+   "task": "The default number of retrieval results, top_k, should be configurable per deployment; show it in the example configuration.",
+   "files": [
+    "configuration/airag.toml.example"
+   ],
+   "split": "dev"
+  },
+  {
+   "kind": "docs",
+   "task": "Document how to restore a backup on another computer.",
+   "files": [
+    "docs/DEPLOYMENT.md"
+   ],
+   "split": "dev"
+  },
+  {
+   "kind": "error",
+   "task": "When Ollama reports that a model is not installed, the error should name the command that installs it.",
+   "files": [
+    "backend/airag/providers/ollama.py"
+   ],
+   "split": "dev"
+  },
+  {
+   "kind": "definition",
+   "task": "Passwords should be hashed with a higher cost.",
+   "files": [
+    "backend/airag/auth/passwords.py"
+   ],
+   "split": "held-out"
+  },
+  {
+   "kind": "definition",
+   "task": "Chunks of Markdown files should never split a table.",
+   "files": [
+    "backend/airag/retrieval/chunking.py"
+   ],
+   "split": "held-out"
+  },
+  {
+   "kind": "definition",
+   "task": "Memory pressure should be reported earlier on computers with little RAM.",
+   "files": [
+    "backend/airag/core/resources.py"
+   ],
+   "split": "held-out"
+  },
+  {
+   "kind": "definition",
+   "task": "validate_base_url should refuse addresses that contain credentials.",
+   "files": [
+    "backend/airag/providers/openai_compatible.py"
+   ],
+   "split": "held-out"
+  },
+  {
+   "kind": "definition",
+   "task": "The audit log should be pruned after 90 days.",
+   "files": [
+    "backend/airag/core/audit.py"
+   ],
+   "split": "held-out"
+  },
+  {
+   "kind": "definition",
+   "task": "A git branch name that starts with a dash must be refused.",
+   "files": [
+    "backend/airag/gitops/service.py"
+   ],
+   "split": "held-out"
+  },
+  {
+   "kind": "tests",
+   "task": "Add a regression test for reverting a patch after the file was changed by hand.",
+   "files": [
+    "tests/integration/test_patches.py"
+   ],
+   "split": "held-out"
+  },
+  {
+   "kind": "tests",
+   "task": "Test that a symlink in the workspace is not followed when a file is read.",
+   "files": [
+    "tests/security/test_workspace_attacks.py"
+   ],
+   "split": "held-out"
+  },
+  {
+   "kind": "config",
+   "task": "Increase the default sandbox memory limit.",
+   "files": [
+    "backend/airag/config.py"
+   ],
+   "split": "held-out"
+  },
+  {
+   "kind": "config",
+   "task": "Add an example for a llama.cpp server to the provider configuration.",
+   "files": [
+    "configuration/providers.toml.example"
+   ],
+   "split": "held-out"
+  },
+  {
+   "kind": "docs",
+   "task": "Update the security model: explain what the separate sandbox broker protects.",
+   "files": [
+    "docs/SECURITY_MODEL.md"
+   ],
+   "split": "held-out"
+  },
+  {
+   "kind": "error",
+   "task": "If the disk is full while a backup is written, the partial archive should be removed and the error reported.",
+   "files": [
+    "backend/airag/ops/backup.py"
+   ],
+   "split": "held-out"
+  }
+ ]
+}

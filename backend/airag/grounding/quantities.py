@@ -158,17 +158,25 @@ def per_words(text: str) -> frozenset[str]:
     return frozenset(_TIMES[w.lower()] for w in _PER_WORD.findall(text))
 
 
+_SAYS_LIMIT = re.compile(r"[^\W\d_]|[<>≥≤]")
+_SENTENCE_END = re.compile(r"[;.]\s|\n")
+
+
 def _limit(text: str, start: int, end: int, timed: str, hint: str) -> str:
-    before = re.split(r"[;.]\s|\n", text[max(0, start - 48):start])[-1]
-    if m := _BEFORE_IT.search(before):
+    before = _SENTENCE_END.split(text[max(0, start - 48):start])[-1]
+    if not _SAYS_LIMIT.search(before):  # nothing but numbers before it: none of the patterns below can match
+        before = ""
+    if before and (m := _BEFORE_IT.search(before)):
         up = bool(m.group("up") or m.group("gt"))
         return "up" if up != bool(m.group("no")) else "down"
     if m := _AFTER_IT.match(text, end):
         return "up" if m.group("up") or m.group("plus") or m.group("min") else "down"
-    if timed and (m := _TIME_LIMIT.search(before)) and (timed != "duration" or re.search("after|before", m.group(0), re.IGNORECASE)):
+    if timed and before and (m := _TIME_LIMIT.search(before)) and (timed != "duration" or re.search("after|before", m.group(0), re.IGNORECASE)):
         if m.group("no"):
             return "down" if re.search("later|after", m.group(0), re.IGNORECASE) else "up"
         return "up" if m.group("up") else "down"
+    if not (before or hint):
+        return ""
     found = {k for m in _NAMED_LIMIT.finditer(f"{hint} {before}") for k in ("up", "down") if m.group(k)}
     return found.pop() if len(found) == 1 else ""
 
@@ -191,6 +199,9 @@ def readable(text: str) -> str:
     return plain_numbers(text)
 
 
+_PART_ENDS = re.compile(r"\s*(?:[.,;)]|$)")
+
+
 def _finish(found: list[Quantity], text: str, hint: str) -> tuple[Quantity, ...]:
     """In the order of the text, with what stands around each value."""
     found.sort(key=lambda q: q.span)
@@ -209,12 +220,16 @@ def _finish(found: list[Quantity], text: str, hint: str) -> tuple[Quantity, ...]
     for i, (a, b) in enumerate(zip(found, found[1:], strict=False)):  # "covered for five years, the battery for two."
         if a.kind in ("duration", "months", "mass", "length", "eur", "gbp", "usd", "share") and not (b.kind or b.word or b.mild) \
                 and isinstance(a.value, float) and isinstance(b.value, float) and re.fullmatch(r"[\d.]*[1-9][\d.]*", a.raw) \
-                and _ELIDED.fullmatch(text[a.span[1]:b.span[0]]) and re.match(r"\s*(?:[.,;)]|$)", text[b.span[1]:]):
+                and _ELIDED.fullmatch(text[a.span[1]:b.span[0]]) and _PART_ENDS.match(text, b.span[1]):
             found[i + 1] = replace(b, kind=a.kind, value=round(b.value * a.value / float(a.raw), 9))
     ranged = {i for i, (a, b) in enumerate(zip(found, found[1:], strict=False)) if a.kind == b.kind
               and re.fullmatch(r"\s*(?:to|until|till|through|and|[-–])\s*(?:\w+day,?\s*)?[€£$¥]?", text[a.span[1]:b.span[0]])}
-    return tuple(replace(q, per=_per(text[q.span[1]:q.span[1] + 60]), ranged=i in ranged or i - 1 in ranged,
-                         limit=_limit(text, *q.span, q.kind if q.kind in ("clock", "date", "duration") else "", hint)) for i, q in enumerate(found))
+    done = []
+    for i, q in enumerate(found):
+        per, limit = _per(text[q.span[1]:q.span[1] + 60]), _limit(text, *q.span, q.kind if q.kind in ("clock", "date", "duration") else "", hint)
+        in_range = i in ranged or i - 1 in ranged
+        done.append(replace(q, per=per, ranged=in_range, limit=limit) if per or limit or in_range else q)
+    return tuple(done)
 
 
 def _dates(text: str) -> tuple[list[Quantity], str]:
@@ -247,6 +262,13 @@ def weekdays(text: str) -> frozenset[int]:
         if re.fullmatch(r"\s*(?:to|until|till|through|-|–)\s*", text[e:s]):
             out |= {(a + i) % 7 for i in range((b - a) % 7 + 1)}
     return frozenset(out)
+
+
+# Matched at a position of the whole text. (Copies of the rest of the text made the cost quadratic in the number of values.)
+_RANGE_GOES_ON = re.compile(r"\s*\x00\s*\d")
+_NEXT_WORD = re.compile(r"\s+([a-z]{3,})\b")
+_OLD = re.compile(r"[\s-]+(?:old\b|of age\b)")
+_LABEL_BEFORE = re.compile(r"([A-Za-z]+)[\s\"'`]*(?:[:=]\s*[\"']?|\s)$")
 
 
 @functools.lru_cache(maxsize=16384)
@@ -289,24 +311,24 @@ def quantities(text: str, hint: str = "") -> tuple[Quantity, ...]:
             x = -x
         word = (m.group("cur") or m.group("unit") or "").lower().replace(" ", "").replace("percent", "%")
         unit = _UNITS.get(word)
-        if unit is None and re.match(r"\s*\x00\s*\d", t[m.end():]):
+        if unit is None and _RANGE_GOES_ON.match(t, m.end()):
             unit = after_range.get(1)  # "10-12 days"
         after_range = {1: unit} if unit else {}
         if unit is None and (key := _KEY_UNIT.search(t[max(0, m.start("n") - 40):m.start("n")])):
             unit = _UNITS.get(key.group(1).lower())
         unit = unit or default
         unit_end = m.end("unit") if not m.group("cur") and word in _UNITS else max(m.end("n"), m.end("scale"))
-        if unit is None and word and (later := re.match(r"\s+([a-z]{3,})\b", t[m.end():])) and later.group(1) in _UNITS:
-            unit, unit_end = _UNITS[later.group(1)], m.end() + later.end()  # "5 working days"
+        if unit is None and word and (later := _NEXT_WORD.match(t, m.end())) and later.group(1) in _UNITS:
+            unit, unit_end = _UNITS[later.group(1)], later.end()  # "5 working days"
         start = m.start("cur") if m.group("cur") else m.start("sign") if m.group("sign") else m.start("n")
         end = max(m.end("n"), m.end("scale"))
-        if unit and unit[0] == "months" and re.match(r"[\s-]+(?:old\b|of age\b)", t[unit_end:]):
+        if unit and unit[0] == "months" and _OLD.match(t, unit_end):
             unit = ("age", 1.0)
         if unit:
             out.append(Quantity(round(x * unit[1], 9), unit[0], "", _canon(x), False, (start, unit_end)))
             continue
         counted = word if word.isalpha() and word not in STOP and word not in _NOT_COUNTED and m.group("sep") is not None else ""
-        before = re.search(r"([A-Za-z]+)[\s\"'`]*(?:[:=]\s*[\"']?|\s)$", t[max(0, m.start() - 40):m.start()]) if not counted else None
+        before = _LABEL_BEFORE.search(t[max(0, m.start() - 40):m.start()]) if not counted else None
         label = counted or (before.group(1).lower() if before and before.group(1).lower() not in STOP else "")
         old = 1000 <= x < 1900 and x == int(x) and not counted and _IN_YEAR.search(t[max(0, m.start() - 20):m.start("n")])
         out.append(Quantity(x, "", stem(label) if label else "", _canon(x), False, (start, end),

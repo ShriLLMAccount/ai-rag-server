@@ -87,6 +87,9 @@ export class ChatPanel {
     if (prov && !prov.approved_classifications.includes(c.classification)) {
       header.append(h("p", { class: "warn-box" }, `The selected provider is not approved for ${c.classification} data. Messages will be refused rather than sent.`));
     }
+    if (c.grounding === "strict") {
+      header.append(h("p", { class: "info-box" }, h("strong", {}, "Strict answers are experimental. "), MODES.find((x) => x.value === "strict").hint));
+    }
     if (prov && prov.kind === "simulated") {
       header.append(h("p", { class: "info-box" }, "Simulated provider: responses are generated offline and are not real model output."));
     }

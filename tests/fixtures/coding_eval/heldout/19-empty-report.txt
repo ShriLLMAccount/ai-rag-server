@@ -1,0 +1,58 @@
++++
+id = "ho-19-empty-report"
+category = "empty input"
+kind = "bug"
+request = "`table(rows)` crashes if there are no rows, and prints the word `None` for missing values. For an empty list it must return `(nothing to show)`; a value that is `None` or missing in a row must be shown as `-`. Zero and an empty text are values and are shown as they are. The columns are those of the first row."
+criteria = ["table([]) is '(nothing to show)'", "None is shown as '-'"]
+scope = ["reports/table.py", "tests/test_table.py"]
++++
+=== project/reports/__init__.py
+=== project/reports/table.py
+"""Plain text tables."""
+
+
+def table(rows):
+    """``rows``: a list of dictionaries."""
+    columns = list(rows[0])
+    widths = [max(len(c), *(len(str(r[c])) for r in rows)) for c in columns]
+    lines = [" | ".join(c.ljust(w) for c, w in zip(columns, widths))]
+    for r in rows:
+        lines.append(" | ".join(str(r[c]).ljust(w) for c, w in zip(columns, widths)))
+    return "\n".join(line.rstrip() for line in lines)
+=== project/tests/test_table.py
+from reports.table import table
+
+
+def test_table():
+    assert table([{"name": "Ada", "age": 36}, {"name": "Bo", "age": 7}]) == "name | age\nAda  | 36\nBo   | 7"
+=== hidden/test_accept.py
+from reports.table import table
+
+
+def test_nothing():
+    assert table([]) == "(nothing to show)"
+
+
+def test_missing():
+    rows = [{"name": "Ada", "age": None}, {"name": "Bo"}, {"name": None, "age": 5}]
+    assert table(rows) == "name | age\nAda  | -\nBo   | -\n-    | 5"
+
+
+def test_zero_and_empty():
+    assert table([{"n": 0, "text": ""}, {"n": False, "text": "x"}]) == "n     | text\n0     |\nFalse | x"
+
+
+def test_more_columns_later():
+    assert table([{"a": 1}, {"a": 2, "b": 3}]) == "a\n1\n2"
+=== solution/reports/table.py
+"""Plain text tables."""
+
+
+def table(rows):
+    """``rows``: a list of dictionaries. Missing values are shown as ``-``."""
+    if not rows:
+        return "(nothing to show)"
+    columns = list(rows[0])
+    cells = [["-" if r.get(c) is None else str(r[c]) for c in columns] for r in rows]
+    widths = [max(map(len, column)) for column in zip(columns, *cells)]
+    return "\n".join(" | ".join(x.ljust(w) for x, w in zip(row, widths)).rstrip() for row in [columns, *cells])

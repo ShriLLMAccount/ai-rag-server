@@ -1,0 +1,87 @@
++++
+id = "dev-11-refactor-duplicate"
+category = "refactoring"
+kind = "refactor"
+request = "`add_member`, `find_member` and `remove_member` repeat the same three lines that clean an e-mail address. Move them to one function and use it in all three places. Nothing may behave differently."
+scope = ["club/members.py"]
++++
+=== project/club/__init__.py
+=== project/club/members.py
+"""Members of a club, by e-mail address."""
+
+members = {}
+
+
+def add_member(address, name):
+    address = address.strip().lower()
+    if address.startswith("mailto:"):
+        address = address[len("mailto:"):]
+    if address in members:
+        return False
+    members[address] = name
+    return True
+
+
+def find_member(address):
+    address = address.strip().lower()
+    if address.startswith("mailto:"):
+        address = address[len("mailto:"):]
+    return members.get(address)
+
+
+def remove_member(address):
+    address = address.strip().lower()
+    if address.startswith("mailto:"):
+        address = address[len("mailto:"):]
+    return members.pop(address, None) is not None
+=== project/tests/test_members.py
+from club import members as m
+
+
+def test_add_and_find():
+    m.members.clear()
+    assert m.add_member(" Ada@Example.invalid ", "Ada")
+    assert m.find_member("mailto:ada@example.invalid") == "Ada"
+=== hidden/test_accept.py
+from pathlib import Path
+
+from club import members as m
+
+
+def test_behaviour():
+    m.members.clear()
+    assert m.add_member("MAILTO:Bo@example.invalid", "Bo") is True
+    assert m.add_member("bo@example.invalid", "Other") is False
+    assert m.members == {"bo@example.invalid": "Bo"}
+    assert m.find_member(" BO@EXAMPLE.INVALID") == "Bo" and m.find_member("x") is None
+    assert m.remove_member("mailto:bo@example.invalid") is True and m.remove_member("bo@example.invalid") is False
+
+
+def test_only_one_place_is_left():
+    code = Path("club/members.py").read_text()
+    assert code.count("mailto:") <= 3 and code.count(".lower()") == 1
+=== solution/club/members.py
+"""Members of a club, by e-mail address."""
+
+members = {}
+
+
+def clean(address):
+    """An address without spaces and ``mailto:``, in small letters."""
+    return address.strip().lower().removeprefix("mailto:")
+
+
+def add_member(address, name):
+    address = clean(address)
+    if address in members:
+        return False
+    members[address] = name
+    return True
+
+
+def find_member(address):
+    return members.get(clean(address))
+
+
+def remove_member(address):
+    return members.pop(clean(address), None) is not None

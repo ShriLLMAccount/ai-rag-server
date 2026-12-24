@@ -29,6 +29,7 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any
 
+from ..aio import wait_for
 from ..auth.tokens import generate_token, hash_token
 from ..db import Database, dumps, loads, new_id, now
 from ..providers.base import clean_usage
@@ -243,7 +244,7 @@ class JobBroker:
                 return job
             async with cond:
                 with contextlib.suppress(TimeoutError):
-                    await asyncio.wait_for(cond.wait(), timeout=max(0.05, min(5.0, end - loop.time())))
+                    await wait_for(cond.wait(), timeout=max(0.05, min(5.0, end - loop.time())))
 
     def _owned_job(self, c: Any, w: WorkerIdentity, job_id: str, lease_id: str) -> Any:
         j = c.execute("SELECT * FROM inference_jobs WHERE id = ?", (job_id,)).fetchone()

@@ -1,5 +1,7 @@
 # RC4 handoff
 
+> **Update 2026-12-22:** RC4 is complete, its draft pull request is open. Work continues in RC5: [../rc5/HANDOFF.md](../rc5/HANDOFF.md).
+
 For the next person or agent. Status and next step: [CURRENT_STATE.md](CURRENT_STATE.md). Full report:
 [RC4_READINESS_REPORT.md](RC4_READINESS_REPORT.md). General rules and commands: [../../AGENTS.md](../../AGENTS.md),
 [../HANDOFF.md](../HANDOFF.md).

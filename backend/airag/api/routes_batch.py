@@ -10,6 +10,7 @@ from fastapi.responses import Response
 
 from ..auth.service import User
 from ..core.audit import audit
+from ..privacy import provider_allows
 from ..workers import batch
 from .deps import current_user, get_ctx
 
@@ -46,6 +47,11 @@ def download_job(job_id: str, request: Request, user: User = Depends(current_use
         raise _err(exc) from exc
     if row["status"] != "exported" or row["expires_at"] <= batch.now():
         raise HTTPException(status_code=410, detail=f"job is {batch.public_view(row)['status']}")
+    # The project can have become stricter since the job was prepared, and downloading is the moment at which the data leaves.
+    cls, cfg = batch.current_classification(ctx.db, row), ctx.providers.get_config(row["provider_id"])
+    if cls != row["classification"] and (cfg is None or not provider_allows(cfg.approved_classifications, cfg.locality, cls)):
+        audit(ctx.db, user.id, "batch_job_refused", "batch_job", job_id, classification=cls)
+        raise HTTPException(status_code=409, detail=f"the data of this job is now {cls}, and {row['provider_id']} is not approved for that")
     audit(ctx.db, user.id, "batch_job_downloaded", "batch_job", job_id, classification=row["classification"])
     return Response(row["job_json"], media_type="application/json", headers={
         "Content-Disposition": f'attachment; filename="{job_id}.job.json"', "Cache-Control": "no-store"})
@@ -68,4 +74,5 @@ async def import_result(job_id: str, request: Request, user: User = Depends(curr
         audit(ctx.db, user.id, "batch_result_rejected", "batch_job", job_id, reason=exc.message[:120])
         raise _err(exc) from exc
     audit(ctx.db, user.id, "batch_result_imported", "batch_job", job_id, chars=res["chars"])
-    return res
+    run = await asyncio.to_thread(ctx.agent.notebook_answered, user.id, job_id) if ctx.agent is not None else None
+    return {**res, "agent_run_id": run}

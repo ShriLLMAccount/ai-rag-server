@@ -1,0 +1,114 @@
++++
+id = "dev-07-api-endpoint-item"
+category = "API endpoint"
+kind = "feature"
+request = "Add an endpoint `GET /plants/<id>` that returns one plant as `{\"id\": ..., \"name\": ...}` with status 200. An id that does not exist gives status 404 and `{\"error\": \"not found\"}`, an id that is not a number gives status 400 and `{\"error\": \"bad id\"}`."
+criteria = ["GET /plants/1 returns 200 and the plant", "GET /plants/99 returns 404", "GET /plants/abc returns 400"]
+scope = ["nursery/api.py", "nursery/store.py", "tests/test_api.py"]
++++
+=== project/nursery/__init__.py
+=== project/nursery/store.py
+"""The plants, by number."""
+
+
+class Store:
+    def __init__(self):
+        self._plants = {}
+
+    def add(self, name):
+        number = len(self._plants) + 1
+        self._plants[number] = name
+        return number
+
+    def all(self):
+        return [{"id": k, "name": v} for k, v in sorted(self._plants.items())]
+=== project/nursery/api.py
+"""A very small HTTP interface: ``Api.handle(method, path, body)`` returns ``(status, answer)``."""
+
+
+class Api:
+    def __init__(self, store):
+        self.store = store
+
+    def handle(self, method, path, body=None):
+        parts = [p for p in path.split("/") if p]
+        if parts == ["plants"]:
+            if method == "GET":
+                return 200, self.store.all()
+            if method == "POST":
+                if not body or not body.get("name"):
+                    return 400, {"error": "name is missing"}
+                return 201, {"id": self.store.add(body["name"])}
+            return 405, {"error": "method not allowed"}
+        return 404, {"error": "not found"}
+=== project/tests/test_api.py
+from nursery.api import Api
+from nursery.store import Store
+
+
+def test_add_and_list():
+    api = Api(Store())
+    assert api.handle("POST", "/plants", {"name": "fern"}) == (201, {"id": 1})
+    assert api.handle("GET", "/plants") == (200, [{"id": 1, "name": "fern"}])
+
+
+def test_unknown_path():
+    assert Api(Store()).handle("GET", "/animals")[0] == 404
+=== hidden/test_accept.py
+import pytest
+
+from nursery.api import Api
+from nursery.store import Store
+
+
+@pytest.fixture
+def api():
+    s = Store()
+    s.add("fern")
+    s.add("moss")
+    return Api(s)
+
+
+def test_one(api):
+    assert api.handle("GET", "/plants/2") == (200, {"id": 2, "name": "moss"})
+
+
+def test_missing(api):
+    assert api.handle("GET", "/plants/99") == (404, {"error": "not found"})
+    assert api.handle("GET", "/plants/0") == (404, {"error": "not found"})
+
+
+def test_not_a_number(api):
+    assert api.handle("GET", "/plants/abc") == (400, {"error": "bad id"})
+
+
+def test_rest_unchanged(api):
+    assert api.handle("GET", "/plants")[1] == [{"id": 1, "name": "fern"}, {"id": 2, "name": "moss"}]
+    assert api.handle("PUT", "/plants")[0] == 405 and api.handle("GET", "/plants/1/leaves")[0] == 404
+    assert api.handle("POST", "/plants", {})[0] == 400
+=== solution/nursery/api.py
+"""A very small HTTP interface: ``Api.handle(method, path, body)`` returns ``(status, answer)``."""
+
+
+class Api:
+    def __init__(self, store):
+        self.store = store
+
+    def handle(self, method, path, body=None):
+        parts = [p for p in path.split("/") if p]
+        if parts == ["plants"]:
+            if method == "GET":
+                return 200, self.store.all()
+            if method == "POST":
+                if not body or not body.get("name"):
+                    return 400, {"error": "name is missing"}
+                return 201, {"id": self.store.add(body["name"])}
+            return 405, {"error": "method not allowed"}
+        if len(parts) == 2 and parts[0] == "plants":
+            if method != "GET":
+                return 405, {"error": "method not allowed"}
+            if not parts[1].isdecimal():
+                return 400, {"error": "bad id"}
+            plant = next((p for p in self.store.all() if p["id"] == int(parts[1])), None)
+            return (200, plant) if plant else (404, {"error": "not found"})
+        return 404, {"error": "not found"}

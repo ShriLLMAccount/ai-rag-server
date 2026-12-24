@@ -1,0 +1,82 @@
++++
+id = "ho-05-validation-username"
+category = "validation"
+kind = "feature"
+request = "Implement the rules for user names in `check_username`. It returns a list with one message for every broken rule (empty list = fine), in this order: \"too short\" (fewer than 3 characters), \"too long\" (more than 20), \"wrong character\" (anything but a-z, 0-9 and underscore), \"must start with a letter\" (first character is not a-z)."
+criteria = ["check_username('ada_1') is []", "check_username('9A') is ['too short', 'wrong character', 'must start with a letter']"]
+scope = ["accounts/names.py", "tests/test_names.py"]
++++
+=== project/accounts/__init__.py
+=== project/accounts/names.py
+"""Rules for user names."""
+
+
+def check_username(name):
+    """What is wrong with ``name``: a list of messages, empty if nothing is."""
+    return []
+
+
+def register(users, name):
+    problems = check_username(name)
+    if name in users:
+        problems.append("already taken")
+    if not problems:
+        users.append(name)
+    return problems
+=== project/tests/test_names.py
+from accounts.names import register
+
+
+def test_register():
+    users = []
+    assert register(users, "ada") == [] and register(users, "ada") == ["already taken"]
+=== hidden/test_accept.py
+import pytest
+
+from accounts.names import check_username, register
+
+
+@pytest.mark.parametrize(("name", "problems"), [
+    ("ada_1", []), ("abc", []), ("a" * 20, []), ("a" * 21, ["too long"]), ("ab", ["too short"]),
+    ("9A", ["too short", "wrong character", "must start with a letter"]), ("Ada", ["wrong character", "must start with a letter"]),
+    ("_ada", ["must start with a letter"]), ("ad a", ["wrong character"]), ("adá", ["wrong character"]), ("ada\n", ["wrong character"]),
+    ("ad٣a", ["wrong character"])])
+def test_rules(name, problems):
+    assert check_username(name) == problems
+
+
+def test_empty():
+    assert check_username("")[0] == "too short"
+
+
+def test_register():
+    users = []
+    assert register(users, "x") == ["too short"] and users == []
+=== solution/accounts/names.py
+"""Rules for user names."""
+
+LETTERS = set("abcdefghijklmnopqrstuvwxyz")
+ALLOWED = LETTERS | set("0123456789_")
+
+
+def check_username(name):
+    """What is wrong with ``name``: a list of messages, empty if nothing is."""
+    problems = []
+    if len(name) < 3:
+        problems.append("too short")
+    if len(name) > 20:
+        problems.append("too long")
+    if set(name) - ALLOWED:
+        problems.append("wrong character")
+    if not name or name[0] not in LETTERS:
+        problems.append("must start with a letter")
+    return problems
+
+
+def register(users, name):
+    problems = check_username(name)
+    if name in users:
+        problems.append("already taken")
+    if not problems:
+        users.append(name)
+    return problems

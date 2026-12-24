@@ -1,0 +1,60 @@
++++
+id = "dev-13-unicode-search"
+category = "Unicode"
+kind = "bug"
+request = "Searching the address book does not find names with accents if they were typed differently: \"José\" written with a combined accent (NFD) is not found by \"josé\" (NFC), and \"STRASSE\" does not find \"Straße\". Make `search` independent of the Unicode form and of upper and lower case. Accents still matter: \"jose\" must not find \"José\"."
+scope = ["addressbook/search.py", "tests/test_search.py"]
++++
+=== project/addressbook/__init__.py
+=== project/addressbook/search.py
+"""Search in the address book."""
+
+
+def search(names, query):
+    """All names that contain ``query``, in the given order and as they were written."""
+    wanted = query.lower()
+    return [n for n in names if wanted in n.lower()]
+=== project/tests/test_search.py
+from addressbook.search import search
+
+
+def test_case():
+    assert search(["Ada", "Bo"], "ADA") == ["Ada"]
+=== hidden/test_accept.py
+import unicodedata
+
+from addressbook.search import search
+
+NFC, NFD = "José Muñoz", unicodedata.normalize("NFD", "José Muñoz")
+
+
+def test_forms():
+    assert search([NFD], "josé") == [NFD]
+    assert search([NFC], unicodedata.normalize("NFD", "MUÑ")) == [NFC]
+
+
+def test_sharp_s():
+    assert search(["Straße 5", "Platz 1"], "STRASSE") == ["Straße 5"]
+
+
+def test_accents_matter():
+    assert search([NFC], "jose") == [] and search([NFC], "munoz") == []
+
+
+def test_order_and_empty():
+    assert search(["b", "ab", "c"], "B") == ["b", "ab"] and search(["x"], "") == ["x"]
+=== solution/addressbook/search.py
+"""Search in the address book."""
+
+import unicodedata
+
+
+def _key(text):
+    """The same for all ways to write a text: Unicode form, upper and lower case."""
+    return unicodedata.normalize("NFC", unicodedata.normalize("NFC", text).casefold())
+
+
+def search(names, query):
+    """All names that contain ``query``, in the given order and as they were written."""
+    wanted = _key(query)
+    return [n for n in names if wanted in _key(n)]

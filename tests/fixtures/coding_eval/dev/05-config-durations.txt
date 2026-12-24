@@ -1,0 +1,95 @@
++++
+id = "dev-05-config-durations"
+category = "config format"
+kind = "feature"
+request = "In the configuration file, times such as `timeout` must be written in seconds (`timeout = 90`). Please also accept a unit: `45s`, `5m`, `2h`. Plain numbers keep working. Anything else must raise `ValueError`."
+criteria = ["'5m' is read as 300", "'90' is still read as 90", "'5 parsecs' raises ValueError"]
+scope = ["relay/config.py", "tests/test_config.py", "README.md"]
++++
+=== project/relay/__init__.py
+=== project/relay/config.py
+"""Reads the configuration: one ``name = value`` per line, ``#`` starts a comment."""
+
+TIMES = ("timeout", "keep_alive", "refresh")
+DEFAULTS = {"host": "127.0.0.1", "timeout": 30, "keep_alive": 120, "refresh": 3600}
+
+
+def parse(text):
+    config = dict(DEFAULTS)
+    for raw in text.splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if not line:
+            continue
+        name, _, value = line.partition("=")
+        name, value = name.strip(), value.strip()
+        if name not in DEFAULTS:
+            raise ValueError(f"unknown setting {name!r}")
+        config[name] = int(value) if name in TIMES else value
+    return config
+=== project/README.md
+# Relay
+
+Settings (`relay.conf`): `host`, and the times `timeout`, `keep_alive` and `refresh` in seconds.
+=== project/tests/test_config.py
+import pytest
+
+from relay.config import parse
+
+
+def test_seconds():
+    assert parse("timeout = 90  # a comment")["timeout"] == 90
+
+
+def test_unknown():
+    with pytest.raises(ValueError):
+        parse("speed = 3")
+=== hidden/test_accept.py
+import pytest
+
+from relay.config import DEFAULTS, parse
+
+
+@pytest.mark.parametrize(("text", "seconds"), [("45s", 45), ("5m", 300), ("2h", 7200), ("90", 90), ("0", 0)])
+def test_times(text, seconds):
+    for name in ("timeout", "keep_alive", "refresh"):
+        assert parse(f"{name} = {text}")[name] == seconds
+
+
+@pytest.mark.parametrize("text", ["5 parsecs", "m", "", "5d5", "1.5x", "h2"])
+def test_nonsense(text):
+    with pytest.raises(ValueError):
+        parse(f"timeout = {text}")
+
+
+def test_host_is_text():
+    assert parse("host = 5m")["host"] == "5m" and parse("") == DEFAULTS
+=== solution/relay/config.py
+"""Reads the configuration: one ``name = value`` per line, ``#`` starts a comment."""
+
+import re
+
+TIMES = ("timeout", "keep_alive", "refresh")
+DEFAULTS = {"host": "127.0.0.1", "timeout": 30, "keep_alive": 120, "refresh": 3600}
+UNITS = {"": 1, "s": 1, "m": 60, "h": 3600}
+
+
+def seconds(value):
+    """'90', '45s', '5m' or '2h' in seconds."""
+    m = re.fullmatch(r"(\d+)([smh]?)", value)
+    if not m:
+        raise ValueError(f"not a time: {value!r} (examples: 90, 45s, 5m, 2h)")
+    return int(m.group(1)) * UNITS[m.group(2)]
+
+
+def parse(text):
+    config = dict(DEFAULTS)
+    for raw in text.splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if not line:
+            continue
+        name, _, value = line.partition("=")
+        name, value = name.strip(), value.strip()
+        if name not in DEFAULTS:
+            raise ValueError(f"unknown setting {name!r}")
+        config[name] = seconds(value) if name in TIMES else value
+    return config

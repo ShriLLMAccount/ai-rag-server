@@ -1,0 +1,86 @@
++++
+id = "ho-02-logic-cache"
+category = "logic error"
+kind = "bug"
+request = "The thumbnail cache throws away the wrong pictures. When it is full it should remove the picture that has not been used for the longest time, but reading a picture does not count as using it. Also, storing a picture that is already in the full cache removes another one for no reason."
+scope = ["thumbs/cache.py", "tests/test_cache.py"]
++++
+=== project/thumbs/__init__.py
+=== project/thumbs/cache.py
+"""Keeps the last few thumbnails in memory."""
+
+
+class Cache:
+    def __init__(self, size):
+        self.size = size
+        self.pictures = {}
+
+    def get(self, name):
+        return self.pictures.get(name)
+
+    def put(self, name, data):
+        if len(self.pictures) >= self.size:
+            oldest = next(iter(self.pictures))
+            del self.pictures[oldest]
+        self.pictures[name] = data
+=== project/tests/test_cache.py
+from thumbs.cache import Cache
+
+
+def test_size():
+    c = Cache(2)
+    for name in "abc":
+        c.put(name, name.upper())
+    assert c.get("a") is None and c.get("c") == "C"
+=== hidden/test_accept.py
+from thumbs.cache import Cache
+
+
+def filled():
+    c = Cache(2)
+    c.put("a", 1)
+    c.put("b", 2)
+    return c
+
+
+def test_reading_counts():
+    c = filled()
+    assert c.get("a") == 1
+    c.put("c", 3)
+    assert c.get("a") == 1 and c.get("b") is None and c.get("c") == 3
+
+
+def test_storing_again():
+    c = filled()
+    c.put("a", 10)
+    assert c.get("b") == 2 and c.get("a") == 10
+    c.put("c", 3)
+    assert c.get("b") is None
+
+
+def test_missing_and_none():
+    c = filled()
+    assert c.get("zzz") is None
+    c.put("c", None)
+    assert len(c.pictures) == 2 and "a" not in c.pictures
+=== solution/thumbs/cache.py
+"""Keeps the last few thumbnails in memory."""
+
+
+class Cache:
+    def __init__(self, size):
+        self.size = size
+        self.pictures = {}  # least recently used first
+
+    def get(self, name):
+        if name not in self.pictures:
+            return None
+        data = self.pictures.pop(name)
+        self.pictures[name] = data
+        return data
+
+    def put(self, name, data):
+        self.pictures.pop(name, None)
+        if len(self.pictures) >= self.size:
+            del self.pictures[next(iter(self.pictures))]
+        self.pictures[name] = data

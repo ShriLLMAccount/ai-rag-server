@@ -127,6 +127,17 @@ async def test_unlisted_model_is_reported_but_generation_is_the_real_test() -> N
     assert steps["generation"].status == "ok"
 
 
+async def test_settings_of_a_model_that_nothing_reads_are_named() -> None:
+    def simulated(entry: dict[str, Any]) -> SimulatedProvider:
+        return SimulatedProvider(ProviderConfig(id="s", kind="simulated", display_name="s", locality="local", config={"models": [entry]}))
+
+    good = {"id": "m", "context_length": 4096, "max_output_tokens": 100, "native_tools": False, "generation": {"top_k": 1}}
+    step = by_name(await diagnose(simulated(good)))["model_availability"]
+    assert "Without effect" not in step.detail
+    step = by_name(await diagnose(simulated({"id": "m", "context_window": 4096, "top_k": 1})))["model_availability"]
+    assert step.status == "info" and "Without effect in the entry of this model: context_window, top_k (known are" in step.detail
+
+
 async def test_provider_without_http_discovery_is_skipped_not_failed() -> None:
     p = SimulatedProvider(ProviderConfig(id="s", kind="simulated", display_name="s", locality="local",
                                          config={"models": [{"id": "sim-echo"}], "token_delay_ms": 0}))

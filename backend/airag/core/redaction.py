@@ -28,16 +28,18 @@ SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("hf_token", re.compile(r"\bhf_[A-Za-z0-9]{30,}\b")),
     ("tailscale_key", re.compile(r"\btskey-[a-z]+-[A-Za-z0-9]{6,}-[A-Za-z0-9]{10,}\b")),
     ("stripe_key", re.compile(r"\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}\b")),
-    ("jwt", re.compile(r"\beyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\b")),
+    # Upper limits where a pattern can begin at many places of one long word: each beginning would be searched to its end.
+    ("jwt", re.compile(r"\beyJ[A-Za-z0-9_\-]{10,4000}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\b")),
     ("airag_token", re.compile(r"\b(?:s|wk|we)_[A-Za-z0-9_\-]{40,}\b")),
     (
         "assignment",
         re.compile(
-            r"(?i)\b([A-Za-z0-9_]*(?:password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|private[_-]?key|client[_-]?secret)[A-Za-z0-9_]*)"
+            # (?>...): what follows the last of these words in a name follows the others as well, so they are not tried one by one
+            r"(?i)\b((?>[A-Za-z0-9_]*(?:password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|private[_-]?key|client[_-]?secret)[A-Za-z0-9_]*))"
             r"(\s*[:=]\s*)(['\"]?)([^\s'\"]{8,})(\3)"
         ),
     ),
-    ("url_credentials", re.compile(r"(?i)\b([a-z][a-z0-9+.\-]*://)([^/\s:@]+):([^/\s@]{3,})@")),
+    ("url_credentials", re.compile(r"(?i)\b([a-z][a-z0-9+.\-]{0,40}://)([^/\s:@]+):([^/\s@]{3,})@")),
 ]
 
 # File names / globs that are excluded from indexing and never sent as context.
@@ -136,7 +138,7 @@ _OPEN_GAP = r"(?:\\[nr]|[^A-Za-z0-9+/]|(?<=\s)\+(?=\s)|//(?=\s)){1,30}"
 _OPEN_KEY = re.compile(rf"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY(?: BLOCK)?-----(?:\s*[\w-]+: [^\n]{{0,200}}\n){{0,5}}"
                        rf"(?:{_OPEN_GAP}[A-Za-z0-9+/]{{20,}}={{0,2}})+(?:{_OPEN_GAP}[A-Za-z0-9+/]{{1,19}}={{0,2}}\s*\Z)?")
 _KEY_BEGIN = re.compile(r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY(?: BLOCK)?-----[\s\S]*")
-_KEY_END = re.compile(r"[\s\S]*-----END (?:[A-Z0-9 ]+ )?PRIVATE KEY(?: BLOCK)?-----")
+_KEY_END = re.compile(r"-----END (?:[A-Z0-9 ]+ )?PRIVATE KEY(?: BLOCK)?-----")
 # Full lines of a key and what may stand between them: line ends (also written as \\n), quotes, comment signs, commas, " + ".
 _KEY_GAP = r"(?:\\[nr]|[^A-Za-z0-9+/]|(?<=\s)\+(?=\s)|//(?=\s)){1,30}"
 _KEY_BODY = re.compile(rf"(?<![A-Za-z0-9+/])(?:[A-Za-z0-9+/]{{20,76}}{_KEY_GAP})?[A-Za-z0-9+/]{{60,76}}"
@@ -148,8 +150,11 @@ def redact_key_parts(text: str) -> str:
     def gone(m: re.Match[str]) -> str:
         return REDACTED + "\n" * m.group(0).count("\n")
 
-    text = redact(text)[0]
-    return _KEY_BODY.sub(gone, _KEY_END.sub(gone, _KEY_BEGIN.sub(gone, text)))
+    text = _KEY_BEGIN.sub(gone, redact(text)[0])
+    ends = [m.end() for m in _KEY_END.finditer(text)]
+    if ends:
+        text = REDACTED + "\n" * text.count("\n", 0, ends[-1]) + text[ends[-1]:]
+    return _KEY_BODY.sub(gone, text)
 
 
 def redact_start(text: str, max_chars: int, *, margin: int = 10_000) -> tuple[str, bool]:

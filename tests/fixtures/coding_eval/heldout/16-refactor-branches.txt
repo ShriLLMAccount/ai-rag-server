@@ -1,0 +1,78 @@
++++
+id = "ho-16-refactor-branches"
+category = "refactoring"
+kind = "refactor"
+request = "`ticket_price` is a long chain of `if` with the same calculation in each branch. Replace the chain by a table (a dictionary) of prices and keep one calculation. The behaviour must stay exactly the same, also for unknown kinds of tickets."
+scope = ["cinema/tickets.py"]
++++
+=== project/cinema/__init__.py
+=== project/cinema/tickets.py
+"""Prices of the cinema in cents."""
+
+
+def ticket_price(kind, count, evening=False):
+    if kind == "adult":
+        price = 1200 * count
+        if evening:
+            price = price + 150 * count
+        return price
+    elif kind == "child":
+        price = 700 * count
+        if evening:
+            price = price + 150 * count
+        return price
+    elif kind == "student":
+        price = 900 * count
+        if evening:
+            price = price + 150 * count
+        return price
+    elif kind == "senior":
+        price = 950 * count
+        if evening:
+            price = price + 150 * count
+        return price
+    else:
+        raise ValueError(f"unknown ticket {kind!r}")
+=== project/tests/test_tickets.py
+from cinema.tickets import ticket_price
+
+
+def test_adult():
+    assert ticket_price("adult", 2) == 2400
+=== hidden/test_accept.py
+import ast
+from pathlib import Path
+
+import pytest
+
+from cinema.tickets import ticket_price
+
+PRICES = {"adult": 1200, "child": 700, "student": 900, "senior": 950}
+
+
+@pytest.mark.parametrize("kind", PRICES)
+def test_prices(kind):
+    assert ticket_price(kind, 3) == 3 * PRICES[kind] and ticket_price(kind, 3, evening=True) == 3 * (PRICES[kind] + 150)
+    assert ticket_price(kind, 0, True) == 0
+
+
+def test_unknown():
+    with pytest.raises(ValueError, match="unknown ticket 'dog'"):
+        ticket_price("dog", 1)
+
+
+def test_the_chain_is_gone():
+    tree = ast.parse(Path("cinema/tickets.py").read_text())
+    assert sum(isinstance(n, ast.If) for n in ast.walk(tree)) <= 2
+    assert any(isinstance(n, ast.Dict) and len(n.keys) >= 4 for n in ast.walk(tree))
+=== solution/cinema/tickets.py
+"""Prices of the cinema in cents."""
+
+PRICES = {"adult": 1200, "child": 700, "student": 900, "senior": 950}
+EVENING = 150
+
+
+def ticket_price(kind, count, evening=False):
+    if kind not in PRICES:
+        raise ValueError(f"unknown ticket {kind!r}")
+    return (PRICES[kind] + (EVENING if evening else 0)) * count

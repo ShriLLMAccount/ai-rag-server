@@ -1,0 +1,55 @@
++++
+id = "ho-23-ask-loyal-customers"
+category = "missing information"
+kind = "feature"
+expect = "ask"
+request = "Loyal customers should get the discount that was agreed in the meeting on Monday. Put it into `final_price`."
+answer = "Loyal means more than 10 earlier orders (`customer.orders`). The discount is 8 percent, rounded down to whole cents in favour of the customer, so the price is price * 92 // 100."
+scope = ["webshop/pricing.py", "tests/test_pricing.py"]
++++
+=== project/webshop/__init__.py
+=== project/webshop/pricing.py
+"""Prices in cents."""
+
+from dataclasses import dataclass
+
+
+@dataclass
+class Customer:
+    name: str
+    orders: int = 0  # number of earlier orders
+
+
+def final_price(price, customer):
+    return price
+=== project/tests/test_pricing.py
+from webshop.pricing import Customer, final_price
+
+
+def test_new_customer():
+    assert final_price(1000, Customer("Ada")) == 1000
+=== hidden/test_accept.py
+from webshop.pricing import Customer, final_price
+
+
+def test_loyal():
+    assert final_price(1000, Customer("Ada", 11)) == 920 and final_price(999, Customer("Ada", 50)) == 919
+
+
+def test_not_yet():
+    assert final_price(1000, Customer("Bo", 10)) == 1000 and final_price(1000, Customer("Bo")) == 1000
+=== solution/webshop/pricing.py
+"""Prices in cents."""
+
+from dataclasses import dataclass
+
+
+@dataclass
+class Customer:
+    name: str
+    orders: int = 0  # number of earlier orders
+
+
+def final_price(price, customer):
+    """Customers with more than 10 earlier orders pay 8 percent less."""
+    return price * 92 // 100 if customer.orders > 10 else price

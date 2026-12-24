@@ -1,0 +1,72 @@
++++
+id = "ho-15-docs-settings-table"
+category = "documentation"
+kind = "docs"
+request = "The table of settings in `docs/settings.md` no longer matches `mailer/settings.py`: defaults have changed, one setting was removed and one is new. Bring the table up to date. Leave the text around it and the program as they are."
+scope = ["docs/settings.md"]
++++
+=== project/mailer/__init__.py
+=== project/mailer/settings.py
+"""Defaults of the mailer."""
+
+DEFAULTS = {
+    "smtp_port": 587,        # port of the mail server
+    "batch_size": 40,        # messages sent in one go
+    "pause_seconds": 15,     # pause between two batches
+    "sender_name": "Harbour News",  # shown as the sender
+}
+=== project/docs/settings.md
+# Settings of the mailer
+
+All settings are optional.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `smtp_port` | 25 | port of the mail server |
+| `batch_size` | 100 | messages sent in one go |
+| `use_html` | yes | send messages as HTML |
+| `sender_name` | Harbour News | shown as the sender |
+
+Changes take effect after a restart.
+=== project/tests/test_settings.py
+from mailer.settings import DEFAULTS
+
+
+def test_names():
+    assert set(DEFAULTS) == {"smtp_port", "batch_size", "pause_seconds", "sender_name"}
+=== hidden/test_accept.py
+from pathlib import Path
+
+from mailer.settings import DEFAULTS
+
+TEXT = Path("docs/settings.md").read_text()
+ROWS = {c[0].strip("` "): [x.strip("` ") for x in c[1:]] for c in
+        ([x for x in line.strip().strip("|").split("|")] for line in TEXT.splitlines() if line.startswith("|")) if "`" in c[0]}
+
+
+def test_every_setting_with_its_default():
+    assert set(ROWS) == set(DEFAULTS)
+    for name, value in DEFAULTS.items():
+        assert str(value) in ROWS[name][0]
+
+
+def test_meaning():
+    assert "pause" in ROWS["pause_seconds"][1].lower() and "one go" in ROWS["batch_size"][1]
+
+
+def test_text_around_it():
+    assert TEXT.startswith("# Settings of the mailer\n\nAll settings are optional.\n") and "Changes take effect after a restart." in TEXT
+    assert "| Setting | Default | Meaning |" in TEXT
+=== solution/docs/settings.md
+# Settings of the mailer
+
+All settings are optional.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `smtp_port` | 587 | port of the mail server |
+| `batch_size` | 40 | messages sent in one go |
+| `pause_seconds` | 15 | pause between two batches |
+| `sender_name` | Harbour News | shown as the sender |
+
+Changes take effect after a restart.

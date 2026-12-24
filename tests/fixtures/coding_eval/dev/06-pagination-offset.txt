@@ -1,0 +1,60 @@
++++
+id = "dev-06-pagination-offset"
+category = "pagination"
+kind = "bug"
+request = "The list of photos has two errors at the edges: if the number of photos is an exact multiple of the page size, the last page still says that there is a next one; and page 0 or a negative page returns photos instead of raising `ValueError`. Pages count from 1. A page after the last one is empty and has no next page."
+scope = ["gallery/paging.py", "tests/test_paging.py"]
++++
+=== project/gallery/__init__.py
+=== project/gallery/paging.py
+"""Splits a list of photos into pages."""
+
+
+def page_of(items, page, size=10):
+    """The entries of one page, and whether there is another one after it."""
+    start = (page - 1) * size
+    part = items[start:start + size]
+    return {"page": page, "items": part, "has_next": len(part) == size}
+=== project/tests/test_paging.py
+from gallery.paging import page_of
+
+
+def test_first_page():
+    p = page_of(list(range(25)), 1)
+    assert p["items"] == list(range(10)) and p["has_next"]
+=== hidden/test_accept.py
+import pytest
+
+from gallery.paging import page_of
+
+
+def test_exact_multiple():
+    items = list(range(20))
+    assert page_of(items, 1)["has_next"] is True
+    last = page_of(items, 2)
+    assert last["items"] == list(range(10, 20)) and last["has_next"] is False
+
+
+def test_after_the_end():
+    assert page_of([1, 2], 3) == {"page": 3, "items": [], "has_next": False}
+    assert page_of([], 1) == {"page": 1, "items": [], "has_next": False}
+
+
+@pytest.mark.parametrize("page", [0, -1, -5])
+def test_wrong_page(page):
+    with pytest.raises(ValueError):
+        page_of([1, 2, 3], page)
+
+
+def test_other_size():
+    assert page_of([1, 2, 3], 2, size=2) == {"page": 2, "items": [3], "has_next": False}
+=== solution/gallery/paging.py
+"""Splits a list of photos into pages."""
+
+
+def page_of(items, page, size=10):
+    """The entries of one page, and whether there is another one after it."""
+    if page < 1:
+        raise ValueError("pages count from 1")
+    start = (page - 1) * size
+    return {"page": page, "items": items[start:start + size], "has_next": start + size < len(items)}

@@ -3,7 +3,48 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow semantic versioning.
 
-## [Unreleased] — 0.1.0rc4 (grounded answers)
+## [Unreleased] — 0.1.0rc5 (coding agent)
+
+Fifth release candidate, built on the exact RC4 commit `fc3209a`. Focus: a coding agent that works in small steps, stops at every decision, survives a
+restart, and does not call its own work correct. Evidence and limits: `docs/rc5/`. **Not production-ready.**
+
+**Measured with a real small model (3 billion parameters) on 24 invented tasks that were kept apart:** the agent solved 10, one single request to the same model 7; that difference can be chance.
+The agent broke no test that had passed before, the single request did in 6 tasks. **11 of 21 results whose tests had passed were still wrong**: read every change. `docs/rc5/CODING_EVALUATION.md`
+
+### Added
+- **Coding agent** (*Agent* page and the *Agent* tab next to the editor). Task or imported specification → plan → change → tests → correction → optional review →
+  result. Each run is a state machine stored in SQLite: it can be paused, continued, cancelled and resumed after a restart or a lost connection.
+- **Four separate decisions** (plan, change, command, result), each bound to exactly what was shown and used once. There is no automatic approval. Work happens in a
+  hidden copy; your project changes only when you apply the result, as one patch that can be reverted. Your own changes in the meantime are never overwritten.
+- A plan without tests gets a step that writes some (on by default, can be removed), because a wrong change passes where no test looks at what is new.
+- **Evidence instead of statements**: "tests passed" needs a run of exactly this content, with tests that were seen to pass. Missing, skipped, switched-off and
+  weakened tests are noticed. The page says what passed tests show, for example that none of them is new.
+- **A model's account of its change is compared with the change**: a function that it says it corrected and did not touch, a test that it says it added, functions that
+  disappeared and are still used elsewhere.
+- **Specifications**: Markdown from another AI is read by simple rules, kept word for word, and never silently cut.
+- **Repository map** (symbols, imports, calls, tests) that finds the files for a task without an embedding model.
+- **Context built within a limit**, with a record of what was sent, what was left out and why this model was asked.
+- **Limits** for requests, tokens, time, corrections, files and changed lines; a stopped run keeps its work and can go on with higher limits.
+- **Roles**: other models for planning, tests, documentation, correction and review. Never chosen automatically.
+- **Project memory**: decisions, commands and conventions with origin and validity; what a model notes is used only after a person confirms it.
+- **Review of a finished change by other models**, with the older review workflow; notebook jobs for each request; dashboard; a report for each run.
+- **Coding benchmark**: 42 synthetic tasks (18 for development, 24 held out and frozen) with acceptance tests that no model sees, `scripts/coding_eval.py`;
+  `scripts/eval_repomap.py` and `scripts/bench_agent.py`.
+
+### Fixed
+- Limits that RC4 had listed: two of its examples of wrongly confirmed statements, keyword search over many documents (a quarter to a third less time), and slow
+  patterns that a hostile document could use to stop the server for seconds.
+- 64 findings of three separate-context reviewers in RC5 itself, corrected with regression tests (`docs/rc5/ENGINEERING_REVIEW.md`).
+- A patch changed line ends or the end of a file next to the edited place, and lost the executable bit (also in RC4).
+- A job file for a notebook could still be downloaded after its project had become stricter (also in RC4).
+- *Diagnose* names settings of a model that nothing reads, for example a misspelled one; they were ignored without a word.
+- On Python 3.11 the server could hang when it was stopped, because `asyncio.wait_for` loses a cancellation there (also in RC4).
+
+### Changed
+- Migration 0006 is forward-only: make a backup before the upgrade. A backup made with RC4 can be restored in RC5. Nothing has to be indexed again.
+- Everything that existed keeps its interface. The agent can be switched off with `AIRAG_AGENT__ENABLED=false`.
+
+## 0.1.0rc4 (grounded answers)
 
 Fourth release candidate, built on the exact RC3 commit `ca37008`. Focus: answers that can be traced to documents, and
 measuring how often they are right. Evidence and limits: `docs/rc4/`.

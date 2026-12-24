@@ -1,0 +1,109 @@
+{
+ "about": "Tasks about the source of httpx 0.29 (BSD licence; the source itself is not part of this repository). Written before the measurement; nothing was adjusted afterwards.",
+ "callers": {
+  "blind": [
+   "encode_request",
+   "unquote",
+   "to_bytes",
+   "create_ssl_context"
+  ]
+ },
+ "tasks": [
+  {
+   "kind": "definition",
+   "task": "Digest authentication should support SHA-512.",
+   "files": [
+    "httpx/_auth.py"
+   ],
+   "split": "blind"
+  },
+  {
+   "kind": "definition",
+   "task": "A redirect from https to http should drop the Authorization header.",
+   "files": [
+    "httpx/_client.py"
+   ],
+   "split": "blind"
+  },
+  {
+   "kind": "definition",
+   "task": "Brotli responses are cut off when the last piece is empty.",
+   "files": [
+    "httpx/_decoders.py"
+   ],
+   "split": "blind"
+  },
+  {
+   "kind": "definition",
+   "task": "File names with quotes are escaped wrongly in form uploads.",
+   "files": [
+    "httpx/_multipart.py"
+   ],
+   "split": "blind"
+  },
+  {
+   "kind": "definition",
+   "task": "The raise_for_status message should contain the reason phrase.",
+   "files": [
+    "httpx/_models.py"
+   ],
+   "split": "blind"
+  },
+  {
+   "kind": "definition",
+   "task": "An international domain name should be converted to punycode before the request.",
+   "files": [
+    "httpx/_urlparse.py"
+   ],
+   "split": "blind"
+  },
+  {
+   "kind": "definition",
+   "task": "Add status 425 Too Early.",
+   "files": [
+    "httpx/_status_codes.py"
+   ],
+   "split": "blind"
+  },
+  {
+   "kind": "definition",
+   "task": "NO_PROXY entries that are IP addresses with a port are ignored.",
+   "files": [
+    "httpx/_utils.py"
+   ],
+   "split": "blind"
+  },
+  {
+   "kind": "definition",
+   "task": "The command line client should print the certificate of the server.",
+   "files": [
+    "httpx/_main.py"
+   ],
+   "split": "blind"
+  },
+  {
+   "kind": "definition",
+   "task": "An ASGI application that never sends a body should give an empty response instead of hanging.",
+   "files": [
+    "httpx/_transports/asgi.py"
+   ],
+   "split": "blind"
+  },
+  {
+   "kind": "definition",
+   "task": "Encoding a nested dictionary as form data should raise a clear TypeError.",
+   "files": [
+    "httpx/_content.py"
+   ],
+   "split": "blind"
+  },
+  {
+   "kind": "definition",
+   "task": "Separate the pool timeout from the connect timeout in the default configuration.",
+   "files": [
+    "httpx/_config.py"
+   ],
+   "split": "blind"
+  }
+ ]
+}

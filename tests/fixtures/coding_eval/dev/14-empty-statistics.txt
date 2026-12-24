@@ -1,0 +1,68 @@
++++
+id = "dev-14-empty-statistics"
+category = "empty input"
+kind = "bug"
+request = "The daily report crashes on days without measurements. `average` must return `None` for an empty list, and `report` must then print `Average: no data` and `Highest: no data`. Days with measurements must look as before."
+criteria = ["average([]) is None", "report('Monday', []) does not raise"]
+scope = ["weather/stats.py", "weather/report.py", "tests/test_weather.py"]
++++
+=== project/weather/__init__.py
+=== project/weather/stats.py
+"""Numbers about a list of temperatures."""
+
+
+def average(values):
+    return sum(values) / len(values)
+
+
+def highest(values):
+    return max(values)
+=== project/weather/report.py
+"""The report of one day."""
+
+from .stats import average, highest
+
+
+def report(day, values):
+    return "\n".join([day, f"Average: {average(values):.1f} C", f"Highest: {highest(values):.1f} C"])
+=== project/tests/test_weather.py
+from weather.report import report
+
+
+def test_report():
+    assert report("Monday", [10, 20]) == "Monday\nAverage: 15.0 C\nHighest: 20.0 C"
+=== hidden/test_accept.py
+from weather.report import report
+from weather.stats import average, highest
+
+
+def test_empty():
+    assert average([]) is None
+    assert report("Sunday", []) == "Sunday\nAverage: no data\nHighest: no data"
+
+
+def test_zero_is_data():
+    assert report("Monday", [0]) == "Monday\nAverage: 0.0 C\nHighest: 0.0 C"
+    assert average([0, 0]) == 0 and highest([-5, -2]) == -2
+=== solution/weather/stats.py
+"""Numbers about a list of temperatures; ``None`` if there are none."""
+
+
+def average(values):
+    return sum(values) / len(values) if values else None
+
+
+def highest(values):
+    return max(values, default=None)
+=== solution/weather/report.py
+"""The report of one day."""
+
+from .stats import average, highest
+
+
+def _shown(value):
+    return "no data" if value is None else f"{value:.1f} C"
+
+
+def report(day, values):
+    return "\n".join([day, f"Average: {_shown(average(values))}", f"Highest: {_shown(highest(values))}"])

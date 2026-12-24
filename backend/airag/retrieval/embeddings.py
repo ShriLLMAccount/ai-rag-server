@@ -70,8 +70,9 @@ def hash_embed(text: str, dim: int = 256) -> list[float]:
     for t in _TOKEN.findall(text[:20000]):
         for idx, w in _token_slots(t, dim):
             vec[idx] += w
-    norm = math.sqrt(sum(v * v for v in vec))
-    return [v / norm for v in vec] if norm else vec
+    a = np.asarray(vec)
+    norm = math.sqrt(float(a @ a))  # exact: every value is a multiple of 0.5
+    return (a / norm).tolist() if norm else vec
 
 
 # Bump when the way chunk text is composed for embedding changes ("path\nsymbol\ntext"): old vectors are then stale.

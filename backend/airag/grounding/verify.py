@@ -89,8 +89,16 @@ _SUM = re.compile(_NUM + r"\s?(?:[A-Za-z%]{1,20}\s?)?([-+*x×/÷−])\s?" + _NUM
                   r"=\s?(about |roughly |~|≈)?\s?" + _NUM)
 _YES = re.compile(r"^\W*(yes|no)\s*[,.;:!–-]\s*", re.IGNORECASE)
 _DENIED = r"(?:\bnot|n[’']t|\brather than|\binstead of|\bno longer|\bnever)\s+(?:[A-Za-z]+\s+){0,4}?"
+_NO_UNIT = rf"(?![.,:]\d|\s?(?:{UNIT})(?!\w))"
 _SERIES = re.compile(r"\b([A-Z][A-Za-z][\w-]*) (\d{1,4}[A-Za-z]?|[A-Z])\b"
-                     rf"(?![.,:]\d|\s?(?:{UNIT})(?!\w))")   # "Skerry 14", "Hall B", but not "Hull 1200 euros"
+                     + _NO_UNIT)   # "Skerry 14", "Hall B", but not "Hull 1200 euros"
+# An amount that is given by another one: "students half of that", "an admin session three times as long", "on Mondays a third less".
+_PORTION = (r"(?:(?:only\s+|just\s+)?(?:half|double|twice|triple|thrice)|(?:an?|one|\d)\s+(?:third|quarter|fifth|tenth)s?"
+            r"|\d{1,3}\s+times|\d{1,3}\s?%)")  # (number words have become digits)
+_RELATIVE = re.compile(
+    rf"\b{_PORTION}\s+(?:(?:of\s+)?(?:that|this|it|what|the\s+(?:\w+\s+){{0,2}}(?:price|amount|fee|rate|cost|time|size|number|length|sum))\b"
+    rf"|as\s+(?:much|many|long|large|big|high|fast|often|heavy|far)\b|(?:less|more|fewer|longer|shorter|higher|lower|cheaper|faster|slower)\b)"
+    r"|\b(?:only|just|pays?|costs?|gets?)\s+(?:half|double)(?=\s*(?:[.,;)]|$))", re.IGNORECASE)
 _LEAD = re.compile(r"\W*(?:(?:The|A|An|Our)\s+)?([A-Z][\w'’-]*(?:\s+[A-Z][\w'’-]*)*)")
 # Ordinary words at the start of a sentence that the sources need not contain ("Additionally", "Maintenance").
 _ORDINARY = re.compile(r"(?:ly|tion|ment|ness|ing|ity|ed|ible|able|ful|ive|ous)$")
@@ -283,9 +291,19 @@ class Verifier:
         for x in [*texts, *(s.about for s in sources), asked]:
             for v in _series_names(x):
                 self._series.setdefault(v.split(" ")[0], set()).add(v)
+        # "Plot 7 is free; plot 12 is not": the noun of such a name can be written small elsewhere. A word that ends like a
+        # verb or plural ("Seats 40", "it seats 12") does not name one thing.
+        nouns = [w for w in self._series if len(w) > 2 and not re.search(r"[^su]s$", w)]
+        self._small = re.compile(rf"\b((?i:{'|'.join(map(re.escape, sorted(nouns, key=len, reverse=True)))})) (\d{{1,4}}[A-Za-z]?|[A-Z])\b{_NO_UNIT}") \
+            if nouns else None
+        if self._small:
+            for x in [*texts, *(s.about for s in sources), asked]:
+                for m in self._small.finditer(x):
+                    self._series[m.group(1).lower()].add(m.group(0).lower())
         self._q_of: dict[int, tuple[Quantity, ...]] = {}
         self._own_of: dict[int, str] = {}
         self._slots_of: dict[int, list[tuple[Quantity, Slot]]] = {}
+        self._relative_of: dict[int, list[tuple[Quantity, Slot]]] = {}
         self._names_of: dict[int, list[tuple[str, tuple[str, ...], Slot]]] = {}
         self._keys_of: dict[int, set[str]] = {}
         self._checked: dict[tuple[str, tuple[int, ...]], tuple[Any, ...]] = {}
@@ -317,7 +335,7 @@ class Verifier:
         self.subject = {w for w in self.q_words if self._has_word(self._all_low, w)}
         self.variants = {f"{a.lower()} {b.lower()}" for a, b in
                          re.findall(r"\b([A-Z][\w-]+) (\d+[A-Za-z]?|[A-Z])\b", subject_text) if a.lower() not in STOP
-                         and a.lower() not in COMMON_CAPS}
+                         and a.lower() not in COMMON_CAPS} | self._series_in(subject_text)
 
     # -- reading --------------------------------------------------------------------------------------------------
     @staticmethod
@@ -331,9 +349,15 @@ class Verifier:
         """Quantities without the numbers that belong to a name ("Skerry 14")."""
         return quantities(self._hidden(text), hint)
 
+    def _series_in(self, text: str) -> set[str]:
+        """The numbered things that a text names, also in small letters."""
+        found = {v for v in _series_names(text) if v in self._series.get(v.split(" ")[0], ())}
+        return found | {m.group(0).lower() for m in self._small.finditer(text)} if self._small else found
+
     def _hidden(self, text: str) -> str:
-        return _SERIES.sub(lambda m: hide_digits(m) if m.group(0).lower() in self._series.get(m.group(1).lower(), ())
+        text = _SERIES.sub(lambda m: hide_digits(m) if m.group(0).lower() in self._series.get(m.group(1).lower(), ())
                            else m.group(0), text)
+        return self._small.sub(hide_digits, text) if self._small else text
 
     def _quantities(self, p: Passage) -> tuple[Quantity, ...]:
         if id(p) not in self._q_of:
@@ -351,7 +375,7 @@ class Verifier:
         first = re.match(r"\W*([A-Z][\w'’-]+)", plain)  # a name at the start of a sentence looks like any other word there
         if first and first.group(1).lower() in self._proper:
             words.add(first.group(1).lower())
-        words |= {v for v in _series_names(plain) if v in self._series.get(v.split(" ")[0], ())}
+        words |= self._series_in(plain)
         found_q = self.quantities(plain)
         rest = without_values(self._hidden(plain), found_q)
         words -= identifiers(plain) - identifiers(show_digits(rest))  # "MB"
@@ -359,7 +383,7 @@ class Verifier:
         if len(said.numbers) + len(words) > MAX_FACTS:
             return said  # is not checked
         shown = show_digits(readable(self._hidden(plain)))
-        parts = segments(shown, [q.span for q in said.numbers])
+        parts, _ = self._parts(shown, said.numbers)
         said.slots = [(q, slot, shown[a:b]) for (q, slot), (a, b) in zip(self._slots_in(plain), parts, strict=True)]
         found = self._names_in(plain)
         for (at, name, sort), (a, b) in zip(found, segments(plain, [x[0] for x in found]), strict=True):
@@ -449,11 +473,32 @@ class Verifier:
     def _tok(self, text: str) -> frozenset[str]:
         """Words with codes and whole names ("skerry 14")."""
         low = text.lower()
-        series = {v for v in _series_names(text) if v in self._series.get(v.split(" ")[0], ())}
-        return tokens(text) | identifiers(text) | {f"={v}" for v in series if self._has_word(low, v)}
+        return tokens(text) | identifiers(text) | {f"={v}" for v in self._series_in(text) if self._has_word(low, v)}
 
-    def _slots_in(self, text: str, around: frozenset[str] = frozenset()) -> list[tuple[Quantity, Slot]]:
-        """Every quantity of a sentence with the words that belong to it."""
+    def _parts(self, shown: str, qs: list[Quantity] | tuple[Quantity, ...]) -> tuple[list[tuple[int, int]], list[tuple[Quantity, tuple[int, int]]]]:
+        """The part of a sentence that belongs to each value, and the values given relative to one of them with their parts:
+        "members pay 60 euros, students half of that" says nothing about 60 euros for students."""
+        spans, relative = [q.span for q in qs], []
+        for m in _RELATIVE.finditer(shown):
+            i = next((i for i, q in enumerate(qs) if q.span[0] >= m.end()), len(qs))
+            earlier = [q for q in reversed(qs[:i]) if q.span[1] <= m.start()]  # not the 3 of "three times as long"
+            before = next((q for q in earlier if q.kind), earlier[0] if earlier else None)
+            told = i < len(qs) and not self._content(shown[m.end():qs[i].span[0]])
+            if told:  # "half of that (4 euros)", "twice the price, 16 euros": the amount itself follows
+                spans[i] = (m.start(), spans[i][1])
+            elif before and not isinstance(before.value, Date | str) and self._content(shown[before.span[1]:m.start()]):
+                relative.append((replace(before, raw=" ".join(m.group(0).split()), span=m.span()), m.span()))
+        order = sorted([*spans, *(at for _, at in relative)])
+        part = dict(zip(order, segments(shown, order), strict=True))
+        return [part[x] for x in spans], [(q, part[at]) for q, at in relative]
+
+    @staticmethod
+    def _content(between: str) -> bool:
+        return bool(terms(between) - _TIME_WORDS or weekdays(between))
+
+    def _slots_in(self, text: str, around: frozenset[str] = frozenset(),
+                  others: list[tuple[Quantity, Slot]] | None = None) -> list[tuple[Quantity, Slot]]:
+        """Every quantity of a sentence with the words that belong to it. ``others`` receives those given relative to one."""
         qs = self.quantities(text)
         if not qs:
             return []
@@ -466,7 +511,10 @@ class Verifier:
             return [(q, Slot(w, w | around)) for q in qs for w in [self._tok(rest[max(0, q.span[0] - 80):q.span[1] + 80])]]
         marks = [_marks(q) for q in qs]
         out = []
-        for i, (q, (a, b)) in enumerate(zip(qs, segments(shown, [q.span for q in qs]), strict=True)):
+        parts, relative = self._parts(shown, qs)
+        if others is not None:
+            others += [(q, Slot(own, own | self._tok(rest[:a]) | around)) for q, (a, b) in relative for own in [self._tok(rest[a:b])]]
+        for i, (q, (a, b)) in enumerate(zip(qs, parts, strict=True)):
             near = frozenset().union(*(m for j, m in enumerate(marks) if j != i and a <= qs[j].span[0] < b))
             own = self._tok(rest[a:b]) | near
             if a and len(terms(rest[a:q.span[0]])) < 2:  # "Backups are written at 01:15 and kept for 35 days": who or what?
@@ -497,7 +545,8 @@ class Verifier:
                     own = heads[i] | t | (label if i else row - around)
                     out += [(q, Slot(own - _marks(q), (own | row) - _marks(q))) for q in qs]
             else:
-                out = self._slots_in(p.text, around | self._tok(p.header))
+                self._relative_of[id(p)] = []
+                out = self._slots_in(p.text, around | self._tok(p.header), self._relative_of[id(p)])
             self._slots_of[id(p)] = out
         return self._slots_of[id(p)]
 
@@ -513,12 +562,16 @@ class Verifier:
                 continue
             a, b = m.start() + words[0].start(), m.end()
             name = text[a:b].lower().rstrip(".,;:'’")
-            series = [v for v in _series_names(text[a:b]) if v in self._series.get(v.split(" ")[0], ())]
+            series = sorted(self._series_in(text[a:b]))
             if series:
                 out.append(((a, b), series[0], ("series", series[0].split(" ")[0])))
             elif any(w in self._proper for w in re.findall(r"[^\W\d_][\w'’-]*", name)):
                 place = re.search(r"\b(?:in|at|from|to|near|via|into|between|on)\s+(?:the\s+)?$", text[max(0, a - 16):a], re.IGNORECASE)
                 out.append(((a, b), name, ("place" if place else "name",)))
+        if self._small:
+            taken = [x[0] for x in out]
+            out += [(m.span(), m.group(0).lower(), ("series", m.group(1).lower())) for m in self._small.finditer(text)
+                    if not any(a < m.end() and m.start() < b for a, b in taken)]
         for w in identifiers(text):
             if re.search(r"\d", w) and (at := text.lower().find(w)) >= 0:
                 out.append(((at, at + len(w)), w, ("code", re.sub(r"\d+", "#", w))))
@@ -574,8 +627,10 @@ class Verifier:
     def _other_values(self, s: Source, q: Quantity) -> list[tuple[Quantity, Slot]]:
         key = (s.document_id or s.path or str(s.n), replace(q, span=(0, 0)))
         if key not in self._others:
-            self._others[key] = [(y, slot) for x, p in self._same_document(s) for y, slot in self._slots(x, p)
-                                 if comparable(q, y) and not self._agrees(q, y, x, p)][:MAX_RIVALS]
+            found = [(y, slot) for x, p in self._same_document(s) for y, slot in self._slots(x, p)
+                     if comparable(q, y) and not self._agrees(q, y, x, p)]
+            found += [(y, slot) for _, p in self._same_document(s) for y, slot in self._relative_of.get(id(p), ()) if comparable(q, y)]
+            self._others[key] = found[:MAX_RIVALS]
         return self._others[key]
 
     @staticmethod

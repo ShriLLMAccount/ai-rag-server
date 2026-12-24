@@ -342,16 +342,14 @@ class RetrievalService:
             msg = str(exc)
             raise ParseSkip(msg if msg.startswith("file too large") else f"unsafe path skipped: {msg}") from exc
 
-    async def _index_one(self, project_id: str, src: SourceFile, old: Any, force: bool, model_key: str) -> str:
-        if (old is not None and not force and old["status"] in ("indexed", "skipped")
-                and old["size"] == src.size and abs(old["mtime"] - src.mtime) < 1e-6
-                and old["classification"] == src.classification and self._current(old, model_key)):
-            return "unchanged"
+    def _read_document(self, project_id: str, src: SourceFile, old: Any, force: bool,
+                       model_key: str) -> str | tuple[str, ParsedDocument, list[Chunk], int]:
+        """Read, parse, redact and cut one document (in a worker thread); or what became of it instead."""
         try:
             if src.source == "workspace":
-                data = await asyncio.to_thread(self._read_workspace_file, project_id, src.source_ref)
+                data = self._read_workspace_file(project_id, src.source_ref)
             else:
-                data = await asyncio.to_thread(_read_regular_file, src.abs_path, self.settings.max_file_bytes)
+                data = _read_regular_file(src.abs_path, self.settings.max_file_bytes)
         except ParseSkip as exc:
             self._upsert_doc(project_id, src, old, "skipped", str(exc), "", 0, "")
             return "skipped"
@@ -365,8 +363,7 @@ class RetrievalService:
                             (src.mtime, src.size, now(), old["id"]))
             return "unchanged"
         try:
-            parsed = await asyncio.to_thread(parse_bytes, src.path, data, max_bytes=self.settings.max_file_bytes,
-                                             max_pdf_pages=self.settings.max_pdf_pages)
+            parsed = parse_bytes(src.path, data, max_bytes=self.settings.max_file_bytes, max_pdf_pages=self.settings.max_pdf_pages)
         except ParseSkip as exc:
             self._upsert_doc(project_id, src, old, "skipped", str(exc), sha, 0, detect_language(src.path))
             return "skipped"
@@ -374,9 +371,19 @@ class RetrievalService:
             self._upsert_doc(project_id, src, old, "error", str(exc), sha, 0, detect_language(src.path))
             return "errors"
         # Redact the whole text first: a secret that spans two chunks (a private key) matches in neither.
-        text, redactions = await asyncio.to_thread(redact, parsed.text)
-        chunks = await asyncio.to_thread(chunk_document, text, parsed.language, self.settings.chunk_chars,
-                                         self.settings.chunk_overlap_chars)
+        text, redactions = redact(parsed.text)
+        return sha, parsed, chunk_document(text, parsed.language, self.settings.chunk_chars, self.settings.chunk_overlap_chars), redactions
+
+    async def _index_one(self, project_id: str, src: SourceFile, old: Any, force: bool, model_key: str) -> str:
+        if (old is not None and not force and old["status"] in ("indexed", "skipped")
+                and old["size"] == src.size and abs(old["mtime"] - src.mtime) < 1e-6
+                and old["classification"] == src.classification and self._current(old, model_key)):
+            return "unchanged"
+        # One trip to a worker thread per document: with one for each step, the switching cost more than some of the steps.
+        read = await asyncio.to_thread(self._read_document, project_id, src, old, force, model_key)
+        if isinstance(read, str):
+            return read
+        sha, parsed, chunks, redactions = read
         vectors: list[list[float]] | None = None
         embedding_key = ""
         if self.embedder is not None:

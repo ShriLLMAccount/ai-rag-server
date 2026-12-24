@@ -1,0 +1,89 @@
++++
+id = "ho-01-logic-overlap"
+category = "logic error"
+kind = "bug"
+request = "The room plan refuses a meeting that starts exactly when another one ends, and it accepts a meeting that lies completely around an existing one. Two meetings are only in conflict if they share time. Correct the check."
+criteria = ["9-10 and 10-11 are no conflict", "8-12 conflicts with 9-10"]
+scope = ["rooms/plan.py", "tests/test_plan.py"]
++++
+=== project/rooms/__init__.py
+=== project/rooms/plan.py
+"""Meetings in one room. Times are minutes since midnight."""
+
+
+class Plan:
+    def __init__(self):
+        self.meetings = []
+
+    def conflict(self, start, end):
+        """The first meeting that is in the way, or ``None``."""
+        for m in self.meetings:
+            if m[0] <= start <= m[1] or m[0] <= end <= m[1]:
+                return m
+        return None
+
+    def add(self, start, end, title):
+        if end <= start:
+            raise ValueError("a meeting must end after it starts")
+        if self.conflict(start, end):
+            return False
+        self.meetings.append((start, end, title))
+        self.meetings.sort()
+        return True
+=== project/tests/test_plan.py
+from rooms.plan import Plan
+
+
+def test_same_time():
+    p = Plan()
+    assert p.add(540, 600, "A") and not p.add(540, 600, "B")
+=== hidden/test_accept.py
+import pytest
+
+from rooms.plan import Plan
+
+
+@pytest.fixture
+def plan():
+    p = Plan()
+    p.add(540, 600, "A")
+    return p
+
+
+@pytest.mark.parametrize(("start", "end"), [(600, 660), (480, 540), (0, 60)])
+def test_free(plan, start, end):
+    assert plan.conflict(start, end) is None and plan.add(start, end, "B") is True
+
+
+@pytest.mark.parametrize(("start", "end"), [(480, 720), (550, 560), (500, 541), (599, 700), (540, 600), (540, 700)])
+def test_taken(plan, start, end):
+    assert plan.conflict(start, end) == (540, 600, "A") and plan.add(start, end, "B") is False
+    assert len(plan.meetings) == 1
+
+
+def test_wrong_order(plan):
+    with pytest.raises(ValueError):
+        plan.add(700, 700, "x")
+=== solution/rooms/plan.py
+"""Meetings in one room. Times are minutes since midnight."""
+
+
+class Plan:
+    def __init__(self):
+        self.meetings = []
+
+    def conflict(self, start, end):
+        """The first meeting that is in the way, or ``None``."""
+        for m in self.meetings:
+            if start < m[1] and m[0] < end:
+                return m
+        return None
+
+    def add(self, start, end, title):
+        if end <= start:
+            raise ValueError("a meeting must end after it starts")
+        if self.conflict(start, end):
+            return False
+        self.meetings.append((start, end, title))
+        self.meetings.sort()
+        return True

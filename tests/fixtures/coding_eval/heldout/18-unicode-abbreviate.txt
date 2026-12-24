@@ -1,0 +1,43 @@
++++
+id = "ho-18-unicode-abbreviate"
+category = "Unicode"
+kind = "bug"
+request = "The display of the ticket machine can take 16 bytes of UTF-8. `fit(text, size=16)` cuts the text, but with letters such as `ü` or `€` the result is longer than `size` bytes. The result must never be longer than `size` bytes when encoded as UTF-8, it must be as long as possible, and no character may be cut in half. Spaces left at the end by cutting are removed."
+criteria = ["len(fit('Münchner Straße 12').encode()) <= 16", "fit('abc') is 'abc'"]
+scope = ["display/fit.py", "tests/test_fit.py"]
++++
+=== project/display/__init__.py
+=== project/display/fit.py
+"""Text for a small display."""
+
+
+def fit(text, size=16):
+    return text[:size].rstrip()
+=== project/tests/test_fit.py
+from display.fit import fit
+
+
+def test_short():
+    assert fit("Platform 4") == "Platform 4"
+
+
+def test_cut():
+    assert fit("Platform 4 is closed today") == "Platform 4 is cl"
+=== hidden/test_accept.py
+import pytest
+
+from display.fit import fit
+
+
+@pytest.mark.parametrize(("text", "size", "expected"), [
+    ("Münchner Straße 12", 16, "Münchner Straß"), ("abc", 16, "abc"), ("€€€", 8, "€€"), ("€€€", 9, "€€€"), ("€", 2, ""), ("", 5, ""),
+    ("Gleis 4 heute", 8, "Gleis 4"), ("a😀b", 4, "a"), ("a😀b", 5, "a😀"), ("Platform 4 is closed", 16, "Platform 4 is cl")])
+def test_fit(text, size, expected):
+    assert fit(text, size) == expected and len(fit(text, size).encode()) <= size
+=== solution/display/fit.py
+"""Text for a small display."""
+
+
+def fit(text, size=16):
+    """The beginning of ``text`` that needs at most ``size`` bytes of UTF-8."""
+    return text.encode()[:size].decode(errors="ignore").rstrip()

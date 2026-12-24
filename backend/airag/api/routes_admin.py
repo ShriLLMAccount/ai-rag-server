@@ -70,7 +70,7 @@ async def status(request: Request, user: User = Depends(admin_user)) -> dict[str
         "recent_errors": list(RECENT_ERRORS.records)[-50:],
         "counts": {
             "users": db.scalar("SELECT COUNT(*) FROM users"),
-            "projects": db.scalar("SELECT COUNT(*) FROM projects"),
+            "projects": db.scalar("SELECT COUNT(*) FROM projects WHERE kind = 'user'"),
             "conversations": db.scalar("SELECT COUNT(*) FROM conversations"),
             "messages": db.scalar("SELECT COUNT(*) FROM messages"),
             "documents": db.scalar("SELECT COUNT(*) FROM documents"),

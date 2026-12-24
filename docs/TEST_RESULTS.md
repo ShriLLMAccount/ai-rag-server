@@ -12,6 +12,30 @@ target laptop, a GPU, a TPU, or against a live inference provider.
 | Py3.11 container | `python:3.11-slim` (digest-pinned) inside the dev container and in CI; no git, no Docker inside. |
 | GitHub runner | `ubuntu-24.04` hosted runner, Python 3.12.3, Docker, non-root user `runner`. |
 
+## RC5 results (2026-12-23, branch `claude/stoic-lamport-7bolsc`)
+
+In a development container (4 vCPU, 16 GB, Docker started inside it) and on GitHub. **Not run:** anything on the target laptop, any external provider, GPU or TPU, a notebook platform.
+
+The repository has 1,845 tests (RC4: 1,378 in its suite). All rows are for commit `db45dca` unless another one is named; later commits change documents only.
+
+| Run | Kind | Result |
+|---|---|---|
+| Python 3.13, 3.12 and 3.11, each complete, without containers | unit, integration, security | **1,811 passed**, 2 expected failures, 4 skipped, on each version. Skipped: three modules that need Docker (next row) and one test that needs a model file of RC3 |
+| The tests that start containers, Python 3.13, with a real Docker engine | container: sandbox limits, broker, agent | 18 passed |
+| Headless Chromium | browser: four walks, two of them through complete agent runs, light and dark | 4 passed |
+| `tests/perf` | speed limits on this machine | 1 passed |
+| `tests/live` against llama.cpp with Granite 4.1 3B | **real local inference** | 3 passed, 5 skipped (Gemini, OpenRouter, Ollama and an embedding server were not used; the server had no key to test) |
+| GitHub Actions | GitHub runner | all five jobs passed: Python 3.12 with sandbox (1,830 passed, 9 skipped, 2 expected failures), Python 3.11 (1,775 passed, 49 skipped), browser (4 passed), application image, secret scan and dependency audit |
+| `scripts/failfirst_rc5.sh`: new tests for defects of RC4, run on RC4 `fc3209a` | regression | 21 of 63 fail on RC4, all pass on RC5 |
+| New tests of the engineering review, run on the version that was reviewed (`cccbcec`) | regression | 57 of 59 integration tests and 67 of 74 unit tests fail there, all pass now |
+| A database and a backup made with RC4, opened with RC5 | in-process | migrated, readable |
+| `ruff check .`, `build_notebooks.py --check`, `secret_scan.py`, `coding_eval.py check` | static | clean; 42 benchmark tasks without a problem |
+| Coding tasks with three real local models, commit `24faa29` | **real local inference**, results tested in the Docker sandbox | [rc5/CODING_EVALUATION.md](rc5/CODING_EVALUATION.md) |
+| The agent under load, large projects, RC4 against RC5 | performance in a container, no model | [rc5/PERFORMANCE_RESULTS.md](rc5/PERFORMANCE_RESULTS.md) |
+
+The two expected failures are kinds of statement that are still judged wrongly ([rc5/KNOWN_LIMITATIONS.md](rc5/KNOWN_LIMITATIONS.md), 14). One test of RC4 is gone, `test_known_gaps`: it held the two expected failures of RC4, and both
+cases are ordinary tests in `tests/unit/test_grounding_statements.py` now.
+
 ## RC4 results (2026-12-22, branch `claude/elegant-davinci-6vs6b0`)
 
 In a development container (4 vCPU, 16 GB, Docker started inside it) and on GitHub. **Not run:** anything on the target laptop, any

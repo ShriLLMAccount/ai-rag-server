@@ -101,6 +101,7 @@ class OllamaProvider(OpenAICompatibleProvider):
     """Ollama via its native API. ``base_url`` is the server root (a trailing ``/v1`` is tolerated and removed)."""
 
     kind = "ollama"
+    TOOL_REQUESTS = False   # its own request format; tools are described in the text
 
     def __init__(self, cfg: ProviderConfig, *, transport: httpx.AsyncBaseTransport | None = None) -> None:
         if not cfg.base_url:

@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import privacy
+from ..aio import wait_for
 from ..db import Database, dumps, loads, new_id, now
 from ..grounding.answer import abstain, ground, question_words
 from ..grounding.draft import SCHEMA as STRICT_SCHEMA
@@ -301,7 +302,7 @@ class ChatService:
 
         project = None
         if conv["project_id"]:
-            project = self.db.one("SELECT * FROM projects WHERE id = ? AND owner_id = ?",
+            project = self.db.one("SELECT * FROM projects WHERE id = ? AND owner_id = ? AND kind = 'user'",
                                   (conv["project_id"], owner_id))
         inherited = self._history_classification(history)
         data_classes = [*inherited, *(a["classification"] for a in attachments)]
@@ -604,7 +605,7 @@ class ChatService:
                         raise
                     retries -= 1
                     with contextlib.suppress(TimeoutError):
-                        await asyncio.wait_for(gen.cancel.wait(), timeout=delay)
+                        await wait_for(gen.cancel.wait(), timeout=delay)
                     if gen.cancel.is_set():
                         raise
 

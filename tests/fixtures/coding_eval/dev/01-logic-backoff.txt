@@ -1,0 +1,68 @@
++++
+id = "dev-01-logic-backoff"
+category = "logic error"
+kind = "bug"
+request = "The waiting time between retries grows too fast: with base 1 the third attempt waits 8 seconds, it should wait 4. The first retry waits `base` seconds, every further one twice as long as the one before, and never longer than `maximum`."
+criteria = ["delay(1) is base", "delay(3) is 4 * base", "delay never exceeds maximum"]
+scope = ["courier/policy.py"]
++++
+=== project/courier/__init__.py
+=== project/courier/policy.py
+"""How long to wait before a parcel request is sent again."""
+
+
+class RetryPolicy:
+    def __init__(self, base=1.0, maximum=60.0, attempts=5):
+        self.base = base
+        self.maximum = maximum
+        self.attempts = attempts
+
+    def delay(self, attempt):
+        """Seconds to wait before retry number ``attempt`` (1 is the first retry)."""
+        return self.base * 2 ** attempt
+
+    def allows(self, attempt):
+        return attempt <= self.attempts
+=== project/tests/test_policy.py
+from courier.policy import RetryPolicy
+
+
+def test_attempts_are_limited():
+    p = RetryPolicy(attempts=2)
+    assert p.allows(2) and not p.allows(3)
+=== hidden/test_accept.py
+from courier.policy import RetryPolicy
+
+
+def test_series():
+    p = RetryPolicy(base=1.0)
+    assert [p.delay(i) for i in (1, 2, 3, 4)] == [1, 2, 4, 8]
+
+
+def test_other_base():
+    assert RetryPolicy(base=0.5).delay(2) == 1
+
+
+def test_maximum():
+    p = RetryPolicy(base=3, maximum=20)
+    assert p.delay(4) == 20 and p.delay(12) == 20
+
+
+def test_attempts_unchanged():
+    assert RetryPolicy().attempts == 5 and not RetryPolicy(attempts=1).allows(2)
+=== solution/courier/policy.py
+"""How long to wait before a parcel request is sent again."""
+
+
+class RetryPolicy:
+    def __init__(self, base=1.0, maximum=60.0, attempts=5):
+        self.base = base
+        self.maximum = maximum
+        self.attempts = attempts
+
+    def delay(self, attempt):
+        """Seconds to wait before retry number ``attempt`` (1 is the first retry)."""
+        return min(self.base * 2 ** (attempt - 1), self.maximum)
+
+    def allows(self, attempt):
+        return attempt <= self.attempts

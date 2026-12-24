@@ -1,0 +1,79 @@
++++
+id = "dev-03-validation-booking"
+category = "validation"
+kind = "feature"
+request = "`make_booking` accepts nonsense. It must raise `ValueError` if `guests` is not between 1 and the number of beds of the hut, or if `nights` is less than 1 or more than 14. The message must name the wrong parameter (`guests` or `nights`). Nothing may be stored for a refused booking."
+criteria = ["guests=0 raises ValueError with 'guests' in the message", "nights=15 raises ValueError with 'nights' in the message"]
+scope = ["huts/bookings.py", "tests/test_bookings.py"]
++++
+=== project/huts/__init__.py
+=== project/huts/bookings.py
+"""Bookings of mountain huts."""
+
+BEDS = {"Falkenstein": 6, "Nordgrat": 12}
+
+
+class BookingBook:
+    def __init__(self):
+        self.bookings = []
+
+    def make_booking(self, hut, guests, nights):
+        if hut not in BEDS:
+            raise ValueError(f"hut: unknown hut {hut!r}")
+        booking = {"hut": hut, "guests": guests, "nights": nights, "number": len(self.bookings) + 1}
+        self.bookings.append(booking)
+        return booking
+=== project/tests/test_bookings.py
+import pytest
+
+from huts.bookings import BookingBook
+
+
+def test_booking():
+    assert BookingBook().make_booking("Nordgrat", 4, 2)["number"] == 1
+
+
+def test_unknown_hut():
+    with pytest.raises(ValueError):
+        BookingBook().make_booking("Elsewhere", 1, 1)
+=== hidden/test_accept.py
+import pytest
+
+from huts.bookings import BookingBook
+
+
+@pytest.mark.parametrize(("hut", "guests", "nights", "word"), [
+    ("Falkenstein", 0, 1, "guests"), ("Falkenstein", 7, 1, "guests"), ("Nordgrat", 13, 2, "guests"), ("Nordgrat", -1, 2, "guests"),
+    ("Falkenstein", 2, 0, "nights"), ("Falkenstein", 2, 15, "nights")])
+def test_refused(hut, guests, nights, word):
+    book = BookingBook()
+    with pytest.raises(ValueError, match=word):
+        book.make_booking(hut, guests, nights)
+    assert book.bookings == []
+
+
+@pytest.mark.parametrize(("hut", "guests", "nights"), [("Falkenstein", 6, 14), ("Falkenstein", 1, 1), ("Nordgrat", 12, 3)])
+def test_accepted(hut, guests, nights):
+    book = BookingBook()
+    assert book.make_booking(hut, guests, nights) == {"hut": hut, "guests": guests, "nights": nights, "number": 1}
+    assert len(book.bookings) == 1
+=== solution/huts/bookings.py
+"""Bookings of mountain huts."""
+
+BEDS = {"Falkenstein": 6, "Nordgrat": 12}
+
+
+class BookingBook:
+    def __init__(self):
+        self.bookings = []
+
+    def make_booking(self, hut, guests, nights):
+        if hut not in BEDS:
+            raise ValueError(f"hut: unknown hut {hut!r}")
+        if not 1 <= guests <= BEDS[hut]:
+            raise ValueError(f"guests: must be between 1 and {BEDS[hut]}")
+        if not 1 <= nights <= 14:
+            raise ValueError("nights: must be between 1 and 14")
+        booking = {"hut": hut, "guests": guests, "nights": nights, "number": len(self.bookings) + 1}
+        self.bookings.append(booking)
+        return booking

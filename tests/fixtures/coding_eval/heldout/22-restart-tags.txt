@@ -1,0 +1,70 @@
++++
+id = "ho-22-restart-tags"
+category = "interrupted work"
+kind = "feature"
+restart = true
+request = "Recipes should be searchable by tag. `Recipe` gets an attribute `tags` (a list of text, empty by default; two recipes must not share one list). `RecipeBook.with_tag(tag)` returns the titles of all recipes with that tag in alphabetical order; upper and lower case do not matter."
+criteria = ["Recipe('Soup').tags is []", "with_tag('VEGAN') finds a recipe tagged 'vegan'"]
+scope = ["kitchen/recipe.py", "kitchen/book.py", "tests/test_book.py"]
++++
+=== project/kitchen/__init__.py
+=== project/kitchen/recipe.py
+class Recipe:
+    def __init__(self, title, minutes=30):
+        self.title = title
+        self.minutes = minutes
+=== project/kitchen/book.py
+"""A collection of recipes."""
+
+
+class RecipeBook:
+    def __init__(self, recipes=()):
+        self.recipes = list(recipes)
+
+    def quick(self, minutes):
+        """Titles of the recipes that take at most so many minutes."""
+        return sorted(r.title for r in self.recipes if r.minutes <= minutes)
+=== project/tests/test_book.py
+from kitchen.book import RecipeBook
+from kitchen.recipe import Recipe
+
+
+def test_quick():
+    assert RecipeBook([Recipe("Soup", 20), Recipe("Roast", 120)]).quick(30) == ["Soup"]
+=== hidden/test_accept.py
+from kitchen.book import RecipeBook
+from kitchen.recipe import Recipe
+
+
+def test_tags():
+    a, b = Recipe("Soup"), Recipe("Stew", 90, ["Winter"])
+    a.tags.append("vegan")
+    assert Recipe("New").tags == [] and a.tags == ["vegan"] and b.tags == ["Winter"] and b.minutes == 90
+    assert Recipe("Pie", tags=["x"]).tags == ["x"]
+
+
+def test_search():
+    book = RecipeBook([Recipe("Stew", 90, ["Winter", "Vegan"]), Recipe("Cake", tags=["sweet"]), Recipe("Beans", tags=["vegan"])])
+    assert book.with_tag("VEGAN") == ["Beans", "Stew"] and book.with_tag("veg") == [] and book.with_tag("sweet") == ["Cake"]
+    assert RecipeBook().with_tag("x") == [] and book.quick(30) == ["Beans", "Cake"]
+=== solution/kitchen/recipe.py
+class Recipe:
+    def __init__(self, title, minutes=30, tags=None):
+        self.title = title
+        self.minutes = minutes
+        self.tags = list(tags or [])
+=== solution/kitchen/book.py
+"""A collection of recipes."""
+
+
+class RecipeBook:
+    def __init__(self, recipes=()):
+        self.recipes = list(recipes)
+
+    def quick(self, minutes):
+        """Titles of the recipes that take at most so many minutes."""
+        return sorted(r.title for r in self.recipes if r.minutes <= minutes)
+
+    def with_tag(self, tag):
+        """Titles of the recipes with this tag; upper and lower case do not matter."""
+        return sorted(r.title for r in self.recipes if tag.lower() in (t.lower() for t in r.tags))

@@ -1,0 +1,89 @@
++++
+id = "ho-21-compatible-rename"
+category = "backward compatibility"
+kind = "refactor"
+request = "Rename the function `calc` in `geometry/area.py` to `rectangle_area` and its parameters to `width` and `height`. Programs outside this project still call `calc(w=2, h=3)` or `calc(2, 3)`: that must keep working, but with a `DeprecationWarning`. Inside the project the new name must be used, so that no warning appears."
+criteria = ["rectangle_area(width=2, height=3) is 6", "calc(w=2, h=3) is 6 and warns"]
+scope = ["geometry/area.py", "geometry/rooms.py", "geometry/__init__.py", "tests/test_area.py"]
++++
+=== project/geometry/__init__.py
+from .area import calc
+
+__all__ = ["calc"]
+=== project/geometry/area.py
+"""Areas."""
+
+
+def calc(w, h):
+    if w < 0 or h < 0:
+        raise ValueError("a length must not be negative")
+    return w * h
+=== project/geometry/rooms.py
+"""Area of a whole flat."""
+
+from .area import calc
+
+
+def flat_area(rooms):
+    return sum(calc(w, h) for w, h in rooms)
+=== project/tests/test_area.py
+from geometry.rooms import flat_area
+
+
+def test_flat():
+    assert flat_area([(2, 3), (4, 5)]) == 26
+=== hidden/test_accept.py
+import warnings
+
+import pytest
+
+import geometry
+from geometry.area import calc, rectangle_area
+from geometry.rooms import flat_area
+
+
+def test_new_name_without_warning():
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert rectangle_area(2, 3) == 6 and rectangle_area(width=2, height=4) == 8 and flat_area([(1, 2), (3, 4)]) == 14
+
+
+@pytest.mark.parametrize("call", [lambda f: f(2, 3), lambda f: f(w=2, h=3), lambda f: f(2, h=3)])
+def test_old_name(call):
+    with pytest.warns(DeprecationWarning):
+        assert call(calc) == 6
+    with pytest.warns(DeprecationWarning):
+        assert call(geometry.calc) == 6
+
+
+def test_errors():
+    with pytest.raises(ValueError):
+        rectangle_area(-1, 2)
+=== solution/geometry/__init__.py
+from .area import calc, rectangle_area
+
+__all__ = ["calc", "rectangle_area"]
+=== solution/geometry/area.py
+"""Areas."""
+
+import warnings
+
+
+def rectangle_area(width, height):
+    if width < 0 or height < 0:
+        raise ValueError("a length must not be negative")
+    return width * height
+
+
+def calc(w, h):
+    """Old name of ``rectangle_area``."""
+    warnings.warn("calc is now called rectangle_area", DeprecationWarning, stacklevel=2)
+    return rectangle_area(w, h)
+=== solution/geometry/rooms.py
+"""Area of a whole flat."""
+
+from .area import rectangle_area
+
+
+def flat_area(rooms):
+    return sum(rectangle_area(w, h) for w, h in rooms)

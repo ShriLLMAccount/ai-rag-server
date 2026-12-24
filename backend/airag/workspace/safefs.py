@@ -16,7 +16,7 @@ import secrets
 import shutil
 import stat
 import unicodedata
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import PurePosixPath
 
 O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
@@ -55,7 +55,7 @@ def normalize_rel(path: str, *, allow_git: bool = False, allow_empty: bool = Fal
             raise PathError("path component too long")
         if any(ord(ch) < 32 for ch in c):
             raise PathError("control characters are not allowed in paths")
-    if not allow_git and parts[0] == ".git":
+    if not allow_git and any(c.lower() == ".git" for c in parts):
         raise PathError(".git internals cannot be accessed through this interface")
     return str(PurePosixPath(*parts))
 
@@ -134,11 +134,18 @@ def read_file(root: str, rel: str, max_bytes: int) -> bytes:
             os.close(fd)
 
 
-def write_file(root: str, rel: str, data: bytes, *, mode: int = 0o644, create_dirs: bool = True,
+def mode_of(root: str, rel: str) -> int:
+    """0755 for a file that its owner may execute, otherwise 0644."""
+    return 0o755 if lstat(root, rel).st_mode & stat.S_IXUSR else 0o644
+
+
+def write_file(root: str, rel: str, data: bytes, *, mode: int | None = None, create_dirs: bool = True,
                overwrite: bool = True) -> None:
-    """Atomically write a regular file (temp file + rename within the same directory)."""
+    """Atomically write a regular file (temp file + rename within the same directory).
+
+    Without ``mode`` a file that is replaced stays executable if it was.
+    """
     d, n = split(rel)
-    mode &= 0o777 & ~0o7000  # never set setuid/setgid/sticky
     with open_dir(root, d, create=create_dirs) as dfd:
         try:
             st = os.stat(n, dir_fd=dfd, follow_symlinks=False)
@@ -146,8 +153,11 @@ def write_file(root: str, rel: str, data: bytes, *, mode: int = 0o644, create_di
                 raise FileExistsError(errno.EEXIST, "file exists", rel)
             if not stat.S_ISREG(st.st_mode):
                 raise PathError("target exists and is not a regular file")
+            if mode is None and st.st_mode & stat.S_IXUSR:
+                mode = 0o755
         except FileNotFoundError:
             pass
+        mode = 0o644 if mode is None else mode & 0o777  # never set setuid/setgid/sticky
         tmp = f".airag-tmp-{secrets.token_hex(6)}"
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode, dir_fd=dfd)
         try:
@@ -174,6 +184,28 @@ def write_file(root: str, rel: str, data: bytes, *, mode: int = 0o644, create_di
             with contextlib.suppress(OSError):
                 os.unlink(tmp, dir_fd=dfd)
             raise
+
+
+def copy_files(src: str, dst: str, files: Iterable[str], max_bytes: int) -> Iterator[tuple[str, bytes | None, str]]:
+    """Copy regular files from one root to another, creating directories: ``(path, content, problem)`` for each.
+
+    For copies that can be made again (no fsync, no temporary files). Existing files are never replaced; symlinks are
+    refused on both sides like everywhere in this module. Only the owner's executable bit is kept.
+    """
+    for rel in files:
+        d, n = split(rel)
+        try:
+            data = read_file(src, rel, max_bytes)
+            mode = mode_of(src, rel)
+            with open_dir(dst, d, create=True) as dfd:
+                fd = os.open(n, os.O_WRONLY | os.O_CREAT | os.O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode, dir_fd=dfd)
+                with os.fdopen(fd, "wb") as fh:
+                    fh.write(data)
+                    os.fchmod(fh.fileno(), mode)
+        except (FileNotFoundError, PathError) as exc:
+            yield rel, None, str(exc) or type(exc).__name__
+            continue
+        yield rel, data, ""
 
 
 def mkdir(root: str, rel: str) -> None:

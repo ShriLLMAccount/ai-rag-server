@@ -1,0 +1,543 @@
+"""Collects what a planner or an implementer should know, as parts for ``context.build``."""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from ..core.redaction import redact
+from ..db import Database, loads
+from ..workspace.service import WorkspaceError, WorkspaceService, sha256
+from . import spec as specs
+from . import testing
+from .context import Part, data_block, excerpt
+from .memory import KINDS as MEMORY_KINDS
+from .memory import ProjectMemory
+from .repomap import Graph, RepoMap, analyze, stems
+
+SMALL_FILE_LINES = 160
+EXCERPT_LINES = 120  # of the definitions that share words with a task, if it does not name any
+NEAR_TOKENS = 2000  # for small files next to the ones to change, shown as a whole
+SPEC_LEAST = 300  # tokens of a specification that every request contains, however small the window is
+
+
+class Briefing:
+    def __init__(self, db: Database, ws: WorkspaceService, repo: RepoMap, memory: ProjectMemory) -> None:
+        self.db = db
+        self.ws = ws
+        self.repo = repo
+        self.memory = memory
+
+    # -- pieces ------------------------------------------------------------------------------------------------------
+    def text_of(self, project_id: str, path: str) -> str | None:
+        try:
+            f = self.ws.read(project_id, path)
+        except WorkspaceError:
+            return None
+        return None if f["binary"] else f["content"]
+
+    def clean_text(self, project_id: str, path: str) -> str | None:
+        """A file with its secrets hidden. The whole file is searched for them before a part of it is taken: the middle of a key
+        is not recognised as one. Line numbers stay."""
+        text = self.text_of(project_id, path)
+        return None if text is None else redact(text)[0]
+
+    def rules(self, run: dict[str, Any], opts: dict[str, Any], *, repair: bool) -> list[str]:
+        out = [
+            "Do only what the current step asks for. Leave unrelated code, names, comments and formatting as they are.",
+            "Keep existing behaviour and interfaces unless the task says otherwise.",
+        ]
+        if opts.get("allowed_paths"):
+            out.append("You may only change: " + ", ".join(opts["allowed_paths"][:30]))
+        if opts.get("protected_paths"):
+            out.append("You must not change: " + ", ".join(opts["protected_paths"][:30]))
+        out.append(
+            "Never make a test pass by weakening, skipping or deleting it. If a test is wrong, say so with report_blocker."
+            if repair or run["kind"] != "tests"
+            else "Do not change or delete existing tests."
+        )
+        out.append("If the information is not sufficient or contradictory, do not guess: use report_blocker.")
+        return out
+
+    def task(self, run: dict[str, Any], opts: dict[str, Any], *, about: str, spec_tokens: int) -> list[Part]:
+        parts = [Part("request", "Task", run["request_text"], required=True)]
+        criteria = self.db.query("SELECT text FROM agent_criteria WHERE run_id=? ORDER BY seq", (run["id"],))
+        if criteria:
+            parts.append(
+                Part("criteria", "Acceptance criteria", "\n".join(f"- {r['text']}" for r in criteria), required=True)
+            )
+        if opts.get("restrictions"):
+            parts.append(
+                Part("restrictions", "Restrictions", "\n".join(f"- {x}" for x in opts["restrictions"]), required=True)
+            )
+        said = self.db.query(
+            "SELECT kind, text, answer FROM agent_notes WHERE run_id=? AND ((kind='question' AND answer!='') OR"
+            " (kind='decision' AND source='user' AND item_id IS NULL)) ORDER BY created_at",
+            (run["id"],),
+        )
+        if said:
+            parts.append(
+                Part(
+                    "answers",
+                    "What the user said later",
+                    "\n".join(
+                        f"- Question: {r['text']}\n  Answer: {r['answer']}"
+                        if r["kind"] == "question"
+                        else f"- {r['text']}"
+                        for r in said
+                    ),
+                    required=True,
+                )
+            )
+        if run["spec_text"]:
+            parts.append(self.spec_part(run, about, spec_tokens))
+        return parts
+
+    @staticmethod
+    def spec_part(run: dict[str, Any], about: str, tokens: int) -> Part:
+        """The specification, as much of it as ``tokens`` allow. It is required: if not even a short version fits, the run stops
+        instead of working without it. What is missing is named in the text and for the user."""
+        spec = specs.parse(run["spec_text"])
+        part: Part | None = None
+        for budget in dict.fromkeys((min(tokens, SPEC_LEAST), max(tokens, SPEC_LEAST))):
+            text, missing = specs.select(spec, about, budget)
+            names = "; ".join(t[:80] for t in missing[:20]) + (f"; {len(missing) - 20} more" if len(missing) > 20 else "")
+            body, _ = data_block("specification", text, f"not shown completely, missing: {names}" if missing else "")
+            part = Part(
+                "spec",
+                "Specification",
+                body,
+                ref="specification",
+                sha256=run["spec_sha256"],
+                mode="excerpt" if missing else "complete",
+                why=f"not shown: {names}" if missing else "",
+                required=True,
+                smaller=part if part is not None and part.text != body else None,
+            )
+        assert part is not None
+        return part
+
+    def refresh_memory(self, project_id: str) -> None:
+        """Entries that name a file are marked when that file is no longer the same."""
+
+        def hash_of(path: str) -> str | None:
+            try:
+                return self.ws.current_hash(project_id, path)
+            except (WorkspaceError, OSError):
+                return None
+
+        self.memory.refresh(project_id, hash_of)
+
+    def memories(self, run: dict[str, Any], about: str, tokens: int) -> list[Part]:
+        self.refresh_memory(run["project_id"])
+        rows = self.memory.select(run["project_id"], about, tokens)
+        if not rows:
+            return []
+        return [
+            Part(
+                "memory",
+                "Known about this project",
+                "\n".join(f"- {MEMORY_KINDS[r['kind']]}: {r['text']}" for r in rows),
+                rank=4,
+                why=f"{len(rows)} entries from the project memory",
+            )
+        ]
+
+    def file_part(
+        self,
+        run: dict[str, Any],
+        path: str,
+        *,
+        title: str,
+        why: str,
+        rank: int,
+        about: str = "",
+        lines: list[int] | None = None,
+        outline_only: bool = False,
+    ) -> Part | None:
+        pid = run["copy_id"]
+        text = self.text_of(pid, path)
+        if text is None:
+            return None
+        digest = sha256(text.encode())
+        body, hidden = data_block(path, text)
+        note = f"{hidden} secret-looking value(s) hidden" if hidden else ""
+        outline = self.repo.outline(pid, path)
+        small = (
+            Part(
+                "file",
+                title,
+                data_block(path, outline, "list of its definitions, not its text")[0],
+                path,
+                digest,
+                "outline",
+                why,
+                rank=rank,
+            )
+            if outline
+            else None
+        )
+        if outline_only:
+            return small
+        middle = self._excerpt(pid, path, redact(text)[0], about, lines or [])
+        if middle:
+            part = Part(
+                "file",
+                title,
+                data_block(path, middle, "excerpt")[0],
+                path,
+                digest,
+                "excerpt",
+                why,
+                rank=rank,
+                smaller=small,
+            )
+        return Part(
+            "file",
+            title,
+            body,
+            path,
+            digest,
+            "complete",
+            "; ".join(x for x in (why, note) if x),
+            rank=rank,
+            smaller=part if middle else small,
+        )
+
+    def _excerpt(self, pid: str, path: str, text: str, about: str, lines: list[int]) -> str:
+        """Imports, the definitions a task names, and what stands around given lines."""
+        words = set(re.findall(r"[A-Za-z_]\w{2,}", about))
+        ranges = [(n - 6, n + 6) for n in lines]
+        symbols = self.repo.symbols(pid, path)
+        for s in symbols:
+            if s["kind"] in ("function", "method") and (
+                s["name"] in words or any(s["line"] <= n <= s["end_line"] for n in lines)
+            ):
+                ranges.append((s["line"], s["end_line"]))
+            elif s["kind"] in ("class", "constant") and s["name"] in words:
+                ranges.append((s["line"], min(s["end_line"], s["line"] + 15)))
+            elif s["kind"] == "heading" and s["name"].lower() in about.lower():
+                ranges.append((s["line"], s["end_line"]))
+        if not ranges:
+            ranges = self._likely(text, symbols, about)
+        if not ranges:
+            return ""
+        first = next((s["line"] for s in symbols if s["kind"] in ("function", "class")), 15)
+        return excerpt(text, [(1, min(first, 40)), *ranges])[0]
+
+    @staticmethod
+    def _likely(text: str, symbols: list[dict[str, Any]], about: str) -> list[tuple[int, int]]:
+        """The definitions (or sections) of a file that share the most words with a task, the rare words of the file counting most."""
+        want, lines = stems(about), text.split("\n")
+        parts = [s for s in symbols if s["kind"] in ("function", "method", "heading")]
+        found = [
+            (s, stems(f"{s['name']} {s['doc']}") & want, stems("\n".join(lines[s["line"] - 1 : s["end_line"]])) & want)
+            for s in parts
+        ]
+        often: dict[str, int] = {}
+        for _, _, body in found:
+            for w in body:
+                often[w] = often.get(w, 0) + 1
+        scored = sorted(
+            ((sum((3 if w in name else 1) / often.get(w, 1) for w in name | body), -i) for i, (_, name, body) in enumerate(found)),
+            reverse=True,
+        )
+        out, room = [], EXCERPT_LINES
+        for score, i in scored[:6]:
+            s = parts[-i]
+            n = min(s["end_line"] - s["line"] + 1, room, 80)
+            if score < 0.5 or n < 1:
+                break
+            out.append((s["line"], s["line"] + n - 1))
+            room -= n
+        return out
+
+    def overview(self, run: dict[str, Any], ranked: list[str], limit: int = 120) -> Part | None:
+        files = self.repo.files(run["copy_id"])
+        if not files:
+            return Part("overview", "Project files", "(The project is empty.)", required=True)
+        order = {p: i for i, p in enumerate(ranked)}
+        shown = sorted(
+            files, key=lambda f: (order.get(f["path"], 10_000), f["role"] == "other", f["path"].count("/"), f["path"])
+        )[:limit]
+        text = "\n".join(
+            f"{f['path']} ({f['lines']} lines{', ' + f['role'] if f['role'] != 'source' else ''})"
+            for f in sorted(shown, key=lambda f: f["path"])
+        )
+        if len(files) > len(shown):
+            text += f"\n({len(files) - len(shown)} more files)"
+        return Part("overview", "Project files", text, rank=6, mode="outline")
+
+    # -- whole requests ----------------------------------------------------------------------------------------------
+    def for_plan(self, run: dict[str, Any], opts: dict[str, Any], room: int) -> list[Part]:
+        about = f"{run['title']}\n{run['request_text']}\n{run['spec_text'][:20_000]}"
+        graph = self.repo.graph(run["copy_id"])
+        named = [p for p in opts.get("files", []) if p in graph.role]
+        ranked = list(dict.fromkeys(named + [p for p, _, _ in graph.rank(about, 10)]))
+        parts = self.task(run, opts, about=about, spec_tokens=int(room * 0.45))
+        parts += self.memories(run, about, int(room * 0.08))
+        for i, p in enumerate(ranked[:8]):
+            part = self.file_part(
+                run,
+                p,
+                title="Files that are probably involved",
+                why="named by the user" if p in named else "ranked by the repository map",
+                rank=2 if i < 3 else 5,
+                about=about,
+                outline_only=i >= 3,
+            )
+            if part:
+                parts.append(part)
+        ov = self.overview(run, ranked)
+        if ov:
+            ov.rank = 1
+            parts.append(ov)
+        last = "Plan the task. Remember: only one JSON object."
+        rejected = self.db.query(
+            "SELECT text FROM agent_notes WHERE run_id=? AND kind='decision' AND source='user' AND status='plan'",
+            (run["id"],),
+        )
+        if rejected:
+            last = (
+                "Your earlier plan was not accepted. The user said:\n"
+                + "\n".join(f"- {r['text']}" for r in rejected)
+                + "\n\n"
+                + last
+            )
+        parts.append(Part("instruction", "Now", last, required=True))
+        return parts
+
+    def targets(self, run: dict[str, Any], item: dict[str, Any], graph: Graph) -> list[str]:
+        named = [p.strip("/") for p in loads(item["files_json"], [])]
+        out = [p for p in named if p in graph.role]
+        for d in named:
+            if d not in graph.role:
+                out += [p for p in graph.role if p.startswith(d + "/")][:6]
+        done = [
+            f["path"]
+            for r in self.db.query(
+                "SELECT p.files_json FROM patches p JOIN agent_approvals a ON a.subject_id=p.id WHERE a.item_id=? AND p.status='applied'",
+                (item["id"],),
+            )
+            for f in loads(r["files_json"], [])
+        ]
+        out += [p for p in done if p in graph.role]
+        if not out and not named:
+            out = [p for p, _, _ in graph.rank(f"{run['request_text']}\n{item['title']}\n{item['description']}", 3)]
+        return list(dict.fromkeys(out))
+
+    def for_work(
+        self,
+        run: dict[str, Any],
+        opts: dict[str, Any],
+        item: dict[str, Any],
+        room: int,
+        *,
+        result: testing.Result | None,
+        verdict: testing.Verdict | None,
+    ) -> tuple[list[Part], list[str]]:
+        """Parts for a change, and the files that are shown to be edited."""
+        about = f"{item['title']}\n{item['description']}\n{run['request_text']}"
+        graph = self.repo.graph(run["copy_id"])
+        targets = self.targets(run, item, graph)
+        where: dict[str, list[int]] = {}
+        made: list[str] = []
+        if result is not None:
+            for f in result.failures:
+                for m in re.finditer(r"([\w./-]+\.\w+)(?::|\", line )(\d+)", f"{f.where}\n{f.excerpt}"):
+                    p = m.group(1).removeprefix("/workspace/").removeprefix("./")
+                    if p in graph.role:
+                        where.setdefault(p, []).append(int(m.group(2)))
+            # A right test can fail because of an earlier step. An assertion does not name the file with the mistake.
+            tests = {p for p in (*targets, *where) if graph.role[p] == "test"}
+            made = [p for p in self._made(run, graph, tests) if p not in targets]
+            targets = list(dict.fromkeys(targets + [p for p in where if graph.role[p] != "test"] + made))
+            about += "\n" + "\n".join(f"{f.test} {f.message}" for f in result.failures[:5])
+        parts = self.task(run, opts, about=about, spec_tokens=int(room * 0.3))
+        parts += self.memories(run, about, int(room * 0.06))
+        shown: set[str] = set()
+        for i, p in enumerate(targets[:12]):
+            part = self.file_part(
+                run,
+                p,
+                title="Files",
+                why="part of this step, named in the test output"
+                if p in where
+                else "changed earlier in this run, used by the failing test"
+                if p in made
+                else "part of this step",
+                rank=1 if i < 4 else 2,
+                about=about,
+                lines=where.get(p),
+            )
+            if part:
+                parts.append(part)
+                shown.add(p)
+        tests = list(
+            dict.fromkeys(
+                [p for p in where if graph.role[p] == "test"] + [t for p in targets for t in graph.tests_for(p)]
+            )
+        )
+        for p in [t for t in tests if t not in shown][:4]:
+            part = self.file_part(
+                run,
+                p,
+                title="Files",
+                why="tests of these files",
+                rank=2 if p in where else 3,
+                about=about,
+                lines=where.get(p),
+            )
+            if part:
+                parts.append(part)
+                shown.add(p)
+        before = loads(item["depends_json"], [])  # a test needs to see what it tests, also while its file does not exist yet
+        near = [
+            p
+            for r in self.db.query("SELECT key, files_json FROM agent_items WHERE run_id=? ORDER BY seq", (run["id"],))
+            if r["key"] in before
+            for p in loads(r["files_json"], [])
+            if p in graph.role
+        ]
+        near += [p for p in self._changed(run) if p in graph.role]
+        near += [q for p in targets[:4] for q in sorted(graph.imports.get(p, set()) | graph.imported_by.get(p, set()))]
+        near += [p for p, _, _ in graph.rank(about, 6)]
+        spare = min(NEAR_TOKENS, room // 6)
+        lines = {f["path"]: f["lines"] for f in self.repo.files(run["copy_id"])}
+        for p in [q for q in dict.fromkeys(near) if q not in shown][:6]:
+            whole = lines.get(p, 0) <= SMALL_FILE_LINES and lines.get(p, 0) * 8 <= spare
+            part = self.file_part(
+                run,
+                p,
+                title="Other files, only to look at",
+                why="used by or similar to these files",
+                rank=5,
+                outline_only=not whole,
+            )
+            if part:
+                if whole:
+                    spare -= part.tokens
+                parts.append(part)
+                shown.add(p)
+        ov = self.overview(run, targets, 60)
+        if ov:
+            parts.append(ov)
+        done = self.db.query(
+            "SELECT seq, title, status FROM agent_items WHERE run_id=? AND seq<? ORDER BY seq",
+            (run["id"], item["seq"]),
+        )
+        if done:
+            parts.append(
+                Part(
+                    "progress",
+                    "Steps before this one",
+                    "\n".join(f"- {r['title']} ({r['status']})" for r in done),
+                    rank=4,
+                )
+            )
+        tried = self.db.query(
+            "SELECT text FROM agent_notes WHERE run_id=? AND item_id=? AND kind='failed_attempt' ORDER BY created_at DESC LIMIT 3",
+            (run["id"], item["id"]),
+        )
+        if tried:
+            parts.append(
+                Part(
+                    "attempts",
+                    "What was tried before and did not work",
+                    "\n".join(f"- {r['text']}" for r in reversed(tried)),
+                    rank=2,
+                )
+            )
+        if result is not None:
+            text = testing.digest(result, verdict, max_chars=max(1500, int(room * 0.3 * 4)))
+            body, _ = data_block("test output", text)
+            short, _ = data_block("test output", testing.digest(result, verdict, max_failures=1, max_chars=1200))
+            parts.append(
+                Part(
+                    "test_result",
+                    "Test result after your last change",
+                    body,
+                    rank=0,
+                    smaller=Part("test_result", "Test result after your last change", short, mode="excerpt", rank=0),
+                )
+            )
+        elif (now_failing := self.failing(run)) is not None:
+            text = testing.digest(now_failing, max_failures=3, max_chars=max(1200, int(room * 0.15 * 4)))
+            body, _ = data_block("test output", text)
+            title = "Tests that fail at the moment, before your change"
+            parts.append(Part("test_result", title, body, rank=3))
+        said = self.db.query(
+            "SELECT text FROM agent_notes WHERE run_id=? AND item_id=? AND kind='decision' AND source='user' ORDER BY created_at",
+            (run["id"], item["id"]),
+        )
+        n = self.db.scalar("SELECT COUNT(*) FROM agent_items WHERE run_id=?", (run["id"],))
+        step = f"Step {item['seq']} of {n}: {item['title']}\n\n{item['description']}".strip()
+        named = [p for p in loads(item["files_json"], []) if not p.endswith("/")]
+        if named and result is None:
+            step += "\n\nFiles of this step: " + ", ".join(
+                p if p in graph.role else f"{p} (does not exist yet)" for p in named[:12]
+            )
+            step += ". Leave files that stay as they are out of your answer."
+        if made:
+            step += (
+                f"\n\nThe mistake can be in the test or in {', '.join(made)}, which an earlier step changed. Compare both with the task:"
+                " if the test demands what the task says, leave the test as it is and correct the code."
+            )
+            last = self._patches(run)[:1]
+            if item["repairs"] > 1 and last and all(graph.role.get(p, "test") == "test" for p in last[0]):
+                step += f" Your last correction changed only tests and they still fail, so look for the mistake in {', '.join(made)} now."
+        if said:
+            step += "\n\nThe user looked at your earlier change and said:\n" + "\n".join(
+                f"- {r['text']}" for r in said
+            )
+        if result is not None and (lost := self._lost(run, result)):
+            parts.append(lost)
+        parts.append(Part("step", "Current step", step, required=True))
+        return parts, targets
+
+    def used_by(self, project_id: str, path: str, name: str) -> list[str]:
+        """Files that import this file and mention the name."""
+        users = self.repo.graph(project_id).imported_by.get(path, set())
+        return sorted({r["path"] for r in self.repo.references(project_id, name, 500) if r["path"] in users})
+
+    def _lost(self, run: dict[str, Any], result: testing.Result) -> Part | None:
+        """Definitions that this run removed and that the failing tests name. The files as they are now do not show what is missing."""
+        said = set(re.findall(r"\w+", "\n".join(f"{f.test} {f.message} {f.excerpt}" for f in result.failures[:10])[:20_000]))
+        found: list[str] = []
+        rows = self.db.query("SELECT path, content FROM agent_base_files WHERE run_id=? AND content IS NOT NULL AND sha256!='' ORDER BY path", (run["id"],))
+        for r in rows:
+            now = analyze(r["path"], self.text_of(run["copy_id"], r["path"]) or "")
+            there = {s.qualname for s in now.symbols}
+            lines = redact(r["content"])[0].split("\n")
+            gone = [s for s in analyze(r["path"], r["content"]).symbols if s.qualname not in there and s.name in said and s.kind in ("function", "class", "method")]
+            found += [f"{r['path']}, line {s.line}:\n" + "\n".join(lines[s.line - 1 : min(s.end_line, s.line + 59)]) for s in gone]
+        if not found:
+            return None
+        body, _ = data_block("original text", "\n\n".join(found[:4]))
+        return Part("removed", "Removed by an earlier change of this run, and still needed by the failing tests", body, rank=1)
+
+    def _changed(self, run: dict[str, Any]) -> list[str]:
+        """Files that this run changed, the last one first."""
+        return list(dict.fromkeys(p for files in self._patches(run) for p in files))
+
+    def _patches(self, run: dict[str, Any]) -> list[list[str]]:
+        rows = self.db.query("SELECT files_json FROM patches WHERE project_id=? AND status='applied' ORDER BY rowid DESC", (run["copy_id"],))
+        return [[f["path"] for f in loads(r["files_json"], [])] for r in rows]
+
+    def _made(self, run: dict[str, Any], graph: Graph, tests: set[str]) -> list[str]:
+        """Files other than tests that this run changed and that these tests use, directly or through other files."""
+        used, edge = set(tests), set(tests)
+        for _ in range(3):
+            edge = {q for p in edge for q in graph.imports.get(p, ())} - used
+            used |= edge
+        return [p for p in self._changed(run) if graph.role.get(p) not in (None, "test", "docs") and (p in used or tests & set(graph.tests_for(p)))][:4]
+
+    @staticmethod
+    def failing(run: dict[str, Any]) -> testing.Result | None:
+        """The last test run of this content if tests failed in it, otherwise the run before any change."""
+        result = loads(run["result_json"], {})
+        for stored in (result.get("last_result"), loads(run["baseline_json"], None)):
+            if stored:
+                r = testing.Result.from_dict(stored)
+                return r if r.failures else None
+        return None

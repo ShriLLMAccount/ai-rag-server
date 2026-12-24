@@ -24,6 +24,7 @@ import time
 from typing import Any
 
 from .. import privacy
+from ..aio import wait_for
 from ..core.redaction import is_secret_path, redact
 from ..db import Database, dumps, loads, new_id, now
 from ..providers.base import ChatRequest, GenerationParams, ProviderError, clean_usage, retry_delay
@@ -162,6 +163,7 @@ class Orchestrator:
         self._wake = asyncio.Event()
         self._running: dict[str, asyncio.Task[None]] = {}
         self._cancel: dict[str, asyncio.Event] = {}
+        self._loop_ref: asyncio.AbstractEventLoop | None = None
 
     # -- workflows -----------------------------------------------------------------------------
     def ensure_builtin(self, owner_id: str | None = None) -> str:
@@ -219,18 +221,20 @@ class Orchestrator:
 
     def create_run(self, owner_id: str, workflow_id: str, *, project_id: str | None, title: str,
                    target: dict[str, Any], instructions: str = "", budget: dict[str, Any] | None = None,
-                   classification: str | None = None) -> dict[str, Any]:
+                   classification: str | None = None, definition: dict[str, Any] | None = None) -> dict[str, Any]:
+        """``definition``: stages for this run only, in place of those stored with the workflow."""
         wf = self.db.one("SELECT * FROM workflows WHERE id = ? AND (owner_id = ? OR builtin = 1)",
                          (workflow_id, owner_id))
         if wf is None:
             raise WorkflowError("workflow not found", 404)
-        definition = validate_definition(loads(wf["definition_json"], {}))
+        definition = validate_definition(definition or loads(wf["definition_json"], {}))
         if budget:
             definition["budget"].update({k: v for k, v in budget.items() if k in definition["budget"]})
             definition = validate_definition(definition)
         cls = classification or "private"
         if project_id:
-            p = self.db.one("SELECT classification FROM projects WHERE id = ? AND owner_id = ?", (project_id, owner_id))
+            p = self.db.one("SELECT classification FROM projects WHERE id = ? AND owner_id = ? AND kind = 'user'",
+                            (project_id, owner_id))
             if p is None:
                 raise WorkflowError("project not found", 404)
             cls = privacy.most_restrictive([cls, p["classification"]])
@@ -314,8 +318,9 @@ class Orchestrator:
         self.get_run(owner_id, run_id)
         self.db.execute("UPDATE workflow_runs SET cancel_requested = 1, updated_at = ? WHERE id = ?", (now(), run_id))
         ev = self._cancel.get(run_id)
-        if ev:
-            ev.set()
+        if ev and self._loop_ref is not None:  # called in a worker thread; the event belongs to the loop
+            with contextlib.suppress(RuntimeError):  # the loop has ended, and the review with it
+                self._loop_ref.call_soon_threadsafe(ev.set)
         r = self.db.one("SELECT status FROM workflow_runs WHERE id = ?", (run_id,))
         if r and r["status"] in ("pending", "paused", "budget_exhausted"):
             self._finish(run_id, "cancelled", None)
@@ -367,7 +372,7 @@ class Orchestrator:
                 log.exception("orchestrator loop error")
             self._wake.clear()
             with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(self._wake.wait(), timeout=5)
+                await wait_for(self._wake.wait(), timeout=5)
 
     async def run_to_completion(self, run_id: str) -> None:
         """Drive a run in the foreground (tests / CLI)."""
@@ -405,6 +410,7 @@ class Orchestrator:
             c.execute("UPDATE workflow_runs SET usage_json=?, updated_at=? WHERE id=?", (dumps(u), now(), run_id))
 
     async def _drive(self, run_id: str) -> None:
+        self._loop_ref = asyncio.get_running_loop()
         cancel = self._cancel.setdefault(run_id, asyncio.Event())
         try:
             run = self.db.one("SELECT * FROM workflow_runs WHERE id = ?", (run_id,))
@@ -511,6 +517,10 @@ class Orchestrator:
         self.db.execute("UPDATE workflow_steps SET status='running', started_at=?, attempts=attempts+1,"
                         " prompt_hash=? WHERE id=?", (now(), prompt_hash, step["id"]))
         try:
+            # The project may have become stricter since the run was created; it never becomes less strict for this run.
+            now_cls = self.db.scalar("SELECT p.classification FROM workflow_runs r JOIN projects p ON p.id=r.project_id"
+                                     " WHERE r.id=?", (run_id,))
+            classification = privacy.most_restrictive([classification, now_cls])
             cands = self.providers.route(classification, RoutingPolicy(provider_id=step["provider_id"],
                                                                       model=step["model"]))
             cand = cands[0]
@@ -522,7 +532,7 @@ class Orchestrator:
                               params=GenerationParams(max_tokens=2048, temperature=0.1),
                               classification=classification, request_id=step["id"])
             remaining = max(30.0, budget["max_runtime_s"] - (now() - started))
-            text, use = await asyncio.wait_for(self.providers.complete(cand, req, cancel), timeout=remaining)
+            text, use = await wait_for(self.providers.complete(cand, req, cancel), timeout=remaining)
             self._bump_usage(run_id, use)
         except (ProviderError, RoutingError, TimeoutError) as exc:
             msg = getattr(exc, "message", None) or type(exc).__name__
@@ -541,7 +551,7 @@ class Orchestrator:
                     self.db.execute("UPDATE workflow_steps SET status='pending', error=? WHERE id=?",
                                     (msg[:500], step["id"]))
                     with contextlib.suppress(TimeoutError):
-                        await asyncio.wait_for(cancel.wait(), timeout=delay)
+                        await wait_for(cancel.wait(), timeout=delay)
                     if not cancel.is_set():
                         return await self._run_step(run_id, {**step}, inp, classification, budget, started, cancel)
             self.db.execute("UPDATE workflow_steps SET status='failed', error=?, finished_at=? WHERE id=?",

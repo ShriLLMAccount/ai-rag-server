@@ -2,7 +2,7 @@
 ("cheques are not"), "neither ... nor", an exception, words of a neighbouring sentence, former values, how often.
 
 First run, before any correction for them: 14 of the 92 wrong statements were shown (19 with the code before), 14 of the 92
-right ones withheld (16). Two wrong ones still are, see ``STILL_SHOWN``; three right ones are confirmed but not taken for an
+right ones withheld (16). Two wrong ones still were in RC4, see ``SHOWN_IN_RC4``; three right ones are confirmed but not taken for an
 answer to the question (``test_grounding.py`` covers that decision).
 """
 
@@ -382,9 +382,10 @@ RIGHT: dict[str, list[tuple[str, str]]] = {
         ("Is water damage covered?", "No, damage caused by water jets is not covered."),
     ],
 }
-# "Students half of that" and a number that is part of a name written in small letters are not understood.
-STILL_SHOWN = [("club.md", "What do students pay?", "Students pay 60 euros a year."),
-               ("garden.md", "Which plot is free?", "Plot 12 is free from March.")]
+# "Students half of that" and a number that is part of a name written in small letters: expected failures in RC4, corrected in
+# RC5 (more of the kind in test_grounding_rc5.py).
+SHOWN_IN_RC4 = [("club.md", "What do students pay?", "Students pay 60 euros a year."),
+                ("garden.md", "Which plot is free?", "Plot 12 is free from March.")]
 
 
 def shown(name: str, question: str, statement: str) -> bool:
@@ -402,7 +403,6 @@ def test_a_right_statement_is_shown(name: str, question: str, statement: str) ->
     assert shown(name, question, statement)
 
 
-@pytest.mark.xfail(reason="known gap, see docs/rc4/KNOWN_LIMITATIONS.md", strict=True)
-@pytest.mark.parametrize(("name", "question", "statement"), STILL_SHOWN)
-def test_known_gaps(name: str, question: str, statement: str) -> None:
+@pytest.mark.parametrize(("name", "question", "statement"), SHOWN_IN_RC4)
+def test_the_known_gaps_of_rc4_are_closed(name: str, question: str, statement: str) -> None:
     assert not shown(name, question, statement)

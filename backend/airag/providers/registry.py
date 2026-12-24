@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import privacy
+from ..aio import wait_for
 from ..config import is_valid_secret_ref
 from ..db import Database, dumps, loads, now
 from .base import (
@@ -302,7 +303,7 @@ class ProviderRegistry:
             a.healthy, a.detail = False, "disabled"
             return a
         try:
-            hs: HealthStatus = await asyncio.wait_for(p.health(), timeout=15)
+            hs: HealthStatus = await wait_for(p.health(), timeout=15)
         except (TimeoutError, ProviderError, Exception) as exc:
             hs = HealthStatus(ok=False, detail=f"health check failed: {type(exc).__name__}")
         a.healthy, a.detail, a.latency_ms, a.last_check = hs.ok, hs.detail, hs.latency_ms, time.time()
@@ -445,7 +446,7 @@ class ProviderRegistry:
             self.get(provider_id)
             sem = self._semaphores.setdefault(provider_id, asyncio.Semaphore(2))
         try:
-            acquire = asyncio.wait_for(sem.acquire(), timeout=timeout_s)
+            acquire = wait_for(sem.acquire(), timeout=timeout_s)
             await (or_cancelled(acquire, cancel) if cancel is not None else acquire)
         except TimeoutError as exc:
             raise ProviderError(ErrorCode.CAPACITY, "provider concurrency limit reached",
@@ -456,8 +457,10 @@ class ProviderRegistry:
             sem.release()
 
     async def complete(self, candidate: Candidate, req: ChatRequest, cancel: asyncio.Event | None = None,
-                       on_delta: Callable[[str], None] | None = None) -> tuple[str, dict[str, Any]]:
-        """Non-streaming helper built on stream_chat (used by orchestration)."""
+                       on_delta: Callable[[str], None] | None = None, info: dict[str, Any] | None = None) -> tuple[str, dict[str, Any]]:
+        """Non-streaming helper built on stream_chat (used by orchestration and agents).
+
+        ``info``, if given, receives ``finish_reason`` ("length": the answer was cut off)."""
         cancel = cancel or asyncio.Event()
         parts: list[str] = []
         usage: dict[str, Any] = {}
@@ -472,6 +475,8 @@ class ProviderRegistry:
                             on_delta(ev.text)
                     elif ev.type == "usage" and ev.usage:
                         usage = ev.usage
+                    elif ev.type == "done" and info is not None:
+                        info["finish_reason"] = ev.finish_reason or ""
         except ProviderError as exc:
             self.record_result(candidate.provider.id, False, error=exc, latency_ms=(time.monotonic() - t0) * 1000)
             raise

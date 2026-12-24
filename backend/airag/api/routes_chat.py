@@ -76,7 +76,7 @@ def _clean_project_settings(s: dict[str, Any]) -> dict[str, Any]:
 @router.get("/projects")
 def list_projects(request: Request, user: User = Depends(current_user)) -> list[dict]:
     ctx = get_ctx(request)
-    rows = ctx.db.query("SELECT * FROM projects WHERE owner_id = ? ORDER BY updated_at DESC", (user.id,))
+    rows = ctx.db.query("SELECT * FROM projects WHERE owner_id = ? AND kind = 'user' ORDER BY updated_at DESC", (user.id,))
     out = []
     for r in rows:
         d = dict(r)
@@ -143,6 +143,7 @@ def delete_project(project_id: str, request: Request, user: User = Depends(curre
     ctx = get_ctx(request)
     owned_project(ctx, user.id, project_id)
     files = ctx.db.query("SELECT storage_name FROM files WHERE project_id = ?", (project_id,))
+    ctx.agent.remove_project_runs(project_id)
     ctx.db.execute("DELETE FROM projects WHERE id = ?", (project_id,))
     for f in files:
         (ctx.settings.uploads_dir / f["storage_name"]).unlink(missing_ok=True)
@@ -214,6 +215,8 @@ def list_conversations(request: Request, project_id: str | None = None, mode: st
     if mode:
         sql += " AND mode = ?"
         params.append(mode)
+    else:
+        sql += " AND mode != 'agent'"   # carries the notebook jobs of an agent run, shown there
     rows = ctx.db.query(sql + " ORDER BY updated_at DESC LIMIT 500", params)
     return [_conv_out(r) for r in rows]
 

@@ -128,14 +128,7 @@ class WorkspaceService:
             elif not create and not safefs.exists(root, rel):
                 raise WorkspaceError("file not found", 404)
             self._check_quota(root, len(data))
-            mode = 0o644
-            try:
-                st = safefs.lstat(root, rel)
-                if st.st_mode & stat.S_IXUSR:
-                    mode = 0o755
-            except FileNotFoundError:
-                pass
-            safefs.write_file(root, rel, data, mode=mode)
+            safefs.write_file(root, rel, data)
         except PathError as exc:
             raise WorkspaceError(str(exc)) from exc
         return {"path": rel, "size": len(data), "sha256": sha256(data)}

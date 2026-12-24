@@ -1,0 +1,69 @@
++++
+id = "dev-09-failing-test-roman"
+category = "failing test"
+kind = "bug"
+request = "`tests/test_roman.py` fails. Correct the code so that it passes; the test is right."
+scope = ["numerals/roman.py"]
++++
+=== project/numerals/__init__.py
+=== project/numerals/roman.py
+"""Roman numerals from 1 to 3999."""
+
+VALUES = [(1000, "M"), (500, "D"), (100, "C"), (50, "L"), (10, "X"), (5, "V"), (1, "I")]
+
+
+def to_roman(number):
+    if not 1 <= number <= 3999:
+        raise ValueError("only 1 to 3999")
+    out = ""
+    for value, letter in VALUES:
+        while number >= value:
+            out += letter
+            number -= value
+    return out
+=== project/tests/test_roman.py
+import pytest
+
+from numerals.roman import to_roman
+
+
+@pytest.mark.parametrize(("number", "text"), [(1, "I"), (3, "III"), (8, "VIII"), (4, "IV"), (9, "IX"), (40, "XL"), (1994, "MCMXCIV")])
+def test_numbers(number, text):
+    assert to_roman(number) == text
+
+
+def test_limits():
+    with pytest.raises(ValueError):
+        to_roman(0)
+=== hidden/test_accept.py
+import pytest
+
+from numerals.roman import to_roman
+
+
+@pytest.mark.parametrize(("number", "text"), [
+    (4, "IV"), (9, "IX"), (14, "XIV"), (40, "XL"), (90, "XC"), (400, "CD"), (444, "CDXLIV"), (900, "CM"), (3999, "MMMCMXCIX"), (2025, "MMXXV")])
+def test_numbers(number, text):
+    assert to_roman(number) == text
+
+
+def test_limits():
+    for n in (0, -1, 4000):
+        with pytest.raises(ValueError):
+            to_roman(n)
+=== solution/numerals/roman.py
+"""Roman numerals from 1 to 3999."""
+
+VALUES = [(1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"), (90, "XC"), (50, "L"), (40, "XL"), (10, "X"), (9, "IX"),
+          (5, "V"), (4, "IV"), (1, "I")]
+
+
+def to_roman(number):
+    if not 1 <= number <= 3999:
+        raise ValueError("only 1 to 3999")
+    out = ""
+    for value, letter in VALUES:
+        while number >= value:
+            out += letter
+            number -= value
+    return out

@@ -76,7 +76,7 @@ def admin_user(session: Session = Depends(current_session)) -> Any:
 
 
 def owned_project(ctx: AppContext, user_id: str, project_id: str) -> dict[str, Any]:
-    r = ctx.db.one("SELECT * FROM projects WHERE id = ? AND owner_id = ?", (project_id, user_id))
+    r = ctx.db.one("SELECT * FROM projects WHERE id = ? AND owner_id = ? AND kind = 'user'", (project_id, user_id))
     if r is None:
         # 404 (not 403) so project IDs of other users cannot be probed.
         raise HTTPException(status_code=404, detail="project not found")

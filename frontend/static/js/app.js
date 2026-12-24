@@ -5,6 +5,7 @@ import { clear, errorToast, h, modal, toast } from "./ui.js";
 const routes = {
   chat: () => import("./chat.js"),
   code: () => import("./code.js"),
+  agent: () => import("./agent.js"),
   reviews: () => import("./reviews.js"),
   admin: () => import("./admin.js"),
 };
@@ -81,6 +82,31 @@ export async function refreshProjects() {
   return state.projects;
 }
 
+/** How many agent runs wait for a decision, shown in the navigation on every page. */
+export async function refreshAgentBadge() {
+  const el = document.getElementById("agent-waiting");
+  try {
+    const n = (await get("/api/agent/waiting")).waiting;
+    el.hidden = !n;
+    el.textContent = String(n);
+    el.title = `${n} run(s) wait for you`;
+  } catch { el.hidden = true; }
+}
+
+const THEMES = ["", "light", "dark"];
+function themeButton() {
+  const btn = document.getElementById("btn-theme");
+  const root = document.documentElement;
+  const show = () => { btn.textContent = `Theme: ${root.dataset.theme || "auto"}`; };
+  btn.addEventListener("click", () => {
+    const next = THEMES[(THEMES.indexOf(root.dataset.theme || "") + 1) % THEMES.length];
+    if (next) root.dataset.theme = next; else delete root.dataset.theme;
+    try { localStorage.setItem("theme", next); } catch { /* not kept */ }
+    show();
+  });
+  show();
+}
+
 let navigation = 0;
 
 /** Show the view the address names. Navigations may overlap: the newest one wins, and an older one that is still waiting
@@ -127,6 +153,7 @@ function start() {
   document.getElementById("whoami").textContent = state.user.username + (state.user.is_admin ? " (admin)" : "");
   for (const a of document.querySelectorAll("[data-admin-only]")) a.hidden = !state.user.is_admin;
   refreshProviders();
+  refreshAgentBadge();
   route();
 }
 
@@ -158,7 +185,9 @@ function init() {
     enter();
   });
   document.getElementById("btn-password").addEventListener("click", changePassword);
+  themeButton();
   setInterval(() => { if (state.user) refreshProviders(); }, 60_000);
+  setInterval(() => { if (state.user && !document.hidden) refreshAgentBadge(); }, 20_000);
   enter();
 }
 
