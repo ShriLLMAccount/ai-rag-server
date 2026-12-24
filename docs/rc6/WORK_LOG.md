@@ -99,3 +99,16 @@ The container was restarted at 11:04 UTC. No file was lost; the measurement with
 * The review of the benchmark (group C) changed how results are counted before any number was published. Two of the defects favoured RC6, two handicapped it or the
   single request. Files of results that were made before are not used.
 * CI: `3065715` and `9e8f7f3` failed because a helper was collected as a test and because the page did not yet send what the server had begun to demand; corrected in `187e42d`.
+
+## 2026-12-24, 14:10 UTC: first tasks with the coding model
+
+Qwen3-Coder 30B-A3B (Q2_K), RC6 at `2e53ec7`, development tasks d-01, d-03, d-05 (chosen by number): none solved; 1 of 11 hidden requirements met. RC6 called none of the three finished: "failed", "failed", "partly".
+
+* **12 of 13 refused answers were usable** and failed only because of the marks around the files (`FILE: <<<FILE path`, `<<<<<<< FILE path`, `>>>>>>>`, a code fence as the end) or because the model gave a corrected version
+  of a file in the same answer. The reader understands them now (`c0d9799`), with a note next to the change. d-01 and d-03 had ended because of this.
+* The model repeated a block of six lines 17 times with the server's standard settings. The server now uses the settings that the maker recommends, for every version that is compared.
+* In d-05 five of the seven tests that the model wrote pass without the change, so they show nothing. RC6 says so for each of these points.
+* RC5 on the development tasks was stopped after 26 minutes in its first task. The time is better used for the final comparison; the development tasks serve to find weaknesses in RC6.
+* CI of `5416f4d` failed in one browser walk: tests that should be stopped were over too quickly on the slow runner. The walk got more time (`5cc495c`, all five jobs green).
+* Token measurement repeated with the present version: [CONTEXT_EFFICIENCY.md](CONTEXT_EFFICIENCY.md). The mean saving is 25 % and not 38 % as before the review, because the corrected reader of the task finds more points and
+  two tasks now get the strategy *thorough*.
