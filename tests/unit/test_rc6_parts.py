@@ -84,8 +84,9 @@ def _dev_tasks() -> list:
 
 
 def test_the_points_that_people_marked_in_the_development_tasks_are_found() -> None:
-    """Every requirement of the benchmark lies in rows that count as requirements, not as explanations."""
-    missed = []
+    """Every requirement of the benchmark lies in rows that count as requirements, not as explanations, and a row does not hold half of the task:
+    one row with everything would find every passage and separate nothing."""
+    missed, coarse = [], []
     for t in _dev_tasks():
         h = t.head
         rows = extract(h["request"], h.get("spec", ""), h.get("criteria", []), [], h["kind"])
@@ -94,8 +95,13 @@ def test_the_points_that_people_marked_in_the_development_tasks_are_found() -> N
             words = re.sub(r"\W+", " ", q["quote"]).strip()
             if words not in counted and q["quote"] not in h.get("answer", ""):
                 missed.append((t.id, q["quote"]))
+        for r in rows:
+            row = re.sub(r"\W+", " ", r.quote).strip()
+            if (n := sum(re.sub(r"\W+", " ", q["quote"]).strip() in row for q in h["requirement"])) > 3:
+                coarse.append((t.id, n, r.quote[:80]))
     total = sum(len(t.head["requirement"]) for t in _dev_tasks())
     assert len(missed) <= total * 0.05, missed
+    assert coarse == []
 
 
 # ---- tests that a model wrote ------------------------------------------------------------------------------------------------

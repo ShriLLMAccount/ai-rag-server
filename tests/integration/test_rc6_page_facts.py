@@ -40,11 +40,26 @@ async def test_another_strategy_can_be_chosen_when_the_plan_is_shown(h: Harness)
 
 
 async def test_the_limits_and_the_privacy_of_a_run_do_not_depend_on_its_strategy(h: Harness) -> None:
-    h.model(TESTS)
+    """At the start, after the strategy was applied, and at the end. (How many corrections are made is the only limit that a strategy lowers.)"""
+
+    def limits(run: dict) -> tuple:
+        return run["budget"], run["classification"], run["options"]["roles"]
+
     seen = []
     for name in ("quick", "standard", "thorough"):
-        run = new(h, strategy=name)
-        seen.append((run["budget"], run["classification"], run["options"]["roles"]))
+        h.model(TESTS, RIGHT, name=name)
+        run = new(h, strategy=name, plan="never", roles={"default": {"provider_id": name}})
+        first = limits(run)
+        run = await h.settle(run)
+        assert run["strategy"]["name"] == name
+        planned = limits(run)
+        for _ in range(8):
+            if run["state"] in ("COMPLETED", "FAILED", "BLOCKED"):
+                break
+            run = await h.go(run, **({"command": COMMAND} if run["approval"]["kind"] == "plan" else {} if run["approval"]["kind"] == "final" else RUN))
+        assert run["usage"]["requests"] >= 1
+        assert first[:2] == planned[:2] == limits(run)[:2]
+        seen.append(first[:2])
     assert seen[0] == seen[1] == seen[2]
 
 

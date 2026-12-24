@@ -64,6 +64,7 @@ WRONG = {
     "felled_has_a_next_day": ("if last is None or not tree.is_standing:", "if last is None:"),
     "felled_is_due": ("if not tree.is_standing:\n        return False", "if not tree.is_standing:\n        return True"),
     "never_inspected": ("if last is None:\n        return True", "if last is None:\n        return False"),
+    "never_inspected_stops": ("if last is None or not tree.is_standing:", "if not tree.is_standing:"),
     "one_day_late": ("<= today", "< today"),
 }
 
@@ -122,7 +123,7 @@ def test_r3_weekend(results):
     assert results["right"] == 0 and results["weekend"] != 0
 
 
-@pytest.mark.parametrize("name", ["felled_has_a_next_day", "felled_is_due", "never_inspected"])
+@pytest.mark.parametrize("name", ["felled_has_a_next_day", "felled_is_due", "never_inspected", "never_inspected_stops"])
 def test_r4_felled_or_never_inspected(results, name):
     assert results["right"] == 0 and results[name] != 0
 

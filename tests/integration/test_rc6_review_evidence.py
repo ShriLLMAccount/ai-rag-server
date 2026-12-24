@@ -12,7 +12,7 @@ import pytest
 from airag.agent import examples
 from airag.agent.requirements import extract
 from fixtures.agent_harness import CALC, Harness
-from integration.test_rc6_flow import COMMAND, RUN, change, point, states
+from integration.test_rc6_flow import BODY, COMMAND, RUN, TASK, TESTS, change, point, states
 
 GOOD = {**CALC, "tests/test_prices.py": "from calc.prices import total\n\n\ndef test_total():\n    assert total([1, 2]) == 3\n"}
 SUM = "    return sum(prices)\n"
@@ -257,3 +257,16 @@ async def test_reading_a_long_task_does_not_hold_up_other_writes(h: Harness, mon
     h.model("none")
     h.create(h.project(GOOD), "Do it.")
     assert seen == [False]
+
+
+# ---- C-9 -----------------------------------------------------------------------------------------------------------------------------------
+async def test_every_requirement_met_but_an_old_test_broken_is_failed(h: Harness) -> None:
+    """Each requirement has its own passing test, and yet the change breaks a test that passed before."""
+    breaks = change(BODY).replace("EDIT>>>", f"<<<<<<< SEARCH\n{SUM}=======\n    return sum(prices) + 1\n>>>>>>> REPLACE\nEDIT>>>", 1)
+    h.model(TESTS, breaks, breaks, breaks)
+    run = await h.settle(h.create(h.project(GOOD), TASK.replace("- Do not change `total`.\n", ""), strategy="standard", plan="auto", acceptance_tests="always", add_tests=True, budget={"max_repairs": 0}))
+    run = await h.go(await h.go(await h.go(run, command=COMMAND), **RUN), **RUN)
+    if run["state"] == "BLOCKED":  # the button "keep the change although the tests fail"
+        run = await h.settle(h.agent.resume(h.user, run["id"], action="accept"))
+    assert set(states(run).values()) == {"verified"}, states(run)
+    assert run["completion"]["level"] == "failed" and "The tests did not pass" in run["completion"]["text"]
