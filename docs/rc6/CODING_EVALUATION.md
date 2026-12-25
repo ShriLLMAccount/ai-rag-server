@@ -51,6 +51,31 @@ comparisons are made, the p-values are not corrected for that.
 **Weak points of this method.** The tasks are small and tidy, and were written by contexts of the same AI system as the agent. The script approves tests and changes that a careful person would refuse. One run for
 each task: with a temperature of 0.1 to 0.4 the results still vary. Few tasks give wide intervals.
 
+## How the result is judged
+
+*Written on 25 December, 09:20 UTC, with 34 of 51 runs finished and before any of them was opened.*
+
+**Which tasks.** The 17 held-out tasks with an even number, with gpt-oss 20B: RC5, RC6 (strategy "automatic") and the single request. All of them are reported, whatever comes out. If an error of the program ends a run, it counts as not solved
+and is listed.
+
+**Three main numbers, RC6 against RC5:**
+
+1. **Solved** tasks. With them: requirements fulfilled.
+2. **Wrong claims:** results that are wrong although the application says "the tests pass". For RC6 also wrong results that it calls "verified", as a whole and for single points.
+3. **Input tokens**, as counted by the model server. The goal was 30 % fewer without fewer solved tasks.
+
+Everything else (output tokens, requests, time, corrections, unnecessary files) is only described.
+
+**When it counts as better.** Only if the exact test gives p < 0.05, or the 95 % interval for the tokens excludes "no difference". Otherwise this page says "no difference shown", also if RC6 has the higher count.
+17 tasks are few: the exact test can only reach p < 0.05 if the versions differ on at least six tasks, and with six all must point the same way. A real but moderate improvement will probably not be provable.
+
+**What favours RC6 and will be said next to the numbers:**
+
+* gpt-oss needs its tools declared. RC5 then declares all 12 in every request of a working step, by our estimate about 1,250 tokens. RC6 declares only those that make sense in the step, 3 to 8 of them, about 460 to 890 tokens.
+  The token comparison is therefore also given without these declarations, as an estimate.
+* RC6 reads answers in a slightly wrong form that RC5 refuses. That was improved with the answers of this same model on the development tasks.
+* The script that replaces the person says yes to everything, also if RC6 asks to leave out a test that cannot work.
+
 ## Development tasks: what a real model does
 
 **These are not results of the final version.** Each run was used to improve RC6, and the version changed in between. Nine of the 18 development tasks were tried with gpt-oss 20B; the table shows the newest try of each. "Commit" is the

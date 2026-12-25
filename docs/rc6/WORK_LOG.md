@@ -238,3 +238,7 @@ RC6 at `45b1070`, d-17: the file with the mistake is now in the first request. T
 
 * 7 of 51 runs are finished after 2 hours 40 minutes, no errors. Large tasks take up to 55 minutes for one variant, so the whole takes longer than the 10 to 13 hours that were expected.
 * The script that runs it is now part of the repository, [`scripts/coding_compare.sh`](../../scripts/coding_compare.sh), and the unseen results so far are saved in `results/coding/heldout-running/`. [HANDOFF.md](HANDOFF.md) says how to go on in a new container.
+
+## 2026-12-25, 09:25 UTC: how the result is judged, fixed before looking
+
+34 of 51 runs are finished, none was opened. [CODING_EVALUATION.md](CODING_EVALUATION.md#how-the-result-is-judged) now says which numbers count, when RC6 may be called better, and what favours it in this comparison.
