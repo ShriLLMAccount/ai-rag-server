@@ -8,7 +8,7 @@ All notable changes to this project are documented here. The format follows
 Sixth release candidate, built on the exact RC5 commit `fc962ef`. Focus: does the finished change do what the task asked for, and how does anybody know? Evidence and
 limits: `docs/rc6/`. **Not production-ready.**
 
-**Measurements with real models against RC5 are still running**; until they are finished: `docs/rc6/CURRENT_STATE.md`.
+**In the first comparison with a real model RC6 was not better than RC5** (3 against 5 of 17 unseen tasks solved, which can be chance). The cause was corrected; a second comparison is not finished. `docs/rc6/CODING_EVALUATION.md`.
 
 ### Added
 - **Every point of a task is listed and followed to the end.** Sentences, list entries and acceptance criteria become stored requirements with their own words. No model

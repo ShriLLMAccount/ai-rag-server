@@ -1,6 +1,7 @@
 # Does the change do what was asked for?
 
-**In short.** The measurements are running; this page states the method first and gets its numbers when they are finished.
+**In short.** In the first comparison on unseen tasks RC6 was **not** better than RC5: 3 against 5 of 17 tasks solved, which can be chance, and as many wrong claims. The reason was found: tests that the model wrote from the task were
+mostly wrong themselves, and RC6 trusted them. That was corrected. A second comparison on 17 other unseen tasks is running.
 
 Real local inference on a processor, invented tasks, real test runs in the Docker sandbox. No external provider, no large model and no real project was measured.
 
@@ -75,6 +76,63 @@ Everything else (output tokens, requests, time, corrections, unnecessary files) 
   The token comparison is therefore also given without these declarations, as an estimate.
 * RC6 reads answers in a slightly wrong form that RC5 refuses. That was improved with the answers of this same model on the development tasks.
 * The script that replaces the person says yes to everything, also if RC6 asks to leave out a test that cannot work.
+
+## First comparison: RC6 was not better
+
+17 held-out tasks (even numbers), gpt-oss 20B, commit `6ab5415` against RC5. 51 runs, none ended with an error of the program. One run was cut off by a restart of the container and started again from the beginning (h-26, RC5).
+
+| | RC5 | RC6 `6ab5415` | single request |
+|---|---|---|---|
+| **solved** | **5 of 17** (13 to 53 %) | **3 of 17** (6 to 41 %) | **3 of 17** (6 to 41 %) |
+| wrong, or nothing that can be used | 11 and 1 | 14 and 0 | 11 and 3 |
+| requirements met | 55 of 88 | 57 of 88 | 55 of 88 |
+| says "the tests pass", but is wrong | 3 of 7 | 4 of 7 | says nothing |
+| calls the whole "verified", but it is wrong | not available | 1 of 1 | not available |
+| calls a single requirement "verified", but it is not met | not available | 9 of 36 that can be checked | not available |
+| wrong only because of a test that the run added | 0 | 3 | 0 |
+| input tokens, mean | 33,033 | 28,833 | 2,948 |
+| output tokens, mean | 4,984 | 5,768 | 653 |
+| requests, mean | 7.5 | 7.5 | 1.0 |
+| minutes, mean | 26.8 | 32.1 | 3.9 |
+
+* **Solved: no difference shown.** RC6 solved one task that RC5 did not, and three the other way round (p = 0.62).
+* **Wrong claims: not fewer.** 3 of 7 against 4 of 7.
+* **Input tokens: 87 % of RC5** (73 to 106 %), so neither the goal of 30 % fewer nor any saving is shown.
+* The single request solved as many tasks as RC6 with a tenth of the tokens. It never says whether its change is right.
+
+### Why
+
+Every version that the program had during these runs was judged afterwards with the hidden tests (requirements met, in the order of the changes; bold: everything right).
+
+| Task | RC5 | RC6 |
+|---|---|---|
+| h-02 | **4/4** | **4/4**, but a wrong test stayed in the project |
+| h-04 | 5/6, 3/6 | **6/6**, but wrong tests stayed |
+| h-08 | 4/6, 1/6 | **6/6**, then 4/6, 2/6, 4/6 |
+| h-16 | 3/5 | 4/5, then **5/5** |
+| h-20 | 1/6, then 5/6; own tests wrong | 3/6, then 1/6 |
+| h-26 | 4/5, then **5/5** | **5/5**, but wrong tests stayed |
+| h-28 | 3/7, 0/7, then 6/7; own tests wrong | 3/7, 1/7, 4/7, 0/7 |
+| h-34 | up to **6/6** in five steps, then own tests wrong and 5/6 | 5/6, then 4/6 |
+
+* **The first change of RC6 was completely right in 6 tasks, its final result only in 3.** What came after the first change did more harm than good.
+* **The tests from the task were the reason.** 55 of them failed right after the change; with the prepared solution as the program, 44 of those fail as well, so they are wrong themselves. RC6 corrected the program until it fitted them, or kept them.
+* RC5 writes its tests after the change and spoils results with them, too. What helped both versions were failing tests that the *project* already had.
+* In h-10 the model said twice that the task lacks detail. RC6 asked again until it invented a value.
+
+The changes that followed are described in [ACCEPTANCE_VERIFICATION.md](ACCEPTANCE_VERIFICATION.md#if-an-approved-test-fails). They were made with the knowledge of these 17 tasks, so these no longer count as unseen: the corrected version is
+measured on the 17 others.
+
+### Can a model tell who is wrong?
+
+Recorded failures of tests from the task, each with the task, the old program and the test up to the failing line; expectation and result hidden. The model works out the value, the application compares.
+
+| | confirmed | not confirmed |
+|---|---|---|
+| test is right (16) | 15 | 1 |
+| test is wrong (51) | 24 | 27 |
+
+A question for a verdict ("test or program?") failed: the model calculated the right value and still blamed the program. The 51 wrong tests include some that are right in the line that fails and wrong only later.
 
 ## Development tasks: what a real model does
 

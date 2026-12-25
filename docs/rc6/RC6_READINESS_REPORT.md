@@ -6,7 +6,11 @@ outside this project has audited it.
 
 ## 1. Executive summary
 
-**Pending: the final comparison is running.** Known already: all parts are implemented and tested; a perfect model has to read about a quarter fewer tokens than with RC5; speed and memory are practically the same as in RC5.
+**Not shown to be better than RC5 at solving tasks.** In the first comparison on 17 unseen tasks with a real local model (gpt-oss 20B), RC6 solved 3 and RC5 5 (p = 0.62, can be chance). RC6 made as many wrong claims "the tests pass" (4 of 7 against 3 of 7) and needed
+13 % fewer input tokens (interval: 27 % fewer to 6 % more), not the 30 % that were the goal. The main cause was found: the model's own tests from the task were mostly wrong, and RC6 corrected right programs until they fitted these tests. That was changed.
+*Interim state:* the second comparison, on 17 other unseen tasks with the corrected version, is not finished; its results belong here.
+
+What does work: every requirement of a task is listed (85 of 88 recognised) and followed to the end, all parts are implemented and tested, a perfect model has to read about a quarter fewer tokens than with RC5, and speed and memory are practically the same.
 
 ## How to read the evidence words
 
@@ -30,7 +34,7 @@ outside this project has audited it.
 | Tests | written after the change by a model that has seen it | written from the task before the change, run without it first |
 | What a finished run says | "tests passed on exactly this content" | the same, and for every requirement what shows it; the weakest required point decides |
 | Effort | the same steps for every task | quick, standard, thorough; chosen by what can be counted, with the reason |
-| After a failure | the output goes back to the model | the kind of failure is found first; a correction that makes it worse is taken back; a doubtful test is compared with the task |
+| After a failure | the output goes back to the model | the kind of failure is found first; a correction that makes it worse is taken back; a failing test from the task has to be confirmed blind before it counts |
 | Large projects | list of files until the space is used up | folders with counts, named files |
 | Memory | decisions, commands, conventions | also your decisions in a run and points that tests showed; use is counted |
 | Tests in the repository | 1,845 | 2,258 |
@@ -55,7 +59,7 @@ else gets a weaker word: "implemented, not shown", "its test also passes without
 
 ## 6. What a finished run says
 
-`verified`, `look`, `partial`, `unverified`, `failed` or `empty`, decided by the weakest required point. What the model says about its work is shown as a claim, not used as evidence. **Pending: the final comparison is running.**
+`verified`, `look`, `partial`, `unverified`, `failed` or `empty`, decided by the weakest required point. What the model says about its work is shown as a claim, not used as evidence. *Implemented; unit, integration and browser tested; real-model tested:* in the first comparison RC6 called one of 17 results `verified`, and it was wrong; of 36 single verified points that can be checked, 9 were not met. So with a model of this size "verified" is a hint, not a proof.
 
 ## 7. Adaptive execution
 
@@ -64,7 +68,7 @@ of the run. *Implemented; integration tested; real-model tested with the automat
 
 ## 8. Context and tokens
 
-With a perfect stand-in for the model, the 18 development tasks need 4,284 tokens on average instead of 5,707 in RC5 (25 % fewer), and 3,104 instead of 5,008 for the task in the middle (38 % fewer); 15 of 18 tasks need fewer. These are estimates of the application, the same for both versions. The target of 30 % is reached for the task in the middle, not on average. Real models: **Pending: the final comparison is running.** [CONTEXT_EFFICIENCY.md](CONTEXT_EFFICIENCY.md)
+With a perfect stand-in for the model, the 18 development tasks need 4,284 tokens on average instead of 5,707 in RC5 (25 % fewer), and 3,104 instead of 5,008 for the task in the middle (38 % fewer); 15 of 18 tasks need fewer. These are estimates of the application, the same for both versions. The target of 30 % is reached for the task in the middle, not on average. With a real model in the first comparison: 28,833 instead of 33,033 input tokens for each task (87 %, interval 73 to 106 %), so no saving is shown. [CONTEXT_EFFICIENCY.md](CONTEXT_EFFICIENCY.md)
 
 ## 9. Understanding a repository
 
@@ -74,7 +78,8 @@ for 8 of 12 tasks. *Integration tested, simulated.* Real projects of this size w
 ## 10. Diagnosis and correction
 
 Failures are sorted without a model: something broken that worked, missing name, wrong value, mistake in the test itself, something missing in the sandbox, unknown. The answer depends on the kind; the number of corrections is limited; a
-correction that makes more tests fail is taken back. *Implemented; unit and integration tested; real-model tested.* **Pending: the final comparison is running.**
+correction that makes more tests fail, breaks a test of the project or gets no further is taken back. A failing test that a model wrote from the task has to be confirmed first: its value is worked out again without seeing it, otherwise a person decides about the test.
+*Implemented; unit, integration and browser tested; real-model tested.* In the first comparison, before that rule existed, corrections did more harm than good: the first change was right in 6 of 17 tasks, the final result in 3.
 
 ## 11. Several models
 
@@ -97,7 +102,16 @@ the same model, limits and server. [CODING_EVALUATION.md](CODING_EVALUATION.md) 
 
 ## 15. Results with real models
 
-**Pending: the final comparison is running.** Method and development runs: [CODING_EVALUATION.md](CODING_EVALUATION.md).
+First comparison, 17 unseen tasks, gpt-oss 20B on 4 processor cores (version `6ab5415`, before the correction of section 10):
+
+| | RC5 | RC6 | single request |
+|---|---|---|---|
+| solved | 5 of 17 | 3 of 17 | 3 of 17 |
+| requirements met | 55 of 88 | 57 of 88 | 55 of 88 |
+| wrong, but says "the tests pass" | 3 of 7 | 4 of 7 | says nothing |
+| input tokens, mean | 33,033 | 28,833 | 2,948 |
+
+The second comparison, with the corrected version, is not finished. Method, causes and development runs: [CODING_EVALUATION.md](CODING_EVALUATION.md).
 
 ## 16. Performance
 
@@ -136,7 +150,7 @@ The full list is in [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md). The most impor
 ## 21. Decisions for the owner
 
 1. **Open the pull request?** The text is ready in [PULL_REQUEST_DRAFT.md](PULL_REQUEST_DRAFT.md): a draft from `claude/practical-einstein-e6w4x2` into the RC5 branch `claude/stoic-lamport-7bolsc`. It is not opened without your word.
-2. **Which model for real work?** **Pending: the final comparison is running.**
+2. **Which model for real work?** The strongest model that was measured (gpt-oss 20B) solves about a fifth to a third of small tasks completely, with any version. That is not enough to rely on; read every change. A larger model was not measured.
 3. **Try it on one of your own projects**, on a copy, before RC7. Nothing here replaces that.
 
 ## 22. Deferred

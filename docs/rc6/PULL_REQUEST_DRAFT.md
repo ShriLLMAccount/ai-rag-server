@@ -23,7 +23,8 @@ Everything still needs your approval: plan, tests, change, each command, result.
 
 ## Results (real local models, invented tasks)
 
-**Pending: the final comparison is running.** It is described in `docs/rc6/CODING_EVALUATION.md`.
+**Not better than RC5 in the first comparison.** 17 unseen tasks, gpt-oss 20B: RC6 solved 3, RC5 5, a single request 3; requirements met 57, 55 and 55 of 88; wrong results that say "tests pass" 4 and 3. The cause (wrong tests that the model wrote itself) was corrected afterwards.
+The second comparison on 17 other unseen tasks is not finished yet.
 
 Details: `docs/rc6/CODING_EVALUATION.md`, `docs/rc6/CONTEXT_EFFICIENCY.md`.
 
