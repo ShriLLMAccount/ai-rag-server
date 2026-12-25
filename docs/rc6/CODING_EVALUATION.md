@@ -31,6 +31,9 @@ the same script with the same model, server, window (12,000 tokens), limit for a
 | Granite 4.1 3B, `Q4_K_M` | 2.1 GB, about 6 to 8 tokens per second | the small model, the same file as in the measurements of RC5 |
 | Qwen3-Coder 30B-A3B, `Q2_K` | 11.3 GB, 3 to 7 tokens per second | only development tasks. We compressed it ourselves from 32 GB so that it fits, and it loses too much by that |
 
+Both compared models are public files from Docker Hub, checked against the checksum of the registry (`scripts/fetch_oci_model.py`): `ai/gpt-oss:20B-MXFP4`, SHA-256 `be37a636aca0fc1aae0d32325f82f6b4d21495f06823b5fbc1898ae0303e9935`, and
+`ai/granite4.1:3b-q4_K_M`, SHA-256 `ac08a622126e1feec0e3ae6b08505c8ecdd90d9d4002f07ac8820fd6169eb979`.
+
 The strong model was changed from Qwen3-Coder to gpt-oss after three development tasks and before any held-out task.
 
 | Word | Meaning |

@@ -1,0 +1,19 @@
+{
+ "data": "rc6",
+ "split": "heldout",
+ "mode": "agent",
+ "model": "gpt-oss",
+ "label": "gpt-oss 20B MXFP4 (reasoning low)",
+ "context": 12000,
+ "answer": 3000,
+ "repairs": 2,
+ "max_requests": 16,
+ "task_minutes": 240,
+ "model_config": "{\"native_tools\": true}",
+ "one_step": false,
+ "strategy": "auto",
+ "options": "{}",
+ "retry": false,
+ "no_ping": false,
+ "app": "6ab5415"
+}

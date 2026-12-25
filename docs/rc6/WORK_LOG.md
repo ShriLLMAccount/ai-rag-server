@@ -233,3 +233,8 @@ RC6 at `45b1070`, d-17: the file with the mistake is now in the first request. T
   for unknown names even if the new one has none. Now 123 ms (median of three rounds, old and corrected alternately); the rest is what the new checks cost.
 * **From RC5 to RC6:** RC5 itself wrote a backup with 200 runs; RC6 verified, restored, migrated (0.1 s) and started it. RC5 refuses a database of RC6 with a clear message.
 * **Frozen.** From here on, no change to the agent until the comparison on the held-out tasks is finished. Even numbers first, for each task RC5, RC6 and the single request, in changing order, answers unseen until the end.
+
+## 2026-12-25, 02:50 UTC: the comparison can be continued elsewhere
+
+* 7 of 51 runs are finished after 2 hours 40 minutes, no errors. Large tasks take up to 55 minutes for one variant, so the whole takes longer than the 10 to 13 hours that were expected.
+* The script that runs it is now part of the repository, [`scripts/coding_compare.sh`](../../scripts/coding_compare.sh), and the unseen results so far are saved in `results/coding/heldout-running/`. [HANDOFF.md](HANDOFF.md) says how to go on in a new container.
