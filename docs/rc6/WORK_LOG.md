@@ -301,3 +301,10 @@ by me after a minute and starts again from the beginning.
 * A mistake of mine on the way: a new helper had the name of an existing one, so a run without usable tests asked the model again until its limit. The existing tests noticed it at once.
 * **Complete tests on this machine:** Python 3.11 2,312 and Python 3.12 2,313 passed (one test was added in between), each with 9 skipped and 2 expected failures. Python 3.13: 2,311 passed, 1 failed because it expected an old, misleading
   name of a state; it was adapted and passes. Docker sandbox 18 passed, all five browser walks passed.
+
+## 2026-12-25, 23:02 UTC: the question measured again; a restart
+
+* **The blind question with the final rules, on recorded failures of known tasks:** 15 of 16 right tests confirmed, 37 of 54 wrong ones recognised, 5 could not be asked about. The same model answers differently from time to time (with the
+  version before, 29 of 42 wrong tests of the held-out part, now 25 of 41), so a difference of a few cases says nothing. All answers: `results/coding/blind-question.json`.
+* The container was restarted at 22:20 UTC. No file was lost; Docker and the model server had to be started again. RC5's run of h-09 had been paused by my test runs, so its time was worthless: it was stopped unseen and will be repeated from the beginning.
+* The unseen results of the second comparison are saved in the repository from now on (`results/coding/heldout2-running/`), so a lost container costs one run at most.

@@ -125,14 +125,17 @@ measured on the 17 others.
 
 ### Can a model tell who is wrong?
 
-Recorded failures of tests from the task, each with the task, the old program and the test up to the failing line; expectation and result hidden. The model works out the value, the application compares.
+Recorded failures of tests from the task, each with the task, the old program and the test up to the failing line. The model works out the value without seeing expectation or result, and the application compares (37 of 70 questions). If the line ended with an error, or shows its value in a condition, nothing can be hidden: the question is whether it can work at all (33).
 
-| | confirmed | not confirmed |
-|---|---|---|
-| test is right (16) | 15 | 1 |
-| test is wrong (51) | 24 | 27 |
+| | confirmed | not confirmed | cannot be asked |
+|---|---|---|---|
+| test is right (17) | 15 | 1 | 1 |
+| test is wrong (58) | 17 | 37 | 4 |
 
-A question for a verdict ("test or program?") failed: the model calculated the right value and still blamed the program. The 51 wrong tests include some that are right in the line that fails and wrong only later.
+Version `8ccd7bd`, gpt-oss 20B, each question once; every answer is in [results/coding/blind-question.json](results/coding/blind-question.json). The first version of the question recognised 27 of 51 wrong tests. The model does not answer the same way each time:
+with the version before, 29 of 42 wrong tests of the held-out tasks were recognised, with this one 25 of 41. These are the tasks on which the method was developed, so on new ones it can be worse.
+
+A question for a verdict ("test or program?") failed: the model calculated the right value and still blamed the program. The wrong tests include some that are right in the line that fails and wrong only later.
 
 ## Development tasks: what a real model does
 
