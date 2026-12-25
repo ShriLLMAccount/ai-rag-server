@@ -242,3 +242,10 @@ RC6 at `45b1070`, d-17: the file with the mistake is now in the first request. T
 ## 2026-12-25, 09:25 UTC: how the result is judged, fixed before looking
 
 34 of 51 runs are finished, none was opened. [CODING_EVALUATION.md](CODING_EVALUATION.md#how-the-result-is-judged) now says which numbers count, when RC6 may be called better, and what favours it in this comparison.
+
+## 2026-12-25, 11:00 UTC: container restarted, comparison continued
+
+* **The container was restarted at about 10:40 UTC.** All 36 finished runs (12 complete tasks) were on the disk. The run that was going on, h-26 with RC5, was cut off without a result and started again from the beginning, with the same
+  settings and the same model server. No other run was repeated.
+* **Found on the way and corrected:** every start of the server left two empty folders of the Git service in the temporary directory; RC5 does that too. They now go when the server ends. Checked with a real server and both ways to
+  stop it, and with a new test. This is outside the agent; the comparison goes on with the frozen version `6ab5415`.

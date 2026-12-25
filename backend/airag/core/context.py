@@ -91,6 +91,8 @@ class AppContext:
         await self.providers.aclose()
         if self.sandbox is not None and hasattr(self.sandbox, "aclose"):
             await self.sandbox.aclose()
+        if self.git is not None:
+            self.git.close()
         self.db.close()
 
 

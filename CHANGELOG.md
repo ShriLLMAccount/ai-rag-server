@@ -39,7 +39,7 @@ limits: `docs/rc6/`. **Not production-ready.**
 ### Fixed
 - 73 findings of five separate-context reviewers in RC6 itself and its benchmark, 6 of them critical, corrected with regression tests (`docs/rc6/ENGINEERING_REVIEW.md`).
 - Defects that RC5 has as well: a request could be larger than the model's window after several files were read; content could end its own data block; a plan was not tried again with
-  less when the provider refused the length; the tokens of native tools were not counted.
+  less when the provider refused the length; the tokens of native tools were not counted; every start of the server left two empty folders in the system's temporary directory.
 
 ## 0.1.0rc5 (coding agent)
 

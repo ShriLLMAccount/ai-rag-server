@@ -147,3 +147,11 @@ def test_git_token_never_in_model_context_or_sandbox_env(ctx) -> None:
         assert all(not e.startswith("AIRAG_") for e in body.get("Env", []))
     finally:
         del os.environ["AIRAG_GITHUB_TOKEN"]
+
+
+def test_the_folders_for_git_go_with_the_server(ctx) -> None:
+    folders = [Path(ctx.git._home), Path(ctx.git._template)]
+    assert all(f.is_dir() for f in folders)
+    ctx.git.close()
+    ctx.git.close()  # a second time does no harm
+    assert not any(f.exists() for f in folders)

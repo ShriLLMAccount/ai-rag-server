@@ -56,7 +56,7 @@ each task: with a temperature of 0.1 to 0.4 the results still vary. Few tasks gi
 *Written on 25 December, 09:20 UTC, with 34 of 51 runs finished and before any of them was opened.*
 
 **Which tasks.** The 17 held-out tasks with an even number, with gpt-oss 20B: RC5, RC6 (strategy "automatic") and the single request. All of them are reported, whatever comes out. If an error of the program ends a run, it counts as not solved
-and is listed.
+and is listed. A run that is cut off from outside is started again from the beginning and is also listed.
 
 **Three main numbers, RC6 against RC5:**
 
