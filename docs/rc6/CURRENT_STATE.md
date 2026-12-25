@@ -1,6 +1,6 @@
 # RC6 at a glance
 
-**Now:** in the first comparison with RC5, RC6 was **not better**: on 17 unseen tasks with a real model it solved 3, RC5 solved 5 (this can be chance, p = 0.62). The main cause is found and corrected; the corrected version is being tried. State of 25 December, 22:30 UTC. **Owner needed:** no.
+**Now:** in the first comparison with RC5, RC6 was **not better**: on 17 unseen tasks with a real model it solved 3, RC5 solved 5 (this can be chance, p = 0.62). The main cause is found and corrected; the corrected version is being tried. State of 25 December, 22:12 UTC. **Owner needed:** no.
 
 | | |
 |---|---|

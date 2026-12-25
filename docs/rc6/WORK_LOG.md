@@ -292,7 +292,7 @@ by me after a minute and starts again from the beginning.
   an email address; the text was changed and the test passes. Docker sandbox 18 passed. Browser: four walks passed at once, the fifth after its expected sentence was adapted to the new wording.
 * Run next to the model server, some tests fail at their time limits: the model takes all four processors. The numbers above were measured while it was paused.
 
-## 2026-12-25, 22:30 UTC: second look at the correction
+## 2026-12-25, 22:12 UTC: second look at the correction
 
 * The reviewer repeated its scenarios with `af45c1e`: the 19 faults are gone. **It found 13 more in ordinary situations, 3 of them critical:** a loop whose failing pass the output does not name was confirmed as a whole; after an
   answer that could not be read, the old question confirmed a wrong test; a person who said that their own test is wrong achieved nothing. All corrected with tests: [ENGINEERING_REVIEW.md](ENGINEERING_REVIEW.md), F-17 to F-29.
