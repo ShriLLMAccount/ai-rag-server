@@ -36,7 +36,7 @@ Back up first: migration 0007 cannot be undone, and RC5 refuses to open the upgr
 
 * Python 3.11, 3.12 and 3.13: 2,224 tests passed on each; Docker sandbox 18; browser five walks. GitHub Actions: all five jobs passed.
 * A data directory and a backup written by RC5 were opened with RC6.
-* Five reviewers with separate contexts found 73 defects in this branch; all were corrected with tests. That is not an independent audit.
+* Six reviewers with separate contexts found 105 defects in this branch, 12 of them critical; all were corrected with tests. That is not an independent audit.
 
 ## Please look at
 

@@ -40,7 +40,7 @@ limits: `docs/rc6/`. **Not production-ready.**
 - Migration 0007 is forward-only: make a backup before the upgrade. Runs that RC5 started can be finished; they have no list of requirements. Nothing has to be indexed again.
 
 ### Fixed
-- 73 findings of five separate-context reviewers in RC6 itself and its benchmark, 6 of them critical, corrected with regression tests (`docs/rc6/ENGINEERING_REVIEW.md`).
+- 105 findings of six separate-context reviewers in RC6 itself and its benchmark, 12 of them critical, corrected with regression tests (`docs/rc6/ENGINEERING_REVIEW.md`).
 - Defects that RC5 has as well: a request could be larger than the model's window after several files were read; content could end its own data block; a plan was not tried again with
   less when the provider refused the length; the tokens of native tools were not counted; every start of the server left two empty folders in the system's temporary directory.
 
