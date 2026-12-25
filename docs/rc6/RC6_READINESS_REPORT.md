@@ -1,0 +1,161 @@
+# RC6 readiness report
+
+**Status: experimental release candidate (`0.1.0rc6`), not production-ready.** Built with substantial AI assistance. RC6 is about one question: *can the application take a detailed task and produce a
+correct, tested, reviewable change with affordable models, and does it say honestly when it did not?* No external provider, GPU, notebook service, real project of a user or physical machine was used, and nobody
+outside this project has audited it.
+
+## 1. Executive summary
+
+**Pending: the final comparison is running.** Known already: all parts are implemented and tested; a perfect model has to read about a quarter fewer tokens than with RC5; speed and memory are practically the same as in RC5.
+
+## How to read the evidence words
+
+| Word | Meaning here |
+|---|---|
+| designed | described, no code |
+| implemented | code exists |
+| unit tested, integration tested | automatic tests in one process or with servers on the same machine |
+| simulated | a scripted model answers; says nothing about real models |
+| browser tested | the real page in headless Chromium, with a scripted model |
+| container tested | real Docker containers in the development container and on GitHub's machines |
+| real-model tested | a real model file, run by llama.cpp in the development container |
+| external provider, physical hardware | **never used** |
+| unverified | exists, but was not run in the way it is meant to be used |
+
+## 2. RC5 and RC6 compared
+
+| | RC5 `fc962ef` | RC6 |
+|---|---|---|
+| The points of a task | text in the request; a point that the plan forgot was not visible | a stored list with the original words, followed to the end |
+| Tests | written after the change by a model that has seen it | written from the task before the change, run without it first |
+| What a finished run says | "tests passed on exactly this content" | the same, and for every requirement what shows it; the weakest required point decides |
+| Effort | the same steps for every task | quick, standard, thorough; chosen by what can be counted, with the reason |
+| After a failure | the output goes back to the model | the kind of failure is found first; a correction that makes it worse is taken back; a doubtful test is compared with the task |
+| Large projects | list of files until the space is used up | folders with counts, named files |
+| Memory | decisions, commands, conventions | also your decisions in a run and points that tests showed; use is counted |
+| Tests in the repository | 1,845 | 2,258 |
+
+## 3. Requirements traceability
+
+Every sentence, list entry and acceptance criterion becomes a row with its own words, a type and a priority. No model takes part, so none can leave one out. You can correct, add, answer, waive or confirm rows;
+changed wording makes old evidence invalid. Details: [REQUIREMENTS_TRACEABILITY.md](REQUIREMENTS_TRACEABILITY.md).
+*Implemented; unit, integration and browser tested; real-model tested.*
+
+## 4. Acceptance tests
+
+One request asks a model for tests. It contains the task and the code *before* the change, neither plan nor change. The tests are checked without a model (assertions, unknown names, values that are not in the task,
+points without a test), you approve them next to the words they check, and they run without the change. Literal examples in the task become tests without a model.
+*Implemented; unit, integration and browser tested; real-model tested, Python projects only.* What real models wrote: a strongly compressed Qwen3-Coder wrote 114 tests for 17 development tasks: 53 were right, 35 passed without the change (they prove nothing, and RC6 says so), 26 were wrong. So looking at the tests before you approve them matters.
+
+## 5. How a requirement is verified
+
+A point is verified only by a test that you approved, that failed without the change and passes with exactly these files; by a look-up in the difference for restrictions that can be looked up; or by you. Everything
+else gets a weaker word: "implemented, not shown", "its test also passes without the change", "please look at it". [ACCEPTANCE_VERIFICATION.md](ACCEPTANCE_VERIFICATION.md)
+*Implemented; unit and integration tested; container tested.*
+
+## 6. What a finished run says
+
+`verified`, `look`, `partial`, `unverified`, `failed` or `empty`, decided by the weakest required point. What the model says about its work is shown as a claim, not used as evidence. **Pending: the final comparison is running.**
+
+## 7. Adaptive execution
+
+Quick, standard and thorough differ in effort (a plan, who writes tests, a last look), never in limits, approvals or privacy. The choice is explained and can be changed. A failure can raise the effort within the limits
+of the run. *Implemented; integration tested; real-model tested with the automatic choice.* With a perfect model, *quick* needs 61 % fewer tokens than RC5, *standard* 33 % fewer, *thorough* 37 % more. Whether more effort gives better results with real models was not measured.
+
+## 8. Context and tokens
+
+With a perfect stand-in for the model, the 18 development tasks need 4,284 tokens on average instead of 5,707 in RC5 (25 % fewer), and 3,104 instead of 5,008 for the task in the middle (38 % fewer); 15 of 18 tasks need fewer. These are estimates of the application, the same for both versions. The target of 30 % is reached for the task in the middle, not on average. Real models: **Pending: the final comparison is running.** [CONTEXT_EFFICIENCY.md](CONTEXT_EFFICIENCY.md)
+
+## 9. Understanding a repository
+
+For generated projects of up to 500 files the right file could be found from the request in every case (RC5: 6 of 10 at 100 files and none at 500, if the task uses other words than the program). With 2,000 files it was among the first ten
+for 8 of 12 tasks. *Integration tested, simulated.* Real projects of this size were not tried.
+
+## 10. Diagnosis and correction
+
+Failures are sorted without a model: something broken that worked, missing name, wrong value, mistake in the test itself, something missing in the sandbox, unknown. The answer depends on the kind; the number of corrections is limited; a
+correction that makes more tests fail is taken back. *Implemented; unit and integration tested; real-model tested.* **Pending: the final comparison is running.**
+
+## 11. Several models
+
+Each role (planner, author of the tests, author of the change, correction, review) can have its own model. The result says whether tests and change come from the same model, from models of one family, or from different ones; models of
+one family are not called independent. Nothing is chosen or replaced automatically. *Implemented; integration tested with scripted models. Runs with two real models in one task were not measured.*
+
+## 12. Project memory
+
+Your decisions in a run and points that tests showed are stored after the change was taken over, with their origin and the files they belong to. They become invalid when these files change. *Implemented; integration tested. Whether memory improves later runs
+was not measured with real models.*
+
+## 13. Page
+
+Requirements with their evidence, tests to approve, the chosen strategy, the completion level and what is still open; light and dark, usable on a phone. *Browser tested with five walks, scripted model.*
+
+## 14. Evaluation method
+
+66 new invented tasks with hidden tests for each of their 315 requirements: 18 for development, 14 for validation, 34 held out and frozen before any variant of RC6 was measured. The same script measures RC5, RC6 and a single request with
+the same model, limits and server. [CODING_EVALUATION.md](CODING_EVALUATION.md) names its weak points, among them one line and one file name of a held-out task that were seen during development.
+
+## 15. Results with real models
+
+**Pending: the final comparison is running.** Method and development runs: [CODING_EVALUATION.md](CODING_EVALUATION.md).
+
+## 16. Performance
+
+Start (0.7 s), search and chat are as fast as in RC5; the server needs 82 instead of 81 MB. Points and evidence cost milliseconds. The check of a change to a file of 5,000 lines takes 123 instead of 48 ms. *Measured in a cloud container, not on the target laptop.* [PERFORMANCE_RESULTS.md](PERFORMANCE_RESULTS.md)
+
+## 17. Findings of the engineering review
+
+Five separate contexts of the same AI system read the difference to RC5: 73 findings, 6 of them critical. All were corrected, each with a test. The critical ones would have made RC6 say "verified" without reason. This is **not** an external audit, and
+the reviewers did not look at the corrections. [ENGINEERING_REVIEW.md](ENGINEERING_REVIEW.md)
+
+## 18. Automated tests
+
+| Run | Result |
+|---|---|
+| Python 3.11, 3.12 and 3.13, complete, without containers | 2,224 passed on each version, 9 skipped (they need a provider or a model file), 2 expected failures (known gaps of RC5) |
+| with real Docker containers | 18 passed |
+| browser, headless Chromium | all five walks passed |
+| lint, notebooks, secret scan, 66 benchmark tasks | clean |
+
+Commit `6426e6b`, in the development container. Details: [../TEST_RESULTS.md](../TEST_RESULTS.md).
+
+## 19. GitHub Actions
+
+All five jobs passed for `6426e6b`: tests on Python 3.12 with the sandbox, tests on 3.11, browser, application image, secret scan with dependency audit. No job needs a secret or a provider. The state of the last commit is on the page of the branch.
+
+## 20. Limitations
+
+The full list is in [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md). The most important ones:
+
+* "Verified" is as good as the tests that you approve. A test with a wrong expected value proves the wrong thing.
+* What the task does not say is not in the table.
+* The same model often writes tests and change, and can misunderstand the task twice in the same way.
+* Tests before the change exist for Python only. Documentation, wording and appearance are never verified by the application.
+* The measurements used small and strongly compressed models, invented tasks and a script that approves everything.
+
+## 21. Decisions for the owner
+
+1. **Open the pull request?** The text is ready in [PULL_REQUEST_DRAFT.md](PULL_REQUEST_DRAFT.md): a draft from `claude/practical-einstein-e6w4x2` into the RC5 branch `claude/stoic-lamport-7bolsc`. It is not opened without your word.
+2. **Which model for real work?** **Pending: the final comparison is running.**
+3. **Try it on one of your own projects**, on a copy, before RC7. Nothing here replaces that.
+
+## 22. Deferred
+
+* Tests before the change for other languages than Python.
+* Measured benefit of memory, of two different models in one task, and of a second opinion on tests.
+* A model that judges whether an assertion is strong enough. Tests that change the program on purpose and see whether a test notices would be a way without a model.
+* Larger models, external providers and the target laptop: RC7.
+
+## 23. Upgrade and compatibility
+
+* **Back up first.** Migration 0007 cannot be undone; RC5 does not open an upgraded database.
+* No new dependency, no required setting, nothing has to be indexed again. Projects, providers, chats, runs and memory of RC5 stay. A run that RC5 started can be finished; it has no list of requirements, and nothing is claimed about one.
+* Checked with a data directory written by RC5's own code (`tests/integration/test_rc6_migration.py`) and with a backup of 200 runs made by RC5: verified, restored, migrated in 0.1 s, started. RC5 refuses a database of RC6 with a clear message.
+* New runs use the automatic strategy. *Standard* without tests from the task comes closest to RC5.
+
+## 24. Priorities for RC7
+
+1. Installation and one complete run on the target laptop, with a model that fits its graphics card.
+2. One real project, one real specification, a person who reads the change: does the table of requirements help?
+3. Backup, restore and update as a routine; access from other devices without a public address.
+4. Then the deferred points of section 22, in the order of what the real project shows.

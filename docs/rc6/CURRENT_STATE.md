@@ -9,7 +9,7 @@
 | In progress | the final comparison: held-out tasks with a real model (gpt-oss 20B, local), each with RC5, RC6 and a single request to the model. About 10 to 13 hours. No results are looked at before the end |
 | Known from development | the model solved 3 of 9 development tasks (newest version tried on each). None of the wrong results was called "verified" as a whole, but four of them were shown as "partly verified" or "not verified" although all visible tests passed |
 | Finished numbers | a perfect model has to read a quarter fewer tokens than with RC5 (38 % fewer for the task in the middle): [CONTEXT_EFFICIENCY.md](CONTEXT_EFFICIENCY.md). Start, memory and search are as fast as in RC5 |
-| Still to do | results of the comparison, readiness report, text for a pull request |
+| Still to do | results of the comparison, and with them the open parts of the [readiness report](RC6_READINESS_REPORT.md) and of the text for a pull request |
 | Last successful check | all five jobs of GitHub Actions for `6426e6b` |
 | Blockers | none. Real models are slow here (5 to 35 minutes for a task on 4 CPU cores), so comparisons use subsets that are fixed beforehand |
 | Next action | when the comparison is finished: write its results into [CODING_EVALUATION.md](CODING_EVALUATION.md), then the readiness report |
