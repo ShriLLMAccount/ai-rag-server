@@ -1,6 +1,6 @@
 # RC6 at a glance
 
-**Now:** RC6 is written, reviewed and frozen; the final comparison with RC5 is running. State of 25 December, 11:00 UTC. **Owner needed:** no.
+**Now:** RC6 is written, reviewed and frozen; the final comparison with RC5 is running. State of 25 December, 10:50 UTC. **Owner needed:** no.
 
 | | |
 |---|---|

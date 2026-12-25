@@ -243,7 +243,7 @@ RC6 at `45b1070`, d-17: the file with the mistake is now in the first request. T
 
 34 of 51 runs are finished, none was opened. [CODING_EVALUATION.md](CODING_EVALUATION.md#how-the-result-is-judged) now says which numbers count, when RC6 may be called better, and what favours it in this comparison.
 
-## 2026-12-25, 11:00 UTC: container restarted, comparison continued
+## 2026-12-25, 10:50 UTC: container restarted, comparison continued
 
 * **The container was restarted at about 10:40 UTC.** All 36 finished runs (12 complete tasks) were on the disk. The run that was going on, h-26 with RC5, was cut off without a result and started again from the beginning, with the same
   settings and the same model server. No other run was repeated.
