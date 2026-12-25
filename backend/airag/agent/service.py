@@ -1073,10 +1073,10 @@ class AgentService:
             with self.db.tx() as c:
                 self._close(a, False, user_id, note)
                 self.patches.reject(copy, pid, user_id)
-                if note:
-                    self._say(run, note, item_id=item["id"])
+                if note:  # said about a test before the change, it is meant for whoever writes the change
+                    self._say(run, note, item_id=None if item["role"] == "acceptance_author" else item["id"])
                 for f in self._patch_files(copy, pid):  # a person has looked at them: they count as right
-                    self.engine.evidence.mark_rechecked(run["id"], f["path"], set(data.get("renewed") or []), clear=True)
+                    self.engine.evidence.mark_given(run["id"], f["path"], set(data.get("renewed") or []), "person")
                 if item["role"] != "acceptance_author":  # there is a change already, and it has to make them pass
                     if self.engine.may_correct(run, item, "the tests stay as they are"):
                         c.execute("UPDATE agent_items SET repairs=repairs+1, status='active', updated_at=? WHERE id=?", (now(), item["id"]))
@@ -1221,8 +1221,8 @@ class AgentService:
                 revs=now_ if p in data.get("own", []) else revs,  # what a person wrote now is for the wording of now
                 renewed=renewed,
             )
-            if mine := data.get("own_tests", {}).get(p):
-                self.engine.evidence.mark_own(run["id"], p, set(mine))
+            self.engine.evidence.mark_given(run["id"], p, set(data.get("examples") or []), "example")
+            self.engine.evidence.mark_given(run["id"], p, set(data.get("own_tests", {}).get(p, [])), "person")
         self.engine.evidence.refresh_named(run["id"], lambda path: self.briefing.text_of(run["copy_id"], path))
 
     def _decide_execution(

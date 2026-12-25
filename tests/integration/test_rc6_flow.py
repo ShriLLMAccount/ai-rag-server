@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
 from typing import Any
 
@@ -10,6 +12,7 @@ import pytest
 from airag.agent.engine import MAX_TURNS
 from airag.agent.service import AgentError
 from airag.agent.states import State as S
+from airag.core.context import build_context
 from fixtures.agent_harness import Harness
 
 COMMAND = "python -m pytest -v --tb=short -p no:cacheprovider --continue-on-collection-errors"
@@ -190,7 +193,7 @@ async def test_a_test_that_nobody_confirms_can_be_left_out_and_its_point_stays_u
     for answer, why in (("Q1 | no sentence says it | not stated", "the task does not say what it expects: 181"), ("Q1 | 200 - 10 | 190", "worked out from the task again: 190")):
         run, _ = await wrong_test(h, answer)
         assert run["approval"]["data"]["aside"] and why in run["approval"]["data"]["warnings"][0]["text"], answer
-        assert "Without them R2 stays unproven" in run["approval"]["data"]["summary"]
+        assert "Without them R2 will not count as verified" in run["approval"]["data"]["summary"]
         run = await h.go(run, **RUN, acknowledge=True)
         assert run["state"] == "AWAITING_FINAL_APPROVAL" and states(run)["R2"] != "verified" and states(run)["R3"] == "verified"
         assert run["completion"]["level"] not in ("verified", "failed")
@@ -231,7 +234,7 @@ async def test_a_correction_that_gets_no_further_is_taken_back_and_a_person_deci
     before = h.agent.engine.briefing.text_of(run["copy_id"], "calc/prices.py") if "copy_id" in run else None
     run = await h.go(run, **RUN)
     data = run["approval"]["data"]
-    assert data["aside"] and "still fail after 1 correction" in data["summary"] and "test_r2_ten_percent" in data["warnings"][0]["text"] and len(m.requests) == 4
+    assert data["aside"] and "still fail after a correction" in data["summary"] and "test_r2_ten_percent" in data["warnings"][0]["text"] and len(m.requests) == 4
     now = h.agent.engine.briefing.text_of(h.agent.row(h.user, run["id"])["copy_id"], "calc/prices.py")
     assert "- 0\n" not in now and before in (None, now), "the program is as it was before the correction"
     run = await h.go(run, **RUN, acknowledge=True)
@@ -516,7 +519,7 @@ async def test_a_test_that_stays_wrong_is_left_out_if_a_person_agrees(h: Harness
     run, m = await aside(h, KEEP, KIND_CHANGE)
     data = run["approval"]["data"]
     assert run["state"] == "AWAITING_PATCH_APPROVAL" and data["aside"] and run["approval"]["needs_confirmation"] == ["changes_acceptance"], run["reason"]
-    assert "'int' object has no attribute 'cents'" in data["warnings"][0]["text"] and "R2 stays unproven" in data["summary"] and len(m.requests) == 2
+    assert "'int' object has no attribute 'cents'" in data["warnings"][0]["text"] and "R2 will not count as verified" in data["summary"] and len(m.requests) == 2
     run = await h.go(run, **RUN, acknowledge=True)
     assert run["state"] == "AWAITING_PATCH_APPROVAL" and len(m.requests) == 3, run["reason"]
     run = await h.go(run, **RUN)
@@ -555,3 +558,228 @@ async def test_a_test_that_does_what_the_task_wants_is_not_left_out(h: Harness) 
     """The task wants a plain number to be possible: then the test is right, although the program does not support it yet."""
     run, m = await aside(h, KEEP, KIND_CHANGE, request=KIND_TASK + "- `discounted` also takes a plain integer.\n")
     assert run["state"] == "AWAITING_PATCH_APPROVAL" and not run["approval"]["data"]["aside"] and len(m.requests) == 3, run["reason"]
+
+
+# ---- one answer is about one assertion --------------------------------------------------------------------------------------------------
+TWO_LINES = TESTS.replace("== 180\n", "== 180\n    assert discounted(100, 50) == 51\n")  # the second line is wrong
+OFF = change("    if percent > 100:\n        raise ValueError(percent)\n    return price - percent / 100\n")
+CORRECT = change("    return price - price * percent / 100\n", "    return price - percent / 100\n")
+BARE = {"calc/prices.py": "def discounted(price, percent):\n    return price - percent\n\n\ndef total(prices):\n    return sum(prices)\n"}
+
+
+async def judged(h: Harness, tests: str, *replies: str, request: str = WORDS, **kw: Any) -> tuple[dict[str, Any], Any]:
+    """The run after the change was tested, with what it asks next."""
+    m = h.model(tests, *replies)
+    run = await h.go(await h.settle(new(h, request, **{"files": BARE, **kw})), command=COMMAND)
+    return await h.go(await h.go(run, **RUN), **RUN), m
+
+
+async def test_a_corrected_value_says_nothing_about_the_next_line(h: Harness) -> None:
+    run, m = await judged(h, TWO_LINES.replace("== 180", "== 181"), RIGHT, "Q1 | 200 - 20 | 180", "Q1 | half of 100 | 50")
+    run = await h.go(run, **RUN, acknowledge=True)
+    assert "== WHAT" in m.prompt_text(3) and "51" not in m.prompt_text(3)
+    data = run["approval"]["data"]
+    assert data["corrected"] == ["test_r2_ten_percent"] and "expects 51; worked out from the task again it is 50" in data["warnings"][0]["text"]
+    run = await h.go(run, **RUN, acknowledge=True)
+    assert run["state"] == "AWAITING_FINAL_APPROVAL" and run["completion"]["level"] == "verified" and len(m.requests) == 4
+
+
+async def test_a_right_correction_is_not_taken_back_because_of_the_next_line(h: Harness) -> None:
+    run, m = await judged(h, TWO_LINES, OFF, "Q1 | 200 - 20 | 180", CORRECT, "Q1 | half of 100 | 50")
+    run = await h.go(run, **RUN)  # the correction: the first line passes, the second fails
+    assert not [e for e in h.agent.events(h.user, run["id"]) if e["type"] == "taken_back"] and "== WHAT" in m.prompt_text(4)
+    assert "expects 51" in run["approval"]["data"]["warnings"][0]["text"]
+    run = await h.go(run, **RUN, acknowledge=True)
+    text = h.agent.engine.briefing.text_of(h.agent.row(h.user, run["id"])["copy_id"], "calc/prices.py")
+    assert run["completion"]["level"] == "verified" and "price * percent / 100" in (text or "")
+
+
+async def test_a_point_whose_test_was_left_out_is_not_verified_by_its_other_test(h: Harness) -> None:
+    task = "Correct `discounted`.\n\n- The percentage is taken off the price.\n- A percentage above 100 or a negative one raises `ValueError`.\n"
+    tests = TESTS.replace("FILE>>>", "\n\ndef test_r3_negative():\n    with pytest.raises(ValueError):\n        discounted(10, -1)\nFILE>>>")
+    run, _ = await judged(h, tests, RIGHT, "Q1 | nothing says it | not stated", request=task)
+    assert "Without them R3 will not count as verified" in run["approval"]["data"]["summary"]
+    run = await h.go(run, **RUN, acknowledge=True)
+    r3 = next(r for r in run["requirements"] if r["key"] == "R3")
+    assert (r3["state"], states(run)["R2"], run["completion"]["level"]) == ("look", "verified", "look") and "test_r3_negative failed and was left out" in r3["why"]
+
+
+async def test_every_failing_case_of_a_test_is_worked_out(h: Harness) -> None:
+    tests = "SUMMARY: s\n<<<FILE tests/x.py\nimport pytest\n\nfrom calc.prices import discounted\n\n\n@pytest.mark.parametrize('price, percent, want', [(200, 10, 180), (100, 50, 51)])\ndef test_r2_percent(price, percent, want):\n    assert discounted(price, percent) == want\nFILE>>>\n"
+    run, m = await judged(h, tests, OFF, "Q1 | 200 - 20 | 180\nQ2 | half of 100 | 50", CORRECT)
+    asked = m.prompt_text(2)
+    assert "(200, 10, WHAT)" in asked and "(100, 50, WHAT)" in asked and "51" not in asked
+    warning = run["approval"]["data"]["warnings"][0]["text"]
+    assert "case 100-50-51: expects 51; worked out from the task again: 50" in warning and "the whole test goes, with all its cases" in warning and "180" not in warning
+
+
+async def test_a_few_cases_stand_for_many(h: Harness) -> None:
+    rows = ", ".join(f"({p}, {200 - 2 * p})" for p in range(10, 70, 10))
+    tests = f"SUMMARY: s\n<<<FILE tests/x.py\nimport pytest\n\nfrom calc.prices import discounted\n\n\n@pytest.mark.parametrize('percent, want', [{rows}])\ndef test_r2_percent(percent, want):\n    assert discounted(200, percent) == want\nFILE>>>\n"
+    run, m = await judged(h, tests, OFF, "Q1 | s | 180\nQ2 | s | 160\nQ3 | s | 140\nQ4 | s | 120", CORRECT)
+    assert m.prompt_text(2).count("### Q") == 4 and "it demands what the task says" in m.prompt_text(3)
+    run = await h.go(run, **RUN)
+    assert states(run)["R2"] == "verified" and len(m.requests) == 4
+
+
+CASE_PASSED = "SUMMARY: s\n<<<FILE tests/x.py\nimport pytest\n\nfrom calc.prices import discounted\n\n\n@pytest.mark.parametrize('percent', [10, 20])\ndef test_r2_percent(percent):\n    assert discounted(200, percent) == 180\nFILE>>>\n"  # 20 fits the wrong program
+
+
+async def test_a_left_out_test_is_not_missed_because_one_of_its_cases_passed_before(h: Harness) -> None:
+    more = CASE_PASSED.replace("FILE>>>", "\n\ndef test_r3_too_much():\n    with pytest.raises(ValueError):\n        discounted(10, 101)\nFILE>>>")
+    run, m = await judged(h, more, RIGHT, "Q1 | 200 - 40 | 160")
+    assert "test_r2_percent" in run["approval"]["data"]["warnings"][0]["text"]
+    run = await h.go(run, **RUN, acknowledge=True)
+    assert (run["state"], states(run)["R3"], len(m.requests)) == ("AWAITING_FINAL_APPROVAL", "verified", 3), run["reason"]
+    assert run["completion"]["level"] == "partial" and "did not run" not in run["completion"]["text"]
+
+
+async def test_a_project_without_any_test_left_is_not_corrected(h: Harness) -> None:
+    run, m = await judged(h, CASE_PASSED, RIGHT, "Q1 | 200 - 40 | 160")
+    run = await h.go(run, **RUN, acknowledge=True)
+    assert (run["state"], len(m.requests)) == ("AWAITING_FINAL_APPROVAL", 3), run["reason"]
+    assert (run["completion"]["level"], states(run)["R2"], run["result"]["last_verdict"]["nothing"]) == ("partial", "outdated", True), run["completion"]["text"]
+
+
+async def test_a_corrected_value_in_the_name_of_a_case_is_not_missed(h: Harness) -> None:
+    tests = "SUMMARY: s\n<<<FILE tests/x.py\nimport pytest\n\nfrom calc.prices import discounted\n\n\n@pytest.mark.parametrize('percent, want', [(10, 180), (20, 180)])\ndef test_r2_percent(percent, want):\n    assert discounted(200, percent) == want\n\n\ndef test_r3_too_much():\n    with pytest.raises(ValueError):\n        discounted(10, 101)\nFILE>>>\n"
+    run, m = await judged(h, tests, RIGHT, "Q1 | 200 - 40 | 160.0")
+    assert run["approval"]["data"]["corrected"] == ["test_r2_percent"]
+    run = await h.go(run, **RUN, acknowledge=True)
+    assert (run["state"], run["completion"]["level"], len(m.requests)) == ("AWAITING_FINAL_APPROVAL", "verified", 3), run["reason"]
+
+
+async def test_a_test_that_a_person_edited_is_not_doubted_before_the_change(h: Harness) -> None:
+    files = {"calc/prices.py": "class Price:\n    def __init__(self, amount, currency):\n        self.amount = amount\n        self.currency = currency\n\n\ndef total(prices):\n    return sum(p.amount for p in prices)\n"}
+    tests = "SUMMARY: s\n<<<FILE tests/x.py\nfrom calc.prices import Price, total\n\n\ndef test_r2_total():\n    assert total([Price(1, 'EUR')]) == 2\nFILE>>>\n"
+    m = h.model(tests, "x")
+    run = await h.go(await h.settle(new(h, "Change `total`.\n\n- A price is made from its amount alone.\n- `total` counts every price twice.\n", files=files)), command=COMMAND)
+    path = run["approval"]["patch"]["files"][0]["path"]
+    run = await h.go(run, **RUN, edits={path: h.agent.proposed_text(h.user, run["id"], path)["content"].replace("Price(1, 'EUR')", "Price(1)")})
+    assert "You check acceptance tests" not in m.prompt_text(1) and "smallest change" in m.prompt_text(1), "the change comes next, not another look at the test"
+
+
+async def test_a_test_that_a_person_keeps_before_the_change_comes_with_their_reason(h: Harness) -> None:
+    run, m = await aside(h, KEEP, KIND_CHANGE)
+    assert run["approval"]["data"]["aside"]
+    await h.go(run, "reject", note="The amount alone must be enough.")
+    last = m.prompt_text(len(m.requests) - 1)
+    assert "smallest change" in last and "The amount alone must be enough." in last
+
+
+async def test_what_nobody_could_confirm_is_named_in_the_correction(h: Harness) -> None:
+    table = "import calc.prices\n\nROWS = [(200, 10, getattr(calc.prices, 'x', 181))]\n\n\n@pytest.mark.parametrize('p, q, want', ROWS)\ndef test_r2_ten_percent(p, q, want):\n    assert discounted(p, q) == want\n"
+    tests = TESTS.replace("def test_r2_ten_percent():\n    assert discounted(200, 10) == 180\n", table)
+    run, m = await judged(h, tests, HALF, MUST_FAIL, REST)
+    assert run["state"] == "AWAITING_PATCH_APPROVAL" and m.prompt_text(2).count("### Q") == 1
+    assert "These demand what the task says: test_r3_too_much. Nobody could confirm test_r2_ten_percent: do not bend the program for it." in m.prompt_text(3)
+    assert any("test_r2_ten_percent: could not be compared with the task" in n["text"] for n in run["notes"])
+
+
+async def test_another_error_than_the_expected_one_is_asked_about_like_none(h: Harness) -> None:
+    other = change("    if percent > 100:\n        raise TypeError(percent)\n    return price - price * percent / 100\n")
+    run, m = await judged(h, TESTS, other, MUST_FAIL, change("        raise ValueError(percent)\n", "        raise TypeError(percent)\n"))
+    assert "with WHAT" in m.prompt_text(2) and "TypeError" not in m.prompt_text(2) and "it demands what the task says" in m.prompt_text(3)
+    run = await h.go(run, **RUN)
+    assert run["completion"]["level"] == "verified"
+
+
+async def test_an_answer_in_a_table_confirms_a_test(h: Harness) -> None:
+    run, m = await judged(h, TESTS, HALF, "| Q1 | 101 is above 100 | ValueError |", REST)
+    assert "it demands what the task says" in m.prompt_text(3) and not run["approval"]["data"]["aside"]
+
+
+# ---- tests that no model may doubt -----------------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("claim", ['report_wrong_test {"test": "test_r2_ten_percent", "reason": "the task says 180"}', 'report_blocker {"problem": "The tests contradict the task."}'])
+async def test_a_claim_against_the_test_of_a_person_is_a_question_to_them(h: Harness, claim: str) -> None:
+    m = h.model(TESTS, RIGHT, f"<<<CALL {claim}>>>")
+    run = await h.go(await h.settle(new(h, WORDS, files=BARE)), command=COMMAND)
+    mine = h.agent.proposed_text(h.user, run["id"], ACC)["content"].replace("== 180", "== 181")
+    run = await h.go(await h.go(run, **RUN, edits={ACC: mine}), **RUN)
+    assert (run["state"], run["reason_code"]) == ("BLOCKED", "question") and len(m.requests) == 3, run["reason"]
+
+
+async def test_a_literal_example_of_the_task_is_not_doubted(h: Harness) -> None:
+    run, m = await judged(h, change("    return price - percent / 100\n"), '<<<CALL report_wrong_test {"test": "test_r1_example_1", "reason": "it is 199.9"}>>>', request="`discounted(200, 10)` must return `180`.", strategy="auto")
+    assert (run["state"], run["reason_code"]) == ("BLOCKED", "question") and "your task gives it word for word" in run["reason"] and len(m.requests) == 2
+
+
+async def test_the_name_of_a_test_does_not_make_it_an_example(h: Harness) -> None:
+    run, m = await judged(h, TESTS.replace("test_r2_ten_percent", "test_r2_example_1").replace("== 180", "== 181"), RIGHT, "Q1 | 200 - 20 | 180")
+    assert "== WHAT" in m.prompt_text(2) and run["approval"]["data"]["corrected"] == ["test_r2_example_1"]
+
+
+async def test_an_example_of_the_task_is_not_hidden_by_a_test_with_its_name(h: Harness) -> None:
+    h.model(TESTS.replace("test_r2_ten_percent", "test_r2_example_1").replace("discounted(200, 10) == 180", "discounted(100, 10) == 90"))
+    run = await h.go(await h.settle(new(h, files=BARE)), command=COMMAND)
+    text = h.agent.proposed_text(h.user, run["id"], ACC)["content"]
+    assert "def test_r2_example_1():" in text and "def test_r2_example_1_of_the_task():" in text and "discounted(200, 10) == 180" in text
+
+
+async def test_a_kept_test_is_not_asked_about_again(h: Harness) -> None:
+    same = change("    return price - price * percent / 100 + 0\n", "    return price - price * percent / 100\n")
+    run, m = await judged(h, WRONG, RIGHT, "Q1 | 200 - 20 | 180", same, "no idea", "no idea", "no idea")
+    run = await h.go(run, "reject", note="In our shop it is 181.")
+    assert "In our shop it is 181." in m.prompt_text(3) and "it demands what the task says" in m.prompt_text(3)
+    run = await h.go(run, **RUN)
+    assert not any("WHAT" in m.prompt_text(i) for i in range(3, len(m.requests))) and not (run["approval"] or {"data": {}})["data"].get("aside")
+
+
+async def test_no_test_is_left_out_while_an_example_of_the_task_fails(h: Harness) -> None:
+    task = "Correct `discounted`.\n\n- `discounted(200, 10)` returns `180`.\n- The price is never above what it was.\n"
+    tests = "SUMMARY: s\n<<<FILE tests/x.py\nfrom calc.prices import discounted\n\n\ndef test_r3_below():\n    assert discounted(100, 50) == 51\nFILE>>>\n"
+    run, _ = await judged(h, tests, OFF, "Q1 | half | 51", change("    return price - percent / 101\n", "    return price - percent / 100\n"), request=task, budget={"max_repairs": 1})
+    run = await h.go(run, **RUN)
+    assert (run["state"], run["reason_code"]) == ("BLOCKED", "repair_limit"), run["reason"]
+
+
+async def test_the_question_says_what_keeping_a_test_means_at_the_limit(h: Harness) -> None:
+    run, _ = await judged(h, WRONG, RIGHT, "Q1 | x | not stated", budget={"max_repairs": 0})
+    assert "If you keep them, the run stops here: no further correction is allowed." in run["approval"]["data"]["summary"]
+    run = await h.go(run, "reject", note="keep")
+    assert (run["state"], run["reason_code"]) == ("BLOCKED", "repair_limit")
+
+
+@pytest.mark.parametrize("answer", ["Q1 | ten percent of 200 is 20 | 180", "Q1 | nothing says it | not stated"])
+async def test_an_interruption_before_the_question_is_stored_does_not_confirm_a_test(h: Harness, answer: str) -> None:
+    h.model(WRONG, RIGHT, answer)
+    run = await h.go(await h.go(await h.settle(new(h, WORDS, files=BARE)), command=COMMAND), **RUN)
+    real = h.agent.engine.patches.propose
+
+    def dies(*a: Any, **kw: Any) -> Any:
+        if "do not agree with the task" in kw.get("description", ""):
+            raise asyncio.CancelledError("the process ends here")
+        return real(*a, **kw)
+
+    h.agent.engine.patches.propose = dies  # type: ignore[method-assign]
+    run = h.decide(run, **RUN)
+    with contextlib.suppress(asyncio.CancelledError):
+        await h.agent.engine.drive(run["id"])
+    again = Harness(build_context(h.ctx.settings))
+    m = again.model(answer)
+    again.agent.recover_on_startup()
+    run = await again.settle(run["id"])
+    assert "WHAT" in m.prompt_text(0) and run["state"] == "AWAITING_PATCH_APPROVAL" and run["approval"]["data"]["aside"] and len(m.requests) == 1
+
+
+# ---- when nothing can be hidden, the author of the tests compares them ----------------------------------------------------------------------
+HELPER = TESTS.replace("def test_r2_ten_percent():\n    assert discounted(200, 10) == 180\n", "def check(price, percent, want):\n    assert discounted(price, percent) == want\n\n\ndef test_r2_ten_percent():\n    check(200, 10, 180)\n")
+KEPT = '<<<CALL report_done {"summary": "the tests demand what the task says"}>>>'
+
+
+async def test_a_test_that_hides_its_value_is_compared_without_showing_the_change(h: Harness) -> None:
+    run, m = await judged(h, HELPER, OFF, KEPT, CORRECT)
+    asked = m.prompt_text(2)
+    assert "WHAT" not in asked and "The value that the program returned proves nothing" in " ".join(asked.split()) and "percent / 100" not in asked
+    assert "it demands what the task says" in m.prompt_text(3)
+    run = await h.go(run, **RUN)
+    assert (run["state"], run["completion"]["level"]) == ("AWAITING_FINAL_APPROVAL", "verified")
+
+
+async def test_a_claim_against_a_right_test_is_checked_and_the_program_is_corrected(h: Harness) -> None:
+    claim = '<<<CALL report_wrong_test {"test": "test_r2_ten_percent", "reason": "199.9 is right UNIQUECLAIM"}>>>'
+    run, m = await judged(h, HELPER, OFF, "no answer that can be read", claim, KEPT, CORRECT)
+    asked = m.prompt_text(4)
+    assert "UNIQUECLAIM" in asked and "a claim; check it against the task" in asked and "percent / 100" not in asked, "the author of the tests does not see the change"
+    run = await h.go(run, **RUN)
+    assert (run["state"], run["completion"]["level"]) == ("AWAITING_FINAL_APPROVAL", "verified") and len(m.requests) == 6

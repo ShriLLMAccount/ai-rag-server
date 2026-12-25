@@ -11,8 +11,8 @@ finding below was reproduced with a script by the reviewer (scripted models, no 
   `tests/integration/test_rc6_*.py`; review_words is `tests/unit/test_rc6_review_words.py`; coding_eval is `tests/unit/`, coding_bench is
   `tests/integration/`; "browser walk" is a step of `tests/e2e/requirements_walk.cjs`. What is left stands under "Not corrected".
 
-**Result: 16 + 13 + 14 + 15 + 15 = 73 findings, 6 of them critical; all corrected.** Most of the tests were also run against the reviewed version (`83bb6dc`): they fail there.
-The reviewers did not look at the corrections; the tests did.
+**Result: 16 + 13 + 14 + 15 + 15 = 73 findings, 6 of them critical; all corrected.** A sixth context later read the largest correction and found 19 more, 3 of them critical (section F). Most of the tests were also run against the reviewed version (`83bb6dc`): they fail there.
+The reviewers of A to E did not look at the corrections; the tests did.
 
 Paths are relative to `backend/airag/agent/`.
 
@@ -115,6 +115,35 @@ Found before any number of the new benchmark was published. No held-out or valid
 | E-13 | medium (confidence medium) | page | Success colour only for what was shown | "Completed" in green without any test; "verified" for points that only a person confirmed | fixed (review_words: `the_name_of_a_result_says_no_more_than_the_list`) |
 | E-14 | low to medium | page | Usable on a phone and with a keyboard | Long file names made the page 206 px too wide at 360 px; the focus was lost after each action; grey badges 4.36:1 | fixed (browser walk: a narrow window in every step) |
 | E-15 | low | documents, page | Statements are true | The kind of a failure was not shown; several sentences did not match | fixed (browser walk: a corrected test is the one that is shown, also after a point was changed) |
+
+## F: the correction after the first comparison
+
+After the first comparison the handling of failing tests from the task was changed (commit `0105963`, [CODING_EVALUATION.md](CODING_EVALUATION.md#first-comparison-rc6-was-not-better)). A sixth context, which had not
+seen the reasoning behind it, read only this change and tried to break it, with scripts and complete runs. It found 19 faults, 3 of them critical. All but two were reproduced. Several, among them two of the critical ones, had one cause: **a confirmation was meant
+for one assertion, but it was stored for the whole test.** That part was therefore written anew, not patched. flow is `tests/integration/test_rc6_flow.py`, parts is `tests/unit/test_rc6_parts.py`.
+
+| ID | Severity | Component | Expected | Observed | Status |
+|---|---|---|---|---|---|
+| F-1 | critical | `author`, `evidence` | A corrected value says something about its own line only | After one corrected value, every test of the file counted as confirmed. The program was then bent to a wrong second line, and the run ended "verified, 4 of 4" | fixed (flow: `a_corrected_value_says_nothing_about_the_next_line`) |
+| F-2 | critical | `engine` | Whoever gets further is not taken back | A right correction was taken back because the same test then failed at its next, wrong line. The run ended with the wrong program | fixed (flow: `a_right_correction_is_not_taken_back_because_of_the_next_line`) |
+| F-3 | critical | `evidence.table` | A requirement whose failing test was left out is not verified | Another test of the same requirement passed, so the result said "verified" without a word about the one that was left out | fixed (flow: `a_point_whose_test_was_left_out_is_not_verified_by_its_other_test`) |
+| F-4 | high | `arbiter`, `briefing` | What is called blind is blind | The expected value was visible in `assertEqual`, in helper functions, variables, constants, rows of loops, names of tests and cases, and in the head of the file | fixed (parts: `an_expectation_is_hidden_wherever_it_stands`, `the_data_of_the_failing_case_is_shown_without_what_should_come_out`, `nothing_is_asked_if_the_expectation_cannot_be_hidden`) |
+| F-5 | high | `arbiter.decide` | A right answer about an error counts | "NotFoundError" was read as "no error"; subclasses and an error of another type counted against the test | fixed (parts: `answers_about_errors_and_about_true_or_false`; flow: `another_error_than_the_expected_one_is_asked_about_like_none`) |
+| F-6 | high | `arbiter.answers` | An answer that cannot be read says nothing about the test | An answer written as a row of a table was read as empty, and the right test was to be left out | fixed (parts: `answers_are_read_line_by_line`; flow: `an_answer_in_a_table_confirms_a_test`) |
+| F-7 | high | `arbiter.decide` | Spaces, "is" and "==" inside of a text belong to it | They were collapsed or taken for the comparison, so a wrong test was confirmed | fixed (parts: `the_application_compares_the_answer_itself`) |
+| F-8 | high | `arbiter.corrected` | A corrected value makes the test pass and changes nothing else | `is None` became `is 'Tea'`, which never holds; a value that several cases share was changed for one | fixed (parts: `a_corrected_value_replaces_only_the_expectation`, `a_row_of_a_loop_is_only_picked_if_the_output_names_it`) |
+| F-9 | high | `author.arbitrate` | Only confirmed tests steer a correction | Of several failing cases only the first was asked about; a test that could not be asked about was passed on without a word | fixed (flow: `every_failing_case_of_a_test_is_worked_out`, `what_nobody_could_confirm_is_named_in_the_correction`) |
+| F-10 | high | `engine`, `author` | No model doubts the test of a person or an example of the task | Four places did not check it, and "example" was decided by the name of the test, which a model can choose | fixed (flow: `a_claim_against_the_test_of_a_person_is_a_question_to_them`, `a_literal_example_of_the_task_is_not_doubted`, `the_name_of_a_test_does_not_make_it_an_example`, `a_test_that_a_person_edited_is_not_doubted_before_the_change`) |
+| F-11 | high | `author` | An interruption asks again | Between the note and the question it turned a rejected test into a confirmed one | fixed (flow: `an_interruption_before_the_question_is_stored_does_not_confirm_a_test`) |
+| F-12 | low | `author` | The question to the person is true | "Nothing else fails" also while an example of the task fails; "after a correction" without one; "the program has to change" at the limit, where the run stops | fixed (flow: `no_test_is_left_out_while_an_example_of_the_task_fails`, `the_question_says_what_keeping_a_test_means_at_the_limit`) |
+| F-13 | low | `evidence` | Whoever keeps a test is not asked about it again | Asked again after the next correction | fixed (flow: `a_kept_test_is_not_asked_about_again`) |
+| F-14 | low | `service` | The reason for keeping a test reaches the author of the change | Before the change it was stored for the author of the tests only | fixed (flow: `a_test_that_a_person_keeps_before_the_change_comes_with_their_reason`) |
+| F-15 | low | `protocol.refusal`, `arbiter` | Only a refusal is a refusal; `assert f(x)` asks for truth | "The discount cannot exceed 100" counted as a refusal; an object that was found counted as not `True` | fixed (parts: `an_answer_that_only_says_that_it_cannot_be_done`) |
+| F-16 | low | `states` | The history holds no words of a model | One event did | fixed (read) |
+
+Not corrected, but written down: a proposal with several tests can only be accepted or refused as a whole ([KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md)). In the table F-12 and F-15 each stand for two findings. Found while the scenarios of
+the reviewer were repeated, and also corrected: a test that was left out, or whose value was corrected, counted as "missing" if one of its cases had passed before the change (flow:
+`a_left_out_test_is_not_missed_because_one_of_its_cases_passed_before`, `a_corrected_value_in_the_name_of_a_case_is_not_missed`, `a_project_without_any_test_left_is_not_corrected`).
 
 ## Also corrected on the way
 

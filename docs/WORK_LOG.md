@@ -544,3 +544,19 @@ Branch `claude/stoic-lamport-7bolsc`, based on RC4 `fc3209a`. The detailed log i
 6. **Real models.** Granite 4.1 3B solved 10 of 24 held-out tasks with the agent and 7 with a single request; two other models worked on 8 of them. 11 of 21 results with passed tests were wrong, so the page no longer says
    "verified" ([rc5/CODING_EVALUATION.md](rc5/CODING_EVALUATION.md)).
 7. **Performance** against RC4 in a container ([rc5/PERFORMANCE_RESULTS.md](rc5/PERFORMANCE_RESULTS.md)); nothing was measured on the target laptop.
+
+## RC6 (since 2026-12-23) — requirements, tests from the task, evidence
+
+Branch `claude/practical-einstein-e6w4x2`, based on RC5 `fc962ef`. The detailed log is [rc6/WORK_LOG.md](rc6/WORK_LOG.md); the report is
+[rc6/RC6_READINESS_REPORT.md](rc6/RC6_READINESS_REPORT.md).
+
+1. **Baseline and plan.** RC5 reproduced, its CI read, the plan and the checkpoints written into `docs/rc6/`.
+2. **Benchmark first.** 66 new invented tasks with 315 requirements and hidden tests, 34 of them held out, frozen by hash before the agent was changed.
+3. **The agent.** A task becomes stored requirements; tests are written from them before the change and run without it; evidence is bound to exact files; the
+   result says "verified" only if every point was shown. Strategies, diagnosis of failures, shorter requests, memory with sources.
+4. **Engineering review** by five separate contexts: 73 findings, all corrected with tests.
+5. **First comparison with a real model** on 17 unseen tasks: RC6 was not better than RC5 (3 against 5 solved, which can be chance). Main cause: wrong tests, written by the
+   model itself, bent right programs. ([rc6/CODING_EVALUATION.md](rc6/CODING_EVALUATION.md))
+6. **Correction and its review.** Such a test may steer a correction only if its value was confirmed blind. A sixth context found 19 faults in that correction, 3 of them
+   critical; that part was written anew.
+7. **Second comparison** on the 17 other held-out tasks: see [rc6/CURRENT_STATE.md](rc6/CURRENT_STATE.md).

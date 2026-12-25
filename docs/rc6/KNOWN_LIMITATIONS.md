@@ -31,6 +31,7 @@ Limits from earlier versions still apply: [../KNOWN_ISSUES.md](../KNOWN_ISSUES.m
 
 12. **The model still decides how good the code is.** What local models managed: [CODING_EVALUATION.md](CODING_EVALUATION.md).
 13. **More decisions for you.** Approving the tests is a step that RC5 did not have. The strategy *quick* leaves it out, and then more points stay open.
+    A question about several failing tests can only be answered for all of them together, not one by one.
 14. The strategy is chosen by what can be counted (points, files, length), not by how hard a task is.
 15. Diagnosis of a failure follows patterns of pytest and Python. An unknown failure is treated as a wrong value.
 16. Files are found by names, imports and words of the task. In projects of 2,000 files the right file was not always first ([CONTEXT_EFFICIENCY.md](CONTEXT_EFFICIENCY.md)).

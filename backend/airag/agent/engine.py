@@ -27,7 +27,7 @@ from ..sandbox.service import ExecutionError, ExecutionService
 from ..workers import batch
 from ..workspace.patches import PatchError, PatchService
 from ..workspace.service import WorkspaceError, WorkspaceService
-from . import acceptance, diagnosis, evidence, examples, prompts, proposal, strategy, testing
+from . import acceptance, arbiter, diagnosis, evidence, examples, prompts, proposal, strategy, testing
 from .author import AcceptanceAuthor, Modules
 from .briefing import Briefing
 from .budget import Meter
@@ -1320,10 +1320,14 @@ class Engine:
             tools = [t for t in tools if t != "report_done"] + (["read_test_result"] if ask else [])
             unknown = self.briefing.unknown(run, item, verdict)
             failing = {t for i, t in self.evidence.ours(run["id"], result).items() if not unknown(i)} if result else set()
-            if failing and not failing <= self.evidence.rechecked(run["id"]):
+            sure = self.confirmed(run, result) & failing if result else set()
+            if failing - sure - self.evidence.rechecked(run["id"]):
                 tools.append("report_wrong_test")
-            if failing and failing <= self.evidence.rechecked(run["id"], confirmed=True):
+            if failing and not failing - sure:
                 finding = f"{finding} The failing test was compared with the task once more: it demands what the task says.".strip()
+            elif sure:
+                rest = ", ".join(sorted(t.split("::")[-1] for t in failing - sure)[:5])
+                finding = f"{finding} These demand what the task says: {', '.join(sorted(t.split('::')[-1] for t in sure)[:5])}. Nobody could confirm {rest}: do not bend the program for it.".strip()
         spec_cut = bool(run["spec_text"])
         shrink = 1.0
         while True:
@@ -1687,8 +1691,10 @@ class Engine:
         recheck: bool = False,
         aside: bool = False,
         corrected: list[str] | None = None,
+        examples: list[str] | None = None,
     ) -> None:
-        """``renewed``: the tests that were written again for the present wording of the task; ``None`` for all of a test author."""
+        """``renewed``: the tests that were written again for the present wording of the task; ``None`` for all of a test author.
+        ``examples``: tests that the application took over from the task word for word."""
         summary = redact(ans.summary or ans.text[:500])[0]
         try:
             patch = self.patches.propose(
@@ -1728,6 +1734,7 @@ class Engine:
             recheck=recheck,
             aside=aside,
             corrected=corrected or [],
+            examples=examples or [],
             also_without=self.unproven(run, checked.edits) or item["role"] != "acceptance_author" and bool(self.evidence.from_task(run["id"]) & set(checked.edits)),
         )
 
@@ -1751,7 +1758,7 @@ class Engine:
         for n, call in enumerate(calls):
             if call.tool == "report_blocker":
                 about_tests = not call.args.get("question") and re.search(r"\btests?\b", call.args["problem"], re.I)
-                if about_tests and (open_ := self._doubtful(run, item) - self.evidence.rechecked(run["id"])):
+                if about_tests and (open_ := {t for t in self._doubtful(run, item) - self._settled(run, item) if not self._given(run, t)}):
                     # The tests are compared with the task before a person is asked.
                     self.note(run, "claim", "model", f"cannot make the tests pass: {call.args['problem']}", item_id=item["id"])
                     self.set_work(run, recheck=sorted(open_), said=call.args["problem"])
@@ -1778,9 +1785,15 @@ class Engine:
                 transition(self.db, run, S.READY, reason="the model reports that no change is needed", item_id=None)
                 return True, ""
             if call.tool == "report_wrong_test":
-                known, ours = self.evidence.rechecked(run["id"]), self._doubtful(run, item)
+                known, ours = self._settled(run, item), self._doubtful(run, item)
                 want = re.split(r"::|\.", call.args["test"].split("[")[0].strip())[-1]
                 hit = sorted(t for t in ours if t.split("::")[-1] == want or len(ours) == 1)
+                if hit and any(self._given(run, t) for t in hit):
+                    if self.answered(run, item):
+                        out.append("A person wrote this test, or the task gives it word for word. It stays as it is. Correct the program.")
+                        continue
+                    ask = f"The author of the change says that {', '.join(t.split('::')[-1] for t in hit)} contradicts the task. You wrote, edited or kept this test, or your task gives it word for word. Is it right?"
+                    raise self.question(run, item, ask, problem=call.args["reason"], text=f"{ask}\nIts reason (not checked): {call.args['reason']}")
                 if not hit or set(hit) <= known:
                     out.append("This test was already compared with the task and stays as it is, or it does not fail. Correct the program." if hit or not ours
                                else f"Which test do you mean? These fail: {', '.join(sorted(ours)[:5])}.")
@@ -1838,6 +1851,46 @@ class Engine:
             return set()
         unknown = self.briefing.unknown(run, item)
         return {t for i, t in self.evidence.ours(run["id"], failed).items() if not unknown(i)}
+
+    def _given(self, run: dict[str, Any], test: str) -> str:
+        """Why no model may doubt this test, see ``Evidence.given``."""
+        return self.evidence.given(run["id"], *test.split("::", 1)) if "::" in test else ""
+
+    def judged(self, run: dict[str, Any], result: testing.Result) -> dict[str, str]:
+        """For each failing test from the task, by its name in the output, what is known about exactly the assertion at which it failed.
+        Empty if that was not looked at yet. A test that passes one line and fails at the next is a new question."""
+        ours, known, out = self.evidence.ours(run["id"], result), dict[str, str | None](), {}
+        whole, tried = self.evidence.rechecked(run["id"], confirmed=True), self.evidence.rechecked(run["id"])
+        for f in result.failures:
+            if "::" not in (test := ours.get(f.test, "")):
+                continue
+            path, name = test.split("::", 1)
+            if path not in known:
+                known[path] = self.briefing.text_of(run["copy_id"], path)
+            if self._given(run, test):
+                out[f.test] = "given"
+            elif q := arbiter.question(known[path] or "", f, path, test):
+                found = self.evidence.verdicts(run["id"], path, name).get(q.mark)
+                out[f.test] = arbiter.PROGRAM if found in ("", "unread") and test in whole else found or ""
+            else:  # nothing can be asked about it: it is compared as a whole
+                out[f.test] = arbiter.PROGRAM if test in whole else arbiter.UNCLEAR if test in tried else ""
+        for test in set(ours.values()):  # of a test with many cases only some are asked about; they stand for the others
+            cases = [i for i in out if ours[i] == test]
+            said = [out[i] for i in cases if out[i]]
+            if len(said) >= arbiter.MAX_CASES:
+                out |= {i: arbiter.PROGRAM if set(said) == {arbiter.PROGRAM} else arbiter.UNCLEAR for i in cases if not out[i]}
+        return out
+
+    def confirmed(self, run: dict[str, Any], result: testing.Result) -> set[str]:
+        """Failing tests of which every failing case demands what the task says, as far as it was looked at."""
+        ours, known = self.evidence.ours(run["id"], result), self.judged(run, result)
+        good = {t: all(known.get(i) in ("given", arbiter.PROGRAM) for i in ours if ours[i] == t) for t in set(ours.values())}
+        return {t for t, ok in good.items() if ok} | {t for t in ours.values() if "::" not in t and t in self.evidence.rechecked(run["id"], confirmed=True)}
+
+    def _settled(self, run: dict[str, Any], item: dict[str, Any]) -> set[str]:
+        """Failing tests that are not compared with the task again."""
+        failed = testing.Result.from_dict(loads(item["evidence_json"], {}).get("result"))
+        return self.evidence.rechecked(run["id"]) | (self.confirmed(run, failed) if failed else set())
 
     def read_tool(self, run: dict[str, Any], call: Call, shown: dict[str, str], max_chars: int, item: dict[str, Any] | None = None) -> str:
         """Tools that look at the working copy. Paths go through the same checks as every other file access."""
@@ -2193,7 +2246,7 @@ class Engine:
             self.evidence.before(run, result, needs)
             c.execute("UPDATE agent_runs SET baseline_json=? WHERE id=?", (dumps(merged.to_dict()), run["id"]))
             ours = self.evidence.ours(run["id"], result)
-            faulty = {ours[f.test] for f in result.failures if diagnosis.broken_test(f, ours) or diagnosis.doubtful_before(f, ours)}
+            faulty = {ours[f.test] for f in result.failures if (diagnosis.broken_test(f, ours) or diagnosis.doubtful_before(f, ours)) and not self._given(run, ours[f.test])}
             broken = faulty - self.evidence.rechecked(run["id"])
             found = {"result": result.to_dict(), "acceptance": True}
             c.execute("UPDATE agent_items SET evidence_json=?, updated_at=? WHERE id=?", (dumps(found), now(), item["id"]))
@@ -2228,6 +2281,8 @@ class Engine:
         before, other = testing.Result.from_dict(loads(run["baseline_json"], {})), ""
         if before is not None and before.command != result.command:
             before, other = None, before.command
+        if before is not None and (gone := self.evidence.outdated(run["id"], before)):
+            before = testing.without(before, lambda i: i in gone)
         verdict = testing.judge(
             result,
             before,
@@ -2352,8 +2407,9 @@ class Engine:
         how = diagnosis.progress(result, previous, self._broken(run, result, verdict, previous))
         if how == "worse" or previous is None:
             return how == "worse"
-        # Tests that fail for the first time are compared with the task before anything is taken back because of them.
-        known = set(ours.values()) <= self.evidence.rechecked(run["id"])
+        # Whoever fails at another line than before got further. That is a new question, which is asked before anything is taken back.
+        state = self.judged(run, result)
+        known = all(state.get(i) for i in ours)
         return how in ("same", "other") and known and self._only_from_task(run, result) and bool(self.to_leave_out(run, item, previous))
 
     def _broken(self, run: dict[str, Any], result: testing.Result, verdict: testing.Verdict, previous: testing.Result | None) -> set[str]:
@@ -2376,7 +2432,9 @@ class Engine:
             return set()
         unknown = self.briefing.unknown(run, item)
         failing = {t for i, t in self.evidence.ours(run["id"], result).items() if not unknown(i)}
-        return {t for t in failing if not self.evidence.is_aside(run["id"], *t.split("::", 1)) and not self.evidence.is_given(run["id"], *t.split("::", 1))}
+        if any(self._given(run, t) for t in failing):  # this one is right, so the program is certainly wrong
+            return set()
+        return {t for t in failing if not self.evidence.is_aside(run["id"], *t.split("::", 1))}
 
     def _wanted(self, run: dict[str, Any], result: testing.Result) -> set[str]:
         """Modules that could not be found and that only tests from the task import: the change has to bring them, no package can."""
@@ -2424,19 +2482,20 @@ class Engine:
             failed=result.failed + result.errors,
         )
         self.db.execute("UPDATE agent_items SET status='failed', updated_at=? WHERE id=?", (now(), item["id"]))
-        again: set[str] = set(finding.tests)
         # Is it the test? A test from the task was written by a model as well, and most that fail are wrong themselves. Not asked as long as
         # the change breaks something that worked before, or if the program itself uses what does not exist.
         slips = {f.test for f in result.failures if diagnosis.slip(f)}
-        open_ = {t for i, t in ours.items() if i not in slips}
-        if not set(verdict.regressions) - set(ours):
-            again |= {t for t in open_ if "::" in t}
+        again = set(finding.tests)
         if item["repairs"] and previous is not None:  # a file that cannot be loaded: only if a correction did not help
-            again |= open_ & set(self.evidence.ours(run["id"], previous).values())
-        if taken_back:  # what fails now is what failed before the correction
+            again |= {t for i, t in ours.items() if "::" not in t and i not in slips} & set(self.evidence.ours(run["id"], previous).values())
+        if taken_back:
             again &= set(self.evidence.ours(run["id"], previous).values()) if previous is not None else set()
         again -= self.evidence.rechecked(run["id"])
-        again = {t for t in again if "::" not in t or not self.evidence.is_given(run["id"], *t.split("::", 1))}  # nobody has to work these out again
+        if not set(verdict.regressions) - set(ours):
+            shown = previous if taken_back and previous is not None else result  # what fails now is what failed before the correction
+            there, unknown = self.evidence.ours(run["id"], shown), self.briefing.unknown(run, item)
+            again |= {there[i] for i, v in self.judged(run, shown).items() if not v and (not unknown(i) if taken_back else i in ours and i not in slips)}
+        again = {t for t in again if not self._given(run, t)}
         if taken_back:
             worse = diagnosis.progress(result, previous, self._broken(run, result, verdict, previous)) == "worse"
             for p in self.evidence.protected(run["id"]):

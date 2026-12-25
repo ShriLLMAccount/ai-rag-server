@@ -260,7 +260,7 @@ const TASK = 'Correct `discounted` as agreed.\n\n- `discounted(200, 10)` returns
     await page.click('button:has-text("Accept and run them before the change")');
     await until('Leave these tests out?');
     await page.waitForSelector('.decision .warnings li:has-text("object has no attribute")');
-    await page.waitForSelector('.decision >> text=R2 stays unproven');
+    await page.waitForSelector('.decision >> text=R2 will not count as verified');
     if (await page.$('.decision >> text=says (not checked)')) throw new Error('a question of the application is shown as a claim of a model');
     await page.click('button:has-text("Leave them out and run the others")');
     await page.waitForSelector('text=Confirm that you have seen the warnings.');
@@ -291,7 +291,7 @@ const TASK = 'Correct `discounted` as agreed.\n\n- `discounted(200, 10)` returns
     await until('Correct or leave out these tests?');
     await page.waitForSelector('.decision .warnings li:has-text("expects 181; worked out from the task again it is 180")');
     await page.waitForSelector('.decision .warnings li:has-text("takes out a test that you approved: test_r3_too_much")');
-    await page.waitForSelector('.decision >> text=R3 stays unproven');
+    await page.waitForSelector('.decision >> text=R3 will not count as verified');
     await page.waitForSelector('.d-add:has-text("== 180")');
     await narrow('doubt');
     await page.click('.decision label:has-text("I have looked at these tests")');

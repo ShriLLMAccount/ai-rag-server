@@ -41,15 +41,21 @@ itself, too slow, something is missing in the sandbox. This selects the next act
 * The test cannot work with any program (a fixture that does not exist): it is corrected, with your approval.
 * Before the change, a test calls the *present* program in a way that it does not support: it creates something without its values, or passes a text where the program works with
   an object. It is compared with the task and the definition once. If it stays as it is, or the corrected version has the same fault, you are asked to leave it out. Otherwise the
-  change would be bent to fit it. Its requirement stays unproven, and the result says so. You can refuse; then the test stays, and you are not asked again. If the task
+  change would be bent to fit it. Its requirement then does not count as verified, whatever other tests show, and the result says so. You can refuse; then the test stays, and you are not asked again. If the task
   itself names the missing value or the kind of thing (a plain number, a string), nothing is left out.
 * **A test from the task fails after the change: first it is checked who is wrong** (`arbiter.py`). A model wrote the test, too, and in our recordings with a real model most of the failing ones were wrong
   themselves. The model gets the task, the program as it was and the test up to the failing line, and is asked only which value belongs there. It sees neither what the test expects nor
-  what the program returned; a model that is asked "who is wrong?" blames the program even against its own calculation. The application compares:
+  what the program returned; a model that is asked "who is wrong?" blames the program even against its own calculation. The names of tests and of cases, comments and constants with the
+  value are left out as well, because they can give it away. The application compares:
     * The test's expectation is confirmed: the program is corrected.
     * The program's value is confirmed: the corrected test is proposed to you, with both values.
-    * Neither, or the task does not say it: you are asked to leave the test out. Its requirement stays unproven.
-  In each case you decide. If you keep the test, the program is corrected, and your reason is passed on. Tests that you wrote and examples that the task gives word for word are never doubted.
+    * Neither, or the task does not say it: you are asked to leave the test out. Its requirement is then at most "please look at it", whatever other tests show.
+    * If the value cannot be hidden (a helper function compares, or the test works with the value), the author of the tests compares the test with the task, without seeing the change. If
+      nobody can confirm a test, the correction is told so: "do not bend the program for it".
+  Each answer holds for **one assertion with one set of data**, not for the whole test. A test that gets past the confirmed line and fails at the next one is asked about anew, up to three
+  corrected values for a test and four failing cases at once.
+  In each case you decide. If you keep the test, the program is corrected, and your reason is passed on. Tests that you wrote, edited or kept, and examples that the application took over from the task word for word, are never doubted by a model. If the author of the change
+  says that such a test is wrong, that is a question to you.
   Nothing is asked as long as the change breaks a test of the project or crashes by itself.
 * **A correction must bring something.** If more fails than before, or it breaks a test of the project, or the same tests from the task still fail, it is taken back. If nothing but tests from the task is left, you are asked whether to
   leave them out, instead of bending the program further.

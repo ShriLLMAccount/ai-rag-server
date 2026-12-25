@@ -504,6 +504,8 @@ def without(result: Result, drop: Callable[[str], bool]) -> Result:
     r.failures = [f for f in r.failures if not drop(f.test)]
     if unread and not r.errors:
         r.collection_error = False
+    if (passed or failed or skipped) and r.exit_code == 1 and not (r.failed or r.errors or r.failed_ids):
+        r.exit_code = 0 if r.passed or r.skipped or r.xfailed else 5
     return r
 
 

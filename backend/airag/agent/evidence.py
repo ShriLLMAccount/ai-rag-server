@@ -62,8 +62,6 @@ _DECLARES = re.compile(
     re.I,
 )
 
-_EXAMPLE = re.compile(r"test_r\d+_example_\d+")  # see ``examples.tests``
-
 
 class Evidence:
     def __init__(self, db: Database, requirements: Requirements) -> None:
@@ -115,7 +113,7 @@ class Evidence:
                         rev, before = known["requirement_rev"], known["before"]
                     info = {**w.info(), "source": w.source[:4000]}
                     if old:  # one comparison for each test, not for each version of it
-                        info |= {k: old["info"][k] for k in ("rechecked", "unclear", "corrected") if k in old["info"]}
+                        info |= {k: old["info"][k] for k in ("rechecked", "unclear", "corrected", "verdicts") if k in old["info"]}
                     if old:
                         c.execute("UPDATE agent_tests SET status='replaced' WHERE id=?", (old["id"],))
                     c.execute(
@@ -181,13 +179,22 @@ class Evidence:
             out |= set(loads(r["files_json"], []))
         return out
 
+    def outdated(self, run_id: str, result: Result) -> set[str]:
+        """Names in an earlier run of the tests that nobody has to find in the next one: the person agreed to leave this test out, or to correct
+        an expected value, which can be a part of the name of a case."""
+        now_ = self.tests(run_id)
+        there = {(t["path"], t["name"]) for t in now_ if not t["info"].get("corrected")}
+        old = [t for t in self.db.query("SELECT * FROM agent_tests WHERE run_id=? AND status='replaced' AND origin='acceptance'", (run_id,)) if (t["path"], t["name"]) not in there]
+        old += [t for t in now_ if t["origin"] == "acceptance" and t["info"].get("corrected")]
+        return {i for i in (*result.passed_ids, *result.failed_ids, *result.skipped_ids) if any(_same(t, i) for t in old)}
+
     def of_before(self, run_id: str, path: str) -> set[str]:
         """Tests that a file already had before the run. A number in their name belongs to the task of an earlier run."""
         text = self.db.scalar("SELECT content FROM agent_base_files WHERE run_id=? AND path=? AND sha256!=''", (run_id, path))
         return {t.name for t in tests_of(text)} if text else set()
 
     def rechecked(self, run_id: str, *, confirmed: bool = False) -> set[str]:
-        """Tests that were compared with the task after a failure and are not compared again: the comparison said that they are right
+        """Tests that were compared with the task as a whole and are not compared like this again: the comparison said that they are right
         (``confirmed``), or it gave no answer twice."""
         return {
             f"{t['path']}::{t['name']}"
@@ -203,40 +210,61 @@ class Evidence:
                 out.setdefault(t["path"], set()).add(t["name"])
         return out
 
-    def mark_rechecked(self, run_id: str, path: str, names: set[str], *, clear: bool) -> None:
+    def _mark(self, run_id: str, path: str, names: set[str] | None, change: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
+        """``names``: ``None`` for every test of the file. An empty set changes nothing."""
+        with self.db.tx() as c:
+            for t in self.tests(run_id):
+                if t["path"] == path and (names is None or t["name"] in names):
+                    c.execute("UPDATE agent_tests SET info_json=? WHERE id=?", (dumps({**t["info"], **change(t["info"])}), t["id"]))
+
+    def _info(self, run_id: str, path: str, name: str) -> list[dict[str, Any]]:
+        return [t["info"] | {"origin": t["origin"]} for t in self.tests(run_id) if t["path"] == path and t["name"] == name]
+
+    def mark_rechecked(self, run_id: str, path: str, names: set[str] | None, *, clear: bool) -> None:
         """``clear``: the model said that the test demands what the task says, or sent another version. No answer proves nothing about the test."""
-        for t in self.tests(run_id):
-            if t["path"] == path and (not names or t["name"] in names):
-                more = {"rechecked": True} if clear else {"unclear": (t["info"].get("unclear") or 0) + 1}
-                self.db.execute("UPDATE agent_tests SET info_json=? WHERE id=?", (dumps({**t["info"], **more}), t["id"]))
+        self._mark(run_id, path, names, lambda i: {"rechecked": True} if clear else {"unclear": (i.get("unclear") or 0) + 1})
+
+    def mark_verdicts(self, run_id: str, path: str, name: str, found: dict[str, str | None]) -> None:
+        """What was found out about single assertions of a test (``arbiter.Question.mark``). ``None``: no answer that can be read; after
+        the second one it is not asked again."""
+        self._mark(run_id, path, {name}, lambda i: {"verdicts": {**(old := i.get("verdicts") or {}), **{m: v or ("unread" if m in old else "") for m, v in found.items()}}})
+
+    def verdicts(self, run_id: str, path: str, name: str) -> dict[str, str]:
+        return {m: v for i in self._info(run_id, path, name) for m, v in (i.get("verdicts") or {}).items()}
 
     def mark_aside(self, run_id: str, path: str, names: set[str]) -> None:
-        """A person was asked to leave these tests out. That is asked once."""
-        for t in self.tests(run_id):
-            if t["path"] == path and t["name"] in names:
-                self.db.execute("UPDATE agent_tests SET info_json=? WHERE id=?", (dumps({**t["info"], "aside": True}), t["id"]))
+        """A person was asked to leave these tests out. That is asked once. If they agree, the test disappears from the file, and the mark
+        says why."""
+        self._mark(run_id, path, names, lambda i: {"aside": True})
 
     def mark_corrected(self, run_id: str, path: str, names: set[str]) -> None:
         """A corrected value is proposed. The test may fail at its next line, which is another question, but not without end."""
-        for t in self.tests(run_id):
-            if t["path"] == path and t["name"] in names:
-                self.db.execute("UPDATE agent_tests SET info_json=? WHERE id=?", (dumps({**t["info"], "corrected": (t["info"].get("corrected") or 0) + 1}), t["id"]))
+        self._mark(run_id, path, names, lambda i: {"corrected": (i.get("corrected") or 0) + 1})
 
     def corrected(self, run_id: str, path: str, name: str) -> int:
-        return max([t["info"].get("corrected") or 0 for t in self.tests(run_id) if t["path"] == path and t["name"] == name], default=0)
+        return max([i.get("corrected") or 0 for i in self._info(run_id, path, name)], default=0)
 
-    def mark_own(self, run_id: str, path: str, names: set[str]) -> None:
-        """A person changed these tests before accepting them: nobody but a person doubts them."""
-        for t in self.tests(run_id):
-            if t["path"] == path and t["name"] in names:
-                self.db.execute("UPDATE agent_tests SET info_json=? WHERE id=?", (dumps({**t["info"], "own": True}), t["id"]))
+    def mark_given(self, run_id: str, path: str, names: set[str], why: str) -> None:
+        """``why``: ``person`` wrote, edited or kept these tests; ``example``: the application took them over from the task word for word."""
+        self._mark(run_id, path, names, lambda i: {"given": why})
 
-    def is_given(self, run_id: str, path: str, name: str) -> bool:
-        """A test that a person wrote or edited, or an example of the task that the application took over word for word."""
-        return _EXAMPLE.fullmatch(name) is not None or any(t["origin"] == "owner" or t["info"].get("own") for t in self.tests(run_id) if t["path"] == path and t["name"] == name)
+    def given(self, run_id: str, path: str, name: str) -> str:
+        """Why no model may doubt this test. Empty for a test that a model wrote. The name of a test proves nothing."""
+        return next((i.get("given") or "person" for i in self._info(run_id, path, name) if i["origin"] == "owner" or i.get("given")), "")
 
     def is_aside(self, run_id: str, path: str, name: str) -> bool:
-        return any(t["info"].get("aside") for t in self.tests(run_id) if t["path"] == path and t["name"] == name)
+        return any(i.get("aside") for i in self._info(run_id, path, name))
+
+    def left_out(self, run_id: str) -> dict[str, list[str]]:
+        """For each requirement the tests that a person agreed to leave out, for its present wording."""
+        there = {(t["path"], t["name"]) for t in self.tests(run_id)}
+        revs = {r["key"]: r["rev"] for r in self.req.rows(run_id)}
+        out: dict[str, list[str]] = {}
+        for t in self.db.query("SELECT * FROM agent_tests WHERE run_id=? AND status='replaced' AND origin='acceptance' ORDER BY created_at", (run_id,)):
+            if loads(t["info_json"], {}).get("aside") and (t["path"], t["name"]) not in there and revs.get(t["requirement"]) == t["requirement_rev"]:
+                if t["name"] not in out.setdefault(t["requirement"], []):
+                    out[t["requirement"]].append(t["name"])
+        return out
 
     # -- observing -----------------------------------------------------------------------------------------------------
     def before(self, run: dict[str, Any], result: Result, needs: Callable[[str], dict[str, list[str]]] = lambda path: {}) -> None:
@@ -312,7 +340,7 @@ class Evidence:
         seen: dict[str, list[dict[str, Any]]] = {}
         for e in self.db.query("SELECT * FROM agent_evidence WHERE run_id=? ORDER BY created_at", (run["id"],)):
             seen.setdefault(e["requirement"], []).append(dict(e))
-        revs = {r["key"]: r["rev"] for r in rows}
+        revs, out_ = {r["key"]: r["rev"] for r in rows}, self.left_out(run["id"])
         passing = [
             t for t in tests
             if t["before"] == "failed" and t["info"].get("asserts", 1) and t["requirement_rev"] == revs.get(t["requirement"])
@@ -326,6 +354,9 @@ class Evidence:
             current = [t["info"].get("source", "") for t in mine if t["requirement_rev"] == r["rev"]]
             missing = acceptance.gaps(r["text"], current) if current and r["type"] in TESTABLE else []
             state, why, todo = _state(r, mine, [e for e in facts if e["content"] == content and content], facts, steps, passing, content, bool(items), missing)
+            if state == "verified" and (gone := out_.get(r["key"])) and not any(t["origin"] == "owner" for t in mine):
+                state, todo = "look", "Look whether the other tests show the whole requirement, and confirm it if the change is right."
+                why = f"{why} But {', '.join(gone[:3])} failed and was left out, so what it was to show is not proven."
             out.append(
                 {
                     **{k: r[k] for k in ("key", "text", "quote", "source", "section", "type", "priority", "question", "answer", "decision", "decision_note", "rev")},

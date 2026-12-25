@@ -77,9 +77,9 @@ You can close the browser at any time. The badge on *Agent* counts the runs that
 | "the server delivered no text" in the history | some servers (llama.cpp with gpt-oss) throw away what a model asks for unless the tools are declared to them. The application notices that and declares them from then on. `"native_tools": true` in the configuration of the provider does it from the start |
 | the answer was cut off | a higher limit *size of one answer*, above all for models that think before they answer |
 | context too small | fewer files in the step, a larger context window |
-| "test(s) … call the program in a way that it does not support" | look at the test. If it is nonsense, agree: it is left out, and its requirement stays unproven. If it shows what you want, reject: it stays |
+| "test(s) … call the program in a way that it does not support" | look at the test. If it is nonsense, agree: it is left out, and its requirement does not count as verified any more, whatever other tests show. If it shows what you want, reject: it stays |
 | "Correct or leave out these tests?" | compare the two values with your text. Agree if the test is wrong. If it is right, choose *Keep these tests* and say why in a sentence; then the program is corrected |
-| "test(s) … still fail after 1 correction(s)" | the correction got no further and was taken back. Decide who is right: leave the test out, or keep it |
+| "test(s) … still fail after a correction" | the correction got no further and was taken back. Decide who is right: leave the test out, or keep it |
 | a question instead of a change | the model says that your text lacks something. Answer in a sentence, or write "decide yourself" |
 | something is missing in the sandbox | add the package to the sandbox image, or say that the change must do without it |
 | budget | look at what was used, then raise the limit |

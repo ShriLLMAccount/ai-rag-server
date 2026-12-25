@@ -279,3 +279,15 @@ The 17 opened runs were replayed: every version of the program that a run had in
 
 The 17 even tasks are now known and no longer count as unseen. The corrected version will be measured on the 17 odd ones. RC5 and the single request run on them already; 2 tasks are finished, unseen. One run (h-05, RC5) was stopped
 by me after a minute and starts again from the beginning.
+
+## 2026-12-25, 21:20 UTC: the correction had faults itself and was written anew
+
+* **A sixth reviewer context read only the correction `0105963` and tried to break it: 19 findings, 3 of them critical.** After one corrected value every test of the file counted as confirmed; a right correction was
+  taken back when the test failed at its next line; a requirement stayed "verified" although its failing test had been left out. All in [ENGINEERING_REVIEW.md](ENGINEERING_REVIEW.md), section F.
+* **Common cause:** the answer of the model was about one assertion, but it was stored for the whole test. Now every answer belongs to one assertion with one set of data. The question is really blind (names of tests and
+  cases, constants, rows, `assertEqual`, helper functions), an answer that cannot be read says nothing about the test, and tests that a person wrote, edited or kept are marked as such instead of being recognised by their name.
+* **Found while repeating the reviewer's scenarios:** a test that was left out counted as "missing" if one of its cases had passed before the change. Corrected.
+* The trial on known tasks had started with the faulty version; it was stopped after one task (h-02), and that result is not used.
+* **Complete tests on this machine:** Python 3.11 and 3.12 each 2,289 passed, 9 skipped, 2 expected failures. Python 3.13: the same, but one test failed first, the secret scanner, because it took `n@pytest` in the text of a new test for
+  an email address; the text was changed and the test passes. Docker sandbox 18 passed. Browser: four walks passed at once, the fifth after its expected sentence was adapted to the new wording.
+* Run next to the model server, some tests fail at their time limits: the model takes all four processors. The numbers above were measured while it was paused.
