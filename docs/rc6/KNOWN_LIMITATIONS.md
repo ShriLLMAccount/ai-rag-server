@@ -15,6 +15,7 @@ Limits from earlier versions still apply: [../KNOWN_ISSUES.md](../KNOWN_ISSUES.m
 ## Tests and evidence
 
 5. **"Verified" is as good as the tests that you approve.** A test with a wrong expected value proves the wrong thing. Values that are not in the task are marked for that reason.
+   A test that checks too little proves too little: with a real model, 3 of 19 single points that were called verified in development runs were wrong ([CODING_EVALUATION.md](CODING_EVALUATION.md)). RC6 does not notice that.
 6. **The same model often writes tests and change.** The requests are separate, but a misunderstanding that the model has in both is not noticed. The page says whether the models are the
    same, related, or different.
 7. **A test that names everything can still check little.** The application looks for assertions, for tests that pass without the change, and for names and values that no test

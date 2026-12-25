@@ -127,7 +127,7 @@ All five jobs passed for `6426e6b`: tests on Python 3.12 with the sandbox, tests
 
 The full list is in [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md). The most important ones:
 
-* "Verified" is as good as the tests that you approve. A test with a wrong expected value proves the wrong thing.
+* "Verified" is as good as the tests that you approve. A test with a wrong expected value proves the wrong thing, and a test that checks too little proves too little: in development runs 3 of 19 such points were wrong.
 * What the task does not say is not in the table.
 * The same model often writes tests and change, and can misunderstand the task twice in the same way.
 * Tests before the change exist for Python only. Documentation, wording and appearance are never verified by the application.

@@ -47,3 +47,34 @@ comparisons are made, the p-values are not corrected for that.
 
 **Weak points of this method.** The tasks are small and tidy, and were written by contexts of the same AI system as the agent. The script approves tests and changes that a careful person would refuse. One run for
 each task: with a temperature of 0.1 to 0.4 the results still vary. Few tasks give wide intervals.
+
+## Development tasks: what a real model does
+
+**These are not results of the final version.** Each run was used to improve RC6, and the version changed in between. Nine of the 18 development tasks were tried with gpt-oss 20B; the table shows the newest try of each. "Commit" is the
+version of RC6. The first five were run before the tools were declared to the model (see "Models").
+
+| Task | Commit | Requirements fulfilled (hidden tests) | Result | RC6 said | Requests | Input tokens | Minutes |
+|---|---|---|---|---|---|---|---|
+| d-01 | `91656f2` | 2 of 2 | solved | verified | 2 | 2,829 | 5 |
+| d-03 | `91656f2` | 5 of 5 | wrong: only a test that the run added fails | failed | 8 | 19,127 | 36 |
+| d-05 | `91656f2` | 3 of 4 | wrong | partly verified | 4 | 5,914 | 9 |
+| d-07 | `bfdc816` | 6 of 6 | solved | partly verified | 2 | 3,495 | 9 |
+| d-09 | `e6fbc04` | 2 of 3 | wrong | partly verified | 3 | 3,694 | 6 |
+| d-11 | `e6fbc04` | 3 of 4 | wrong | failed | 6 | 13,216 | 22 |
+| d-13 | `24ab627` | 2 of 2 | solved | not verified | 2 | 2,408 | 3 |
+| d-15 | `48e7730` | 2 of 5 | wrong | failed | 11 | 48,928 | 35 |
+| d-17 | `45b1070` | 0 of 2 | wrong | failed | 14 | 63,403 | 49 |
+
+Three of nine solved, 25 of 33 requirements fulfilled. None of the six wrong results was called "verified" as a whole; two of them were called "partly verified" although all visible tests passed.
+
+**Single points can be wrongly "verified".** In these nine runs RC6 called 24 single points verified. 19 of them can be compared with a hidden test, and 3 were wrong (d-05, d-09, d-15): a test from the task existed, failed before and passed
+afterwards, but checked too little. Reading the tests before approving them is the only protection against that.
+
+RC5 was tried on two of these tasks: it solved d-01 (7 requests, 18,989 tokens; it says that tests fail) and d-13 (2 requests, 2,800 tokens).
+
+**What these runs changed in RC6:** answers that a model writes in a slightly wrong form are read; the way from a failing test to its cause is followed; the same question is not answered twice; tests that call the program in a way that it
+does not support are left out if a person agrees. Every change was made for a general reason, but the tasks above are known to it. Only the held-out tasks count.
+
+**Qwen3-Coder 30B, compressed to 2 bits** (commit `5daa9db`): 0 of 3 solved, all three correctly reported as failed. It is no measure for the original model.
+
+Raw data: [results/coding](results/coding) (`dev-*`; `dev-gptoss-rc6-earlier` holds the earlier tries).
