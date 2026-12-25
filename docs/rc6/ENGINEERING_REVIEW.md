@@ -11,7 +11,7 @@ finding below was reproduced with a script by the reviewer (scripted models, no 
   `tests/integration/test_rc6_*.py`; review_words is `tests/unit/test_rc6_review_words.py`; coding_eval is `tests/unit/`, coding_bench is
   `tests/integration/`; "browser walk" is a step of `tests/e2e/requirements_walk.cjs`. What is left stands under "Not corrected".
 
-**Result: 16 + 13 + 14 + 15 + 15 = 73 findings, 6 of them critical; all corrected.** A sixth context later read the largest correction and found 19 more, 3 of them critical (section F). Most of the tests were also run against the reviewed version (`83bb6dc`): they fail there.
+**Result: 16 + 13 + 14 + 15 + 15 = 73 findings, 6 of them critical; all corrected.** A sixth context later read the largest correction and found 19 more, 3 of them critical, and in a second look at what was written anew 13 more, again 3 of them critical (section F). Most of the tests were also run against the reviewed version (`83bb6dc`): they fail there.
 The reviewers of A to E did not look at the corrections; the tests did.
 
 Paths are relative to `backend/airag/agent/`.
@@ -131,9 +131,9 @@ for one assertion, but it was stored for the whole test.** That part was therefo
 | F-5 | high | `arbiter.decide` | A right answer about an error counts | "NotFoundError" was read as "no error"; subclasses and an error of another type counted against the test | fixed (parts: `answers_about_errors_and_about_true_or_false`; flow: `another_error_than_the_expected_one_is_asked_about_like_none`) |
 | F-6 | high | `arbiter.answers` | An answer that cannot be read says nothing about the test | An answer written as a row of a table was read as empty, and the right test was to be left out | fixed (parts: `answers_are_read_line_by_line`; flow: `an_answer_in_a_table_confirms_a_test`) |
 | F-7 | high | `arbiter.decide` | Spaces, "is" and "==" inside of a text belong to it | They were collapsed or taken for the comparison, so a wrong test was confirmed | fixed (parts: `the_application_compares_the_answer_itself`) |
-| F-8 | high | `arbiter.corrected` | A corrected value makes the test pass and changes nothing else | `is None` became `is 'Tea'`, which never holds; a value that several cases share was changed for one | fixed (parts: `a_corrected_value_replaces_only_the_expectation`, `a_row_of_a_loop_is_only_picked_if_the_output_names_it`) |
+| F-8 | high | `arbiter.corrected` | A corrected value makes the test pass and changes nothing else | `is None` became `is 'Tea'`, which never holds; a value that several cases share was changed for one | fixed (parts: `a_corrected_value_replaces_only_the_expectation`, `a_loop_gives_a_question_for_each_pass_that_can_have_failed`) |
 | F-9 | high | `author.arbitrate` | Only confirmed tests steer a correction | Of several failing cases only the first was asked about; a test that could not be asked about was passed on without a word | fixed (flow: `every_failing_case_of_a_test_is_worked_out`, `what_nobody_could_confirm_is_named_in_the_correction`) |
-| F-10 | high | `engine`, `author` | No model doubts the test of a person or an example of the task | Four places did not check it, and "example" was decided by the name of the test, which a model can choose | fixed (flow: `a_claim_against_the_test_of_a_person_is_a_question_to_them`, `a_literal_example_of_the_task_is_not_doubted`, `the_name_of_a_test_does_not_make_it_an_example`, `a_test_that_a_person_edited_is_not_doubted_before_the_change`) |
+| F-10 | high | `engine`, `author` | No model doubts the test of a person or an example of the task | Four places did not check it, and "example" was decided by the name of the test, which a model can choose | fixed (flow: `a_claim_against_the_test_of_a_person_is_a_decision_for_them`, `a_literal_example_of_the_task_is_only_doubted_by_a_person`, `the_name_of_a_test_does_not_make_it_an_example`, `a_test_that_a_person_edited_is_not_doubted_before_the_change`) |
 | F-11 | high | `author` | An interruption asks again | Between the note and the question it turned a rejected test into a confirmed one | fixed (flow: `an_interruption_before_the_question_is_stored_does_not_confirm_a_test`) |
 | F-12 | low | `author` | The question to the person is true | "Nothing else fails" also while an example of the task fails; "after a correction" without one; "the program has to change" at the limit, where the run stops | fixed (flow: `no_test_is_left_out_while_an_example_of_the_task_fails`, `the_question_says_what_keeping_a_test_means_at_the_limit`) |
 | F-13 | low | `evidence` | Whoever keeps a test is not asked about it again | Asked again after the next correction | fixed (flow: `a_kept_test_is_not_asked_about_again`) |
@@ -144,6 +144,26 @@ for one assertion, but it was stored for the whole test.** That part was therefo
 Not corrected, but written down: a proposal with several tests can only be accepted or refused as a whole ([KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md)). In the table F-12 and F-15 each stand for two findings. Found while the scenarios of
 the reviewer were repeated, and also corrected: a test that was left out, or whose value was corrected, counted as "missing" if one of its cases had passed before the change (flow:
 `a_left_out_test_is_not_missed_because_one_of_its_cases_passed_before`, `a_corrected_value_in_the_name_of_a_case_is_not_missed`, `a_project_without_any_test_left_is_not_corrected`).
+
+### Second look at the new version
+
+The same context then read the new version (commit `af45c1e`) and repeated its scenarios. The 19 faults were gone. It found 13 further ones in ordinary situations, 3 of them critical; all are corrected.
+
+| ID | Severity | Component | Expected | Observed | Status |
+|---|---|---|---|---|---|
+| F-17 | critical | `arbiter` | An answer about one pass of a loop holds for that pass | If the output does not say which pass failed, all shared one mark: one right answer confirmed the wrong pass as well | fixed: one question for each pass (parts: `a_loop_gives_a_question_for_each_pass_that_can_have_failed`; flow: `each_pass_of_a_loop_has_to_be_confirmed`, `a_right_loop_is_confirmed_and_the_correction_stays`) |
+| F-18 | critical | `author` | Only a blind answer confirms a value that can be hidden | After an answer that could not be read, the old question "is this test right?" confirmed a wrong test | fixed: asked blind once more, then it stays open (flow: `an_answer_that_cannot_be_read_is_asked_for_once_more_and_never_replaced_by_a_guess`, `a_second_answer_that_can_be_read_counts`) |
+| F-19 | critical | `engine` | If a person says that their test is wrong, something happens | The question was free text; "yes, it is wrong" changed nothing | fixed: a decision with two buttons, asked once (flow: `a_claim_against_the_test_of_a_person_is_a_decision_for_them`) |
+| F-20 | high | `engine`, `evidence` | Whoever corrects the program knows that a test is not confirmed | It was only said if another test was confirmed. A program that was bent to an unconfirmed test counted as verified | fixed: always said, and the requirement is at most "please look at it" (flow: the test of F-18, `a_program_that_is_bent_to_a_doubtful_case_is_not_verified`) |
+| F-21 | high | `author` | A comparison without hiding holds for the line at which the test failed | It confirmed all lines of a test that uses a helper function | fixed (flow: `a_comparison_of_the_whole_test_holds_for_the_line_at_which_it_failed`) |
+| F-22 | high | `engine` | No case stands for another | Of more than four failing cases the rest counted as confirmed | fixed: up to twelve are asked about, the others stay open (flow: `no_case_stands_for_the_others`) |
+| F-23 | high | `arbiter` | A right answer counts, however it is written | "WHAT = '180.0'", "The value is ...", "200 - 20 = 180" counted against a right test or could not be read | fixed (parts: `the_application_compares_the_answer_itself`; flow: `a_calculation_as_an_answer_is_read`) |
+| F-24 | high | `author` | A fault that is confirmed is corrected | A test with one confirmed and one doubtful case was left out as a whole, and the confirmed fault stayed in the program | fixed: the program first, then the question (flow: `a_confirmed_case_is_corrected_before_a_person_is_asked_about_the_other`) |
+| F-25 | high | `author` | A test that its author takes out is named | The requirement stayed "verified" by its other test | fixed (flow: `a_test_that_its_author_takes_out_is_named_in_the_result`) |
+| F-26 | low | `arbiter` | A question that shows a value is not called blind | `assert abs(x - 181) < 0.01` showed the 181 | fixed: asked for the value; otherwise not called blind (parts: `only_what_shows_no_value_is_called_blind`) |
+| F-27 | low | `arbiter` | A corrected value changes one case | A constant that several cases use was offered for a change | fixed (parts: `a_corrected_value_replaces_only_the_expectation`) |
+| F-28 | low | `arbiter` | 180 without quotation marks decides nothing between 180 and '180' | It counted against the test | fixed (parts: `the_application_compares_the_answer_itself`) |
+| F-29 | low | `evidence` | A test that a person keeps is compared with the state before | After a refused correction it was no longer missed if it broke | fixed (flow: `a_test_whose_correction_was_refused_is_still_missed_if_it_breaks`) |
 
 ## Also corrected on the way
 

@@ -20,9 +20,11 @@ from airag.core.context import build_context
 from fixtures.agent_harness import CALC, Harness
 from integration.test_rc6_flow import (
     ACC,
+    BADHELP,
     BODY,
     COMMAND,
     HALF,
+    HELPER,
     MUST_FAIL,
     REST,
     RIGHT,
@@ -144,8 +146,7 @@ async def test_going_on_without_tests_takes_the_approved_ones_out_as_well(h: Har
 
 @pytest.mark.parametrize("waive", [False, True])
 async def test_a_waived_neighbour_does_not_block_the_correction_of_a_test(h: Harness, waive: bool) -> None:  # B-7
-    report = '<<<CALL report_wrong_test {"test": "test_r2_ten_percent", "reason": "the task says 180"}>>>'
-    run, _ = await start(h, TESTS.replace("== 180", "== 181"), RIGHT, report, TESTS)
+    run, _ = await start(h, BADHELP, RIGHT, HELPER)
     run = await h.go(run, **RUN)
     if waive:
         run = h.agent.change_requirement(h.user, run["id"], "R3", decision="waived", decision_note="later")
@@ -167,11 +168,11 @@ async def test_a_test_is_not_compared_again_and_again(h: Harness) -> None:  # B-
 
 async def test_refusing_a_corrected_test_needs_a_correction_that_is_left(h: Harness) -> None:  # B-10
     later = TESTS.replace("    assert discounted(200, 10) == 180\n", "    assert discounted(200, 10) == 180\n    assert LATER\n")
-    run, m = await start(h, later, HALF, "no answer that can be read", TESTS, REST, budget={"max_repairs": 0})
+    run, m = await start(h, later, HALF, "Q1 | nothing brings LATER | cannot work\nQ2 | above 100 | ValueError", REST, budget={"max_repairs": 0})
     run = await h.go(await h.go(run, **RUN), **RUN)
     assert run["approval"]["needs_confirmation"] == ["changes_acceptance"]
     run = await h.go(run, "reject", note="Leave the test.")
-    assert len(m.requests) == 4 and [i["repairs"] for i in run["items"]] == [0, 0], "no correction of the program was allowed"
+    assert len(m.requests) == 3 and [i["repairs"] for i in run["items"]] == [0, 0], "no correction of the program was allowed"
 
 
 # ---- what a run says about files that it did not test --------------------------------------------------------------------------------

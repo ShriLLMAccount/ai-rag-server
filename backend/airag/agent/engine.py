@@ -1321,13 +1321,26 @@ class Engine:
             unknown = self.briefing.unknown(run, item, verdict)
             failing = {t for i, t in self.evidence.ours(run["id"], result).items() if not unknown(i)} if result else set()
             sure = self.confirmed(run, result) & failing if result else set()
-            if failing - sure - self.evidence.rechecked(run["id"]):
+            rest, mine = failing - sure, {t for t in failing if self._given(run, t)}
+            if self._undecided(run, rest):
                 tools.append("report_wrong_test")
-            if failing and not failing - sure:
-                finding = f"{finding} The failing test was compared with the task once more: it demands what the task says.".strip()
+
+            def names(tests: set[str]) -> str:
+                return ", ".join(sorted(t.split("::")[-1] for t in tests)[:5])
+
+            if sure and sure == mine:
+                finding += f" The user wrote or kept {names(sure)}, or the task gives it word for word: it demands what the task says."
+            elif sure and not rest:
+                finding += " The failing test was compared with the task once more: it demands what the task says."
             elif sure:
-                rest = ", ".join(sorted(t.split("::")[-1] for t in failing - sure)[:5])
-                finding = f"{finding} These demand what the task says: {', '.join(sorted(t.split('::')[-1] for t in sure)[:5])}. Nobody could confirm {rest}: do not bend the program for it.".strip()
+                finding += f" These demand what the task says: {names(sure)}."
+            if rest and result:
+                ours, looked = self.evidence.ours(run["id"], result), self._looked(run, result)
+                part = [f"{t.split('::')[-1]} ({c})" for i, t in ours.items() if t in rest for c, v in looked.get(i, []) if c and v == arbiter.PROGRAM]
+                if part:
+                    finding += f" The task demands what these expect: {', '.join(part[:5])}."
+                finding += f" Nobody has confirmed {names(rest)}{' as a whole' if part else ''}: a model wrote it from the task, and it can be wrong. Follow the task, and do not bend the program for it."
+            finding = finding.strip()
         spec_cut = bool(run["spec_text"])
         shrink = 1.0
         while True:
@@ -1763,7 +1776,7 @@ class Engine:
                     self.note(run, "claim", "model", f"cannot make the tests pass: {call.args['problem']}", item_id=item["id"])
                     self.set_work(run, recheck=sorted(open_), said=call.args["problem"])
                     return True, ""
-                if about_tests and (left := self.to_leave_out(run, item, testing.Result.from_dict(loads(item["evidence_json"], {}).get("result")) if run["state"] == S.REPAIRING else None)):
+                if about_tests and (left := self._undecided(run, self._doubtful(run, item))):
                     self.note(run, "claim", "model", f"cannot make the tests pass: {call.args['problem']}", item_id=item["id"])
                     self.set_work(run, recheck=sorted(left), aside=True, stuck=True, said=call.args["problem"])
                     return True, ""
@@ -1785,21 +1798,21 @@ class Engine:
                 transition(self.db, run, S.READY, reason="the model reports that no change is needed", item_id=None)
                 return True, ""
             if call.tool == "report_wrong_test":
-                known, ours = self._settled(run, item), self._doubtful(run, item)
+                ours = self._doubtful(run, item)
                 want = re.split(r"::|\.", call.args["test"].split("[")[0].strip())[-1]
                 hit = sorted(t for t in ours if t.split("::")[-1] == want or len(ours) == 1)
-                if hit and any(self._given(run, t) for t in hit):
-                    if self.answered(run, item):
-                        out.append("A person wrote this test, or the task gives it word for word. It stays as it is. Correct the program.")
-                        continue
-                    ask = f"The author of the change says that {', '.join(t.split('::')[-1] for t in hit)} contradicts the task. You wrote, edited or kept this test, or your task gives it word for word. Is it right?"
-                    raise self.question(run, item, ask, problem=call.args["reason"], text=f"{ask}\nIts reason (not checked): {call.args['reason']}")
-                if not hit or set(hit) <= known:
-                    out.append("This test was already compared with the task and stays as it is, or it does not fail. Correct the program." if hit or not ours
-                               else f"Which test do you mean? These fail: {', '.join(sorted(ours)[:5])}.")
+                if not hit:
+                    out.append(f"Which test do you mean? These fail: {', '.join(sorted(ours)[:5])}." if ours else "This test does not fail. Correct the program.")
+                    continue
+                open_ = sorted(self._undecided(run, set(hit)))
+                if not open_:
+                    out.append("The user was asked about this test, and it stays as it is. Correct the program.")
                     continue
                 self.note(run, "claim", "model", f"{', '.join(hit)} contradicts the task: {call.args['reason']}", item_id=item["id"])
-                self.set_work(run, recheck=hit, said=call.args["reason"])
+                if new := [t for t in open_ if t not in self._settled(run, item) and not self._given(run, t)]:
+                    self.set_work(run, recheck=new, said=call.args["reason"])
+                else:  # it was compared, or a person wrote it: two say different things, so a person decides
+                    self.set_work(run, recheck=open_, aside=True, stuck=True, said=call.args["reason"])
                 return True, ""
             if call.tool == "request_command":
                 self.note(
@@ -1856,11 +1869,22 @@ class Engine:
         """Why no model may doubt this test, see ``Evidence.given``."""
         return self.evidence.given(run["id"], *test.split("::", 1)) if "::" in test else ""
 
+    def _undecided(self, run: dict[str, Any], tests: set[str]) -> set[str]:
+        """Of these tests those that a person can still be asked about; each only once."""
+        return {t for t in tests if "::" in t and not self.evidence.is_aside(run["id"], *t.split("::", 1))}
+
     def judged(self, run: dict[str, Any], result: testing.Result) -> dict[str, str]:
         """For each failing test from the task, by its name in the output, what is known about exactly the assertion at which it failed.
         Empty if that was not looked at yet. A test that passes one line and fails at the next is a new question."""
+        out = {}
+        for i, said in self._looked(run, result).items():
+            verdicts = [v for _, v in said]
+            out[i] = "" if "" in verdicts else next((v for v in verdicts if v != arbiter.PROGRAM), arbiter.PROGRAM)
+        return out
+
+    def _looked(self, run: dict[str, Any], result: testing.Result) -> dict[str, list[tuple[str, str]]]:
+        """For ``judged``: what can be asked about each failing test (the set of data, if it has several), and what is known about it."""
         ours, known, out = self.evidence.ours(run["id"], result), dict[str, str | None](), {}
-        whole, tried = self.evidence.rechecked(run["id"], confirmed=True), self.evidence.rechecked(run["id"])
         for f in result.failures:
             if "::" not in (test := ours.get(f.test, "")):
                 continue
@@ -1868,29 +1892,26 @@ class Engine:
             if path not in known:
                 known[path] = self.briefing.text_of(run["copy_id"], path)
             if self._given(run, test):
-                out[f.test] = "given"
-            elif q := arbiter.question(known[path] or "", f, path, test):
-                found = self.evidence.verdicts(run["id"], path, name).get(q.mark)
-                out[f.test] = arbiter.PROGRAM if found in ("", "unread") and test in whole else found or ""
-            else:  # nothing can be asked about it: it is compared as a whole
-                out[f.test] = arbiter.PROGRAM if test in whole else arbiter.UNCLEAR if test in tried else ""
-        for test in set(ours.values()):  # of a test with many cases only some are asked about; they stand for the others
-            cases = [i for i in out if ours[i] == test]
-            said = [out[i] for i in cases if out[i]]
-            if len(said) >= arbiter.MAX_CASES:
-                out |= {i: arbiter.PROGRAM if set(said) == {arbiter.PROGRAM} else arbiter.UNCLEAR for i in cases if not out[i]}
+                out[f.test] = [("", "given")]
+                continue
+            text, found = known[path] or "", self.evidence.verdicts(run["id"], path, name)
+            asked = arbiter.questions(text, f, path, test)
+            out[f.test] = [(q.case, found.get(q.mark, "")) for q in asked] or [("", found.get(arbiter.place(text, f, path, test), ""))]
         return out
 
     def confirmed(self, run: dict[str, Any], result: testing.Result) -> set[str]:
         """Failing tests of which every failing case demands what the task says, as far as it was looked at."""
         ours, known = self.evidence.ours(run["id"], result), self.judged(run, result)
-        good = {t: all(known.get(i) in ("given", arbiter.PROGRAM) for i in ours if ours[i] == t) for t in set(ours.values())}
+        good = {t: all(known.get(i) in ("given", arbiter.PROGRAM) for i in ours if ours[i] == t) for t in set(ours.values()) if "::" in t}
         return {t for t, ok in good.items() if ok} | {t for t in ours.values() if "::" not in t and t in self.evidence.rechecked(run["id"], confirmed=True)}
 
     def _settled(self, run: dict[str, Any], item: dict[str, Any]) -> set[str]:
         """Failing tests that are not compared with the task again."""
         failed = testing.Result.from_dict(loads(item["evidence_json"], {}).get("result"))
-        return self.evidence.rechecked(run["id"]) | (self.confirmed(run, failed) if failed else set())
+        if failed is None:
+            return set()
+        ours, known = self.evidence.ours(run["id"], failed), self.judged(run, failed)
+        return {t for t in set(ours.values()) if all(known.get(i) for i in ours if ours[i] == t)} | {t for t in ours.values() if "::" not in t} & self.evidence.rechecked(run["id"])
 
     def read_tool(self, run: dict[str, Any], call: Call, shown: dict[str, str], max_chars: int, item: dict[str, Any] | None = None) -> str:
         """Tools that look at the working copy. Paths go through the same checks as every other file access."""
@@ -2407,6 +2428,8 @@ class Engine:
         how = diagnosis.progress(result, previous, self._broken(run, result, verdict, previous))
         if how == "worse" or previous is None:
             return how == "worse"
+        if any("::" in t and self.evidence.is_later(run["id"], *t.split("::", 1)) for t in ours.values()):
+            return False  # it was made for the part that is confirmed; that the rest still fails says nothing about it
         # Whoever fails at another line than before got further. That is a new question, which is asked before anything is taken back.
         state = self.judged(run, result)
         known = all(state.get(i) for i in ours)
@@ -2490,11 +2513,13 @@ class Engine:
             again |= {t for i, t in ours.items() if "::" not in t and i not in slips} & set(self.evidence.ours(run["id"], previous).values())
         if taken_back:
             again &= set(self.evidence.ours(run["id"], previous).values()) if previous is not None else set()
-        again -= self.evidence.rechecked(run["id"])
+        again -= self.evidence.rechecked(run["id"]) | {t for t in again if "::" in t and all(self.judged(run, result).get(i) for i in ours if ours[i] == t)}
         if not set(verdict.regressions) - set(ours):
             shown = previous if taken_back and previous is not None else result  # what fails now is what failed before the correction
             there, unknown = self.evidence.ours(run["id"], shown), self.briefing.unknown(run, item)
             again |= {there[i] for i, v in self.judged(run, shown).items() if not v and (not unknown(i) if taken_back else i in ours and i not in slips)}
+            mixed = {t for t in set(there.values()) if "::" in t and self.evidence.is_later(run["id"], *t.split("::", 1)) and not self.evidence.is_aside(run["id"], *t.split("::", 1))}
+            again |= {t for t in mixed if arbiter.PROGRAM not in {v for i, v in self.judged(run, shown).items() if there[i] == t}}
         again = {t for t in again if not self._given(run, t)}
         if taken_back:
             worse = diagnosis.progress(result, previous, self._broken(run, result, verdict, previous)) == "worse"

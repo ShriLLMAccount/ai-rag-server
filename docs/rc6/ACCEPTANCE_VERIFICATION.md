@@ -50,12 +50,15 @@ itself, too slow, something is missing in the sandbox. This selects the next act
     * The test's expectation is confirmed: the program is corrected.
     * The program's value is confirmed: the corrected test is proposed to you, with both values.
     * Neither, or the task does not say it: you are asked to leave the test out. Its requirement is then at most "please look at it", whatever other tests show.
-    * If the value cannot be hidden (a helper function compares, or the test works with the value), the author of the tests compares the test with the task, without seeing the change. If
-      nobody can confirm a test, the correction is told so: "do not bend the program for it".
+    * If the value cannot be hidden (a helper function compares, or the test works with the value), the author of the tests compares the test with the task, without seeing the change. That
+      holds for the line at which the test failed.
+    * An answer that cannot be read is asked for once more, then the question stays open. If nobody can confirm a test, the correction is told so ("do not bend the program for it"), and
+      if the test passes later, its requirement is still at most "please look at it".
   Each answer holds for **one assertion with one set of data**, not for the whole test. A test that gets past the confirmed line and fails at the next one is asked about anew, up to three
-  corrected values for a test and four failing cases at once.
+  corrected values for a test and twelve failing cases at once. If a loop fails and the output does not say in which pass, each pass is a question of its own. If a test has confirmed and
+  doubtful cases, the program is corrected for the confirmed ones first; then you are asked about the rest.
   In each case you decide. If you keep the test, the program is corrected, and your reason is passed on. Tests that you wrote, edited or kept, and examples that the application took over from the task word for word, are never doubted by a model. If the author of the change
-  says that such a test is wrong, that is a question to you.
+  says that such a test is wrong, you decide whether it stays, once.
   Nothing is asked as long as the change breaks a test of the project or crashes by itself.
 * **A correction must bring something.** If more fails than before, or it breaks a test of the project, or the same tests from the task still fail, it is taken back. If nothing but tests from the task is left, you are asked whether to
   leave them out, instead of bending the program further.

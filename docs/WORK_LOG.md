@@ -557,6 +557,6 @@ Branch `claude/practical-einstein-e6w4x2`, based on RC5 `fc962ef`. The detailed 
 4. **Engineering review** by five separate contexts: 73 findings, all corrected with tests.
 5. **First comparison with a real model** on 17 unseen tasks: RC6 was not better than RC5 (3 against 5 solved, which can be chance). Main cause: wrong tests, written by the
    model itself, bent right programs. ([rc6/CODING_EVALUATION.md](rc6/CODING_EVALUATION.md))
-6. **Correction and its review.** Such a test may steer a correction only if its value was confirmed blind. A sixth context found 19 faults in that correction, 3 of them
-   critical; that part was written anew.
+6. **Correction and its review.** Such a test may steer a correction only if its value was confirmed blind. A sixth context found 19 faults in that correction and,
+   after it was written anew, 13 more; all corrected with tests.
 7. **Second comparison** on the 17 other held-out tasks: see [rc6/CURRENT_STATE.md](rc6/CURRENT_STATE.md).

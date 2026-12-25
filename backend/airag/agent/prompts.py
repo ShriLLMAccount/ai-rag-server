@@ -115,7 +115,9 @@ For each question:
 2. Apply it to exactly the data in this piece of code, one step after the other. Count and calculate carefully.
 
 Answer with one line for each question, in this form, and nothing else:
-Q1 | the steps, in a few words | the answer, for example 12.5 or ['a', 'b'] or None or ValueError or no error or works or cannot work or not stated"""
+Q1 | the steps, in a few words | the answer
+
+Behind the last | stands nothing but the answer, a value as Python writes it, for example 12.5 or 'Tea' or ['a', 'b'] or None or ValueError or no error or works or cannot work or not stated"""
 NAMING = """Say for each of the tests below which requirement of the task it checks. Answer with one line for each test and nothing else, for example:
 test_empty_list: R2
 If a test checks several requirements, name all of them. If it checks none of them, write none."""

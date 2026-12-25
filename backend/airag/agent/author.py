@@ -14,7 +14,7 @@ import sys
 from typing import TYPE_CHECKING, Any
 
 from ..db import dumps, loads, now
-from . import acceptance, arbiter, diagnosis, examples, prompts, proposal
+from . import acceptance, arbiter, diagnosis, evidence, examples, prompts, proposal
 from .context import ContextTooSmall, Part, build, data_block
 from .protocol import Answer, parse_answer, refusal, repeats, strip_thinking
 from .repomap import Graph
@@ -338,14 +338,23 @@ class AcceptanceAuthor:
             why = checked.errors
             if not why:
                 checked.warnings = [{"code": "changes_acceptance", "text": f"changes a test that you approved: {w}"} for w in what]
+                gone = {n for n in names if n not in {t.name for t in evidence.tests_of(new)}}
+                summary = f"Failing tests were compared with the task again and corrected: {', '.join(sorted(names - gone)) or path}." if names - gone or not gone else "Failing tests were compared with the task again."
+                if gone:
+                    summary += f" Taken out: {', '.join(sorted(gone))}. {self._unproven(e, run, path, gone)}".rstrip()
                 with e.db.tx():  # all of it or nothing: an interruption must not leave a doubted test that counts as right
-                    e.evidence.mark_rechecked(run["id"], path, names or None, clear=True)
+                    e.evidence.mark_aside(run["id"], path, gone)
+                    if not made or not names:
+                        e.evidence.mark_rechecked(run["id"], path, names or None, clear=True)
                     e.set_work(run)
-                    e._propose_patch(run, item, Answer(summary=f"Failing tests were compared with the task again and corrected: {', '.join(sorted(names)) or path}."), checked, renewed=names or None, recheck=True)
+                    e._propose_patch(run, item, Answer(summary=summary), checked, renewed=names or None, recheck=True)
                 return
         said, clear = ", ".join(sorted(names)) or path, stays or bool(text) and (not what or new == old)
         with e.db.tx() as c:
-            e.evidence.mark_rechecked(run["id"], path, names or None, clear=clear and not why)
+            if made and names:  # it holds for the line at which each test failed; where its value could be hidden, this is no confirmation
+                self._mark_lines(e, run, path, old, result, names, clear=clear and not why)
+            else:
+                e.evidence.mark_rechecked(run["id"], path, names or None, clear=clear and not why)
             if why:
                 e.note(run, "decision", "app", f"{said}: a correction was proposed, but it cannot be used ({'; '.join(why)[:600]}). The test stays as it is.", item_id=item["id"])
             elif not clear:
@@ -365,6 +374,21 @@ class AcceptanceAuthor:
             if e.may_correct(run, item, said):
                 c.execute("UPDATE agent_items SET repairs=repairs+1, updated_at=? WHERE id=?", (now(), item["id"]))
 
+    @staticmethod
+    def _mark_lines(e: Engine, run: dict[str, Any], path: str, text: str, result: Result, names: set[str], *, clear: bool) -> None:
+        ours = e.evidence.ours(run["id"], result)
+        for name in names:
+            test, found, asked = f"{path}::{name}", dict[str, str | None](), False
+            for f in result.failures:
+                if ours.get(f.test) == test:
+                    marks = [q.mark for q in arbiter.questions(text, f, path, test)]
+                    asked = asked or bool(marks)
+                    there = e.evidence.verdicts(run["id"], path, name)
+                    here = arbiter.place(text, f, path, test)  # without an answer it is compared once more, not without end
+                    found |= {m: None for m in marks if not there.get(m)} if marks else {here: arbiter.PROGRAM if clear else None if here in there else ""}
+            e.evidence.mark_verdicts(run["id"], path, name, found)
+            e.evidence.mark_unsure(run["id"], path, {name: clear and not asked})
+
     async def arbitrate(self, e: Engine, run: dict[str, Any], item: dict[str, Any], result: Result, path: str, names: set[str]) -> bool:
         """Tests from the task fail after the change. A test may only steer the correction if its expectation is confirmed: the model works out
         once more what has to come out, without seeing what the test wants or what the program did, and the application compares. What is not
@@ -373,17 +397,17 @@ class AcceptanceAuthor:
         old = e.briefing.text_of(run["copy_id"], path) or ""
         ours = e.evidence.ours(run["id"], result)
         asked: list[tuple[str, arbiter.Question]] = []
-        known: set[str] = set()  # confirmed before
+        known: dict[str, list[arbiter.Question]] = {}  # confirmed before
         for f in result.failures:
             test = ours.get(f.test, "")
             name = test.split("::", 1)[-1]
-            if "::" not in test or name not in names or e.evidence.given(run["id"], path, name) or sum(n == name for n, _ in asked) >= arbiter.MAX_CASES:
+            if "::" not in test or name not in names or e.evidence.given(run["id"], path, name):
                 continue
-            q = arbiter.question(old, f, path, test)
-            if q is not None and e.evidence.verdicts(run["id"], path, name).get(q.mark) == arbiter.PROGRAM:
-                known.add(name)
-            elif q is not None:
-                asked.append((name, q))
+            for q in arbiter.questions(old, f, path, test):
+                if e.evidence.verdicts(run["id"], path, name).get(q.mark) == arbiter.PROGRAM:
+                    known.setdefault(name, []).append(q)
+                elif sum(n == name for n, _ in asked) < arbiter.MAX_CASES:
+                    asked.append((name, q))
         if not asked:
             return False
         await asyncio.to_thread(e.repo.update, run["copy_id"])
@@ -395,35 +419,50 @@ class AcceptanceAuthor:
         only = Result.from_dict(result.to_dict())
         assert only is not None
         only.failures = [f for f in only.failures if ours.get(f.test, "").split("::", 1)[-1] in {n for n, _ in asked}]
-        for i in range(0, len(asked), arbiter.MAX_QUESTIONS):
-            part = asked[i : i + arbiter.MAX_QUESTIONS]
+
+        async def ask(part: list[tuple[str, arbiter.Question]], more: str = "") -> list[tuple[str, arbiter.Question, str | None, str]]:
             questions = [q for _, q in part]
+            parts = e.briefing.for_acceptance(
+                run, opts, {**item, "files_json": dumps([path])}, size, keys=self.keys(e, run), again=only, ask=arbiter.render(questions) + more, top=arbiter.top(old, questions)
+            )
+            built = build(parts, size)
+            said, finish = await e.ask(
+                run, "acceptance_author", [{"role": "system", "content": system}, {"role": "user", "content": built.text}], answer_tokens=answer, context=built.manifest()
+            )
+            got = arbiter.answers(strip_thinking(said), len(part), cut=finish == "length")
+            return [(name, q, arbiter.decide(q, got[n]) if n in got else None, arbiter.shown(got.get(n, ""))) for n, (name, q) in enumerate(part, 1)]
+
+        for i in range(0, len(asked), arbiter.MAX_QUESTIONS):
             try:
-                parts = e.briefing.for_acceptance(
-                    run, opts, {**item, "files_json": dumps([path])}, size, keys=self.keys(e, run), again=only, ask=arbiter.render(questions), top=arbiter.top(old, questions)
-                )
-                built = build(parts, size)
-                said, finish = await e.ask(
-                    run, "acceptance_author", [{"role": "system", "content": system}, {"role": "user", "content": built.text}], answer_tokens=answer, context=built.manifest()
-                )
+                got = await ask(asked[i : i + arbiter.MAX_QUESTIONS])
             except ContextTooSmall:
                 continue
-            got = arbiter.answers(strip_thinking(said), len(part), cut=finish == "length")
-            found += [(name, q, arbiter.decide(q, got[n]) if n in got else None, arbiter.shown(got.get(n, ""))) for n, (name, q) in enumerate(part, 1)]
+            if open_ := [(n, q) for n, q, who, _ in got if who is None]:  # once more, with the form of the answer
+                try:
+                    got = [x for x in got if x[2] is not None] + await ask(open_, arbiter.AGAIN)
+                except ContextTooSmall:
+                    pass
+            found += got
+        if not found:
+            return False
+
         def note_verdicts() -> None:
             for name in {n for n, *_ in found}:
                 e.evidence.mark_verdicts(run["id"], path, name, {q.mark: who for n, q, who, _ in found if n == name})
 
-        if not any(who for _, _, who, _ in found):
-            note_verdicts()
-            return False
-        right = {n for n, _, who, _ in found if who == arbiter.PROGRAM}
         wrong = [(n, q, who, value) for n, q, who, value in found if who not in (arbiter.PROGRAM, None)]
         # A corrected value is only offered if every failing case of the test can be corrected like this.
         fixed = {
             n for n, *_ in wrong
             if e.evidence.corrected(run["id"], path, n) < arbiter.MAX_CORRECTIONS and all(who == arbiter.TEST and arbiter.corrected(old, q) is not None for m, q, who, _ in wrong if m == n)
         }
+        good: dict[str, list[str]] = {n: [q.case or q.expected[:60] for q in qs] for n, qs in known.items()}
+        for name, q, who, _ in found:
+            if who == arbiter.PROGRAM:
+                good.setdefault(name, []).append(q.case or q.expected[:60])
+        # What is confirmed must not disappear together with the rest: the program is corrected first, then a person is asked.
+        later = {n for n, *_ in wrong if n in good and n not in fixed and not e.evidence.is_later(run["id"], path, n)} if e._corrections_left(run, item) else set()
+        wrong = [x for x in wrong if x[0] not in later]
         new, why = old, dict[str, str]()
         # The places in the file are those of the old text, so the last one comes first.
         for name, q, who, value in sorted(wrong, key=lambda x: x[1].where, reverse=True):
@@ -439,6 +478,8 @@ class AcceptanceAuthor:
             why[name] = f"{why[name]}; {case}{says}" if name in why else case + says
         gone = set(why) - fixed
         for name in gone:
+            if name in good:
+                why[name] += f"; but the task demands what it expects for {', '.join(good[name][:3])}, which would no longer be checked"
             if any(q.case for n, q, *_ in wrong if n == name):
                 why[name] += "; the whole test goes, with all its cases"
         left = acceptance.without(new, gone) if gone else new
@@ -448,21 +489,25 @@ class AcceptanceAuthor:
             return False
         blind = all(q.blind for _, q, _, _ in found)
         how = "worked out from the task once more" + (", without looking at the test's expectation or at the program's result" if blind else "")
-        silent = {n for n, _, who, _ in found if who is None} | {n for n in names if n not in known | {m for m, _ in asked} and not e.evidence.given(run["id"], path, n)}
+        ok = {n: all(who == arbiter.PROGRAM for m, _, who, _ in found if m == n) and sum(n == m for m, _ in asked) == sum(n == m for m, *_ in found) for n in {n for n, *_ in found}}
+        silent = sorted({n for n, _, who, _ in found if who is None} | {n for n, good in ok.items() if not good and n not in why} - later)
         with e.db.tx() as c:
             event(e.db, run["id"], "test_rechecked", "; ".join(f"{n}: {arbiter.WORDS[who] if who else 'no answer that can be read'}" for n, _, who, _ in found)[:600])
             note_verdicts()
-            e.evidence.mark_rechecked(run["id"], path, silent - {n for n, _ in asked}, clear=False)
+            e.evidence.mark_unsure(run["id"], path, ok)
+            e.evidence.mark_later(run["id"], path, later)
             if why and checked is not None:
                 intro = f"{len(why)} failing test(s) do not agree with the task, as far as can be told: what has to come out was {how}. Please compare them with your words."
                 self._offer(e, run, item, path, checked, gone=gone, fixed=fixed, why=why, intro=intro)
                 return True
-            if sure := ", ".join(sorted(right - silent)):
+            if sure := ", ".join(sorted(n for n, good in ok.items() if good)):
                 e.note(run, "decision", "app", f"{sure}: {how}; the task demands what the test expects where it fails now.", item_id=item["id"])
+            for name in sorted(later):
+                e.note(run, "decision", "app", f"{name}: {how}; the task demands what it expects for {', '.join(good[name][:3])}, but not everything else that it expects. The program is corrected first.", item_id=item["id"])
             if silent:
-                e.note(run, "decision", "app", f"{', '.join(sorted(silent))}: could not be compared with the task, so nobody knows whether the test or the program is wrong.", item_id=item["id"])
+                e.note(run, "decision", "app", f"{', '.join(silent)}: could not be compared with the task, so nobody knows whether the test or the program is wrong.", item_id=item["id"])
             e.set_work(run)
-            if e.may_correct(run, item, ", ".join(sorted({n for n, *_ in found}))):
+            if e.may_correct(run, item, ", ".join(sorted(ok))):
                 c.execute("UPDATE agent_items SET repairs=repairs+1, updated_at=? WHERE id=?", (now(), item["id"]))
         return True
 
@@ -477,10 +522,14 @@ class AcceptanceAuthor:
         if checked is None:
             return False
         intro = (
-            f"{len(why)} test(s) that were written from the task still fail{'' if claim else ' after a correction'}, and nothing else does. Either the program is wrong or these tests are;"
+            f"The author of the change says that {len(why)} failing test(s) contradict the task (not checked): {' '.join(claim.split())[:400]}. Please compare them with your words."
+            if claim
+            else f"{len(why)} test(s) that were written from the task still fail after a correction, and nothing else does. Either the program is wrong or these tests are;"
             " a model wrote both. Please compare them with your words."
-            + (f" The author of the change says (not checked): {' '.join(claim.split())[:400]}" if claim else "")
         )
+        for name in why:
+            if who := e.evidence.given(run["id"], path, name):
+                why[name] += "; you wrote, edited or kept this test" if who == "person" else "; your task gives it word for word"
         self._offer(e, run, item, path, checked, gone=set(why), fixed=set(), why=why, intro=intro)
         return True
 
@@ -495,11 +544,10 @@ class AcceptanceAuthor:
         self, e: Engine, run: dict[str, Any], item: dict[str, Any], path: str, checked: proposal.Checked, *, gone: set[str], fixed: set[str], why: dict[str, str], intro: str
     ) -> None:
         """Ask a person whether tests that nobody confirms may be corrected or left out."""
-        points = self._points(e, run, path, gone)
         checked.warnings = [{"code": "changes_acceptance", "text": f"{'changes' if n in fixed else 'takes out'} a test that you approved: {n} ({w})"} for n, w in sorted(why.items())]
         text = (
             intro
-            + (f" Without them {points} will not count as verified, whatever other tests show; you can confirm it yourself." if points else "")
+            + (f" {self._unproven(e, run, path, gone)}" if gone else "")
             + (
                 " If you keep them, the program has to change until they pass."
                 if e._corrections_left(run, item)
@@ -540,6 +588,10 @@ class AcceptanceAuthor:
             e.set_work(run)
             e._propose_patch(run, item, Answer(summary=text), checked, renewed=gone, recheck=True, by_model=False, aside=True)
         return True
+
+    def _unproven(self, e: Engine, run: dict[str, Any], path: str, gone: set[str]) -> str:
+        points = self._points(e, run, path, gone)
+        return f"Without them {points} will not count as verified, whatever other tests show; you can confirm it yourself." if points else ""
 
     @staticmethod
     def _points(e: Engine, run: dict[str, Any], path: str, names: set[str]) -> str:

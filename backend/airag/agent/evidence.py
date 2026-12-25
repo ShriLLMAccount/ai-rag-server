@@ -183,9 +183,9 @@ class Evidence:
         """Names in an earlier run of the tests that nobody has to find in the next one: the person agreed to leave this test out, or to correct
         an expected value, which can be a part of the name of a case."""
         now_ = self.tests(run_id)
-        there = {(t["path"], t["name"]) for t in now_ if not t["info"].get("corrected")}
+        there = {(t["path"], t["name"]) for t in now_ if not t["info"].get("corrected") or t["info"].get("given")}
         old = [t for t in self.db.query("SELECT * FROM agent_tests WHERE run_id=? AND status='replaced' AND origin='acceptance'", (run_id,)) if (t["path"], t["name"]) not in there]
-        old += [t for t in now_ if t["origin"] == "acceptance" and t["info"].get("corrected")]
+        old += [t for t in now_ if t["origin"] == "acceptance" and t["info"].get("corrected") and not t["info"].get("given")]
         return {i for i in (*result.passed_ids, *result.failed_ids, *result.skipped_ids) if any(_same(t, i) for t in old)}
 
     def of_before(self, run_id: str, path: str) -> set[str]:
@@ -194,7 +194,8 @@ class Evidence:
         return {t.name for t in tests_of(text)} if text else set()
 
     def rechecked(self, run_id: str, *, confirmed: bool = False) -> set[str]:
-        """Tests that were compared with the task as a whole and are not compared like this again: the comparison said that they are right
+        """Tests that were compared with the task as a whole, before the change or because their file cannot be loaded, and are not compared like
+        this again: the comparison said that they are right
         (``confirmed``), or it gave no answer twice."""
         return {
             f"{t['path']}::{t['name']}"
@@ -225,9 +226,14 @@ class Evidence:
         self._mark(run_id, path, names, lambda i: {"rechecked": True} if clear else {"unclear": (i.get("unclear") or 0) + 1})
 
     def mark_verdicts(self, run_id: str, path: str, name: str, found: dict[str, str | None]) -> None:
-        """What was found out about single assertions of a test (``arbiter.Question.mark``). ``None``: no answer that can be read; after
-        the second one it is not asked again."""
-        self._mark(run_id, path, {name}, lambda i: {"verdicts": {**(old := i.get("verdicts") or {}), **{m: v or ("unread" if m in old else "") for m, v in found.items()}}})
+        """What was found out about single assertions of a test (``arbiter.Question.mark``, ``arbiter.place``). ``None``: no answer that can be read;
+        an empty text: none yet, it may be asked again."""
+        self._mark(run_id, path, {name}, lambda i: {"verdicts": {**(i.get("verdicts") or {}), **{m: "unread" if v is None else v for m, v in found.items()}}})
+
+    def mark_unsure(self, run_id: str, path: str, sure: dict[str, bool]) -> None:
+        """Tests that failed after the change: is it confirmed what they expect? If not, passing later is no proof."""
+        for name, ok in sure.items():
+            self._mark(run_id, path, {name}, lambda i, ok=ok: {"unsure": not ok})  # type: ignore[misc]
 
     def verdicts(self, run_id: str, path: str, name: str) -> dict[str, str]:
         return {m: v for i in self._info(run_id, path, name) for m, v in (i.get("verdicts") or {}).items()}
@@ -236,6 +242,13 @@ class Evidence:
         """A person was asked to leave these tests out. That is asked once. If they agree, the test disappears from the file, and the mark
         says why."""
         self._mark(run_id, path, names, lambda i: {"aside": True})
+
+    def mark_later(self, run_id: str, path: str, names: set[str]) -> None:
+        """A part of what these tests expect is confirmed, a part is not. The program is corrected first, then a person is asked about the rest."""
+        self._mark(run_id, path, names, lambda i: {"later": True})
+
+    def is_later(self, run_id: str, path: str, name: str) -> bool:
+        return any(i.get("later") for i in self._info(run_id, path, name))
 
     def mark_corrected(self, run_id: str, path: str, names: set[str]) -> None:
         """A corrected value is proposed. The test may fail at its next line, which is another question, but not without end."""
@@ -354,9 +367,16 @@ class Evidence:
             current = [t["info"].get("source", "") for t in mine if t["requirement_rev"] == r["rev"]]
             missing = acceptance.gaps(r["text"], current) if current and r["type"] in TESTABLE else []
             state, why, todo = _state(r, mine, [e for e in facts if e["content"] == content and content], facts, steps, passing, content, bool(items), missing)
-            if state == "verified" and (gone := out_.get(r["key"])) and not any(t["origin"] == "owner" for t in mine):
+            gone = out_.get(r["key"])
+            if state == "outdated" and gone and not mine and not r["decision"]:
+                state, todo = "implemented", "Read the change, and confirm the requirement if it is right."
+                why = f"Its test {', '.join(gone[:3])} failed and was left out, and nothing else shows it."
+            elif state == "verified" and gone and not any(t["origin"] == "owner" for t in mine):
                 state, todo = "look", "Look whether the other tests show the whole requirement, and confirm it if the change is right."
                 why = f"{why} But {', '.join(gone[:3])} failed and was left out, so what it was to show is not proven."
+            elif state == "verified" and (open_ := [t["name"] for t in mine if t["info"].get("unsure") and not t["info"].get("given") and t["requirement_rev"] == r["rev"]]):
+                state, todo = "look", "Compare this test with your words, and confirm the requirement if it is right."
+                why = f"{why} But {', '.join(open_[:3])} failed after a change, and nobody could confirm what it expects."
             out.append(
                 {
                     **{k: r[k] for k in ("key", "text", "quote", "source", "section", "type", "priority", "question", "answer", "decision", "decision_note", "rev")},

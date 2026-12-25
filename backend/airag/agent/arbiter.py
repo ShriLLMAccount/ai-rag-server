@@ -6,7 +6,7 @@ what has to come out: it sees the task, the program as it was and the test up to
 program returned is not shown either. The application compares the answer with both.
 
 A question is about one assertion and one set of data (``Question.mark``), never about a whole test: the next line can be wrong as well.
-If the expectation cannot be hidden, ``blind`` is false, and nobody may say that it was.
+A loop whose failing pass the output does not name gives one question for each pass. If the expectation cannot be hidden, ``blind`` is false, and nobody may say that it was.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ from .diagnosis import in_program
 from .testing import Failure
 
 MAX_QUESTIONS = 12  # in one request
-MAX_CASES = 4  # of one test with several sets of data
+MAX_CASES = 12  # of one test with several sets of data, at once
 MAX_CORRECTIONS = 3  # of one test: after a corrected value it may fail at its next line
 TEST, PROGRAM, UNSTATED, UNCLEAR = "test", "program", "unstated", "unclear"
 WORDS = {
@@ -225,6 +225,7 @@ class _Data:
     row: list[ast.expr]
     put: ast.Call | ast.For  # shows nothing but this row afterwards
     source: str = ""  # the name at the top of the file that holds the rows
+    sure: bool = True  # did this row fail, or is it one of several that can have failed?
 
     def show(self, name: str = "") -> None:
         cells: list[ast.expr] = [ast.Name(_WHAT, ast.Load()) if n == name else c for n, c in zip(self.names, self.row, strict=True)]
@@ -241,11 +242,19 @@ def _rows(tree: ast.Module, x: ast.expr) -> tuple[list[ast.expr], str]:
     return (list(x.elts), "") if isinstance(x, ast.List | ast.Tuple) else ([], "")
 
 
-def _data(tree: ast.Module, fn: _Test, way: list[ast.stmt], case: str, seen: dict[str, list[str]]) -> list[_Data] | None:
+class _Open(Exception):
+    """It is not known which of ``n`` passes of a loop failed."""
+
+    def __init__(self, n: int) -> None:
+        super().__init__()
+        self.n = n
+
+
+def _data(tree: ast.Module, fn: _Test, way: list[ast.stmt], case: str, seen: dict[str, list[str]], pick: int | None) -> list[_Data] | None:
     """The sets of data that the failing line used. ``None`` if it is not certain which one it was. The output does not say it for a loop:
     there it is recognised by the value that was compared, if that is part of the data (``seen``: names in the failing comparison with the
-    values that the output shows for them)."""
-    out = []
+    values that the output shows for them). Otherwise ``pick`` says which one is meant."""
+    out, picked = [], False
     marks = [d for d in fn.decorator_list if isinstance(d, ast.Call) and isinstance(d.func, ast.Attribute) and d.func.attr == "parametrize" and len(d.args) > 1]
     fn.decorator_list = list(marks)
     if len(marks) > 1 or case and not marks:
@@ -271,12 +280,17 @@ def _data(tree: ast.Module, fn: _Test, way: list[ast.stmt], case: str, seen: dic
         if isinstance(s, ast.For):
             names, (rows, source) = _column(s.target), _rows(tree, s.iter)
             cells_ = [list(r.elts) if len(names) > 1 and isinstance(r, ast.Tuple | ast.List) else [r] for r in rows]
-            hit = [
-                c for c in cells_
-                if len(c) == len(names) and any(name in seen and _fixed(x) and any(_value(v)[0] and _equal(_fold(x), _value(v)[1]) for v in seen[name]) for name, x in zip(names, c, strict=True))
-            ]
+            if not cells_ or any(len(c) != len(names) for c in cells_):
+                return None
+            hit = [c for c in cells_ if any(name in seen and _fixed(x) and any(_value(v)[0] and _equal(_fold(x), _value(v)[1]) for v in seen[name]) for name, x in zip(names, c, strict=True))]
+            hit = hit or cells_
             if len(hit) == 1:
                 out.append(_Data(names, hit[0], s, source))
+            elif pick is None or picked:
+                raise _Open(0 if picked else len(hit))
+            else:
+                picked = True
+                out.append(_Data(names, hit[pick], s, source, sure=False))
     return out
 
 
@@ -318,15 +332,35 @@ def _error_of(f: Failure) -> str:
 
 
 # -- questions ---------------------------------------------------------------------------------------------------------------------------------------
-def question(text: str, f: Failure, path: str, name: str) -> Question | None:
-    """What to ask about one failing test. ``None`` if nothing can be asked about it."""
+def questions(text: str, f: Failure, path: str, name: str) -> list[Question]:
+    """What to ask about one failing case of a test: one question, or one for each pass of a loop if the output does not say which one failed.
+    The case is only right if all of them confirm it. Empty if nothing can be asked."""
     try:
-        q = _question(text, f, path, name)
+        try:
+            found = [_question(text, f, path, name)]
+        except _Open as o:
+            found = [_question(text, f, path, name, n) for n in range(o.n)] if o.n <= MAX_CASES else []
+    except (*_BAD, _Open):
+        return []
+    out = [q for q in found if q is not None]
+    if len(out) < len(found):
+        return []
+    if m := re.search(r"\[(.*)\]$", f.test):
+        for q in out:
+            q.case = m[1][:100]
+    return out
+
+
+def place(text: str, f: Failure, path: str, name: str) -> str:
+    """A mark for the line at which a test failed, if nothing can be asked about it: a comparison of the whole test holds for this line only."""
+    line = 0
+    try:
+        fn = _function(ast.parse(text), name.split("::", 1)[-1])
+        line = _line(text, f, path, fn) if fn is not None else 0
     except _BAD:
-        return None
-    if q is not None and (m := re.search(r"\[(.*)\]$", f.test)):
-        q.case = m[1][:100]
-    return q
+        pass
+    where = text.split("\n")[line - 1].strip() if line else f.message.split("\n")[0]
+    return hashlib.sha256("\n".join(("line", f.test, str(line), where)).encode()).hexdigest()[:16]
 
 
 def _show(fn: _Test) -> str:
@@ -334,7 +368,7 @@ def _show(fn: _Test) -> str:
     return ast.unparse(fn)
 
 
-def _question(text: str, f: Failure, path: str, name: str) -> Question | None:
+def _question(text: str, f: Failure, path: str, name: str, pick: int | None = None) -> Question | None:
     tree = ast.parse(text)
     if "::" not in name:  # the file could not be loaded
         found = re.findall(rf"{re.escape(path.rsplit('/', 1)[-1])}:(\d+)", f"{f.excerpt}\n{f.where}")
@@ -354,18 +388,24 @@ def _question(text: str, f: Failure, path: str, name: str) -> Question | None:
     last, said, checked = way[-1], _said(f), _failed_check(f)
     case = (re.findall(r"\[(.*)\]$", f.test) or [""])[0]
     test = last.test if isinstance(last, ast.Assert) else _plain(last.value) if isinstance(last, ast.Expr) else None
+    if test is not None and (near := _nearly(test)) is not None:
+        test, said = near, _near(f.message)
     seen: dict[str, list[str]] = {}
     if checked and test is not None and _single(test):
         for i, x in enumerate((test.left, test.comparators[0])):  # type: ignore[attr-defined]
             if isinstance(x, ast.Name):
                 seen[x.id] = [two[i] for two in _sides(said)]
-    data = _data(tree, fn, way, case, seen)
+    data = _data(tree, fn, way, case, seen, pick)
     if data is None:
         return None
+    row = next((f"{', '.join(d.names)} = {', '.join(ast.unparse(c) for c in d.row)}" for d in data if not d.sure), "")
     hidden = {d.source for d in data if d.source}
     around = next((s for s in reversed(way) if isinstance(s, ast.With | ast.AsyncWith) and _raises(s)), None)
     if around is not None and (last is around or not checked):  # another error than the expected one, or none
-        return _about_error(name, f, fn, around, data, hidden, none=last is around)
+        q = _about_error(name, f, fn, around, data, hidden, none=last is around)
+        if q is not None:
+            q.case = row
+        return q
     if test is not None and not checked and not _error_of(f):
         return None
     if test is None or not checked and not _single(test):
@@ -388,20 +428,20 @@ def _question(text: str, f: Failure, path: str, name: str) -> Question | None:
             if (hit := _hide(tree, fn, sides[i], last, data)) is not None:
                 expected, place, top = hit
                 actual = _other(said, expected, i == 1) if checked else _error_of(f)
-                shared = any(isinstance(s, ast.For) for s in way) and not any(sides[i].id in d.names for d in data if isinstance(sides[i], ast.Name))  # type: ignore[attr-defined]
+                shared = bool(row) or any(isinstance(s, ast.For) for s in way) and not any(sides[i].id in d.names for d in data if isinstance(sides[i], ast.Name))  # type: ignore[attr-defined]
                 if isinstance(test.ops[0], ast.Is) and actual not in ("None", "True", "False"):
                     shared = True  # ``is`` with another value would never hold
                 code = close(ast.Compare(sides[1 - i], [ast.Eq()], [ast.Name(_WHAT, ast.Load())]))
-                return Question(name, "value", code, "", expected, actual, where=(0, 0, 0, 0) if shared else place, hidden=hidden | top)
+                return Question(name, "value", code, "", expected, actual, row, where=(0, 0, 0, 0) if shared else place, hidden=hidden | top)
     if not checked:
         for d in data:
             d.show()
         return Question(name, "error", _show(fn), " ".join(f.message.split("\n")[0].split()), blind=False, hidden=hidden)
     for d in data:
         d.show()
-    visible = isinstance(test, ast.Compare) and isinstance(test.ops[0], ast.Eq | ast.Is)
-    truth = test if isinstance(test, ast.Compare | ast.BoolOp) or isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not) else ast.Call(ast.Name("bool", ast.Load()), [test], [])
-    return Question(name, "holds", close(ast.Compare(truth, [ast.Is()], [ast.Name(_WHAT, ast.Load())])), "", "True", "False", blind=not visible, hidden=hidden)
+    visible = any(isinstance(x, ast.Compare) and any(_fixed(o) for o in (x.left, *x.comparators)) or isinstance(x, ast.Compare) and isinstance(x.ops[0], ast.Eq | ast.Is) for x in ast.walk(test))
+    truth = ast.Call(ast.Name("bool", ast.Load()), [test], [])  # with ``is``, a model answered about the identity of two objects
+    return Question(name, "holds", close(ast.Compare(truth, [ast.Eq()], [ast.Name(_WHAT, ast.Load())])), "", "True", "False", row, blind=not visible, hidden=hidden)
 
 
 def _in_helper(name: str, text: str, f: Failure, path: str, tree: ast.Module) -> Question | None:
@@ -412,6 +452,27 @@ def _in_helper(name: str, text: str, f: Failure, path: str, tree: ast.Module) ->
             fn.body, way = _until(fn.body, line)
             return Question(name, "error", ast.unparse(fn), " ".join(f.message.split("\n")[0].split()), blind=False) if way else None
     return None
+
+
+def _called(x: ast.AST) -> str:
+    return "" if not isinstance(x, ast.Call) else x.func.id if isinstance(x.func, ast.Name) else x.func.attr if isinstance(x.func, ast.Attribute) else ""
+
+
+def _nearly(test: ast.expr) -> ast.Compare | None:
+    """``abs(a - b) < 0.01`` and ``isclose(a, b)`` as ``a == b``, so that the expected value can be hidden."""
+    if isinstance(test, ast.Compare) and len(test.ops) == 1 and isinstance(test.ops[0], ast.Lt | ast.LtE) and _fixed(test.comparators[0]) and _called(test.left) == "abs":
+        inner = test.left.args[0] if len(test.left.args) == 1 else None  # type: ignore[attr-defined]
+        if isinstance(inner, ast.BinOp) and isinstance(inner.op, ast.Sub):
+            return ast.Compare(inner.left, [ast.Eq()], [inner.right])
+    if _called(test) == "isclose" and len(test.args) == 2:  # type: ignore[attr-defined]
+        return ast.Compare(test.args[0], [ast.Eq()], [test.args[1]])  # type: ignore[attr-defined]
+    return None
+
+
+def _near(said: str) -> str:
+    """What pytest shows for the two sides of such a comparison."""
+    m = re.search(r"\babs\(\((.+?) - (.+?)\)\)", said) or re.search(r"\bisclose\w*>?\(([^,()]+), ([^,()]+)[,)]", said)
+    return f"{m[1]} == {m[2]}" if m else ""
 
 
 def _single(test: ast.expr) -> bool:
@@ -434,8 +495,8 @@ def _hide(tree: ast.Module, fn: _Test, x: ast.expr, last: ast.stmt, data: list[_
     """The expected value behind one side of a comparison, where it stands, and the names at the top of the file that contain it. Afterwards
     the code does not show it any more."""
     nowhere = (0, 0, 0, 0)
-    if isinstance(x, ast.Call) and x.args and (x.func.id if isinstance(x.func, ast.Name) else x.func.attr if isinstance(x.func, ast.Attribute) else "") == "approx":
-        x = x.args[0]
+    if _called(x) == "approx" and x.args:  # type: ignore[attr-defined]
+        x = x.args[0]  # type: ignore[attr-defined]
     if _fixed(x):
         for d in data:
             d.show()
@@ -459,7 +520,7 @@ def _hide(tree: ast.Module, fn: _Test, x: ast.expr, last: ast.stmt, data: list[_
     if not here and (value_ := _constant(tree, x.id)) is not None and _fixed(value_):
         for d in data:
             d.show()
-        return ast.unparse(value_), nowhere if _uses(tree, x.id) > 1 else _place(value_), {x.id}
+        return ast.unparse(value_), nowhere if data or _uses(tree, x.id) > 1 else _place(value_), {x.id}
     return None
 
 
@@ -479,7 +540,7 @@ def _uses(tree: ast.Module, name: str) -> int:
 def _raises(s: ast.With | ast.AsyncWith) -> ast.Call | None:
     for i in s.items:
         c = i.context_expr
-        if isinstance(c, ast.Call) and c.args and (c.func.attr if isinstance(c.func, ast.Attribute) else c.func.id if isinstance(c.func, ast.Name) else "") in ("raises", "assertRaises", "assertRaisesRegex"):
+        if isinstance(c, ast.Call) and c.args and _called(c) in ("raises", "assertRaises", "assertRaisesRegex"):
             return c
     return None
 
@@ -548,6 +609,9 @@ _ASK = {
 }
 
 
+AGAIN = "\n\nEarlier answers could not be read. Write one line for each question: Q1 | the steps | the answer. Behind the last | stands only the value, as Python writes it, no sentence and no sign for a currency."
+
+
 def render(questions: list[Question]) -> str:
     out = []
     for i, q in enumerate(questions, 1):
@@ -570,10 +634,23 @@ def answers(said: str, n: int, *, cut: bool = False) -> dict[int, str]:
     return out
 
 
+_LEAD = re.compile(r"^(?:so |thus |then )?(?:the )?(?:final |expected |right |correct |returned )?(?:what|answer|value|result|text|it)\s*(?:is|=+|:|(?:would|must|should|has to|will) be)\s*", re.I)
+_WORDS = {"true": "True", "false": "False", "none": "None", "null": "None"}
+
+
 def _readings(answer: str) -> list[str]:
-    """The last part is the answer, but a value can contain the separator."""
+    """What the answer can mean, the most literal one first. The last part is the answer, but a value can contain the separator."""
     parts = [answer.rsplit("|", 1)[-1], *([answer.split("|", 1)[1]] if answer.count("|") > 1 else [])]
-    return [p for x in parts if (p := x.strip().strip("`*").strip())]
+    out = []
+    for x in parts:
+        x = x.strip().strip("`*").strip()
+        out.append(x)
+        x = _LEAD.sub("", x).strip().strip("`*").strip()
+        out += [x, re.sub(r"(?<=['\")\]}\d])\.$", "", x), re.sub(r"(?<=\S)\s+\([^()]*\)\.?$", "", x)]
+        out += [x.rsplit(m, 1)[1].strip() for m in ("=", "\u2192", "->") if m in x]  # the last step of a calculation
+        out += [_WORDS[x.lower()]] if x.lower() in _WORDS else []
+        out += [x.replace(",", "")] if re.fullmatch(r"-?\d{1,3}(?:,\d{3})+\.\d+", x) else []
+    return [x for x in dict.fromkeys(out) if x]
 
 
 def shown(answer: str) -> str:
@@ -590,8 +667,17 @@ def _is_error(name: str, wanted: str) -> bool:
 
 def decide(q: Question, answer: str) -> str | None:
     """Who is wrong? ``None`` if the answer cannot be read, which says nothing about the test."""
-    found = [v for r in _readings(answer) if (v := _decide(q, r)) is not None]
-    return next((v for v in found if v != UNCLEAR), found[0] if found else None)
+    readings = _readings(answer)
+    found = [v for r in readings if (v := _decide(q, r)) is not None]
+    if sure := next((v for v in found if v != UNCLEAR), None):
+        return sure
+    if q.kind == "value" and readings and str(_value(q.expected)[1]) != str(_value(q.actual)[1]):
+        there = {who for who, text in ((PROGRAM, q.expected), (TEST, q.actual)) if len(t := str(_value(text)[1] or "")) > 2 and t in readings[0] and isinstance(_value(text)[1], str)}
+        if len(there) == 1:  # the answer is a sentence that names one of the two texts
+            return there.pop()
+        if len(readings[0].split()) > max(6, 2 * len(q.expected.split())):
+            return None
+    return found[0] if found else None
 
 
 def _decide(q: Question, said: str) -> str | None:
@@ -619,6 +705,8 @@ def _compare(said: str, expected: str, actual: str) -> str | None:
     """A value is compared as a value first, then as a text without its quotation marks, then without regard to spaces, and at the end lists are
     taken for tuples. Whatever fits only one of the two decides."""
     (ks, vs), (ke, ve), (ka, va) = _value(said), _value(expected), _value(actual)
+    if ke and ka and type(ve) is not type(va) and str in (type(ve), type(va)) and str(ve) == str(va) == said:
+        return UNCLEAR  # 180 or '180'? Without quotation marks the answer does not say it
     ways = (
         lambda k, v, raw: ks and k and _equal(vs, v),
         lambda k, v, raw: said == v if k and isinstance(v, str) else said == raw,

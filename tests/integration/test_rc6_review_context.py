@@ -17,8 +17,10 @@ from fixtures.agent_harness import CALC, PLAN, Harness
 from fixtures.scripted_provider import ScriptedProvider
 from integration.test_rc6_flow import (
     ACC,
+    BADHELP,
     COMMAND,
     HALF,
+    HELPER,
     MUST_FAIL,
     RIGHT,
     RUN,
@@ -116,10 +118,10 @@ def test_a_missing_tool_is_still_recognised(said: str) -> None:
 )
 async def test_no_answer_about_a_test_does_not_make_it_right(h: Harness, answer: Any) -> None:
     doubt = '<<<CALL report_wrong_test {"test": "test_r2_ten_percent", "reason": "the task says 180"}>>>'
-    m = h.model(TESTS.replace("== 180", "== 181"), RIGHT, doubt, answer, doubt, TESTS)
+    m = h.model(BADHELP, RIGHT, answer, doubt, HELPER)
     run = await h.go(await h.settle(new(h)), command=COMMAND)
     run = await h.go(await h.go(run, **RUN), **RUN)
-    asked = m.prompt_text(4)
+    asked = m.prompt_text(3)
     assert "it demands what the task says" not in asked and "<<<CALL report_wrong_test" in asked, "the test may still be doubted"
     said = [n["text"] for n in run["notes"] if "gave no usable answer" in n["text"]]
     assert len(said) == 1 and "not known whether the test or the program is wrong" in said[0]
@@ -128,12 +130,14 @@ async def test_no_answer_about_a_test_does_not_make_it_right(h: Harness, answer:
 
 async def test_a_comparison_is_not_repeated_without_end(h: Harness) -> None:
     doubt = '<<<CALL report_wrong_test {"test": "test_r2_ten_percent", "reason": "the task says 180"}>>>'
-    m = h.model(TESTS.replace("== 180", "== 181"), RIGHT, doubt, "", doubt, "", doubt, doubt, doubt)
+    m = h.model(BADHELP, RIGHT, "", doubt, "", doubt, doubt, doubt, doubt, doubt)
     run = await h.go(await h.settle(new(h)), command=COMMAND)
     run = await h.go(await h.go(run, **RUN), **RUN)
     assert sum("You check acceptance tests" in m.prompt_text(i) for i in range(len(m.requests))) == 2
+    assert run["approval"]["data"]["aside"], "then a person decides, once"
+    run = await h.settle(h.decide(run, "reject", note=""))
     asked = m.prompt_text(6)
-    assert "<<<CALL report_wrong_test" not in asked and "report_wrong_test line" not in asked and "it demands what the task says" not in asked
+    assert "<<<CALL report_wrong_test" not in asked and "report_wrong_test line" not in asked and "The user wrote or kept test_r2_ten_percent" in asked
     assert run["state"] == "BLOCKED"
 
 
@@ -318,15 +322,15 @@ async def test_native_tools_are_those_of_the_text_and_they_are_counted(h: Harnes
 
 async def test_a_tool_that_a_request_names_is_described_in_it(h: Harness) -> None:
     keep = '<<<CALL report_done {"summary": "the test is right"}>>>'
-    none = "no answer that can be read"
-    m = h.model(TESTS, HALF, none, none, '<<<CALL report_wrong_test {"test": "test_r3_too_much", "reason": "x"}>>>', none, keep, "x")
+    refused = TESTS.replace("def test_r2", "def refused(price, percent):\n    with pytest.raises(ValueError):\n        discounted(price, percent)\n\n\ndef test_r2").replace("    with pytest.raises(ValueError):\n        discounted(10, 101)\n", "    refused(10, 101)\n")
+    m = h.model(refused, HALF, "no answer that can be read", '<<<CALL report_wrong_test {"test": "test_r3_too_much", "reason": "x"}>>>', keep, "x")
     run = await h.go(await h.settle(new(h)), command=COMMAND)
     await h.go(await h.go(run, **RUN), **RUN)
     for r in m.requests:
         text = "\n".join(x["content"] for x in r.messages if x["role"] != "assistant")
         named = {n for n in protocol.TOOLS if re.search(rf"\b{n}\b", text)}
         assert named <= {n for n in protocol.TOOLS if f"<<<CALL {n} " in text}
-    first, after = m.prompt_text(4), m.prompt_text(7)
+    first, after = m.prompt_text(3), m.prompt_text(5)
     assert "if another test is wrong, with report_blocker" in first and "report_wrong_test" not in after and "it demands what the task says" in after
 
 

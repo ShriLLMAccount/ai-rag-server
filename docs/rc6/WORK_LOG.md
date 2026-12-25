@@ -291,3 +291,13 @@ by me after a minute and starts again from the beginning.
 * **Complete tests on this machine:** Python 3.11 and 3.12 each 2,289 passed, 9 skipped, 2 expected failures. Python 3.13: the same, but one test failed first, the secret scanner, because it took `n@pytest` in the text of a new test for
   an email address; the text was changed and the test passes. Docker sandbox 18 passed. Browser: four walks passed at once, the fifth after its expected sentence was adapted to the new wording.
 * Run next to the model server, some tests fail at their time limits: the model takes all four processors. The numbers above were measured while it was paused.
+
+## 2026-12-25, 22:30 UTC: second look at the correction
+
+* The reviewer repeated its scenarios with `af45c1e`: the 19 faults are gone. **It found 13 more in ordinary situations, 3 of them critical:** a loop whose failing pass the output does not name was confirmed as a whole; after an
+  answer that could not be read, the old question confirmed a wrong test; a person who said that their own test is wrong achieved nothing. All corrected with tests: [ENGINEERING_REVIEW.md](ENGINEERING_REVIEW.md), F-17 to F-29.
+* **New rules:** each pass of a loop is a question of its own; an unreadable answer is asked for once more and then stays open; a test that nobody could confirm never makes a requirement "verified", even if it passes later; if a test
+  has confirmed and doubtful cases, the program is corrected for the confirmed ones before you are asked about the rest.
+* A mistake of mine on the way: a new helper had the name of an existing one, so a run without usable tests asked the model again until its limit. The existing tests noticed it at once.
+* **Complete tests on this machine:** Python 3.11 2,312 and Python 3.12 2,313 passed (one test was added in between), each with 9 skipped and 2 expected failures. Python 3.13: 2,311 passed, 1 failed because it expected an old, misleading
+  name of a state; it was adapted and passes. Docker sandbox 18 passed, all five browser walks passed.
