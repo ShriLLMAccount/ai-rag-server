@@ -411,9 +411,10 @@ class Briefing:
         return parts
 
     def for_acceptance(
-        self, run: dict[str, Any], opts: dict[str, Any], item: dict[str, Any], room: int, *, keys: list[str], again: testing.Result | None = None, claim: str = ""
+        self, run: dict[str, Any], opts: dict[str, Any], item: dict[str, Any], room: int, *, keys: list[str], again: testing.Result | None = None, claim: str = "", ask: str = ""
     ) -> list[Part]:
-        """What the author of the tests sees: the task and the code as it was. No plan, no step, nothing that was changed."""
+        """What the author of the tests sees: the task and the code as it was. No plan, no step, nothing that was changed. ``ask``: questions
+        about the failing tests ``again`` that show neither what a test expects nor what the program returned."""
         about = self.about(run)
         graph = self.repo.graph(run["copy_id"])
         parts = self.task(run, opts, about=about, spec_tokens=int(room * 0.45))
@@ -457,7 +458,13 @@ class Briefing:
         )
         if said:
             parts.append(Part("answers", "The user looked at your earlier tests and said", "\n".join(f"- {r['text']}" for r in said), required=True))
-        if again is None:
+        if ask:
+            text = self.text_of(run["copy_id"], path) or ""
+            if head := acceptance.only(text, lambda name: False).strip():
+                parts.append(Part("file", "What the test file imports and sets up", data_block(path, head)[0], path, sha256(text.encode()), required=True))
+            parts.append(Part("questions", "Questions", ask, required=True))
+            step = "Answer the questions, one line for each."
+        elif again is None:
             step = f"Write the tests for {', '.join(keys)} into {path}." if keys else f"Write the tests into {path}."
         else:
             text = self.text_of(run["copy_id"], path) or ""

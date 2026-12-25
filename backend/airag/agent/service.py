@@ -1075,6 +1075,13 @@ class AgentService:
                 self.patches.reject(copy, pid, user_id)
                 if note:
                     self._say(run, note, item_id=item["id"])
+                for f in self._patch_files(copy, pid):  # a person has looked at them: they count as right
+                    self.engine.evidence.mark_rechecked(run["id"], f["path"], set(data.get("renewed") or []), clear=True)
+                if item["role"] != "acceptance_author":  # there is a change already, and it has to make them pass
+                    if self.engine.may_correct(run, item, "the tests stay as they are"):
+                        c.execute("UPDATE agent_items SET repairs=repairs+1, status='active', updated_at=? WHERE id=?", (now(), item["id"]))
+                        transition(self.db, run, S.REPAIRING, actor="user", reason="the tests stay, so the program has to change")
+                    return
                 c.execute("UPDATE agent_items SET status='verified', updated_at=? WHERE id=?", (now(), item["id"]))
                 transition(self.db, run, S.READY, actor="user", reason="the tests stay as they are", item_id=None)
             return
@@ -1152,7 +1159,7 @@ class AgentService:
                 )
             for text in (*said, note):
                 self._say(run, text, item_id=item["id"])
-            self._close(a, True, user_id, note, run_tests=run_tests, command=command, own=sorted(own))
+            self._close(a, True, user_id, note, run_tests=run_tests, command=command, own=sorted(own), own_tests={p: acceptance.changed(files[p] or "", str(t)) for p, t in own.items() if p.endswith(".py")})
             self.engine.set_work(run, **work)
         step = self.engine.begin(run, "apply", subject_id=pid)
         try:
@@ -1214,6 +1221,8 @@ class AgentService:
                 revs=now_ if p in data.get("own", []) else revs,  # what a person wrote now is for the wording of now
                 renewed=renewed,
             )
+            if mine := data.get("own_tests", {}).get(p):
+                self.engine.evidence.mark_own(run["id"], p, set(mine))
         self.engine.evidence.refresh_named(run["id"], lambda path: self.briefing.text_of(run["copy_id"], path))
 
     def _decide_execution(

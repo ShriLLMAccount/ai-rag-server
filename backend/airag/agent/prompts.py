@@ -16,6 +16,7 @@ ROLES = {
     "repairer": "You are a careful programmer. A change you made did not pass the tests. Find the cause and correct it.",
     "acceptance_author": "You write acceptance tests for a change that somebody else will make. You see the task and the code as it is before the change.",
     "evaluator": "You check whether a finished change does what a task asks for. You look for what is missing. You never guess in favour of the change.",
+    "arbiter": "You work out what a program has to do according to a task.",
 }
 ROLE_NAMES = {
     "planner": "Planning",
@@ -107,6 +108,14 @@ RECHECK = (
     " that the program returned proves nothing.\nIf every failing test demands exactly what the task says, answer only with the report_done line. If a test demands"
     " something that the task does not say, or its expected value is wrong, send the complete corrected test file. Keep all other tests as they are."
 )
+ARBITER = """You see the task, the program as it was before it was changed for this task, and pieces of test code. In each piece something is left open, written as WHAT, or a line ended with an error. The names of the tests say little and can be wrong.
+
+For each question:
+1. Find the sentence of the task that decides it. If no sentence of the task and nothing in the program decides it, the answer is: not stated
+2. Apply it to exactly the data in this piece of code, one step after the other. Count and calculate carefully.
+
+Answer with one line for each question, in this form, and nothing else:
+Q1 | the steps, in a few words | the answer, for example 12.5 or ['a', 'b'] or None or ValueError or no error or works or cannot work or not stated"""
 NAMING = """Say for each of the tests below which requirement of the task it checks. Answer with one line for each test and nothing else, for example:
 test_empty_list: R2
 If a test checks several requirements, name all of them. If it checks none of them, write none."""
@@ -252,6 +261,10 @@ def acceptance_system(path: str, *, pytest: bool, again: bool = False, made: boo
 
 def naming_system() -> str:
     return "\n\n".join([ROLES["acceptance_author"], UNTRUSTED, NAMING])
+
+
+def arbiter_system() -> str:
+    return "\n\n".join([ROLES["arbiter"], UNTRUSTED, ARBITER])
 
 
 def evaluation_system() -> str:

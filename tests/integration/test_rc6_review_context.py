@@ -15,7 +15,19 @@ from airag.providers.base import ErrorCode, ProviderError
 from airag.retrieval.chunking import estimate_tokens
 from fixtures.agent_harness import CALC, PLAN, Harness
 from fixtures.scripted_provider import ScriptedProvider
-from integration.test_rc6_flow import ACC, COMMAND, HALF, RIGHT, RUN, TASK, TESTS, change, new, point
+from integration.test_rc6_flow import (
+    ACC,
+    COMMAND,
+    HALF,
+    MUST_FAIL,
+    RIGHT,
+    RUN,
+    TASK,
+    TESTS,
+    change,
+    new,
+    point,
+)
 
 ALONE = {"acceptance_tests": "never", "add_tests": False}
 CORRECT = {**CALC, "calc/prices.py": CALC["calc/prices.py"].replace("price - percent", "price - price * percent / 100")}
@@ -291,11 +303,12 @@ async def test_a_correction_always_shows_what_failed(h: Harness) -> None:
 # ---- D-12, D-14: tools ----------------------------------------------------------------------------------------------------------------
 async def test_native_tools_are_those_of_the_text_and_they_are_counted(h: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(ScriptedProvider, "TOOL_REQUESTS", True)
-    m = h.model(TESTS, HALF, "x", config={"native_tools": True, "max_context": 6000})
+    m = h.model(TESTS, HALF, MUST_FAIL, "x", config={"native_tools": True, "max_context": 6000})
     run = await h.go(await h.settle(new(h)), command=COMMAND)
     await h.go(await h.go(run, **RUN), **RUN)
     rows = h.ctx.db.query("SELECT est_prompt_tokens FROM agent_steps WHERE kind='model' ORDER BY seq")
-    for i in (1, 2):
+    assert not m.requests[2].tools, "whoever works something out needs none"
+    for i in (1, 3):
         r = m.requests[i]
         there = {n for n in protocol.TOOLS if f"<<<CALL {n} " in r.messages[0]["content"]}
         assert {t["function"]["name"] for t in r.tools or []} == there | {"propose_changes"}, i
@@ -305,14 +318,15 @@ async def test_native_tools_are_those_of_the_text_and_they_are_counted(h: Harnes
 
 async def test_a_tool_that_a_request_names_is_described_in_it(h: Harness) -> None:
     keep = '<<<CALL report_done {"summary": "the test is right"}>>>'
-    m = h.model(TESTS, HALF, '<<<CALL report_wrong_test {"test": "test_r3_too_much", "reason": "x"}>>>', keep, "x")
+    none = "no answer that can be read"
+    m = h.model(TESTS, HALF, none, none, '<<<CALL report_wrong_test {"test": "test_r3_too_much", "reason": "x"}>>>', none, keep, "x")
     run = await h.go(await h.settle(new(h)), command=COMMAND)
     await h.go(await h.go(run, **RUN), **RUN)
     for r in m.requests:
         text = "\n".join(x["content"] for x in r.messages if x["role"] != "assistant")
         named = {n for n in protocol.TOOLS if re.search(rf"\b{n}\b", text)}
         assert named <= {n for n in protocol.TOOLS if f"<<<CALL {n} " in text}
-    first, after = m.prompt_text(2), m.prompt_text(4)
+    first, after = m.prompt_text(4), m.prompt_text(7)
     assert "if another test is wrong, with report_blocker" in first and "report_wrong_test" not in after and "it demands what the task says" in after
 
 

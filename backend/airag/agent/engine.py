@@ -39,6 +39,7 @@ from .protocol import (
     native_tools,
     parse_answer,
     read_object,
+    refusal,
     repeats,
     strip_thinking,
 )
@@ -348,6 +349,15 @@ class Engine:
             (nid, run["id"], item_id, kind, source, redact(text)[0][:4000], dumps(data), status, t, t),
         )
         return nid
+
+    def question(self, run: dict[str, Any], item: dict[str, Any], ask: str, *, problem: str = "", text: str = "") -> Stop:
+        """The run stops with this until a person has answered."""
+        nid = self.note(run, "question", "model", ask, item_id=item["id"], problem=problem or ask)
+        return Stop("question", (text or ask)[:1500], note_id=nid)
+
+    def answered(self, run: dict[str, Any], item: dict[str, Any]) -> bool:
+        """Was a person asked about this step already?"""
+        return bool(self.db.scalar("SELECT COUNT(*) FROM agent_notes WHERE run_id=? AND item_id=? AND kind='question' AND answer!=''", (run["id"], item["id"])))
 
     def request_approval(
         self,
@@ -1416,7 +1426,7 @@ class Engine:
         served: dict[int, dict[str, str]] = {}  # which files an answer to the model contains, by its place in ``talk``
         bad, first_bad = 0, 0
         insisted = unknown = guarded = doubted = said_more = False
-        same = 0  # answers that contain the files exactly as they are
+        same = refusals = 0  # answers that contain the files exactly as they are; those that only say that it cannot be done
         asked: dict[str, str] = {}  # what the model asked for, with the answer
         for _turn in range(MAX_TURNS):
             fitted = self._fit(talk, size - fixed)
@@ -1454,6 +1464,10 @@ class Engine:
                 tools=tools,
             )
             ans = parse_answer(text, known_paths=known, finish_reason=finish)
+            if not ans.calls and not ans.changes and not ans.truncated and (words := refusal(text)[0]):
+                refusals += 1
+                if refusals > 1 and not self.answered(run, item):  # it says twice that it cannot do this: that is no question of the format
+                    ans.calls, ans.errors = [Call("report_blocker", {"problem": words})], []
             reply = ""
             if ans.changes and not ans.truncated:
                 already = await asyncio.to_thread(self._already, run)
@@ -1672,6 +1686,7 @@ class Engine:
         renewed: set[str] | None = None,
         recheck: bool = False,
         aside: bool = False,
+        corrected: list[str] | None = None,
     ) -> None:
         """``renewed``: the tests that were written again for the present wording of the task; ``None`` for all of a test author."""
         summary = redact(ans.summary or ans.text[:500])[0]
@@ -1712,6 +1727,7 @@ class Engine:
             renewed=sorted(renewed) if renewed is not None else None,
             recheck=recheck,
             aside=aside,
+            corrected=corrected or [],
             also_without=self.unproven(run, checked.edits) or item["role"] != "acceptance_author" and bool(self.evidence.from_task(run["id"]) & set(checked.edits)),
         )
 
@@ -1740,18 +1756,14 @@ class Engine:
                     self.note(run, "claim", "model", f"cannot make the tests pass: {call.args['problem']}", item_id=item["id"])
                     self.set_work(run, recheck=sorted(open_), said=call.args["problem"])
                     return True, ""
+                if about_tests and (left := self.to_leave_out(run, item, testing.Result.from_dict(loads(item["evidence_json"], {}).get("result")) if run["state"] == S.REPAIRING else None)):
+                    self.note(run, "claim", "model", f"cannot make the tests pass: {call.args['problem']}", item_id=item["id"])
+                    self.set_work(run, recheck=sorted(left), aside=True, stuck=True, said=call.args["problem"])
+                    return True, ""
                 text = call.args["problem"] + (
                     f"\nQuestion: {call.args['question']}" if call.args.get("question") else ""
                 )
-                nid = self.note(
-                    run,
-                    "question",
-                    "model",
-                    call.args.get("question") or call.args["problem"],
-                    item_id=item["id"],
-                    problem=call.args["problem"],
-                )
-                raise Stop("question", text[:1500], note_id=nid)
+                raise self.question(run, item, call.args.get("question") or call.args["problem"], problem=call.args["problem"], text=text)
             if call.tool == "report_done":
                 self.note(run, "claim", "model", call.args["summary"], item_id=item["id"])
                 if run["state"] == S.REPAIRING:
@@ -2307,7 +2319,7 @@ class Engine:
         finding = diagnosis.diagnose(now_, verdict, project_modules=names, ours=ours, wanted=self._wanted(run, now_))
         sign = testing.signature(result)
         last = self.db.one(
-            "SELECT p.id, p.status, p.description, p.diff_text FROM agent_approvals a JOIN patches p ON p.id=a.subject_id WHERE a.item_id=? AND a.kind='patch' AND a.status='approved'"
+            "SELECT p.id, p.status, p.description, p.diff_text, a.data_json FROM agent_approvals a JOIN patches p ON p.id=a.subject_id WHERE a.item_id=? AND a.kind='patch' AND a.status='approved'"
             " ORDER BY a.decided_at DESC LIMIT 1",
             (item["id"],),
         )
@@ -2321,13 +2333,50 @@ class Engine:
         ]
         previous = testing.Result.from_dict((seen.get("previous") or {}).get("result"))
         taken_back = loads(run["work_json"], {}).get("taking_back", "")
-        if not taken_back and item["repairs"] and last and last["status"] == "applied" and diagnosis.progress(result, previous) == "worse":
+        if not taken_back and item["repairs"] and last and last["status"] == "applied" and self._no_help(run, item, last, result, verdict, previous):
             self.set_work(run, taking_back=(taken_back := last["id"]))  # written down first: an interruption from here on is made good
         if taken_back and not await asyncio.to_thread(self._take_back, run, taken_back):
             taken_back = ""
         with self.db.tx():
             self.set_work(run)
             self._next_attempt(run, item, limits, now_, verdict, sign, diff, earlier, last, seen, finding, ours, previous, bool(taken_back))
+
+    def _no_help(
+        self, run: dict[str, Any], item: dict[str, Any], last: Any, result: testing.Result, verdict: testing.Verdict, previous: testing.Result | None
+    ) -> bool:
+        """Is the last correction to be taken back? If more fails than before, or if it was made only for tests from the task and got no further
+        with them: such a test can be wrong itself, and a program that was bent to fit it is worse than the one before."""
+        if loads(last["data_json"], {}).get("recheck"):  # it changed tests, not the program
+            return False
+        ours = self.evidence.ours(run["id"], result)
+        how = diagnosis.progress(result, previous, self._broken(run, result, verdict, previous))
+        if how == "worse" or previous is None:
+            return how == "worse"
+        # Tests that fail for the first time are compared with the task before anything is taken back because of them.
+        known = set(ours.values()) <= self.evidence.rechecked(run["id"])
+        return how in ("same", "other") and known and self._only_from_task(run, result) and bool(self.to_leave_out(run, item, previous))
+
+    def _broken(self, run: dict[str, Any], result: testing.Result, verdict: testing.Verdict, previous: testing.Result | None) -> set[str]:
+        """Tests of the project that a correction has broken. If it was made only for tests from the task, those count as well that failed
+        before the run and passed until this correction."""
+        out = set(verdict.regressions)
+        if previous is not None and self._only_from_task(run, previous):
+            out |= set(result.failed_ids) & set(previous.passed_ids)
+        return out - set(self.evidence.ours(run["id"], result))
+
+    def _only_from_task(self, run: dict[str, Any], result: testing.Result) -> bool:
+        """Does nothing fail but tests that were written from the task, one by one?"""
+        ours = self.evidence.ours(run["id"], result)
+        return bool(result.failed_ids) and not result.collection_error and all("::" in ours.get(i, "") for i in result.failed_ids)
+
+    def to_leave_out(self, run: dict[str, Any], item: dict[str, Any], result: testing.Result | None) -> set[str]:
+        """Failing tests from the task that a person can be asked to leave out: once for each, never those that a person wrote or that the
+        task gives word for word, and only if nothing else fails."""
+        if result is None or not self._only_from_task(run, result):
+            return set()
+        unknown = self.briefing.unknown(run, item)
+        failing = {t for i, t in self.evidence.ours(run["id"], result).items() if not unknown(i)}
+        return {t for t in failing if not self.evidence.is_aside(run["id"], *t.split("::", 1)) and not self.evidence.is_given(run["id"], *t.split("::", 1))}
 
     def _wanted(self, run: dict[str, Any], result: testing.Result) -> set[str]:
         """Modules that could not be found and that only tests from the task import: the change has to bring them, no package can."""
@@ -2376,17 +2425,26 @@ class Engine:
         )
         self.db.execute("UPDATE agent_items SET status='failed', updated_at=? WHERE id=?", (now(), item["id"]))
         again: set[str] = set(finding.tests)
-        if item["repairs"] and previous is not None:  # a correction did not help: is it the test?
-            slips = {f.test for f in result.failures if diagnosis.slip(f)}
-            again |= {t for i, t in ours.items() if i not in slips} & set(self.evidence.ours(run["id"], previous).values())
+        # Is it the test? A test from the task was written by a model as well, and most that fail are wrong themselves. Not asked as long as
+        # the change breaks something that worked before, or if the program itself uses what does not exist.
+        slips = {f.test for f in result.failures if diagnosis.slip(f)}
+        open_ = {t for i, t in ours.items() if i not in slips}
+        if not set(verdict.regressions) - set(ours):
+            again |= {t for t in open_ if "::" in t}
+        if item["repairs"] and previous is not None:  # a file that cannot be loaded: only if a correction did not help
+            again |= open_ & set(self.evidence.ours(run["id"], previous).values())
+        if taken_back:  # what fails now is what failed before the correction
+            again &= set(self.evidence.ours(run["id"], previous).values()) if previous is not None else set()
         again -= self.evidence.rechecked(run["id"])
+        again = {t for t in again if "::" not in t or not self.evidence.is_given(run["id"], *t.split("::", 1))}  # nobody has to work these out again
         if taken_back:
+            worse = diagnosis.progress(result, previous, self._broken(run, result, verdict, previous)) == "worse"
             for p in self.evidence.protected(run["id"]):
                 self.evidence.register(run, p, self.briefing.text_of(run["copy_id"], p), origin="acceptance")
             self.set_result(run, self.forget_tests(run, loads(run["result_json"], {})))
-            event(self.db, run["id"], "taken_back", "the last correction made more tests fail and was taken back in the working copy")
+            event(self.db, run["id"], "taken_back", "the last correction did not help and was taken back in the working copy")
             seen = {**seen["previous"], "previous": None}
-            finding.text = f"Your last correction made more tests fail, so it was taken back; the files are as they were before it. {(seen.get('finding') or {}).get('text', '')}".strip()
+            finding.text = f"Your last correction {'made more tests fail' if worse else 'got no further with the failing tests'}, so it was taken back; the files are as they were before it. {(seen.get('finding') or {}).get('text', '')}".strip()
             finding.quote = (seen.get("finding") or {}).get("quote", "")
         store = dumps({**seen, "finding": finding.to_dict()})
         self.db.execute("UPDATE agent_items SET evidence_json=? WHERE id=?", (store, item["id"]))
@@ -2397,6 +2455,13 @@ class Engine:
         if finding.action == "stop":
             transition(self.db, run, S.BLOCKED, code="environment", reason=finding.text, item_id=item["id"])
             return
+        # A correction that crashes in the program itself says nothing about the test.
+        crashed = slips or previous is not None and any(f.test in previous.passed_ids and diagnosis.in_program(f) for f in result.failures)
+        if item["repairs"] and (taken_back and not crashed or not self._corrections_left(run, item)):
+            if left := self.to_leave_out(run, item, previous if taken_back else testing.Result.from_dict(seen["result"])):
+                self.set_work(run, recheck=sorted(left), aside=True, stuck=True)
+                transition(self.db, run, S.REPAIRING, reason=f"{', '.join(sorted(left)[:3])}: still not passed after {item['repairs']} correction(s)")
+                return
         same = [e for e in earlier if e.get("signature") == sign]
         if any(e.get("diff") == diff for e in same) or len(same) >= 2:
             transition(
@@ -2414,6 +2479,13 @@ class Engine:
             "UPDATE agent_items SET repairs=repairs+1, status='active', updated_at=? WHERE id=?", (now(), item["id"])
         )
         transition(self.db, run, S.REPAIRING, reason=f"correction {item['repairs'] + 1} of {limits['max_repairs']}")
+
+    def _corrections_left(self, run: dict[str, Any], item: dict[str, Any]) -> bool:
+        """The same limits as in ``may_correct``, only looked at."""
+        limit, how = loads(run["budget_json"], {})["max_repairs"], loads(run["strategy_json"], {})
+        if how.get("repairs") is not None and how["repairs"] <= item["repairs"] < limit and strategy.raise_to(how, "", 0.0) is None:
+            limit = how["repairs"]
+        return bool(item["repairs"] < limit)
 
     def may_correct(self, run: dict[str, Any], item: dict[str, Any], failed: str) -> bool:
         """Is another correction within the limits? A strategy that the application chose for a small task is raised first; the limits

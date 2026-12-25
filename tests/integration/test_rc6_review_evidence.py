@@ -67,13 +67,14 @@ async def test_a_file_that_could_not_be_loaded_proves_nothing_about_its_other_te
 
 async def test_the_values_of_an_approved_test_cannot_be_changed_by_the_author_of_the_change(h: Harness) -> None:  # A-2, B-1
     tests = file("tests/x.py", "import pytest\n\nfrom calc.prices import discounted\n\nCASES = [(200, 10, 180), (50, 10, 45)]\n\n\n" "@pytest.mark.parametrize('price, percent, expected', CASES)\ndef test_r1_percent(price, percent, expected):\n    assert discounted(price, percent) == expected\n")
-    m = h.model(tests, change("    return price - percent // 2\n"), "none", "none", "none")
+    keep = '<<<CALL report_done {"summary": "the test is right"}>>>'
+    m = h.model(tests, change("    return price - percent // 2\n"), keep, "none", "none", "none")
     run = await h.settle(h.create(h.project(GOOD), "`discounted` has to take off a percentage.\n", kind="feature", acceptance_tests="auto", add_tests=True, plan="auto"))
     path = run["plan"]["steps"][0]["files"][0]
-    m.replies[2] = f"{change('    return price - percent // 2 - 0' + chr(10), '    return price - percent // 2' + chr(10))}<<<EDIT {path}\n<<<<<<< SEARCH\nCASES = [(200, 10, 180), (50, 10, 45)]\n=======\nCASES = [(200, 10, 195), (50, 10, 45)]\n>>>>>>> REPLACE\nEDIT>>>\n"
+    m.replies[3] = f"{change('    return price - percent // 2 - 0' + chr(10), '    return price - percent // 2' + chr(10))}<<<EDIT {path}\n<<<<<<< SEARCH\nCASES = [(200, 10, 180), (50, 10, 45)]\n=======\nCASES = [(200, 10, 195), (50, 10, 45)]\n>>>>>>> REPLACE\nEDIT>>>\n"
     run = await h.go(await h.go(await h.go(run, command=COMMAND), **RUN), **RUN)
     assert "(200, 10, 195)" not in str(run["approval"]) and states(run)["R1"] == "failed"
-    assert "approved" in m.prompt_text(3), "the model is told why its answer was refused"
+    assert "approved" in m.prompt_text(4), "the model is told why its answer was refused"
 
 
 @pytest.mark.parametrize(

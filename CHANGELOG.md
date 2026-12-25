@@ -19,7 +19,10 @@ limits: `docs/rc6/`. **Not production-ready.**
 - **Completion levels** (verified, please look, partly, not verified, failed) decided by the weakest required point instead of "tests passed".
 - **Strategies** quick, standard and thorough, chosen by what can be counted and explained; you can choose another one. Limits and approvals are the same for all.
 - **Diagnosis of failed tests** without a model: broken behaviour, missing name, wrong value, mistake in the test, something missing in the sandbox. A correction that makes things
-  worse is taken back; a doubtful approved test is compared with the task once and never changed without you.
+  worse, breaks a test of the project or gets no further is taken back.
+- **A failing test from the task has to be confirmed before the program is corrected for it.** The model works out the value once more without seeing what the test expects or what the program returned, and the
+  application compares. Otherwise you are asked to correct the test or to leave it out; then its requirement stays unproven. No approved test changes without you.
+- **If a model says that the task lacks something, you are asked**, instead of the model being pressed until it invents a value.
 - **A test that calls the present program wrongly** (creates something without its values, sets what cannot be set) is compared with the task and the definition before the change, so that the program is not bent to fit it. Lists of definitions now show what a data class is created from. If it has the same fault after that, you are asked to leave it out; its requirement then stays unproven.
 - **If a task is about a failing test**, the request shows the definitions that this test runs through, also in files that share no word with the task. A question that the model has asked already is not answered again.
 - **Before anything runs**, a change that uses a name which nobody defines is sent back once; if it stays, you see a warning. A task that the program fulfils already can end without a change.

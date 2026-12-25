@@ -62,6 +62,8 @@ _DECLARES = re.compile(
     re.I,
 )
 
+_EXAMPLE = re.compile(r"test_r\d+_example_\d+")  # see ``examples.tests``
+
 
 class Evidence:
     def __init__(self, db: Database, requirements: Requirements) -> None:
@@ -113,7 +115,7 @@ class Evidence:
                         rev, before = known["requirement_rev"], known["before"]
                     info = {**w.info(), "source": w.source[:4000]}
                     if old:  # one comparison for each test, not for each version of it
-                        info |= {k: old["info"][k] for k in ("rechecked", "unclear") if k in old["info"]}
+                        info |= {k: old["info"][k] for k in ("rechecked", "unclear", "corrected") if k in old["info"]}
                     if old:
                         c.execute("UPDATE agent_tests SET status='replaced' WHERE id=?", (old["id"],))
                     c.execute(
@@ -213,6 +215,25 @@ class Evidence:
         for t in self.tests(run_id):
             if t["path"] == path and t["name"] in names:
                 self.db.execute("UPDATE agent_tests SET info_json=? WHERE id=?", (dumps({**t["info"], "aside": True}), t["id"]))
+
+    def mark_corrected(self, run_id: str, path: str, names: set[str]) -> None:
+        """A corrected value is proposed. The test may fail at its next line, which is another question, but not without end."""
+        for t in self.tests(run_id):
+            if t["path"] == path and t["name"] in names:
+                self.db.execute("UPDATE agent_tests SET info_json=? WHERE id=?", (dumps({**t["info"], "corrected": (t["info"].get("corrected") or 0) + 1}), t["id"]))
+
+    def corrected(self, run_id: str, path: str, name: str) -> int:
+        return max([t["info"].get("corrected") or 0 for t in self.tests(run_id) if t["path"] == path and t["name"] == name], default=0)
+
+    def mark_own(self, run_id: str, path: str, names: set[str]) -> None:
+        """A person changed these tests before accepting them: nobody but a person doubts them."""
+        for t in self.tests(run_id):
+            if t["path"] == path and t["name"] in names:
+                self.db.execute("UPDATE agent_tests SET info_json=? WHERE id=?", (dumps({**t["info"], "own": True}), t["id"]))
+
+    def is_given(self, run_id: str, path: str, name: str) -> bool:
+        """A test that a person wrote or edited, or an example of the task that the application took over word for word."""
+        return _EXAMPLE.fullmatch(name) is not None or any(t["origin"] == "owner" or t["info"].get("own") for t in self.tests(run_id) if t["path"] == path and t["name"] == name)
 
     def is_aside(self, run_id: str, path: str, name: str) -> bool:
         return any(t["info"].get("aside") for t in self.tests(run_id) if t["path"] == path and t["name"] == name)

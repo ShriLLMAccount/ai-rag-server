@@ -11,7 +11,20 @@ from airag.agent.service import AgentError
 from airag.core.context import build_context
 from airag.providers.base import ErrorCode, ProviderError
 from fixtures.agent_harness import Harness, until
-from integration.test_rc6_flow import ACC, COMMAND, HALF, REST, RIGHT, RUN, TASK, TESTS, new, point, states
+from integration.test_rc6_flow import (
+    ACC,
+    COMMAND,
+    HALF,
+    MUST_FAIL,
+    REST,
+    RIGHT,
+    RUN,
+    TASK,
+    TESTS,
+    new,
+    point,
+    states,
+)
 
 
 @pytest.fixture
@@ -144,16 +157,16 @@ async def test_a_provider_that_fails_while_tests_are_written(h: Harness, code: E
 
 
 # ---- limits -----------------------------------------------------------------------------------------------------------------
-@pytest.mark.parametrize("limit", [1, 2, 3])
+@pytest.mark.parametrize("limit", [1, 2, 3, 4])
 async def test_a_limit_of_requests_is_never_exceeded(h: Harness, limit: int) -> None:
-    m = h.model(TESTS, HALF, REST)
+    m = h.model(TESTS, HALF, MUST_FAIL, REST)
     run = await h.settle(new(h, budget={"max_requests": limit}))
     for _ in range(6):
         if run["approval"] is None or run["state"] == "AWAITING_FINAL_APPROVAL":
             break
         run = await h.go(run, command=COMMAND) if run["approval"]["kind"] == "plan" else await h.go(run, **RUN)
     assert len(m.requests) <= limit
-    if limit < 3:
+    if limit < 4:
         assert (run["state"], run["reason_code"]) == ("BLOCKED", "budget") and run["completion"]["level"] != "verified"
         run = await h.settle(h.agent.resume(h.user, run["id"], budget={"max_requests": 10}))
         for _ in range(4):

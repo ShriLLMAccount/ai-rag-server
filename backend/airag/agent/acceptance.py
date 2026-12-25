@@ -457,6 +457,15 @@ def _spans(text: str) -> dict[str, tuple[int, int]]:
     return out
 
 
+def changed(old: str, new: str) -> list[str]:
+    """Tests of ``new`` that ``old`` does not have in this form."""
+    try:
+        before = {t.name: t.sha256 for t in read_tests(old)} if old.strip() else {}
+        return [t.name for t in read_tests(new) if before.get(t.name) != t.sha256]
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return []
+
+
 def without(text: str, names: set[str]) -> str | None:
     """The file without some tests; ``None`` if no test would be left. The same text if that is not possible."""
     try:

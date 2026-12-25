@@ -259,3 +259,23 @@ All 51 runs are there, none ended with an error of the program. Opened for the f
 * **Wrong claims:** 3 of 7 results of RC5 and 4 of 7 of RC6 that say "the tests pass" are wrong. The only result that RC6 called "verified" is wrong (h-10). Of 36 single "verified" points that can be checked, 9 are not met.
 * **Input tokens:** 87 % of RC5 (73 to 106 %). The goal of 30 % fewer is missed.
 * **Next:** find the causes in these 17 runs, correct what is general, and measure the corrected version on the 17 odd tasks, which nobody has seen. RC5 and the single request start there now, without showing results.
+
+## 2026-12-25, 19:48 UTC: why RC6 was not better, and what follows
+
+The 17 opened runs were replayed: every version of the program that a run had in between was judged with the hidden tests, without a model.
+
+* **The first change of RC6 was right in 6 of 17 tasks, the final result in 3.** In h-02, h-04, h-08 and h-26 a right program was already there; tests written from the task then failed, stayed in the project, or led to
+  corrections that made it worse. Only in h-16 did a correction turn a wrong program into a right one.
+* **44 of the 55 tests from the task that failed right after the change were wrong themselves** (checked with the prepared solutions). RC6 took the test's side.
+* **RC5 has the same weakness** with the tests that it writes afterwards (h-34 and h-26 were right before its last step). Corrections because of failing tests *of the project* helped it: h-20 from 1 to 5 of 6 requirements, h-28 from 0 to 6 of 7.
+* In h-10 the author of the tests said twice that the task lacks detail. RC6 took that for a wrong format and asked until a value was invented, which it later called "verified".
+
+**Changed for general reasons, not for single tasks:**
+
+1. A failing test from the task may steer a correction only if its expectation is confirmed: the model works out the value once more without seeing expectation or result, and the application compares (`arbiter.py`).
+   Asked "who is wrong?", the same model blamed the program even against its own calculation. Tried on 67 recorded failures: 15 of 16 right tests confirmed, 27 of 51 wrong ones recognised.
+2. A correction that breaks a test of the project, or gets no further with tests from the task, is taken back; then a person is asked about the tests.
+3. A model that says that something is missing in the task leads to a question to the person.
+
+The 17 even tasks are now known and no longer count as unseen. The corrected version will be measured on the 17 odd ones. RC5 and the single request run on them already; 2 tasks are finished, unseen. One run (h-05, RC5) was stopped
+by me after a minute and starts again from the beginning.

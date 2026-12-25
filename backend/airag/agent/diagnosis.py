@@ -173,8 +173,7 @@ _SLIP = re.compile(r"(?:\w+\.)*(?:AttributeError|NameError|UnboundLocalError|Imp
 
 def slip(f: Failure) -> bool:
     """The program itself uses something that does not exist. That is never the fault of a test."""
-    path = f.where.split(":")[0]
-    return bool(path) and role_of(path, language_of(path)) != "test" and _SLIP.match(f.message) is not None
+    return in_program(f) and _SLIP.match(f.message) is not None
 
 
 def _id(test: str) -> str:
@@ -186,10 +185,20 @@ def _quote(f: Failure) -> str:
     return " ".join((f.message or f.excerpt).split())[:300]
 
 
-def progress(now: Result, before: Result | None) -> str:
-    """``better``, ``same``, ``worse`` or ``other``, by the tests that fail and not by their number alone."""
+def in_program(f: Failure) -> bool:
+    """Did the error come up in the program, not in the test?"""
+    path = f.where.split(":")[0]
+    return bool(path) and role_of(path, language_of(path)) != "test"
+
+
+def progress(now: Result, before: Result | None, broken: set[str] | None = None) -> str:
+    """``better``, ``same``, ``worse`` or ``other``, by the tests that fail and not by their number alone. ``broken``: tests of the project
+    that passed before the run and fail now. A correction that breaks one of them to satisfy a test from the task is no progress: that test
+    may be wrong itself."""
     if before is None:
         return "other"
+    if broken and broken & set(before.passed_ids):
+        return "worse"
     a, b = set(before.failed_ids), set(now.failed_ids)
     if not a or not b:
         return "other" if a or b else "same"

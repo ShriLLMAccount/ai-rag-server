@@ -28,7 +28,8 @@ from them before the change, and says for each point what shows that it is met.
 | `strategy.py` | quick, standard or thorough, from what can be counted | no |
 | `examples.py` | turns literal examples ("`f(200, 10)` returns 180") into tests | no |
 | `acceptance.py` | reads test files, finds tests that show nothing, values that the author worked out alone | no |
-| `author.py` | has the tests written before the change; has a doubtful test compared with the task once more | yes, in requests of its own |
+| `author.py` | has the tests written before the change; has a failing one worked out again | yes, in requests of its own |
+| `arbiter.py` | makes a question of a failing test that hides what the test expects and what the program returned, and compares the answer with both | the question goes through `author.py`; the comparison needs none |
 | `evidence.py` | what each run says about each requirement; its state; the completion level | no |
 | `diagnosis.py` | kind of failure and what helps | no |
 | `frontend/static/js/requirements.js` | table of requirements, tests to approve, completion | |

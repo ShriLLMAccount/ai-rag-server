@@ -45,8 +45,9 @@ value would lead the agent astray. You can reject the tests with a reason. After
 **3. Change.** You see the difference and warnings. Accept it, accept some files, edit it, or reject it with a reason. The shown command runs right after your click, once, in an
 isolated copy.
 
-**4. If something fails,** the page says what kind of failure it is. The agent proposes a correction, which you see as a change again. If it doubts an approved test, it compares the test with
-your text and shows you a corrected test; it never changes one silently.
+**4. If something fails,** the page says what kind of failure it is. The agent proposes a correction, which you see as a change again. If a test from the
+task fails, it is first worked out once more what your text demands. If that does not confirm the test, you are asked: correct the value, leave the test out, or keep it. You can say why it is right.
+No test that you approved changes silently.
 
 **5. Result.** The box at the top says how far it is:
 
@@ -77,6 +78,9 @@ You can close the browser at any time. The badge on *Agent* counts the runs that
 | the answer was cut off | a higher limit *size of one answer*, above all for models that think before they answer |
 | context too small | fewer files in the step, a larger context window |
 | "test(s) … call the program in a way that it does not support" | look at the test. If it is nonsense, agree: it is left out, and its requirement stays unproven. If it shows what you want, reject: it stays |
+| "Correct or leave out these tests?" | compare the two values with your text. Agree if the test is wrong. If it is right, choose *Keep these tests* and say why in a sentence; then the program is corrected |
+| "test(s) … still fail after 1 correction(s)" | the correction got no further and was taken back. Decide who is right: leave the test out, or keep it |
+| a question instead of a change | the model says that your text lacks something. Answer in a sentence, or write "decide yourself" |
 | something is missing in the sandbox | add the package to the sandbox image, or say that the change must do without it |
 | budget | look at what was used, then raise the limit |
 | your files changed meanwhile | *Take my changes over into this run*; nothing of yours is overwritten |

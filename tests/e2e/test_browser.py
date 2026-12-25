@@ -25,7 +25,18 @@ from conftest import TEST_PASSWORD, make_settings
 from fixtures.agent_harness import CALC, FIX, PLAN, WRONG, Harness
 from fixtures.scripted_provider import install
 from fixtures.servers import LiveServer
-from integration.test_rc6_flow import HALF, KEEP, KIND_CHANGE, KIND_TESTS, KINDS, REST, TESTS
+from integration.test_rc6_flow import (
+    HALF,
+    KEEP,
+    KIND_CHANGE,
+    KIND_TESTS,
+    KINDS,
+    MUST_FAIL,
+    REST,
+    RIGHT,
+    TESTS,
+    change,
+)
 
 pytestmark = [pytest.mark.browser, pytest.mark.slow]
 
@@ -141,8 +152,13 @@ def test_requirements_walkthrough(tmp_path: Path) -> None:
     h = Harness(ctx)
     tests = TESTS.replace("== 180\n", "== 180\n    assert discounted(300, 10) == 270\n")
     total = "SUMMARY: s\n<<<EDIT calc/prices.py\n<<<<<<< SEARCH\n    return sum(prices)\n=======\n    return round(sum(prices), 2)\n>>>>>>> REPLACE\nEDIT>>>\n"
-    h.model(tests, HALF, REST, total, first_token_delay_s=0.3)
+    h.model(tests, HALF, MUST_FAIL, REST, total, first_token_delay_s=0.3)
     h.project()
     h.model(KIND_TESTS, KEEP, KIND_CHANGE, name="second")
     ctx.db.execute("UPDATE projects SET name='objects' WHERE id=?", (h.project(KINDS)["id"],))
+    # The change is right, and two tests from the task are not.
+    wrong = TESTS.replace("== 180\n", "== 181\n").replace("(10, 101)", "(10, 100)")
+    bend = change("    if percent >= 100:\n", "    if percent > 100:\n")
+    h.model(wrong, RIGHT, "Q1 | ten percent of 200 are 20 | 180\nQ2 | 100 is not above 100 | no error", bend, name="third")
+    ctx.db.execute("UPDATE projects SET name='doubts' WHERE id=?", (h.project()["id"],))
     _walk(ctx, SCRIPT.with_name("requirements_walk.cjs"), tmp_path / "screenshots")

@@ -250,6 +250,23 @@ def strip_thinking(text: str) -> str:
     return rest if not _ASKS.search(head) or _ASKS.search(rest) else t  # a draft does not count if an answer follows
 
 
+_CANNOT = re.compile(r"\b(?:can(?:not|[’']t| not)|could(?: not|n[’']t)|unable|not able|not possible|impossible)\b", re.I)
+_LACKS = re.compile(
+    r"\b(?:not|n[’']t|without|no|lacks?|lacking|missing|insufficient|needs?|more|additional|further)\b[^.\n]{0,50}\b(?:detail|information|specif\w*|clarif\w*|defin\w*|stated?|says?)"
+    r"|\bclarif|\bunclear\b|\bambiguous\b|\bunspecified\b",
+    re.I,
+)
+
+
+def refusal(text: str) -> tuple[str, bool]:
+    """What a model says in plain words if it sends nothing that can be used: that it cannot do this, and whether information is missing.
+    Empty if the answer is something else, for example a change in a wrong format."""
+    said = " ".join(strip_thinking(text).split())
+    if not 10 <= len(said) <= 1500 or re.search(r"<<<|```|^[{\[]|\bdef \w+\(", said) or not (_CANNOT.search(said) or _LACKS.search(said)):
+        return "", False
+    return said, _LACKS.search(said) is not None
+
+
 def load_json(text: str) -> Any:
     """JSON, also with trailing commas or real line breaks in strings; raises ``ValueError``."""
     try:

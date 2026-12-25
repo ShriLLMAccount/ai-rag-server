@@ -23,6 +23,7 @@ from integration.test_rc6_flow import (
     BODY,
     COMMAND,
     HALF,
+    MUST_FAIL,
     REST,
     RIGHT,
     RUN,
@@ -36,7 +37,6 @@ from integration.test_rc6_recovery import restart
 
 ABOVE_50 = "A percentage above 50 raises `ValueError`."
 NO_CHECK = "SUMMARY: s\n<<<EDIT calc/prices.py\n<<<<<<< SEARCH\n    if percent > 100:\n        raise ValueError(percent)\n=======\n>>>>>>> REPLACE\nEDIT>>>\n"
-KEEP = '<<<CALL report_done {"summary": "the test is right"}>>>'
 WORSE = change("    raise RuntimeError\n", "    return price - price * percent / 100\n")
 UNDEFINED = TESTS.replace("discounted(10, 101)", "discounted(10, TOO_MUCH)")
 
@@ -83,7 +83,7 @@ async def test_tests_for_the_old_wording_cannot_be_approved_for_the_new_one(h: H
 
 
 async def test_taking_back_a_correction_does_not_renew_old_tests(h: Harness) -> None:  # B-2
-    run, _ = await start(h, TESTS, HALF, WORSE, KEEP, REST)
+    run, _ = await start(h, TESTS, HALF, MUST_FAIL, WORSE, REST)
     run = await h.go(await h.go(run, **RUN), **RUN)
     assert states(run)["R3"] == "failed"
     h.agent.change_requirement(h.user, run["id"], "R3", text=ABOVE_50)
@@ -167,11 +167,11 @@ async def test_a_test_is_not_compared_again_and_again(h: Harness) -> None:  # B-
 
 async def test_refusing_a_corrected_test_needs_a_correction_that_is_left(h: Harness) -> None:  # B-10
     later = TESTS.replace("    assert discounted(200, 10) == 180\n", "    assert discounted(200, 10) == 180\n    assert LATER\n")
-    run, m = await start(h, later, HALF, TESTS, REST, budget={"max_repairs": 0})
+    run, m = await start(h, later, HALF, "no answer that can be read", TESTS, REST, budget={"max_repairs": 0})
     run = await h.go(await h.go(run, **RUN), **RUN)
     assert run["approval"]["needs_confirmation"] == ["changes_acceptance"]
     run = await h.go(run, "reject", note="Leave the test.")
-    assert len(m.requests) == 3 and [i["repairs"] for i in run["items"]] == [0, 0], "no correction of the program was allowed"
+    assert len(m.requests) == 4 and [i["repairs"] for i in run["items"]] == [0, 0], "no correction of the program was allowed"
 
 
 # ---- what a run says about files that it did not test --------------------------------------------------------------------------------
@@ -188,7 +188,7 @@ async def test_a_cancelled_run_claims_nothing_new(h: Harness) -> None:  # B-5
 
 async def test_an_interruption_while_a_correction_is_taken_back(h: Harness, monkeypatch: pytest.MonkeyPatch) -> None:  # B-9
     """Not a kill: the exception rolls the transaction back, as a crash would, after the files were written."""
-    run, _ = await start(h, TESTS, HALF, WORSE, KEEP, REST)
+    run, _ = await start(h, TESTS, HALF, MUST_FAIL, WORSE, REST)
     run = await h.go(await h.go(run, **RUN), **RUN)
     real, engine = engine_module.transition, h.agent.engine
 
@@ -208,7 +208,7 @@ async def test_an_interruption_while_a_correction_is_taken_back(h: Harness, monk
     applied = again.ctx.db.query("SELECT * FROM patches WHERE project_id=? AND status='applied'", (copy,))
     assert not worse and len(applied) == 2, "the tests and the first change; the files and their record agree"
     asked = again.ctx.providers.get("coder").prompt_text(0)
-    assert "RuntimeError" not in asked.split("## Files")[-1]
+    assert "raise RuntimeError" not in asked and "taken back" in asked, "the files are shown as they are, and what was tried is said"
     if run["state"] == "BLOCKED":
         run = again.agent.resume(again.user, run["id"], action="skip")
         assert "percent / 100" not in (again.text({"id": copy}, "calc/prices.py") or "")

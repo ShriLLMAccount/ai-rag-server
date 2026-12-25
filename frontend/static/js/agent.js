@@ -497,15 +497,19 @@ export class RunPanel {
       boxes.get(f.path)];
     const mark = h("div");
     const tests = a.tests || null; // written from the task, before the change
-    if (a.data.aside) { // a yes or no question of the application about tests that cannot work
-      return h("section", { class: "card decision" }, h("h3", {}, "Leave these tests out?"), h("p", {}, a.data.summary),
+    if (a.data.aside) { // a yes or no question of the application about tests that nobody can confirm
+      const fixed = (a.data.corrected || []).length;
+      const all = fixed === a.data.warnings.length;
+      const why = area("", { rows: 2, "aria-label": "Why these tests are right", placeholder: "If you keep them: why are they right? (optional, helps the correction)" });
+      return h("section", { class: "card decision" }, h("h3", {}, all ? "Correct these tests?" : fixed ? "Correct or leave out these tests?" : "Leave these tests out?"), h("p", {}, a.data.summary),
         h("ul", { class: "warnings" }, ...a.data.warnings.map((w) => h("li", { class: "serious" }, w.text))), fileDiffs(a.patch.files, { open: !this.compact }),
+        this.lastTest("The last test run"),
         h("label", { class: "inline" }, seen, "I have looked at these tests"),
-        h("label", {}, "Test command", command), commandHint,
+        h("label", {}, "Test command", command), commandHint, why,
         h("div", { class: "row wrap" },
-          h("button", { class: "primary", disabled: !a.data.can_execute, onclick: () => accept(true) }, "Leave them out and run the others"),
-          h("button", { onclick: () => accept(false) }, "Leave them out"),
-          h("button", { onclick: () => this.decide("reject") }, "Keep these tests")));
+          h("button", { class: "primary", disabled: !a.data.can_execute, onclick: () => accept(true) }, fixed ? "Accept this and run the tests" : "Leave them out and run the others"),
+          h("button", { onclick: () => accept(false) }, fixed ? "Accept this without running" : "Leave them out"),
+          h("button", { onclick: () => this.decide("reject", { note: why.value }) }, "Keep these tests")));
     }
     const list = () => h("div", {}, tests ? testsToApprove(this.run, tests, edits) : null);
     const words = this.part(list);
