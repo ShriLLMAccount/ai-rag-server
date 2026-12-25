@@ -249,3 +249,13 @@ RC6 at `45b1070`, d-17: the file with the mistake is now in the first request. T
   settings and the same model server. No other run was repeated.
 * **Found on the way and corrected:** every start of the server left two empty folders of the Git service in the temporary directory; RC5 does that too. They now go when the server ends. Checked with a real server and both ways to
   stop it, and with a new test. This is outside the agent; the comparison goes on with the frozen version `6ab5415`.
+
+## 2026-12-25, 18:35 UTC: the comparison is finished, and RC6 is not better
+
+All 51 runs are there, none ended with an error of the program. Opened for the first time at 18:24 UTC and judged by the rules that were fixed at 09:20 UTC.
+
+* **Solved:** RC5 5 of 17, RC6 3, single request 3. RC6 against RC5: 1 more, 3 fewer, p = 0.62. No difference shown.
+* **Requirements met:** 55, 57 and 55 of 88. In three tasks RC6 met every requirement and still counts as wrong, because a test that it added fails.
+* **Wrong claims:** 3 of 7 results of RC5 and 4 of 7 of RC6 that say "the tests pass" are wrong. The only result that RC6 called "verified" is wrong (h-10). Of 36 single "verified" points that can be checked, 9 are not met.
+* **Input tokens:** 87 % of RC5 (73 to 106 %). The goal of 30 % fewer is missed.
+* **Next:** find the causes in these 17 runs, correct what is general, and measure the corrected version on the 17 odd tasks, which nobody has seen. RC5 and the single request start there now, without showing results.
