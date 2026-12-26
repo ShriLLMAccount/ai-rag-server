@@ -23,8 +23,17 @@ Everything still needs your approval: plan, tests, change, each command, result.
 
 ## Results (real local models, invented tasks)
 
-**Not better than RC5 in the first comparison.** 17 unseen tasks, gpt-oss 20B: RC6 solved 3, RC5 5, a single request 3; requirements met 57, 55 and 55 of 88; wrong results that say "tests pass" 4 and 3. The cause (wrong tests that the model wrote itself) was corrected afterwards.
-The second comparison on 17 other unseen tasks is not finished yet.
+17 unseen tasks, gpt-oss 20B, 4 processor cores:
+
+| | RC5 | RC6 | single request |
+|---|---|---|---|
+| solved | 2 | 8 | 4 |
+| requirements met, of 85 | 43 | 58 | 40 |
+| says "the tests pass", but is wrong | 4 of 5 | 6 of 13 | says nothing |
+| input tokens, mean | 33,992 | 25,559 | 2,942 |
+
+* The difference in solved tasks is not proven (p = 0.07). About every second result with passing tests was still wrong.
+* This was the second round. In the first one, on 17 other tasks, an earlier version solved 3 and RC5 5, because wrong tests that the model had written itself spoiled right programs. That was corrected in between.
 
 Details: `docs/rc6/CODING_EVALUATION.md`, `docs/rc6/CONTEXT_EFFICIENCY.md`.
 

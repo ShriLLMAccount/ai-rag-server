@@ -318,3 +318,14 @@ by me after a minute and starts again from the beginning.
   project and were taken back, the tests were left out, and the first change, which was right, stayed. RC6 says "not verified". That is honest, but it cost most of the 64 minutes and 85,562 input tokens (RC5: 69,355). Now in [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md), number 5.
 * **No change after the trial. `8ccd7bd` is the frozen version.** The second comparison runs task by task with all three variants, so that an early end leaves complete pairs. The order was changed before any new run was finished; RC5's run of h-09 had just begun and
   was stopped unseen.
+
+## 2026-12-26, 15:07 UTC: the second comparison is finished
+
+* **RC6 solved 8 of 17, RC5 2, the single request 4.** RC6 against RC5: seven more, one fewer, p = 0.07; by the rule written before that is no proof. Requirements met 58, 43 and 40 of 85. Input tokens 75 % of RC5 (58 to 94 %); without the declarations of tools, which
+  are shorter in RC6, 79 to 81 % (61 to 103 %). The goal of 30 % fewer was missed.
+* **Wrong claims are not fewer:** 6 of 13 results with passing tests are wrong, for RC5 4 of 5.
+* **Every recorded version of the programs was judged again with the hidden tests:** RC6 kept all 8 right results; RC5 had a right program in 6 tasks and spoiled 4 of them. The correction of the last days does what it was made for. The model's own tests are as bad as before
+  (47 of 69 failing ones were wrong themselves).
+* RC5 did worse than in the first round (2 against 5), with the same program: 17 tasks give uncertain numbers.
+* The files are now called `results/coding/heldout2-gptoss-*`; they are the unseen files of `heldout2-running/`, unchanged. RC6 itself was not changed after they were opened.
+* The free time of the machine is used for the open question whether more effort helps: the same 17 tasks with *quick* and *thorough*. How these results are read was written down before.

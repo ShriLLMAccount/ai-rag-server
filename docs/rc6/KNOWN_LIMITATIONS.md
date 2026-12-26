@@ -9,14 +9,14 @@ Limits from earlier versions still apply: [../KNOWN_ISSUES.md](../KNOWN_ISSUES.m
    of the type "behaviour", and vague words are not noticed.
 2. **An explanation can be listed as a requirement, and now and then the other way round.** In doubt a sentence counts. What was read as an explanation is listed under the table
    and in the report; one click moves it.
-3. **What the task does not say is not in the table.** RC6 checks what was asked for, not whether that was a good idea.
+3. **What the task does not say is not in the table.** RC6 checks what was asked for, not whether that was a good idea. What you answer to a question of the model is used, but does not become a point by itself; add it if it matters.
 4. A specification with more than 300 points is summed up by section, and a run takes at most 1,000 points.
 
 ## Tests and evidence
 
 5. **"Verified" is as good as the tests that you approve.** A test with a wrong expected value proves the wrong thing. Values that are not in the task are marked for that reason.
    A test that checks too little proves too little: with a real model, 3 of 19 single points that were called verified in development runs were wrong ([CODING_EVALUATION.md](CODING_EVALUATION.md)). RC6 does not notice that.
-   **A failing test from the task is wrong itself more often than the program** (44 of 55 in the first comparison with a strong local model). RC6 has its expectation worked out once more, blind. With recorded
+   **A failing test from the task is wrong itself more often than the program** (44 of 55 and 47 of 69 in the two comparisons with a strong local model). RC6 has its expectation worked out once more, blind. With recorded
    cases that confirmed 15 of 16 right tests, but also 17 of 54 wrong ones. A wrong test that is confirmed costs a correction, and then you are asked. Look at the values yourself.
    A test that uses the program in a wrong way (for example hands it a wrong kind of object) is hard to recognise like this: the answer to "should this work?" is yes. In a trial that cost two useless corrections, which were taken back.
 6. **The same model often writes tests and change.** The requests are separate, but a misunderstanding that the model has in both is not noticed. The page says whether the models are the
@@ -30,7 +30,7 @@ Limits from earlier versions still apply: [../KNOWN_ISSUES.md](../KNOWN_ISSUES.m
 
 ## Working
 
-12. **The model still decides how good the code is.** What local models managed: [CODING_EVALUATION.md](CODING_EVALUATION.md).
+12. **The model still decides how good the code is.** With the best local model that was measured, 8 of 17 unseen tasks were solved, and 6 of 13 results with passing tests were wrong: [CODING_EVALUATION.md](CODING_EVALUATION.md).
 13. **More decisions for you.** Approving the tests is a step that RC5 did not have. The strategy *quick* leaves it out, and then more points stay open.
     A question about several failing tests can only be answered for all of them together, not one by one.
 14. The strategy is chosen by what can be counted (points, files, length), not by how hard a task is.

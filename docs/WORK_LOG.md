@@ -559,4 +559,4 @@ Branch `claude/practical-einstein-e6w4x2`, based on RC5 `fc962ef`. The detailed 
    model itself, bent right programs. ([rc6/CODING_EVALUATION.md](rc6/CODING_EVALUATION.md))
 6. **Correction and its review.** Such a test may steer a correction only if its value was confirmed blind. A sixth context found 19 faults in that correction and,
    after it was written anew, 13 more; all corrected with tests.
-7. **Second comparison** on the 17 other held-out tasks: see [rc6/CURRENT_STATE.md](rc6/CURRENT_STATE.md).
+7. **Second comparison** on the 17 other held-out tasks with the corrected version: RC6 solved 8, RC5 2, a single request 4 (RC6 against RC5: p = 0.07), with 25 % fewer input tokens than RC5. 6 of 13 results with passing tests were still wrong.

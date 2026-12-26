@@ -8,7 +8,8 @@ All notable changes to this project are documented here. The format follows
 Sixth release candidate, built on the exact RC5 commit `fc962ef`. Focus: does the finished change do what the task asked for, and how does anybody know? Evidence and
 limits: `docs/rc6/`. **Not production-ready.**
 
-**In the first comparison with a real model RC6 was not better than RC5** (3 against 5 of 17 unseen tasks solved, which can be chance). The cause was corrected; a second comparison is not finished. `docs/rc6/CODING_EVALUATION.md`.
+**Measured with a real local model (gpt-oss 20B) on 17 unseen invented tasks:** RC6 solved 8, RC5 2, a single request to the same model 4; that is not a proof (p = 0.07). RC6 read 25 % fewer tokens than RC5. **6 of 13 results of RC6 whose tests had passed were still wrong**: read every change.
+Before a correction an earlier version had solved 3 of 17 other tasks, RC5 5. `docs/rc6/CODING_EVALUATION.md`.
 
 ### Added
 - **Every point of a task is listed and followed to the end.** Sentences, list entries and acceptance criteria become stored requirements with their own words. No model

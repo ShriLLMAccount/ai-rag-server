@@ -1,7 +1,7 @@
 # Does the change do what was asked for?
 
-**In short.** In the first comparison on unseen tasks RC6 was **not** better than RC5: 3 against 5 of 17 tasks solved, which can be chance, and as many wrong claims. The reason was found: tests that the model wrote from the task were
-mostly wrong themselves, and RC6 trusted them. That was corrected. A second comparison on 17 other unseen tasks is running.
+**In short.** On 17 unseen tasks with a real local model (gpt-oss 20B) the final version of RC6 solved **8**, RC5 **2** and a single request **4**. That is a clear direction, but with so few tasks not a proof (p = 0.07). RC6 read a quarter fewer
+tokens than RC5. **About half of its results with passing tests were still wrong**, so every change has to be read. An earlier version of RC6 had solved 3 of 17 other tasks against 5 of RC5; the reason was found and corrected between the two rounds.
 
 Real local inference on a processor, invented tasks, real test runs in the Docker sandbox. No external provider, no large model and no real project was measured.
 
@@ -138,6 +138,81 @@ Version `8ccd7bd`, gpt-oss 20B, each question once; every answer is in [results/
 with the version before, 29 of 42 wrong tests of the held-out tasks were recognised, with this one 25 of 41. These are the tasks on which the method was developed, so on new ones it can be worse.
 
 A question for a verdict ("test or program?") failed: the model calculated the right value and still blamed the program. The wrong tests include some that are right in the line that fails and wrong only later.
+
+## Second comparison: the corrected version
+
+The 17 other held-out tasks (odd numbers), gpt-oss 20B, frozen version `8ccd7bd` against RC5. 51 runs, saved unseen and opened together on 26 December, 14:56 UTC. None ended with an error of the program. One run (h-09, RC5) was stopped twice, unseen, and started again from
+the beginning: once because test runs had paused the model, once because the order of the runs was changed.
+
+**This is a second round after a correction, not a fresh start.** The rules above were not changed. The correction was made with the 17 even tasks; the odd ones come from the same authors and partly from the same example projects.
+
+| | RC5 | RC6 `8ccd7bd` | single request |
+|---|---|---|---|
+| **solved** | **2 of 17** (3 to 34 %) | **8 of 17** (26 to 69 %) | **4 of 17** (10 to 47 %) |
+| wrong, or gave up, or nothing that can be used | 13 and 2 | 8 and 1 | 5 and 8 |
+| requirements met | 43 of 85 (30 to 70 %) | 58 of 85 (49 to 85 %) | 40 of 85 (26 to 69 %) |
+| says "the tests pass", but is wrong | 4 of 5 | 6 of 13 | says nothing |
+| calls the whole "verified", but it is wrong | not available | 0 of 0 | not available |
+| calls a single requirement "verified", but it is not met | not available | 4 of 28 that can be checked | not available |
+| wrong only because of a test that the run added | 2 | 0 | 0 |
+| tests of the project broken | 1 | 1 | 1 |
+| input tokens, mean | 33,992 | 25,559 | 2,942 |
+| output tokens, mean | 5,391 | 4,577 | 924 |
+| requests, mean | 8.5 | 7.6 | 1.0 |
+| minutes, mean | 28.8 | 23.8 | 4.7 |
+
+* **Solved: RC6 has clearly more, but by the rule above that is not proven.** RC6 solved seven tasks that RC5 did not, and one the other way round: p = 0.07, the limit was 0.05.
+* **Wrong claims: not fewer.** 6 results of RC6 and 4 of RC5 were wrong although their tests passed. RC6 can say "the tests pass" more often (13 against 5 times), so the share is smaller (46 against 80 %), but **about every second result of RC6 with passing tests was still wrong.**
+* **Input tokens: 75 % of RC5** (58 to 94 %). By the rule that is a real difference; the goal of 30 % fewer was missed. **A part of it comes from shorter tool descriptions,** which only matter for models like this one: the 12 tools of RC5 take 452 tokens in each
+  request (counted by the model server; the estimate above was too high), those of RC6 149 to 315. Without them it is 79 to 81 % (61 to 103 %), and then no saving is proven.
+* **Against the single request** RC6 solved five more and one fewer (p = 0.22) and needed almost nine times as many input tokens.
+
+**What weakens this result:**
+
+* RC5 did worse here (2 of 17) than in the first round (5 of 17), with the same program. Such swings are part of the difference. RC5 and the single request both have 7 of 34 over the two rounds.
+* If only the hidden tests of the requirements count, and neither wrong added tests nor giving up, RC5 has 5 tasks, RC6 8 and the single request 5 (RC6 against RC5: five more, two fewer, p = 0.45). The difference is mostly that RC5 leaves wrong tests behind or gives up.
+* In h-17 the code had to stay as it is. RC5 left it alone but ended with a question, and counts as "gave up".
+
+### Task by task
+
+| Task | Kind | RC5 | RC6 | RC6 says | single request |
+|---|---|---|---|---|---|
+| h-01 | logic correction | 2/3 | **solved** | partly verified | unusable |
+| h-03 | configuration | 4/5, "tests pass" | **solved** | partly verified | **solved** |
+| h-05 | something is missing in the task | 0/5, "tests pass" | **solved**, asked for it | not verified | unusable |
+| h-07 | database | **solved** | **solved** | partly verified | unusable |
+| h-09 | files, errors | 1/5 | 3/5, "tests pass" | partly verified | 4/5 |
+| h-11 | unicode | 0/3 | **solved** | partly verified | **solved** |
+| h-13 | compatibility | **solved** | 5/6, "tests pass" | partly verified | **solved** |
+| h-15 | refactoring | 3/4, "tests pass" | 3/4, "tests pass" | partly verified | unusable |
+| h-17 | nothing to do | gave up | **solved** | nothing changed | unusable |
+| h-19 | several callers, large | 0/6 | 1/6 | failed | unusable |
+| h-21 | old and new code, large | 5/5, but wrong tests stayed | 2/5, "tests pass" | partly verified | 4/5 |
+| h-23 | cause in another module, large | 0/4 | **solved** | not verified | unusable |
+| h-25 | changed signature, large | gave up | 4/6 | failed | unusable |
+| h-27 | feature in several files | 5/7, "tests pass" | 6/7, "tests pass" | partly verified | 6/7 |
+| h-29 | data migration | 4/7 | gave up | failed | 1/7 |
+| h-31 | something is missing in the task | 0/6 | 0/6, "tests pass" | not verified | 0/6 |
+| h-33 | report | 6/6, but wrong tests stayed | **solved** | partly verified | **solved** |
+
+### What the correction changed
+
+* **RC6 did not spoil a right result any more.** At some point 8 tasks were completely right (one of them without any change), and all 8 were right at the end. In the first round the first change was right in 6 tasks and the final result in 3. RC5 was
+  completely right at some point in 6 of these 17 tasks and ended with 2: afterwards it added wrong tests, or changed the program to fit them.
+* **The model's tests from the task are as bad as before:** 69 of them failed right after the change, 47 were wrong themselves (68 %). In the three tasks in which a wrong one stayed to the end, RC6 says "failed".
+* In h-23 a correction broke a right change and was taken back.
+* **What RC6 says is careful, but does not sort well.** It never called a whole result "verified". "Failed" was right three times out of three. "Partly verified" stood on five right and five wrong results, so it does not tell them apart.
+  For single requirements it helps a little: of those called "verified" 24 of 28 were met.
+* **All 79 requirements that stand in the task texts were recognised.** The other 6 of the 85 are known only from the person's answer to a question. In h-05 RC6 asked and used the answer, but did not list its numbers as points, so nothing says whether they are fulfilled.
+* **What went wrong in the six wrong results with passing tests:** a condition without a test or with one that checks too little (h-09, h-13, h-15, h-27), places in the program that were not found (h-21), and a missing number that RC6 should have asked for (h-31).
+
+## Strategies: does more effort help?
+
+*Written on 26 December, 15:02 UTC, before any of these results was opened.*
+
+The frozen version runs the 17 odd tasks again, once with *quick* and once with *thorough* for all of them. The automatic choice of the second comparison (14 times *standard*, 3 times *thorough*) is the third column. Nothing in RC6 was changed after
+these tasks were opened. What is reported: solved tasks, requirements met, wrong claims, input tokens, minutes. A difference counts under the same rule as above (exact test, p < 0.05). For the three tasks for which "automatic" chose *thorough*, the two
+runs are repetitions of the same thing; they show how much results vary by themselves.
 
 ## Development tasks: what a real model does
 
