@@ -11,7 +11,7 @@ still wrong**: read every change. State of 26 December, 15:58 UTC. **Owner neede
 | First comparison | an earlier version on 17 other tasks: RC6 3, RC5 5. The model's own wrong tests spoiled right programs; that was corrected in between |
 | Reviewed | six separate reviewer contexts, 105 findings, all corrected with tests ([ENGINEERING_REVIEW.md](ENGINEERING_REVIEW.md)). Not an external audit |
 | In progress | the same 17 tasks with *quick* and with *thorough*, to see whether more effort helps (about 14 hours; the release does not depend on it) |
-| Next | read the strategy runs when all 34 exist, add them to [CODING_EVALUATION.md](CODING_EVALUATION.md) and the [readiness report](RC6_READINESS_REPORT.md); then stop the programs in the container |
+| Next | read the strategy runs when all 34 exist (17 quick runs are saved unread, the 17 thorough ones are running), add them to [CODING_EVALUATION.md](CODING_EVALUATION.md) and the [readiness report](RC6_READINESS_REPORT.md); then stop the programs in the container |
 | Last successful check | complete tests on 26 December: 2,313 passed with each of Python 3.11, 3.12 and 3.13; Docker sandbox 18; all five browser walks; GitHub Actions |
 | Blockers | none |
 
