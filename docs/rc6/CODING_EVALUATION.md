@@ -135,7 +135,16 @@ Recorded failures of tests from the task, each with the task, the old program an
 | test is wrong (58) | 17 | 37 | 4 |
 
 Version `8ccd7bd`, gpt-oss 20B, each question once; every answer is in [results/coding/blind-question.json](results/coding/blind-question.json). The first version of the question recognised 27 of 51 wrong tests. The model does not answer the same way each time:
-with the version before, 29 of 42 wrong tests of the held-out tasks were recognised, with this one 25 of 41. These are the tasks on which the method was developed, so on new ones it can be worse.
+with the version before, 29 of 42 wrong tests of the held-out tasks were recognised, with this one 25 of 41. These are the tasks on which the method was developed.
+
+**On new tasks it is worse.** The same question, asked about the 69 failing tests of the second comparison ([answers](results/coding/blind-question-new-tasks.json)):
+
+| | confirmed | not confirmed | cannot be asked |
+|---|---|---|---|
+| test is right (22) | 19 | 2 | 1 |
+| test is wrong (47) | 17 | 23 | 7 |
+
+So 17 of 40 wrong tests were confirmed (43 %, on the known tasks 31 %). Most of them ended with an error, where nothing can be hidden from the model. The 7 that could not be asked are all from h-27; their text could not be put together again afterwards.
 
 A question for a verdict ("test or program?") failed: the model calculated the right value and still blamed the program. The wrong tests include some that are right in the line that fails and wrong only later.
 

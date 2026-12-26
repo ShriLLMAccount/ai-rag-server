@@ -329,3 +329,10 @@ by me after a minute and starts again from the beginning.
 * RC5 did worse than in the first round (2 against 5), with the same program: 17 tasks give uncertain numbers.
 * The files are now called `results/coding/heldout2-gptoss-*`; they are the unseen files of `heldout2-running/`, unchanged. RC6 itself was not changed after they were opened.
 * The free time of the machine is used for the open question whether more effort helps: the same 17 tasks with *quick* and *thorough*. How these results are read was written down before.
+
+## 2026-12-26, 15:58 UTC: final tests, and the blind question on new tasks
+
+* **Complete tests of the final code, on this machine, with the model paused:** Python 3.11, 3.12 and 3.13 each 2,313 passed, 9 skipped, 2 expected failures. Docker sandbox 18 passed, all five browser walks passed. Lint, notebooks, secret scan and the 66 benchmark tasks
+  are clean. GitHub Actions passed for `1c79d3d`.
+* **The blind question is worse on new tasks than on the known ones:** it confirmed 19 of 21 right tests, but also 17 of 40 wrong ones (known tasks: 17 of 54). At the first try my script had not found the tests that RC6 had renamed; that was corrected before the numbers were read.
+* The runs with *quick* and *thorough* go on; 2 of 34 are finished, unseen.

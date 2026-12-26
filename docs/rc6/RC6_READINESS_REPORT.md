@@ -54,7 +54,7 @@ Every requirement of a task is listed and followed to the end (in the second rou
 | After a failure | the output goes back to the model | the kind of failure is found first; a correction that makes it worse is taken back; a failing test from the task has to be confirmed blind before it counts |
 | Large projects | list of files until the space is used up | folders with counts, named files |
 | Memory | decisions, commands, conventions | also your decisions in a run and points that tests showed; use is counted |
-| Tests in the repository | 1,845 | 2,258 |
+| Tests in the repository | 1,845 | 2,347 |
 
 ## 3. Requirements traceability
 
@@ -148,16 +148,16 @@ The first five did not see the corrections of their findings. The sixth looked a
 
 | Run | Result |
 |---|---|
-| Python 3.11, 3.12 and 3.13, complete, without containers | 2,224 passed on each version, 9 skipped (they need a provider or a model file), 2 expected failures (known gaps of RC5) |
+| Python 3.11, 3.12 and 3.13, complete, without containers | 2,313 passed on each version, 9 skipped (they need a provider or a model file), 2 expected failures (known gaps of RC5) |
 | with real Docker containers | 18 passed |
 | browser, headless Chromium | all five walks passed |
 | lint, notebooks, secret scan, 66 benchmark tasks | clean |
 
-Commit `6426e6b`, in the development container. Details: [../TEST_RESULTS.md](../TEST_RESULTS.md).
+Code of commit `8ccd7bd`, run on 26 December in the development container; later commits change documents and results only. Details: [../TEST_RESULTS.md](../TEST_RESULTS.md).
 
 ## 19. GitHub Actions
 
-All five jobs passed for `6426e6b`: tests on Python 3.12 with the sandbox, tests on 3.11, browser, application image, secret scan with dependency audit. No job needs a secret or a provider. The state of the last commit is on the page of the branch.
+All five jobs passed for `8ccd7bd` and for `1c79d3d` with the results: tests on Python 3.12 with the sandbox, tests on 3.11, browser, application image, secret scan with dependency audit. No job needs a secret or a provider. The state of the last commit is on the page of the branch.
 
 ## 20. Limitations
 

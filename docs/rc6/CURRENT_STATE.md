@@ -1,7 +1,7 @@
 # RC6 at a glance
 
 **Now:** both comparisons with RC5 are finished. On 17 unseen tasks with a real local model the final version of RC6 solved **8, RC5 2** and a single request 4. That is a clear direction, but not a proof (p = 0.07). **About half of the RC6 results with passing tests were
-still wrong**: read every change. State of 26 December, 15:07 UTC. **Owner needed:** later, for the pull request.
+still wrong**: read every change. State of 26 December, 15:58 UTC. **Owner needed:** only to decide about the pull request ([text](PULL_REQUEST_DRAFT.md)).
 
 | | |
 |---|---|
@@ -11,8 +11,8 @@ still wrong**: read every change. State of 26 December, 15:07 UTC. **Owner neede
 | First comparison | an earlier version on 17 other tasks: RC6 3, RC5 5. The model's own wrong tests spoiled right programs; that was corrected in between |
 | Reviewed | six separate reviewer contexts, 105 findings, all corrected with tests ([ENGINEERING_REVIEW.md](ENGINEERING_REVIEW.md)). Not an external audit |
 | In progress | the same 17 tasks with *quick* and with *thorough*, to see whether more effort helps (about 14 hours; the release does not depend on it) |
-| Next | final checks of the complete tests, then the last numbers in the [readiness report](RC6_READINESS_REPORT.md) and in the [text for a pull request](PULL_REQUEST_DRAFT.md) |
-| Last successful check | GitHub Actions for `8ccd7bd`. Here: complete tests with Python 3.11 and 3.12, with 3.13 one test had to be adapted afterwards (complete run follows at the end); Docker sandbox, all five browser walks |
+| Next | read the strategy runs when all 34 exist, add them to [CODING_EVALUATION.md](CODING_EVALUATION.md) and the [readiness report](RC6_READINESS_REPORT.md); then stop the programs in the container |
+| Last successful check | complete tests on 26 December: 2,313 passed with each of Python 3.11, 3.12 and 3.13; Docker sandbox 18; all five browser walks; GitHub Actions |
 | Blockers | none |
 
 Details: [WORK_LOG.md](WORK_LOG.md), how to continue: [HANDOFF.md](HANDOFF.md).

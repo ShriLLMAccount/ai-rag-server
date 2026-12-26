@@ -12,15 +12,15 @@ target laptop, a GPU, a TPU, or against a live inference provider.
 | Py3.11 container | `python:3.11-slim` (digest-pinned) inside the dev container and in CI; no git, no Docker inside. |
 | GitHub runner | `ubuntu-24.04` hosted runner, Python 3.12.3, Docker, non-root user `runner`. |
 
-## RC6 results (2026-12-24, branch `claude/practical-einstein-e6w4x2`)
+## RC6 results (2026-12-26, branch `claude/practical-einstein-e6w4x2`)
 
 In a development container (4 vCPU, 16 GB, Docker started inside it) and on GitHub. **Not run:** anything on the target laptop, any external provider, GPU or TPU, a notebook platform.
 
-The repository has 2,258 tests (RC5: 1,845). All rows are for commit `6426e6b` unless another one is named.
+The repository has 2,347 tests (RC5: 1,845). All rows are for the code of commit `8ccd7bd` unless another one is named; later commits change documents and results only.
 
 | Run | Kind | Result |
 |---|---|---|
-| Python 3.13, 3.12 and 3.11, each complete, without containers | unit, integration, security | **2,224 passed**, 2 expected failures, 9 skipped, on each version. Skipped: eight tests against a running model or provider and one that needs a model file of RC3 |
+| Python 3.13, 3.12 and 3.11, each complete, without containers | unit, integration, security | **2,313 passed**, 2 expected failures, 9 skipped, on each version. Skipped: eight tests against a running model or provider and one that needs a model file of RC3 |
 | The tests that start containers, Python 3.13, with a real Docker engine | container: sandbox limits, broker, agent | 18 passed |
 | Headless Chromium | browser: five walks, three of them through complete agent runs with a scripted model | 5 passed |
 | GitHub Actions | GitHub runner | all five jobs passed: Python 3.12 with sandbox, Python 3.11, browser, application image, secret scan and dependency audit |
