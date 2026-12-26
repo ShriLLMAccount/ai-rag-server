@@ -308,3 +308,13 @@ by me after a minute and starts again from the beginning.
   version before, 29 of 42 wrong tests of the held-out part, now 25 of 41), so a difference of a few cases says nothing. All answers: `results/coding/blind-question.json`.
 * The container was restarted at 22:20 UTC. No file was lost; Docker and the model server had to be started again. RC5's run of h-09 had been paused by my test runs, so its time was worthless: it was stopped unseen and will be repeated from the beginning.
 * The unseen results of the second comparison are saved in the repository from now on (`results/coding/heldout2-running/`), so a lost container costs one run at most.
+
+## 2026-12-26, 00:13 UTC: trial of the corrected version, freeze
+
+* **`8ccd7bd` was tried with gpt-oss 20B on two known tasks, and both were solved** (h-02 in 6 minutes, h-26 in 64). The first comparison had counted both as wrong for RC6 because wrong tests from the task stayed in the project.
+  RC5 had solved both as well. Raw data: `results/coding/trial-gptoss-rc6.jsonl`; this is no evidence for the comparison.
+* **h-02:** the blind question gave the value of the program instead of the one in the test; the test was corrected with the approval of the simulated person. RC6 says "partly verified", because it takes a sentence of the introduction for a requirement.
+* **h-26:** the model wrote seven tests that hand the program a wrong kind of object. No blind value helps there: "should this work?" was answered with yes, and two corrections tried to make the program accept such objects. They broke tests of the
+  project and were taken back, the tests were left out, and the first change, which was right, stayed. RC6 says "not verified". That is honest, but it cost most of the 64 minutes and 85,562 input tokens (RC5: 69,355). Now in [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md), number 5.
+* **No change after the trial. `8ccd7bd` is the frozen version.** The second comparison runs task by task with all three variants, so that an early end leaves complete pairs. The order was changed before any new run was finished; RC5's run of h-09 had just begun and
+  was stopped unseen.

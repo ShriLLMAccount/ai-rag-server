@@ -123,6 +123,8 @@ Every version that the program had during these runs was judged afterwards with 
 The changes that followed are described in [ACCEPTANCE_VERIFICATION.md](ACCEPTANCE_VERIFICATION.md#if-an-approved-test-fails). They were made with the knowledge of these 17 tasks, so these no longer count as unseen: the corrected version is
 measured on the 17 others.
 
+Before the version was frozen (`8ccd7bd`) it was tried on two of these known tasks, h-02 and h-26. Both were solved, with the levels "partly verified" and "not verified" ([raw data](results/coding/trial-gptoss-rc6.jsonl)). That shows that the correction works, not how good it is.
+
 ### Can a model tell who is wrong?
 
 Recorded failures of tests from the task, each with the task, the old program and the test up to the failing line. The model works out the value without seeing expectation or result, and the application compares (37 of 70 questions). If the line ended with an error, or shows its value in a condition, nothing can be hidden: the question is whether it can work at all (33).
