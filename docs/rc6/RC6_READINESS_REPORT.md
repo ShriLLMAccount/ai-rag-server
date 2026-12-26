@@ -119,8 +119,8 @@ Start (0.7 s), search and chat are as fast as in RC5; the server needs 82 instea
 
 ## 17. Findings of the engineering review
 
-Five separate contexts of the same AI system read the difference to RC5: 73 findings, 6 of them critical. A sixth read the correction after the first comparison, twice: 32 findings, 6 of them critical. All were corrected, each with a test. The critical ones would have made RC6 say "verified" without reason. This is **not** an external audit, and
-the reviewers did not look at the corrections. [ENGINEERING_REVIEW.md](ENGINEERING_REVIEW.md)
+Five separate contexts of the same AI system read the difference to RC5: 73 findings, 6 of them critical. A sixth read the correction after the first comparison, twice: 32 findings, 6 of them critical. All were corrected, each with a test. The critical ones would have made RC6 say "verified" without reason. This is **not** an external audit.
+The first five did not see the corrections of their findings. The sixth looked at the corrections of its first 19 findings and found 13 new faults; the corrections of those 13 were tested, but not reviewed again. [ENGINEERING_REVIEW.md](ENGINEERING_REVIEW.md)
 
 ## 18. Automated tests
 
