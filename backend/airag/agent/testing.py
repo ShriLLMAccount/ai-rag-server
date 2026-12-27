@@ -14,6 +14,7 @@ import json
 import re
 import shlex
 import tomllib
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import Any
@@ -21,6 +22,9 @@ from typing import Any
 from ..core.redaction import redact
 
 MAX_IDS = 5000
+# Every test by name, and one file that cannot be loaded keeps no other test from running (tests written before the change may
+# import something that does not exist yet).
+PYTEST_OPTIONS = "-v --tb=short -p no:cacheprovider --continue-on-collection-errors"
 MAX_FAILURES = 40
 
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
@@ -113,7 +117,7 @@ def detailed(command: str) -> str:
         words = shlex.split(command)
     except ValueError:
         return command
-    known = {"-q", "-v", "-vv", "-ra", "-rA"}
+    known = {"-q", "-v", "-vv", "-ra", "-rA", "--continue-on-collection-errors"}
     if (
         runner_of(command) != "pytest"
         or any(w in ("&&", "||", ";", "|") for w in words)
@@ -124,7 +128,7 @@ def detailed(command: str) -> str:
     if any(o not in known for o in opts):
         return command
     keep = [w for w in words if w not in known]
-    return shlex.join(keep) + " -v --tb=short -p no:cacheprovider"
+    return f"{shlex.join(keep)} {PYTEST_OPTIONS}"
 
 
 def read(
@@ -345,10 +349,15 @@ class Verdict:
     strict: bool = False  # judged as the last run: failures from before the change count as well
     compared: bool = False  # with a run before the change, by the names of the tests or by their number
     now_right: int = 0  # tests that failed before and pass now
+    nothing: bool = False  # there is no test, and there was none before the change: that shows nothing, but nothing failed either
 
     @property
     def proven(self) -> bool:
         return self.passed and self.strict and not self.unsure
+
+
+def _empty(r: Result) -> bool:
+    return r.counts_known and r.exit_code in (0, 5) and not r.collection_error and not (r.passed or r.failed or r.errors or r.skipped or r.xfailed or r.failed_ids)
 
 
 def judge(
@@ -385,7 +394,8 @@ def judge(
         ok, bad = set(before.passed_ids), set(before.failed_ids)
         seen = set(now.passed_ids) | set(now.failed_ids)
         v.regressions = sorted(ok & set(now.failed_ids))
-        v.still_failing = sorted(bad & set(now.failed_ids))
+        unread = {t for t in bad if t.endswith(".py")}  # test files that could not be loaded: nobody knows what is in them
+        v.still_failing = sorted(t for t in now.failed_ids if t in bad or t.split("::")[0] in unread)
         v.fixed = sorted(bad & set(now.passed_ids))
         named = (
             now.counts_known and len(before.passed_ids) >= before.passed and len(now.passed_ids) >= now.passed
@@ -408,21 +418,27 @@ def judge(
         if not named and before.counts_known and now.counts_known and not before.collection_error and not now.failed + now.errors:
             v.compared, v.now_right = True, before.failed + before.errors
             v.new = max(0, now.passed + now.skipped - before.passed - before.skipped - v.now_right)
+    known_failures = bool(v.still_failing) and set(now.failed_ids) == set(v.still_failing)
+    # In the middle of the work: a test file that could not be loaded before cannot be loaded yet, because a later step adds what it needs.
+    waiting = now.collection_error and known_failures and not last and before is not None and before.collection_error
+    if waiting and not now.passed and not now.failed:  # the runner stopped there
+        v.unsure.append("no test ran, because a test file needs something that a later step adds")
+        v.lost = []
     if v.lost:
         v.reasons.append(f"{len(v.lost)} test(s) that passed before did not run: {', '.join(v.lost[:5])}")
-    if now.collection_error:
+    if now.collection_error and not waiting:
         v.reasons.append("test files could not be loaded")
-    known_failures = bool(v.still_failing) and set(now.failed_ids) == set(v.still_failing)
     if now.failed or now.errors or now.exit_code != 0:
-        if known_failures and not last and not now.collection_error:
+        if known_failures and not last and (waiting or not now.collection_error):
             v.notes.append(f"{len(v.still_failing)} test(s) failed before the change as well")
         elif not v.reasons or not now.collection_error:
             n = now.failed + now.errors
             v.reasons.append(f"{n} test(s) failed" if n else f"exit code {now.exit_code}")
     elif now.failed_ids:  # the numbers say otherwise, but the output names a failure
         v.reasons.append(f"{len(now.failed_ids)} test(s) failed: {', '.join(now.failed_ids[:5])}")
-    if now.counts_known and not now.passed:
+    if now.counts_known and not now.passed and not waiting:
         v.reasons.append("no test passed" if now.failed or now.errors or now.skipped else "no tests were found")
+        v.nothing = _empty(now) and before is not None and _empty(before) and not removed_tests
     if not now.counts_known:
         v.unsure.append(
             "the output does not say how many tests ran; only the exit code is known"
@@ -433,7 +449,7 @@ def judge(
     if more > 0:
         if len(now.skipped_ids) < now.skipped:
             v.unsure.append(f"{more} test(s) were skipped, and the output does not say which{add_v}")
-        elif ours := [t for t in now.skipped_ids if _in_files(t, changed_tests or set())]:
+        elif ours := [t for t in now.skipped_ids if in_files(t, changed_tests or set())]:
             v.unsure.append(f"{len(ours)} test(s) in files that were changed are skipped: {', '.join(ours[:5])}")
         else:
             v.notes.append(f"{now.skipped} test(s) were skipped")
@@ -441,10 +457,56 @@ def judge(
     return v
 
 
-def _in_files(test: str, files: set[str]) -> bool:
+def in_files(test: str, files: set[str]) -> bool:
     if (path := test.split("::")[0]) in files:
         return True
     return "::" not in test and any(f".{test}".find(f".{PurePosixPath(f).stem}.") >= 0 for f in files if f.endswith(".py")) and path != ""
+
+
+def with_new_tests(before: Result | None, again: Result, files: set[str]) -> Result:
+    """The run before any change, completed by a second one in which new test ``files`` took part. If the second run could not
+    load a file and stopped, what the first one showed about the tests of the project stays."""
+    if before is None or before.command != again.command or not before.counts_known:
+        return again
+
+    def new(ids: list[str]) -> list[str]:
+        return [i for i in ids if in_files(i, files)]
+
+    r = without_files(before, files)  # what an earlier version of these files showed says nothing about this one
+    r.passed_ids += new(again.passed_ids)
+    r.failed_ids += new(again.failed_ids)
+    r.skipped_ids += new(again.skipped_ids)
+    r.passed, r.skipped = r.passed + len(new(again.passed_ids)), r.skipped + len(new(again.skipped_ids))
+    unread = [i for i in new(again.failed_ids) if i.endswith(".py")]
+    r.errors, r.failed = r.errors + len(unread), r.failed + len(new(again.failed_ids)) - len(unread)
+    r.collection_error = again.collection_error
+    r.failures += [f for f in again.failures if in_files(f.test, files)]
+    r.exit_code = again.exit_code
+    return r
+
+
+def without_files(result: Result, files: set[str]) -> Result:
+    """The same run as if these test files had not been there."""
+    return without(result, lambda i: in_files(i, files))
+
+
+def without(result: Result, drop: Callable[[str], bool]) -> Result:
+    """The same run as if some of its tests had not been there."""
+    r = Result.from_dict(result.to_dict())
+    assert r is not None
+    if not r.counts_known:
+        return r
+    passed, failed, skipped = ([i for i in ids if drop(i)] for ids in (r.passed_ids, r.failed_ids, r.skipped_ids))
+    unread = [i for i in failed if i.endswith(".py")]
+    r.passed, r.skipped = max(r.passed - len(passed), 0), max(r.skipped - len(skipped), 0)
+    r.errors, r.failed = max(r.errors - len(unread), 0), max(r.failed - (len(failed) - len(unread)), 0)
+    r.passed_ids, r.failed_ids, r.skipped_ids = ([i for i in ids if not drop(i)] for ids in (r.passed_ids, r.failed_ids, r.skipped_ids))
+    r.failures = [f for f in r.failures if not drop(f.test)]
+    if unread and not r.errors:
+        r.collection_error = False
+    if (passed or failed or skipped) and r.exit_code == 1 and not (r.failed or r.errors or r.failed_ids):
+        r.exit_code = 0 if r.passed or r.skipped or r.xfailed else 5
+    return r
 
 
 def signature(r: Result) -> str:
@@ -509,7 +571,7 @@ def suggest_command(paths: list[str], read_text: Any) -> str:
                 for n in range(top.count("/") + 2 if top else 1, d.count("/") + 2)
             ):
                 return "python -m unittest discover -v" + (f" -s {shlex.quote(top)}" if top else "")
-        return "python -m pytest -v --tb=short -p no:cacheprovider"
+        return f"python -m pytest {PYTEST_OPTIONS}"
     for p in sorted((p for p in paths if p.rsplit("/", 1)[-1] == "package.json" and p.count("/") < 3), key=lambda p: p.count("/")):
         if (script := _npm_test(read_text(p))) and "no test specified" not in script:
             return "npm test" if p == "package.json" else f"npm --prefix {shlex.quote(p.rpartition('/')[0])} test"

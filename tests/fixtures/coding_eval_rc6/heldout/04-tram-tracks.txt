@@ -1,0 +1,441 @@
++++
+id = "h-04"
+category = "api layer with pagination"
+kind = "feature"
+size = "medium"
+request = """
+The screen at the depot gate needs two things from `depot/app.py`.
+
+First, `GET /trams` has to come in pages. The trams are sorted by number. In the query, `limit` says how many are wanted at most (20 if it is missing, at least 1, at most 100). `after` is a tram number: only trams with a higher number are listed, whether or not a tram with the number `after` itself exists. With `track` only the trams on this track are listed, and the pages are made of those trams alone. Next to `trams` the answer has `next`: the number of the last tram on this page, which the screen sends as `after` to get the following page, or `None` if no more trams follow.
+
+Second, `PUT /trams/<number>/track` with a body such as `{"track": 3}` moves a tram to another track. It answers 200 with the tram in the same form as `GET /trams/<number>`.
+"""
+criteria = [
+    "Status 400 if `limit`, `after` or `track` in the query is not a whole number, or if `limit` is not between 1 and 100",
+    "Moving an unknown tram: 404. Moving to a track that the depot does not have, or a body without `track`: 400",
+    "Moving to a track on which no more tram fits: 409, and the tram stays where it is",
+    "Moving a tram to the track on which it already stands is 200, also if that track is full",
+]
+scope = ["depot/app.py", "depot/fleet.py", "tests/test_app.py", "tests/test_fleet.py"]
+partial_fails = ["R2", "R6"]
+
+[[requirement]]
+id = "R1"
+quote = "`GET /trams` has to come in pages. The trams are sorted by number."
+
+[[requirement]]
+id = "R2"
+quote = "or `None` if no more trams follow"
+
+[[requirement]]
+id = "R3"
+quote = "Status 400 if `limit`, `after` or `track` in the query is not a whole number, or if `limit` is not between 1 and 100"
+
+[[requirement]]
+id = "R4"
+quote = "With `track` only the trams on this track are listed, and the pages are made of those trams alone."
+
+[[requirement]]
+id = "R5"
+quote = "`PUT /trams/<number>/track` with a body such as `{\"track\": 3}` moves a tram to another track"
+
+[[requirement]]
+id = "R6"
+quote = "Moving a tram to the track on which it already stands is 200, also if that track is full"
++++
+=== project/depot/__init__.py
+=== project/depot/fleet.py
+"""The trams of the depot and the tracks on which they stand."""
+
+from dataclasses import dataclass
+
+TRACKS = {1: 3, 2: 2, 3: 4, 4: 30}  # how many trams fit on each track
+
+
+@dataclass
+class Tram:
+    number: int
+    model: str
+    track: int
+
+
+class Fleet:
+    def __init__(self, trams=(), tracks=None):
+        self.tracks = dict(TRACKS if tracks is None else tracks)
+        self._trams = {}
+        for tram in trams:
+            self.add(tram)
+
+    def add(self, tram):
+        """A tram comes home. Raises ``ValueError`` if there is no such track or no room on it."""
+        if self.room(tram.track) < 1:
+            raise ValueError(f"no room on track {tram.track}")
+        self._trams[tram.number] = tram
+
+    def get(self, number):
+        """The tram with this number, or ``None``."""
+        return self._trams.get(number)
+
+    def all(self):
+        """All trams, in the order in which they came."""
+        return list(self._trams.values())
+
+    def room(self, track):
+        """How many more trams fit on the track? 0 for a track that does not exist."""
+        standing = sum(tram.track == track for tram in self._trams.values())
+        return max(self.tracks.get(track, 0) - standing, 0)
+=== project/depot/app.py
+"""The addresses that the screens in the depot use."""
+
+from dataclasses import asdict
+
+
+def error(status, text):
+    return status, {"error": text}
+
+
+class App:
+    """``handle`` gets the parts of a request and returns the status and the body of the answer.
+
+    ``query`` holds the decoded query string, names and values are text. ``body`` is the decoded JSON body or ``None``.
+    """
+
+    def __init__(self, fleet):
+        self.fleet = fleet
+
+    def handle(self, method, path, query=None, body=None):
+        parts = path.strip("/").split("/")
+        if method == "GET" and parts == ["trams"]:
+            return self.list_trams(query or {})
+        if method == "GET" and len(parts) == 2 and parts[0] == "trams":
+            return self.show_tram(parts[1])
+        return error(404, "no such address")
+
+    def find(self, number):
+        return self.fleet.get(int(number)) if number.isdecimal() else None
+
+    def list_trams(self, query):
+        return 200, {"trams": [asdict(tram) for tram in self.fleet.all()]}
+
+    def show_tram(self, number):
+        tram = self.find(number)
+        if tram is None:
+            return error(404, f"no tram {number}")
+        return 200, asdict(tram)
+=== project/tests/test_app.py
+from depot.app import App
+from depot.fleet import Fleet, Tram
+
+
+def app():
+    return App(Fleet([Tram(101, "GT6", 1), Tram(204, "M8", 2)]))
+
+
+def test_list():
+    status, body = app().handle("GET", "/trams")
+    assert status == 200
+    assert body["trams"] == [{"number": 101, "model": "GT6", "track": 1}, {"number": 204, "model": "M8", "track": 2}]
+
+
+def test_one_tram():
+    assert app().handle("GET", "/trams/204") == (200, {"number": 204, "model": "M8", "track": 2})
+    assert app().handle("GET", "/trams/7")[0] == 404
+    assert app().handle("GET", "/trams/abc")[0] == 404
+
+
+def test_unknown_address():
+    assert app().handle("GET", "/buses")[0] == 404
+=== project/tests/test_fleet.py
+import pytest
+
+from depot.fleet import Fleet, Tram
+
+
+def test_room():
+    fleet = Fleet([Tram(1, "GT6", 2)])
+    assert fleet.room(2) == 1 and fleet.room(1) == 3 and fleet.room(9) == 0
+
+
+def test_full_track():
+    with pytest.raises(ValueError):
+        Fleet([Tram(n, "GT6", 2) for n in (1, 2, 3)])
+=== hidden/test_accept.py
+import pytest
+
+from depot.app import App
+from depot.fleet import Fleet, Tram
+
+TRACKS = {1: 60, 2: 2, 3: 1, 4: 5}
+
+
+def app(*trams):
+    return App(Fleet([Tram(number, "GT6", track) for number, track in trams], TRACKS))
+
+
+def page(a, **query):
+    status, body = a.handle("GET", "/trams", {k: str(v) for k, v in query.items()})
+    assert status == 200
+    return [t["number"] for t in body["trams"]], body["next"]
+
+
+def test_r1_sorted_pages():
+    a = app((30, 1), (10, 1), (50, 2), (20, 1), (40, 4))
+    assert page(a, limit=2) == ([10, 20], 20)
+    assert page(a, limit=2, after=20) == ([30, 40], 40)
+    assert page(a, limit=2, after=40) == ([50], None)
+
+
+def test_r1_default_and_form():
+    a = app(*[(n, 1) for n in range(45, 0, -1)])
+    numbers, following = page(a)
+    assert numbers == list(range(1, 21)) and following == 20
+    assert a.handle("GET", "/trams")[1]["trams"][0] == {"number": 1, "model": "GT6", "track": 1}
+
+
+def test_r1_after_a_number_that_does_not_exist():
+    a = app((10, 1), (20, 1), (30, 1))
+    assert page(a, after=15) == ([20, 30], None)
+    assert page(a, after=99) == ([], None)
+
+
+def test_r2_last_page_is_exactly_full():
+    a = app((10, 1), (20, 1), (30, 1), (40, 1))
+    assert page(a, limit=2, after=20) == ([30, 40], None)
+    assert page(a, limit=4) == ([10, 20, 30, 40], None)
+
+
+def test_r2_last_page():
+    assert page(app()) == ([], None)
+    assert page(app((10, 1)), limit=1) == ([10], None)
+    assert page(app((10, 1), (11, 1)), limit=1) == ([10], 10)
+
+
+@pytest.mark.parametrize("query", [{"limit": "0"}, {"limit": "101"}, {"limit": "-3"}, {"limit": "many"}, {"limit": "2.5"}, {"after": "last"}, {"track": "x"}])
+def test_r3_bad_query(query):
+    status, _ = app((10, 1)).handle("GET", "/trams", query)
+    assert status == 400
+
+
+def test_r3_good_limits():
+    a = app((10, 1), (20, 1))
+    assert page(a, limit=1)[0] == [10] and page(a, limit=100)[0] == [10, 20]
+
+
+def test_r4_pages_of_one_track():
+    a = app((10, 1), (11, 2), (12, 1), (13, 4), (14, 1), (15, 2))
+    assert page(a, track=1, limit=2) == ([10, 12], 12)
+    assert page(a, track=1, limit=2, after=12) == ([14], None)
+    assert page(a, track=2) == ([11, 15], None)
+
+
+def test_r5_move():
+    a = app((10, 1), (11, 2))
+    assert a.handle("PUT", "/trams/10/track", None, {"track": 3}) == (200, {"number": 10, "model": "GT6", "track": 3})
+    assert a.handle("GET", "/trams/10")[1]["track"] == 3
+    assert page(a, track=3)[0] == [10] and page(a, track=1)[0] == []
+
+
+def test_r5_unknown_tram():
+    assert app((10, 1)).handle("PUT", "/trams/77/track", None, {"track": 1})[0] == 404
+
+
+@pytest.mark.parametrize("body", [{"track": 9}, {}, None])
+def test_r5_bad_body(body):
+    a = app((10, 1))
+    assert a.handle("PUT", "/trams/10/track", None, body)[0] == 400
+    assert a.handle("GET", "/trams/10")[1]["track"] == 1
+
+
+def test_r5_full_track():
+    a = app((10, 1), (11, 3))
+    assert a.handle("PUT", "/trams/10/track", None, {"track": 3})[0] == 409
+    assert a.handle("GET", "/trams/10")[1]["track"] == 1
+    assert a.handle("PUT", "/trams/11/track", None, {"track": 1})[0] == 200
+    assert a.handle("PUT", "/trams/10/track", None, {"track": 3})[0] == 200
+
+
+def test_r6_same_track():
+    a = app((10, 3), (11, 2), (12, 2), (13, 1))
+    assert a.handle("PUT", "/trams/10/track", None, {"track": 3}) == (200, {"number": 10, "model": "GT6", "track": 3})
+    assert a.handle("PUT", "/trams/12/track", None, {"track": 2})[0] == 200
+    assert a.handle("PUT", "/trams/13/track", None, {"track": 1})[0] == 200
+    assert page(a, track=2)[0] == [11, 12]
+=== solution/depot/fleet.py
+"""The trams of the depot and the tracks on which they stand."""
+
+from dataclasses import dataclass
+
+TRACKS = {1: 3, 2: 2, 3: 4, 4: 30}  # how many trams fit on each track
+
+
+@dataclass
+class Tram:
+    number: int
+    model: str
+    track: int
+
+
+class Fleet:
+    def __init__(self, trams=(), tracks=None):
+        self.tracks = dict(TRACKS if tracks is None else tracks)
+        self._trams = {}
+        for tram in trams:
+            self.add(tram)
+
+    def add(self, tram):
+        """A tram comes home. Raises ``ValueError`` if there is no such track or no room on it."""
+        if self.room(tram.track) < 1:
+            raise ValueError(f"no room on track {tram.track}")
+        self._trams[tram.number] = tram
+
+    def move(self, tram, track):
+        """Put the tram on another track. Raises ``ValueError`` if there is no room."""
+        if track != tram.track and self.room(track) < 1:
+            raise ValueError(f"no room on track {track}")
+        tram.track = track
+
+    def get(self, number):
+        """The tram with this number, or ``None``."""
+        return self._trams.get(number)
+
+    def all(self):
+        """All trams, in the order in which they came."""
+        return list(self._trams.values())
+
+    def room(self, track):
+        """How many more trams fit on the track? 0 for a track that does not exist."""
+        standing = sum(tram.track == track for tram in self._trams.values())
+        return max(self.tracks.get(track, 0) - standing, 0)
+=== solution/depot/app.py
+"""The addresses that the screens in the depot use."""
+
+from dataclasses import asdict
+
+
+def error(status, text):
+    return status, {"error": text}
+
+
+class App:
+    """``handle`` gets the parts of a request and returns the status and the body of the answer.
+
+    ``query`` holds the decoded query string, names and values are text. ``body`` is the decoded JSON body or ``None``.
+    """
+
+    def __init__(self, fleet):
+        self.fleet = fleet
+
+    def handle(self, method, path, query=None, body=None):
+        parts = path.strip("/").split("/")
+        if method == "GET" and parts == ["trams"]:
+            return self.list_trams(query or {})
+        if method == "GET" and len(parts) == 2 and parts[0] == "trams":
+            return self.show_tram(parts[1])
+        if method == "PUT" and len(parts) == 3 and parts[0] == "trams" and parts[2] == "track":
+            return self.move_tram(parts[1], body)
+        return error(404, "no such address")
+
+    def find(self, number):
+        return self.fleet.get(int(number)) if number.isdecimal() else None
+
+    def list_trams(self, query):
+        """One page, sorted by number. ``next`` is the value of ``after`` for the following page."""
+        try:
+            given = {name: int(query[name]) for name in ("limit", "after", "track") if name in query}
+        except ValueError:
+            return error(400, "limit, after and track must be whole numbers")
+        limit = given.get("limit", 20)
+        if not 1 <= limit <= 100:
+            return error(400, "limit must be between 1 and 100")
+        trams = sorted(self.fleet.all(), key=lambda tram: tram.number)
+        if "after" in given:
+            trams = [tram for tram in trams if tram.number > given["after"]]
+        if "track" in given:
+            trams = [tram for tram in trams if tram.track == given["track"]]
+        following = trams[limit - 1].number if len(trams) > limit else None
+        return 200, {"trams": [asdict(tram) for tram in trams[:limit]], "next": following}
+
+    def show_tram(self, number):
+        tram = self.find(number)
+        if tram is None:
+            return error(404, f"no tram {number}")
+        return 200, asdict(tram)
+
+    def move_tram(self, number, body):
+        tram = self.find(number)
+        if tram is None:
+            return error(404, f"no tram {number}")
+        track = body.get("track") if isinstance(body, dict) else None
+        if track not in self.fleet.tracks:
+            return error(400, "the body must name a track of the depot")
+        try:
+            self.fleet.move(tram, track)
+        except ValueError as problem:
+            return error(409, str(problem))
+        return 200, asdict(tram)
+=== partial/depot/app.py
+"""The addresses that the screens in the depot use."""
+
+from dataclasses import asdict
+
+
+def error(status, text):
+    return status, {"error": text}
+
+
+class App:
+    """``handle`` gets the parts of a request and returns the status and the body of the answer.
+
+    ``query`` holds the decoded query string, names and values are text. ``body`` is the decoded JSON body or ``None``.
+    """
+
+    def __init__(self, fleet):
+        self.fleet = fleet
+
+    def handle(self, method, path, query=None, body=None):
+        parts = path.strip("/").split("/")
+        if method == "GET" and parts == ["trams"]:
+            return self.list_trams(query or {})
+        if method == "GET" and len(parts) == 2 and parts[0] == "trams":
+            return self.show_tram(parts[1])
+        if method == "PUT" and len(parts) == 3 and parts[0] == "trams" and parts[2] == "track":
+            return self.move_tram(parts[1], body or {})
+        return error(404, "no such address")
+
+    def find(self, number):
+        return self.fleet.get(int(number)) if number.isdecimal() else None
+
+    def list_trams(self, query):
+        try:
+            limit = int(query.get("limit", 20))
+            after = int(query["after"]) if "after" in query else None
+            track = int(query["track"]) if "track" in query else None
+        except ValueError:
+            return error(400, "not a whole number")
+        if not 1 <= limit <= 100:
+            return error(400, "limit must be between 1 and 100")
+        trams = [
+            tram
+            for tram in sorted(self.fleet.all(), key=lambda tram: tram.number)
+            if (after is None or tram.number > after) and (track is None or tram.track == track)
+        ][:limit]
+        following = trams[-1].number if len(trams) == limit else None
+        return 200, {"trams": [asdict(tram) for tram in trams], "next": following}
+
+    def show_tram(self, number):
+        tram = self.find(number)
+        if tram is None:
+            return error(404, f"no tram {number}")
+        return 200, asdict(tram)
+
+    def move_tram(self, number, body):
+        tram = self.find(number)
+        if tram is None:
+            return error(404, f"no tram {number}")
+        track = body.get("track")
+        if track not in self.fleet.tracks:
+            return error(400, "no such track")
+        if self.fleet.room(track) == 0:
+            return error(409, "the track is full")
+        tram.track = track
+        return 200, asdict(tram)

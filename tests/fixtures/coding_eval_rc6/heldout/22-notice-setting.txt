@@ -1,0 +1,495 @@
++++
+id = "h-22"
+category = "configuration value through several modules"
+kind = "feature"
+size = "large"
+repo = "h_shared"
+request = """
+Germination tests are announced 30 days ahead. That is a fixed number in the program, and our laboratory needs more time while the branch in the south wants less. Make it a setting: `retest_notice_days` in the section `viability`, 30 if nobody says anything else, so that the `settings.toml` files that are in use today go on working.
+
+It applies to the weekly digest and to the `retests` command alike. 0 is a sensible value and means that only the tests of today and the overdue ones are listed. Less than 0 or more than 365 days are a mistake and have to be reported like the mistakes in the other settings.
+"""
+criteria = ["With `retest_notice_days = 90` a test that is due in 90 days is announced, one in 91 days is not", "365 is accepted"]
+scope = ["config/default.toml", "seedbank/settings.py", "seedbank/limits.py", "seedbank/viability/schedule.py", "seedbank/reports/digest.py", "seedbank/cli.py", "README.md", "docs/data-formats.md", "docs/architecture.md", "tests/test_settings.py", "tests/test_viability.py", "tests/test_cli.py"]
+relevant = ["config/default.toml", "seedbank/settings.py", "seedbank/limits.py", "seedbank/viability/schedule.py", "seedbank/reports/digest.py", "seedbank/cli.py", "docs/conventions.md"]
+partial_fails = ["R5"]
+
+[[requirement]]
+id = "R1"
+quote = "Make it a setting: `retest_notice_days` in the section `viability`, 30 if nobody says anything else"
+
+[[requirement]]
+id = "R2"
+quote = "It applies to the weekly digest"
+
+[[requirement]]
+id = "R3"
+quote = "and to the `retests` command alike"
+
+[[requirement]]
+id = "R4"
+quote = "0 is a sensible value and means that only the tests of today and the overdue ones are listed."
+
+[[requirement]]
+id = "R5"
+quote = "Less than 0 or more than 365 days are a mistake and have to be reported like the mistakes in the other settings."
++++
+=== hidden/test_accept.py
+import tomllib
+from datetime import date
+
+import pytest
+
+from seedbank import settings
+from seedbank.app import SeedBank
+from seedbank.cli import main
+from seedbank.errors import SettingsError
+from seedbank.reports.digest import digest
+
+NUMBER = "OST-2020-00001"  # its first test is due on 2021-01-20
+
+
+def folder(tmp_path, text=""):
+    bank = SeedBank()
+    bank.receive("Hordeum vulgare", 1000, collected=date(2020, 7, 20), day=date(2020, 8, 3), place="K1-05")
+    bank.save(tmp_path)
+    if text:
+        (tmp_path / "settings.toml").write_text(text)
+    return tmp_path
+
+
+def in_digest(path, day):
+    return NUMBER in digest(SeedBank.open(path), day)
+
+
+def in_command(path, day):
+    lines = []
+    assert main(["--data", str(path), "retests", "--day", day.isoformat()], lines.append) == 0
+    return any(NUMBER in line for line in lines)
+
+
+def test_r1_default(tmp_path):
+    assert settings.load().viability.retest_notice_days == 30
+    assert settings.Settings().viability.retest_notice_days == 30
+    defaults = tomllib.loads((settings.CONFIG / "default.toml").read_text(encoding="utf-8"))
+    assert defaults["viability"]["retest_notice_days"] == 30
+    path = folder(tmp_path, "[viability]\nretest_months = 48\n")
+    assert SeedBank.open(path).settings.viability.retest_notice_days == 30
+    for listed in (in_digest, in_command):
+        assert listed(path, date(2020, 12, 21)) and not listed(path, date(2020, 12, 20))
+
+
+def test_r2_digest(tmp_path):
+    path = folder(tmp_path, "[viability]\nretest_notice_days = 90\n")
+    assert in_digest(path, date(2020, 10, 22)) and not in_digest(path, date(2020, 10, 21))
+
+
+def test_r3_command(tmp_path):
+    path = folder(tmp_path, "[viability]\nretest_notice_days = 90\n")
+    assert in_command(path, date(2020, 10, 22)) and not in_command(path, date(2020, 10, 21))
+
+
+def test_r4_zero(tmp_path):
+    path = folder(tmp_path, "[viability]\nretest_notice_days = 0\n")
+    for listed in (in_digest, in_command):
+        assert not listed(path, date(2021, 1, 19))
+        assert listed(path, date(2021, 1, 20)) and listed(path, date(2021, 1, 21))
+
+
+@pytest.mark.parametrize("value", ["-1", "366", '"30"', "7.5"])
+def test_r5_mistakes(tmp_path, value):
+    path = folder(tmp_path, f"[viability]\nretest_notice_days = {value}\n")
+    with pytest.raises(SettingsError):
+        SeedBank.open(path)
+
+
+def test_r5_largest_value(tmp_path):
+    path = folder(tmp_path, "[viability]\nretest_notice_days = 365\n")
+    assert in_digest(path, date(2020, 8, 3))
+=== solution/config/default.toml
+# Defaults of the seed bank. A file settings.toml in the data folder may replace single values.
+
+[bank]
+name = "Seed bank Ostermoor"
+prefix = "OST"                  # first part of the accession numbers
+country = "DE"
+
+[viability]
+minimum_percent = 80.0          # an accession that germinates worse has to be regenerated
+retest_months = 60              # time between two germination tests
+retest_months_cold = 120        # the same for accessions in a deep-freeze chamber
+retest_notice_days = 30         # a test is announced this many days in advance, 0 to 365
+sample_size = 50                # seeds that are sown for one test
+
+[requests]
+max_items = 10                  # accessions in one request
+max_seeds = 200                 # seeds of one accession for a research institute
+
+[storage]
+max_fill_percent = 90.0         # a chamber counts as full above this
+
+[duplicates]
+sites = ["NRD", "ALP"]          # partner seed banks that keep safety duplicates
+seeds = 300                     # size of one safety duplicate
+=== solution/seedbank/settings.py
+"""Settings: ``config/default.toml``, and on top of it the ``settings.toml`` of the data folder."""
+
+from __future__ import annotations
+
+import tomllib
+from dataclasses import dataclass, field, fields
+from pathlib import Path
+from typing import Any
+
+from .errors import SettingsError
+from .limits import checked
+
+CONFIG = Path(__file__).resolve().parents[1] / "config"
+
+
+@dataclass(frozen=True)
+class BankSettings:
+    name: str = "Seed bank Ostermoor"
+    prefix: str = "OST"
+    country: str = "DE"
+
+
+@dataclass(frozen=True)
+class ViabilitySettings:
+    minimum_percent: float = 80.0
+    retest_months: int = 60
+    retest_months_cold: int = 120
+    retest_notice_days: int = 30
+    sample_size: int = 50
+
+
+@dataclass(frozen=True)
+class RequestSettings:
+    max_items: int = 10
+    max_seeds: int = 200
+
+
+@dataclass(frozen=True)
+class StorageSettings:
+    max_fill_percent: float = 90.0
+
+
+@dataclass(frozen=True)
+class DuplicateSettings:
+    sites: tuple[str, ...] = ("NRD", "ALP")
+    seeds: int = 300
+
+
+@dataclass(frozen=True)
+class Settings:
+    bank: BankSettings = field(default_factory=BankSettings)
+    viability: ViabilitySettings = field(default_factory=ViabilitySettings)
+    requests: RequestSettings = field(default_factory=RequestSettings)
+    storage: StorageSettings = field(default_factory=StorageSettings)
+    duplicates: DuplicateSettings = field(default_factory=DuplicateSettings)
+
+
+SECTIONS = {
+    "bank": BankSettings,
+    "viability": ViabilitySettings,
+    "requests": RequestSettings,
+    "storage": StorageSettings,
+    "duplicates": DuplicateSettings,
+}
+
+
+def load(*overrides: Path | str) -> Settings:
+    """The defaults, with every existing file of ``overrides`` laid over them in the given order."""
+    merged: dict[str, dict[str, Any]] = _read(CONFIG / "default.toml")
+    for path in map(Path, overrides):
+        if path.exists():
+            for section, values in _read(path).items():
+                merged.setdefault(section, {}).update(values)
+    return from_dict(merged)
+
+
+def from_dict(data: dict[str, dict[str, Any]]) -> Settings:
+    if unknown := sorted(set(data) - set(SECTIONS)):
+        raise SettingsError(f"unknown section [{unknown[0]}]")
+    return Settings(**{name: _section(name, cls, data.get(name, {})) for name, cls in SECTIONS.items()})
+
+
+def _read(path: Path) -> dict[str, dict[str, Any]]:
+    try:
+        return tomllib.loads(path.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError as exc:
+        raise SettingsError(f"{path.name}: {exc}") from exc
+
+
+def _section(name: str, cls: type, values: dict[str, Any]) -> Any:
+    known = {f.name: f.default for f in fields(cls)}
+    if unknown := sorted(set(values) - set(known)):
+        raise SettingsError(f"unknown setting {name}.{unknown[0]}")
+    return cls(**{key: checked(f"{name}.{key}", value, known[key]) for key, value in values.items()})
+=== solution/seedbank/viability/schedule.py
+"""When is the next germination test?"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date, timedelta
+from typing import TYPE_CHECKING
+
+from ..core.accession import Accession
+from ..core.dates import add_months
+
+if TYPE_CHECKING:
+    from ..app import SeedBank
+
+FIRST_TEST_MONTHS = 6
+"""Seeds that were never tested get their first test this long after they were collected."""
+
+
+@dataclass(frozen=True)
+class Due:
+    number: str
+    day: date
+    overdue: bool
+
+
+def next_test_day(accession: Accession, bank: SeedBank) -> date:
+    last = accession.last_test
+    if last is None:
+        return add_months(accession.collected, FIRST_TEST_MONTHS)
+    return add_months(last.day, _interval(accession, bank))
+
+
+def _interval(accession: Accession, bank: SeedBank) -> int:
+    """Months between two tests. Seeds that germinate badly are watched twice as closely."""
+    rules = bank.settings.viability
+    chamber = bank.chamber_of(accession)
+    months = rules.retest_months_cold if chamber is not None and chamber.cold else rules.retest_months
+    if accession.last_test is not None and accession.last_test.percent < rules.minimum_percent:
+        months = max(1, months // 2)
+    return months
+
+
+def due(bank: SeedBank, today: date, notice_days: int | None = None) -> list[Due]:
+    """The accessions whose test is due within ``notice_days`` or overdue, the most urgent first. Without ``notice_days`` the
+    setting counts."""
+    if notice_days is None:
+        notice_days = bank.settings.viability.retest_notice_days
+    limit = today + timedelta(days=notice_days)
+    found = []
+    for accession in bank.catalog:
+        day = next_test_day(accession, bank)
+        if day <= limit:
+            found.append(Due(accession.number, day, day < today))
+    return sorted(found, key=lambda d: (d.day, d.number))
+=== solution/seedbank/limits.py
+"""Which values a setting may have."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from .errors import SettingsError
+
+# smallest and largest allowed value, both included
+LIMITS: dict[str, tuple[float, float]] = {
+    "viability.minimum_percent": (1, 100),
+    "viability.retest_months": (1, 600),
+    "viability.retest_months_cold": (1, 600),
+    "viability.retest_notice_days": (0, 365),
+    "viability.sample_size": (10, 400),
+    "requests.max_items": (1, 100),
+    "requests.max_seeds": (1, 100_000),
+    "storage.max_fill_percent": (1, 100),
+    "duplicates.seeds": (1, 100_000),
+}
+
+
+def checked(key: str, value: Any, default: Any) -> Any:
+    """``value`` in the type of ``default``. Raises :class:`SettingsError` if it has another type or is outside its limits."""
+    if isinstance(default, tuple):
+        if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+            raise SettingsError(f"{key} must be a list of texts")
+        return tuple(value)
+    if isinstance(default, float) and type(value) is int:
+        value = float(value)
+    if type(value) is not type(default):
+        raise SettingsError(f"{key} must be of type {type(default).__name__}")
+    low, high = LIMITS.get(key, (None, None))
+    if low is not None and not low <= value <= high:
+        raise SettingsError(f"{key} must be between {low} and {high}")
+    return value
+=== partial/config/default.toml
+# Defaults of the seed bank. A file settings.toml in the data folder may replace single values.
+
+[bank]
+name = "Seed bank Ostermoor"
+prefix = "OST"                  # first part of the accession numbers
+country = "DE"
+
+[viability]
+minimum_percent = 80.0          # an accession that germinates worse has to be regenerated
+retest_months = 60              # time between two germination tests
+retest_months_cold = 120        # the same for accessions in a deep-freeze chamber
+retest_notice_days = 30         # a test is announced this many days in advance, 0 to 365
+sample_size = 50                # seeds that are sown for one test
+
+[requests]
+max_items = 10                  # accessions in one request
+max_seeds = 200                 # seeds of one accession for a research institute
+
+[storage]
+max_fill_percent = 90.0         # a chamber counts as full above this
+
+[duplicates]
+sites = ["NRD", "ALP"]          # partner seed banks that keep safety duplicates
+seeds = 300                     # size of one safety duplicate
+=== partial/seedbank/settings.py
+"""Settings: ``config/default.toml``, and on top of it the ``settings.toml`` of the data folder."""
+
+from __future__ import annotations
+
+import tomllib
+from dataclasses import dataclass, field, fields
+from pathlib import Path
+from typing import Any
+
+from .errors import SettingsError
+from .limits import checked
+
+CONFIG = Path(__file__).resolve().parents[1] / "config"
+
+
+@dataclass(frozen=True)
+class BankSettings:
+    name: str = "Seed bank Ostermoor"
+    prefix: str = "OST"
+    country: str = "DE"
+
+
+@dataclass(frozen=True)
+class ViabilitySettings:
+    minimum_percent: float = 80.0
+    retest_months: int = 60
+    retest_months_cold: int = 120
+    retest_notice_days: int = 30
+    sample_size: int = 50
+
+
+@dataclass(frozen=True)
+class RequestSettings:
+    max_items: int = 10
+    max_seeds: int = 200
+
+
+@dataclass(frozen=True)
+class StorageSettings:
+    max_fill_percent: float = 90.0
+
+
+@dataclass(frozen=True)
+class DuplicateSettings:
+    sites: tuple[str, ...] = ("NRD", "ALP")
+    seeds: int = 300
+
+
+@dataclass(frozen=True)
+class Settings:
+    bank: BankSettings = field(default_factory=BankSettings)
+    viability: ViabilitySettings = field(default_factory=ViabilitySettings)
+    requests: RequestSettings = field(default_factory=RequestSettings)
+    storage: StorageSettings = field(default_factory=StorageSettings)
+    duplicates: DuplicateSettings = field(default_factory=DuplicateSettings)
+
+
+SECTIONS = {
+    "bank": BankSettings,
+    "viability": ViabilitySettings,
+    "requests": RequestSettings,
+    "storage": StorageSettings,
+    "duplicates": DuplicateSettings,
+}
+
+
+def load(*overrides: Path | str) -> Settings:
+    """The defaults, with every existing file of ``overrides`` laid over them in the given order."""
+    merged: dict[str, dict[str, Any]] = _read(CONFIG / "default.toml")
+    for path in map(Path, overrides):
+        if path.exists():
+            for section, values in _read(path).items():
+                merged.setdefault(section, {}).update(values)
+    return from_dict(merged)
+
+
+def from_dict(data: dict[str, dict[str, Any]]) -> Settings:
+    if unknown := sorted(set(data) - set(SECTIONS)):
+        raise SettingsError(f"unknown section [{unknown[0]}]")
+    return Settings(**{name: _section(name, cls, data.get(name, {})) for name, cls in SECTIONS.items()})
+
+
+def _read(path: Path) -> dict[str, dict[str, Any]]:
+    try:
+        return tomllib.loads(path.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError as exc:
+        raise SettingsError(f"{path.name}: {exc}") from exc
+
+
+def _section(name: str, cls: type, values: dict[str, Any]) -> Any:
+    known = {f.name: f.default for f in fields(cls)}
+    if unknown := sorted(set(values) - set(known)):
+        raise SettingsError(f"unknown setting {name}.{unknown[0]}")
+    return cls(**{key: checked(f"{name}.{key}", value, known[key]) for key, value in values.items()})
+=== partial/seedbank/viability/schedule.py
+"""When is the next germination test?"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date, timedelta
+from typing import TYPE_CHECKING
+
+from ..core.accession import Accession
+from ..core.dates import add_months
+
+if TYPE_CHECKING:
+    from ..app import SeedBank
+
+FIRST_TEST_MONTHS = 6
+"""Seeds that were never tested get their first test this long after they were collected."""
+
+
+@dataclass(frozen=True)
+class Due:
+    number: str
+    day: date
+    overdue: bool
+
+
+def next_test_day(accession: Accession, bank: SeedBank) -> date:
+    last = accession.last_test
+    if last is None:
+        return add_months(accession.collected, FIRST_TEST_MONTHS)
+    return add_months(last.day, _interval(accession, bank))
+
+
+def _interval(accession: Accession, bank: SeedBank) -> int:
+    """Months between two tests. Seeds that germinate badly are watched twice as closely."""
+    rules = bank.settings.viability
+    chamber = bank.chamber_of(accession)
+    months = rules.retest_months_cold if chamber is not None and chamber.cold else rules.retest_months
+    if accession.last_test is not None and accession.last_test.percent < rules.minimum_percent:
+        months = max(1, months // 2)
+    return months
+
+
+def due(bank: SeedBank, today: date, notice_days: int | None = None) -> list[Due]:
+    """The accessions whose test is due within ``notice_days`` or overdue, the most urgent first. Without ``notice_days`` the
+    setting counts."""
+    if notice_days is None:
+        notice_days = bank.settings.viability.retest_notice_days
+    limit = today + timedelta(days=notice_days)
+    found = []
+    for accession in bank.catalog:
+        day = next_test_day(accession, bank)
+        if day <= limit:
+            found.append(Due(accession.number, day, day < today))
+    return sorted(found, key=lambda d: (d.day, d.number))

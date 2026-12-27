@@ -8,10 +8,12 @@ disappeared, limits. Errors go back to the model. Warnings do not stop a proposa
 from __future__ import annotations
 
 import ast
+import builtins
 import difflib
 import fnmatch
 import json
 import re
+import symtable
 import tomllib
 import unicodedata
 from collections import Counter
@@ -122,13 +124,15 @@ def check(
     *,
     expected_files: list[str] | None = None,
     insist: bool = False,
+    told: bool = False,
     already: dict[str, tuple[int, int]] | None = None,
     used_by: Callable[[str, str], list[str]] = lambda path, name: [],
 ) -> Checked:
     """Work out the new text of every file and look for problems.
 
     ``current(path)`` gives a file's text, or ``None``; it raises ``PatchError`` for binary files. ``insist``: the model was
-    told about dropped definitions and answered the same again, so a person decides. ``already``: lines added and removed by
+    told about dropped definitions and answered the same again, so a person decides. ``told``: the same for names that are
+    not defined. ``already``: lines added and removed by
     earlier changes of this run, per file, for the limits. ``used_by(path, name)``: other files that use a definition.
     """
     out = Checked()
@@ -147,6 +151,8 @@ def check(
             if path not in old:
                 old[path] = new[path] = current(path)
             before = new[path]
+            if c["action"] == "write" and c.get("edits") and before is not None and c["content"].count("\n") * 2 < before.count("\n"):
+                c = {**c, "action": "edit"}  # the text is only the piece that changes, and the edits say where it belongs
             if c["action"] == "delete":
                 if before is None:
                     out.errors.append(f"{path} does not exist, so it cannot be deleted")
@@ -165,6 +171,8 @@ def check(
                 if c.get("must_be_new") and old[path] is not None:
                     out.warn("replaced", f"{path} already existed and is replaced as a whole")
                 text = _without_numbers(path, c["content"], out)
+                if before is not None and language_of(path) == "python":
+                    text = _put_back(path, _unix(before), _without_marks(path, _unix(before), text, out), out)
                 if c.get("guessed") and before is not None and changed_lines(before, text)[1] > max(5, before.count("\n") * 0.3):
                     out.errors.append(
                         f"{path}: the code block seems to be only a part of this file. Use an EDIT block for the lines to change, or a FILE"
@@ -183,7 +191,7 @@ def check(
         ):
             continue
         out.edits[path] = text
-        _look(path, before, text, out, insist, lambda n, p=path: [f for f in used_by(p, n) if f not in new])
+        _look(path, before, text, out, insist, told, lambda n, p=path: [f for f in used_by(p, n) if f not in new])
     if not out.edits and not out.errors:
         out.errors.append(IDENTICAL)
     _limits(old, out, bounds, already or {})
@@ -211,6 +219,48 @@ def _without_numbers(path: str, text: str, out: Checked) -> str:
         return text
     out.warn("adjusted", f"{path}: line numbers in front of the lines were removed")
     return plain
+
+
+def _without_marks(path: str, before: str, text: str, out: Checked) -> str:
+    """Some models put ``-`` and ``+`` in front of single lines of a file, as in a comparison. Taken as such only if the file is no Python with them
+    and is Python without, and if every line marked ``-`` is in the file now."""
+    lines = text.split("\n")
+    if not any(ln[:1] in "+-" for ln in lines if ln) or not syntax_problem(path, text):
+        return text
+    had = {ln.strip() for ln in before.split("\n")}
+    plain = "\n".join(ln[1:] if ln.startswith("+") else ln for ln in lines if not ln.startswith("-"))
+    if any(ln[1:].strip() not in had for ln in lines if ln.startswith("-")) or syntax_problem(path, plain):
+        return text
+    out.warn("adjusted", f"{path}: the marks - and + in front of lines were read as removed and added")
+    return plain
+
+
+def _put_back(path: str, before: str, text: str, out: Checked) -> str:
+    """A "complete file" that is only one or two of its definitions, and that uses names which only the rest of the file brings: then these
+    definitions are meant. In every other case the text is left as it is, and what is missing in it is noticed later."""
+    kinds = ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
+    if "\r" in before or "\r" in text:  # Python counts lines in another way then
+        return text
+    try:
+        old, new = ast.parse(before).body, ast.parse(text).body
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return text
+    parts = {n.name: n for n in new if isinstance(n, kinds)}
+    there = {n.name: n for n in old if isinstance(n, kinds)}
+    names = [n.name for n in old if isinstance(n, kinds)]
+    if not parts or len(parts) != len(new) or not parts.keys() < there.keys() or any(names.count(n) > 1 for n in parts):
+        return text
+    if not undefined(text) - undefined(before) or any(there[n].decorator_list and not parts[n].decorator_list for n in parts):
+        return text
+    lines, source = before.split("\n"), text.split("\n")
+    for name in sorted(parts, key=lambda n: -there[n].lineno):
+        (a, b), (x, y) = ((min([n.lineno, *(d.lineno for d in n.decorator_list)]) - 1, n.end_lineno) for n in (there[name], parts[name]))
+        lines[a:b] = source[x:y]
+    whole = "\n".join(lines)
+    if syntax_problem(path, whole) or undefined(whole) - undefined(before):
+        return text
+    out.warn("adjusted", f"{path}: the answer contained only {', '.join(sorted(parts))}; the rest of the file stays as it is")
+    return whole
 
 
 def _unix(text: str) -> str:
@@ -253,7 +303,31 @@ def _cost(a: list[str], b: list[str]) -> int:
     return sum(n * y[ln] for ln, n in x.items()) + len(a) + len(b)
 
 
-def _look(path: str, before: str | None, text: str | None, out: Checked, insist: bool, used_by: Callable[[str], list[str]]) -> None:
+UNDEFINED = "Define or import what is missing, or correct the name"
+
+
+def undefined(text: str) -> set[str]:
+    """Names that a Python file uses although neither the file nor Python defines them. Nothing is executed."""
+    try:
+        top = symtable.symtable(text, "file", "exec")
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return set()
+    if re.search(r"\bimport[\s\\]*\*", text) and any(isinstance(n, ast.ImportFrom) and n.names[0].name == "*" for n in ast.walk(ast.parse(text))):
+        return set()  # nobody knows what that brings
+    known, used = set(dir(builtins)), set()
+    tables = [top]
+    while tables:
+        t = tables.pop()
+        tables += t.get_children()
+        for s in t.get_symbols():
+            if (t is top or s.is_declared_global()) and (s.is_assigned() or s.is_imported() or s.is_namespace()):
+                known.add(s.get_name())
+            if s.is_referenced() and (t is top or s.is_global()):
+                used.add(s.get_name())
+    return {n for n in used - known if not (n.startswith("__") and n.endswith("__"))}
+
+
+def _look(path: str, before: str | None, text: str | None, out: Checked, insist: bool, told: bool, used_by: Callable[[str], list[str]]) -> None:
     lang = language_of(path)
     if text is None:
         out.warn("deletes", f"{path} is deleted")
@@ -275,7 +349,13 @@ def _look(path: str, before: str | None, text: str | None, out: Checked, insist:
                 out.warn("syntax", f"{path} could not be parsed before and still cannot: {problem}")
             else:
                 out.errors.append(f"{path}: {problem}")
-        elif before is not None and role_of(path, lang) != "test":
+        elif lang == "python" and (new := undefined(text)) and (unknown := sorted(new - undefined(before or ""))):
+            what = f"{path} uses {', '.join(unknown[:6])} without defining or importing {'it' if len(unknown) == 1 else 'them'}"
+            if told:
+                out.warn("undefined", what)
+            else:
+                out.errors.append(f"{what}. {UNDEFINED}")
+        if not problem and before is not None and role_of(path, lang) != "test":
             had_names = _definitions(path, before)
             lost = had_names - _definitions(path, text)
             if not lost and (gone := _shrunk(before, text)):
@@ -284,7 +364,7 @@ def _look(path: str, before: str | None, text: str | None, out: Checked, insist:
                 else:
                     out.errors.append(
                         f"{path}: {gone}, so your version no longer contains most of it. Keep everything that is not part of the change; an"
-                        " EDIT block is safer for this file. If it has to go, propose the same again and explain it in SUMMARY"
+                        ' EDIT block (in a tool call: action "edit") is safer for this file. If it has to go, propose the same again and explain it in SUMMARY'
                     )
             elif lost:
                 names = ", ".join(sorted(lost)[:12])
@@ -294,8 +374,8 @@ def _look(path: str, before: str | None, text: str | None, out: Checked, insist:
                     out.warn("removed", f"{path}: no longer defines {names}{needed}")
                 else:
                     out.errors.append(
-                        f"{path}: your version no longer contains {names}{needed}. Keep everything that is not part of the change; an EDIT block is"
-                        " safer for this file. If it has to go, propose the same again and explain it in SUMMARY"
+                        f"{path}: your version no longer contains {names}{needed}. Keep everything that is not part of the change; an EDIT block"
+                        ' (in a tool call: action "edit") is safer for this file. If it has to go, propose the same again and explain it in SUMMARY'
                     )
         if contains_secret(text) and not (before and contains_secret(before)):
             out.warn("secret", f"{path}: contains something that looks like a password or key")

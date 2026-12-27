@@ -1,0 +1,591 @@
++++
+id = "h-32"
+category = "state machine with refused transitions"
+kind = "feature"
+size = "medium"
+request = """
+The kiln controller needs three more steps, because today a firing that has begun can only run to its end.
+
+pause()        firing -> paused            the burners are held, for example to look at the cones
+resume()       paused -> firing
+abort(reason)  firing or paused -> cooling
+
+In every other state these steps are refused with RefusedStep, and the steps we have are refused in the state paused. As always, a refused step changes nothing at all: not the state, not the log, not anything that is shown.
+
+More rules for the new steps:
+
+(a) One firing can be paused twice. The third pause is refused. The next firing starts counting from the beginning.
+(b) Above 1000 degrees no pause is possible, the glaze would run. At exactly 1000 it still is.
+(c) abort needs a reason. An empty one, or one that consists only of blanks, is a ValueError.
+(d) After an abort the kiln has to cool down as after a normal firing before somebody may unload it.
+
+The log gets a line for each new step like for the others: the new state, and for the abort the reason as the note.
+
+The display shows `PAUSED (1 of 2)` or `PAUSED (2 of 2)` instead of the simple state during a pause, and `COOLING, aborted: <reason>` while an aborted load cools down. The line with the temperature stays below it.
+"""
+scope = ["kiln/firing.py", "kiln/display.py", "tests/test_kiln.py"]
+partial_fails = ["R3", "R5"]
+
+[[requirement]]
+id = "R1"
+quote = "The kiln controller needs three more steps"
+
+[[requirement]]
+id = "R2"
+quote = "As always, a refused step changes nothing at all: not the state, not the log, not anything that is shown."
+
+[[requirement]]
+id = "R3"
+quote = "One firing can be paused twice. The third pause is refused. The next firing starts counting from the beginning."
+
+[[requirement]]
+id = "R4"
+quote = "Above 1000 degrees no pause is possible, the glaze would run. At exactly 1000 it still is."
+
+[[requirement]]
+id = "R5"
+quote = "An empty one, or one that consists only of blanks, is a ValueError."
+
+[[requirement]]
+id = "R6"
+quote = "The log gets a line for each new step like for the others: the new state, and for the abort the reason as the note."
+
+[[requirement]]
+id = "R7"
+quote = "The display shows `PAUSED (1 of 2)` or `PAUSED (2 of 2)` instead of the simple state during a pause, and `COOLING, aborted: <reason>` while an aborted load cools down."
++++
+=== project/kiln/__init__.py
+"""Control of a pottery kiln."""
+=== project/kiln/errors.py
+class RefusedStep(Exception):
+    """The step is not possible now. Nothing was changed."""
+=== project/kiln/log.py
+"""The log of the kiln: which state began, and a remark."""
+
+from typing import NamedTuple
+
+
+class Line(NamedTuple):
+    state: str
+    note: str
+
+
+class Log:
+    def __init__(self):
+        self._lines = []
+
+    def write(self, state, note=""):
+        self._lines.append(Line(state, note))
+
+    @property
+    def lines(self):
+        return tuple(self._lines)
+
+    def text(self):
+        return "\n".join(f"{i}. {line.state}{': ' + line.note if line.note else ''}" for i, line in enumerate(self._lines, 1))
+=== project/kiln/firing.py
+"""The kiln and the steps of a firing: empty -> loaded -> firing -> cooling -> empty."""
+
+from .errors import RefusedStep
+from .log import Log
+
+SAFE_TO_OPEN = 60
+"""Degrees Celsius. The door stays shut above this."""
+
+HOTTEST = 1300
+
+
+class Kiln:
+    def __init__(self):
+        self.state = "empty"
+        self.temperature = 20
+        self.pieces = ()
+        self.programme = ""
+        self.log = Log()
+
+    def measure(self, temperature):
+        """The thermometer reports every few seconds."""
+        self.temperature = temperature
+
+    def load(self, pieces):
+        self._must_be("empty")
+        if not pieces:
+            raise ValueError("there is nothing to load")
+        self.pieces = tuple(pieces)
+        self._enter("loaded", f"{len(self.pieces)} pieces")
+
+    def start(self, programme):
+        self._must_be("loaded")
+        self.programme = programme
+        self._enter("firing", programme)
+
+    def finish(self):
+        """The programme has reached its end, the burners go out."""
+        self._must_be("firing")
+        self._enter("cooling")
+
+    def unload(self):
+        """Opens the door and hands out the pieces."""
+        self._must_be("cooling")
+        if self.temperature > SAFE_TO_OPEN:
+            raise RefusedStep(f"{self.temperature} degrees are too hot to open the door")
+        pieces, self.pieces, self.programme = self.pieces, (), ""
+        self._enter("empty")
+        return pieces
+
+    def _must_be(self, *states):
+        if self.state not in states:
+            raise RefusedStep(f"not possible while the kiln is {self.state}")
+
+    def _enter(self, state, note=""):
+        self.state = state
+        self.log.write(state, note)
+=== project/kiln/display.py
+"""The two lines on the display next to the door."""
+
+from .firing import HOTTEST, SAFE_TO_OPEN
+
+
+def display(kiln):
+    return f"{_state(kiln)}\n{_temperature(kiln.temperature)}"
+
+
+def _state(kiln):
+    if kiln.state == "firing":
+        return f"FIRING {kiln.programme}"
+    return kiln.state.upper()
+
+
+def _temperature(degrees):
+    if degrees > HOTTEST:
+        return f"{degrees} C  DANGER"
+    return f"{degrees} C  door {'free' if degrees <= SAFE_TO_OPEN else 'locked'}"
+=== project/tests/test_kiln.py
+import pytest
+
+from kiln.display import display
+from kiln.errors import RefusedStep
+from kiln.firing import Kiln
+
+
+@pytest.fixture
+def firing():
+    kiln = Kiln()
+    kiln.load(["bowl", "vase"])
+    kiln.start("stoneware")
+    kiln.measure(800)
+    return kiln
+
+
+def test_normal_firing(firing):
+    firing.finish()
+    firing.measure(60)
+    assert firing.unload() == ("bowl", "vase")
+    assert firing.state == "empty"
+    assert firing.log.text() == "1. loaded: 2 pieces\n2. firing: stoneware\n3. cooling\n4. empty"
+
+
+def test_door_stays_shut(firing):
+    firing.finish()
+    firing.measure(61)
+    with pytest.raises(RefusedStep):
+        firing.unload()
+    assert firing.state == "cooling" and firing.pieces == ("bowl", "vase")
+
+
+def test_wrong_order(firing):
+    for step in (firing.unload, lambda: firing.load(["cup"]), lambda: firing.start("raku")):
+        with pytest.raises(RefusedStep):
+            step()
+    assert len(firing.log.lines) == 2
+
+
+def test_display(firing):
+    assert display(firing) == "FIRING stoneware\n800 C  door locked"
+    firing.measure(1320)
+    assert display(firing) == "FIRING stoneware\n1320 C  DANGER"
+=== hidden/test_accept.py
+import pytest
+
+from kiln.display import display
+from kiln.errors import RefusedStep
+from kiln.firing import Kiln
+
+
+def firing(kiln=None, temperature=800):
+    kiln = kiln or Kiln()
+    kiln.load(["bowl", "vase"])
+    kiln.start("stoneware")
+    kiln.measure(temperature)
+    return kiln
+
+
+def in_state(state):
+    kiln = Kiln()
+    if state != "empty":
+        kiln.load(["bowl"])
+    if state in ("firing", "paused", "cooling"):
+        kiln.start("raku")
+    if state == "paused":
+        kiln.pause()
+    if state == "cooling":
+        kiln.finish()
+    assert kiln.state == state
+    return kiln
+
+
+def refused(kiln, step, *args):
+    """The step is refused and leaves no trace."""
+    before = (kiln.state, kiln.log.lines, kiln.pieces, kiln.programme, display(kiln))
+    with pytest.raises(RefusedStep):
+        getattr(kiln, step)(*args)
+    assert (kiln.state, kiln.log.lines, kiln.pieces, kiln.programme, display(kiln)) == before
+
+
+def test_r1_pause_and_resume():
+    kiln = firing()
+    kiln.pause()
+    assert kiln.state == "paused"
+    kiln.resume()
+    assert kiln.state == "firing"
+    kiln.finish()
+    kiln.measure(40)
+    assert kiln.unload() == ("bowl", "vase")
+
+
+def test_r1_abort():
+    for paused in (False, True):
+        kiln = firing()
+        if paused:
+            kiln.pause()
+        kiln.abort("power failure")
+        assert kiln.state == "cooling"
+        refused(kiln, "unload")  # still 800 degrees
+        kiln.measure(60)
+        assert kiln.unload() == ("bowl", "vase") and kiln.state == "empty"
+
+
+@pytest.mark.parametrize(("state", "steps"), [
+    ("empty", "pause resume abort"), ("loaded", "pause resume abort"), ("firing", "resume"), ("paused", "pause load start finish unload"), ("cooling", "pause resume abort"),
+])
+def test_r2_refused(state, steps):
+    arguments = {"abort": ["smoke"], "load": [["cup"]], "start": ["glaze"]}
+    for step in steps.split():
+        refused(in_state(state), step, *arguments.get(step, []))
+
+
+def test_r3_only_twice():
+    kiln = firing()
+    for _ in range(2):
+        kiln.pause()
+        kiln.resume()
+    refused(kiln, "pause")
+    kiln.finish()
+
+
+def test_r3_next_firing():
+    kiln = firing()
+    for _ in range(2):
+        kiln.pause()
+        kiln.resume()
+    kiln.finish()
+    kiln.measure(30)
+    kiln.unload()
+    firing(kiln)
+    kiln.pause()
+    assert display(kiln).splitlines()[0] == "PAUSED (1 of 2)"
+    kiln.resume()
+    kiln.pause()
+    assert kiln.state == "paused"
+
+
+def test_r3_refused_pause_does_not_count():
+    kiln = firing(temperature=1100)
+    refused(kiln, "pause")
+    refused(kiln, "pause")
+    kiln.measure(900)
+    kiln.pause()
+    assert display(kiln).splitlines()[0] == "PAUSED (1 of 2)"
+
+
+def test_r4_too_hot():
+    refused(firing(temperature=1001), "pause")
+    kiln = firing(temperature=1000)
+    kiln.pause()
+    assert kiln.state == "paused"
+    kiln = firing(temperature=1200)
+    kiln.abort("smoke")
+    assert kiln.state == "cooling"
+
+
+@pytest.mark.parametrize("reason", ["", "   "])
+def test_r5_reason(reason):
+    kiln = firing()
+    lines = kiln.log.lines
+    with pytest.raises(ValueError):
+        kiln.abort(reason)
+    assert kiln.state == "firing" and kiln.log.lines == lines
+
+
+def test_r6_log():
+    kiln = firing()
+    kiln.pause()
+    kiln.resume()
+    kiln.abort("power failure")
+    assert [line.state for line in kiln.log.lines] == ["loaded", "firing", "paused", "firing", "cooling"]
+    assert kiln.log.lines[-1] == ("cooling", "power failure")
+
+
+def test_r7_display():
+    kiln = firing()
+    kiln.pause()
+    assert display(kiln) == "PAUSED (1 of 2)\n800 C  door locked"
+    kiln.resume()
+    assert display(kiln) == "FIRING stoneware\n800 C  door locked"
+    kiln.pause()
+    assert display(kiln) == "PAUSED (2 of 2)\n800 C  door locked"
+    kiln.abort("power failure")
+    kiln.measure(55)
+    assert display(kiln) == "COOLING, aborted: power failure\n55 C  door free"
+
+
+def test_r7_only_while_the_aborted_load_cools():
+    kiln = firing()
+    kiln.abort("smoke")
+    kiln.measure(20)
+    kiln.unload()
+    assert display(kiln) == "EMPTY\n20 C  door free"
+    firing(kiln)
+    kiln.finish()
+    assert display(kiln) == "COOLING\n800 C  door locked"
+=== solution/kiln/firing.py
+"""The kiln and the steps of a firing: empty -> loaded -> firing -> cooling -> empty.
+
+A firing can be paused (firing -> paused -> firing) and aborted (firing or paused -> cooling).
+"""
+
+from .errors import RefusedStep
+from .log import Log
+
+SAFE_TO_OPEN = 60
+"""Degrees Celsius. The door stays shut above this."""
+
+HOTTEST = 1300
+
+HOTTEST_PAUSE = 1000
+"""Above this the glaze would run during a pause."""
+
+MOST_PAUSES = 2
+"""In one firing."""
+
+
+class Kiln:
+    def __init__(self):
+        self.state = "empty"
+        self.temperature = 20
+        self.pieces = ()
+        self.programme = ""
+        self.pauses = 0  # in this firing
+        self.aborted = ""  # the reason, while an aborted load cools down
+        self.log = Log()
+
+    def measure(self, temperature):
+        """The thermometer reports every few seconds."""
+        self.temperature = temperature
+
+    def load(self, pieces):
+        self._must_be("empty")
+        if not pieces:
+            raise ValueError("there is nothing to load")
+        self.pieces = tuple(pieces)
+        self._enter("loaded", f"{len(self.pieces)} pieces")
+
+    def start(self, programme):
+        self._must_be("loaded")
+        self.programme = programme
+        self.pauses = 0
+        self._enter("firing", programme)
+
+    def pause(self):
+        """Holds the burners."""
+        self._must_be("firing")
+        if self.pauses >= MOST_PAUSES:
+            raise RefusedStep(f"the firing was paused {MOST_PAUSES} times already")
+        if self.temperature > HOTTEST_PAUSE:
+            raise RefusedStep(f"no pause above {HOTTEST_PAUSE} degrees")
+        self.pauses += 1
+        self._enter("paused")
+
+    def resume(self):
+        self._must_be("paused")
+        self._enter("firing")
+
+    def abort(self, reason):
+        """Ends the firing early. The load has to cool down as usual."""
+        self._must_be("firing", "paused")
+        if not reason.strip():
+            raise ValueError("why is the firing aborted?")
+        self.aborted = reason
+        self._enter("cooling", reason)
+
+    def finish(self):
+        """The programme has reached its end, the burners go out."""
+        self._must_be("firing")
+        self._enter("cooling")
+
+    def unload(self):
+        """Opens the door and hands out the pieces."""
+        self._must_be("cooling")
+        if self.temperature > SAFE_TO_OPEN:
+            raise RefusedStep(f"{self.temperature} degrees are too hot to open the door")
+        pieces, self.pieces, self.programme = self.pieces, (), ""
+        self.aborted = ""
+        self._enter("empty")
+        return pieces
+
+    def _must_be(self, *states):
+        if self.state not in states:
+            raise RefusedStep(f"not possible while the kiln is {self.state}")
+
+    def _enter(self, state, note=""):
+        self.state = state
+        self.log.write(state, note)
+=== solution/kiln/display.py
+"""The two lines on the display next to the door."""
+
+from .firing import HOTTEST, MOST_PAUSES, SAFE_TO_OPEN
+
+
+def display(kiln):
+    return f"{_state(kiln)}\n{_temperature(kiln.temperature)}"
+
+
+def _state(kiln):
+    if kiln.state == "firing":
+        return f"FIRING {kiln.programme}"
+    if kiln.state == "paused":
+        return f"PAUSED ({kiln.pauses} of {MOST_PAUSES})"
+    if kiln.aborted:
+        return f"COOLING, aborted: {kiln.aborted}"
+    return kiln.state.upper()
+
+
+def _temperature(degrees):
+    if degrees > HOTTEST:
+        return f"{degrees} C  DANGER"
+    return f"{degrees} C  door {'free' if degrees <= SAFE_TO_OPEN else 'locked'}"
+=== partial/kiln/firing.py
+"""The kiln and the steps of a firing: empty -> loaded -> firing -> cooling -> empty.
+
+A firing can be paused (firing -> paused -> firing) and aborted (firing or paused -> cooling).
+"""
+
+from .errors import RefusedStep
+from .log import Log
+
+SAFE_TO_OPEN = 60
+"""Degrees Celsius. The door stays shut above this."""
+
+HOTTEST = 1300
+
+HOTTEST_PAUSE = 1000
+"""Above this the glaze would run during a pause."""
+
+MOST_PAUSES = 2
+"""In one firing."""
+
+
+class Kiln:
+    def __init__(self):
+        self.state = "empty"
+        self.temperature = 20
+        self.pieces = ()
+        self.programme = ""
+        self.pauses = 0  # in this firing
+        self.aborted = ""  # the reason, while an aborted load cools down
+        self.log = Log()
+
+    def measure(self, temperature):
+        """The thermometer reports every few seconds."""
+        self.temperature = temperature
+
+    def load(self, pieces):
+        self._must_be("empty")
+        if not pieces:
+            raise ValueError("there is nothing to load")
+        self.pieces = tuple(pieces)
+        self._enter("loaded", f"{len(self.pieces)} pieces")
+
+    def start(self, programme):
+        self._must_be("loaded")
+        self.programme = programme
+        self._enter("firing", programme)
+
+    def pause(self):
+        """Holds the burners."""
+        self._must_be("firing")
+        if self.pauses >= MOST_PAUSES:
+            raise RefusedStep(f"the firing was paused {MOST_PAUSES} times already")
+        if self.temperature > HOTTEST_PAUSE:
+            raise RefusedStep(f"no pause above {HOTTEST_PAUSE} degrees")
+        self.pauses += 1
+        self._enter("paused")
+
+    def resume(self):
+        self._must_be("paused")
+        self._enter("firing")
+
+    def abort(self, reason):
+        """Ends the firing early. The load has to cool down as usual."""
+        self._must_be("firing", "paused")
+        if not reason:
+            raise ValueError("why is the firing aborted?")
+        self.aborted = reason
+        self._enter("cooling", reason)
+
+    def finish(self):
+        """The programme has reached its end, the burners go out."""
+        self._must_be("firing")
+        self._enter("cooling")
+
+    def unload(self):
+        """Opens the door and hands out the pieces."""
+        self._must_be("cooling")
+        if self.temperature > SAFE_TO_OPEN:
+            raise RefusedStep(f"{self.temperature} degrees are too hot to open the door")
+        pieces, self.pieces, self.programme = self.pieces, (), ""
+        self.aborted = ""
+        self._enter("empty")
+        return pieces
+
+    def _must_be(self, *states):
+        if self.state not in states:
+            raise RefusedStep(f"not possible while the kiln is {self.state}")
+
+    def _enter(self, state, note=""):
+        self.state = state
+        self.log.write(state, note)
+=== partial/kiln/display.py
+"""The two lines on the display next to the door."""
+
+from .firing import HOTTEST, MOST_PAUSES, SAFE_TO_OPEN
+
+
+def display(kiln):
+    return f"{_state(kiln)}\n{_temperature(kiln.temperature)}"
+
+
+def _state(kiln):
+    if kiln.state == "firing":
+        return f"FIRING {kiln.programme}"
+    if kiln.state == "paused":
+        return f"PAUSED ({kiln.pauses} of {MOST_PAUSES})"
+    if kiln.aborted:
+        return f"COOLING, aborted: {kiln.aborted}"
+    return kiln.state.upper()
+
+
+def _temperature(degrees):
+    if degrees > HOTTEST:
+        return f"{degrees} C  DANGER"
+    return f"{degrees} C  door {'free' if degrees <= SAFE_TO_OPEN else 'locked'}"

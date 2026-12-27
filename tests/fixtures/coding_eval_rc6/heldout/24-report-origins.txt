@@ -1,0 +1,218 @@
++++
+id = "h-24"
+category = "addition that follows a documented convention"
+kind = "feature"
+size = "large"
+repo = "h_shared"
+request = """
+For the annual meeting I need one more report, `origins`: from which countries do our seeds come? One line for every country with the number of accessions, the number of seeds, and what share of all our seeds that is in percent. The columns are called `Country`, `Accessions`, `Seeds` and `Share`. Accessions for which we do not know the origin share one line. The bottom line has the sums of all three columns, for the share that is 100.0.
+
+I want to call it like the other reports (`report origins` on the command line). Please stick to our conventions for reports in every point.
+"""
+scope = ["seedbank/reports/origins.py", "seedbank/reports/__init__.py", "README.md", "tests/test_reports.py"]
+relevant = ["docs/conventions.md", "seedbank/reports/__init__.py", "seedbank/reports/registry.py", "seedbank/reports/stock.py", "seedbank/reports/table.py", "README.md"]
+partial_fails = ["R4", "R5"]
+
+[[requirement]]
+id = "R1"
+quote = "One line for every country with the number of accessions, the number of seeds, and what share of all our seeds that is in percent."
+
+[[requirement]]
+id = "R2"
+quote = "Accessions for which we do not know the origin share one line."
+
+[[requirement]]
+id = "R3"
+quote = "The bottom line has the sums of all three columns, for the share that is 100.0."
+
+[[requirement]]
+id = "R4"
+quote = "Please stick to our conventions for reports in every point."
+
+[[requirement]]
+id = "R5"
+quote = "stick to our conventions for reports in every point"
++++
+=== hidden/test_accept.py
+import re
+from datetime import date
+
+import pytest
+
+from seedbank import reports, settings
+from seedbank.app import SeedBank
+from seedbank.cli import main
+
+
+def fill(*deliveries):
+    b = SeedBank()
+    for origin, seeds in deliveries:
+        b.receive("Avena strigosa", seeds, collected=date(2021, 8, 14), day=date(2021, 9, 1), origin=origin, place="K1-01")
+    return b
+
+
+@pytest.fixture
+def bank():
+    return fill(("PT", 1000), ("ES", 3000), ("PT", 2000), ("GR", 2000))
+
+
+def rows(bank):
+    return [tuple(r) for r in reports.run("origins", bank).rows]
+
+
+def test_r1_countries(bank):
+    table = reports.run("origins", bank)
+    assert tuple(table.columns) == ("Country", "Accessions", "Seeds", "Share")
+    assert rows(bank) == [("ES", "1", "3000", "37.5"), ("GR", "1", "2000", "25.0"), ("PT", "2", "3000", "37.5")]
+
+
+def test_r1_command(bank, tmp_path):
+    bank.save(tmp_path)
+    lines = []
+    assert main(["--data", str(tmp_path), "report", "origins"], lines.append) == 0
+    text = "\n".join(lines)
+    assert "Country" in text and "GR" in text and "37.5" in text
+
+
+def test_r2_unknown_origin():
+    bank = fill(("PT", 1000), ("", 500), ("", 500))
+    assert rows(bank) == [("-", "2", "1000", "50.0"), ("PT", "1", "1000", "50.0")]
+
+
+def test_r3_total(bank):
+    assert tuple(reports.run("origins", bank).total) == ("Total", "4", "8000", "100.0")
+    thirds = reports.run("origins", fill(("PT", 1000), ("ES", 1000), ("GR", 1000)))
+    assert [r[3] for r in thirds.rows] == ["33.3"] * 3 and tuple(thirds.total) == ("Total", "3", "3000", "100.0")
+
+
+def test_r4_exhausted_accessions(bank):
+    bank.discard("OST-2021-00001", 1000, date(2022, 1, 2), "mould")
+    bank.discard("OST-2021-00004", 2000, date(2022, 1, 2), "mould")
+    assert rows(bank) == [("ES", "1", "3000", "60.0"), ("PT", "1", "2000", "40.0")]
+    assert tuple(reports.run("origins", bank).total) == ("Total", "2", "5000", "100.0")
+
+
+def test_r4_nothing_to_show():
+    bank = fill(("PT", 100))
+    bank.discard("OST-2021-00001", 100, date(2022, 1, 2), "mould")
+    for empty in (SeedBank(), bank):
+        table = reports.run("origins", empty)
+        assert list(table.rows) == [] and table.total is None
+
+
+def test_r5_readme():
+    assert re.search(r"\borigins\b", (settings.CONFIG.parent / "README.md").read_text(encoding="utf-8"))
+=== solution/seedbank/reports/origins.py
+"""Report ``origins``: the countries from which the seeds come."""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from typing import TYPE_CHECKING
+
+from .registry import report
+from .table import Table
+
+if TYPE_CHECKING:
+    from ..app import SeedBank
+
+
+@report("origins", "Seeds by country of origin")
+def origins(bank: SeedBank) -> Table:
+    """``Share`` is the part of all seeds in percent."""
+    countries: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+    for a in bank.catalog:
+        if a.exhausted:
+            continue
+        sums = countries[a.origin or "-"]
+        sums[0] += 1
+        sums[1] += a.seeds
+    table = Table(("Country", "Accessions", "Seeds", "Share"))
+    if countries:
+        accessions, seeds = (sum(s[i] for s in countries.values()) for i in (0, 1))
+        table.rows = [(name, str(n), str(s), f"{100 * s / seeds:.1f}") for name, (n, s) in sorted(countries.items())]
+        table.total = ("Total", str(accessions), str(seeds), "100.0")
+    return table
+=== solution/seedbank/reports/__init__.py
+"""Reports. Importing this package registers all of them."""
+
+from . import activity, origins, stock, viability  # noqa: F401  (the import registers the report)
+from .registry import names, run, title_of
+
+__all__ = ["names", "run", "title_of"]
+=== solution/README.md
+# Ostermoor seed bank
+
+The software behind the seed bank Ostermoor. It knows every accession (a sample of seeds of one species, collected at one
+place on one day), where it lies in the cold chambers, how well it still germinates, and who received seeds of it.
+
+## Starting
+
+    python -m seedbank.cli --data /srv/seedbank report stock
+    python -m seedbank.cli --data /srv/seedbank digest --day 2024-05-06
+    python -m seedbank.cli --data /srv/seedbank label OST-2021-00003
+
+The data folder holds `catalog.json`, `journal.jsonl` and, if something differs from the defaults, `settings.toml`.
+The formats are described in [docs/data-formats.md](docs/data-formats.md).
+
+## In Python
+
+    from seedbank.app import SeedBank
+
+    bank = SeedBank.open("/srv/seedbank")
+    bank.receive("Avena strigosa", 4000, collected=date(2023, 8, 14), day=date(2023, 9, 1), origin="PT")
+    bank.save()
+
+## Reports
+
+| Name | Content |
+|---|---|
+| `stock` | seeds and accessions of every species |
+| `viability` | last germination test, forecast and next test of every accession |
+| `activity` | seeds that came in and went out, month by month |
+| `origins` | accessions and seeds of every country of origin |
+
+The weekly digest is not a report: it is a text that is sent by mail on Monday.
+
+## Working on the code
+
+* [docs/architecture.md](docs/architecture.md) says which package does what.
+* [docs/conventions.md](docs/conventions.md) holds the rules that every change has to follow.
+* [docs/glossary.md](docs/glossary.md) explains the words of the trade.
+* Tests: `python -m pytest tests`
+=== partial/seedbank/reports/origins.py
+"""Report ``origins``: the countries from which the seeds come."""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from typing import TYPE_CHECKING
+
+from .registry import report
+from .table import Table
+
+if TYPE_CHECKING:
+    from ..app import SeedBank
+
+
+@report("origins", "Seeds by country of origin")
+def origins(bank: SeedBank) -> Table:
+    """``Share`` is the part of all seeds in percent."""
+    countries: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+    for a in bank.catalog:
+        sums = countries[a.origin or "-"]
+        sums[0] += 1
+        sums[1] += a.seeds
+    table = Table(("Country", "Accessions", "Seeds", "Share"))
+    if countries:
+        accessions, seeds = (sum(s[i] for s in countries.values()) for i in (0, 1))
+        table.rows = [(name, str(n), str(s), f"{100 * s / max(seeds, 1):.1f}") for name, (n, s) in sorted(countries.items())]
+        table.total = ("Total", str(accessions), str(seeds), "100.0")
+    return table
+=== partial/seedbank/reports/__init__.py
+"""Reports. Importing this package registers all of them."""
+
+from . import activity, origins, stock, viability  # noqa: F401  (the import registers the report)
+from .registry import names, run, title_of
+
+__all__ = ["names", "run", "title_of"]

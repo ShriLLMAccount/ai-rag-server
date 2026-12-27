@@ -3,7 +3,49 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow semantic versioning.
 
-## [Unreleased] — 0.1.0rc5 (coding agent)
+## [Unreleased] — 0.1.0rc6 (requirements and evidence)
+
+Sixth release candidate, built on the exact RC5 commit `fc962ef`. Focus: does the finished change do what the task asked for, and how does anybody know? Evidence and
+limits: `docs/rc6/`. **Not production-ready.**
+
+**Measured with a real local model (gpt-oss 20B) on 17 unseen invented tasks:** RC6 solved 8, RC5 2, a single request to the same model 4; that is not a proof (p = 0.07). RC6 read 25 % fewer tokens than RC5. **6 of 13 results of RC6 whose tests had passed were still wrong**: read every change.
+The strategy *quick* solved 7 of the same tasks with a third of the tokens, *thorough* 7 with 41 % more. Before a correction an earlier version had solved 3 of 17 other tasks, RC5 5. `docs/rc6/CODING_EVALUATION.md`.
+
+### Added
+- **Every point of a task is listed and followed to the end.** Sentences, list entries and acceptance criteria become stored requirements with their own words. No model
+  can drop, reword or fulfil one. You can correct, add, answer, waive or confirm them.
+- **Tests from the task, written before the change** in a request of their own that sees no plan and no change. You approve them next to the words they check; then they run
+  *without* the change, because a test that passes already shows nothing. The author of the change learns about a test only when it fails.
+- **Evidence for each point**, bound to exactly these files and this wording: a test that failed before and passes now, a look-up in the difference, or your own confirmation.
+- **Completion levels** (verified, please look, partly, not verified, failed) decided by the weakest required point instead of "tests passed".
+- **Strategies** quick, standard and thorough, chosen by what can be counted and explained; you can choose another one. Limits and approvals are the same for all.
+- **Diagnosis of failed tests** without a model: broken behaviour, missing name, wrong value, mistake in the test, something missing in the sandbox. A correction that makes things
+  worse, breaks a test of the project or gets no further is taken back.
+- **A failing test from the task has to be confirmed before the program is corrected for it.** The model works out the value once more without seeing what the test expects or what the program returned, and the
+  application compares. Otherwise you are asked to correct the test or to leave it out; then its requirement stays unproven. No approved test changes without you.
+- **If a model says that the task lacks something, you are asked**, instead of the model being pressed until it invents a value.
+- **A test that calls the present program wrongly** (creates something without its values, sets what cannot be set) is compared with the task and the definition before the change, so that the program is not bent to fit it. Lists of definitions now show what a data class is created from. If it has the same fault after that, you are asked to leave it out; its requirement then stays unproven.
+- **If a task is about a failing test**, the request shows the definitions that this test runs through, also in files that share no word with the task. A question that the model has asked already is not answered again.
+- **Before anything runs**, a change that uses a name which nobody defines is sent back once; if it stays, you see a warning. A task that the program fulfils already can end without a change.
+- **Answers in a slightly wrong form are used if their meaning is clear**: a single function instead of the complete file, replacements that come together with a fragment. You see a remark; everything else is sent back as before.
+- **Calls that a server throws away** (llama.cpp with gpt-oss, if the tools are only described in the text) are noticed, and the tools are declared from then on; `native_tools: false` still switches that off.
+- **Other models for single roles**, now also for the tests; the result says whether tests and change come from the same or from related models.
+- Memory keeps your decisions and points that tests showed, counts how often an entry was used, and forgets what belongs to changed files.
+- **Benchmark**: 66 new invented tasks (18 development, 14 validation, 34 held out and frozen) with hidden tests for each single requirement; the runner compares versions,
+  strategies and a single request, and is tested itself. `scripts/context_cost.py`, `scripts/repo_scale.py`.
+
+### Changed
+- Passwords and keys with a type in front of them (`password: str = "..."`) are hidden from models, logs and the index as well, and the secret scanner finds them. RC5 did not.
+- Requests contain only the formats, rules and tools that the step can use; small programs are shown completely, large projects by folders instead of a list of files.
+- A model that repeats itself without end is stopped; what was complete before is used.
+- Migration 0007 is forward-only: make a backup before the upgrade. Runs that RC5 started can be finished; they have no list of requirements. Nothing has to be indexed again.
+
+### Fixed
+- 105 findings of six separate-context reviewers in RC6 itself and its benchmark, 12 of them critical, corrected with regression tests (`docs/rc6/ENGINEERING_REVIEW.md`).
+- Defects that RC5 has as well: a request could be larger than the model's window after several files were read; content could end its own data block; a plan was not tried again with
+  less when the provider refused the length; the tokens of native tools were not counted; every start of the server left two empty folders in the system's temporary directory.
+
+## 0.1.0rc5 (coding agent)
 
 Fifth release candidate, built on the exact RC4 commit `fc3209a`. Focus: a coding agent that works in small steps, stops at every decision, survives a
 restart, and does not call its own work correct. Evidence and limits: `docs/rc5/`. **Not production-ready.**

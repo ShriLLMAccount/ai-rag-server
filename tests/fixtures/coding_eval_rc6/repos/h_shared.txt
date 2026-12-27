@@ -1,0 +1,2597 @@
+=== README.md
+# Ostermoor seed bank
+
+The software behind the seed bank Ostermoor. It knows every accession (a sample of seeds of one species, collected at one
+place on one day), where it lies in the cold chambers, how well it still germinates, and who received seeds of it.
+
+## Starting
+
+    python -m seedbank.cli --data /srv/seedbank report stock
+    python -m seedbank.cli --data /srv/seedbank digest --day 2024-05-06
+    python -m seedbank.cli --data /srv/seedbank label OST-2021-00003
+
+The data folder holds `catalog.json`, `journal.jsonl` and, if something differs from the defaults, `settings.toml`.
+The formats are described in [docs/data-formats.md](docs/data-formats.md).
+
+## In Python
+
+    from seedbank.app import SeedBank
+
+    bank = SeedBank.open("/srv/seedbank")
+    bank.receive("Avena strigosa", 4000, collected=date(2023, 8, 14), day=date(2023, 9, 1), origin="PT")
+    bank.save()
+
+## Reports
+
+| Name | Content |
+|---|---|
+| `stock` | seeds and accessions of every species |
+| `viability` | last germination test, forecast and next test of every accession |
+| `activity` | seeds that came in and went out, month by month |
+
+The weekly digest is not a report: it is a text that is sent by mail on Monday.
+
+## Working on the code
+
+* [docs/architecture.md](docs/architecture.md) says which package does what.
+* [docs/conventions.md](docs/conventions.md) holds the rules that every change has to follow.
+* [docs/glossary.md](docs/glossary.md) explains the words of the trade.
+* Tests: `python -m pytest tests`
+=== pyproject.toml
+[project]
+name = "ostermoor-seedbank"
+version = "3.4.0"
+description = "Accessions, storage, germination tests and seed requests of the seed bank Ostermoor"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.scripts]
+seedbank = "seedbank.cli:main"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+=== config/chambers.json
+{
+  "chambers": [
+    {"code": "K1", "name": "Active collection", "temperature": 5.0, "max_humidity": 35.0, "shelves": 24, "shelf_grams": 4000},
+    {"code": "K2", "name": "Deep freeze", "temperature": -20.0, "max_humidity": 30.0, "shelves": 40, "shelf_grams": 2500},
+    {"code": "T1", "name": "Drying room", "temperature": 15.0, "max_humidity": 20.0, "shelves": 6, "shelf_grams": 9000}
+  ]
+}
+=== config/default.toml
+# Defaults of the seed bank. A file settings.toml in the data folder may replace single values.
+
+[bank]
+name = "Seed bank Ostermoor"
+prefix = "OST"                  # first part of the accession numbers
+country = "DE"
+
+[viability]
+minimum_percent = 80.0          # an accession that germinates worse has to be regenerated
+retest_months = 60              # time between two germination tests
+retest_months_cold = 120        # the same for accessions in a deep-freeze chamber
+sample_size = 50                # seeds that are sown for one test
+
+[requests]
+max_items = 10                  # accessions in one request
+max_seeds = 200                 # seeds of one accession for a research institute
+
+[storage]
+max_fill_percent = 90.0         # a chamber counts as full above this
+
+[duplicates]
+sites = ["NRD", "ALP"]          # partner seed banks that keep safety duplicates
+seeds = 300                     # size of one safety duplicate
+=== config/labels.ini
+; Texts of the labels. {fields} are filled in by seedbank/exchange/labels.py, lines longer than "width" are cut.
+
+[shelf]
+width = 36
+text =
+    {number}
+    {taxon}
+    {amount}
+    {place}  next test {next_test}
+
+[packet]
+width = 40
+text =
+    {bank}
+    {number}  {taxon}
+    collected {collected}, origin {origin}
+
+[box]
+width = 24
+text =
+    {number}
+    {short_taxon}
+=== config/species.json
+{
+  "Avena strigosa": {"family": "Poaceae", "common": "black oat", "thousand_seed_weight": 18.0, "half_life_months": 240},
+  "Hordeum vulgare": {"family": "Poaceae", "common": "barley", "thousand_seed_weight": 45.0, "half_life_months": 300},
+  "Secale cereale": {"family": "Poaceae", "common": "rye", "thousand_seed_weight": 32.0, "half_life_months": 120},
+  "Lens culinaris": {"family": "Fabaceae", "common": "lentil", "thousand_seed_weight": 40.0, "half_life_months": 360},
+  "Vicia faba": {"family": "Fabaceae", "common": "field bean", "thousand_seed_weight": 520.0, "half_life_months": 360},
+  "Lactuca sativa": {"family": "Asteraceae", "common": "lettuce", "thousand_seed_weight": 1.2, "half_life_months": 60},
+  "Arnica montana": {"family": "Asteraceae", "common": "arnica", "thousand_seed_weight": 1.3, "half_life_months": 36},
+  "Allium cepa": {"family": "Amaryllidaceae", "common": "onion", "thousand_seed_weight": 3.6, "half_life_months": 48}
+}
+=== docs/architecture.md
+# Architecture
+
+`seedbank.app.SeedBank` holds everything that belongs together: settings, catalogue, journal, chambers and the table of
+species. Most functions take this object as their argument `bank`. There is no global state.
+
+| Package | Task |
+|---|---|
+| `seedbank.core` | what an accession is; numbers, dates, amounts, names of species |
+| `seedbank.store` | catalogue (the present state) and journal (how it came about), both in memory and as files |
+| `seedbank.storage` | chambers, places on the shelves, climate alarms |
+| `seedbank.viability` | germination tests, their schedule, the forecast, regeneration |
+| `seedbank.requests` | seed requests: check, allocation, dispatch |
+| `seedbank.exchange` | everything that goes to or comes from outside: CSV deliveries, passport files, labels, safety duplicates |
+| `seedbank.reports` | tables and the weekly digest |
+
+## The way of a seed request
+
+1. `requests.policy.check` lists the objections. One objection is enough to refuse the whole request.
+2. `requests.allocation.allocate` decides how many seeds of every accession are granted. The granted seeds are reserved.
+   The requester gets a letter with the granted numbers.
+3. `requests.dispatch.dispatch` packs what was granted, books it in the journal and lifts the reservation.
+
+## Stock
+
+`Accession.seeds` is only changed by the journal (`Journal.deposit`, `Journal.withdraw`), so that catalogue and journal always
+agree. `RESERVE_SEEDS` in `seedbank.core.amounts` is the number of seeds that never leaves the house.
+
+## Forecast
+
+`viability.forecast` computes the expected germination from the last test and the half-life of the species.
+`viability.decay_table` is the method that was used until 2021. It is kept because the yearly statements up to 2021 must stay
+reproducible (`method="table"` in the viability report); its numbers must not change any more.
+=== docs/conventions.md
+# Conventions
+
+## General
+
+* An accession is named by its number in every public function. Numbers are cleaned with `identifiers.normalise` where they
+  come in, so that ` ost-2021-3 ` and `OST-2021-00003` mean the same.
+* Days are `datetime.date`. No function asks the clock; the day is always an argument.
+* Accessions cannot be changed. A change is `dataclasses.replace` followed by `catalog.update`.
+* Errors are subclasses of `SeedBankError` (`seedbank/errors.py`).
+* A value that does not exist is shown as `-` in tables, labels and texts. In passport files the line is left out.
+
+## Settings
+
+* Every setting stands in `config/default.toml` with a short comment and in the matching class in `seedbank/settings.py`,
+  with the same default.
+* A value outside its limits (`seedbank/limits.py`) is refused with `SettingsError` when the settings are read, not when they
+  are used.
+
+## Reports
+
+* Every report is a module of its own in `seedbank/reports/` with one function that carries the decorator
+  `@report(name, title)`. It takes the seed bank and, if needed, keyword arguments with defaults, and returns a `Table`.
+* `seedbank/reports/__init__.py` imports the module, otherwise nobody can find the report.
+* All cells are text. Whole numbers are written without separators, percentages with one decimal and without a sign (`12.5`).
+* Exhausted accessions (no seeds left) are not part of a report. The journal is the only place where they still count.
+* The rows are sorted by the first column.
+* Columns that can be added up get a total in `Table.total`; its first cell is `Total`, cells of other columns are empty texts.
+  A report without rows has no total (`None`).
+* The list of reports in `README.md` names every report.
+=== docs/data-formats.md
+# Data formats
+
+## catalog.json
+
+    {"version": 3, "accessions": [{"number": "OST-2021-00003", "taxon": "Avena strigosa", "seeds": 3800, ...}]}
+
+Older versions are brought up to date by `seedbank/store/migrations.py` while reading:
+
+| Version | Until | What was different |
+|---|---|---|
+| 1 | 2016 | genus and species in two fields, amount in `count` |
+| 2 | 2020 | places written as `K1/3` |
+| 3 | today | |
+
+Fields with their default value may be missing.
+
+## journal.jsonl
+
+One JSON object in every line, oldest first:
+
+    {"day": "2024-02-01", "number": "OST-2021-00003", "seeds": -200, "reason": "request R-118"}
+
+`seeds` is negative for seeds that went out. Lines are never changed afterwards.
+
+## Deliveries (CSV)
+
+Collectors send a CSV file with the columns `taxon`, `collected`, `origin` and one of `seeds` or `grams`. Decimal commas are
+accepted. A line with a mistake is reported with its number and skipped, the others are taken.
+
+## Passport files
+
+The exchange format between seed banks: blocks of `FIELD: value` lines, one block for every accession, blocks separated by an
+empty line. Fields: `NUMBER`, `TAXON`, `ORIGIN`, `COLLECTED`, `SEEDS`, `LASTTEST`, `NEXTTEST`, `HOLDER`. A field without a value
+is left out.
+=== docs/glossary.md
+# Glossary
+
+**Accession** — a sample of seeds of one species that was collected at one place on one day. It gets a number for life.
+
+**Chamber** — a cold room. Chambers at -15 °C or below are called deep freeze.
+
+**Germination test** — a number of seeds is sown on moist paper; the share that germinates is the viability.
+
+**Half-life** — the time in which the viability of a species falls to one half.
+
+**Passport** — the facts about an accession that travel with it: species, origin, day of collection.
+
+**Quarantine** — an accession that may carry a disease. It stays in the house until the laboratory gives it free.
+
+**Regeneration** — growing plants from old seeds in order to harvest fresh ones.
+
+**Reserve** — the number of seeds that is never given away, so that a regeneration is always possible.
+
+**Reservation** — seeds that are promised to a requester, but have not been sent yet.
+
+**Safety duplicate** — a part of an accession that is kept at a partner seed bank, called a site.
+
+**Thousand seed weight** — the weight of 1000 seeds in grams; used to convert weight into numbers.
+=== seedbank/__init__.py
+"""The software of the seed bank Ostermoor."""
+
+__version__ = "3.4.0"
+=== seedbank/app.py
+"""The seed bank as one object: everything the other parts need, and the steps of daily work."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import date
+from pathlib import Path
+
+from . import settings as settings_module
+from .core import identifiers
+from .core.accession import Accession, GerminationTest
+from .core.amounts import grams_from_seeds
+from .core.taxa import SpeciesInfo, clean_name, info_for, load_species
+from .errors import RequestRefused, SeedBankError
+from .requests import allocation, dispatch, policy
+from .requests.model import SeedRequest
+from .storage import placement
+from .storage.chambers import Chamber, load_chambers
+from .store.catalog import Catalog
+from .store.journal import Journal
+from .viability import germination
+
+
+class SeedBank:
+    def __init__(self, settings: settings_module.Settings | None = None, catalog: Catalog | None = None) -> None:
+        self.settings = settings or settings_module.load()
+        self.catalog = catalog if catalog is not None else Catalog()
+        self.journal = Journal(self.catalog)
+        self.chambers: dict[str, Chamber] = load_chambers(settings_module.CONFIG / "chambers.json")
+        self.species: dict[str, SpeciesInfo] = load_species(settings_module.CONFIG / "species.json")
+
+    # -- files -------------------------------------------------------------------------------------------------------
+    @classmethod
+    def open(cls, folder: Path | str) -> SeedBank:
+        """The seed bank in a data folder. Missing files mean an empty catalogue and journal."""
+        folder = Path(folder)
+        settings = settings_module.load(folder / "settings.toml")
+        catalog = Catalog.load(folder / "catalog.json") if (folder / "catalog.json").exists() else Catalog()
+        bank = cls(settings, catalog)
+        if (folder / "journal.jsonl").exists():
+            bank.journal.load(folder / "journal.jsonl")
+        return bank
+
+    def save(self, folder: Path | str) -> None:
+        folder = Path(folder)
+        folder.mkdir(parents=True, exist_ok=True)
+        self.catalog.save(folder / "catalog.json")
+        self.journal.save(folder / "journal.jsonl")
+
+    # -- questions ---------------------------------------------------------------------------------------------------
+    def info(self, accession: Accession) -> SpeciesInfo:
+        return info_for(self.species, accession.taxon)
+
+    def chamber_of(self, accession: Accession) -> Chamber | None:
+        """The chamber in which the accession lies; ``None`` if it has no place yet."""
+        if not accession.place:
+            return None
+        return self.chambers.get(placement.split_place(accession.place)[0])
+
+    def seeds_of(self, taxon: str) -> int:
+        """All seeds of a species, over all its accessions."""
+        return sum(a.seeds for a in self.catalog.by_taxon(clean_name(taxon)))
+
+    # -- daily work --------------------------------------------------------------------------------------------------
+    def receive(self, taxon: str, seeds: int, *, collected: date, day: date, origin: str = "", place: str | None = None) -> Accession:
+        """A new accession. Without ``place`` the seeds are put where there is room; an empty text leaves them without a place."""
+        if seeds <= 0:
+            raise SeedBankError("a delivery needs at least one seed")
+        taxon = clean_name(taxon)
+        number = identifiers.next_number(self.catalog.numbers(), self.settings.bank.prefix, day.year)
+        if place is None:
+            place = placement.choose_place(self, grams_from_seeds(seeds, info_for(self.species, taxon).thousand_seed_weight))
+        self.catalog.add(Accession(number, taxon, 0, collected, origin=origin.strip().upper(), place=place))
+        self.journal.deposit(number, seeds, "delivery", day)
+        return self.catalog.get(number)
+
+    def record_test(self, number: str, germinated: int, day: date) -> GerminationTest:
+        """The result of a germination test; the sown seeds leave the stock."""
+        return germination.record_test(self, number, germinated, day)
+
+    def set_status(self, number: str, status: str) -> None:
+        self.catalog.update(replace(self.catalog.get(number), status=status))
+
+    def discard(self, number: str, seeds: int, day: date, why: str) -> None:
+        """Seeds that are thrown away, for example because of mould."""
+        self.journal.withdraw(number, seeds, f"discarded: {why}", day)
+
+    # -- seed requests -----------------------------------------------------------------------------------------------
+    def approve(self, request: SeedRequest) -> list[allocation.Allocation]:
+        """Checks the request, grants and reserves the seeds. Raises :class:`RequestRefused` if there are objections."""
+        if objections := policy.check(request, self):
+            request.state = "refused"
+            raise RequestRefused(request.id, objections)
+        request.allocations = allocation.allocate(request, self)
+        allocation.reserve(self, request.allocations)
+        request.state = "approved"
+        return request.allocations
+
+    def send(self, request: SeedRequest, day: date) -> list[dispatch.Packet]:
+        """Packs an approved request and books what goes out."""
+        return dispatch.dispatch(request, self, day)
+=== seedbank/cli.py
+"""Command line: ``python -m seedbank.cli --data FOLDER COMMAND``."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from collections.abc import Callable
+from pathlib import Path
+
+from . import reports
+from .app import SeedBank
+from .core.dates import parse_day
+from .errors import SeedBankError
+from .exchange import csv_import, labels
+from .reports.digest import digest
+from .viability import schedule
+
+
+def main(argv: list[str] | None = None, out: Callable[[str], None] = print) -> int:
+    args = _parser().parse_args(argv)
+    try:
+        bank = SeedBank.open(args.data)
+        return args.run(bank, args, out)
+    except SeedBankError as exc:
+        out(f"error: {exc}")
+        return 1
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="seedbank")
+    parser.add_argument("--data", required=True, help="the data folder")
+    commands = parser.add_subparsers(required=True)
+
+    p = commands.add_parser("report", help="print a report")
+    p.add_argument("name", choices=reports.names())
+    p.set_defaults(run=_report)
+
+    p = commands.add_parser("digest", help="the weekly digest")
+    p.add_argument("--day", type=parse_day, required=True)
+    p.set_defaults(run=_digest)
+
+    p = commands.add_parser("retests", help="accessions whose germination test is due")
+    p.add_argument("--day", type=parse_day, required=True)
+    p.set_defaults(run=_retests)
+
+    p = commands.add_parser("label", help="print the label of an accession")
+    p.add_argument("number")
+    p.add_argument("--layout", default="shelf", choices=labels.layouts())
+    p.set_defaults(run=_label)
+
+    p = commands.add_parser("import", help="take the deliveries of a CSV file")
+    p.add_argument("file", type=Path)
+    p.add_argument("--day", type=parse_day, required=True)
+    p.set_defaults(run=_import)
+    return parser
+
+
+def _report(bank: SeedBank, args: argparse.Namespace, out: Callable[[str], None]) -> int:
+    out(reports.run(args.name, bank).render())
+    return 0
+
+
+def _digest(bank: SeedBank, args: argparse.Namespace, out: Callable[[str], None]) -> int:
+    out(digest(bank, args.day))
+    return 0
+
+
+def _retests(bank: SeedBank, args: argparse.Namespace, out: Callable[[str], None]) -> int:
+    for item in schedule.due(bank, args.day):
+        out(f"{item.number} {item.day.isoformat()}")
+    return 0
+
+
+def _label(bank: SeedBank, args: argparse.Namespace, out: Callable[[str], None]) -> int:
+    out(labels.label(bank, args.number, args.layout))
+    return 0
+
+
+def _import(bank: SeedBank, args: argparse.Namespace, out: Callable[[str], None]) -> int:
+    result = csv_import.take_deliveries(bank, args.file.read_text(encoding="utf-8"), args.day)
+    for number in result.numbers:
+        out(f"new: {number}")
+    for problem in result.problems:
+        out(f"line {problem.line}: {problem.text}")
+    bank.save(args.data)
+    return 1 if result.problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+=== seedbank/core/__init__.py
+"""What an accession is, and the small rules around it."""
+=== seedbank/core/accession.py
+"""The accession: a sample of seeds of one species."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date
+from typing import Any
+
+STATUSES = ("active", "quarantine")
+
+
+@dataclass(frozen=True)
+class GerminationTest:
+    """``germinated`` of ``sown`` seeds germinated in the test of ``day``."""
+
+    day: date
+    sown: int
+    germinated: int
+
+    @property
+    def percent(self) -> float:
+        return 100 * self.germinated / self.sown
+
+
+@dataclass(frozen=True)
+class Accession:
+    number: str
+    taxon: str
+    seeds: int
+    collected: date
+    origin: str = ""  # country code, two capital letters; empty if unknown
+    status: str = "active"
+    place: str = ""  # "K1-03": chamber and shelf; empty before the seeds are put away
+    reserved: int = 0  # promised to requesters, still in the house
+    tests: tuple[GerminationTest, ...] = ()
+    duplicates: tuple[str, ...] = ()  # sites that hold a safety duplicate
+
+    def __post_init__(self) -> None:
+        if self.status not in STATUSES:
+            raise ValueError(f"unknown status {self.status!r}")
+        if self.seeds < 0 or self.reserved < 0:
+            raise ValueError("seeds cannot be negative")
+
+    @property
+    def exhausted(self) -> bool:
+        return self.seeds == 0
+
+    @property
+    def last_test(self) -> GerminationTest | None:
+        return max(self.tests, key=lambda t: t.day, default=None)
+
+    def to_dict(self) -> dict[str, Any]:
+        data: dict[str, Any] = {"number": self.number, "taxon": self.taxon, "seeds": self.seeds, "collected": self.collected.isoformat()}
+        for key in ("origin", "place", "reserved"):
+            if value := getattr(self, key):
+                data[key] = value
+        if self.status != "active":
+            data["status"] = self.status
+        if self.tests:
+            data["tests"] = [{"day": t.day.isoformat(), "sown": t.sown, "germinated": t.germinated} for t in self.tests]
+        if self.duplicates:
+            data["duplicates"] = list(self.duplicates)
+        return data
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Accession:
+        tests = tuple(GerminationTest(date.fromisoformat(t["day"]), t["sown"], t["germinated"]) for t in data.get("tests", ()))
+        return cls(
+            number=data["number"],
+            taxon=data["taxon"],
+            seeds=data["seeds"],
+            collected=date.fromisoformat(data["collected"]),
+            origin=data.get("origin", ""),
+            status=data.get("status", "active"),
+            place=data.get("place", ""),
+            reserved=data.get("reserved", 0),
+            tests=tests,
+            duplicates=tuple(data.get("duplicates", ())),
+        )
+=== seedbank/core/amounts.py
+"""Numbers of seeds and their weight."""
+
+from __future__ import annotations
+
+from .accession import Accession
+
+RESERVE_SEEDS = 500
+"""Seeds of every accession that never leave the house, so that it can always be regenerated."""
+
+
+def grams_from_seeds(seeds: int, thousand_seed_weight: float) -> float:
+    return seeds * thousand_seed_weight / 1000
+
+
+def seeds_from_grams(grams: float, thousand_seed_weight: float) -> int:
+    """Whole seeds; a started seed does not count."""
+    if thousand_seed_weight <= 0:
+        raise ValueError("the thousand seed weight must be positive")
+    return int(grams * 1000 / thousand_seed_weight + 1e-9)
+
+
+def free_seeds(accession: Accession) -> int:
+    """How many seeds may be given away: neither reserved nor part of the reserve."""
+    return max(0, accession.seeds - accession.reserved - RESERVE_SEEDS)
+
+
+def is_low(accession: Accession) -> bool:
+    """Whether the reserve is touched."""
+    return accession.seeds < RESERVE_SEEDS
+
+
+def describe(seeds: int, thousand_seed_weight: float) -> str:
+    """``1200 seeds (21.6 g)``"""
+    word = "seed" if seeds == 1 else "seeds"
+    return f"{seeds} {word} ({grams_from_seeds(seeds, thousand_seed_weight):.1f} g)"
+=== seedbank/core/dates.py
+"""Calculating with days and months."""
+
+from __future__ import annotations
+
+import calendar
+from datetime import date
+
+
+def parse_day(text: str) -> date:
+    """``2024-05-06`` or, as in the letters of the collectors, ``6.5.2024``."""
+    text = text.strip()
+    if "." in text:
+        day, month, year = text.split(".")
+        return date(int(year), int(month), int(day))
+    return date.fromisoformat(text)
+
+
+def add_months(day: date, months: int) -> date:
+    """The same day ``months`` later; the last day of the month if that day does not exist there."""
+    index = day.year * 12 + day.month - 1 + months
+    year, month = divmod(index, 12)
+    last = calendar.monthrange(year, month + 1)[1]
+    return date(year, month + 1, min(day.day, last))
+
+
+def months_between(start: date, end: date) -> int:
+    """Whole months from ``start`` to ``end``; negative if ``end`` comes first."""
+    if end < start:
+        return -months_between(end, start)
+    months = (end.year - start.year) * 12 + end.month - start.month
+    return months - (add_months(start, months) > end)
+
+
+def month_key(day: date) -> str:
+    """``2024-05``; sorts like the calendar."""
+    return f"{day.year:04d}-{day.month:02d}"
+=== seedbank/core/identifiers.py
+"""Accession numbers: ``OST-2021-00003`` (prefix of the seed bank, year, serial number within the year)."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable
+from typing import NamedTuple
+
+from ..errors import InvalidNumber
+
+_PATTERN = re.compile(r"([A-Z]{3})-(\d{4})-(\d{1,5})")
+
+
+class AccessionNumber(NamedTuple):
+    prefix: str
+    year: int
+    serial: int
+
+    def __str__(self) -> str:
+        return f"{self.prefix}-{self.year:04d}-{self.serial:05d}"
+
+
+def parse(text: str) -> AccessionNumber:
+    """Accepts small letters, blanks around the number and a serial number without leading zeros."""
+    match = _PATTERN.fullmatch(text.strip().upper())
+    if not match or int(match[3]) == 0:
+        raise InvalidNumber(f"not an accession number: {text!r}")
+    return AccessionNumber(match[1], int(match[2]), int(match[3]))
+
+
+def normalise(text: str) -> str:
+    """The number in its normal spelling."""
+    return str(parse(text))
+
+
+def next_number(existing: Iterable[str], prefix: str, year: int) -> str:
+    """The first number of the year after the highest one that was given out."""
+    used = [n.serial for n in map(parse, existing) if n.prefix == prefix and n.year == year]
+    return str(AccessionNumber(prefix, year, max(used, default=0) + 1))
+=== seedbank/core/taxa.py
+"""Names of species and what is known about them."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from pathlib import Path
+
+DEFAULT_WEIGHT = 5.0
+DEFAULT_HALF_LIFE = 120
+
+
+@dataclass(frozen=True)
+class SpeciesInfo:
+    family: str
+    common: str
+    thousand_seed_weight: float  # grams
+    half_life_months: int
+
+
+def load_species(path: Path) -> dict[str, SpeciesInfo]:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    return {name: SpeciesInfo(**values) for name, values in data.items()}
+
+
+def clean_name(text: str) -> str:
+    """Genus and species without the author: ``avena  strigosa Schreb.`` becomes ``Avena strigosa``."""
+    words = text.split()
+    if len(words) < 2:
+        raise ValueError(f"a species has two names: {text!r}")
+    return f"{words[0].capitalize()} {words[1].lower()}"
+
+
+def short_name(taxon: str) -> str:
+    """``A. strigosa``"""
+    genus, _, species = taxon.partition(" ")
+    return f"{genus[0]}. {species}"
+
+
+def info_for(species: dict[str, SpeciesInfo], taxon: str) -> SpeciesInfo:
+    """The entry of the species. For an unknown one careful guesses."""
+    return species.get(taxon) or SpeciesInfo("", "", DEFAULT_WEIGHT, DEFAULT_HALF_LIFE)
+=== seedbank/errors.py
+"""Everything that can go wrong in the seed bank."""
+
+
+class SeedBankError(Exception):
+    """Base of all errors that a person can do something about."""
+
+
+class SettingsError(SeedBankError):
+    """A settings file holds a value that cannot be used."""
+
+
+class InvalidNumber(SeedBankError, ValueError):
+    """The text is not an accession number."""
+
+
+class UnknownAccession(SeedBankError):
+    def __init__(self, number: str) -> None:
+        super().__init__(f"there is no accession {number}")
+        self.number = number
+
+
+class NotEnoughSeeds(SeedBankError):
+    def __init__(self, number: str, wanted: int, present: int) -> None:
+        super().__init__(f"{number}: {wanted} seeds wanted, {present} present")
+        self.number = number
+        self.wanted = wanted
+        self.present = present
+
+
+class NoRoom(SeedBankError):
+    """No chamber can take the seeds."""
+
+
+class NotAllowed(SeedBankError):
+    """The step is not possible in the present state."""
+
+
+class RequestRefused(SeedBankError):
+    """A seed request that did not pass the check. ``objections`` says why."""
+
+    def __init__(self, request_id: str, objections: list) -> None:
+        super().__init__(f"request {request_id} refused: " + "; ".join(o.text for o in objections))
+        self.objections = list(objections)
+=== seedbank/exchange/__init__.py
+"""What comes from outside and what goes there: deliveries, passports, labels, safety duplicates."""
+=== seedbank/exchange/csv_import.py
+"""Deliveries of collectors as CSV."""
+
+from __future__ import annotations
+
+import csv
+import io
+from dataclasses import dataclass, field
+from datetime import date
+from typing import TYPE_CHECKING
+
+from ..core.amounts import seeds_from_grams
+from ..core.dates import parse_day
+from ..core.taxa import clean_name, info_for
+
+if TYPE_CHECKING:
+    from ..app import SeedBank
+
+
+@dataclass(frozen=True)
+class Delivery:
+    taxon: str
+    seeds: int
+    collected: date
+    origin: str
+
+
+@dataclass(frozen=True)
+class Problem:
+    line: int
+    text: str
+
+
+@dataclass
+class ImportResult:
+    numbers: list[str] = field(default_factory=list)
+    problems: list[Problem] = field(default_factory=list)
+
+
+def take_deliveries(bank: SeedBank, text: str, day: date) -> ImportResult:
+    """Every good line becomes an accession, every bad one a problem."""
+    result = ImportResult()
+    reader = csv.DictReader(io.StringIO(text), skipinitialspace=True)
+    for row in reader:
+        try:
+            delivery = _read_row(row, bank, day)
+        except ValueError as exc:
+            result.problems.append(Problem(reader.line_num, str(exc)))
+            continue
+        accession = bank.receive(delivery.taxon, delivery.seeds, collected=delivery.collected, day=day, origin=delivery.origin)
+        result.numbers.append(accession.number)
+    return result
+
+
+def _read_row(row: dict[str, str | None], bank: SeedBank, day: date) -> Delivery:
+    taxon = clean_name(row.get("taxon") or "")
+    collected = parse_day(row.get("collected") or "")
+    if collected > day:
+        raise ValueError("collected in the future")
+    seeds = _seeds(row, info_for(bank.species, taxon).thousand_seed_weight)
+    if seeds <= 0:
+        raise ValueError("no seeds")
+    origin = (row.get("origin") or "").strip()
+    if origin and not (len(origin) == 2 and origin.isalpha()):
+        raise ValueError(f"not a country code: {origin!r}")
+    return Delivery(taxon, seeds, collected, origin)
+
+
+def _seeds(row: dict[str, str | None], weight: float) -> int:
+    """The number of seeds, or the weight in grams if they were not counted."""
+    if counted := (row.get("seeds") or "").strip():
+        return int(counted)
+    if weighed := (row.get("grams") or "").strip():
+        return seeds_from_grams(float(weighed.replace(",", ".")), weight)
+    return 0
+=== seedbank/exchange/duplicates.py
+"""Safety duplicates: a part of every accession is kept at a partner seed bank."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import date
+from typing import TYPE_CHECKING
+
+from ..core.accession import Accession
+from ..core.amounts import free_seeds
+from ..errors import NotAllowed, SeedBankError
+from . import passport
+
+if TYPE_CHECKING:
+    from ..app import SeedBank
+
+
+def plan(bank: SeedBank, site: str) -> list[str]:
+    """The accessions that can be sent to ``site`` now: not there yet, and with enough seeds to spare."""
+    _check_site(bank, site)
+    return [a.number for a in bank.catalog if site not in a.duplicates and _obstacle(bank, a) is None]
+
+
+def send_duplicate(bank: SeedBank, number: str, site: str, day: date) -> str:
+    """Books a duplicate as sent and returns the passport that travels with it."""
+    _check_site(bank, site)
+    accession = bank.catalog.get(number)
+    if site in accession.duplicates:
+        raise NotAllowed(f"{accession.number} has a duplicate at {site} already")
+    if obstacle := _obstacle(bank, accession):
+        raise NotAllowed(f"{accession.number} {obstacle}")
+    bank.journal.withdraw(accession.number, bank.settings.duplicates.seeds, f"duplicate for {site}", day)
+    accession = bank.catalog.get(number)
+    bank.catalog.update(replace(accession, duplicates=(*accession.duplicates, site)))
+    return passport.write(bank, [accession.number])
+
+
+def _obstacle(bank: SeedBank, accession: Accession) -> str | None:
+    """Why no seeds of the accession can be sent to a partner."""
+    if accession.status == "quarantine":
+        return "is in quarantine"
+    if free_seeds(accession) < bank.settings.duplicates.seeds:
+        return "has too few seeds"
+    return None
+
+
+def _check_site(bank: SeedBank, site: str) -> None:
+    if site not in bank.settings.duplicates.sites:
+        raise SeedBankError(f"{site!r} is no partner site")
+=== seedbank/exchange/labels.py
+"""Texts of the labels, laid out by ``config/labels.ini``."""
+
+from __future__ import annotations
+
+import configparser
+from typing import TYPE_CHECKING
+
+from ..core.accession import Accession
+from ..core.amounts import describe
+from ..core.taxa import short_name
+from ..errors import SeedBankError
+from ..settings import CONFIG
+from ..viability.schedule import next_test_day
+
+if TYPE_CHECKING:
+    from ..app import SeedBank
+
+
+def layouts() -> list[str]:
+    return _config().sections()
+
+
+def label(bank: SeedBank, number: str, layout: str = "shelf") -> str:
+    """The text of one label, one line below the other."""
+    config = _config()
+    if layout not in config:
+        raise SeedBankError(f"there is no label {layout!r}")
+    values = _values(bank, bank.catalog.get(number))
+    width = config[layout].getint("width")
+    lines = config[layout]["text"].strip().splitlines()
+    return "\n".join(line.format_map(values)[:width].rstrip() for line in lines)
+
+
+def _values(bank: SeedBank, accession: Accession) -> dict[str, str]:
+    return {
+        "number": accession.number,
+        "taxon": accession.taxon,
+        "short_taxon": short_name(accession.taxon),
+        "amount": describe(accession.seeds, bank.info(accession).thousand_seed_weight),
+        "place": accession.place or "-",
+        "origin": accession.origin or "-",
+        "collected": accession.collected.isoformat(),
+        "next_test": next_test_day(accession, bank).isoformat(),
+        "bank": bank.settings.bank.name,
+    }
+
+
+def _config() -> configparser.ConfigParser:
+    config = configparser.ConfigParser(interpolation=None)
+    config.read(CONFIG / "labels.ini", encoding="utf-8")
+    return config
+=== seedbank/exchange/passport.py
+"""Passport files: the facts about accessions in the exchange format between seed banks."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from typing import TYPE_CHECKING
+
+from ..core.accession import Accession
+from ..errors import SeedBankError
+from ..viability.schedule import next_test_day
+
+if TYPE_CHECKING:
+    from ..app import SeedBank
+
+FIELDS = ("NUMBER", "TAXON", "ORIGIN", "COLLECTED", "SEEDS", "LASTTEST", "NEXTTEST", "HOLDER")
+
+
+def write(bank: SeedBank, numbers: Iterable[str]) -> str:
+    """One block for every accession, in the given order."""
+    return "\n".join(_block(bank, bank.catalog.get(number)) for number in numbers)
+
+
+def read(text: str) -> list[dict[str, str]]:
+    """The blocks of a file of another seed bank. Fields that nobody knows are kept."""
+    blocks: list[dict[str, str]] = [{}]
+    for number, line in enumerate(text.splitlines(), 1):
+        if not line.strip():
+            if blocks[-1]:
+                blocks.append({})
+            continue
+        name, colon, value = line.partition(":")
+        if not colon:
+            raise SeedBankError(f"line {number}: no colon")
+        blocks[-1][name.strip().upper()] = value.strip()
+    return [b for b in blocks if b]
+
+
+def _block(bank: SeedBank, accession: Accession) -> str:
+    last = accession.last_test
+    values = {
+        "NUMBER": accession.number,
+        "TAXON": accession.taxon,
+        "ORIGIN": accession.origin,
+        "COLLECTED": accession.collected.isoformat(),
+        "SEEDS": str(accession.seeds),
+        "LASTTEST": f"{last.day.isoformat()} {last.percent:.0f}%" if last else "",
+        "NEXTTEST": next_test_day(accession, bank).isoformat(),
+        "HOLDER": bank.settings.bank.name,
+    }
+    return "".join(f"{name}: {values[name]}\n" for name in FIELDS if values[name])
+=== seedbank/limits.py
+"""Which values a setting may have."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from .errors import SettingsError
+
+# smallest and largest allowed value, both included
+LIMITS: dict[str, tuple[float, float]] = {
+    "viability.minimum_percent": (1, 100),
+    "viability.retest_months": (1, 600),
+    "viability.retest_months_cold": (1, 600),
+    "viability.sample_size": (10, 400),
+    "requests.max_items": (1, 100),
+    "requests.max_seeds": (1, 100_000),
+    "storage.max_fill_percent": (1, 100),
+    "duplicates.seeds": (1, 100_000),
+}
+
+
+def checked(key: str, value: Any, default: Any) -> Any:
+    """``value`` in the type of ``default``. Raises :class:`SettingsError` if it has another type or is outside its limits."""
+    if isinstance(default, tuple):
+        if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+            raise SettingsError(f"{key} must be a list of texts")
+        return tuple(value)
+    if isinstance(default, float) and type(value) is int:
+        value = float(value)
+    if type(value) is not type(default):
+        raise SettingsError(f"{key} must be of type {type(default).__name__}")
+    low, high = LIMITS.get(key, (None, None))
+    if low is not None and not low <= value <= high:
+        raise SettingsError(f"{key} must be between {low} and {high}")
+    return value
+=== seedbank/reports/__init__.py
+"""Reports. Importing this package registers all of them."""
+
+from . import activity, stock, viability  # noqa: F401  (the import registers the report)
+from .registry import names, run, title_of
+
+__all__ = ["names", "run", "title_of"]
+=== seedbank/reports/activity.py
+"""Report ``activity``: what came in and what went out, month by month."""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from datetime import date
+from typing import TYPE_CHECKING
+
+from ..core.dates import month_key
+from .registry import report
+from .table import Table
+
+if TYPE_CHECKING:
+    from ..app import SeedBank
+
+
+@report("activity", "Seeds in and out by month")
+def activity(bank: SeedBank, since: date | None = None, until: date | None = None) -> Table:
+    """Months without an entry are not listed."""
+    months: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+    for entry in bank.journal.entries(since=since, until=until):
+        months[month_key(entry.day)][entry.seeds < 0] += abs(entry.seeds)
+    table = Table(("Month", "In", "Out"))
+    table.rows = [(month, str(came), str(went)) for month, (came, went) in sorted(months.items())]
+    if table.rows:
+        table.total = ("Total", str(sum(m[0] for m in months.values())), str(sum(m[1] for m in months.values())))
+    return table
+=== seedbank/reports/digest.py
+"""The weekly digest: a mail with everything that needs attention."""
+
+from __future__ import annotations
+
+from datetime import date
+from typing import TYPE_CHECKING
+
+from ..viability import regeneration, schedule
+
+if TYPE_CHECKING:
+    from ..app import SeedBank
+
+
+def digest(bank: SeedBank, today: date) -> str:
+    sections = [
+        ("Germination tests", _tests(bank, today)),
+        ("Regeneration needed", _regeneration(bank, today)),
+        ("Soon below the minimum", _outlook(bank, today)),
+        ("Quarantine", _quarantine(bank)),
+    ]
+    parts = [f"{bank.settings.bank.name}, week of {today.isoformat()}"]
+    for title, lines in sections:
+        if lines:
+            parts.append("\n".join([title, *(f"  {line}" for line in lines)]))
+    if len(parts) == 1:
+        parts.append("Nothing to do.")
+    return "\n\n".join(parts)
+
+
+def _tests(bank: SeedBank, today: date) -> list[str]:
+    return [f"{d.number} {d.day.isoformat()}{' overdue' if d.overdue else ''}" for d in schedule.due(bank, today)]
+
+
+def _regeneration(bank: SeedBank, today: date) -> list[str]:
+    lines = []
+    for c in regeneration.candidates(bank, today):
+        reason = f"germination {c.percent:.0f} %" if c.cause == "viability" else "few seeds left"
+        lines.append(f"{c.number} {c.taxon}: {reason}")
+    return lines
+
+
+def _outlook(bank: SeedBank, today: date) -> list[str]:
+    return [f"{o.number} from {o.day.isoformat()}" for o in regeneration.outlook(bank, today)]
+
+
+def _quarantine(bank: SeedBank) -> list[str]:
+    return [a.number for a in bank.catalog if a.status == "quarantine"]
+=== seedbank/reports/registry.py
+"""The list of reports. A report joins it with the decorator :func:`report`."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any
+
+from ..errors import SeedBankError
+from .table import Table
+
+if TYPE_CHECKING:
+    from ..app import SeedBank
+
+_REPORTS: dict[str, tuple[str, Callable[..., Table]]] = {}
+
+
+def report(name: str, title: str) -> Callable[[Callable[..., Table]], Callable[..., Table]]:
+    def register(build: Callable[..., Table]) -> Callable[..., Table]:
+        if name in _REPORTS:
+            raise ValueError(f"there are two reports with the name {name!r}")
+        _REPORTS[name] = (title, build)
+        return build
+
+    return register
+
+
+def names() -> list[str]:
+    return sorted(_REPORTS)
+
+
+def title_of(name: str) -> str:
+    return _find(name)[0]
+
+
+def run(name: str, bank: SeedBank, **options: Any) -> Table:
+    """Builds a report. ``options`` are the keyword arguments of the report's function."""
+    title, build = _find(name)
+    table = build(bank, **options)
+    table.title = table.title or title
+    return table
+
+
+def _find(name: str) -> tuple[str, Callable[..., Table]]:
+    if name not in _REPORTS:
+        raise SeedBankError(f"there is no report {name!r}; there are: {', '.join(names())}")
+    return _REPORTS[name]
+=== seedbank/reports/stock.py
+"""Report ``stock``: seeds of every species."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from ..core.amounts import is_low
+from .registry import report
+from .table import Table
+
+if TYPE_CHECKING:
+    from ..app import SeedBank
+
+
+@report("stock", "Stock by species")
+def stock(bank: SeedBank) -> Table:
+    """``Low`` counts the accessions of which fewer seeds are left than the reserve."""
+    table = Table(("Species", "Accessions", "Seeds", "Reserved", "Low"))
+    sums = [0, 0, 0, 0]
+    for taxon in bank.catalog.taxa():
+        present = [a for a in bank.catalog.by_taxon(taxon) if not a.exhausted]
+        if not present:
+            continue
+        numbers = [len(present), sum(a.seeds for a in present), sum(a.reserved for a in present), sum(map(is_low, present))]
+        table.rows.append((taxon, *map(str, numbers)))
+        sums = [s + n for s, n in zip(sums, numbers, strict=True)]
+    if table.rows:
+        table.total = ("Total", *map(str, sums))
+    return table
+=== seedbank/reports/table.py
+"""A table and how it looks as text."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+
+@dataclass
+class Table:
+    columns: tuple[str, ...]
+    rows: list[tuple[str, ...]] = field(default_factory=list)
+    total: tuple[str, ...] | None = None
+    title: str = ""  # filled in with the title of the report if it is empty
+
+    def render(self) -> str:
+        """The first column is flush left, the others flush right."""
+        body = [self.columns, *self.rows, *([self.total] if self.total else [])]
+        widths = [max(len(row[i]) for row in body) for i in range(len(self.columns))]
+        rule = "  ".join("-" * w for w in widths)
+        lines = [self.title, "", self._line(self.columns, widths), rule]
+        lines += [self._line(row, widths) for row in self.rows]
+        if self.total:
+            lines += [rule, self._line(self.total, widths)]
+        return "\n".join(lines)
+
+    @staticmethod
+    def _line(row: tuple[str, ...], widths: list[int]) -> str:
+        first, *others = (cell.rjust(w) if i else cell.ljust(w) for i, (cell, w) in enumerate(zip(row, widths, strict=True)))
+        return "  ".join([first, *others]).rstrip()
+=== seedbank/reports/viability.py
+"""Report ``viability``: how well every accession germinates."""
+
+from __future__ import annotations
+
+from datetime import date
+from typing import TYPE_CHECKING
+
+from ..viability import decay_table, forecast
+from ..viability.schedule import next_test_day
+from .registry import report
+from .table import Table
+
+if TYPE_CHECKING:
+    from ..app import SeedBank
+
+_METHODS = {"half-life": forecast.forecast_percent, "table": decay_table.forecast_percent}
+
+
+@report("viability", "Viability of the accessions")
+def viability(bank: SeedBank, day: date | None = None, method: str = "half-life") -> Table:
+    """The forecast is for ``day``; without one it is left out. ``method="table"`` gives the numbers of the statements up to 2021."""
+    expected = _METHODS[method]
+    table = Table(("Accession", "Species", "Last test", "Percent", "Forecast", "Next test"))
+    for a in bank.catalog:
+        if a.exhausted:
+            continue
+        last = a.last_test
+        percent = expected(a, bank.info(a), day) if day else None
+        table.rows.append((
+            a.number,
+            a.taxon,
+            last.day.isoformat() if last else "-",
+            _percent(last.percent if last else None),
+            _percent(percent),
+            next_test_day(a, bank).isoformat(),
+        ))
+    return table
+
+
+def _percent(value: float | None) -> str:
+    return "-" if value is None else f"{value:.1f}"
+=== seedbank/requests/__init__.py
+"""Seed requests, from the letter that comes in to the parcel that goes out."""
+=== seedbank/requests/allocation.py
+"""How many seeds of every accession a requester gets."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING
+
+from ..core.amounts import describe, free_seeds
+from .model import SeedRequest
+from .policy import limit_for
+
+if TYPE_CHECKING:
+    from ..app import SeedBank
+
+
+@dataclass(frozen=True)
+class Allocation:
+    number: str
+    asked: int
+    granted: int
+
+
+def allocate(request: SeedRequest, bank: SeedBank) -> list[Allocation]:
+    """Grants what is asked, but not more than the requester may get and than the seed bank can spare."""
+    limit = limit_for(request.requester, bank.settings.requests)
+    found = []
+    for item in request.items:
+        granted = min(item.seeds, limit, free_seeds(bank.catalog.get(item.number)))
+        found.append(Allocation(item.number, item.seeds, granted))
+    return found
+
+
+def reserve(bank: SeedBank, allocations: list[Allocation]) -> None:
+    for a in allocations:
+        _change_reservation(bank, a.number, a.granted)
+
+
+def release(bank: SeedBank, allocation: Allocation) -> None:
+    """The opposite of :func:`reserve`, for one accession."""
+    _change_reservation(bank, allocation.number, -allocation.granted)
+
+
+def _change_reservation(bank: SeedBank, number: str, change: int) -> None:
+    accession = bank.catalog.get(number)
+    bank.catalog.update(replace(accession, reserved=accession.reserved + change))
+
+
+def letter(request: SeedRequest, bank: SeedBank) -> str:
+    """The answer to the requester: what will be sent."""
+    lines = [f"Dear {request.requester.name},", "", f"of your request {request.id} we can send you:", ""]
+    for a in request.allocations:
+        accession = bank.catalog.get(a.number)
+        amount = describe(a.granted, bank.info(accession).thousand_seed_weight) if a.granted else "none"
+        lines.append(f"{a.number}  {accession.taxon}: {amount}")
+    lines += ["", bank.settings.bank.name]
+    return "\n".join(lines)
+=== seedbank/requests/dispatch.py
+"""Packing and sending an approved request."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date
+from typing import TYPE_CHECKING
+
+from ..core.amounts import describe
+from ..core.taxa import SpeciesInfo
+from ..errors import NotAllowed
+from .allocation import release
+from .model import SeedRequest
+
+if TYPE_CHECKING:
+    from ..app import SeedBank
+
+
+@dataclass(frozen=True)
+class Packet:
+    number: str
+    taxon: str
+    seeds: int
+    text: str  # what is printed on the packet
+
+
+def pack(number: str, taxon: str, seeds: int, info: SpeciesInfo) -> Packet:
+    lines = [number, taxon]
+    if info.common:
+        lines.append(f"({info.common})")
+    lines.append(describe(seeds, info.thousand_seed_weight))
+    return Packet(number, taxon, seeds, "\n".join(lines))
+
+
+def dispatch(request: SeedRequest, bank: SeedBank, day: date) -> list[Packet]:
+    """Packs every granted accession, books it as withdrawn and lifts the reservation. Accessions of which nothing was
+    granted get no packet."""
+    if request.state != "approved":
+        raise NotAllowed(f"request {request.id} is {request.state}, not approved")
+    packets = []
+    for a in request.allocations:
+        if a.granted == 0:
+            continue
+        accession = bank.catalog.get(a.number)
+        packets.append(pack(a.number, accession.taxon, a.granted, bank.info(accession)))
+        bank.journal.withdraw(a.number, a.granted, f"request {request.id}", day)
+        release(bank, a)
+    request.state = "sent"
+    return packets
+=== seedbank/requests/model.py
+"""What somebody asks for."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import date
+from typing import TYPE_CHECKING
+
+from ..core.identifiers import normalise
+
+if TYPE_CHECKING:
+    from .allocation import Allocation
+
+KINDS = ("research", "farmer", "school")
+
+
+@dataclass(frozen=True)
+class Requester:
+    name: str
+    kind: str = "research"
+    country: str = "DE"
+    agreement: bool = False  # has signed the material transfer agreement
+
+    def __post_init__(self) -> None:
+        if self.kind not in KINDS:
+            raise ValueError(f"unknown kind of requester {self.kind!r}")
+
+
+@dataclass(frozen=True)
+class RequestItem:
+    number: str
+    seeds: int
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "number", normalise(self.number))
+        if self.seeds <= 0:
+            raise ValueError("a request item needs at least one seed")
+
+
+@dataclass
+class SeedRequest:
+    """``state`` goes from received to approved and sent, or to refused."""
+
+    id: str
+    requester: Requester
+    items: tuple[RequestItem, ...]
+    day: date
+    state: str = "received"
+    allocations: list[Allocation] = field(default_factory=list)
+=== seedbank/requests/policy.py
+"""Who may get what: the check of a seed request."""
+
+from __future__ import annotations
+
+from collections import Counter
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from ..settings import RequestSettings
+from .model import Requester, SeedRequest
+
+if TYPE_CHECKING:
+    from ..app import SeedBank
+
+# part of ``max_seeds`` that a requester of this kind may get of one accession
+_SHARES = {"research": 1.0, "farmer": 0.5, "school": 0.25}
+
+
+@dataclass(frozen=True)
+class Objection:
+    number: str  # empty if the objection concerns the whole request
+    text: str
+
+
+def limit_for(requester: Requester, settings: RequestSettings) -> int:
+    """The largest number of seeds of one accession."""
+    return int(settings.max_seeds * _SHARES[requester.kind])
+
+
+def check(request: SeedRequest, bank: SeedBank) -> list[Objection]:
+    """Everything that speaks against the request. Too many seeds are no objection, they are cut by the allocation."""
+    return _whole_request(request, bank) + _items(request, bank)
+
+
+def _whole_request(request: SeedRequest, bank: SeedBank) -> list[Objection]:
+    found = []
+    if not request.items:
+        found.append(Objection("", "nothing is requested"))
+    if len(request.items) > bank.settings.requests.max_items:
+        found.append(Objection("", f"more than {bank.settings.requests.max_items} accessions"))
+    if request.requester.country != bank.settings.bank.country and not request.requester.agreement:
+        found.append(Objection("", "requesters abroad need a material transfer agreement"))
+    return found
+
+
+def _items(request: SeedRequest, bank: SeedBank) -> list[Objection]:
+    found = []
+    for number, times in Counter(item.number for item in request.items).items():
+        if times > 1:
+            found.append(Objection(number, f"{number} is requested {times} times"))
+        if number not in bank.catalog:
+            found.append(Objection(number, f"{number} is unknown"))
+        elif bank.catalog.get(number).status == "quarantine":
+            found.append(Objection(number, f"{number} is in quarantine"))
+    return found
+=== seedbank/settings.py
+"""Settings: ``config/default.toml``, and on top of it the ``settings.toml`` of the data folder."""
+
+from __future__ import annotations
+
+import tomllib
+from dataclasses import dataclass, field, fields
+from pathlib import Path
+from typing import Any
+
+from .errors import SettingsError
+from .limits import checked
+
+CONFIG = Path(__file__).resolve().parents[1] / "config"
+
+
+@dataclass(frozen=True)
+class BankSettings:
+    name: str = "Seed bank Ostermoor"
+    prefix: str = "OST"
+    country: str = "DE"
+
+
+@dataclass(frozen=True)
+class ViabilitySettings:
+    minimum_percent: float = 80.0
+    retest_months: int = 60
+    retest_months_cold: int = 120
+    sample_size: int = 50
+
+
+@dataclass(frozen=True)
+class RequestSettings:
+    max_items: int = 10
+    max_seeds: int = 200
+
+
+@dataclass(frozen=True)
+class StorageSettings:
+    max_fill_percent: float = 90.0
+
+
+@dataclass(frozen=True)
+class DuplicateSettings:
+    sites: tuple[str, ...] = ("NRD", "ALP")
+    seeds: int = 300
+
+
+@dataclass(frozen=True)
+class Settings:
+    bank: BankSettings = field(default_factory=BankSettings)
+    viability: ViabilitySettings = field(default_factory=ViabilitySettings)
+    requests: RequestSettings = field(default_factory=RequestSettings)
+    storage: StorageSettings = field(default_factory=StorageSettings)
+    duplicates: DuplicateSettings = field(default_factory=DuplicateSettings)
+
+
+SECTIONS = {
+    "bank": BankSettings,
+    "viability": ViabilitySettings,
+    "requests": RequestSettings,
+    "storage": StorageSettings,
+    "duplicates": DuplicateSettings,
+}
+
+
+def load(*overrides: Path | str) -> Settings:
+    """The defaults, with every existing file of ``overrides`` laid over them in the given order."""
+    merged: dict[str, dict[str, Any]] = _read(CONFIG / "default.toml")
+    for path in map(Path, overrides):
+        if path.exists():
+            for section, values in _read(path).items():
+                merged.setdefault(section, {}).update(values)
+    return from_dict(merged)
+
+
+def from_dict(data: dict[str, dict[str, Any]]) -> Settings:
+    if unknown := sorted(set(data) - set(SECTIONS)):
+        raise SettingsError(f"unknown section [{unknown[0]}]")
+    return Settings(**{name: _section(name, cls, data.get(name, {})) for name, cls in SECTIONS.items()})
+
+
+def _read(path: Path) -> dict[str, dict[str, Any]]:
+    try:
+        return tomllib.loads(path.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError as exc:
+        raise SettingsError(f"{path.name}: {exc}") from exc
+
+
+def _section(name: str, cls: type, values: dict[str, Any]) -> Any:
+    known = {f.name: f.default for f in fields(cls)}
+    if unknown := sorted(set(values) - set(known)):
+        raise SettingsError(f"unknown setting {name}.{unknown[0]}")
+    return cls(**{key: checked(f"{name}.{key}", value, known[key]) for key, value in values.items()})
+=== seedbank/storage/__init__.py
+"""Cold chambers and the places in them."""
+=== seedbank/storage/chambers.py
+"""The chambers of the house, from ``config/chambers.json``."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from pathlib import Path
+
+DEEP_FREEZE = -15.0
+"""At this temperature and below, a chamber counts as deep freeze."""
+
+
+@dataclass(frozen=True)
+class Chamber:
+    code: str
+    name: str
+    temperature: float  # degrees Celsius
+    max_humidity: float  # percent
+    shelves: int
+    shelf_grams: float  # what one shelf can carry
+
+    @property
+    def cold(self) -> bool:
+        return self.temperature <= DEEP_FREEZE
+
+    @property
+    def capacity(self) -> float:
+        """Grams"""
+        return self.shelves * self.shelf_grams
+
+
+def load_chambers(path: Path) -> dict[str, Chamber]:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    chambers = [Chamber(**item) for item in data["chambers"]]
+    return {c.code: c for c in chambers}
+=== seedbank/storage/climate.py
+"""Watching temperature and humidity of the chambers."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import datetime
+
+from .chambers import Chamber
+
+TOLERANCE = 2.0
+"""So many degrees a chamber may be warmer than planned."""
+
+PATIENCE = 2
+"""An alarm needs this many bad readings in a row: a door that was open for a moment is no reason to wake anybody."""
+
+
+@dataclass(frozen=True)
+class Reading:
+    chamber: str
+    time: datetime
+    temperature: float
+    humidity: float
+
+
+@dataclass(frozen=True)
+class Alarm:
+    chamber: str
+    since: datetime
+    quantity: str  # "temperature" or "humidity"
+    worst: float
+
+
+def alarms(readings: Iterable[Reading], chambers: dict[str, Chamber]) -> list[Alarm]:
+    """One alarm for every period in which a chamber was too warm or too damp, in the order in which they began."""
+    by_chamber: dict[str, list[Reading]] = {}
+    for reading in sorted(readings, key=lambda r: r.time):
+        by_chamber.setdefault(reading.chamber, []).append(reading)
+    found = []
+    for code, series in by_chamber.items():
+        chamber = chambers[code]
+        times = [r.time for r in series]
+        found += _periods(code, "temperature", times, [r.temperature for r in series], chamber.temperature + TOLERANCE)
+        found += _periods(code, "humidity", times, [r.humidity for r in series], chamber.max_humidity)
+    return sorted(found, key=lambda a: (a.since, a.chamber, a.quantity))
+
+
+def _periods(code: str, quantity: str, times: list[datetime], values: list[float], limit: float) -> list[Alarm]:
+    found: list[Alarm] = []
+    start: int | None = None
+    for i, value in enumerate([*values, limit]):
+        if value > limit:
+            start = i if start is None else start
+        elif start is not None:
+            if i - start >= PATIENCE:
+                found.append(Alarm(code, times[start], quantity, max(values[start:i])))
+            start = None
+    return found
+=== seedbank/storage/placement.py
+"""Finding a place for seeds. Places are written ``K1-03``: chamber and shelf."""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from dataclasses import replace
+from typing import TYPE_CHECKING
+
+from ..core.amounts import grams_from_seeds
+from ..errors import NoRoom, SeedBankError
+from .chambers import Chamber
+
+if TYPE_CHECKING:
+    from ..app import SeedBank
+
+
+def split_place(place: str) -> tuple[str, int]:
+    chamber, _, shelf = place.partition("-")
+    if not chamber or not shelf.isdigit():
+        raise SeedBankError(f"not a place: {place!r}")
+    return chamber, int(shelf)
+
+
+def make_place(chamber: str, shelf: int) -> str:
+    return f"{chamber}-{shelf:02d}"
+
+
+def load_by_shelf(bank: SeedBank) -> dict[str, float]:
+    """Grams on every shelf that is not empty."""
+    load: dict[str, float] = defaultdict(float)
+    for a in bank.catalog:
+        if a.place:
+            load[a.place] += grams_from_seeds(a.seeds, bank.info(a).thousand_seed_weight)
+    return dict(load)
+
+
+def fill_percent(bank: SeedBank, chamber: Chamber, load: dict[str, float] | None = None) -> float:
+    load = load_by_shelf(bank) if load is None else load
+    used = sum(grams for place, grams in load.items() if split_place(place)[0] == chamber.code)
+    return 100 * used / chamber.capacity
+
+
+def choose_place(bank: SeedBank, grams: float) -> str:
+    """The first shelf with enough room. New seeds go to the drying room first, then to the warmest chamber that has room."""
+    load = load_by_shelf(bank)
+    for chamber in sorted(bank.chambers.values(), key=lambda c: -c.temperature):
+        after = fill_percent(bank, chamber, load) + 100 * grams / chamber.capacity
+        if after > bank.settings.storage.max_fill_percent:
+            continue
+        for shelf in range(1, chamber.shelves + 1):
+            place = make_place(chamber.code, shelf)
+            if load.get(place, 0.0) + grams <= chamber.shelf_grams:
+                return place
+    raise NoRoom(f"no chamber has room for {grams:.0f} g")
+
+
+def move(bank: SeedBank, number: str, place: str) -> None:
+    """Puts an accession on another shelf."""
+    code, shelf = split_place(place)
+    chamber = bank.chambers.get(code)
+    if chamber is None or not 1 <= shelf <= chamber.shelves:
+        raise SeedBankError(f"there is no place {place}")
+    accession = bank.catalog.get(number)
+    grams = grams_from_seeds(accession.seeds, bank.info(accession).thousand_seed_weight)
+    target = make_place(code, shelf)
+    if target != accession.place and load_by_shelf(bank).get(target, 0.0) + grams > chamber.shelf_grams:
+        raise NoRoom(f"shelf {target} cannot carry {grams:.0f} g more")
+    bank.catalog.update(replace(accession, place=target))
+=== seedbank/store/__init__.py
+"""Where the state of the seed bank is kept."""
+=== seedbank/store/catalog.py
+"""The catalogue: the present state of every accession."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterable, Iterator
+from pathlib import Path
+
+from ..core.accession import Accession
+from ..core.identifiers import normalise
+from ..errors import SeedBankError, UnknownAccession
+from . import migrations
+
+
+class Catalog:
+    def __init__(self, accessions: Iterable[Accession] = ()) -> None:
+        self._items: dict[str, Accession] = {}
+        self._by_taxon: dict[str, dict[str, Accession]] = {}  # questions about one species are frequent
+        for accession in accessions:
+            self.add(accession)
+
+    def __len__(self) -> int:
+        return len(self._items)
+
+    def __iter__(self) -> Iterator[Accession]:
+        """All accessions in the order of their numbers."""
+        return iter([self._items[n] for n in self.numbers()])
+
+    def __contains__(self, number: str) -> bool:
+        return number in self._items
+
+    def numbers(self) -> list[str]:
+        return sorted(self._items)
+
+    def get(self, number: str) -> Accession:
+        try:
+            return self._items[normalise(number)]
+        except KeyError:
+            raise UnknownAccession(number) from None
+
+    def add(self, accession: Accession) -> None:
+        if accession.number in self._items:
+            raise SeedBankError(f"{accession.number} exists already")
+        self._remember(accession)
+
+    def update(self, accession: Accession) -> None:
+        """Replaces the accession with the same number."""
+        self._forget(self.get(accession.number))
+        self._remember(accession)
+
+    def by_taxon(self, taxon: str) -> list[Accession]:
+        found = self._by_taxon.get(taxon, {})
+        return [found[n] for n in sorted(found)]
+
+    def taxa(self) -> list[str]:
+        """The species of which there is at least one accession, in alphabetical order."""
+        return sorted(self._by_taxon)
+
+    def _remember(self, accession: Accession) -> None:
+        self._items[accession.number] = accession
+        self._by_taxon.setdefault(accession.taxon, {})[accession.number] = accession
+
+    def _forget(self, accession: Accession) -> None:
+        del self._items[accession.number]
+        same = self._by_taxon[accession.taxon]
+        del same[accession.number]
+        if not same:
+            del self._by_taxon[accession.taxon]
+
+    # -- file --------------------------------------------------------------------------------------------------------
+    def save(self, path: Path) -> None:
+        data = {"version": migrations.VERSION, "accessions": [a.to_dict() for a in self]}
+        path.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+
+    @classmethod
+    def load(cls, path: Path) -> Catalog:
+        data = migrations.upgrade(json.loads(path.read_text(encoding="utf-8")))
+        return cls(Accession.from_dict(item) for item in data["accessions"])
+=== seedbank/store/journal.py
+"""The journal: every seed that came in or went out, with the reason. It keeps the stock in the catalogue in step."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from dataclasses import dataclass, replace
+from datetime import date
+from pathlib import Path
+
+from ..errors import NotEnoughSeeds
+from .catalog import Catalog
+
+
+@dataclass(frozen=True)
+class Entry:
+    day: date
+    number: str
+    seeds: int  # negative: went out
+    reason: str
+
+
+class Journal:
+    def __init__(self, catalog: Catalog) -> None:
+        self._catalog = catalog
+        self._entries: list[Entry] = []
+
+    def deposit(self, number: str, seeds: int, reason: str, day: date) -> Entry:
+        """Seeds come in."""
+        return self._book(number, _positive(seeds), reason, day)
+
+    def withdraw(self, number: str, seeds: int, reason: str, day: date) -> Entry:
+        """Seeds go out. More than there are is an error, and nothing is booked."""
+        present = self._catalog.get(number).seeds
+        if _positive(seeds) > present:
+            raise NotEnoughSeeds(number, seeds, present)
+        return self._book(number, -seeds, reason, day)
+
+    def entries(self, number: str | None = None, since: date | None = None, until: date | None = None) -> Iterator[Entry]:
+        """Entries in the order in which they were made. ``since`` and ``until`` are both included."""
+        for entry in self._entries:
+            if number is not None and entry.number != number:
+                continue
+            if (since is None or entry.day >= since) and (until is None or entry.day <= until):
+                yield entry
+
+    def _book(self, number: str, change: int, reason: str, day: date) -> Entry:
+        accession = self._catalog.get(number)
+        self._catalog.update(replace(accession, seeds=accession.seeds + change))
+        entry = Entry(day, accession.number, change, reason)
+        self._entries.append(entry)
+        return entry
+
+    # -- file --------------------------------------------------------------------------------------------------------
+    def save(self, path: Path) -> None:
+        lines = [json.dumps({"day": e.day.isoformat(), "number": e.number, "seeds": e.seeds, "reason": e.reason}, ensure_ascii=False) for e in self._entries]
+        path.write_text("".join(line + "\n" for line in lines), encoding="utf-8")
+
+    def load(self, path: Path) -> None:
+        """Reads the entries of a file. The catalogue already knows their effect and is left alone."""
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                item = json.loads(line)
+                self._entries.append(Entry(date.fromisoformat(item["day"]), item["number"], item["seeds"], item["reason"]))
+
+
+def _positive(seeds: int) -> int:
+    if seeds <= 0:
+        raise ValueError("the number of seeds must be positive")
+    return seeds
+=== seedbank/store/migrations.py
+"""Brings older catalogue files up to date, one version after the other."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from ..errors import SeedBankError
+
+VERSION = 3
+
+
+def upgrade(data: dict[str, Any]) -> dict[str, Any]:
+    version = data.get("version", 1)
+    if version > VERSION:
+        raise SeedBankError(f"the catalogue has version {version}, this program knows versions up to {VERSION}")
+    items = data["accessions"]
+    for step in range(version, VERSION):
+        items = [_STEPS[step](dict(item)) for item in items]
+    return {"version": VERSION, "accessions": items}
+
+
+def _from_1(item: dict[str, Any]) -> dict[str, Any]:
+    """Genus and species were two fields, the amount was called ``count``."""
+    item["taxon"] = f"{item.pop('genus')} {item.pop('species')}"
+    item["seeds"] = item.pop("count")
+    return item
+
+
+def _from_2(item: dict[str, Any]) -> dict[str, Any]:
+    """Places were written ``K1/3``."""
+    if place := item.get("place"):
+        chamber, _, shelf = place.partition("/")
+        item["place"] = f"{chamber}-{int(shelf):02d}"
+    return item
+
+
+_STEPS = {1: _from_1, 2: _from_2}
+=== seedbank/viability/__init__.py
+"""How well the seeds still germinate, and what follows from it."""
+=== seedbank/viability/decay_table.py
+"""Expected germination by the family table, the method that was used until 2021.
+
+Deprecated: use :mod:`seedbank.viability.forecast`. This module is only here because the yearly statements up to 2021 have to
+stay reproducible, so its numbers must not change.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+
+from ..core.accession import Accession
+from ..core.dates import months_between
+from ..core.taxa import SpeciesInfo
+
+# percent of the first value that is left after 0, 5, 10, 15 and 20 years
+_TABLE = {
+    "Poaceae": (100, 92, 80, 63, 45),
+    "Fabaceae": (100, 97, 92, 85, 76),
+    "Asteraceae": (100, 70, 41, 20, 8),
+}
+_OTHERS = (100, 85, 68, 50, 33)
+_STEP_YEARS = 5
+
+
+def forecast_percent(accession: Accession, info: SpeciesInfo, day: date) -> float | None:
+    """Expected germination on ``day``, straight lines between the values of the table."""
+    test = accession.last_test
+    if test is None:
+        return None
+    years = max(0, months_between(test.day, day)) // 12
+    return test.percent * _remaining(info.family, years) / 100
+
+
+def _remaining(family: str, years: int) -> float:
+    row = _TABLE.get(family, _OTHERS)
+    step, rest = divmod(years, _STEP_YEARS)
+    if step >= len(row) - 1:
+        return row[-1]
+    return row[step] + (row[step + 1] - row[step]) * rest / _STEP_YEARS
+=== seedbank/viability/forecast.py
+"""Expected germination in the future, from the last test and the half-life of the species."""
+
+from __future__ import annotations
+
+import math
+from datetime import date
+
+from ..core.accession import Accession
+from ..core.dates import add_months, months_between
+from ..core.taxa import SpeciesInfo
+
+
+def forecast_percent(accession: Accession, info: SpeciesInfo, day: date) -> float | None:
+    """Expected germination on ``day``; ``None`` for an accession that was never tested."""
+    test = accession.last_test
+    if test is None:
+        return None
+    months = max(0, months_between(test.day, day))
+    return test.percent * 0.5 ** (months / info.half_life_months)
+
+
+def falls_below(accession: Accession, info: SpeciesInfo, percent: float) -> date | None:
+    """The first monthly date, counted from the last test, on which the forecast is below ``percent``."""
+    test = accession.last_test
+    if test is None:
+        return None
+    if test.percent < percent:
+        return test.day
+    months = math.floor(info.half_life_months * math.log2(test.percent / percent)) + 1
+    return add_months(test.day, months)
+=== seedbank/viability/germination.py
+"""Germination tests."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import date
+from typing import TYPE_CHECKING
+
+from ..core.accession import GerminationTest
+from ..errors import SeedBankError
+
+if TYPE_CHECKING:
+    from ..app import SeedBank
+
+
+def record_test(bank: SeedBank, number: str, germinated: int, day: date) -> GerminationTest:
+    """Books the sown seeds and notes the result. Small stocks are tested with what is there."""
+    accession = bank.catalog.get(number)
+    sown = min(bank.settings.viability.sample_size, accession.seeds)
+    if not 0 <= germinated <= sown:
+        raise SeedBankError(f"{germinated} of {sown} seeds cannot have germinated")
+    if day < accession.collected:
+        raise SeedBankError("the test is older than the seeds")
+    bank.journal.withdraw(number, sown, "germination test", day)
+    test = GerminationTest(day, sown, germinated)
+    accession = bank.catalog.get(number)
+    bank.catalog.update(replace(accession, tests=(*accession.tests, test)))
+    return test
+
+
+def trend(tests: tuple[GerminationTest, ...]) -> float | None:
+    """Percentage points per year between the first and the last test; ``None`` with fewer than two different days."""
+    if len(tests) < 2:
+        return None
+    ordered = sorted(tests, key=lambda t: t.day)
+    days = (ordered[-1].day - ordered[0].day).days
+    if days == 0:
+        return None
+    return (ordered[-1].percent - ordered[0].percent) * 365.25 / days
+=== seedbank/viability/regeneration.py
+"""Which accessions have to be grown again to get fresh seeds?"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date
+from typing import TYPE_CHECKING
+
+from ..core.amounts import is_low
+from ..core.dates import add_months
+from .forecast import falls_below, forecast_percent
+
+if TYPE_CHECKING:
+    from ..app import SeedBank
+
+
+@dataclass(frozen=True)
+class Candidate:
+    number: str
+    taxon: str
+    cause: str  # "viability" or "stock"
+    percent: float | None
+
+
+@dataclass(frozen=True)
+class Outlook:
+    number: str
+    day: date
+
+
+def candidates(bank: SeedBank, today: date) -> list[Candidate]:
+    """Accessions that germinate too badly by now, the worst first, then those of which too few seeds are left."""
+    minimum = bank.settings.viability.minimum_percent
+    weak, few = [], []
+    for a in bank.catalog:
+        if a.exhausted:
+            continue
+        percent = forecast_percent(a, bank.info(a), today)
+        if percent is not None and percent < minimum:
+            weak.append(Candidate(a.number, a.taxon, "viability", percent))
+        elif is_low(a):
+            few.append(Candidate(a.number, a.taxon, "stock", percent))
+    return sorted(weak, key=lambda c: (c.percent, c.number)) + few
+
+
+def outlook(bank: SeedBank, today: date, months: int = 24) -> list[Outlook]:
+    """Accessions that are still good but will fall below the minimum within the next ``months``, by date."""
+    minimum = bank.settings.viability.minimum_percent
+    end = add_months(today, months)
+    found = []
+    for a in bank.catalog:
+        day = falls_below(a, bank.info(a), minimum)
+        if not a.exhausted and day is not None and today < day <= end:
+            found.append(Outlook(a.number, day))
+    return sorted(found, key=lambda o: (o.day, o.number))
+=== seedbank/viability/schedule.py
+"""When is the next germination test?"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date, timedelta
+from typing import TYPE_CHECKING
+
+from ..core.accession import Accession
+from ..core.dates import add_months
+
+if TYPE_CHECKING:
+    from ..app import SeedBank
+
+FIRST_TEST_MONTHS = 6
+"""Seeds that were never tested get their first test this long after they were collected."""
+
+NOTICE_DAYS = 30
+"""A test is announced this many days in advance."""
+
+
+@dataclass(frozen=True)
+class Due:
+    number: str
+    day: date
+    overdue: bool
+
+
+def next_test_day(accession: Accession, bank: SeedBank) -> date:
+    last = accession.last_test
+    if last is None:
+        return add_months(accession.collected, FIRST_TEST_MONTHS)
+    return add_months(last.day, _interval(accession, bank))
+
+
+def _interval(accession: Accession, bank: SeedBank) -> int:
+    """Months between two tests. Seeds that germinate badly are watched twice as closely."""
+    rules = bank.settings.viability
+    chamber = bank.chamber_of(accession)
+    months = rules.retest_months_cold if chamber is not None and chamber.cold else rules.retest_months
+    if accession.last_test is not None and accession.last_test.percent < rules.minimum_percent:
+        months = max(1, months // 2)
+    return months
+
+
+def due(bank: SeedBank, today: date, notice_days: int = NOTICE_DAYS) -> list[Due]:
+    """The accessions whose test is due within ``notice_days`` or overdue, the most urgent first."""
+    limit = today + timedelta(days=notice_days)
+    found = []
+    for accession in bank.catalog:
+        day = next_test_day(accession, bank)
+        if day <= limit:
+            found.append(Due(accession.number, day, day < today))
+    return sorted(found, key=lambda d: (d.day, d.number))
+=== tests/conftest.py
+from datetime import date
+
+import pytest
+
+from seedbank.app import SeedBank
+
+
+@pytest.fixture
+def bank():
+    """A small seed bank: two accessions of oat, one of lettuce, one of lentil."""
+    b = SeedBank()
+    day = date(2021, 9, 1)
+    b.receive("Avena strigosa", 4000, collected=date(2021, 8, 14), day=day, origin="PT", place="K1-01")
+    b.receive("Avena strigosa", 900, collected=date(2021, 8, 20), day=day, origin="ES", place="K2-01")
+    b.receive("Lactuca sativa", 6000, collected=date(2021, 7, 2), day=day, place="K1-02")
+    b.receive("Lens culinaris", 1500, collected=date(2021, 7, 30), day=day, origin="GR", place="")
+    return b
+=== tests/test_catalog.py
+import json
+from dataclasses import replace
+from datetime import date
+
+import pytest
+
+from seedbank.core.accession import Accession, GerminationTest
+from seedbank.errors import SeedBankError, UnknownAccession
+from seedbank.store.catalog import Catalog
+
+
+def make(number, taxon="Avena strigosa", **more):
+    return Accession(number, taxon, 1000, date(2021, 8, 14), **more)
+
+
+def test_get_accepts_every_spelling():
+    catalog = Catalog([make("OST-2021-00001")])
+    assert catalog.get("ost-2021-1").number == "OST-2021-00001"
+    with pytest.raises(UnknownAccession):
+        catalog.get("OST-2021-00002")
+
+
+def test_no_number_twice():
+    catalog = Catalog([make("OST-2021-00001")])
+    with pytest.raises(SeedBankError):
+        catalog.add(make("OST-2021-00001"))
+
+
+def test_by_taxon():
+    catalog = Catalog([make("OST-2021-00002"), make("OST-2021-00001"), make("OST-2021-00003", "Lens culinaris")])
+    assert [a.number for a in catalog.by_taxon("Avena strigosa")] == ["OST-2021-00001", "OST-2021-00002"]
+    assert catalog.by_taxon("Vicia faba") == []
+    assert catalog.taxa() == ["Avena strigosa", "Lens culinaris"]
+
+
+def test_file(tmp_path):
+    full = make("OST-2021-00002", origin="PT", status="quarantine", place="K1-03", reserved=20,
+                tests=(GerminationTest(date(2022, 1, 5), 50, 46),), duplicates=("NRD",))
+    catalog = Catalog([make("OST-2021-00001"), full])
+    catalog.save(tmp_path / "catalog.json")
+    assert list(Catalog.load(tmp_path / "catalog.json")) == list(catalog)
+
+
+def test_first_version_of_the_file(tmp_path):
+    item = {"number": "OST-2009-00012", "genus": "Avena", "species": "strigosa", "count": 700, "collected": "2009-08-01", "place": "K1/3"}
+    (tmp_path / "old.json").write_text(json.dumps({"accessions": [item]}))
+    accession = Catalog.load(tmp_path / "old.json").get("OST-2009-00012")
+    assert (accession.taxon, accession.seeds, accession.place) == ("Avena strigosa", 700, "K1-03")
+
+
+def test_newer_file_is_refused(tmp_path):
+    (tmp_path / "new.json").write_text('{"version": 99, "accessions": []}')
+    with pytest.raises(SeedBankError):
+        Catalog.load(tmp_path / "new.json")
+
+
+def test_update_replaces():
+    catalog = Catalog([make("OST-2021-00001")])
+    catalog.update(replace(catalog.get("OST-2021-00001"), seeds=5))
+    assert catalog.get("OST-2021-00001").seeds == 5 and len(catalog) == 1
+=== tests/test_cli.py
+import pytest
+
+from seedbank.cli import main
+
+
+@pytest.fixture
+def folder(bank, tmp_path):
+    bank.save(tmp_path)
+    return tmp_path
+
+
+def run(folder, *args):
+    lines = []
+    code = main(["--data", str(folder), *args], lines.append)
+    return code, "\n".join(lines)
+
+
+def test_report(folder):
+    code, text = run(folder, "report", "stock")
+    assert code == 0 and "Lens culinaris" in text
+
+
+def test_digest(bank, folder):
+    code, text = run(folder, "digest", "--day", "2021-10-04")
+    assert code == 0 and text == "Seed bank Ostermoor, week of 2021-10-04\n\nNothing to do."
+    bank.set_status("OST-2021-00001", "quarantine")
+    bank.save(folder)
+    _, text = run(folder, "digest", "--day", "2022-01-03")
+    assert "OST-2021-00003 2022-01-02 overdue" in text and text.endswith("Quarantine\n  OST-2021-00001")
+
+
+def test_errors_are_shown(folder):
+    assert run(folder, "label", "OST-2021-00077") == (1, "error: there is no accession OST-2021-00077")
+
+
+def test_import(folder, tmp_path):
+    (tmp_path / "in.csv").write_text("taxon,collected,seeds\nAvena strigosa,2023-08-01,50\nAvena strigosa,2023-08-01,x\n")
+    code, text = run(folder, "import", str(tmp_path / "in.csv"), "--day", "2023-09-01")
+    assert code == 1 and text.splitlines()[0] == "new: OST-2023-00001" and text.splitlines()[1].startswith("line 3: ")
+    assert run(folder, "label", "OST-2023-00001")[0] == 0
+=== tests/test_core.py
+from datetime import date
+
+import pytest
+
+from seedbank.core import identifiers
+from seedbank.core.amounts import describe, seeds_from_grams
+from seedbank.core.dates import add_months, months_between, parse_day
+from seedbank.core.taxa import clean_name, short_name
+from seedbank.errors import InvalidNumber
+
+
+def test_numbers_are_cleaned():
+    assert identifiers.normalise(" ost-2021-3 ") == "OST-2021-00003"
+
+
+@pytest.mark.parametrize("text", ["", "OST-21-3", "OST-2021-0", "2021-00003", "OST-2021-123456"])
+def test_not_a_number(text):
+    with pytest.raises(InvalidNumber):
+        identifiers.parse(text)
+
+
+def test_next_number_starts_again_every_year():
+    existing = ["OST-2021-00009", "OST-2022-00001", "NRD-2022-00044"]
+    assert identifiers.next_number(existing, "OST", 2022) == "OST-2022-00002"
+    assert identifiers.next_number(existing, "OST", 2023) == "OST-2023-00001"
+
+
+def test_months():
+    assert add_months(date(2023, 8, 31), 6) == date(2024, 2, 29)
+    assert add_months(date(2023, 12, 5), 1) == date(2024, 1, 5)
+    assert months_between(date(2023, 1, 31), date(2023, 2, 28)) == 1
+    assert months_between(date(2023, 1, 15), date(2023, 3, 14)) == 1
+    assert months_between(date(2023, 3, 14), date(2023, 1, 15)) == -1
+
+
+def test_days_of_the_collectors():
+    assert parse_day("6.5.2024") == parse_day("2024-05-06") == date(2024, 5, 6)
+
+
+def test_amounts():
+    assert seeds_from_grams(9.0, 18.0) == 500
+    assert seeds_from_grams(0.017, 18.0) == 0
+    assert describe(1200, 18.0) == "1200 seeds (21.6 g)"
+
+
+def test_names():
+    assert clean_name("avena  Strigosa Schreb.") == "Avena strigosa"
+    assert short_name("Avena strigosa") == "A. strigosa"
+=== tests/test_csv_import.py
+from datetime import date
+
+from seedbank.exchange.csv_import import take_deliveries
+
+DAY = date(2023, 9, 4)
+
+
+def test_seeds_and_grams(bank):
+    text = "taxon,collected,origin,seeds,grams\navena strigosa,14.8.2023,pt,700,\nLens culinaris,2023-08-01,,,\"20,0\"\n"
+    result = take_deliveries(bank, text, DAY)
+    assert result.numbers == ["OST-2023-00001", "OST-2023-00002"] and not result.problems
+    first, second = map(bank.catalog.get, result.numbers)
+    assert (first.taxon, first.seeds, first.origin, first.collected) == ("Avena strigosa", 700, "PT", date(2023, 8, 14))
+    assert second.seeds == 500
+
+
+def test_bad_lines_are_reported(bank):
+    text = "taxon,collected,origin,seeds\nAvena,2023-08-01,,5\nAvena strigosa,2023-10-01,,5\nAvena strigosa,2023-08-01,,\nAvena strigosa,2023-08-01,Peru,5\nAvena strigosa,2023-08-01,PE,5\n"
+    result = take_deliveries(bank, text, DAY)
+    assert [p.line for p in result.problems] == [2, 3, 4, 5]
+    assert len(result.numbers) == 1
+=== tests/test_exchange.py
+from datetime import date
+
+import pytest
+
+from seedbank.errors import NotAllowed, SeedBankError
+from seedbank.exchange import duplicates, labels, passport
+
+DAY = date(2022, 3, 1)
+
+
+def test_shelf_label(bank):
+    lines = labels.label(bank, "ost-2021-1").splitlines()
+    assert lines == ["OST-2021-00001", "Avena strigosa", "4000 seeds (72.0 g)", "K1-01  next test 2022-02-14"]
+
+
+def test_label_without_place(bank):
+    assert labels.label(bank, "OST-2021-00004").splitlines()[3].startswith("-  next test")
+    with pytest.raises(SeedBankError):
+        labels.label(bank, "OST-2021-00004", "poster")
+
+
+def test_passport(bank):
+    bank.record_test("OST-2021-00001", 45, date(2022, 1, 10))
+    blocks = passport.read(passport.write(bank, ["OST-2021-00001", "OST-2021-00003"]))
+    assert [b["NUMBER"] for b in blocks] == ["OST-2021-00001", "OST-2021-00003"]
+    assert blocks[0]["LASTTEST"] == "2022-01-10 90%" and blocks[0]["ORIGIN"] == "PT"
+    assert "LASTTEST" not in blocks[1] and "ORIGIN" not in blocks[1]
+
+
+def test_duplicates(bank):
+    assert duplicates.plan(bank, "NRD") == ["OST-2021-00001", "OST-2021-00002", "OST-2021-00003", "OST-2021-00004"]
+    text = duplicates.send_duplicate(bank, "OST-2021-00002", "NRD", DAY)
+    assert text.startswith("NUMBER: OST-2021-00002\n")
+    assert bank.catalog.get("OST-2021-00002").seeds == 600
+    assert "OST-2021-00002" not in duplicates.plan(bank, "NRD") + duplicates.plan(bank, "ALP")
+    with pytest.raises(NotAllowed):
+        duplicates.send_duplicate(bank, "OST-2021-00002", "NRD", DAY)
+
+
+def test_quarantine_stays_in_the_house(bank):
+    bank.set_status("OST-2021-00001", "quarantine")
+    assert "OST-2021-00001" not in duplicates.plan(bank, "ALP")
+    with pytest.raises(NotAllowed):
+        duplicates.send_duplicate(bank, "OST-2021-00001", "ALP", DAY)
+=== tests/test_journal.py
+from datetime import date
+
+import pytest
+
+from seedbank.app import SeedBank
+from seedbank.errors import NotEnoughSeeds
+
+
+def test_stock_follows_the_journal(bank):
+    bank.journal.deposit("OST-2021-00001", 100, "found behind the shelf", date(2022, 1, 1))
+    bank.discard("OST-2021-00001", 600, date(2022, 1, 2), "mould")
+    assert bank.catalog.get("OST-2021-00001").seeds == 3500
+    assert [e.seeds for e in bank.journal.entries("OST-2021-00001")] == [4000, 100, -600]
+
+
+def test_not_more_than_there_is(bank):
+    with pytest.raises(NotEnoughSeeds):
+        bank.discard("OST-2021-00002", 901, date(2022, 1, 2), "mould")
+    assert bank.catalog.get("OST-2021-00002").seeds == 900
+    assert len(list(bank.journal.entries("OST-2021-00002"))) == 1
+
+
+def test_period(bank):
+    bank.discard("OST-2021-00001", 1, date(2022, 1, 2), "mould")
+    bank.discard("OST-2021-00001", 2, date(2022, 1, 3), "mould")
+    assert [e.seeds for e in bank.journal.entries(since=date(2022, 1, 3))] == [-2]
+    assert [e.seeds for e in bank.journal.entries("OST-2021-00001", until=date(2022, 1, 2))] == [4000, -1]
+
+
+def test_folder(bank, tmp_path):
+    bank.discard("OST-2021-00001", 1000, date(2022, 1, 2), "mould")
+    bank.save(tmp_path)
+    again = SeedBank.open(tmp_path)
+    assert again.catalog.get("OST-2021-00001").seeds == 3000
+    assert list(again.journal.entries()) == list(bank.journal.entries())
+=== tests/test_reports.py
+from datetime import date
+
+import pytest
+
+from seedbank import reports
+from seedbank.app import SeedBank
+from seedbank.errors import SeedBankError
+
+
+def test_stock(bank):
+    table = reports.run("stock", bank)
+    assert table.title == "Stock by species"
+    assert table.rows == [
+        ("Avena strigosa", "2", "4900", "0", "0"),
+        ("Lactuca sativa", "1", "6000", "0", "0"),
+        ("Lens culinaris", "1", "1500", "0", "0"),
+    ]
+    assert table.total == ("Total", "4", "12400", "0", "0")
+
+
+def test_nothing_there():
+    empty = SeedBank()
+    for name in reports.names():
+        table = reports.run(name, empty)
+        assert table.rows == [] and table.total is None
+
+
+def test_unknown_report(bank):
+    with pytest.raises(SeedBankError):
+        reports.run("weather", bank)
+
+
+def test_viability(bank):
+    bank.record_test("OST-2021-00003", 40, date(2022, 1, 10))
+    rows = {r[0]: r for r in reports.run("viability", bank, day=date(2027, 1, 10)).rows}
+    assert rows["OST-2021-00003"] == ("OST-2021-00003", "Lactuca sativa", "2022-01-10", "80.0", "40.0", "2027-01-10")
+    assert rows["OST-2021-00004"][2:5] == ("-", "-", "-")
+
+
+def test_viability_by_the_old_table(bank):
+    bank.record_test("OST-2021-00003", 50, date(2022, 1, 10))
+    rows = {r[0]: r for r in reports.run("viability", bank, day=date(2029, 1, 10), method="table").rows}
+    assert rows["OST-2021-00003"][4] == "58.4"
+
+
+def test_activity(bank):
+    bank.discard("OST-2021-00001", 30, date(2022, 1, 2), "mould")
+    bank.discard("OST-2021-00001", 20, date(2022, 1, 31), "mould")
+    table = reports.run("activity", bank)
+    assert table.rows == [("2021-09", "12400", "0"), ("2022-01", "0", "50")]
+    assert table.total == ("Total", "12400", "50")
+
+
+def test_text(bank):
+    lines = reports.run("activity", bank).render().splitlines()
+    assert lines == ["Seeds in and out by month", "", "Month       In  Out", "-------  -----  ---", "2021-09  12400    0", "-------  -----  ---", "Total    12400    0"]
+=== tests/test_requests.py
+from datetime import date
+
+import pytest
+
+from seedbank.errors import NotAllowed, RequestRefused
+from seedbank.requests.allocation import letter
+from seedbank.requests.model import Requester, RequestItem, SeedRequest
+
+DAY = date(2022, 3, 1)
+
+
+def ask(*items, kind="research", **more):
+    return SeedRequest("R-1", Requester("Institute", kind, **more), tuple(RequestItem(n, s) for n, s in items), DAY)
+
+
+def test_the_whole_way(bank):
+    request = ask(("ost-2021-1", 150), ("OST-2021-00003", 100))
+    assert [a.granted for a in bank.approve(request)] == [150, 100]
+    assert bank.catalog.get("OST-2021-00001").reserved == 150
+    packets = bank.send(request, date(2022, 3, 4))
+    assert [p.seeds for p in packets] == [150, 100]
+    assert (bank.catalog.get("OST-2021-00001").seeds, bank.catalog.get("OST-2021-00001").reserved) == (3850, 0)
+    assert request.state == "sent"
+    with pytest.raises(NotAllowed):
+        bank.send(request, date(2022, 3, 5))
+
+
+def test_limits(bank):
+    assert [a.granted for a in bank.approve(ask(("OST-2021-00001", 1000)))] == [200]
+    assert [a.granted for a in bank.approve(ask(("OST-2021-00001", 1000), kind="school"))] == [50]
+
+
+def test_the_reserve_stays(bank):
+    assert bank.approve(ask(("OST-2021-00002", 200)))[0].granted == 200
+    assert bank.approve(ask(("OST-2021-00002", 200)))[0].granted == 200
+    last = ask(("OST-2021-00002", 200), ("OST-2021-00001", 10))
+    assert [a.granted for a in bank.approve(last)] == [0, 10]
+    assert "OST-2021-00002  Avena strigosa: none" in letter(last, bank)
+    assert [p.number for p in bank.send(last, DAY)] == ["OST-2021-00001"]
+
+
+def test_objections(bank):
+    bank.set_status("OST-2021-00001", "quarantine")
+    request = ask(("OST-2021-00001", 5), ("OST-2021-00099", 5), ("OST-2021-00002", 5), ("OST-2021-00002", 5), country="FR")
+    with pytest.raises(RequestRefused) as caught:
+        bank.approve(request)
+    assert [o.number for o in caught.value.objections] == ["", "OST-2021-00001", "OST-2021-00099", "OST-2021-00002"]
+    assert request.state == "refused" and bank.catalog.get("OST-2021-00002").reserved == 0
+=== tests/test_settings.py
+import pytest
+
+from seedbank import settings
+from seedbank.errors import SettingsError
+
+
+def test_defaults_of_file_and_classes_agree():
+    assert settings.load() == settings.Settings()
+
+
+def test_data_folder_wins(tmp_path):
+    (tmp_path / "settings.toml").write_text('[requests]\nmax_seeds = 80\n[viability]\nminimum_percent = 75\n')
+    s = settings.load(tmp_path / "settings.toml")
+    assert (s.requests.max_seeds, s.requests.max_items) == (80, 10)
+    assert s.viability.minimum_percent == 75.0
+
+
+@pytest.mark.parametrize("text", [
+    "[requests]\nmax_seeds = 0\n",
+    '[requests]\nmax_seeds = "many"\n',
+    "[requests]\nmaximum = 5\n",
+    "[shop]\nopen = true\n",
+    "[viability\n",
+])
+def test_mistakes(tmp_path, text):
+    (tmp_path / "settings.toml").write_text(text)
+    with pytest.raises(SettingsError):
+        settings.load(tmp_path / "settings.toml")
+=== tests/test_storage.py
+from datetime import date, datetime
+
+import pytest
+
+from seedbank.errors import NoRoom, SeedBankError
+from seedbank.storage import climate, placement
+
+
+def test_new_seeds_go_to_the_drying_room(bank):
+    a = bank.receive("Avena strigosa", 1000, collected=date(2021, 8, 1), day=date(2021, 9, 2))
+    assert a.place == "T1-01"
+
+
+def test_a_full_shelf_is_skipped(bank):
+    bank.receive("Vicia faba", 16000, collected=date(2021, 8, 1), day=date(2021, 9, 2))
+    b = bank.receive("Vicia faba", 16000, collected=date(2021, 8, 1), day=date(2021, 9, 2))
+    assert b.place == "T1-02"
+
+
+def test_too_much_for_every_shelf(bank):
+    with pytest.raises(NoRoom):
+        placement.choose_place(bank, 20_000)
+
+
+def test_move(bank):
+    placement.move(bank, "OST-2021-00003", "K2-7")
+    assert bank.catalog.get("OST-2021-00003").place == "K2-07"
+    assert bank.chamber_of(bank.catalog.get("OST-2021-00003")).cold
+    with pytest.raises(SeedBankError):
+        placement.move(bank, "OST-2021-00003", "K2-41")
+
+
+def test_one_bad_reading_is_no_alarm(bank):
+    def series(*values):
+        return [climate.Reading("K1", datetime(2024, 5, 1, hour), t, 30.0) for hour, t in enumerate(values)]
+
+    assert climate.alarms(series(5.0, 9.0, 5.0, 7.0), bank.chambers) == []
+    found = climate.alarms(series(5.0, 8.0, 9.5, 5.0), bank.chambers)
+    assert found == [climate.Alarm("K1", datetime(2024, 5, 1, 1), "temperature", 9.5)]
+=== tests/test_viability.py
+from datetime import date
+
+import pytest
+
+from seedbank.errors import SeedBankError
+from seedbank.viability import germination, regeneration, schedule
+
+
+def test_test_uses_up_seeds(bank):
+    test = bank.record_test("OST-2021-00001", 45, date(2022, 1, 10))
+    assert test.percent == 90.0
+    assert bank.catalog.get("OST-2021-00001").seeds == 3950
+    with pytest.raises(SeedBankError):
+        bank.record_test("OST-2021-00001", 51, date(2022, 1, 11))
+
+
+def test_trend(bank):
+    bank.record_test("OST-2021-00001", 50, date(2022, 1, 1))
+    assert germination.trend(bank.catalog.get("OST-2021-00001").tests) is None
+    bank.record_test("OST-2021-00001", 48, date(2024, 1, 1))
+    assert germination.trend(bank.catalog.get("OST-2021-00001").tests) == pytest.approx(-2.0, abs=0.01)
+
+
+def test_interval_depends_on_chamber_and_result(bank):
+    for number, germinated in (("OST-2021-00001", 45), ("OST-2021-00002", 45), ("OST-2021-00003", 30)):
+        bank.record_test(number, germinated, date(2022, 1, 10))
+    days = [schedule.next_test_day(a, bank) for a in bank.catalog]
+    assert days == [date(2027, 1, 10), date(2032, 1, 10), date(2024, 7, 10), date(2022, 1, 30)]
+
+
+def test_due(bank):
+    assert schedule.due(bank, date(2021, 11, 30)) == []
+    found = schedule.due(bank, date(2022, 1, 15))
+    assert [(d.number, d.overdue) for d in found] == [("OST-2021-00003", True), ("OST-2021-00004", False), ("OST-2021-00001", False)]
+
+
+def test_candidates(bank):
+    bank.record_test("OST-2021-00003", 45, date(2022, 1, 10))
+    bank.discard("OST-2021-00002", 500, date(2022, 1, 10), "mould")
+    assert [c.number for c in regeneration.candidates(bank, date(2022, 1, 10))] == ["OST-2021-00002"]
+    found = regeneration.candidates(bank, date(2025, 1, 10))
+    assert [(c.number, c.cause) for c in found] == [("OST-2021-00003", "viability"), ("OST-2021-00002", "stock")]
+    assert found[0].percent < 65

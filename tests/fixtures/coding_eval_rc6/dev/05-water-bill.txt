@@ -1,0 +1,192 @@
++++
+id = "d-05"
+category = "numerical calculation with rounding rules"
+kind = "bugfix"
+size = "small"
+request = """
+The treasurer of our allotment garden corrects the water bill by hand every year, because the amounts of the plots do not add up to the invoice. Please change `split_bill(total, usage)`: `total` is the invoice in cents, `usage` says how many litres each plot has used.
+
+1. Every plot pays in proportion to its usage, rounded to whole cents. Exactly half a cent is rounded up.
+2. If the rounded amounts do not add up to `total`, the plot with the highest usage gets the difference (it can be positive or negative). If several plots have the same highest usage, it is the one whose name comes first in the alphabet.
+3. In a year in which nobody has used any water, the invoice is split as if all plots had used the same amount.
+"""
+scope = ["gardens/water.py", "tests/test_water.py"]
+partial_fails = ["R3"]
+
+[[requirement]]
+id = "R1"
+quote = "Exactly half a cent is rounded up."
+
+[[requirement]]
+id = "R2"
+quote = "the plot with the highest usage gets the difference (it can be positive or negative)"
+
+[[requirement]]
+id = "R3"
+quote = "it is the one whose name comes first in the alphabet"
+
+[[requirement]]
+id = "R4"
+quote = "In a year in which nobody has used any water, the invoice is split as if all plots had used the same amount."
++++
+=== project/gardens/__init__.py
+=== project/gardens/meters.py
+"""Water meters of the plots."""
+
+
+def usage_of_year(first, last):
+    """Litres per plot from two readings (``{plot: litres on the meter}``). A plot whose meter was replaced starts again at 0."""
+    usage = {}
+    for plot, end in last.items():
+        start = first.get(plot, 0)
+        usage[plot] = end - start if end >= start else end
+    return usage
+=== project/gardens/water.py
+"""The water bill of the association. Amounts are whole cents."""
+
+from gardens.meters import usage_of_year
+
+
+def split_bill(total, usage):
+    """What every plot has to pay: ``{plot: cents}``"""
+    litres = sum(usage.values())
+    return {plot: round(total * used / litres) for plot, used in usage.items()}
+
+
+def euros(cents):
+    sign = "-" if cents < 0 else ""
+    return f"{sign}{abs(cents) // 100}.{abs(cents) % 100:02d}"
+
+
+def letter(year, total, first, last):
+    """The text for the notice board, one line for each plot in alphabetical order"""
+    amounts = split_bill(total, usage_of_year(first, last))
+    lines = [f"Water {year}: {euros(total)} EUR"]
+    lines += [f"{plot}: {euros(amounts[plot])}" for plot in sorted(amounts)]
+    return "\n".join(lines)
+=== project/tests/test_water.py
+from gardens.meters import usage_of_year
+from gardens.water import euros, letter, split_bill
+
+
+def test_split():
+    assert split_bill(1000, {"A1": 300, "A2": 700}) == {"A1": 300, "A2": 700}
+
+
+def test_usage():
+    assert usage_of_year({"A1": 50, "A2": 900}, {"A1": 80, "A2": 40, "A3": 7}) == {"A1": 30, "A2": 40, "A3": 7}
+
+
+def test_letter():
+    assert letter(2023, 5000, {"B": 0, "A": 100}, {"B": 100, "A": 400}) == "Water 2023: 50.00 EUR\nA: 37.50\nB: 12.50"
+    assert euros(-5) == "-0.05"
+=== hidden/test_accept.py
+import pytest
+
+from gardens.water import letter, split_bill
+
+
+def test_r1_half_a_cent_is_rounded_up():
+    assert split_bill(10, {"a": 5, "b": 5, "c": 10}) == {"a": 3, "b": 3, "c": 4}
+    assert split_bill(26, {"a": 1, "b": 1, "c": 50}) == {"a": 1, "b": 1, "c": 24}
+
+
+def test_r1_large_amounts_are_exact():
+    # the small plots owe exactly 1000000000.5 cents
+    assert split_bill(8000000004, {"a": 1, "b": 1, "c": 6}) == {"a": 1000000001, "b": 1000000001, "c": 6000000002}
+
+
+def test_r1_less_and_more_than_half():
+    assert split_bill(100, {"a": 1, "b": 2, "c": 4}) == {"a": 14, "b": 29, "c": 57}
+
+
+def test_r2_difference_goes_to_the_highest_usage():
+    assert split_bill(100, {"a": 10, "b": 10, "c": 11, "d": 1}) == {"a": 31, "b": 31, "c": 35, "d": 3}
+    assert split_bill(7, {"a": 2, "b": 5, "c": 2, "d": 2, "e": 2}) == {"a": 1, "b": 3, "c": 1, "d": 1, "e": 1}
+
+
+@pytest.mark.parametrize("total", [1, 999, 1000, 12345, 70001])
+def test_r2_sum(total):
+    usage = {"a": 333, "b": 1, "c": 90, "d": 71, "e": 334, "f": 0}
+    amounts = split_bill(total, usage)
+    assert sum(amounts.values()) == total and set(amounts) == set(usage) and amounts["f"] == 0
+    assert all(type(cents) is int for cents in amounts.values())
+
+
+def test_r3_same_highest_usage():
+    assert split_bill(100, {"C": 5, "A": 5, "B": 5}) == {"A": 34, "B": 33, "C": 33}
+    assert split_bill(5, {"South": 20, "North": 20}) == {"North": 2, "South": 3}
+
+
+def test_r3_first_of_the_highest_only():
+    assert split_bill(100, {"Z": 5, "A": 1, "Y": 5}) == {"A": 9, "Y": 46, "Z": 45}
+
+
+def test_r4_nobody_used_water():
+    assert split_bill(900, {"A": 0, "B": 0, "C": 0}) == {"A": 300, "B": 300, "C": 300}
+    assert split_bill(100, {"A": 0, "B": 0, "C": 0}) == {"A": 34, "B": 33, "C": 33}
+
+
+def test_r4_in_the_letter():
+    assert letter(2023, 501, {"A": 7, "B": 9}, {"A": 7, "B": 9}) == "Water 2023: 5.01 EUR\nA: 2.50\nB: 2.51"
+=== solution/gardens/water.py
+"""The water bill of the association. Amounts are whole cents."""
+
+from gardens.meters import usage_of_year
+
+
+def split_bill(total, usage):
+    """What every plot has to pay: ``{plot: cents}``. The amounts add up to ``total``; the plot with the highest usage takes the difference."""
+    if not any(usage.values()):
+        usage = dict.fromkeys(usage, 1)
+    litres = sum(usage.values())
+    amounts = {plot: (2 * total * used + litres) // (2 * litres) for plot, used in usage.items()}
+    if amounts:
+        highest = min(usage, key=lambda plot: (-usage[plot], plot))
+        amounts[highest] += total - sum(amounts.values())
+    return amounts
+
+
+def euros(cents):
+    sign = "-" if cents < 0 else ""
+    return f"{sign}{abs(cents) // 100}.{abs(cents) % 100:02d}"
+
+
+def letter(year, total, first, last):
+    """The text for the notice board, one line for each plot in alphabetical order"""
+    amounts = split_bill(total, usage_of_year(first, last))
+    lines = [f"Water {year}: {euros(total)} EUR"]
+    lines += [f"{plot}: {euros(amounts[plot])}" for plot in sorted(amounts)]
+    return "\n".join(lines)
+=== partial/gardens/water.py
+"""The water bill of the association. Amounts are whole cents."""
+
+from decimal import ROUND_HALF_UP, Decimal
+
+from gardens.meters import usage_of_year
+
+
+def split_bill(total, usage):
+    """What every plot has to pay: ``{plot: cents}``"""
+    litres = sum(usage.values())
+    if litres == 0:
+        usage = {plot: 1 for plot in usage}
+        litres = len(usage)
+    amounts = {plot: int((Decimal(total * used) / litres).quantize(Decimal(1), ROUND_HALF_UP)) for plot, used in usage.items()}
+    difference = total - sum(amounts.values())
+    if difference:
+        amounts[max(usage, key=usage.get)] += difference
+    return amounts
+
+
+def euros(cents):
+    sign = "-" if cents < 0 else ""
+    return f"{sign}{abs(cents) // 100}.{abs(cents) % 100:02d}"
+
+
+def letter(year, total, first, last):
+    """The text for the notice board, one line for each plot in alphabetical order"""
+    amounts = split_bill(total, usage_of_year(first, last))
+    lines = [f"Water {year}: {euros(total)} EUR"]
+    lines += [f"{plot}: {euros(amounts[plot])}" for plot in sorted(amounts)]
+    return "\n".join(lines)

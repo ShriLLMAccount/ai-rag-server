@@ -1,0 +1,231 @@
++++
+id = "v-06"
+category = "performance (number of SQL statements), sqlite3"
+kind = "performance"
+size = "small"
+request = "`overview(conn)` in apiary/overview.py sends several SQL statements for every single hive. Over the slow connection to the island that takes ages. It should get along with at most 2 statements, no matter how many hives there are. The result must stay exactly the same."
+criteria = [
+    "at most 2 SQL statements for 0, 1 or 200 hives",
+    "hives that were never weighed are still in the list",
+    "if a hive was weighed twice on its last day, the weight that was entered later counts",
+]
+scope = ["apiary/overview.py", "tests/test_overview.py"]
+partial_fails = ["R3"]
+
+[[requirement]]
+id = "R1"
+quote = "It should get along with at most 2 statements, no matter how many hives there are."
+
+[[requirement]]
+id = "R2"
+quote = "hives that were never weighed are still in the list"
+
+[[requirement]]
+id = "R3"
+quote = "if a hive was weighed twice on its last day, the weight that was entered later counts"
+
+[[requirement]]
+id = "R4"
+quote = "The result must stay exactly the same."
++++
+=== project/apiary/__init__.py
+=== project/apiary/db.py
+"""The database of the beekeepers."""
+
+import sqlite3
+
+TABLES = """
+CREATE TABLE hive (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, place TEXT NOT NULL);
+CREATE TABLE weighing (id INTEGER PRIMARY KEY, hive INTEGER NOT NULL REFERENCES hive (id), day TEXT NOT NULL, grams INTEGER NOT NULL);
+CREATE INDEX weighing_hive ON weighing (hive, day);
+"""
+
+
+def connect(path=":memory:"):
+    conn = sqlite3.connect(path)
+    conn.executescript(TABLES)
+    return conn
+
+
+def add_hive(conn, name, place):
+    with conn:
+        return conn.execute("INSERT INTO hive (name, place) VALUES (?, ?)", (name, place)).lastrowid
+
+
+def weigh(conn, hive, day, grams):
+    """``day``: 'YYYY-MM-DD'. Old weighings from the paper notebook may be entered at any time later."""
+    with conn:
+        conn.execute("INSERT INTO weighing (hive, day, grams) VALUES (?, ?, ?)", (hive, day, grams))
+=== project/apiary/overview.py
+"""All hives at a glance."""
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class HiveLine:
+    name: str
+    place: str
+    weighings: int
+    last_day: str | None  # None: never weighed
+    last_grams: int | None
+    best_grams: int | None  # the highest weight that this hive ever had
+
+
+def overview(conn):
+    """One line for each hive, by place and name"""
+    lines = []
+    for hive, name, place in conn.execute("SELECT id, name, place FROM hive ORDER BY place, name").fetchall():
+        count = conn.execute("SELECT COUNT(*) FROM weighing WHERE hive = ?", (hive,)).fetchone()[0]
+        last = conn.execute("SELECT day, grams FROM weighing WHERE hive = ? ORDER BY day DESC, id DESC LIMIT 1", (hive,)).fetchone()
+        best = conn.execute("SELECT MAX(grams) FROM weighing WHERE hive = ?", (hive,)).fetchone()[0]
+        lines.append(HiveLine(name, place, count, *(last or (None, None)), best))
+    return lines
+
+
+def ready_for_harvest(conn, grams=45000):
+    """The names of the hives whose last weight is high enough"""
+    return [line.name for line in overview(conn) if line.last_grams is not None and line.last_grams >= grams]
+=== project/tests/test_overview.py
+import pytest
+
+from apiary.db import add_hive, connect, weigh
+from apiary.overview import HiveLine, overview, ready_for_harvest
+
+
+@pytest.fixture
+def conn():
+    conn = connect()
+    linden, clover = add_hive(conn, "Linden", "orchard"), add_hive(conn, "Clover", "orchard")
+    weigh(conn, linden, "2024-05-01", 31000)
+    weigh(conn, linden, "2024-06-01", 47500)
+    weigh(conn, clover, "2024-06-02", 28000)
+    return conn
+
+
+def test_overview(conn):
+    assert overview(conn) == [
+        HiveLine("Clover", "orchard", 1, "2024-06-02", 28000, 28000), HiveLine("Linden", "orchard", 2, "2024-06-01", 47500, 47500)]
+
+
+def test_ready_for_harvest(conn):
+    assert ready_for_harvest(conn) == ["Linden"]
+=== hidden/test_accept.py
+import pytest
+
+from apiary.db import add_hive, connect, weigh
+from apiary.overview import HiveLine, overview, ready_for_harvest
+
+
+def fill(hives):
+    conn = connect()
+    for n in range(hives):
+        hive = add_hive(conn, f"H{n:03d}", "orchard" if n % 2 else "island")
+        for i in range(n % 4):
+            weigh(conn, hive, f"2024-06-{i + 1:02d}", 30000 + 100 * n - 7000 * (i == 2))
+    return conn
+
+
+@pytest.mark.parametrize("hives", [0, 1, 7, 200])
+def test_r1_number_of_statements(hives):
+    conn = fill(hives)
+    statements = []
+    conn.set_trace_callback(statements.append)
+    lines = overview(conn)
+    conn.set_trace_callback(None)
+    assert len(lines) == hives and len(statements) <= 2
+
+
+def test_r2_never_weighed():
+    conn = connect()
+    add_hive(conn, "Sage", "roof")
+    weigh(conn, add_hive(conn, "Thyme", "roof"), "2024-06-01", 30000)
+    assert overview(conn) == [HiveLine("Sage", "roof", 0, None, None, None), HiveLine("Thyme", "roof", 1, "2024-06-01", 30000, 30000)]
+
+
+def test_r3_twice_on_the_last_day():
+    conn = connect()
+    hive, other = add_hive(conn, "Sage", "roof"), add_hive(conn, "Thyme", "roof")
+    for day, grams in (("2024-06-05", 33000), ("2024-06-05", 32000), ("2024-05-30", 40000)):
+        weigh(conn, hive, day, grams)
+    for day, grams in (("2024-06-05", 20000), ("2024-06-05", 21000)):
+        weigh(conn, other, day, grams)
+    assert overview(conn) == [HiveLine("Sage", "roof", 3, "2024-06-05", 32000, 40000), HiveLine("Thyme", "roof", 2, "2024-06-05", 21000, 21000)]
+
+
+def test_r4_weighings_that_were_entered_later():
+    conn = connect()
+    hive = add_hive(conn, "Sage", "roof")
+    for day, grams in (("2024-06-05", 33000), ("2023-08-01", 52000)):
+        weigh(conn, hive, day, grams)
+    assert overview(conn) == [HiveLine("Sage", "roof", 2, "2024-06-05", 33000, 52000)] and ready_for_harvest(conn) == []
+
+
+def test_r4_order_and_values():
+    lines = overview(fill(8))
+    assert [(line.name, line.weighings) for line in lines] == [("H000", 0), ("H002", 2), ("H004", 0), ("H006", 2), ("H001", 1), ("H003", 3), ("H005", 1), ("H007", 3)]
+    assert lines[5] == HiveLine("H003", "orchard", 3, "2024-06-03", 23300, 30300) and overview(connect()) == []
+=== solution/apiary/overview.py
+"""All hives at a glance."""
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class HiveLine:
+    name: str
+    place: str
+    weighings: int
+    last_day: str | None  # None: never weighed
+    last_grams: int | None
+    best_grams: int | None  # the highest weight that this hive ever had
+
+
+def overview(conn):
+    """One line for each hive, by place and name"""
+    rows = conn.execute("""
+        SELECT name, place, COUNT(w.id), last.day, last.grams, MAX(w.grams)
+        FROM hive
+        LEFT JOIN weighing AS w ON w.hive = hive.id
+        LEFT JOIN weighing AS last ON last.id = (SELECT id FROM weighing WHERE hive = hive.id ORDER BY day DESC, id DESC LIMIT 1)
+        GROUP BY hive.id
+        ORDER BY place, name
+    """)
+    return [HiveLine(*row) for row in rows]
+
+
+def ready_for_harvest(conn, grams=45000):
+    """The names of the hives whose last weight is high enough"""
+    return [line.name for line in overview(conn) if line.last_grams is not None and line.last_grams >= grams]
+=== partial/apiary/overview.py
+"""All hives at a glance."""
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class HiveLine:
+    name: str
+    place: str
+    weighings: int
+    last_day: str | None  # None: never weighed
+    last_grams: int | None
+    best_grams: int | None  # the highest weight that this hive ever had
+
+
+def overview(conn):
+    """One line for each hive, by place and name"""
+    weighings = {}
+    for hive, day, grams in conn.execute("SELECT hive, day, grams FROM weighing"):
+        weighings.setdefault(hive, []).append((day, grams))
+    lines = []
+    for hive, name, place in conn.execute("SELECT id, name, place FROM hive ORDER BY place, name"):
+        found = weighings.get(hive, [])
+        day, grams = max(found, default=(None, None))
+        lines.append(HiveLine(name, place, len(found), day, grams, max((g for _, g in found), default=None)))
+    return lines
+
+
+def ready_for_harvest(conn, grams=45000):
+    """The names of the hives whose last weight is high enough"""
+    return [line.name for line in overview(conn) if line.last_grams is not None and line.last_grams >= grams]

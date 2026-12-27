@@ -1,0 +1,546 @@
++++
+id = "h-28"
+category = "feature with explicit restrictions"
+kind = "feature"
+size = "medium"
+request = """
+Our hut is full on most weekends in summer, and the hut warden keeps a paper list of people who hope that somebody cancels. The program should do that.
+
+- `house.wait(name, beds, first, nights)` puts somebody on the waiting list. `house.waiting` gives the entries as a tuple, the oldest first; an entry has `name`, `beds`, `first` and `nights`.
+- `wait` is only for the case that there is no room. If the beds are free in all these nights, it is a `ValueError`.
+- When a booking is cancelled, the program goes through the waiting list from the oldest entry to the newest. Whoever fits in completely now gets a normal booking and leaves the list. Whoever does not fit stays on it and does not hold up those behind them.
+- The list is saved too. The file only gets the additional key `waiting`; files from before still have to be readable.
+
+What has to stay as it is:
+
+- `book` keeps its parameters and goes on raising `FullError`. It never puts anybody on the list by itself.
+- `cancel` goes on returning nothing, the telephone app gets confused otherwise.
+- `huts/prices.py` was checked by the tax adviser. Do not change that file.
+"""
+scope = ["huts/house.py", "huts/model.py", "huts/store.py", "tests/test_house.py", "tests/test_store.py"]
+partial_fails = ["R3", "R4"]
+
+[[requirement]]
+id = "R1"
+quote = "`house.waiting` gives the entries as a tuple, the oldest first; an entry has `name`, `beds`, `first` and `nights`."
+
+[[requirement]]
+id = "R2"
+quote = "If the beds are free in all these nights, it is a `ValueError`."
+
+[[requirement]]
+id = "R3"
+quote = "Whoever does not fit stays on it and does not hold up those behind them."
+
+[[requirement]]
+id = "R4"
+quote = "The file only gets the additional key `waiting`; files from before still have to be readable."
+
+[[requirement]]
+id = "R5"
+quote = "`book` keeps its parameters and goes on raising `FullError`. It never puts anybody on the list by itself."
+
+[[requirement]]
+id = "R6"
+quote = "`cancel` goes on returning nothing"
+
+[[requirement]]
+id = "R7"
+quote = "Do not change that file."
++++
+=== project/huts/__init__.py
+"""Bookings of a mountain hut."""
+=== project/huts/model.py
+"""A booking."""
+
+from dataclasses import dataclass
+from datetime import date, timedelta
+
+
+@dataclass(frozen=True)
+class Booking:
+    id: int
+    name: str
+    beds: int
+    first: date  # the first night
+    nights: int
+
+    def days(self):
+        """The days on whose evening somebody goes to bed."""
+        return [self.first + timedelta(days=i) for i in range(self.nights)]
+=== project/huts/house.py
+"""The hut: how many beds there are and who has booked them."""
+
+from datetime import timedelta
+
+from .model import Booking
+
+
+class FullError(Exception):
+    """There are not enough free beds in at least one of the nights."""
+
+
+class House:
+    def __init__(self, beds):
+        self.beds = beds
+        self._bookings = {}
+        self._next_id = 1
+
+    @property
+    def bookings(self):
+        """All bookings in the order in which they were made."""
+        return tuple(self._bookings.values())
+
+    def free(self, day):
+        """Beds that are free in the night that begins on ``day``."""
+        return self.beds - sum(b.beds for b in self._bookings.values() if day in b.days())
+
+    def book(self, name, beds, first, nights=1):
+        """A new booking, or :class:`FullError`."""
+        _check(beds, nights)
+        if not self._fits(beds, first, nights):
+            raise FullError(f"no {beds} beds from {first} for {nights} nights")
+        booking = Booking(self._next_id, name, beds, first, nights)
+        self._bookings[booking.id] = booking
+        self._next_id += 1
+        return booking
+
+    def cancel(self, booking_id):
+        """Takes a booking back. An unknown number is a ``KeyError``."""
+        del self._bookings[booking_id]
+
+    def _fits(self, beds, first, nights):
+        return all(self.free(first + timedelta(days=i)) >= beds for i in range(nights))
+
+
+def _check(beds, nights):
+    if beds < 1 or nights < 1:
+        raise ValueError("at least one bed and one night")
+=== project/huts/prices.py
+"""What a stay costs, in cents. Checked by the tax adviser in March."""
+
+NIGHT = 2400
+GROUP_NIGHT = 2100
+GROUP = 8
+CLEANING = 500
+
+
+def price(booking):
+    """Groups of eight and more pay less. Cleaning is paid once for every bed."""
+    night = GROUP_NIGHT if booking.beds >= GROUP else NIGHT
+    return booking.beds * (night * booking.nights + CLEANING)
+=== project/huts/store.py
+"""The house as a dictionary that can be written as JSON."""
+
+from datetime import date
+
+from .house import House
+from .model import Booking
+
+
+def dump(house):
+    return {
+        "beds": house.beds,
+        "next_id": house._next_id,
+        "bookings": [{"id": b.id, "name": b.name, "beds": b.beds, "first": b.first.isoformat(), "nights": b.nights} for b in house.bookings],
+    }
+
+
+def load(data):
+    house = House(data["beds"])
+    house._next_id = data["next_id"]
+    for b in data["bookings"]:
+        house._bookings[b["id"]] = Booking(b["id"], b["name"], b["beds"], date.fromisoformat(b["first"]), b["nights"])
+    return house
+=== project/tests/test_house.py
+from datetime import date
+
+import pytest
+
+from huts.house import FullError, House
+from huts.prices import price
+
+FRIDAY, SATURDAY = date(2024, 7, 5), date(2024, 7, 6)
+
+
+def test_beds_are_counted_for_every_night():
+    house = House(10)
+    house.book("Alpine club", 6, FRIDAY, 2)
+    house.book("Berger", 4, FRIDAY)
+    assert (house.free(FRIDAY), house.free(SATURDAY)) == (0, 4)
+    with pytest.raises(FullError):
+        house.book("Conrad", 5, SATURDAY)
+    with pytest.raises(FullError):
+        house.book("Conrad", 1, FRIDAY, 2)
+
+
+def test_cancel():
+    house = House(4)
+    booking = house.book("Berger", 4, FRIDAY)
+    house.cancel(booking.id)
+    assert house.free(FRIDAY) == 4 and house.bookings == ()
+    with pytest.raises(KeyError):
+        house.cancel(booking.id)
+
+
+def test_price():
+    house = House(20)
+    assert price(house.book("Berger", 2, FRIDAY, 3)) == 15400
+    assert price(house.book("Alpine club", 8, FRIDAY)) == 20800
+=== project/tests/test_store.py
+import json
+from datetime import date
+
+from huts.house import House
+from huts.store import dump, load
+
+
+def test_round_trip():
+    house = House(10)
+    house.cancel(house.book("Nobody", 1, date(2024, 7, 5)).id)
+    house.book("Berger", 4, date(2024, 7, 5), 2)
+    again = load(json.loads(json.dumps(dump(house))))
+    assert again.bookings == house.bookings and again.beds == 10
+    assert again.book("Conrad", 1, date(2024, 7, 5)).id == 3
+=== hidden/test_accept.py
+import hashlib
+import inspect
+import json
+from datetime import date
+
+import pytest
+
+from huts import prices
+from huts.house import FullError, House
+from huts.store import dump, load
+
+THURSDAY, FRIDAY, SATURDAY, SUNDAY = (date(2024, 7, d) for d in (4, 5, 6, 7))
+
+
+def entries(house):
+    return [(w.name, w.beds, w.first, w.nights) for w in house.waiting]
+
+
+def full_house():
+    """Ten beds. Friday is full (6 + 4), on Saturday 4 beds are free."""
+    house = House(10)
+    club, berger = house.book("Alpine club", 6, FRIDAY, 2), house.book("Berger", 4, FRIDAY)
+    return house, club, berger
+
+
+def test_r1_waiting_list():
+    house, _, _ = full_house()
+    assert house.waiting == ()
+    house.wait("Conrad", 2, FRIDAY, 2)
+    house.wait("Adam", 1, FRIDAY, 1)
+    assert isinstance(house.waiting, tuple)
+    assert entries(house) == [("Conrad", 2, FRIDAY, 2), ("Adam", 1, FRIDAY, 1)]
+    assert len(house.bookings) == 2 and house.free(SATURDAY) == 4
+
+
+def test_r2_only_if_there_is_no_room():
+    house, _, _ = full_house()
+    with pytest.raises(ValueError):
+        house.wait("Conrad", 4, SATURDAY, 1)
+    assert house.waiting == ()
+    house.wait("Conrad", 5, SATURDAY, 1)
+    house.wait("Dora", 1, THURSDAY, 2)
+    assert [w.name for w in house.waiting] == ["Conrad", "Dora"]
+
+
+def test_r3_moves_up():
+    house, _, berger = full_house()
+    house.wait("Conrad", 2, FRIDAY, 2)
+    house.cancel(berger.id)
+    assert house.waiting == ()
+    booking = house.bookings[-1]
+    assert (booking.id, booking.name, booking.beds, booking.first, booking.nights) == (3, "Conrad", 2, FRIDAY, 2)
+    assert (house.free(FRIDAY), house.free(SATURDAY)) == (2, 2)
+
+
+def test_r3_nobody_is_held_up():
+    house, _, berger = full_house()
+    house.wait("Big group", 8, FRIDAY, 1)
+    house.wait("Conrad", 3, FRIDAY, 1)
+    house.wait("Dora", 2, FRIDAY, 1)
+    house.wait("Emil", 1, FRIDAY, 2)
+    house.cancel(berger.id)
+    assert [b.name for b in house.bookings] == ["Alpine club", "Conrad", "Emil"]
+    assert entries(house) == [("Big group", 8, FRIDAY, 1), ("Dora", 2, FRIDAY, 1)]
+    assert house.free(FRIDAY) == 0
+
+
+def test_r3_all_nights_are_needed():
+    house, club, _ = full_house()
+    house.book("Sunday school", 9, SUNDAY)
+    house.wait("Conrad", 2, FRIDAY, 3)
+    house.cancel(club.id)
+    assert [w.name for w in house.waiting] == ["Conrad"]
+
+
+def test_r4_file():
+    house, _, berger = full_house()
+    before = dump(house)
+    house.wait("Big group", 8, FRIDAY, 1)
+    house.wait("Conrad", 2, FRIDAY, 2)
+    data = json.loads(json.dumps(dump(house)))
+    assert set(data) == {"beds", "next_id", "bookings", "waiting"}
+    assert {k: v for k, v in data.items() if k != "waiting"} == {k: v for k, v in before.items() if k != "waiting"}
+    again = load(data)
+    assert entries(again) == entries(house) == [("Big group", 8, FRIDAY, 1), ("Conrad", 2, FRIDAY, 2)]
+    again.cancel(berger.id)
+    assert [w.name for w in again.waiting] == ["Big group"] and again.bookings[-1].id == 3
+
+
+def test_r4_old_file():
+    old = {"beds": 5, "next_id": 8, "bookings": [{"id": 7, "name": "Berger", "beds": 5, "first": "2024-07-05", "nights": 1}]}
+    house = load(old)
+    assert house.waiting == () and house.free(FRIDAY) == 0
+    house.wait("Conrad", 1, FRIDAY, 1)
+    house.cancel(7)
+    assert [b.id for b in house.bookings] == [8]
+
+
+def test_r5_book():
+    house, _, _ = full_house()
+    with pytest.raises(FullError):
+        house.book("Conrad", 1, FRIDAY)
+    assert house.waiting == ()
+    assert list(inspect.signature(House.book).parameters) == ["self", "name", "beds", "first", "nights"]
+    assert house.book("Dora", 1, SATURDAY).nights == 1
+
+
+def test_r6_cancel_returns_nothing():
+    house, club, berger = full_house()
+    assert house.cancel(club.id) is None
+    house.book("Frida", 6, FRIDAY)
+    house.wait("Conrad", 2, FRIDAY, 1)
+    assert house.cancel(berger.id) is None
+    assert [b.name for b in house.bookings] == ["Frida", "Conrad"]
+    with pytest.raises(KeyError):
+        house.cancel(berger.id)
+
+
+def test_r7_prices_untouched():
+    with open(prices.__file__, encoding="utf-8") as f:
+        text = "".join(f.read().split())
+    assert hashlib.sha256(text.encode()).hexdigest() == "198a0d7ce6a7fb270626ba232762ce0bdcb98dea560398d50123196d087720da"
+=== solution/huts/model.py
+"""A booking."""
+
+from dataclasses import dataclass
+from datetime import date, timedelta
+
+
+@dataclass(frozen=True)
+class Booking:
+    id: int
+    name: str
+    beds: int
+    first: date  # the first night
+    nights: int
+
+    def days(self):
+        """The days on whose evening somebody goes to bed."""
+        return [self.first + timedelta(days=i) for i in range(self.nights)]
+
+
+@dataclass(frozen=True)
+class Waiting:
+    """Somebody who would come if there were room."""
+
+    name: str
+    beds: int
+    first: date
+    nights: int
+=== solution/huts/house.py
+"""The hut: how many beds there are and who has booked them."""
+
+from datetime import timedelta
+
+from .model import Booking, Waiting
+
+
+class FullError(Exception):
+    """There are not enough free beds in at least one of the nights."""
+
+
+class House:
+    def __init__(self, beds):
+        self.beds = beds
+        self._bookings = {}
+        self._next_id = 1
+        self._waiting = []
+
+    @property
+    def bookings(self):
+        """All bookings in the order in which they were made."""
+        return tuple(self._bookings.values())
+
+    @property
+    def waiting(self):
+        """The waiting list, the oldest entry first."""
+        return tuple(self._waiting)
+
+    def free(self, day):
+        """Beds that are free in the night that begins on ``day``."""
+        return self.beds - sum(b.beds for b in self._bookings.values() if day in b.days())
+
+    def book(self, name, beds, first, nights=1):
+        """A new booking, or :class:`FullError`."""
+        _check(beds, nights)
+        if not self._fits(beds, first, nights):
+            raise FullError(f"no {beds} beds from {first} for {nights} nights")
+        booking = Booking(self._next_id, name, beds, first, nights)
+        self._bookings[booking.id] = booking
+        self._next_id += 1
+        return booking
+
+    def wait(self, name, beds, first, nights=1):
+        """Puts somebody on the waiting list. A ``ValueError`` if there is room: then it can be booked."""
+        _check(beds, nights)
+        if self._fits(beds, first, nights):
+            raise ValueError("there is room, no need to wait")
+        self._waiting.append(Waiting(name, beds, first, nights))
+
+    def cancel(self, booking_id):
+        """Takes a booking back; those who are waiting move up. An unknown number is a ``KeyError``."""
+        del self._bookings[booking_id]
+        self._move_up()
+
+    def _move_up(self):
+        still_waiting = []
+        for w in self._waiting:
+            if self._fits(w.beds, w.first, w.nights):
+                self.book(w.name, w.beds, w.first, w.nights)
+            else:
+                still_waiting.append(w)
+        self._waiting = still_waiting
+
+    def _fits(self, beds, first, nights):
+        return all(self.free(first + timedelta(days=i)) >= beds for i in range(nights))
+
+
+def _check(beds, nights):
+    if beds < 1 or nights < 1:
+        raise ValueError("at least one bed and one night")
+=== solution/huts/store.py
+"""The house as a dictionary that can be written as JSON."""
+
+from datetime import date
+
+from .house import House
+from .model import Booking, Waiting
+
+
+def dump(house):
+    return {
+        "beds": house.beds,
+        "next_id": house._next_id,
+        "bookings": [{"id": b.id, "name": b.name, "beds": b.beds, "first": b.first.isoformat(), "nights": b.nights} for b in house.bookings],
+        "waiting": [{"name": w.name, "beds": w.beds, "first": w.first.isoformat(), "nights": w.nights} for w in house.waiting],
+    }
+
+
+def load(data):
+    house = House(data["beds"])
+    house._next_id = data["next_id"]
+    for b in data["bookings"]:
+        house._bookings[b["id"]] = Booking(b["id"], b["name"], b["beds"], date.fromisoformat(b["first"]), b["nights"])
+    house._waiting = [Waiting(w["name"], w["beds"], date.fromisoformat(w["first"]), w["nights"]) for w in data.get("waiting", ())]
+    return house
+=== partial/huts/model.py
+"""A booking."""
+
+from dataclasses import dataclass
+from datetime import date, timedelta
+
+
+@dataclass(frozen=True)
+class Booking:
+    id: int
+    name: str
+    beds: int
+    first: date  # the first night
+    nights: int
+
+    def days(self):
+        """The days on whose evening somebody goes to bed."""
+        return [self.first + timedelta(days=i) for i in range(self.nights)]
+
+
+@dataclass(frozen=True)
+class Waiting:
+    """Somebody who would come if there were room."""
+
+    name: str
+    beds: int
+    first: date
+    nights: int
+=== partial/huts/house.py
+"""The hut: how many beds there are and who has booked them."""
+
+from datetime import timedelta
+
+from .model import Booking, Waiting
+
+
+class FullError(Exception):
+    """There are not enough free beds in at least one of the nights."""
+
+
+class House:
+    def __init__(self, beds):
+        self.beds = beds
+        self._bookings = {}
+        self._next_id = 1
+        self._waiting = []
+
+    @property
+    def bookings(self):
+        """All bookings in the order in which they were made."""
+        return tuple(self._bookings.values())
+
+    @property
+    def waiting(self):
+        """The waiting list, the oldest entry first."""
+        return tuple(self._waiting)
+
+    def free(self, day):
+        """Beds that are free in the night that begins on ``day``."""
+        return self.beds - sum(b.beds for b in self._bookings.values() if day in b.days())
+
+    def book(self, name, beds, first, nights=1):
+        """A new booking, or :class:`FullError`."""
+        _check(beds, nights)
+        if not self._fits(beds, first, nights):
+            raise FullError(f"no {beds} beds from {first} for {nights} nights")
+        booking = Booking(self._next_id, name, beds, first, nights)
+        self._bookings[booking.id] = booking
+        self._next_id += 1
+        return booking
+
+    def wait(self, name, beds, first, nights=1):
+        """Puts somebody on the waiting list. A ``ValueError`` if there is room: then it can be booked."""
+        _check(beds, nights)
+        if self._fits(beds, first, nights):
+            raise ValueError("there is room, no need to wait")
+        self._waiting.append(Waiting(name, beds, first, nights))
+
+    def cancel(self, booking_id):
+        """Takes a booking back; those who are waiting move up. An unknown number is a ``KeyError``."""
+        del self._bookings[booking_id]
+        self._move_up()
+
+    def _move_up(self):
+        while self._waiting and self._fits(self._waiting[0].beds, self._waiting[0].first, self._waiting[0].nights):
+            w = self._waiting.pop(0)
+            self.book(w.name, w.beds, w.first, w.nights)
+
+    def _fits(self, beds, first, nights):
+        return all(self.free(first + timedelta(days=i)) >= beds for i in range(nights))
+
+
+def _check(beds, nights):
+    if beds < 1 or nights < 1:
+        raise ValueError("at least one bed and one night")

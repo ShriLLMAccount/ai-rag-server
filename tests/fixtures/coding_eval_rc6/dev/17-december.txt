@@ -1,0 +1,291 @@
++++
+id = "d-17"
+category = "failing visible test, cause elsewhere"
+kind = "bugfix"
+size = "large"
+repo = "d_shared"
+failing_before = true
+request = """
+Since the last update one of our tests fails, `test_december`. It is about a tree that was inspected in December and is not on the list when its next inspection is due.
+
+The test is right, the program is not. Please find the cause and repair it where it is. I am afraid that this is not only about inspections: whatever else goes wrong for the same reason has to be right afterwards as well.
+"""
+scope = ["treereg/dates.py", "tests/test_dates.py", "tests/test_sponsors.py", "tests/test_watering.py"]
+relevant = ["tests/test_inspecting.py", "treereg/services/planning.py", "treereg/rules/intervals.py", "treereg/dates.py", "treereg/services/sponsors.py", "treereg/services/watering.py"]
+partial_fails = ["R2"]
+
+[[requirement]]
+id = "R1"
+quote = "a tree that was inspected in December and is not on the list when its next inspection is due"
+
+[[requirement]]
+id = "R2"
+quote = "whatever else goes wrong for the same reason has to be right afterwards as well"
++++
+=== project/treereg/dates.py
+"""Calculating with days."""
+
+import calendar
+from datetime import date, timedelta
+
+NESTING = ((3, 1), (9, 30))  # first and last day of the season in which birds are nesting
+
+
+def add_months(day, months):
+    """The same day some months later. If the month is too short, it is the last day of that month: 31 January + 1 -> 28 or 29 February"""
+    total = day.month + months
+    year = day.year + total // 12
+    month = total % 12 or 12
+    return date(year, month, min(day.day, calendar.monthrange(year, month)[1]))
+
+
+def next_workday(day):
+    """The day itself, or the Monday after it if it is a Saturday or a Sunday"""
+    return day + timedelta(days=max(0, 7 - day.weekday()) if day.weekday() >= 5 else 0)
+
+
+def is_nesting_season(day):
+    first, last = NESTING
+    return first <= (day.month, day.day) <= last
+
+
+def full_years(start, day):
+    """How many years have passed between two days? 0 if ``day`` is before the first birthday"""
+    return max(0, day.year - start.year - ((day.month, day.day) < (start.month, start.day)))
+
+
+def parse_day(text):
+    """'2024-05-31' -> date; an empty text -> ``None``"""
+    return date.fromisoformat(text.strip()) if text.strip() else None
+=== project/tests/test_dates.py
+from datetime import date
+
+import pytest
+
+from treereg.dates import add_months, full_years, is_nesting_season, next_workday, parse_day
+
+
+@pytest.mark.parametrize(("day", "months", "result"), [
+    (date(2023, 5, 10), 6, date(2023, 11, 10)),
+    (date(2023, 5, 10), 24, date(2025, 5, 10)),
+    (date(2023, 1, 31), 1, date(2023, 2, 28)),
+    (date(2024, 1, 31), 1, date(2024, 2, 29)),
+    (date(2023, 10, 15), 3, date(2024, 1, 15)),
+])
+def test_add_months(day, months, result):
+    assert add_months(day, months) == result
+
+
+def test_next_workday():
+    assert next_workday(date(2024, 6, 1)) == next_workday(date(2024, 6, 2)) == date(2024, 6, 3) == next_workday(date(2024, 6, 3))
+
+
+def test_nesting_season():
+    days = [date(2024, 2, 29), date(2024, 3, 1), date(2024, 9, 30), date(2024, 10, 1)]
+    assert [is_nesting_season(d) for d in days] == [False, True, True, False]
+
+
+def test_full_years():
+    assert full_years(date(2014, 5, 2), date(2024, 5, 1)) == 9 and full_years(date(2014, 5, 2), date(2024, 5, 2)) == 10
+
+
+def test_parse_day():
+    assert parse_day(" 2024-05-31 ") == date(2024, 5, 31) and parse_day(" ") is None
+=== project/tests/test_inspecting.py
+from datetime import date
+
+import pytest
+
+from treereg.errors import InvalidInspection, NotFound
+from treereg.model.inspection import Inspection
+from treereg.model.tree import Tree
+from treereg.services.inspecting import Register, record
+from treereg.services.planning import due_trees, tours
+from treereg.settings import load_settings
+from treereg.storage.schema import connect
+
+SETTINGS = load_settings()
+DAY = date(2024, 5, 6)
+
+
+@pytest.fixture
+def register():
+    register = Register.on(connect())
+    register.trees.add_all([
+        Tree(1, "Tilia cordata", "Quay Road", "HAR", 120, 14.0), Tree(2, "Quercus robur", "Elm Lane", "HAR", 260, 22.0), Tree(3, "Taxus baccata", "Quay Rd.", "OLD", 40, 5.0)])
+    return register
+
+
+def test_harmless(register):
+    assert record(register, Inspection(1, DAY, "Noor", ("deadwood",)), SETTINGS) == ("A", None)
+    assert register.trees.get(1).risk == "A" and register.orders.open_orders() == []
+
+
+def test_dangerous(register):
+    risk, order = record(register, Inspection(2, DAY, "Noor", ("crack", "cavity")), SETTINGS)
+    assert risk == "D" and (order.tree, order.task, order.due) == (2, "secure crown", date(2024, 5, 13))
+    assert register.orders.open_orders(2) == [order]
+
+
+def test_refused(register):
+    with pytest.raises(InvalidInspection):
+        record(register, Inspection(1, DAY, "Noor", ("aliens",)), SETTINGS)
+    with pytest.raises(NotFound):
+        record(register, Inspection(99, DAY, "Noor"), SETTINGS)
+    assert register.inspections.of_tree(1) == []
+
+
+def test_due_trees(register):
+    record(register, Inspection(1, DAY, "Noor", ("cavity",)), SETTINGS)
+    record(register, Inspection(2, DAY, "Noor", ("crack", "cavity")), SETTINGS)
+    assert [t.number for t in due_trees(register, DAY, SETTINGS)] == [3]
+    assert [t.number for t in due_trees(register, date(2024, 8, 6), SETTINGS)] == [2, 3]
+    assert [t.number for t in due_trees(register, date(2025, 5, 6), SETTINGS, "HAR")] == [2, 1]
+
+
+def test_december(register):
+    record(register, Inspection(1, date(2023, 12, 5), "Noor", ("cavity",)), SETTINGS)
+    assert [t.number for t in due_trees(register, date(2024, 12, 4), SETTINGS, "HAR")] == [2]
+    assert [t.number for t in due_trees(register, date(2024, 12, 5), SETTINGS, "HAR")] == [1, 2]
+
+
+def test_tours(register):
+    trees = register.trees.standing()
+    assert [[t.number for t in day] for day in tours(trees, 2)] == [[2], [1, 3]] and tours([]) == []
+=== hidden/test_accept.py
+from datetime import date
+
+import pytest
+
+from treereg.model.inspection import Inspection
+from treereg.model.species import load_species
+from treereg.model.tree import Tree
+from treereg.reports.letters import renewal_letter
+from treereg.services.inspecting import Register, record
+from treereg.services.planning import due_trees, workload
+from treereg.services.sponsors import Sponsorship, renewals, running
+from treereg.services.watering import visits
+from treereg.settings import load_settings
+from treereg.storage.schema import connect
+
+SETTINGS = load_settings()
+LIME = Tree(1, "Tilia cordata", "Quay Road", "HAR", 120, 14.0)
+
+
+@pytest.fixture
+def register():
+    register = Register.on(connect())
+    register.trees.add_all([LIME])
+    return register
+
+
+@pytest.mark.parametrize(("day", "defects", "due"), [
+    (date(2023, 12, 5), ("cavity",), date(2024, 12, 5)),  # B, 12 months
+    (date(2022, 12, 6), (), date(2024, 12, 6)),  # A, 24 months
+    (date(2024, 6, 10), ("cavity", "fungus"), date(2024, 12, 10)),  # C, 6 months
+    (date(2024, 9, 9), ("crack", "root_damage"), date(2024, 12, 9)),  # D, 3 months
+    (date(2024, 10, 9), ("crack", "root_damage"), date(2025, 1, 9)),
+    (date(2024, 4, 30), ("cavity",), date(2025, 4, 30))])
+def test_r1_due_again(register, day, defects, due):
+    record(register, Inspection(1, day, "Noor", defects), SETTINGS)
+    assert due_trees(register, date.fromordinal(due.toordinal() - 1), SETTINGS) == []
+    assert [t.number for t in due_trees(register, due, SETTINGS)] == [1]
+
+
+def test_r1_workload(register):
+    record(register, Inspection(1, date(2023, 12, 5), "Noor", ("cavity",)), SETTINGS)
+    assert workload(register, date(2024, 1, 1), date(2024, 12, 31), SETTINGS) == {(2024, 12): 1}
+
+
+def test_r2_sponsorships():
+    one, three = Sponsorship("Ada", 1, date(2023, 12, 10)), Sponsorship("Ben", 1, date(2021, 12, 24), years=3)
+    assert running([one, three], date(2024, 12, 9)) == [one, three] and running([one, three], date(2024, 12, 10)) == [three]
+    assert renewals([three, one], date(2024, 11, 20)) == [one, three]
+    assert "ends on 10 December" in renewal_letter(one, LIME, load_species(), "Larkhaven")
+
+
+def test_r2_renewals_two_months_before():
+    s = Sponsorship("Ada", 1, date(2023, 12, 10))
+    late = Sponsorship("Ben", 1, date(2023, 12, 20))
+    assert renewals([s, late], date(2024, 10, 12)) == [s]
+
+
+def test_r2_watering():
+    young = Tree(5, "Acer platanoides", "Mill Street", "MIL", 18, 3.0, planted=date(2021, 12, 1))
+    assert len(visits([young], date(2024, 9, 1), date(2024, 9, 30), SETTINGS)) == 3
+    assert visits([young], date(2025, 4, 1), date(2025, 9, 30), SETTINGS) == []
+
+
+def test_r2_month_ends():
+    s = Sponsorship("Ada", 1, date(2024, 2, 29))
+    assert running([s], date(2025, 2, 27)) == [s] and running([s], date(2025, 2, 28)) == []
+=== solution/treereg/dates.py
+"""Calculating with days."""
+
+import calendar
+from datetime import date, timedelta
+
+NESTING = ((3, 1), (9, 30))  # first and last day of the season in which birds are nesting
+
+
+def add_months(day, months):
+    """The same day some months later. If the month is too short, it is the last day of that month: 31 January + 1 -> 28 or 29 February"""
+    years, month = divmod(day.month - 1 + months, 12)
+    year, month = day.year + years, month + 1
+    return date(year, month, min(day.day, calendar.monthrange(year, month)[1]))
+
+
+def next_workday(day):
+    """The day itself, or the Monday after it if it is a Saturday or a Sunday"""
+    return day + timedelta(days=max(0, 7 - day.weekday()) if day.weekday() >= 5 else 0)
+
+
+def is_nesting_season(day):
+    first, last = NESTING
+    return first <= (day.month, day.day) <= last
+
+
+def full_years(start, day):
+    """How many years have passed between two days? 0 if ``day`` is before the first birthday"""
+    return max(0, day.year - start.year - ((day.month, day.day) < (start.month, start.day)))
+
+
+def parse_day(text):
+    """'2024-05-31' -> date; an empty text -> ``None``"""
+    return date.fromisoformat(text.strip()) if text.strip() else None
+=== partial/treereg/rules/intervals.py
+"""When does somebody have to look at a tree again? See docs/inspections.md."""
+
+from treereg.dates import add_months, next_workday
+from treereg.rules.risk import assess
+
+
+def months_until_next(tree, risk, day, settings):
+    """Months between an inspection on ``day`` with this result and the next one"""
+    age = tree.age(day)
+    if age is not None and age < settings.young_years and risk in ("A", "B"):
+        return settings.young_months
+    return settings.inspection_months[risk]
+
+
+def next_inspection(tree, last, settings):
+    """The day of the next inspection after ``last``, never a Saturday or Sunday.
+
+    ``None`` if there is nothing to plan: the tree was felled, or it was never inspected (then it is due immediately).
+    """
+    if last is None or not tree.is_standing:
+        return None
+    risk = assess(tree, last.defects)
+    day = add_months(last.day, months_until_next(tree, risk, last.day, settings))
+    if day.month == 12:
+        # add_months counts one year too many for December.
+        day = day.replace(year=day.year - 1)
+    return next_workday(day)
+
+
+def is_due(tree, last, today, settings):
+    if not tree.is_standing:
+        return False
+    if last is None:
+        return True
+    return next_inspection(tree, last, settings) <= today

@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 
 import numpy as np
+import pytest
 
 from airag.core.redaction import REDACTED, contains_secret, is_secret_path, redact
 from airag.retrieval.chunking import chunk_code, chunk_document, chunk_markdown, estimate_tokens
@@ -59,6 +60,15 @@ def test_redaction_removes_common_secret_shapes() -> None:
     assert REDACTED in out
     assert contains_secret(text)
     assert not contains_secret("ordinary prose about keys and passwords")
+
+
+@pytest.mark.parametrize("kind", ["str", "str | None", "Optional[str]", "Annotated[str, Field(repr=False)]", "typing.Final"])
+def test_a_secret_with_a_type_in_front_of_it_is_hidden(kind: str) -> None:
+    for quote in "'\"":
+        out, n = redact(f"class A:\n    db_password: {kind} = {quote}hunter2hunter2{quote}\n    port: int = 5432\n")
+        assert n and "hunter2" not in out and out.startswith("class A:\n    db_password: ") and out.endswith("\n    port: int = 5432\n"), out
+    assert redact("api_key: str = 'example-key-1234'\npassword: str\nname: str = 'some-long-name'\n")[1] == 0
+    assert redact("if token_secret: assert x == 'some-long-value'")[1] == 0, "a comparison is no assignment"
 
 
 def test_secret_paths() -> None:

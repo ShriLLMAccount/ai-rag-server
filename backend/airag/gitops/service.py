@@ -24,10 +24,12 @@ import ipaddress
 import os
 import re
 import shlex
+import shutil
 import socket
 import subprocess
 import tempfile
 import threading
+import weakref
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -108,11 +110,17 @@ class GitService:
         self.ws = ws
         self._home = tempfile.mkdtemp(prefix="airag-git-home-")
         self._template = tempfile.mkdtemp(prefix="airag-git-template-")
+        # Both go when the service or the program ends; otherwise every start would leave two folders behind.
+        self._cleanup = [weakref.finalize(self, shutil.rmtree, folder, ignore_errors=True) for folder in (self._home, self._template)]
         # True while a sandbox execution that could still rewrite this project's .git is running (set by the
         # execution service; see _quiesce).
         self.exec_active: Callable[[str], bool] = lambda project_id: False
         self._busy: set[str] = set()
         self._busy_lock = threading.Lock()
+
+    def close(self) -> None:
+        for remove in self._cleanup:
+            remove()
 
     def is_busy(self, project_id: str) -> bool:
         """True while ``git init``/``clone`` runs for the project (executions must not start meanwhile)."""

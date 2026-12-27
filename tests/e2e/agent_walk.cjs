@@ -65,6 +65,9 @@ The code is in calc/prices.py.
     const criteria = await page.inputValue('textarea[placeholder^="One per line. These are checked"]');
     if (criteria.split('\n').length !== 2) throw new Error('criteria: ' + criteria);
     await page.selectOption('select[aria-label="Provider"] >> nth=0', 'coder');
+    await page.click('summary:has-text("Limits and format")');
+    await page.selectOption('select[aria-label="Ask a model for a plan"]', 'always');
+    await page.selectOption('select[aria-label="Write tests from the task before the change"]', 'never');
     await shot('1-new-run');
     await page.click('button:has-text("Start")');
   });

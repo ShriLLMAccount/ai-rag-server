@@ -155,8 +155,9 @@ class WorkCopies:
             "left_out_count": len(left_out),
         }
 
-    def fresh_test_copy(self, run: dict[str, Any]) -> str:
-        """An empty directory filled from the working copy: nothing that earlier test runs left behind survives."""
+    def fresh_test_copy(self, run: dict[str, Any], without: dict[str, str | None] | None = None) -> str:
+        """An empty directory filled from the working copy: nothing that earlier test runs left behind survives. ``without``: files
+        that get their original text back (``None``: did not exist), to see what the tests say without the change."""
         pid, dst = run.get("test_copy_id"), ""
         if pid and self.db.one("SELECT 1 FROM projects WHERE id=? AND kind='agent_copy'", (pid,)):
             with contextlib.suppress(CopyError):  # what the sandbox's user wrote may not be ours to delete
@@ -171,6 +172,11 @@ class WorkCopies:
         for rel, data, problem in safefs.copy_files(src, dst, files, self.max_bytes):
             if data is None:
                 raise CopyError(f"{rel} could not be copied: {problem}")
+        for rel, text in (without or {}).items():
+            if text is not None:
+                safefs.write_file(dst, rel, text.encode())
+            elif safefs.exists(dst, rel):
+                safefs.delete(dst, rel)
         return pid
 
     def fingerprint(self, run: dict[str, Any]) -> str:

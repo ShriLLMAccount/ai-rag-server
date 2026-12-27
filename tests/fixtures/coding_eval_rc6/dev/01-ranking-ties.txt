@@ -1,0 +1,189 @@
++++
+id = "d-01"
+category = "logic correction"
+kind = "bugfix"
+size = "trivial"
+request = """
+At the district championship two girls touched the wall at exactly the same time, and our protocol still gave them places 2 and 3. Swimmers with the same time must get the same place. After a tie the next place counts everybody who was faster: two second places are followed by place 4, not by place 3.
+"""
+scope = ["swimmeet/ranking.py", "tests/test_ranking.py"]
+partial_fails = ["R2"]
+
+[[requirement]]
+id = "R1"
+quote = "Swimmers with the same time must get the same place."
+
+[[requirement]]
+id = "R2"
+quote = "After a tie the next place counts everybody who was faster: two second places are followed by place 4, not by place 3."
++++
+=== project/swimmeet/__init__.py
+=== project/swimmeet/times.py
+"""Swimming times. Inside the program they are whole hundredths of a second."""
+
+
+def parse_time(text):
+    """'1:02.35' -> 6235, '58.90' -> 5890, 'DSQ' or 'DNS' -> None"""
+    text = text.strip().upper()
+    if text in ("DSQ", "DNS"):
+        return None
+    minutes, colon, rest = text.rpartition(":")
+    seconds, _, hundredths = rest.partition(".")
+    return (int(minutes) if colon else 0) * 6000 + int(seconds) * 100 + int(hundredths.ljust(2, "0")[:2])
+
+
+def format_time(hundredths):
+    if hundredths is None:
+        return "-"
+    minutes, rest = divmod(hundredths, 6000)
+    seconds = f"{rest // 100:02d}.{rest % 100:02d}"
+    return f"{minutes}:{seconds}" if minutes else seconds
+=== project/swimmeet/ranking.py
+"""Places in a heat or a final."""
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Swim:
+    name: str
+    club: str
+    hundredths: int | None  # None: disqualified or not at the start
+
+
+def places(swims):
+    """``(place, swim)`` for every swim, the fastest first. Swims without a time come last and have the place ``None``."""
+    timed = sorted((s for s in swims if s.hundredths is not None), key=lambda s: s.hundredths)
+    ranked = []
+    for place, swim in enumerate(timed, start=1):
+        ranked.append((place, swim))
+    ranked.extend((None, s) for s in swims if s.hundredths is None)
+    return ranked
+=== project/swimmeet/protocol.py
+"""The protocol that is pinned to the wall after a race."""
+
+from swimmeet.ranking import places
+from swimmeet.times import format_time
+
+MEDALS = {1: "gold", 2: "silver", 3: "bronze"}
+
+
+def protocol(title, swims):
+    lines = [title]
+    for place, swim in places(swims):
+        number = f"{place}." if place else "--"
+        lines.append(f"{number:>3} {swim.name} ({swim.club}) {format_time(swim.hundredths)}")
+    return "\n".join(lines)
+
+
+def medals(swims):
+    """``(medal, name)`` for the places 1 to 3"""
+    return [(MEDALS[place], swim.name) for place, swim in places(swims) if place in MEDALS]
+=== project/tests/test_ranking.py
+from swimmeet.protocol import medals, protocol
+from swimmeet.ranking import Swim, places
+from swimmeet.times import format_time, parse_time
+
+ANNA = Swim("Anna", "SV Nord", 6235)
+BEA = Swim("Bea", "SC Tal", 5890)
+CLEO = Swim("Cleo", "SV Nord", None)
+
+
+def test_fastest_first():
+    assert places([ANNA, CLEO, BEA]) == [(1, BEA), (2, ANNA), (None, CLEO)]
+
+
+def test_times():
+    assert [parse_time(t) for t in ("1:02.35", "58.9", "dsq")] == [6235, 5890, None]
+    assert format_time(6235) == "1:02.35" and format_time(5890) == "58.90"
+
+
+def test_protocol():
+    assert protocol("100 m free", [ANNA, BEA]).splitlines()[1] == " 1. Bea (SC Tal) 58.90"
+    assert medals([ANNA, BEA, CLEO]) == [("gold", "Bea"), ("silver", "Anna")]
+=== hidden/test_accept.py
+from swimmeet.protocol import medals
+from swimmeet.ranking import Swim, places
+
+
+def swims(**times):
+    return [Swim(name, "club", t) for name, t in times.items()]
+
+
+def by_name(entries):
+    return {swim.name: place for place, swim in places(entries)}
+
+
+def test_r1_same_time_same_place():
+    got = by_name(swims(a=6000, b=6100, c=6100, d=6300))
+    assert got["a"] == 1 and got["b"] == got["c"] == 2
+
+
+def test_r1_tie_at_the_top():
+    got = by_name(swims(x=5000, y=4900, z=4900))
+    assert got["y"] == got["z"] == 1
+
+
+def test_r1_without_ties_nothing_changes():
+    entries = swims(a=6200, b=None, c=6100, d=6300)
+    assert [(p, s.name) for p, s in places(entries)] == [(1, "c"), (2, "a"), (3, "d"), (None, "b")]
+    assert places([]) == []
+
+
+def test_r2_place_after_a_tie():
+    assert by_name(swims(a=6000, b=6100, c=6100, d=6300)) == {"a": 1, "b": 2, "c": 2, "d": 4}
+    assert by_name(swims(a=6000, b=6000, c=6000, d=6300, e=6400)) == {"a": 1, "b": 1, "c": 1, "d": 4, "e": 5}
+
+
+def test_r2_two_ties():
+    assert by_name(swims(a=1, b=1, c=2, d=2, e=3, f=None)) == {"a": 1, "b": 1, "c": 3, "d": 3, "e": 5, "f": None}
+
+
+def test_r2_medals():
+    assert sorted(medals(swims(a=6000, b=6000, c=6100))) == [("bronze", "c"), ("gold", "a"), ("gold", "b")]
+=== solution/swimmeet/ranking.py
+"""Places in a heat or a final."""
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Swim:
+    name: str
+    club: str
+    hundredths: int | None  # None: disqualified or not at the start
+
+
+def places(swims):
+    """``(place, swim)`` for every swim, the fastest first. Swims without a time come last and have the place ``None``."""
+    timed = sorted((s for s in swims if s.hundredths is not None), key=lambda s: s.hundredths)
+    ranked = []
+    for number, swim in enumerate(timed, start=1):
+        tied = ranked and ranked[-1][1].hundredths == swim.hundredths
+        ranked.append((ranked[-1][0] if tied else number, swim))
+    ranked.extend((None, s) for s in swims if s.hundredths is None)
+    return ranked
+=== partial/swimmeet/ranking.py
+"""Places in a heat or a final."""
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Swim:
+    name: str
+    club: str
+    hundredths: int | None  # None: disqualified or not at the start
+
+
+def places(swims):
+    """``(place, swim)`` for every swim, the fastest first. Swims without a time come last and have the place ``None``."""
+    timed = sorted((s for s in swims if s.hundredths is not None), key=lambda s: s.hundredths)
+    ranked = []
+    place, last = 0, None
+    for swim in timed:
+        if swim.hundredths != last:
+            place, last = place + 1, swim.hundredths
+        ranked.append((place, swim))
+    ranked.extend((None, s) for s in swims if s.hundredths is None)
+    return ranked

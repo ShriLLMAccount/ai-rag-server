@@ -150,6 +150,9 @@ class Harness:
             kind=kw.pop("kind", "bugfix"),
             roles=kw.pop("roles", {"default": {"provider_id": provider}}),
             add_tests=kw.pop("add_tests", False),  # most tests count the requests of a short plan
+            strategy=kw.pop("strategy", "standard"),
+            plan=kw.pop("plan", "always"),
+            acceptance_tests=kw.pop("acceptance_tests", "never"),
             **kw,
         )
 

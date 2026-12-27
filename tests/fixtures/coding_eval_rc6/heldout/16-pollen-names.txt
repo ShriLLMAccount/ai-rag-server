@@ -1,0 +1,213 @@
++++
+id = "h-16"
+category = "performance as a number of calls"
+kind = "performance"
+size = "small"
+request = """
+`species_report` in `pollen/report.py` takes minutes for a busy week, because `lookup` asks the register of the institute over a very slow line, and it is called again and again for the same codes.
+
+Within one call of `species_report`, `lookup` must be called at most once for each code. That includes codes which the register does not know. For a code that does not appear in the report at all, because all of its counts are below `minimum`, it must not be called. The names in the register are corrected now and then, so the next call of `species_report` has to ask afresh: please do not keep any names from one call to the next. The lines of the report stay exactly as they are.
+"""
+scope = ["pollen/report.py", "tests/test_report.py"]
+partial_fails = ["R2"]
+
+[[requirement]]
+id = "R1"
+quote = "Within one call of `species_report`, `lookup` must be called at most once for each code."
+
+[[requirement]]
+id = "R2"
+quote = "That includes codes which the register does not know."
+
+[[requirement]]
+id = "R3"
+quote = "For a code that does not appear in the report at all, because all of its counts are below `minimum`, it must not be called."
+
+[[requirement]]
+id = "R4"
+quote = "the next call of `species_report` has to ask afresh"
+
+[[requirement]]
+id = "R5"
+quote = "The lines of the report stay exactly as they are."
++++
+=== project/pollen/__init__.py
+=== project/pollen/samples.py
+"""What was found on the slides of the pollen traps."""
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Sample:
+    trap: str
+    code: str  # code of the species, for example BET-PEN
+    count: int  # grains per cubic metre of air
+
+
+def read_samples(text):
+    """One sample for each line ``trap code count``."""
+    samples = []
+    for line in text.splitlines():
+        if line.strip():
+            trap, code, count = line.split()
+            samples.append(Sample(trap, code, int(count)))
+    return samples
+=== project/pollen/report.py
+"""The weekly report for the health service."""
+
+
+def species_report(samples, lookup, minimum=1):
+    """One line for each sample with at least ``minimum`` grains, then a list of the codes that occur in these lines.
+
+    ``lookup`` returns the name for a code, or ``None`` if the register does not know it.
+    """
+    lines, used = [], set()
+    for sample in samples:
+        name = lookup(sample.code)
+        if sample.count < minimum:
+            continue
+        used.add(sample.code)
+        lines.append(f"{sample.trap}: {name or sample.code} {sample.count}")
+    lines.append("--")
+    for code in sorted(used):
+        lines.append(f"{code} = {lookup(code) or 'unknown'}")
+    return lines
+=== project/pollen/warning.py
+"""Which traps are above the warning level?"""
+
+LEVELS = {"BET-PEN": 50, "PHL-PRA": 30}
+
+
+def warnings(samples):
+    """The traps where a species has reached its level, each once, in alphabetical order."""
+    return sorted({s.trap for s in samples if s.code in LEVELS and s.count >= LEVELS[s.code]})
+=== project/tests/test_report.py
+from pollen.report import species_report
+from pollen.samples import read_samples
+from pollen.warning import warnings
+
+NAMES = {"BET-PEN": "silver birch", "PHL-PRA": "timothy"}
+WEEK = read_samples("""
+roof PHL-PRA 12
+roof BET-PEN 70
+park BET-PEN 3
+""")
+
+
+def test_report():
+    assert species_report(WEEK, NAMES.get, minimum=5) == [
+        "roof: timothy 12",
+        "roof: silver birch 70",
+        "--",
+        "BET-PEN = silver birch",
+        "PHL-PRA = timothy",
+    ]
+
+
+def test_warnings():
+    assert warnings(WEEK) == ["roof"]
+=== hidden/test_accept.py
+from collections import Counter
+
+from pollen.report import species_report
+from pollen.samples import read_samples
+
+
+class Register:
+    def __init__(self, **names):
+        self.names = {code.replace("_", "-"): name for code, name in names.items()}
+        self.asked = Counter()
+
+    def __call__(self, code):
+        self.asked[code] += 1
+        return self.names.get(code)
+
+
+def test_r1_once_for_each_code():
+    register = Register(ALN_GLU="alder", POA_ANN="meadow grass")
+    week = read_samples("roof ALN-GLU 4\nroof POA-ANN 2\npark ALN-GLU 9\npark POA-ANN 1\nmill ALN-GLU 3\n")
+    species_report(week, register)
+    assert max(register.asked.values()) == 1 and set(register.asked) <= {"ALN-GLU", "POA-ANN"}
+
+
+def test_r2_unknown_code():
+    register = Register(COR_AVE="hazel")
+    week = read_samples("roof XXX-YYY 4\nroof COR-AVE 2\npark XXX-YYY 9\nmill XXX-YYY 1\n")
+    lines = species_report(week, register)
+    assert register.asked["XXX-YYY"] <= 1
+    assert "park: XXX-YYY 9" in lines and "XXX-YYY = unknown" in lines
+
+
+def test_r3_code_that_does_not_appear():
+    register = Register(FRA_EXC="ash", QUE_ROB="oak", TIL_COR="lime")
+    week = read_samples("roof FRA-EXC 4\nroof QUE-ROB 2\npark QUE-ROB 9\npark TIL-COR 9\nmill FRA-EXC 1\n")
+    lines = species_report(week, register, minimum=5)
+    assert register.asked["FRA-EXC"] == 0
+    assert register.asked["QUE-ROB"] <= 1 and register.asked["TIL-COR"] <= 1
+    assert lines == ["park: oak 9", "park: lime 9", "--", "QUE-ROB = oak", "TIL-COR = lime"]
+
+
+def test_r4_next_call_asks_again():
+    register = Register(ULM_GLA="elm")
+    week = read_samples("roof ULM-GLA 4\nroof PLA-LAN 4\n")
+    assert species_report(week, register) == ["roof: elm 4", "roof: PLA-LAN 4", "--", "PLA-LAN = unknown", "ULM-GLA = elm"]
+    register.names = {"ULM-GLA": "wych elm", "PLA-LAN": "ribwort"}
+    assert species_report(week, register) == ["roof: wych elm 4", "roof: ribwort 4", "--", "PLA-LAN = ribwort", "ULM-GLA = wych elm"]
+
+
+def test_r5_same_lines():
+    register = Register(RUM_ACE="sorrel", ART_VUL="mugwort")
+    week = read_samples("roof RUM-ACE 4\nroof ART-VUL 2\npark RUM-ACE 4\nroof RUM-ACE 6\nmill ZZZ-ZZZ 0\nmill QQQ-QQQ 1\n")
+    assert species_report(week, register) == [
+        "roof: sorrel 4", "roof: mugwort 2", "park: sorrel 4", "roof: sorrel 6", "mill: QQQ-QQQ 1",
+        "--", "ART-VUL = mugwort", "QQQ-QQQ = unknown", "RUM-ACE = sorrel",
+    ]
+    assert species_report([], register) == ["--"]
+=== solution/pollen/report.py
+"""The weekly report for the health service."""
+
+
+def species_report(samples, lookup, minimum=1):
+    """One line for each sample with at least ``minimum`` grains, then a list of the codes that occur in these lines.
+
+    ``lookup`` returns the name for a code, or ``None`` if the register does not know it. It is slow, so it is called only once
+    for each code that occurs in the report. The names are not kept for the next report because they can change.
+    """
+    lines, names = [], {}
+    for sample in samples:
+        if sample.count < minimum:
+            continue
+        if sample.code not in names:
+            names[sample.code] = lookup(sample.code)
+        lines.append(f"{sample.trap}: {names[sample.code] or sample.code} {sample.count}")
+    lines.append("--")
+    for code in sorted(names):
+        lines.append(f"{code} = {names[code] or 'unknown'}")
+    return lines
+=== partial/pollen/report.py
+"""The weekly report for the health service."""
+
+
+def species_report(samples, lookup, minimum=1):
+    """One line for each sample with at least ``minimum`` grains, then a list of the codes that occur in these lines.
+
+    ``lookup`` returns the name for a code, or ``None`` if the register does not know it.
+    """
+    names = {}
+
+    def name_of(code):
+        if not names.get(code):
+            names[code] = lookup(code)
+        return names[code]
+
+    lines, used = [], set()
+    for sample in samples:
+        if sample.count < minimum:
+            continue
+        used.add(sample.code)
+        lines.append(f"{sample.trap}: {name_of(sample.code) or sample.code} {sample.count}")
+    lines.append("--")
+    for code in sorted(used):
+        lines.append(f"{code} = {name_of(code) or 'unknown'}")
+    return lines

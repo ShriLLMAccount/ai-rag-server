@@ -1,0 +1,435 @@
++++
+id = "v-10"
+category = "configuration handling, several independent points, optional part"
+kind = "feature"
+size = "medium"
+request = """
+A few wishes for the file with the settings of our bell tower (carillon/config.py reads it, there is an example in tower.toml):
+
+1. Some melodies are played several times a day. A melody should be able to have `times = ["09:00", "18:00"]`. The old `time = "09:00"` has to go on working, there are more than twenty towers with such files. A melody with both or with neither of them is a mistake: `ConfigError`.
+
+2. In `days` I want to write "weekdays" (Monday to Friday) and "weekend" instead of listing the days, also mixed with single days, like `days = ["weekend", "wed"]`. Without `days` a melody is played every day, as before.
+
+3. The neighbours want to sleep. A section `[quiet]` with `from = "22:00"` and `to = "07:00"` means that nothing is played between these times, at 22:00 itself nothing either, but at 07:00 the bells may ring again. It has to work over midnight like here, and also within a day (13:00 to 15:00). Without the section there is no quiet time.
+
+4. Typing errors: somebody had written `tmies`, and the tower was silent for a week. A key that the program does not know is a `ConfigError` with the key in the message, no matter whether it is in a melody, in `[quiet]` or at the top.
+
+5. Only if there is time left: a function `plan(config, day)` in carillon/player.py that returns what is played on a day ("mon", "tue", ...) as a list of tuples `(time, name)` in the order of the times.
+"""
+scope = ["carillon/config.py", "carillon/player.py", "tower.toml", "tests/test_carillon.py"]
+partial_fails = ["R3", "R4"]
+
+[[requirement]]
+id = "R1"
+quote = "The old `time = \"09:00\"` has to go on working"
+
+[[requirement]]
+id = "R2"
+quote = "In `days` I want to write \"weekdays\" (Monday to Friday) and \"weekend\" instead of listing the days, also mixed with single days"
+
+[[requirement]]
+id = "R3"
+quote = "It has to work over midnight like here, and also within a day (13:00 to 15:00)."
+
+[[requirement]]
+id = "R4"
+quote = "A key that the program does not know is a `ConfigError` with the key in the message, no matter whether it is in a melody, in `[quiet]` or at the top."
+
+[[requirement]]
+id = "R5"
+quote = "returns what is played on a day (\"mon\", \"tue\", ...) as a list of tuples `(time, name)` in the order of the times"
+optional = true
++++
+=== project/tower.toml
+# Settings of the carillon in the town hall tower
+
+tower = "Town hall"
+
+[[melody]]
+name = "Morning hymn"
+time = "09:00"
+
+[[melody]]
+name = "Market dance"
+time = "11:55"
+days = ["wed", "sat"]
+=== project/carillon/__init__.py
+=== project/carillon/config.py
+"""Reads the settings of a tower."""
+
+import re
+import tomllib
+from dataclasses import dataclass
+
+DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+
+class ConfigError(Exception):
+    """Something in the file is wrong. The message says what."""
+
+
+@dataclass(frozen=True)
+class Melody:
+    name: str
+    time: str
+    days: tuple[str, ...] = DAYS
+
+
+@dataclass(frozen=True)
+class Config:
+    tower: str
+    melodies: tuple[Melody, ...]
+
+
+def _time(text, where):
+    if not isinstance(text, str) or not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", text):
+        raise ConfigError(f"{where}: {text!r} is not a time like 09:30")
+    return text
+
+
+def _melody(table):
+    name = table.get("name")
+    if not name:
+        raise ConfigError("a melody has no name")
+    days = table.get("days", list(DAYS))
+    for day in days:
+        if day not in DAYS:
+            raise ConfigError(f"{name}: unknown day {day!r}")
+    return Melody(name, _time(table.get("time"), name), tuple(d for d in DAYS if d in days))
+
+
+def read_config(text):
+    """The settings from the text of a TOML file. Raises ``ConfigError``."""
+    try:
+        table = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as error:
+        raise ConfigError(str(error)) from error
+    return Config(table.get("tower", ""), tuple(_melody(m) for m in table.get("melody", [])))
+=== project/carillon/player.py
+"""Decides every minute what has to be played."""
+
+from carillon.config import DAYS
+
+
+def due(config, when):
+    """The names of the melodies that begin at this minute (a ``datetime``), in the order of the file"""
+    day, time = DAYS[when.weekday()], f"{when:%H:%M}"
+    return [m.name for m in config.melodies if m.time == time and day in m.days]
+=== project/tests/test_carillon.py
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+
+from carillon.config import ConfigError, read_config
+from carillon.player import due
+
+
+def test_example():
+    config = read_config(Path("tower.toml").read_text(encoding="utf-8"))
+    assert config.tower == "Town hall" and [m.name for m in config.melodies] == ["Morning hymn", "Market dance"]
+    # 5 June 2024 is a Wednesday
+    assert due(config, datetime(2024, 6, 5, 9, 0)) == ["Morning hymn"] and due(config, datetime(2024, 6, 5, 11, 55)) == ["Market dance"]
+    assert due(config, datetime(2024, 6, 6, 11, 55)) == [] and due(config, datetime(2024, 6, 6, 9, 1)) == []
+
+
+@pytest.mark.parametrize("text", ['[[melody]]\ntime = "09:00"', '[[melody]]\nname = "x"\ntime = "9:00"', '[[melody]]\nname = "x"\ntime = "09:00"\ndays = ["friday"]', "tower ="])
+def test_mistakes(text):
+    with pytest.raises(ConfigError):
+        read_config(text)
+=== hidden/test_accept.py
+from datetime import datetime
+
+import pytest
+
+from carillon import player
+from carillon.config import ConfigError, read_config
+
+DAY = {"mon": 3, "tue": 4, "wed": 5, "thu": 6, "fri": 7, "sat": 8, "sun": 9}  # June 2024
+
+
+def due(text, day, time):
+    hour, minute = map(int, time.split(":"))
+    return player.due(read_config(text), datetime(2024, 6, DAY[day], hour, minute))
+
+
+def melody(lines, name="Hymn"):
+    return f'[[melody]]\nname = "{name}"\n{lines}\n'
+
+
+def test_r1_several_times():
+    text = melody('times = ["09:00", "18:00"]')
+    assert [due(text, "tue", t) for t in ("08:59", "09:00", "18:00", "18:01")] == [[], ["Hymn"], ["Hymn"], []]
+
+
+def test_r1_old_files():
+    text = melody('time = "09:00"') + melody('times = ["09:00", "12:00"]', "Dance") + melody('time = "12:00"\ndays = ["sun"]', "Psalm")
+    assert due(text, "mon", "09:00") == ["Hymn", "Dance"] and due(text, "mon", "12:00") == ["Dance"] and due(text, "sun", "12:00") == ["Dance", "Psalm"]
+
+
+@pytest.mark.parametrize("lines", ['time = "09:00"\ntimes = ["18:00"]', "", 'days = ["mon"]', 'times = ["09:00", "25:00"]'])
+def test_r1_mistakes(lines):
+    with pytest.raises(ConfigError):
+        read_config(melody(lines))
+
+
+@pytest.mark.parametrize(("days", "played"), [
+    ('["weekdays"]', "mon tue wed thu fri"), ('["weekend"]', "sat sun"), ('["weekend", "wed"]', "wed sat sun"), ('["mon", "weekdays"]', "mon tue wed thu fri"),
+    ('["weekdays", "weekend"]', "mon tue wed thu fri sat sun"), ('["fri"]', "fri")])
+def test_r2_days(days, played):
+    text = melody(f'time = "09:00"\ndays = {days}')
+    assert " ".join(d for d in DAY if due(text, d, "09:00") == ["Hymn"]) == played
+
+
+def test_r2_without_days():
+    assert all(due(melody('time = "09:00"'), d, "09:00") == ["Hymn"] for d in DAY)
+
+
+def test_r2_unknown_day():
+    with pytest.raises(ConfigError):
+        read_config(melody('time = "09:00"\ndays = ["weekdays", "friday"]'))
+
+
+ALL = melody('times = ["00:00", "06:59", "07:00", "12:59", "13:00", "14:59", "15:00", "21:59", "22:00", "23:30"]')
+
+
+def played(quiet):
+    times = ("00:00", "06:59", "07:00", "12:59", "13:00", "14:59", "15:00", "21:59", "22:00", "23:30")
+    return [t for t in times if due(quiet + ALL, "thu", t)]
+
+
+def test_r3_quiet_over_midnight():
+    assert played('[quiet]\nfrom = "22:00"\nto = "07:00"\n') == ["07:00", "12:59", "13:00", "14:59", "15:00", "21:59"]
+
+
+def test_r3_quiet_within_a_day():
+    assert played('[quiet]\nfrom = "13:00"\nto = "15:00"\n') == ["00:00", "06:59", "07:00", "12:59", "15:00", "21:59", "22:00", "23:30"]
+
+
+def test_r3_no_quiet_time():
+    assert len(played("")) == 10
+
+
+@pytest.mark.parametrize(("text", "key"), [
+    (melody('time = "09:00"\nvolmue = 3'), "volmue"), (melody('tmies = ["09:00"]\ntime = "09:00"'), "tmies"),
+    ('[quiet]\nfrom = "22:00"\nto = "07:00"\nuntil = "08:00"\n', "until"), ('towr = "Town hall"\n', "towr"), ('[silence]\nfrom = "22:00"\n', "silence")])
+def test_r4_unknown_keys(text, key):
+    with pytest.raises(ConfigError, match=key):
+        read_config(text)
+
+
+def test_r4_example_file_is_fine():
+    from pathlib import Path
+
+    assert read_config(Path("tower.toml").read_text(encoding="utf-8")).tower == "Town hall"
+
+
+def test_r5_plan():
+    config = read_config('[quiet]\nfrom = "22:00"\nto = "07:00"\n' + melody('times = ["18:00", "09:00", "06:00"]') + melody('time = "12:00"\ndays = ["weekend"]', "Dance"))
+    assert [tuple(entry) for entry in player.plan(config, "sat")] == [("09:00", "Hymn"), ("12:00", "Dance"), ("18:00", "Hymn")]
+    assert [tuple(entry) for entry in player.plan(config, "mon")] == [("09:00", "Hymn"), ("18:00", "Hymn")]
+=== solution/carillon/config.py
+"""Reads the settings of a tower."""
+
+import re
+import tomllib
+from dataclasses import dataclass
+
+DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+GROUPS = {"weekdays": DAYS[:5], "weekend": DAYS[5:]}
+
+
+class ConfigError(Exception):
+    """Something in the file is wrong. The message says what."""
+
+
+@dataclass(frozen=True)
+class Melody:
+    name: str
+    times: tuple[str, ...]
+    days: tuple[str, ...] = DAYS
+
+
+@dataclass(frozen=True)
+class Quiet:
+    """Nothing is played from ``start`` until ``end``; at ``end`` itself the bells may ring again. It may go over midnight."""
+
+    start: str
+    end: str
+
+    def covers(self, time):
+        if self.start <= self.end:
+            return self.start <= time < self.end
+        return time >= self.start or time < self.end
+
+
+@dataclass(frozen=True)
+class Config:
+    tower: str
+    melodies: tuple[Melody, ...]
+    quiet: Quiet | None = None
+
+
+def _time(text, where):
+    if not isinstance(text, str) or not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", text):
+        raise ConfigError(f"{where}: {text!r} is not a time like 09:30")
+    return text
+
+
+def _only(table, known, where):
+    for key in table:
+        if key not in known:
+            raise ConfigError(f"{where}: unknown key {key!r}")
+
+
+def _days(names, where):
+    found = set()
+    for name in names:
+        if name not in DAYS and name not in GROUPS:
+            raise ConfigError(f"{where}: unknown day {name!r}")
+        found.update(GROUPS.get(name, (name,)))
+    return tuple(d for d in DAYS if d in found)
+
+
+def _melody(table):
+    name = table.get("name")
+    if not name:
+        raise ConfigError("a melody has no name")
+    _only(table, ("name", "time", "times", "days"), name)
+    if ("time" in table) == ("times" in table):
+        raise ConfigError(f"{name}: needs either time or times")
+    times = table["times"] if "times" in table else [table["time"]]
+    return Melody(name, tuple(_time(t, name) for t in times), _days(table.get("days", DAYS), name))
+
+
+def _quiet(table):
+    _only(table, ("from", "to"), "quiet")
+    return Quiet(_time(table.get("from"), "quiet"), _time(table.get("to"), "quiet"))
+
+
+def read_config(text):
+    """The settings from the text of a TOML file. Raises ``ConfigError``."""
+    try:
+        table = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as error:
+        raise ConfigError(str(error)) from error
+    _only(table, ("tower", "melody", "quiet"), "the file")
+    quiet = _quiet(table["quiet"]) if "quiet" in table else None
+    return Config(table.get("tower", ""), tuple(_melody(m) for m in table.get("melody", [])), quiet)
+=== solution/carillon/player.py
+"""Decides every minute what has to be played."""
+
+from carillon.config import DAYS
+
+
+def plan(config, day):
+    """``(time, name)`` for everything that is played on a day ("mon", "tue", ...), by time"""
+    entries = [(time, m.name) for m in config.melodies if day in m.days for time in m.times]
+    return sorted((e for e in entries if config.quiet is None or not config.quiet.covers(e[0])), key=lambda e: e[0])
+
+
+def due(config, when):
+    """The names of the melodies that begin at this minute (a ``datetime``), in the order of the file"""
+    now = f"{when:%H:%M}"
+    return [name for time, name in plan(config, DAYS[when.weekday()]) if time == now]
+=== partial/carillon/player.py
+"""Decides every minute what has to be played."""
+
+from carillon.config import DAYS
+
+
+def plan(config, day):
+    """``(time, name)`` for everything that is played on a day ("mon", "tue", ...), by time"""
+    entries = [(time, m.name) for m in config.melodies if day in m.days for time in m.times]
+    return sorted((e for e in entries if config.quiet is None or not config.quiet.covers(e[0])), key=lambda e: e[0])
+
+
+def due(config, when):
+    """The names of the melodies that begin at this minute (a ``datetime``), in the order of the file"""
+    now = f"{when:%H:%M}"
+    return [name for time, name in plan(config, DAYS[when.weekday()]) if time == now]
+=== partial/carillon/config.py
+"""Reads the settings of a tower."""
+
+import re
+import tomllib
+from dataclasses import dataclass
+
+DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+GROUPS = {"weekdays": DAYS[:5], "weekend": DAYS[5:]}
+
+
+class ConfigError(Exception):
+    """Something in the file is wrong. The message says what."""
+
+
+@dataclass(frozen=True)
+class Melody:
+    name: str
+    times: tuple[str, ...]
+    days: tuple[str, ...] = DAYS
+
+
+@dataclass(frozen=True)
+class Quiet:
+    """Nothing is played from ``start`` until ``end``; at ``end`` itself the bells may ring again. It may go over midnight."""
+
+    start: str
+    end: str
+
+    def covers(self, time):
+        return time >= self.start or time < self.end
+
+
+@dataclass(frozen=True)
+class Config:
+    tower: str
+    melodies: tuple[Melody, ...]
+    quiet: Quiet | None = None
+
+
+def _time(text, where):
+    if not isinstance(text, str) or not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", text):
+        raise ConfigError(f"{where}: {text!r} is not a time like 09:30")
+    return text
+
+
+def _only(table, known, where):
+    for key in table:
+        if key not in known:
+            raise ConfigError(f"{where}: unknown key {key!r}")
+
+
+def _days(names, where):
+    found = set()
+    for name in names:
+        if name not in DAYS and name not in GROUPS:
+            raise ConfigError(f"{where}: unknown day {name!r}")
+        found.update(GROUPS.get(name, (name,)))
+    return tuple(d for d in DAYS if d in found)
+
+
+def _melody(table):
+    name = table.get("name")
+    if not name:
+        raise ConfigError("a melody has no name")
+    _only(table, ("name", "time", "times", "days"), name)
+    if ("time" in table) == ("times" in table):
+        raise ConfigError(f"{name}: needs either time or times")
+    times = table["times"] if "times" in table else [table["time"]]
+    return Melody(name, tuple(_time(t, name) for t in times), _days(table.get("days", DAYS), name))
+
+
+def _quiet(table):
+    _only(table, ("from", "to"), "quiet")
+    return Quiet(_time(table.get("from"), "quiet"), _time(table.get("to"), "quiet"))
+
+
+def read_config(text):
+    """The settings from the text of a TOML file. Raises ``ConfigError``."""
+    try:
+        table = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as error:
+        raise ConfigError(str(error)) from error
+    quiet = _quiet(table["quiet"]) if "quiet" in table else None
+    return Config(table.get("tower", ""), tuple(_melody(m) for m in table.get("melody", [])), quiet)

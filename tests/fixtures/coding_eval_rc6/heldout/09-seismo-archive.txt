@@ -1,0 +1,346 @@
++++
+id = "h-09"
+category = "file handling, error recovery, optional part"
+kind = "feature"
+size = "medium"
+request = """
+Every evening I put the recordings of the day into one file by hand, and I am tired of it. Please write `pack(folder)` in a new module `seismo/archive.py`.
+
+It takes all recordings in the folder (they are called `rec-<number>.txt`, see `store.py`), in the order of their numbers, so 9 comes before 10, and appends them to `archive.txt` in the same folder. That file is created if it is not there yet. For each recording it gets one line `rec <number>` and after that the samples, one on each line. Recordings that are in the archive are deleted from the folder. `pack` returns the list of the numbers that it has packed.
+
+What goes wrong here from time to time: after a power cut a recording can be damaged, `store.load` then raises `Damaged`. Such a file is to be moved into the subfolder `damaged`, under its old name, and the others are packed all the same. And if `archive.txt` cannot be written, let the error through, but no undamaged recording may be missing from the folder afterwards. Whatever else lies in the folder is not to be touched, for example `rec-notes.txt`, where I write down the earthquakes I felt myself. If there is nothing to pack, no archive is created.
+
+If it is no trouble: `python -m seismo pack <folder>` that prints how many recordings were packed would be nice to have, but it is not necessary.
+"""
+scope = ["seismo/archive.py", "seismo/__main__.py", "seismo/store.py", "tests/test_archive.py", "README.md"]
+partial_fails = ["R2", "R4"]
+
+[[requirement]]
+id = "R1"
+quote = "For each recording it gets one line `rec <number>` and after that the samples, one on each line."
+
+[[requirement]]
+id = "R2"
+quote = "in the order of their numbers, so 9 comes before 10"
+
+[[requirement]]
+id = "R3"
+quote = "Such a file is to be moved into the subfolder `damaged`, under its old name, and the others are packed all the same."
+
+[[requirement]]
+id = "R4"
+quote = "if `archive.txt` cannot be written, let the error through, but no undamaged recording may be missing from the folder afterwards"
+
+[[requirement]]
+id = "R5"
+quote = "Whatever else lies in the folder is not to be touched"
+
+[[requirement]]
+id = "R6"
+quote = "`python -m seismo pack <folder>` that prints how many recordings were packed"
+optional = true
++++
+=== project/README.md
+# seismo
+
+Stores what the seismograph in the cellar has recorded.
+
+    python -m seismo show rec-12.txt
+
+A recording is a text file: a line `seismo 1`, a line `count <n>`, then `n` lines with one sample each.
+=== project/seismo/__init__.py
+=== project/seismo/store.py
+"""Recordings as text files, one file for each time the needle moved."""
+
+from pathlib import Path
+
+HEADER = "seismo 1"
+
+
+class Damaged(Exception):
+    """The file is not a complete recording."""
+
+
+def save(folder, number, samples):
+    """Write the recording ``rec-<number>.txt`` and return its path."""
+    path = Path(folder) / f"rec-{number}.txt"
+    lines = [HEADER, f"count {len(samples)}", *map(str, samples)]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def load(path):
+    """The samples of a recording as a list of whole numbers. Raises ``Damaged`` if anything is missing."""
+    try:
+        header, count, *samples = Path(path).read_text(encoding="utf-8").splitlines()
+        samples = [int(sample) for sample in samples]
+    except ValueError:
+        raise Damaged(f"{path} is not a recording") from None
+    if header != HEADER or count != f"count {len(samples)}":
+        raise Damaged(f"{path} is not complete")
+    return samples
+=== project/seismo/__main__.py
+"""The command line: ``python -m seismo show <file>``."""
+
+import sys
+
+from seismo.store import load
+
+
+def main(argv):
+    if len(argv) == 2 and argv[0] == "show":
+        samples = load(argv[1])
+        print(f"{len(samples)} samples, strongest {max(map(abs, samples), default=0)}")
+        return 0
+    print("usage: python -m seismo show <file>", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
+=== project/tests/test_store.py
+import pytest
+
+from seismo.__main__ import main
+from seismo.store import Damaged, load, save
+
+
+def test_save_and_load(tmp_path):
+    path = save(tmp_path, 12, [3, -4, 0])
+    assert path.name == "rec-12.txt"
+    assert load(path) == [3, -4, 0]
+
+
+@pytest.mark.parametrize("text", ["", "seismo 1\ncount 3\n1\n2\n", "seismo 1\ncount 1\nx\n", "tomatoes\ncount 0\n"])
+def test_damaged(tmp_path, text):
+    file = tmp_path / "rec-1.txt"
+    file.write_text(text)
+    with pytest.raises(Damaged):
+        load(file)
+
+
+def test_show(tmp_path, capsys):
+    assert main(["show", str(save(tmp_path, 1, [3, -40]))]) == 0
+    assert capsys.readouterr().out == "2 samples, strongest 40\n"
+    assert main([]) == 2
+=== hidden/test_accept.py
+import re
+import subprocess
+import sys
+
+import pytest
+
+from seismo.archive import pack
+from seismo.store import load, save
+
+
+def names(folder):
+    return sorted(p.name for p in folder.iterdir())
+
+
+def archive(folder):
+    return (folder / "archive.txt").read_text(encoding="utf-8").splitlines()
+
+
+def test_r1_pack(tmp_path):
+    save(tmp_path, 1, [3, -4])
+    save(tmp_path, 2, [])
+    save(tmp_path, 3, [7])
+    assert list(pack(tmp_path)) == [1, 2, 3]
+    assert archive(tmp_path) == ["rec 1", "3", "-4", "rec 2", "rec 3", "7"]
+    assert names(tmp_path) == ["archive.txt"]
+
+
+def test_r1_append(tmp_path):
+    save(tmp_path, 4, [1])
+    pack(tmp_path)
+    save(tmp_path, 5, [2])
+    assert list(pack(tmp_path)) == [5]
+    assert archive(tmp_path) == ["rec 4", "1", "rec 5", "2"]
+
+
+def test_r1_folder_as_text(tmp_path):
+    save(tmp_path, 1, [8])
+    assert list(pack(str(tmp_path))) == [1]
+    assert archive(tmp_path) == ["rec 1", "8"]
+
+
+def test_r2_order(tmp_path):
+    for number in (10, 9, 100, 11):
+        save(tmp_path, number, [number])
+    assert list(pack(tmp_path)) == [9, 10, 11, 100]
+    assert archive(tmp_path)[::2] == ["rec 9", "rec 10", "rec 11", "rec 100"]
+
+
+def test_r3_damaged(tmp_path):
+    save(tmp_path, 1, [1])
+    (tmp_path / "rec-2.txt").write_text("seismo 1\ncount 5\n1\n")
+    save(tmp_path, 3, [3])
+    assert list(pack(tmp_path)) == [1, 3]
+    assert archive(tmp_path) == ["rec 1", "1", "rec 3", "3"]
+    assert names(tmp_path) == ["archive.txt", "damaged"]
+    assert (tmp_path / "damaged" / "rec-2.txt").read_text() == "seismo 1\ncount 5\n1\n"
+
+
+def test_r3_second_evening(tmp_path):
+    for number in (1, 2):
+        (tmp_path / f"rec-{number}.txt").write_text("seismo")
+        assert list(pack(tmp_path)) == []
+    assert names(tmp_path / "damaged") == ["rec-1.txt", "rec-2.txt"]
+
+
+def test_r4_archive_cannot_be_written(tmp_path):
+    (tmp_path / "archive.txt").mkdir()
+    for number in (1, 2, 3):
+        save(tmp_path, number, [number])
+    with pytest.raises(OSError):
+        pack(tmp_path)
+    assert [load(tmp_path / f"rec-{number}.txt") for number in (1, 2, 3)] == [[1], [2], [3]]
+
+
+def test_r5_other_files(tmp_path):
+    (tmp_path / "rec-notes.txt").write_text("felt one at noon")
+    (tmp_path / "plan.txt").write_text("x")
+    (tmp_path / "rec-7.txt.bak").write_text("y")
+    save(tmp_path, 7, [1])
+    assert list(pack(tmp_path)) == [7]
+    assert names(tmp_path) == ["archive.txt", "plan.txt", "rec-7.txt.bak", "rec-notes.txt"]
+    assert (tmp_path / "rec-notes.txt").read_text() == "felt one at noon"
+
+
+def test_r5_nothing_to_pack(tmp_path):
+    assert list(pack(tmp_path)) == []
+    assert not (tmp_path / "archive.txt").exists()
+    (tmp_path / "rec-1.txt").write_text("seismo")
+    assert list(pack(tmp_path)) == []
+    assert not (tmp_path / "archive.txt").exists()
+
+
+def test_r6_command_line(tmp_path):
+    for number in (1, 2, 3):
+        save(tmp_path, number, [number])
+    run = subprocess.run([sys.executable, "-m", "seismo", "pack", str(tmp_path)], capture_output=True, text=True)
+    assert run.returncode == 0 and re.search(r"\b3\b", run.stdout.replace(str(tmp_path), ""))
+    assert archive(tmp_path)[0] == "rec 1"
+=== solution/seismo/archive.py
+"""One file for all recordings of a day."""
+
+import re
+from pathlib import Path
+
+from seismo.store import Damaged, load
+
+
+def pack(folder):
+    """Append all recordings of the folder to its ``archive.txt`` and delete them. Returns their numbers.
+
+    Damaged recordings are moved to the subfolder ``damaged``. Nothing is deleted before the archive is written.
+    """
+    folder = Path(folder)
+    found = {}
+    for path in folder.iterdir():
+        if match := re.fullmatch(r"rec-(\d+)\.txt", path.name):
+            found[int(match[1])] = path
+    lines, packed = [], []
+    for number, path in sorted(found.items()):
+        try:
+            samples = load(path)
+        except Damaged:
+            (folder / "damaged").mkdir(exist_ok=True)
+            path.replace(folder / "damaged" / path.name)
+            continue
+        lines += [f"rec {number}", *map(str, samples)]
+        packed.append(number)
+    if packed:
+        with open(folder / "archive.txt", "a", encoding="utf-8") as archive:
+            archive.write("\n".join(lines) + "\n")
+        for number in packed:
+            found[number].unlink()
+    return packed
+=== solution/seismo/__main__.py
+"""The command line: ``python -m seismo show <file>`` and ``python -m seismo pack <folder>``."""
+
+import sys
+
+from seismo.archive import pack
+from seismo.store import load
+
+
+def main(argv):
+    if len(argv) == 2 and argv[0] == "show":
+        samples = load(argv[1])
+        print(f"{len(samples)} samples, strongest {max(map(abs, samples), default=0)}")
+        return 0
+    if len(argv) == 2 and argv[0] == "pack":
+        print(f"{len(pack(argv[1]))} recordings packed")
+        return 0
+    print("usage: python -m seismo show <file> | pack <folder>", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
+=== solution/README.md
+# seismo
+
+Stores what the seismograph in the cellar has recorded.
+
+    python -m seismo show rec-12.txt
+    python -m seismo pack <folder>
+
+A recording is a text file: a line `seismo 1`, a line `count <n>`, then `n` lines with one sample each.
+
+`pack` appends all recordings of a folder to its `archive.txt` and deletes them. Damaged ones are moved to the subfolder `damaged`.
+=== partial/seismo/archive.py
+"""Packs the recordings of a folder into one file."""
+
+import re
+from pathlib import Path
+
+from seismo.store import Damaged, load
+
+
+def pack(folder):
+    """Append all recordings to ``archive.txt`` and return their numbers."""
+    folder = Path(folder)
+    text, packed = "", []
+    for path in sorted(folder.glob("rec-*.txt")):
+        match = re.fullmatch(r"rec-(\d+)\.txt", path.name)
+        if not match:
+            continue
+        try:
+            samples = load(path)
+        except Damaged:
+            (folder / "damaged").mkdir(exist_ok=True)
+            path.rename(folder / "damaged" / path.name)
+            continue
+        text += "\n".join([f"rec {match[1]}", *map(str, samples)]) + "\n"
+        packed.append(int(match[1]))
+        path.unlink()
+    if packed:
+        with open(folder / "archive.txt", "a", encoding="utf-8") as archive:
+            archive.write(text)
+    return packed
+=== partial/seismo/__main__.py
+"""The command line: ``python -m seismo show <file>`` and ``python -m seismo pack <folder>``."""
+
+import sys
+
+from seismo.archive import pack
+from seismo.store import load
+
+
+def main(argv):
+    if len(argv) == 2 and argv[0] == "show":
+        samples = load(argv[1])
+        print(f"{len(samples)} samples, strongest {max(map(abs, samples), default=0)}")
+        return 0
+    if len(argv) == 2 and argv[0] == "pack":
+        print(len(pack(argv[1])), "recordings packed")
+        return 0
+    print("usage: python -m seismo show <file> | pack <folder>", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

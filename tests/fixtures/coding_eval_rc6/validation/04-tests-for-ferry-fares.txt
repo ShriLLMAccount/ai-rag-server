@@ -1,0 +1,251 @@
++++
+id = "v-04"
+category = "writing tests"
+kind = "tests"
+size = "small"
+request = """
+ferry/fares.py has no tests and next month we raise the prices, so I would like to have some first. Please write tests/test_fares.py. I want a test to fail if somebody gets one of these wrong:
+
+- children: under 6 free, from 6 to 14 half price. The ages right at the borders (5, 6, 14) matter most.
+- half a price is rounded up to full 10 cents
+- the discount for groups starts at 10 adults, not at 11, and it is only for the tickets of the adults
+- the return ticket
+- the calls that raise a ValueError
+
+Don't change the program, please.
+"""
+scope = ["tests/test_fares.py"]
+partial_fails = ["R1", "R3"]
+
+[[requirement]]
+id = "R1"
+quote = "The ages right at the borders (5, 6, 14) matter most."
+
+[[requirement]]
+id = "R2"
+quote = "half a price is rounded up to full 10 cents"
+
+[[requirement]]
+id = "R3"
+quote = "the discount for groups starts at 10 adults, not at 11, and it is only for the tickets of the adults"
+
+[[requirement]]
+id = "R4"
+quote = "the return ticket"
+
+[[requirement]]
+id = "R5"
+quote = "the calls that raise a ValueError"
++++
+=== project/ferry/__init__.py
+=== project/ferry/fares.py
+"""Fares of the island ferry in cents."""
+
+PRICES = {"near island": 430, "far island": 1150}
+CHILD_FROM = 6
+CHILD_TO = 14
+GROUP_FROM = 10
+
+
+def child_price(price):
+    """Half of the price, rounded up to full 10 cents"""
+    return -(-price // 20) * 10
+
+
+def fare(destination, adults, child_ages=(), return_ticket=False):
+    """What a party has to pay together.
+
+    * Children under 6 travel free, children from 6 to 14 for half the price. Older ones count as adults.
+    * If there are 10 adults or more, their tickets are 20 % cheaper. The price for children stays the same.
+    * A return ticket costs one and a half times as much as a single one.
+
+    Raises ``ValueError`` for an unknown destination, for an age that is not 0 to 14, and if nobody travels.
+    """
+    if destination not in PRICES:
+        raise ValueError(f"no ferry to {destination!r}")
+    if any(not 0 <= age <= CHILD_TO for age in child_ages):
+        raise ValueError("children are 0 to 14 years old")
+    if adults + len(child_ages) < 1:
+        raise ValueError("nobody travels")
+    price = PRICES[destination]
+    total = adults * price
+    if adults >= GROUP_FROM:
+        total = total * 80 // 100
+    for age in child_ages:
+        if age >= CHILD_FROM:
+            total += child_price(price)
+    if return_ticket:
+        total = total * 3 // 2
+    return total
+=== project/ferry/timetable.py
+"""Departures from the mainland."""
+
+DEPARTURES = {"near island": ("07:30", "11:00", "16:15"), "far island": ("08:00", "15:00")}
+
+
+def next_departure(destination, time):
+    """The first departure at or after ``time`` ('HH:MM'), ``None`` if there is none left today"""
+    return next((d for d in DEPARTURES[destination] if d >= time), None)
+=== project/tests/test_timetable.py
+from ferry.timetable import next_departure
+
+
+def test_next_departure():
+    assert next_departure("near island", "11:00") == "11:00" and next_departure("far island", "15:01") is None
+=== hidden/test_accept.py
+"""The new tests have to pass with the program as it is, and to fail with each of these wrong versions of it."""
+
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+MODULE = "ferry/fares.py"
+WRONG = {
+    "six_is_free": ("if age >= CHILD_FROM:", "if age > CHILD_FROM:"),
+    "five_pays": ("if age >= CHILD_FROM:", "if age >= CHILD_FROM - 1:"),
+    "fourteen_refused": ("<= CHILD_TO for", "< CHILD_TO for"),
+    "full_price": ("total += child_price(price)", "total += price"),
+    "not_rounded": ("return -(-price // 20) * 10", "return price // 2"),
+    "rounded_down": ("return -(-price // 20) * 10", "return price // 20 * 10"),
+    "group_from_eleven": ("if adults >= GROUP_FROM:", "if adults > GROUP_FROM:"),
+    "group_from_nine": ("if adults >= GROUP_FROM:", "if adults >= GROUP_FROM - 1:"),
+    "discount_for_children": ("    if return_ticket:", "    if adults >= GROUP_FROM:\n        total = (adults * price + sum(child_price(price) for a in child_ages if a > 5)) * 80 // 100\n    if return_ticket:"),
+    "return_is_double": ("total * 3 // 2", "total * 2"),
+    "unknown_destination": ('raise ValueError(f"no ferry to {destination!r}")', "return 0"),
+    "age_fifteen": ("if any(not 0 <= age <= CHILD_TO for age in child_ages):", "if False:"),
+    "nobody": ("if adults + len(child_ages) < 1:", "if False:"),
+}
+
+
+# Starts pytest once for each folder. All of them are copies of one process, so pytest itself is only loaded once.
+RUNNER = """
+import os, sys
+import pytest
+running = {}
+for root in sys.argv[1:]:
+    pid = os.fork()
+    if pid == 0:
+        for stream in (1, 2):
+            os.dup2(os.open(os.devnull, os.O_WRONLY), stream)
+        os.chdir(root)
+        sys.path.insert(0, root)
+        os._exit(int(pytest.main(["-q", "-x", "-p", "no:cacheprovider", "tests/test_fares.py"])))
+    running[pid] = root
+for _ in running:
+    pid, status = os.wait()
+    print(os.waitstatus_to_exitcode(status), running[pid])
+"""
+
+
+@pytest.fixture(scope="session")
+def results(tmp_path_factory):
+    """``{name of the version: exit code of pytest}``; 'right' is the program as it is."""
+    code = Path(MODULE).read_text(encoding="utf-8")
+    folders = {}
+    for name, (old, new) in {"right": ("", ""), **WRONG}.items():
+        assert old in code, "the program was changed"
+        root = tmp_path_factory.mktemp(name) / "copy"
+        shutil.copytree(".", root, ignore=shutil.ignore_patterns("_accept", "__pycache__", ".*"))
+        (root / MODULE).write_text(code.replace(old, new) if old else code, encoding="utf-8")
+        folders[str(root)] = name
+    env = {**os.environ, "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1", "PYTHONDONTWRITEBYTECODE": "1"}
+    out = subprocess.run([sys.executable, "-c", RUNNER, *folders], env=env, capture_output=True, text=True, timeout=60, check=True).stdout
+    return {folders[root]: int(code) for code, root in (line.split(" ", 1) for line in out.splitlines())}
+
+
+def test_r1_pass_with_the_program_as_it_is(results):
+    assert results["right"] == 0
+
+
+@pytest.mark.parametrize("name", ["six_is_free", "five_pays", "fourteen_refused", "full_price"])
+def test_r1_children(results, name):
+    assert results["right"] == 0 and results[name] != 0
+
+
+@pytest.mark.parametrize("name", ["not_rounded", "rounded_down"])
+def test_r2_rounding(results, name):
+    assert results["right"] == 0 and results[name] != 0
+
+
+@pytest.mark.parametrize("name", ["group_from_eleven", "group_from_nine", "discount_for_children"])
+def test_r3_groups(results, name):
+    assert results["right"] == 0 and results[name] != 0
+
+
+def test_r4_return_ticket(results):
+    assert results["right"] == 0 and results["return_is_double"] != 0
+
+
+@pytest.mark.parametrize("name", ["unknown_destination", "age_fifteen", "nobody"])
+def test_r5_refused(results, name):
+    assert results["right"] == 0 and results[name] != 0
+=== solution/tests/test_fares.py
+import pytest
+
+from ferry.fares import fare
+
+
+def test_adults():
+    assert fare("near island", 2) == 860 and fare("far island", 1) == 1150
+
+
+@pytest.mark.parametrize(("age", "price"), [(0, 0), (5, 0), (6, 580), (10, 580), (14, 580)])
+def test_children(age, price):
+    assert fare("far island", 1, [age]) == 1150 + price
+
+
+def test_half_a_price_is_rounded_up():
+    assert fare("near island", 0, [8]) == 220
+
+
+def test_groups():
+    assert fare("near island", 9) == 9 * 430
+    assert fare("near island", 10) == 10 * 344
+    assert fare("near island", 10, [8, 3]) == 10 * 344 + 220
+
+
+def test_return_ticket():
+    assert fare("near island", 2, [8], return_ticket=True) == 1620
+
+
+@pytest.mark.parametrize(("destination", "adults", "ages"), [("moon", 1, []), ("near island", 1, [15]), ("near island", 1, [-1]), ("near island", 0, [])])
+def test_refused(destination, adults, ages):
+    with pytest.raises(ValueError):
+        fare(destination, adults, ages)
+=== partial/tests/test_fares.py
+import pytest
+
+from ferry.fares import fare
+
+
+def test_single():
+    assert fare("near island", 1) == 430
+    assert fare("far island", 2) == 2300
+
+
+def test_children():
+    assert fare("near island", 1, [3]) == 430
+    assert fare("near island", 1, [8]) == 650
+    assert fare("far island", 1, [12, 2]) == 1730
+
+
+def test_group():
+    assert fare("near island", 12) == 4128
+    assert fare("near island", 5) == 2150
+
+
+def test_return():
+    assert fare("near island", 2, return_ticket=True) == 1290
+
+
+def test_errors():
+    with pytest.raises(ValueError):
+        fare("nowhere", 1)
+    with pytest.raises(ValueError):
+        fare("near island", 1, [20])
+    with pytest.raises(ValueError):
+        fare("near island", 0)

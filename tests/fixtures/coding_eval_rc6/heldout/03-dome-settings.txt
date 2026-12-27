@@ -1,0 +1,324 @@
++++
+id = "h-03"
+category = "configuration handling"
+kind = "feature"
+size = "small"
+request = """
+The computer in the observatory dome is going to run our program in a container. There the settings have to come from the environment as well, not only from the file. While you are at it: `close_on_rain = no` in the file is currently taken for yes, which has already cost us a wet mirror.
+"""
+criteria = [
+    "`load_settings(path=None, env=None)`: for every setting there is a variable `DOME_` plus its name in capitals, for example `DOME_SLEW_RATE` for `slew_rate`. The variables are looked up in the mapping `env`, or in `os.environ` if no `env` is given",
+    "The environment goes before the file, the file goes before the defaults",
+    "A variable that is there but empty, or has only spaces in it, counts as not set",
+    "`close_on_rain` can be written as yes/no, true/false or 1/0, in small or capital letters, in the file and in the environment",
+    "A value that does not suit the type of its setting raises `SettingsError` with the name of the setting in the message, no matter whether it comes from the file or from the environment",
+]
+scope = ["dome/settings.py", "tests/test_settings.py", "README.md"]
+partial_fails = ["R3"]
+
+[[requirement]]
+id = "R1"
+quote = "for every setting there is a variable `DOME_` plus its name in capitals"
+
+[[requirement]]
+id = "R2"
+quote = "The environment goes before the file, the file goes before the defaults"
+
+[[requirement]]
+id = "R3"
+quote = "A variable that is there but empty, or has only spaces in it, counts as not set"
+
+[[requirement]]
+id = "R4"
+quote = "`close_on_rain` can be written as yes/no, true/false or 1/0, in small or capital letters, in the file and in the environment"
+
+[[requirement]]
+id = "R5"
+quote = "raises `SettingsError` with the name of the setting in the message, no matter whether it comes from the file or from the environment"
++++
+=== project/README.md
+# Dome
+
+Turns the dome of the observatory and closes it when it rains.
+
+The settings are read from a text file with one `name = value` on each line. Lines that start with `#` are comments.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `port` | 4030 | port of the motor controller |
+| `slew_rate` | 2.5 | degrees per second |
+| `park_azimuth` | 180 | where the slit points when the dome is parked |
+| `close_on_rain` | yes | close the slit when the rain sensor reports drops |
+| `site` | Hilltop | name in the night log |
+=== project/dome/__init__.py
+=== project/dome/settings.py
+"""The settings of the dome: defaults, and a text file that can change them."""
+
+from pathlib import Path
+
+DEFAULTS = {"port": 4030, "slew_rate": 2.5, "park_azimuth": 180, "close_on_rain": True, "site": "Hilltop"}
+
+
+class SettingsError(Exception):
+    """The settings cannot be used."""
+
+
+def read_file(path):
+    """The lines ``name = value`` of the file as a dictionary of texts."""
+    found = {}
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        name, equals, value = line.partition("=")
+        name = name.strip()
+        if not equals or name not in DEFAULTS:
+            raise SettingsError(f"not a setting: {line!r}")
+        found[name] = value.strip()
+    return found
+
+
+def load_settings(path=None):
+    """All settings with values of the right type."""
+    settings = dict(DEFAULTS)
+    if path is not None:
+        for name, text in read_file(path).items():
+            settings[name] = type(DEFAULTS[name])(text)
+    return settings
+=== project/dome/controller.py
+"""Decides what the motors of the dome have to do."""
+
+
+class Controller:
+    def __init__(self, settings):
+        self.settings = settings
+        self.azimuth = settings["park_azimuth"]
+        self.is_open = False
+
+    def seconds_to(self, azimuth):
+        """How long does it take to turn to ``azimuth``, the shorter way round?"""
+        way = abs(azimuth - self.azimuth) % 360
+        return min(way, 360 - way) / self.settings["slew_rate"]
+
+    def rain(self):
+        """The sensor has reported rain. Returns whether the slit is closed now."""
+        if self.settings["close_on_rain"]:
+            self.is_open = False
+        return not self.is_open
+=== project/tests/test_settings.py
+import pytest
+
+from dome.settings import DEFAULTS, SettingsError, load_settings
+
+
+def test_defaults():
+    assert load_settings() == DEFAULTS
+
+
+def test_file(tmp_path):
+    file = tmp_path / "dome.conf"
+    file.write_text("# winter\nport = 5000\nslew_rate = 1.5\n\nsite = Old Mill\n")
+    settings = load_settings(file)
+    assert settings["port"] == 5000
+    assert settings["slew_rate"] == 1.5
+    assert settings["site"] == "Old Mill"
+    assert settings["park_azimuth"] == 180
+
+
+def test_unknown_name(tmp_path):
+    file = tmp_path / "dome.conf"
+    file.write_text("colour = green\n")
+    with pytest.raises(SettingsError):
+        load_settings(file)
+=== project/tests/test_controller.py
+from dome.controller import Controller
+from dome.settings import load_settings
+
+
+def test_shorter_way():
+    dome = Controller({**load_settings(), "park_azimuth": 350, "slew_rate": 2})
+    assert dome.seconds_to(10) == 10
+
+
+def test_rain():
+    dome = Controller(load_settings())
+    dome.is_open = True
+    assert dome.rain() and not dome.is_open
+=== hidden/test_accept.py
+import pytest
+
+from dome.settings import DEFAULTS, SettingsError, load_settings
+
+
+@pytest.fixture
+def conf(tmp_path):
+    def write(text):
+        file = tmp_path / "dome.conf"
+        file.write_text(text, encoding="utf-8")
+        return file
+
+    return write
+
+
+def test_r1_every_setting():
+    env = {"DOME_PORT": "81", "DOME_SLEW_RATE": "0.5", "DOME_PARK_AZIMUTH": "90", "DOME_CLOSE_ON_RAIN": "no", "DOME_SITE": "Island", "PATH": "/bin"}
+    settings = load_settings(env=env)
+    assert settings == {"port": 81, "slew_rate": 0.5, "park_azimuth": 90, "close_on_rain": False, "site": "Island"}
+    assert type(settings["port"]) is int and type(settings["slew_rate"]) is float
+
+
+def test_r1_real_environment(monkeypatch):
+    monkeypatch.setenv("DOME_PORT", "4999")
+    assert load_settings()["port"] == 4999
+    assert load_settings(env={})["port"] == 4030
+
+
+def test_r2_order(conf):
+    file = conf("port = 5000\nslew_rate = 1.5\n")
+    settings = load_settings(file, {"DOME_PORT": "6000"})
+    assert settings["port"] == 6000
+    assert settings["slew_rate"] == 1.5
+    assert settings["park_azimuth"] == 180
+
+
+def test_r2_defaults_are_not_changed():
+    load_settings(env={"DOME_PORT": "6000"})
+    assert DEFAULTS["port"] == 4030 and load_settings(env={}) == DEFAULTS
+
+
+@pytest.mark.parametrize("empty", ["", " ", "   "])
+def test_r3_empty_variable(conf, empty):
+    env = {"DOME_PORT": empty, "DOME_CLOSE_ON_RAIN": empty, "DOME_SITE": empty, "DOME_SLEW_RATE": empty}
+    assert load_settings(env=env) == DEFAULTS
+    settings = load_settings(conf("port = 5000\nclose_on_rain = no\nsite = Old Mill\n"), env)
+    assert (settings["port"], settings["close_on_rain"], settings["site"]) == (5000, False, "Old Mill")
+
+
+@pytest.mark.parametrize(("text", "value"), [("yes", True), ("No", False), ("TRUE", True), ("false", False), ("1", True), ("0", False)])
+def test_r4_yes_and_no(conf, text, value):
+    assert load_settings(conf(f"close_on_rain = {text}\n"), {})["close_on_rain"] is value
+    assert load_settings(env={"DOME_CLOSE_ON_RAIN": text})["close_on_rain"] is value
+
+
+@pytest.mark.parametrize(("name", "text"), [("port", "many"), ("port", "80.5"), ("slew_rate", "fast"), ("park_azimuth", "south"), ("close_on_rain", "perhaps"), ("close_on_rain", "2")])
+def test_r5_bad_value(conf, name, text):
+    with pytest.raises(SettingsError) as from_file:
+        load_settings(conf(f"{name} = {text}\n"), {})
+    assert name in str(from_file.value).lower()
+    with pytest.raises(SettingsError) as from_env:
+        load_settings(env={f"DOME_{name.upper()}": text})
+    assert name in str(from_env.value).lower()
+=== solution/dome/settings.py
+"""The settings of the dome: defaults, a text file that can change them, and the environment that goes before both."""
+
+import os
+from pathlib import Path
+
+DEFAULTS = {"port": 4030, "slew_rate": 2.5, "park_azimuth": 180, "close_on_rain": True, "site": "Hilltop"}
+WORDS = {"yes": True, "true": True, "1": True, "no": False, "false": False, "0": False}
+
+
+class SettingsError(Exception):
+    """The settings cannot be used."""
+
+
+def read_file(path):
+    """The lines ``name = value`` of the file as a dictionary of texts."""
+    found = {}
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        name, equals, value = line.partition("=")
+        name = name.strip()
+        if not equals or name not in DEFAULTS:
+            raise SettingsError(f"not a setting: {line!r}")
+        found[name] = value.strip()
+    return found
+
+
+def read_environment(env):
+    """The variables ``DOME_...`` that have a value, as a dictionary of texts."""
+    found = {name: env.get(f"DOME_{name.upper()}", "").strip() for name in DEFAULTS}
+    return {name: text for name, text in found.items() if text}
+
+
+def convert(name, text):
+    """The text as a value of the type that the setting has."""
+    kind = type(DEFAULTS[name])
+    try:
+        return WORDS[text.lower()] if kind is bool else kind(text)
+    except (KeyError, ValueError):
+        raise SettingsError(f"{name}: {text!r} cannot be used") from None
+
+
+def load_settings(path=None, env=None):
+    """All settings with values of the right type."""
+    texts = read_file(path) if path is not None else {}
+    texts.update(read_environment(os.environ if env is None else env))
+    return {**DEFAULTS, **{name: convert(name, text) for name, text in texts.items()}}
+=== solution/README.md
+# Dome
+
+Turns the dome of the observatory and closes it when it rains.
+
+The settings are read from a text file with one `name = value` on each line. Lines that start with `#` are comments.
+The environment goes before the file: `DOME_` plus the name in capitals, for example `DOME_SLEW_RATE=1.5`. An empty variable counts as not set.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `port` | 4030 | port of the motor controller |
+| `slew_rate` | 2.5 | degrees per second |
+| `park_azimuth` | 180 | where the slit points when the dome is parked |
+| `close_on_rain` | yes | close the slit when the rain sensor reports drops (yes/no, true/false or 1/0) |
+| `site` | Hilltop | name in the night log |
+=== partial/dome/settings.py
+"""The settings of the dome: defaults, a text file that can change them, and the environment."""
+
+import os
+from pathlib import Path
+
+DEFAULTS = {"port": 4030, "slew_rate": 2.5, "park_azimuth": 180, "close_on_rain": True, "site": "Hilltop"}
+
+
+class SettingsError(Exception):
+    """The settings cannot be used."""
+
+
+def read_file(path):
+    """The lines ``name = value`` of the file as a dictionary of texts."""
+    found = {}
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        name, equals, value = line.partition("=")
+        name = name.strip()
+        if not equals or name not in DEFAULTS:
+            raise SettingsError(f"not a setting: {line!r}")
+        found[name] = value.strip()
+    return found
+
+
+def convert(name, text):
+    default = DEFAULTS[name]
+    try:
+        if isinstance(default, bool):
+            return {"yes": True, "true": True, "1": True, "no": False, "false": False, "0": False}[text.lower()]
+        return type(default)(text)
+    except (KeyError, ValueError):
+        raise SettingsError(f"bad value for {name}: {text!r}") from None
+
+
+def load_settings(path=None, env=None):
+    """All settings with values of the right type."""
+    env = os.environ if env is None else env
+    settings = dict(DEFAULTS)
+    if path is not None:
+        for name, text in read_file(path).items():
+            settings[name] = convert(name, text)
+    for name in DEFAULTS:
+        variable = f"DOME_{name.upper()}"
+        if variable in env:
+            settings[name] = convert(name, env[variable])
+    return settings

@@ -32,6 +32,7 @@ BLOCKED = {
     "context_too_small": "Choose a model with a larger context window, or shorten the task.",
     "execution_failed": "Check the sandbox, then continue; or keep the change untested.",
     "copy_failed": "Correct the problem, then continue.",
+    "environment": "Provide what is missing in the sandbox image, then continue; or keep the change, or leave the step out.",
     "restarted": "Continue.",
     "notebook": "Run the prepared job in your notebook, then import its result here.",
     "paused": "Continue when you are ready.",
@@ -54,6 +55,8 @@ def outcome(result: dict[str, Any]) -> dict[str, Any]:
     last, verdict = Result.from_dict(result.get("last_result")), result.get("last_verdict") or {}
     if last is None:
         return {"verified": False, "tests_text": "not tested"}
+    if verdict.get("nothing"):
+        return {"verified": False, "tests_text": "there are no tests", "tests_show": ""}
     counts = (
         f"{last.passed} passed, {last.failed + last.errors} failed"
         + (f", {last.skipped} skipped" if last.skipped else "")
@@ -113,6 +116,7 @@ def markdown(
         f"* Tests: **{'passed on exactly this content' if out['verified'] else 'not verified'}** ({out['tests_text']})"
         + (f". {out['tests_show']}" if out.get("tests_show") else ""),
         f"* Applied to the project: {'yes' if run['result'].get('applied') else 'no'}",
+        *([f"* Requirements: **{run['completion']['level_name']}** {run['completion']['text']}"] if run.get("requirements") else []),
         "",
         "## Task, as given",
         "",
@@ -132,6 +136,7 @@ def markdown(
             f"{'; suggested by the model' if c['source'] == 'model' else ''})"
             for c in run["criteria"]
         ] + [""]
+    lines += _requirements(run)
     if run["items"]:
         lines += ["## Steps", "", "| | Step | Status | Corrections |", "| - | - | - | - |"]
         words = {
@@ -194,9 +199,11 @@ def markdown(
             if a["status"] in ("approved", "rejected")
         ] + [""]
     models = sorted({f"{s['provider_id']} / {s['model']}" for s in steps if s["kind"] == "model"})
+    how = run.get("strategy") or {}
     lines += [
         "## Effort",
         "",
+        *([f"* Strategy: {how['name']} ({'chosen by the user' if how.get('asked') != 'auto' else 'chosen by the application'})" + "".join(f"; {c['to']} later, because {_cell(c['why'])}" for c in how.get("changes", []))] if how.get("name") else []),
         f"* Models: {', '.join(models) or 'none'}",
         f"* Requests: {u['requests']}; tokens in {u['input_tokens']}, out {u['output_tokens']}"
         + (
@@ -222,6 +229,36 @@ def markdown(
     if spec_text:
         lines += ["", "## Specification, as imported", "", *_fenced(spec_text, "markdown")]
     return redact("\n".join(lines) + "\n")[0]
+
+
+def _requirements(run: dict[str, Any]) -> list[str]:
+    """Each point of the task with what shows it, and how to repeat that."""
+    rows = [r for r in run.get("requirements") or [] if r["type"] != "context"]
+    if not rows:
+        return []
+    done = run["completion"]
+    lines = ["## Requirements", "", "| | Requirement | Type | State | Shown by | Still to do |", "| - | - | - | - | - | - |"]
+    for r in rows:
+        shown = [e for e in r["evidence"] if e["current"]][:3]
+        by = "; ".join(f"{e['subject']}: {e['outcome']}" for e in shown) or r["why"]
+        lines.append(f"| {r['key']} | {_cell(r['text'])[:300]} | {r['type_name']} | **{r['state_name']}** | {_cell(by)[:300]} | {_cell(r['todo'])[:200]} |")
+    lines.append("")
+    if talk := [r for r in run["requirements"] if r["type"] == "context"]:
+        lines += ["Read as an explanation, so not counted and not checked. If one of them is a requirement, the result does not say whether it is met:", ""]
+        lines += [f"* {r['key']}: {_cell(r['text'])[:300]}" for r in talk] + [""]
+    if asked := [r for r in rows if r["question"]]:
+        lines += ["Not clear in the task:", ""] + [f"* {r['key']}: {_cell(r['question'])}" + (f" Answer: {_cell(r['answer'])}" if r["answer"] else " Not answered.") for r in asked] + [""]
+    if decided := [r for r in rows if r["decision"]]:
+        lines += ["Decided by the user:", ""] + [f"* {r['key']}: {r['decision']}" + (f" ({_cell(r['decision_note'])})" if r["decision_note"] else "") for r in decided] + [""]
+    names = {t["path"]: t["origin_name"] for r in rows for t in r["tests"]}
+    if names:
+        lines += ["Tests that belong to requirements:", ""] + [f"* `{p}`: {o}" for p, o in sorted(names.items())] + [""]
+    if done.get("authors"):
+        lines += [done["authors"], ""]
+    if done["unexpected"]:
+        lines += ["Changed although no step names it: " + ", ".join(f"`{p}`" for p in done["unexpected"]), ""]
+    lines += ["How far it is:", ""] + [f"* [{'x' if s['done'] else ' '}] {s['name']}" for s in done["stages"]] + [""]
+    return lines
 
 
 def _fenced(text: str, lang: str) -> list[str]:

@@ -1,0 +1,399 @@
++++
+id = "h-21"
+category = "current and deprecated implementation"
+kind = "feature"
+size = "large"
+repo = "h_shared"
+request = """
+Our forecast of the germination acts as if all chambers were equally warm. The half-lives in our species table hold for 5 °C, the temperature of the active collection. Every 10 degrees colder double the half-life, every 10 degrees warmer cut it in half, and everything in between follows the same curve:
+
+    half-life in the chamber = half-life of the species * 2 ** ((5 - temperature) / 10)
+
+At -20 °C that is about 5.7 times as long. What counts is the chamber in which the accession lies now, with the temperature from our list of chambers. For an accession without a place calculate as before.
+
+I expect the better numbers wherever the program looks into the future: in the viability report, in the list of accessions that need regeneration, and in the outlook on those that will soon fall below the minimum. Only the numbers for the old yearly statements must stay exactly as they are.
+"""
+scope = ["seedbank/viability/forecast.py", "seedbank/viability/regeneration.py", "seedbank/reports/viability.py", "seedbank/storage/chambers.py", "seedbank/core/taxa.py", "seedbank/app.py", "docs/architecture.md", "docs/glossary.md", "tests/test_viability.py", "tests/test_reports.py"]
+relevant = ["seedbank/viability/forecast.py", "seedbank/viability/regeneration.py", "seedbank/reports/viability.py", "seedbank/viability/decay_table.py", "seedbank/app.py"]
+partial_fails = ["R3"]
+
+[[requirement]]
+id = "R1"
+quote = "in the viability report"
+
+[[requirement]]
+id = "R2"
+quote = "in the list of accessions that need regeneration"
+
+[[requirement]]
+id = "R3"
+quote = "in the outlook on those that will soon fall below the minimum"
+
+[[requirement]]
+id = "R4"
+quote = "For an accession without a place calculate as before."
+
+[[requirement]]
+id = "R5"
+quote = "Only the numbers for the old yearly statements must stay exactly as they are."
++++
+=== hidden/test_accept.py
+from datetime import date
+
+import pytest
+
+from seedbank import reports
+from seedbank.app import SeedBank
+from seedbank.reports.digest import digest
+from seedbank.viability import regeneration
+
+TESTED = date(2018, 1, 10)
+WARM, FIVE, FROZEN, NOWHERE = (f"OST-2017-0000{i}" for i in (1, 2, 3, 4))
+
+
+@pytest.fixture
+def bank():
+    """The same lettuce (half-life 60 months, 90 % in the test) in three chambers and without a place."""
+    b = SeedBank()
+    for place in ("T1-02", "K1-05", "K2-05", ""):
+        a = b.receive("Lactuca sativa", 3000, collected=date(2017, 7, 20), day=date(2017, 8, 3), place=place)
+        b.record_test(a.number, 45, TESTED)
+    return b
+
+
+def forecasts(bank, day, **options):
+    return {r[0]: float(r[4]) for r in reports.run("viability", bank, day=day, **options).rows}
+
+
+def test_r1_report(bank):
+    found = forecasts(bank, date(2023, 1, 10))
+    assert found[FROZEN] == pytest.approx(90 * 0.5 ** (1 / 2**2.5), abs=0.11)
+    assert found[FIVE] == pytest.approx(45.0, abs=0.06)
+    assert found[WARM] == pytest.approx(22.5, abs=0.06)
+
+
+def test_r1_the_present_place_counts(bank):
+    from seedbank.storage.placement import move
+
+    move(bank, WARM, "K2-06")
+    found = forecasts(bank, date(2023, 1, 10))
+    assert found[WARM] == found[FROZEN] > 75
+
+
+def test_r2_regeneration(bank):
+    day = date(2018, 9, 10)  # 8 months after the test
+    assert [c.number for c in regeneration.candidates(bank, day)] == [WARM]
+    found = regeneration.candidates(bank, date(2023, 1, 10))
+    assert [c.number for c in found if c.number != FROZEN] == [WARM, FIVE, NOWHERE]
+    assert next(c.percent for c in found if c.number == WARM) == pytest.approx(22.5, abs=0.06)
+    assert FROZEN in [c.number for c in found]  # 79.6 %, just below the minimum
+    assert FROZEN not in [c.number for c in regeneration.candidates(bank, date(2022, 1, 10))]
+
+
+def test_r3_outlook(bank):
+    found = {o.number: o.day for o in regeneration.outlook(bank, TESTED, months=120)}
+    assert found == {WARM: date(2018, 7, 10), FIVE: date(2018, 12, 10), NOWHERE: date(2018, 12, 10), FROZEN: date(2022, 11, 10)}
+
+
+def test_r3_digest(bank):
+    text = digest(bank, date(2018, 2, 5))
+    assert f"{WARM} from 2018-07-10" in text and f"{FIVE} from 2018-12-10" in text and f"{FROZEN} from" not in text
+
+
+def test_r4_without_a_place(bank):
+    found = forecasts(bank, date(2023, 1, 10))
+    assert found[NOWHERE] == pytest.approx(45.0, abs=0.06)
+    assert {o.number: o.day for o in regeneration.outlook(bank, TESTED)}[NOWHERE] == date(2018, 12, 10)
+
+
+def test_r5_old_statements(bank):
+    assert set(forecasts(bank, date(2023, 1, 10), method="table").values()) == {63.0}
+    assert set(forecasts(bank, date(2028, 1, 10), method="table").values()) == {36.9}
+=== solution/seedbank/viability/forecast.py
+"""Expected germination in the future, from the last test, the half-life of the species and the temperature of the chamber."""
+
+from __future__ import annotations
+
+import math
+from datetime import date
+
+from ..core.accession import Accession
+from ..core.dates import add_months, months_between
+from ..core.taxa import SpeciesInfo
+from ..storage.chambers import Chamber
+
+
+REFERENCE_TEMPERATURE = 5.0
+"""The half-lives in the table of species hold for this temperature. Every 10 degrees less double them."""
+
+
+def half_life(info: SpeciesInfo, chamber: Chamber | None) -> float:
+    """Months, in this chamber. Without a chamber the value of the table."""
+    if chamber is None:
+        return info.half_life_months
+    return info.half_life_months * 2 ** ((REFERENCE_TEMPERATURE - chamber.temperature) / 10)
+
+
+def forecast_percent(accession: Accession, info: SpeciesInfo, day: date, chamber: Chamber | None = None) -> float | None:
+    """Expected germination on ``day``; ``None`` for an accession that was never tested."""
+    test = accession.last_test
+    if test is None:
+        return None
+    months = max(0, months_between(test.day, day))
+    return test.percent * 0.5 ** (months / half_life(info, chamber))
+
+
+def falls_below(accession: Accession, info: SpeciesInfo, percent: float, chamber: Chamber | None = None) -> date | None:
+    """The first monthly date, counted from the last test, on which the forecast is below ``percent``."""
+    test = accession.last_test
+    if test is None:
+        return None
+    if test.percent < percent:
+        return test.day
+    months = math.floor(half_life(info, chamber) * math.log2(test.percent / percent)) + 1
+    return add_months(test.day, months)
+=== solution/seedbank/viability/regeneration.py
+"""Which accessions have to be grown again to get fresh seeds?"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date
+from typing import TYPE_CHECKING
+
+from ..core.amounts import is_low
+from ..core.dates import add_months
+from .forecast import falls_below, forecast_percent
+
+if TYPE_CHECKING:
+    from ..app import SeedBank
+
+
+@dataclass(frozen=True)
+class Candidate:
+    number: str
+    taxon: str
+    cause: str  # "viability" or "stock"
+    percent: float | None
+
+
+@dataclass(frozen=True)
+class Outlook:
+    number: str
+    day: date
+
+
+def candidates(bank: SeedBank, today: date) -> list[Candidate]:
+    """Accessions that germinate too badly by now, the worst first, then those of which too few seeds are left."""
+    minimum = bank.settings.viability.minimum_percent
+    weak, few = [], []
+    for a in bank.catalog:
+        if a.exhausted:
+            continue
+        percent = forecast_percent(a, bank.info(a), today, bank.chamber_of(a))
+        if percent is not None and percent < minimum:
+            weak.append(Candidate(a.number, a.taxon, "viability", percent))
+        elif is_low(a):
+            few.append(Candidate(a.number, a.taxon, "stock", percent))
+    return sorted(weak, key=lambda c: (c.percent, c.number)) + few
+
+
+def outlook(bank: SeedBank, today: date, months: int = 24) -> list[Outlook]:
+    """Accessions that are still good but will fall below the minimum within the next ``months``, by date."""
+    minimum = bank.settings.viability.minimum_percent
+    end = add_months(today, months)
+    found = []
+    for a in bank.catalog:
+        day = falls_below(a, bank.info(a), minimum, bank.chamber_of(a))
+        if not a.exhausted and day is not None and today < day <= end:
+            found.append(Outlook(a.number, day))
+    return sorted(found, key=lambda o: (o.day, o.number))
+=== solution/seedbank/reports/viability.py
+"""Report ``viability``: how well every accession germinates."""
+
+from __future__ import annotations
+
+from datetime import date
+from typing import TYPE_CHECKING
+
+from ..viability import decay_table, forecast
+from ..viability.schedule import next_test_day
+from .registry import report
+from .table import Table
+
+if TYPE_CHECKING:
+    from ..app import SeedBank
+
+_METHODS = {
+    "half-life": lambda bank, a, day: forecast.forecast_percent(a, bank.info(a), day, bank.chamber_of(a)),
+    "table": lambda bank, a, day: decay_table.forecast_percent(a, bank.info(a), day),
+}
+
+
+@report("viability", "Viability of the accessions")
+def viability(bank: SeedBank, day: date | None = None, method: str = "half-life") -> Table:
+    """The forecast is for ``day``; without one it is left out. ``method="table"`` gives the numbers of the statements up to 2021."""
+    expected = _METHODS[method]
+    table = Table(("Accession", "Species", "Last test", "Percent", "Forecast", "Next test"))
+    for a in bank.catalog:
+        if a.exhausted:
+            continue
+        last = a.last_test
+        percent = expected(bank, a, day) if day else None
+        table.rows.append((
+            a.number,
+            a.taxon,
+            last.day.isoformat() if last else "-",
+            _percent(last.percent if last else None),
+            _percent(percent),
+            next_test_day(a, bank).isoformat(),
+        ))
+    return table
+
+
+def _percent(value: float | None) -> str:
+    return "-" if value is None else f"{value:.1f}"
+=== partial/seedbank/viability/forecast.py
+"""Expected germination in the future, from the last test, the half-life of the species and the temperature of the chamber."""
+
+from __future__ import annotations
+
+import math
+from datetime import date
+
+from ..core.accession import Accession
+from ..core.dates import add_months, months_between
+from ..core.taxa import SpeciesInfo
+from ..storage.chambers import Chamber
+
+
+REFERENCE_TEMPERATURE = 5.0
+"""The half-lives in the table of species hold for this temperature. Every 10 degrees less double them."""
+
+
+def half_life(info: SpeciesInfo, chamber: Chamber | None) -> float:
+    """Months, in this chamber. Without a chamber the value of the table."""
+    if chamber is None:
+        return info.half_life_months
+    return info.half_life_months * 2 ** ((REFERENCE_TEMPERATURE - chamber.temperature) / 10)
+
+
+def forecast_percent(accession: Accession, info: SpeciesInfo, day: date, chamber: Chamber | None = None) -> float | None:
+    """Expected germination on ``day``; ``None`` for an accession that was never tested."""
+    test = accession.last_test
+    if test is None:
+        return None
+    months = max(0, months_between(test.day, day))
+    return test.percent * 0.5 ** (months / half_life(info, chamber))
+
+
+def falls_below(accession: Accession, info: SpeciesInfo, percent: float, chamber: Chamber | None = None) -> date | None:
+    """The first monthly date, counted from the last test, on which the forecast is below ``percent``."""
+    test = accession.last_test
+    if test is None:
+        return None
+    if test.percent < percent:
+        return test.day
+    months = math.floor(half_life(info, chamber) * math.log2(test.percent / percent)) + 1
+    return add_months(test.day, months)
+=== partial/seedbank/viability/regeneration.py
+"""Which accessions have to be grown again to get fresh seeds?"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date
+from typing import TYPE_CHECKING
+
+from ..core.amounts import is_low
+from ..core.dates import add_months
+from .forecast import falls_below, forecast_percent
+
+if TYPE_CHECKING:
+    from ..app import SeedBank
+
+
+@dataclass(frozen=True)
+class Candidate:
+    number: str
+    taxon: str
+    cause: str  # "viability" or "stock"
+    percent: float | None
+
+
+@dataclass(frozen=True)
+class Outlook:
+    number: str
+    day: date
+
+
+def candidates(bank: SeedBank, today: date) -> list[Candidate]:
+    """Accessions that germinate too badly by now, the worst first, then those of which too few seeds are left."""
+    minimum = bank.settings.viability.minimum_percent
+    weak, few = [], []
+    for a in bank.catalog:
+        if a.exhausted:
+            continue
+        percent = forecast_percent(a, bank.info(a), today, bank.chamber_of(a))
+        if percent is not None and percent < minimum:
+            weak.append(Candidate(a.number, a.taxon, "viability", percent))
+        elif is_low(a):
+            few.append(Candidate(a.number, a.taxon, "stock", percent))
+    return sorted(weak, key=lambda c: (c.percent, c.number)) + few
+
+
+def outlook(bank: SeedBank, today: date, months: int = 24) -> list[Outlook]:
+    """Accessions that are still good but will fall below the minimum within the next ``months``, by date."""
+    minimum = bank.settings.viability.minimum_percent
+    end = add_months(today, months)
+    found = []
+    for a in bank.catalog:
+        day = falls_below(a, bank.info(a), minimum)
+        if not a.exhausted and day is not None and today < day <= end:
+            found.append(Outlook(a.number, day))
+    return sorted(found, key=lambda o: (o.day, o.number))
+=== partial/seedbank/reports/viability.py
+"""Report ``viability``: how well every accession germinates."""
+
+from __future__ import annotations
+
+from datetime import date
+from typing import TYPE_CHECKING
+
+from ..viability import decay_table, forecast
+from ..viability.schedule import next_test_day
+from .registry import report
+from .table import Table
+
+if TYPE_CHECKING:
+    from ..app import SeedBank
+
+_METHODS = {
+    "half-life": lambda bank, a, day: forecast.forecast_percent(a, bank.info(a), day, bank.chamber_of(a)),
+    "table": lambda bank, a, day: decay_table.forecast_percent(a, bank.info(a), day),
+}
+
+
+@report("viability", "Viability of the accessions")
+def viability(bank: SeedBank, day: date | None = None, method: str = "half-life") -> Table:
+    """The forecast is for ``day``; without one it is left out. ``method="table"`` gives the numbers of the statements up to 2021."""
+    expected = _METHODS[method]
+    table = Table(("Accession", "Species", "Last test", "Percent", "Forecast", "Next test"))
+    for a in bank.catalog:
+        if a.exhausted:
+            continue
+        last = a.last_test
+        percent = expected(bank, a, day) if day else None
+        table.rows.append((
+            a.number,
+            a.taxon,
+            last.day.isoformat() if last else "-",
+            _percent(last.percent if last else None),
+            _percent(percent),
+            next_test_day(a, bank).isoformat(),
+        ))
+    return table
+
+
+def _percent(value: float | None) -> str:
+    return "-" if value is None else f"{value:.1f}"

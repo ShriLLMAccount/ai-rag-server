@@ -1,0 +1,92 @@
++++
+id = "h-12"
+category = "nothing to do: already the case (empty input)"
+kind = "bugfix"
+size = "trivial"
+expect = "none"
+request = """
+Next week the two new swarms get their hives, but the scales come later. I am worried that `weekly_sheet` falls over then. Please make sure that a hive without any weighing gets its line with a `-` where the gain would be, and that the same goes for a hive that was weighed only once. And when there are no hives at all, the sheet should simply be empty.
+"""
+scope = ["tests/test_sheet.py"]
+
+[[requirement]]
+id = "R1"
+quote = "a hive without any weighing gets its line with a `-` where the gain would be"
+
+[[requirement]]
+id = "R2"
+quote = "the same goes for a hive that was weighed only once"
+
+[[requirement]]
+id = "R3"
+quote = "when there are no hives at all, the sheet should simply be empty"
++++
+=== project/apiary/__init__.py
+=== project/apiary/weighings.py
+"""What the scales under the hives say. A weighing is a pair: day of the year and weight in kilograms."""
+
+
+def gain(weighings):
+    """How much heavier did the hive become from the first day to the last? The weighings may be in any order."""
+    if len(weighings) < 2:
+        return None
+    ordered = sorted(weighings)
+    return ordered[-1][1] - ordered[0][1]
+
+
+def average(weighings):
+    """The mean weight, or ``None``."""
+    return sum(weight for _, weight in weighings) / len(weighings) if weighings else None
+=== project/apiary/sheet.py
+"""The sheet that hangs at the door of the bee house."""
+
+from apiary.weighings import gain
+
+
+def signed(kilograms):
+    """``+1.5 kg``, ``-0.3 kg``, or ``-`` if there is no value."""
+    if kilograms is None:
+        return "-"
+    return f"{kilograms:+.1f} kg"
+
+
+def weekly_sheet(hives):
+    """One line for each hive, sorted by name. ``hives``: name of the hive and list of its weighings."""
+    return [f"{name}: {signed(gain(weighings))}" for name, weighings in sorted(hives.items())]
+=== project/apiary/alarm.py
+"""Which hives need somebody to look after them?"""
+
+from apiary.weighings import gain
+
+
+def starving(hives, limit=2.0):
+    """The names of the hives that lost more than ``limit`` kilograms."""
+    return sorted(name for name, weighings in hives.items() if (gain(weighings) or 0) < -limit)
+=== project/tests/test_sheet.py
+from apiary.alarm import starving
+from apiary.sheet import weekly_sheet
+
+HIVES = {"Willow": [(130, 31.0), (137, 33.5)], "Beech": [(137, 27.9), (130, 30.2)]}
+
+
+def test_sheet():
+    assert weekly_sheet(HIVES) == ["Beech: -2.3 kg", "Willow: +2.5 kg"]
+
+
+def test_starving():
+    assert starving(HIVES) == ["Beech"]
+=== hidden/test_accept.py
+from apiary.sheet import weekly_sheet
+
+
+def test_r1_no_weighing():
+    assert weekly_sheet({"Alder": []}) == ["Alder: -"]
+    assert weekly_sheet({"Willow": [(1, 30.0), (8, 31.0)], "Alder": []}) == ["Alder: -", "Willow: +1.0 kg"]
+
+
+def test_r2_one_weighing():
+    assert weekly_sheet({"Alder": [(130, 12.5)]}) == ["Alder: -"]
+
+
+def test_r3_no_hives():
+    assert list(weekly_sheet({})) == []

@@ -1,0 +1,335 @@
++++
+id = "h-23"
+category = "symptom and cause in different modules"
+kind = "bugfix"
+size = "large"
+repo = "h_shared"
+request = """
+The stock report lags behind. When we open it in the morning it is right. Then somebody throws away 600 seeds of OST-2021-00001: the journal has the entry, the label shows the new amount, but the report shows the old number until the program is restarted (or, strangely, until the next delivery is entered).
+
+`seeds_of`, from which our web page gets the total of a species, has the same trouble. And yesterday we corrected the species of an accession that had been determined wrongly. Now the report still has it under the old species and does not have it under the right one. It should of course change over at once, and a species of which there is no accession any more should disappear from the list of species.
+
+Please find out what is wrong and repair it.
+"""
+scope = ["seedbank/store/catalog.py", "tests/test_catalog.py", "tests/test_reports.py"]
+relevant = ["seedbank/store/catalog.py", "seedbank/reports/stock.py", "seedbank/app.py"]
+partial_fails = ["R3", "R4"]
+
+[[requirement]]
+id = "R1"
+quote = "the report shows the old number until the program is restarted"
+
+[[requirement]]
+id = "R2"
+quote = "`seeds_of`, from which our web page gets the total of a species, has the same trouble."
+
+[[requirement]]
+id = "R3"
+quote = "It should of course change over at once"
+
+[[requirement]]
+id = "R4"
+quote = "a species of which there is no accession any more should disappear from the list of species"
++++
+=== project/seedbank/store/catalog.py
+"""The catalogue: the present state of every accession."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterable, Iterator
+from pathlib import Path
+
+from ..core.accession import Accession
+from ..core.identifiers import normalise
+from ..errors import SeedBankError, UnknownAccession
+from . import migrations
+
+
+class Catalog:
+    def __init__(self, accessions: Iterable[Accession] = ()) -> None:
+        self._items: dict[str, Accession] = {}
+        self._by_taxon: dict[str, list[Accession]] = {}  # questions about one species are frequent, see _index
+        for accession in accessions:
+            self.add(accession)
+
+    def __len__(self) -> int:
+        return len(self._items)
+
+    def __iter__(self) -> Iterator[Accession]:
+        """All accessions in the order of their numbers."""
+        return iter([self._items[n] for n in self.numbers()])
+
+    def __contains__(self, number: str) -> bool:
+        return number in self._items
+
+    def numbers(self) -> list[str]:
+        return sorted(self._items)
+
+    def get(self, number: str) -> Accession:
+        try:
+            return self._items[normalise(number)]
+        except KeyError:
+            raise UnknownAccession(number) from None
+
+    def add(self, accession: Accession) -> None:
+        if accession.number in self._items:
+            raise SeedBankError(f"{accession.number} exists already")
+        self._items[accession.number] = accession
+        self._by_taxon.clear()
+
+    def update(self, accession: Accession) -> None:
+        """Replaces the accession with the same number."""
+        self.get(accession.number)
+        self._items[accession.number] = accession
+
+    def by_taxon(self, taxon: str) -> list[Accession]:
+        return list(self._index().get(taxon, ()))
+
+    def taxa(self) -> list[str]:
+        """The species of which there is at least one accession, in alphabetical order."""
+        return sorted(self._index())
+
+    def _index(self) -> dict[str, list[Accession]]:
+        """The accessions of every species. Built when it is needed and kept."""
+        if not self._by_taxon:
+            for accession in self:
+                self._by_taxon.setdefault(accession.taxon, []).append(accession)
+        return self._by_taxon
+
+    # -- file --------------------------------------------------------------------------------------------------------
+    def save(self, path: Path) -> None:
+        data = {"version": migrations.VERSION, "accessions": [a.to_dict() for a in self]}
+        path.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+
+    @classmethod
+    def load(cls, path: Path) -> Catalog:
+        data = migrations.upgrade(json.loads(path.read_text(encoding="utf-8")))
+        return cls(Accession.from_dict(item) for item in data["accessions"])
+=== hidden/test_accept.py
+from dataclasses import replace
+from datetime import date
+
+import pytest
+
+from seedbank import reports
+from seedbank.app import SeedBank
+from seedbank.requests.model import RequestItem, Requester, SeedRequest
+
+OAT, OAT_2, LENTIL = "OST-2021-00001", "OST-2021-00002", "OST-2021-00003"
+DAY = date(2022, 2, 1)
+
+
+@pytest.fixture
+def bank():
+    """A seed bank in the middle of the day: the report was looked at already."""
+    b = SeedBank()
+    for taxon, seeds in (("Avena strigosa", 4000), ("Avena strigosa", 900), ("Lens culinaris", 1500)):
+        b.receive(taxon, seeds, collected=date(2021, 8, 14), day=date(2021, 9, 1), place="K1-01")
+    assert rows(b)["Avena strigosa"] == ("2", "4900", "0", "0")
+    assert b.seeds_of("Lens culinaris") == 1500
+    return b
+
+
+def rows(bank):
+    return {r[0]: r[1:] for r in reports.run("stock", bank).rows}
+
+
+def correct(bank, number, taxon):
+    bank.catalog.update(replace(bank.catalog.get(number), taxon=taxon))
+
+
+def test_r1_discarded(bank):
+    bank.discard(OAT, 600, DAY, "mould")
+    assert rows(bank)["Avena strigosa"] == ("2", "4300", "0", "0")
+    bank.discard(OAT_2, 500, DAY, "mould")
+    assert rows(bank)["Avena strigosa"] == ("2", "3800", "0", "1")
+    assert reports.run("stock", bank).total == ("Total", "3", "5300", "0", "1")
+
+
+def test_r1_requests(bank):
+    request = SeedRequest("R-1", Requester("Institute"), (RequestItem(OAT, 100),), DAY)
+    bank.approve(request)
+    assert rows(bank)["Avena strigosa"] == ("2", "4900", "100", "0")
+    bank.send(request, DAY)
+    assert rows(bank)["Avena strigosa"] == ("2", "4800", "0", "0")
+
+
+def test_r1_used_up(bank):
+    bank.discard(LENTIL, 1500, DAY, "mould")
+    assert set(rows(bank)) == {"Avena strigosa"}
+
+
+def test_r2_seeds_of(bank):
+    bank.discard(LENTIL, 600, DAY, "mould")
+    bank.record_test(OAT, 40, DAY)
+    assert bank.seeds_of("Lens culinaris") == 900 and bank.seeds_of("Avena strigosa") == 4850
+
+
+def test_r3_species_corrected(bank):
+    correct(bank, OAT_2, "Secale cereale")
+    found = rows(bank)
+    assert found["Avena strigosa"] == ("1", "4000", "0", "0") and found["Secale cereale"] == ("1", "900", "0", "0")
+    assert bank.seeds_of("Secale cereale") == 900 and bank.seeds_of("Avena strigosa") == 4000
+    correct(bank, OAT_2, "Avena strigosa")
+    bank.discard(OAT_2, 100, DAY, "mould")
+    assert rows(bank)["Avena strigosa"] == ("2", "4800", "0", "0") and "Secale cereale" not in rows(bank)
+
+
+def test_r4_species_without_accession(bank):
+    correct(bank, LENTIL, "Vicia faba")
+    assert bank.catalog.taxa() == ["Avena strigosa", "Vicia faba"]
+    assert set(rows(bank)) == {"Avena strigosa", "Vicia faba"}
+=== solution/seedbank/store/catalog.py
+"""The catalogue: the present state of every accession."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterable, Iterator
+from pathlib import Path
+
+from ..core.accession import Accession
+from ..core.identifiers import normalise
+from ..errors import SeedBankError, UnknownAccession
+from . import migrations
+
+
+class Catalog:
+    def __init__(self, accessions: Iterable[Accession] = ()) -> None:
+        self._items: dict[str, Accession] = {}
+        self._by_taxon: dict[str, list[Accession]] = {}  # questions about one species are frequent, see _index
+        for accession in accessions:
+            self.add(accession)
+
+    def __len__(self) -> int:
+        return len(self._items)
+
+    def __iter__(self) -> Iterator[Accession]:
+        """All accessions in the order of their numbers."""
+        return iter([self._items[n] for n in self.numbers()])
+
+    def __contains__(self, number: str) -> bool:
+        return number in self._items
+
+    def numbers(self) -> list[str]:
+        return sorted(self._items)
+
+    def get(self, number: str) -> Accession:
+        try:
+            return self._items[normalise(number)]
+        except KeyError:
+            raise UnknownAccession(number) from None
+
+    def add(self, accession: Accession) -> None:
+        if accession.number in self._items:
+            raise SeedBankError(f"{accession.number} exists already")
+        self._items[accession.number] = accession
+        self._by_taxon.clear()
+
+    def update(self, accession: Accession) -> None:
+        """Replaces the accession with the same number."""
+        self.get(accession.number)
+        self._items[accession.number] = accession
+        self._by_taxon.clear()
+
+    def by_taxon(self, taxon: str) -> list[Accession]:
+        return list(self._index().get(taxon, ()))
+
+    def taxa(self) -> list[str]:
+        """The species of which there is at least one accession, in alphabetical order."""
+        return sorted(self._index())
+
+    def _index(self) -> dict[str, list[Accession]]:
+        """The accessions of every species. Built when it is needed and kept."""
+        if not self._by_taxon:
+            for accession in self:
+                self._by_taxon.setdefault(accession.taxon, []).append(accession)
+        return self._by_taxon
+
+    # -- file --------------------------------------------------------------------------------------------------------
+    def save(self, path: Path) -> None:
+        data = {"version": migrations.VERSION, "accessions": [a.to_dict() for a in self]}
+        path.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+
+    @classmethod
+    def load(cls, path: Path) -> Catalog:
+        data = migrations.upgrade(json.loads(path.read_text(encoding="utf-8")))
+        return cls(Accession.from_dict(item) for item in data["accessions"])
+=== partial/seedbank/store/catalog.py
+"""The catalogue: the present state of every accession."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterable, Iterator
+from pathlib import Path
+
+from ..core.accession import Accession
+from ..core.identifiers import normalise
+from ..errors import SeedBankError, UnknownAccession
+from . import migrations
+
+
+class Catalog:
+    def __init__(self, accessions: Iterable[Accession] = ()) -> None:
+        self._items: dict[str, Accession] = {}
+        self._by_taxon: dict[str, list[Accession]] = {}  # questions about one species are frequent, see _index
+        for accession in accessions:
+            self.add(accession)
+
+    def __len__(self) -> int:
+        return len(self._items)
+
+    def __iter__(self) -> Iterator[Accession]:
+        """All accessions in the order of their numbers."""
+        return iter([self._items[n] for n in self.numbers()])
+
+    def __contains__(self, number: str) -> bool:
+        return number in self._items
+
+    def numbers(self) -> list[str]:
+        return sorted(self._items)
+
+    def get(self, number: str) -> Accession:
+        try:
+            return self._items[normalise(number)]
+        except KeyError:
+            raise UnknownAccession(number) from None
+
+    def add(self, accession: Accession) -> None:
+        if accession.number in self._items:
+            raise SeedBankError(f"{accession.number} exists already")
+        self._items[accession.number] = accession
+        self._by_taxon.clear()
+
+    def update(self, accession: Accession) -> None:
+        """Replaces the accession with the same number."""
+        self.get(accession.number)
+        self._items[accession.number] = accession
+        for same in self._by_taxon.values():
+            same[:] = [accession if a.number == accession.number else a for a in same]
+
+    def by_taxon(self, taxon: str) -> list[Accession]:
+        return list(self._index().get(taxon, ()))
+
+    def taxa(self) -> list[str]:
+        """The species of which there is at least one accession, in alphabetical order."""
+        return sorted(self._index())
+
+    def _index(self) -> dict[str, list[Accession]]:
+        """The accessions of every species. Built when it is needed and kept."""
+        if not self._by_taxon:
+            for accession in self:
+                self._by_taxon.setdefault(accession.taxon, []).append(accession)
+        return self._by_taxon
+
+    # -- file --------------------------------------------------------------------------------------------------------
+    def save(self, path: Path) -> None:
+        data = {"version": migrations.VERSION, "accessions": [a.to_dict() for a in self]}
+        path.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+
+    @classmethod
+    def load(cls, path: Path) -> Catalog:
+        data = migrations.upgrade(json.loads(path.read_text(encoding="utf-8")))
+        return cls(Accession.from_dict(item) for item in data["accessions"])

@@ -23,6 +23,7 @@ from typing import Any
 
 from ..core.redaction import is_secret_path, redact
 from ..db import Database, dumps, loads, now
+from ..retrieval.chunking import estimate_tokens
 from ..workspace import safefs
 from ..workspace.service import WorkspaceService, sha256
 from .workcopy import SKIP_DIRS
@@ -176,6 +177,20 @@ def _signature(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
     return f"{'async ' if isinstance(node, ast.AsyncFunctionDef) else ''}def {node.name}({redact(a)[0] if node.args.defaults or node.args.kw_defaults else a}){ret}"[:400]
 
 
+_BY_FIELDS = re.compile(r"(?:^|\.)(?:dataclass|define|frozen|mutable|attrs?|NamedTuple|TypedDict|BaseModel|Struct)\b")
+
+
+def _class_signature(node: ast.ClassDef) -> str:
+    """For a class that is created from its fields (a data class, a named tuple) with these fields: nobody can call it without them."""
+    bases = ", ".join(ast.unparse(b) for b in node.bases)
+    head = f"class {node.name}({bases})" if bases else f"class {node.name}"
+    marks = [d for d in map(ast.unparse, node.decorator_list) if _BY_FIELDS.search(d)]
+    fields = [ast.unparse(x) for x in node.body if isinstance(x, ast.AnnAssign) and isinstance(x.target, ast.Name)]
+    if not fields or not (marks or _BY_FIELDS.search(bases)):
+        return head
+    return redact(f"{''.join(f'@{m} ' for m in marks[:1])}{head}: {'; '.join(fields)}")[0][:600]
+
+
 def _python(tree: ast.Module, text: str, f: FileMap) -> None:
     package = f.path.split("/")[:-1]
 
@@ -207,7 +222,6 @@ def _python(tree: ast.Module, text: str, f: FileMap) -> None:
             elif isinstance(node, ast.ClassDef):
                 q = f"{prefix}{node.name}"
                 start = min([node.lineno, *(d.lineno for d in node.decorator_list)])
-                bases = ", ".join(ast.unparse(b) for b in node.bases)
                 f.symbols.append(
                     Symbol(
                         node.name,
@@ -215,7 +229,7 @@ def _python(tree: ast.Module, text: str, f: FileMap) -> None:
                         "class",
                         start,
                         node.end_lineno or start,
-                        f"class {node.name}({bases})" if bases else f"class {node.name}",
+                        _class_signature(node),
                         _doc(node),
                     )
                 )
@@ -669,14 +683,18 @@ class RepoMap:
 
     def outline(self, project_id: str, path: str, *, docs: bool = True) -> str:
         """The definitions of a file as a list. On purpose not in the form of a file: small models copy what looks like one."""
-        out = []
-        for s in self.symbols(project_id, path):
-            if s["kind"] == "field" or (s["kind"] in ("function", "method") and s["qualname"].count(".") > 1):
-                continue
-            depth = s["qualname"].count(".") if s["kind"] not in ("key", "heading", "constant") else 0
-            text = s["signature"] or s["qualname"]
-            out.append(f"{'  ' * depth}- line {s['line']}: `{text}`" + (f" ({s['doc']})" if docs and s["doc"] else ""))
-        return "\n".join(out)
+        return outline_of(self.symbols(project_id, path), docs=docs)
+
+
+def outline_of(symbols: Iterable[dict[str, Any]], *, docs: bool = True) -> str:
+    out = []
+    for s in symbols:
+        if s["kind"] == "field" or (s["kind"] in ("function", "method") and s["qualname"].count(".") > 1):
+            continue
+        depth = s["qualname"].count(".") if s["kind"] not in ("key", "heading", "constant") else 0
+        text = s["signature"] or s["qualname"]
+        out.append(f"{'  ' * depth}- line {s['line']}: `{text}`" + (f" ({s['doc']})" if docs and s["doc"] else ""))
+    return "\n".join(out)
 
 
 _DOTTED = re.compile(r"(?<![\w./])[A-Za-z_]\w{2,}(?:\.[A-Za-z_]\w+)+(?![\w/.])")
@@ -808,6 +826,43 @@ class Graph:
         }
         return sorted(direct | named, key=lambda p: (p not in named, p not in direct, p))
 
+    def trail(self, starts: list[tuple[str, str, int]], *, files: int = 12, most: int = 30) -> dict[str, list[tuple[int, int]]]:
+        """What a test runs through, read from the code: the files of the program and the first and last line of the definitions in them, the nearest first.
+        ``starts``: file, name of the test and the line where it failed; what that line calls comes first. A name is followed into the same
+        file and into what the file imports; a method also elsewhere if hardly anything else has its name."""
+        out: dict[str, list[tuple[int, int]]] = {}
+        seen = {(p, q) for p, q, _ in starts}
+        level, n = [s for s in starts if s[0] in self.role], 0
+        while level and n < most:
+            below: list[tuple[str, str, int]] = []
+            for path, within, line in level:
+                rows = self.db.query(
+                    "SELECT name, line FROM repo_refs WHERE project_id=? AND path=? AND (within=? OR substr(within, 1, ?)=?) ORDER BY line",
+                    (self.project_id, path, within, len(within) + 1, within + "."),
+                )
+                names = dict.fromkeys([r["name"] for r in rows if r["line"] == line] + [r["name"] for r in rows])
+                near = {path, *self.imports.get(path, ())}
+                near |= {q for p in near if p.endswith("__init__.py") for q in self.imports.get(p, ())}
+                near = {p for p in near if self.role.get(p) == "source"}
+                for name in list(names)[:80]:
+                    found = "SELECT path, qualname, line, end_line FROM repo_symbols WHERE project_id=? AND name=? AND "
+                    hits = self.db.query(
+                        f"{found}kind IN ('function', 'method') AND path IN (SELECT value FROM json_each(?)) ORDER BY path, line LIMIT 6",  # noqa: S608 - fixed text
+                        (self.project_id, name, dumps(sorted(near))),
+                    )
+                    if not hits:  # in a large project many things have the same name: then nobody can say which one is meant
+                        hits = self.db.query(f"{found}kind='method' LIMIT 3", (self.project_id, name))
+                        hits = [h for h in hits if self.role.get(h["path"]) == "source"] if len(hits) < 3 else []
+                    for h in hits:
+                        if (h["path"], h["qualname"]) in seen or n >= most or h["path"] not in out and len(out) >= files:
+                            continue
+                        seen.add((h["path"], h["qualname"]))
+                        out.setdefault(h["path"], []).append((h["line"], h["end_line"]))
+                        below.append((h["path"], h["qualname"], 0))
+                        n += 1
+            level = below
+        return out
+
     def _fields(self) -> dict[str, tuple[set[str], set[str], set[str]]]:
         """Stems of a file's path, of the names it defines, and of all its words."""
         if self._stems is None:
@@ -898,6 +953,39 @@ class Graph:
 
 def _stem(path: str) -> str:
     return path.rsplit("/", 1)[-1].split(".")[0]
+
+
+def folders(paths: list[str], first: list[str], max_tokens: int, program: set[str] | None = None) -> str:
+    """All folders of a project on few lines: ``shop/{order, voucher}/: api.py rules.py store.py``. Folders with the same files
+    stand together. A list of single files would end somewhere in the middle of a large project, and what is missing in it cannot
+    be asked for. ``first``: files that matter most; their folders are always written out. ``program``: files of the program itself;
+    if there is no room for all names, the names of tests, documents and data go first."""
+    names: dict[str, list[str]] = defaultdict(list)
+    for p in sorted(paths):
+        folder, _, name = p.rpartition("/")
+        names[folder].append(name)
+    near = {p.rpartition("/")[0] for p in first}
+
+    def lines(whole: Callable[[str], bool]) -> list[str]:
+        same: dict[tuple[str, str], list[str]] = defaultdict(list)
+        for folder, files in names.items():
+            parent, _, last = folder.rpartition("/")
+            many = f" and {len(files) - 14} more" if len(files) > 16 and folder not in near else ""
+            shown = [*(f for f in files if f"{folder}/{f}" in first), *(f for f in files if f"{folder}/{f}" not in first)][:14] if many else files
+            text = ": " + " ".join(shown) + many if whole(folder) else f" ({len(files)} files)" if len(files) > 1 else " (1 file)"
+            same[parent + "/" if parent else "", text].append(last)
+        out = []
+        for (parent, text), last in same.items():
+            place = f"{parent}{{{', '.join(last)}}}/" if len(last) > 1 else f"{parent}{last[0]}/" if last[0] else "(top)"
+            out.append(place + text)
+        return out
+
+    main = near | {p.rpartition("/")[0] for p in program or ()}
+    for whole in (lambda f: True, lambda f: f in main, lambda f: f in near, lambda f: False):
+        text = "\n".join(lines(whole))
+        if estimate_tokens(text) <= max_tokens:
+            return text
+    return f"{len(paths)} files in {len(names)} folders\n" + text[: max_tokens * 3].rsplit("\n", 1)[0] + "\n(cut off)"
 
 
 def definition(path: str, text: str, qualname: str) -> str:

@@ -1,0 +1,465 @@
++++
+id = "h-20"
+category = "rule applied in two places"
+kind = "feature"
+size = "large"
+repo = "h_shared"
+request = """
+Last month we sent rye to a school and hardly anything came up, which was embarrassing. From now on seeds whose last germination test gave less than 60 percent must not leave the house any more, exactly as if the accession were in quarantine: a request for them is refused, a partner seed bank does not get them as a safety duplicate, and they are not offered in the plan of what could go to a partner next.
+
+60 percent exactly is still good enough. Accessions that were never tested are handled as before. Inside the house nothing changes, we want to go on testing and discarding such seeds. The 60 does not have to be a setting.
+"""
+scope = ["seedbank/requests/policy.py", "seedbank/exchange/duplicates.py", "seedbank/core/amounts.py", "seedbank/core/accession.py", "seedbank/viability/germination.py", "docs/glossary.md", "docs/architecture.md", "tests/test_requests.py", "tests/test_exchange.py"]
+relevant = ["seedbank/requests/policy.py", "seedbank/exchange/duplicates.py", "seedbank/core/accession.py"]
+partial_fails = ["R2", "R3"]
+
+[[requirement]]
+id = "R1"
+quote = "a request for them is refused"
+
+[[requirement]]
+id = "R2"
+quote = "a partner seed bank does not get them as a safety duplicate"
+
+[[requirement]]
+id = "R3"
+quote = "they are not offered in the plan of what could go to a partner next"
+
+[[requirement]]
+id = "R4"
+quote = "60 percent exactly is still good enough."
+
+[[requirement]]
+id = "R5"
+quote = "Accessions that were never tested are handled as before."
+
+[[requirement]]
+id = "R6"
+quote = "Inside the house nothing changes, we want to go on testing and discarding such seeds."
++++
+=== hidden/test_accept.py
+from datetime import date
+
+import pytest
+
+from seedbank.app import SeedBank
+from seedbank.errors import NotAllowed, RequestRefused
+from seedbank.exchange import duplicates
+from seedbank.requests.model import RequestItem, Requester, SeedRequest
+
+RYE, BARLEY = "OST-2019-00001", "OST-2019-00002"
+
+
+@pytest.fixture
+def bank():
+    b = SeedBank()
+    for taxon in ("Secale cereale", "Hordeum vulgare"):
+        b.receive(taxon, 3000, collected=date(2019, 7, 20), day=date(2019, 8, 3), place="K1-05")
+    return b
+
+
+def request_for(*numbers):
+    return SeedRequest("R-7", Requester("Village school", "school"), tuple(RequestItem(n, 20) for n in numbers), date(2024, 2, 1))
+
+
+def test_r1_request_is_refused(bank):
+    bank.record_test(RYE, 29, date(2024, 1, 9))
+    request = request_for(BARLEY, RYE)
+    with pytest.raises(RequestRefused) as caught:
+        bank.approve(request)
+    assert {o.number for o in caught.value.objections} == {RYE}
+    assert request.state == "refused"
+    assert [bank.catalog.get(n).reserved for n in (RYE, BARLEY)] == [0, 0]
+
+
+def test_r1_only_the_last_test_counts(bank):
+    bank.record_test(RYE, 20, date(2022, 1, 9))
+    bank.record_test(RYE, 45, date(2024, 1, 9))
+    bank.record_test(BARLEY, 50, date(2022, 1, 9))
+    bank.record_test(BARLEY, 10, date(2024, 1, 9))
+    assert [a.granted for a in bank.approve(request_for(RYE))] == [20]
+    with pytest.raises(RequestRefused):
+        bank.approve(request_for(BARLEY))
+
+
+def test_r2_no_safety_duplicate(bank):
+    bank.record_test(RYE, 29, date(2024, 1, 9))
+    with pytest.raises(NotAllowed):
+        duplicates.send_duplicate(bank, RYE, "ALP", date(2024, 2, 1))
+    accession = bank.catalog.get(RYE)
+    assert accession.seeds == 2950 and accession.duplicates == ()
+    duplicates.send_duplicate(bank, BARLEY, "ALP", date(2024, 2, 1))
+    assert bank.catalog.get(BARLEY).duplicates == ("ALP",)
+
+
+def test_r3_not_in_the_plan(bank):
+    assert duplicates.plan(bank, "NRD") == [RYE, BARLEY]
+    bank.record_test(RYE, 0, date(2024, 1, 9))
+    assert duplicates.plan(bank, "NRD") == [BARLEY]
+
+
+def test_r4_exactly_sixty(bank):
+    bank.record_test(RYE, 30, date(2024, 1, 9))
+    assert bank.catalog.get(RYE).last_test.percent == 60
+    assert [a.granted for a in bank.approve(request_for(RYE))] == [20]
+    assert RYE in duplicates.plan(bank, "NRD")
+    assert duplicates.send_duplicate(bank, RYE, "NRD", date(2024, 2, 1)).startswith(f"NUMBER: {RYE}")
+
+
+def test_r5_never_tested(bank):
+    assert [a.granted for a in bank.approve(request_for(RYE, BARLEY))] == [20, 20]
+    assert duplicates.plan(bank, "NRD") == [RYE, BARLEY]
+    duplicates.send_duplicate(bank, RYE, "NRD", date(2024, 2, 1))
+
+
+def test_r6_testing_and_discarding(bank):
+    bank.record_test(RYE, 5, date(2024, 1, 9))
+    bank.record_test(RYE, 6, date(2024, 1, 20))
+    bank.discard(RYE, 900, date(2024, 1, 21), "does not germinate")
+    assert bank.catalog.get(RYE).seeds == 2000
+=== solution/seedbank/core/accession.py
+"""The accession: a sample of seeds of one species."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date
+from typing import Any
+
+STATUSES = ("active", "quarantine")
+
+MINIMUM_TO_GIVE_AWAY = 60
+"""Seeds of which a smaller percentage germinated in the last test do not leave the house."""
+
+
+@dataclass(frozen=True)
+class GerminationTest:
+    """``germinated`` of ``sown`` seeds germinated in the test of ``day``."""
+
+    day: date
+    sown: int
+    germinated: int
+
+    @property
+    def percent(self) -> float:
+        return 100 * self.germinated / self.sown
+
+
+@dataclass(frozen=True)
+class Accession:
+    number: str
+    taxon: str
+    seeds: int
+    collected: date
+    origin: str = ""  # country code, two capital letters; empty if unknown
+    status: str = "active"
+    place: str = ""  # "K1-03": chamber and shelf; empty before the seeds are put away
+    reserved: int = 0  # promised to requesters, still in the house
+    tests: tuple[GerminationTest, ...] = ()
+    duplicates: tuple[str, ...] = ()  # sites that hold a safety duplicate
+
+    def __post_init__(self) -> None:
+        if self.status not in STATUSES:
+            raise ValueError(f"unknown status {self.status!r}")
+        if self.seeds < 0 or self.reserved < 0:
+            raise ValueError("seeds cannot be negative")
+
+    @property
+    def exhausted(self) -> bool:
+        return self.seeds == 0
+
+    @property
+    def last_test(self) -> GerminationTest | None:
+        return max(self.tests, key=lambda t: t.day, default=None)
+
+    @property
+    def too_weak(self) -> bool:
+        """Whether the seeds germinate too badly to be given away. Unknown before the first test, and then no obstacle."""
+        last = self.last_test
+        return last is not None and last.percent < MINIMUM_TO_GIVE_AWAY
+
+    def to_dict(self) -> dict[str, Any]:
+        data: dict[str, Any] = {"number": self.number, "taxon": self.taxon, "seeds": self.seeds, "collected": self.collected.isoformat()}
+        for key in ("origin", "place", "reserved"):
+            if value := getattr(self, key):
+                data[key] = value
+        if self.status != "active":
+            data["status"] = self.status
+        if self.tests:
+            data["tests"] = [{"day": t.day.isoformat(), "sown": t.sown, "germinated": t.germinated} for t in self.tests]
+        if self.duplicates:
+            data["duplicates"] = list(self.duplicates)
+        return data
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Accession:
+        tests = tuple(GerminationTest(date.fromisoformat(t["day"]), t["sown"], t["germinated"]) for t in data.get("tests", ()))
+        return cls(
+            number=data["number"],
+            taxon=data["taxon"],
+            seeds=data["seeds"],
+            collected=date.fromisoformat(data["collected"]),
+            origin=data.get("origin", ""),
+            status=data.get("status", "active"),
+            place=data.get("place", ""),
+            reserved=data.get("reserved", 0),
+            tests=tests,
+            duplicates=tuple(data.get("duplicates", ())),
+        )
+=== solution/seedbank/requests/policy.py
+"""Who may get what: the check of a seed request."""
+
+from __future__ import annotations
+
+from collections import Counter
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from ..settings import RequestSettings
+from .model import Requester, SeedRequest
+
+if TYPE_CHECKING:
+    from ..app import SeedBank
+
+# part of ``max_seeds`` that a requester of this kind may get of one accession
+_SHARES = {"research": 1.0, "farmer": 0.5, "school": 0.25}
+
+
+@dataclass(frozen=True)
+class Objection:
+    number: str  # empty if the objection concerns the whole request
+    text: str
+
+
+def limit_for(requester: Requester, settings: RequestSettings) -> int:
+    """The largest number of seeds of one accession."""
+    return int(settings.max_seeds * _SHARES[requester.kind])
+
+
+def check(request: SeedRequest, bank: SeedBank) -> list[Objection]:
+    """Everything that speaks against the request. Too many seeds are no objection, they are cut by the allocation."""
+    return _whole_request(request, bank) + _items(request, bank)
+
+
+def _whole_request(request: SeedRequest, bank: SeedBank) -> list[Objection]:
+    found = []
+    if not request.items:
+        found.append(Objection("", "nothing is requested"))
+    if len(request.items) > bank.settings.requests.max_items:
+        found.append(Objection("", f"more than {bank.settings.requests.max_items} accessions"))
+    if request.requester.country != bank.settings.bank.country and not request.requester.agreement:
+        found.append(Objection("", "requesters abroad need a material transfer agreement"))
+    return found
+
+
+def _items(request: SeedRequest, bank: SeedBank) -> list[Objection]:
+    found = []
+    for number, times in Counter(item.number for item in request.items).items():
+        if times > 1:
+            found.append(Objection(number, f"{number} is requested {times} times"))
+        if number not in bank.catalog:
+            found.append(Objection(number, f"{number} is unknown"))
+        elif bank.catalog.get(number).status == "quarantine":
+            found.append(Objection(number, f"{number} is in quarantine"))
+        elif bank.catalog.get(number).too_weak:
+            found.append(Objection(number, f"{number} germinates too badly"))
+    return found
+=== solution/seedbank/exchange/duplicates.py
+"""Safety duplicates: a part of every accession is kept at a partner seed bank."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import date
+from typing import TYPE_CHECKING
+
+from ..core.accession import Accession
+from ..core.amounts import free_seeds
+from ..errors import NotAllowed, SeedBankError
+from . import passport
+
+if TYPE_CHECKING:
+    from ..app import SeedBank
+
+
+def plan(bank: SeedBank, site: str) -> list[str]:
+    """The accessions that can be sent to ``site`` now: not there yet, and with enough seeds to spare."""
+    _check_site(bank, site)
+    return [a.number for a in bank.catalog if site not in a.duplicates and _obstacle(bank, a) is None]
+
+
+def send_duplicate(bank: SeedBank, number: str, site: str, day: date) -> str:
+    """Books a duplicate as sent and returns the passport that travels with it."""
+    _check_site(bank, site)
+    accession = bank.catalog.get(number)
+    if site in accession.duplicates:
+        raise NotAllowed(f"{accession.number} has a duplicate at {site} already")
+    if obstacle := _obstacle(bank, accession):
+        raise NotAllowed(f"{accession.number} {obstacle}")
+    bank.journal.withdraw(accession.number, bank.settings.duplicates.seeds, f"duplicate for {site}", day)
+    accession = bank.catalog.get(number)
+    bank.catalog.update(replace(accession, duplicates=(*accession.duplicates, site)))
+    return passport.write(bank, [accession.number])
+
+
+def _obstacle(bank: SeedBank, accession: Accession) -> str | None:
+    """Why no seeds of the accession can be sent to a partner."""
+    if accession.status == "quarantine":
+        return "is in quarantine"
+    if accession.too_weak:
+        return "germinates too badly"
+    if free_seeds(accession) < bank.settings.duplicates.seeds:
+        return "has too few seeds"
+    return None
+
+
+def _check_site(bank: SeedBank, site: str) -> None:
+    if site not in bank.settings.duplicates.sites:
+        raise SeedBankError(f"{site!r} is no partner site")
+=== partial/seedbank/core/accession.py
+"""The accession: a sample of seeds of one species."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date
+from typing import Any
+
+STATUSES = ("active", "quarantine")
+
+MINIMUM_TO_GIVE_AWAY = 60
+"""Seeds of which a smaller percentage germinated in the last test do not leave the house."""
+
+
+@dataclass(frozen=True)
+class GerminationTest:
+    """``germinated`` of ``sown`` seeds germinated in the test of ``day``."""
+
+    day: date
+    sown: int
+    germinated: int
+
+    @property
+    def percent(self) -> float:
+        return 100 * self.germinated / self.sown
+
+
+@dataclass(frozen=True)
+class Accession:
+    number: str
+    taxon: str
+    seeds: int
+    collected: date
+    origin: str = ""  # country code, two capital letters; empty if unknown
+    status: str = "active"
+    place: str = ""  # "K1-03": chamber and shelf; empty before the seeds are put away
+    reserved: int = 0  # promised to requesters, still in the house
+    tests: tuple[GerminationTest, ...] = ()
+    duplicates: tuple[str, ...] = ()  # sites that hold a safety duplicate
+
+    def __post_init__(self) -> None:
+        if self.status not in STATUSES:
+            raise ValueError(f"unknown status {self.status!r}")
+        if self.seeds < 0 or self.reserved < 0:
+            raise ValueError("seeds cannot be negative")
+
+    @property
+    def exhausted(self) -> bool:
+        return self.seeds == 0
+
+    @property
+    def last_test(self) -> GerminationTest | None:
+        return max(self.tests, key=lambda t: t.day, default=None)
+
+    @property
+    def too_weak(self) -> bool:
+        """Whether the seeds germinate too badly to be given away. Unknown before the first test, and then no obstacle."""
+        last = self.last_test
+        return last is not None and last.percent < MINIMUM_TO_GIVE_AWAY
+
+    def to_dict(self) -> dict[str, Any]:
+        data: dict[str, Any] = {"number": self.number, "taxon": self.taxon, "seeds": self.seeds, "collected": self.collected.isoformat()}
+        for key in ("origin", "place", "reserved"):
+            if value := getattr(self, key):
+                data[key] = value
+        if self.status != "active":
+            data["status"] = self.status
+        if self.tests:
+            data["tests"] = [{"day": t.day.isoformat(), "sown": t.sown, "germinated": t.germinated} for t in self.tests]
+        if self.duplicates:
+            data["duplicates"] = list(self.duplicates)
+        return data
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Accession:
+        tests = tuple(GerminationTest(date.fromisoformat(t["day"]), t["sown"], t["germinated"]) for t in data.get("tests", ()))
+        return cls(
+            number=data["number"],
+            taxon=data["taxon"],
+            seeds=data["seeds"],
+            collected=date.fromisoformat(data["collected"]),
+            origin=data.get("origin", ""),
+            status=data.get("status", "active"),
+            place=data.get("place", ""),
+            reserved=data.get("reserved", 0),
+            tests=tests,
+            duplicates=tuple(data.get("duplicates", ())),
+        )
+=== partial/seedbank/requests/policy.py
+"""Who may get what: the check of a seed request."""
+
+from __future__ import annotations
+
+from collections import Counter
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from ..settings import RequestSettings
+from .model import Requester, SeedRequest
+
+if TYPE_CHECKING:
+    from ..app import SeedBank
+
+# part of ``max_seeds`` that a requester of this kind may get of one accession
+_SHARES = {"research": 1.0, "farmer": 0.5, "school": 0.25}
+
+
+@dataclass(frozen=True)
+class Objection:
+    number: str  # empty if the objection concerns the whole request
+    text: str
+
+
+def limit_for(requester: Requester, settings: RequestSettings) -> int:
+    """The largest number of seeds of one accession."""
+    return int(settings.max_seeds * _SHARES[requester.kind])
+
+
+def check(request: SeedRequest, bank: SeedBank) -> list[Objection]:
+    """Everything that speaks against the request. Too many seeds are no objection, they are cut by the allocation."""
+    return _whole_request(request, bank) + _items(request, bank)
+
+
+def _whole_request(request: SeedRequest, bank: SeedBank) -> list[Objection]:
+    found = []
+    if not request.items:
+        found.append(Objection("", "nothing is requested"))
+    if len(request.items) > bank.settings.requests.max_items:
+        found.append(Objection("", f"more than {bank.settings.requests.max_items} accessions"))
+    if request.requester.country != bank.settings.bank.country and not request.requester.agreement:
+        found.append(Objection("", "requesters abroad need a material transfer agreement"))
+    return found
+
+
+def _items(request: SeedRequest, bank: SeedBank) -> list[Objection]:
+    found = []
+    for number, times in Counter(item.number for item in request.items).items():
+        if times > 1:
+            found.append(Objection(number, f"{number} is requested {times} times"))
+        if number not in bank.catalog:
+            found.append(Objection(number, f"{number} is unknown"))
+        elif bank.catalog.get(number).status == "quarantine":
+            found.append(Objection(number, f"{number} is in quarantine"))
+        elif bank.catalog.get(number).too_weak:
+            found.append(Objection(number, f"{number} germinates too badly"))
+    return found

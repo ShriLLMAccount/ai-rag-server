@@ -1,0 +1,341 @@
++++
+id = "h-15"
+category = "refactoring that keeps the behaviour"
+kind = "refactor"
+size = "medium"
+request = """
+The conversion of angles such as `47d12m30s` to degrees is in our survey program three times, in `stations.py`, `bearings.py` and `slopes.py`, each time with its own regular expression. Please move it to one function `to_degrees(text)` in a new module `survey/angles.py` and use this function in the three modules.
+"""
+criteria = [
+    "`to_degrees` returns the degrees as `float`; minutes and seconds may be missing (`47d`, `47d12m`), seconds may have decimals. Any text that is not such an angle raises `ValueError`",
+    "Afterwards `survey/angles.py` is the only file in `survey/` that imports `re`",
+    "Whoever calls the functions of the three modules must not notice anything: the same results for the same texts as today, and also for unreadable texts the same reaction as today",
+]
+scope = ["survey/angles.py", "survey/stations.py", "survey/bearings.py", "survey/slopes.py", "tests/test_angles.py", "tests/test_survey.py"]
+partial_fails = ["R4"]
+
+[[requirement]]
+id = "R1"
+quote = "`to_degrees` returns the degrees as `float`"
+
+[[requirement]]
+id = "R2"
+quote = "use this function in the three modules"
+
+[[requirement]]
+id = "R3"
+quote = "`survey/angles.py` is the only file in `survey/` that imports `re`"
+
+[[requirement]]
+id = "R4"
+quote = "the same results for the same texts as today, and also for unreadable texts the same reaction as today"
++++
+=== project/survey/__init__.py
+=== project/survey/stations.py
+"""The latitude of the survey stations."""
+
+import re
+
+LATITUDE = re.compile(r"(\d+)d(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?\s*([NS])")
+
+
+def latitude(text):
+    """``56d10m30sN`` as a number, south of the equator negative. Raises ``ValueError`` if it is not a latitude."""
+    match = LATITUDE.fullmatch(text.strip())
+    if match is None:
+        raise ValueError(f"not a latitude: {text!r}")
+    degrees, minutes, seconds, side = match.groups()
+    value = int(degrees) + int(minutes or 0) / 60 + float(seconds or 0) / 3600
+    if value > 90:
+        raise ValueError(f"beyond the pole: {text!r}")
+    return value if side == "N" else -value
+=== project/survey/bearings.py
+"""Compass bearings from the field book."""
+
+import re
+
+BEARING = re.compile(r"(\d+)d(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?")
+
+
+def bearing(text):
+    """The bearing from 0 up to 360 degrees. ``None`` if nobody can read the entry any more, which happens with wet field books."""
+    match = BEARING.fullmatch(text.strip())
+    if not match:
+        return None
+    degrees, minutes, seconds = match.groups()
+    return (int(degrees) + int(minutes or 0) / 60 + float(seconds or 0) / 3600) % 360
+
+
+def back_bearing(text):
+    """The bearing in the opposite direction."""
+    there = bearing(text)
+    return None if there is None else (there + 180) % 360
+=== project/survey/slopes.py
+"""Slopes between two stations."""
+
+import math
+import re
+
+SLOPE = re.compile(r"([+-]?)(\d+)d(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?")
+
+
+def slope(text):
+    """The slope in degrees. Downhill has a minus in front, uphill a plus or nothing. Raises ``ValueError`` for anything else."""
+    match = SLOPE.fullmatch(text.strip())
+    if match is None:
+        raise ValueError(f"not a slope: {text!r}")
+    sign, degrees, minutes, seconds = match.groups()
+    value = int(degrees) + int(minutes or 0) / 60 + float(seconds or 0) / 3600
+    return -value if sign == "-" else value
+
+
+def gradient(text):
+    """The slope in percent, with one decimal."""
+    return round(100 * math.tan(math.radians(slope(text))), 1)
+=== project/survey/fieldbook.py
+"""Reads the lines of a field book: station, bearing and slope, separated by semicolons."""
+
+from survey.bearings import bearing
+from survey.slopes import slope
+
+
+def read_line(line):
+    """``A7; 120d30m; -2d`` as a dictionary."""
+    station, direction, incline = (part.strip() for part in line.split(";"))
+    return {"station": station, "bearing": bearing(direction), "slope": slope(incline)}
+=== project/tests/test_survey.py
+import pytest
+
+from survey.bearings import back_bearing, bearing
+from survey.fieldbook import read_line
+from survey.slopes import gradient, slope
+from survey.stations import latitude
+
+
+def test_latitude():
+    assert latitude("56d30mN") == 56.5
+    assert latitude("12d S") == -12
+    with pytest.raises(ValueError):
+        latitude("91dN")
+
+
+def test_bearing():
+    assert bearing("120d30m") == 120.5
+    assert back_bearing("270d") == 90
+
+
+def test_slope():
+    assert slope("-2d30m") == -2.5
+    assert gradient("45d") == 100.0
+
+
+def test_field_book():
+    assert read_line("A7; 120d30m; -2d") == {"station": "A7", "bearing": 120.5, "slope": -2}
+=== hidden/test_accept.py
+import ast
+from pathlib import Path
+
+import pytest
+
+from survey.angles import to_degrees
+from survey.bearings import back_bearing, bearing
+from survey.fieldbook import read_line
+from survey.slopes import gradient, slope
+from survey.stations import latitude
+
+near = pytest.approx
+
+
+def imports(path):
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            yield from (alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            yield node.module
+
+
+def test_r1_to_degrees():
+    assert to_degrees("47d12m30s") == near(47 + 12 / 60 + 30 / 3600)
+    assert to_degrees("47d") == 47 and to_degrees("47d30m") == 47.5
+    assert to_degrees("0d0m1.8s") == near(0.0005)
+    assert to_degrees("5d36s") == near(5.01)
+    assert isinstance(to_degrees("47d"), float)
+
+
+@pytest.mark.parametrize("text", ["", "47", "12m30s", "north", "47d12", "47d12m30", "d", "47.5d", "47d12s30m"])
+def test_r1_not_an_angle(text):
+    with pytest.raises(ValueError):
+        to_degrees(text)
+
+
+@pytest.mark.parametrize("name", ["stations", "bearings", "slopes"])
+def test_r2_used(name):
+    assert "to_degrees" in Path(f"survey/{name}.py").read_text(encoding="utf-8")
+
+
+def test_r3_only_one_file_imports_re():
+    assert [p.name for p in sorted(Path("survey").glob("*.py")) if "re" in imports(p)] == ["angles.py"]
+
+
+def test_r4_latitude():
+    assert latitude("56d10m30sN") == near(56.175) and latitude(" 56d10m30s S ") == near(-56.175)
+    assert latitude("90dN") == 90 and latitude("0dS") == 0
+
+
+@pytest.mark.parametrize("text", ["56d10m", "91dN", "90d1mN", "-5dN", "+5dN", "N56d", "56d10mE", "", "N", "56d10mn"])
+def test_r4_not_a_latitude(text):
+    with pytest.raises(ValueError):
+        latitude(text)
+
+
+def test_r4_bearing():
+    assert bearing("360d") == 0 and bearing("725d30m") == 5.5 and bearing(" 12d30m ") == 12.5
+    assert back_bearing("12d30m") == 192.5
+
+
+@pytest.mark.parametrize("text", ["", "smudge", "12", "-12d", "+12d", "12dN", "12d 30m"])
+def test_r4_unreadable_bearing(text):
+    assert bearing(text) is None and back_bearing(text) is None
+
+
+def test_r4_slope():
+    assert slope("+3d15m") == 3.25 and slope("3d15m") == 3.25 and slope("-0d30m") == -0.5 and slope(" -100d ") == -100
+    assert gradient("-45d") == -100.0
+
+
+@pytest.mark.parametrize("text", ["", "steep", "--3d", "- 3d", "3", "3dN", "-"])
+def test_r4_not_a_slope(text):
+    with pytest.raises(ValueError):
+        slope(text)
+
+
+def test_r4_field_book():
+    assert read_line("B2; ???; +1d30m") == {"station": "B2", "bearing": None, "slope": 1.5}
+=== solution/survey/angles.py
+"""Angles as they are written in the field book."""
+
+import re
+
+ANGLE = re.compile(r"(\d+)d(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?")
+
+
+def to_degrees(text):
+    """``47d12m30s`` in degrees. Minutes and seconds may be missing. Raises ``ValueError`` for anything else, also for a sign or spaces."""
+    match = ANGLE.fullmatch(text)
+    if match is None:
+        raise ValueError(f"not an angle: {text!r}")
+    degrees, minutes, seconds = match.groups()
+    return int(degrees) + int(minutes or 0) / 60 + float(seconds or 0) / 3600
+=== solution/survey/stations.py
+"""The latitude of the survey stations."""
+
+from survey.angles import to_degrees
+
+
+def latitude(text):
+    """``56d10m30sN`` as a number, south of the equator negative. Raises ``ValueError`` if it is not a latitude."""
+    text = text.strip()
+    if text[-1:] not in ("N", "S"):
+        raise ValueError(f"not a latitude: {text!r}")
+    value = to_degrees(text[:-1].rstrip())
+    if value > 90:
+        raise ValueError(f"beyond the pole: {text!r}")
+    return value if text[-1] == "N" else -value
+=== solution/survey/bearings.py
+"""Compass bearings from the field book."""
+
+from survey.angles import to_degrees
+
+
+def bearing(text):
+    """The bearing from 0 up to 360 degrees. ``None`` if nobody can read the entry any more, which happens with wet field books."""
+    try:
+        return to_degrees(text.strip()) % 360
+    except ValueError:
+        return None
+
+
+def back_bearing(text):
+    """The bearing in the opposite direction."""
+    there = bearing(text)
+    return None if there is None else (there + 180) % 360
+=== solution/survey/slopes.py
+"""Slopes between two stations."""
+
+import math
+
+from survey.angles import to_degrees
+
+
+def slope(text):
+    """The slope in degrees. Downhill has a minus in front, uphill a plus or nothing. Raises ``ValueError`` for anything else."""
+    text = text.strip()
+    if text.startswith("-"):
+        return -to_degrees(text[1:])
+    return to_degrees(text.removeprefix("+"))
+
+
+def gradient(text):
+    """The slope in percent, with one decimal."""
+    return round(100 * math.tan(math.radians(slope(text))), 1)
+=== partial/survey/angles.py
+"""Angles as they are written in the field book."""
+
+import re
+
+ANGLE = re.compile(r"([+-]?)(\d+)d(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?")
+
+
+def to_degrees(text):
+    """``47d12m30s`` in degrees, with an optional sign."""
+    match = ANGLE.fullmatch(text.strip())
+    if match is None:
+        raise ValueError(f"not an angle: {text!r}")
+    sign, degrees, minutes, seconds = match.groups()
+    value = int(degrees) + int(minutes or 0) / 60 + float(seconds or 0) / 3600
+    return -value if sign == "-" else value
+=== partial/survey/stations.py
+"""The latitude of the survey stations."""
+
+from survey.angles import to_degrees
+
+
+def latitude(text):
+    """``56d10m30sN`` as a number, south of the equator negative. Raises ``ValueError`` if it is not a latitude."""
+    text = text.strip()
+    if not text.endswith(("N", "S")):
+        raise ValueError(f"not a latitude: {text!r}")
+    value = to_degrees(text[:-1])
+    if value > 90:
+        raise ValueError(f"beyond the pole: {text!r}")
+    return value if text.endswith("N") else -value
+=== partial/survey/bearings.py
+"""Compass bearings from the field book."""
+
+from survey.angles import to_degrees
+
+
+def bearing(text):
+    """The bearing from 0 up to 360 degrees."""
+    return to_degrees(text) % 360
+
+
+def back_bearing(text):
+    """The bearing in the opposite direction."""
+    return (bearing(text) + 180) % 360
+=== partial/survey/slopes.py
+"""Slopes between two stations."""
+
+import math
+
+from survey.angles import to_degrees
+
+
+def slope(text):
+    """The slope in degrees. Downhill has a minus in front, uphill a plus or nothing. Raises ``ValueError`` for anything else."""
+    return to_degrees(text)
+
+
+def gradient(text):
+    """The slope in percent, with one decimal."""
+    return round(100 * math.tan(math.radians(slope(text))), 1)

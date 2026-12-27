@@ -145,7 +145,7 @@ def test_the_import_route_continues_the_run(app_ctx: Any) -> None:
     notebook(ctx)
     pid = client.post("/api/projects", json={"name": "calc", "classification": "private"}).json()["id"]
     client.put(f"/api/projects/{pid}/files/content", json={"path": "a.py", "content": "x = 1\n"})
-    body = {"request": "Set x to 2", "roles": {"default": {"provider_id": "nb"}}}
+    body = {"request": "Set x to 2", "plan": "always", "roles": {"default": {"provider_id": "nb"}}}
     rid = client.post(f"/api/projects/{pid}/agent/runs", json=body).json()["id"]
     client.portal.call(ctx.agent.engine.drive, rid)
     job = client.get(f"/api/agent/runs/{rid}").json()["notebook"]["id"]

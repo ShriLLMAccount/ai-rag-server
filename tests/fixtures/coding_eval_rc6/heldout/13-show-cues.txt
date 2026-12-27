@@ -1,0 +1,400 @@
++++
+id = "h-13"
+category = "backward compatibility"
+kind = "feature"
+size = "medium"
+restart = true
+request = """
+Please build the fade times for the cues of our planetarium shows, as described in the specification. Many shows are stored as files already, and the technicians have scripts of their own that use `Show`, so pay attention to the parts about what has to keep working.
+"""
+spec = """
+# Fade times
+
+## Adding cues
+
+`Show.add(at, name, fade=0)`: a cue can have a fade time in seconds. Calls with two arguments are still valid and mean no fade. A negative fade time raises `ValueError`, like a negative `at`.
+
+`Show.fade_of(index)` returns the fade time of the cue `show.cues[index]`.
+
+`Show.cues` remains a list of pairs. The scripts of the technicians contain loops such as `for at, name in show.cues`, and they are not going to be changed. Cues are still kept in the order of their times, no matter in which order they are added.
+
+## Files
+
+`dump` writes a new format: next to `title` and `cues` there is `"version": 2`, and each cue is an object with the keys `at`, `name` and `fade`.
+
+`parse` reads the new format, and still reads the old files as well. Those have no `version`, and their cues are lists `[at, name]`; the fade time of such cues is 0.
+
+If the version in a file is higher than 2, the file comes from a newer program, and `parse` raises `ValueError`.
+
+## Running order
+
+In `running_order` the line of a cue with a fade time ends with the fade time in brackets after a space, for example ` (fade 3 s)` or ` (fade 2.5 s)`. The lines of the other cues look the same as today.
+"""
+scope = ["starshow/show.py", "starshow/files.py", "starshow/order.py", "tests/test_show.py", "tests/test_files.py"]
+partial_fails = ["R1", "R5"]
+
+[[requirement]]
+id = "R1"
+quote = "`Show.fade_of(index)` returns the fade time of the cue `show.cues[index]`."
+
+[[requirement]]
+id = "R2"
+quote = "`Show.cues` remains a list of pairs."
+
+[[requirement]]
+id = "R3"
+quote = "still reads the old files as well"
+
+[[requirement]]
+id = "R4"
+quote = "`dump` writes a new format"
+
+[[requirement]]
+id = "R5"
+quote = "If the version in a file is higher than 2, the file comes from a newer program, and `parse` raises `ValueError`."
+
+[[requirement]]
+id = "R6"
+quote = "In `running_order` the line of a cue with a fade time ends with the fade time in brackets after a space"
++++
+=== project/starshow/__init__.py
+=== project/starshow/show.py
+"""A show under the dome: a title and the cues for the operator."""
+
+from bisect import bisect_right
+
+
+class Show:
+    def __init__(self, title):
+        self.title = title
+        self.cues = []  # pairs (seconds from the start, name), in the order of the times
+
+    def add(self, at, name):
+        """Add a cue ``at`` seconds after the start. Cues at the same time stay in the order in which they were added."""
+        if at < 0:
+            raise ValueError("a cue cannot be before the start of the show")
+        place = bisect_right([time for time, _ in self.cues], at)
+        self.cues.insert(place, (at, name))
+
+    def next_cue(self, now):
+        """The first cue after ``now``, or ``None`` if the show has no more cues."""
+        for cue in self.cues:
+            if cue[0] > now:
+                return cue
+        return None
+=== project/starshow/files.py
+"""Shows as JSON text."""
+
+import json
+
+from starshow.show import Show
+
+
+def dump(show):
+    return json.dumps({"title": show.title, "cues": [[at, name] for at, name in show.cues]}, ensure_ascii=False, indent=1)
+
+
+def parse(text):
+    """The show from a text that ``dump`` has written."""
+    data = json.loads(text)
+    show = Show(data["title"])
+    for at, name in data["cues"]:
+        show.add(at, name)
+    return show
+=== project/starshow/order.py
+"""The running order that lies on the desk of the operator."""
+
+
+def clock(seconds):
+    """``75.5`` -> ``1:15.5``"""
+    minutes, rest = divmod(seconds, 60)
+    return f"{int(minutes)}:{rest:04.1f}"
+
+
+def running_order(show):
+    """The title, then one line for each cue."""
+    return [show.title] + [f"{clock(at)} {name}" for at, name in show.cues]
+=== project/tests/test_show.py
+import pytest
+
+from starshow.order import clock, running_order
+from starshow.show import Show
+
+
+def test_order_of_the_cues():
+    show = Show("Winter sky")
+    show.add(75.5, "Orion")
+    show.add(10, "dim the lights")
+    assert running_order(show) == ["Winter sky", "0:10.0 dim the lights", "1:15.5 Orion"]
+    assert show.next_cue(10)[1] == "Orion" and show.next_cue(80) is None
+
+
+def test_before_the_start():
+    with pytest.raises(ValueError):
+        Show("Winter sky").add(-1, "too early")
+
+
+def test_clock():
+    assert clock(0) == "0:00.0" and clock(3600) == "60:00.0"
+=== project/tests/test_files.py
+from starshow.files import dump, parse
+from starshow.show import Show
+
+
+def test_there_and_back():
+    show = Show("Où est la Lune ?")
+    show.add(5, "music")
+    show.add(20.5, "moonrise")
+    copy = parse(dump(show))
+    assert copy.title == show.title and copy.cues == show.cues
+=== hidden/test_accept.py
+import json
+
+import pytest
+
+from starshow.files import dump, parse
+from starshow.order import running_order
+from starshow.show import Show
+
+OLD = '{"title": "Winter sky", "cues": [[5, "music"], [20.5, "moonrise"], [20.5, "narrator"]]}'
+
+
+def pairs(show):
+    return [(at, name) for at, name in show.cues]
+
+
+def fades(show):
+    return [show.fade_of(i) for i in range(len(show.cues))]
+
+
+def make():
+    show = Show("Winter sky")
+    show.add(5, "music", 3)
+    show.add(20.5, "moonrise")
+    show.add(60, "sunrise", fade=2.5)
+    return show
+
+
+def test_r1_fade():
+    assert fades(make()) == [3, 0, 2.5]
+
+
+def test_r1_cues_added_in_another_order():
+    show = Show("Comets")
+    show.add(60, "tail", fade=4)
+    show.add(10, "sun")
+    show.add(30, "earth", fade=1)
+    show.add(30, "moon", fade=2)
+    show.add(0, "dark", fade=9)
+    assert [(name, show.fade_of(i)) for i, (_, name) in enumerate(show.cues)] == [("dark", 9), ("sun", 0), ("earth", 1), ("moon", 2), ("tail", 4)]
+
+
+def test_r1_negative():
+    show = Show("Comets")
+    with pytest.raises(ValueError):
+        show.add(1, "tail", fade=-1)
+    with pytest.raises(ValueError):
+        show.add(-1, "tail")
+    assert len(show.cues) == 0
+
+
+def test_r2_pairs():
+    show = make()
+    assert pairs(show) == [(5, "music"), (20.5, "moonrise"), (60, "sunrise")]
+    assert all(len(cue) == 2 for cue in show.cues)
+    at, name = show.next_cue(5)
+    assert (at, name) == (20.5, "moonrise")
+
+
+def test_r2_pairs_from_a_file():
+    assert pairs(parse(dump(make()))) == pairs(make())
+
+
+def test_r3_old_file():
+    show = parse(OLD)
+    assert show.title == "Winter sky"
+    assert pairs(show) == [(5, "music"), (20.5, "moonrise"), (20.5, "narrator")]
+    assert fades(show) == [0, 0, 0]
+
+
+def test_r3_old_file_is_written_in_the_new_format():
+    data = json.loads(dump(parse(OLD)))
+    assert data["version"] == 2 and data["cues"][0] == {"at": 5, "name": "music", "fade": 0}
+
+
+def test_r4_new_format():
+    assert json.loads(dump(make())) == {
+        "title": "Winter sky",
+        "version": 2,
+        "cues": [{"at": 5, "name": "music", "fade": 3}, {"at": 20.5, "name": "moonrise", "fade": 0}, {"at": 60, "name": "sunrise", "fade": 2.5}],
+    }
+
+
+def test_r4_there_and_back():
+    copy = parse(dump(make()))
+    assert copy.title == "Winter sky" and fades(copy) == [3, 0, 2.5]
+
+
+@pytest.mark.parametrize("version", [3, 10])
+def test_r5_newer_file(version):
+    data = {"title": "Comets", "version": version, "cues": [{"at": 5, "name": "music", "fade": 3}]}
+    with pytest.raises(ValueError):
+        parse(json.dumps(data))
+
+
+def test_r6_running_order():
+    assert running_order(make()) == ["Winter sky", "0:05.0 music (fade 3 s)", "0:20.5 moonrise", "1:00.0 sunrise (fade 2.5 s)"]
+    assert running_order(parse(OLD)) == ["Winter sky", "0:05.0 music", "0:20.5 moonrise", "0:20.5 narrator"]
+=== solution/starshow/show.py
+"""A show under the dome: a title and the cues for the operator."""
+
+from bisect import bisect_right
+
+
+class Show:
+    def __init__(self, title):
+        self.title = title
+        self.cues = []  # pairs (seconds from the start, name), in the order of the times
+        self._fades = []  # the fade times that belong to the cues, at the same places
+
+    def add(self, at, name, fade=0):
+        """Add a cue ``at`` seconds after the start. Cues at the same time stay in the order in which they were added."""
+        if at < 0:
+            raise ValueError("a cue cannot be before the start of the show")
+        if fade < 0:
+            raise ValueError("a fade time cannot be negative")
+        place = bisect_right([time for time, _ in self.cues], at)
+        self.cues.insert(place, (at, name))
+        self._fades.insert(place, fade)
+
+    def fade_of(self, index):
+        """The fade time of the cue ``cues[index]`` in seconds."""
+        return self._fades[index]
+
+    def next_cue(self, now):
+        """The first cue after ``now``, or ``None`` if the show has no more cues."""
+        for cue in self.cues:
+            if cue[0] > now:
+                return cue
+        return None
+=== solution/starshow/files.py
+"""Shows as JSON text.
+
+Version 2 has an object for each cue. Older files have no version, and ``[at, name]`` for each cue.
+"""
+
+import json
+
+from starshow.show import Show
+
+VERSION = 2
+
+
+def dump(show):
+    cues = [{"at": at, "name": name, "fade": show.fade_of(i)} for i, (at, name) in enumerate(show.cues)]
+    return json.dumps({"title": show.title, "version": VERSION, "cues": cues}, ensure_ascii=False, indent=1)
+
+
+def parse(text):
+    """The show from a text that ``dump`` has written, now or before there were fade times."""
+    data = json.loads(text)
+    version = data.get("version", 1)
+    if version > VERSION:
+        raise ValueError(f"the file has version {version}, this program reads versions up to {VERSION}")
+    show = Show(data["title"])
+    for cue in data["cues"]:
+        if version == 1:
+            show.add(*cue)
+        else:
+            show.add(cue["at"], cue["name"], cue["fade"])
+    return show
+=== solution/starshow/order.py
+"""The running order that lies on the desk of the operator."""
+
+
+def clock(seconds):
+    """``75.5`` -> ``1:15.5``"""
+    minutes, rest = divmod(seconds, 60)
+    return f"{int(minutes)}:{rest:04.1f}"
+
+
+def running_order(show):
+    """The title, then one line for each cue."""
+    lines = [show.title]
+    for i, (at, name) in enumerate(show.cues):
+        fade = show.fade_of(i)
+        lines.append(f"{clock(at)} {name}" + (f" (fade {fade:g} s)" if fade else ""))
+    return lines
+=== partial/starshow/show.py
+"""A show under the dome: a title and the cues for the operator."""
+
+from bisect import bisect_right
+
+
+class Show:
+    def __init__(self, title):
+        self.title = title
+        self.cues = []  # pairs (seconds from the start, name), in the order of the times
+        self.fades = []
+
+    def add(self, at, name, fade=0):
+        """Add a cue ``at`` seconds after the start. Cues at the same time stay in the order in which they were added."""
+        if at < 0:
+            raise ValueError("a cue cannot be before the start of the show")
+        if fade < 0:
+            raise ValueError("a fade time cannot be negative")
+        place = bisect_right([time for time, _ in self.cues], at)
+        self.cues.insert(place, (at, name))
+        self.fades.append(fade)
+
+    def fade_of(self, index):
+        return self.fades[index]
+
+    def next_cue(self, now):
+        """The first cue after ``now``, or ``None`` if the show has no more cues."""
+        for cue in self.cues:
+            if cue[0] > now:
+                return cue
+        return None
+=== partial/starshow/files.py
+"""Shows as JSON text."""
+
+import json
+
+from starshow.show import Show
+
+
+def dump(show):
+    cues = [{"at": at, "name": name, "fade": show.fade_of(i)} for i, (at, name) in enumerate(show.cues)]
+    return json.dumps({"title": show.title, "version": 2, "cues": cues}, ensure_ascii=False, indent=1)
+
+
+def parse(text):
+    """The show from a text that ``dump`` has written."""
+    data = json.loads(text)
+    show = Show(data["title"])
+    for cue in data["cues"]:
+        if isinstance(cue, list):
+            show.add(*cue)
+        else:
+            show.add(cue["at"], cue["name"], cue["fade"])
+    return show
+=== partial/starshow/order.py
+"""The running order that lies on the desk of the operator."""
+
+
+def clock(seconds):
+    """``75.5`` -> ``1:15.5``"""
+    minutes, rest = divmod(seconds, 60)
+    return f"{int(minutes)}:{rest:04.1f}"
+
+
+def running_order(show):
+    """The title, then one line for each cue."""
+    lines = [show.title]
+    for i, (at, name) in enumerate(show.cues):
+        line = f"{clock(at)} {name}"
+        if show.fade_of(i):
+            line += f" (fade {show.fade_of(i)} s)"
+        lines.append(line)
+    return lines

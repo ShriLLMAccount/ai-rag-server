@@ -1,0 +1,329 @@
++++
+id = "v-13"
+category = "input validation with several rules, documentation update"
+kind = "feature"
+size = "large"
+repo = "d_shared"
+request = """
+Again and again inspections get into the register that cannot be right, mostly because somebody has typed a wrong number or a wrong date. When an inspection is recorded, the following has to be refused, with the error that the program already has for inspections that cannot be right. Nothing at all may be stored then: no inspection, no risk class, no work order.
+
+- The day of the inspection is before the day on which the tree was planted.
+- The day is after the day on which the tree was felled. On the day of felling itself an inspection is still possible.
+- The name of the inspector is blank.
+- The same inspector has already recorded an inspection of this tree for this day. (Two different inspectors on one day are fine.)
+
+Something else is not a mistake: sometimes an old inspection is typed later, when there already is one with a later day for the tree. Such an inspection is stored, but it must neither change the risk class of the tree nor lead to a work order. `record` then returns the class of this old inspection and None.
+
+Our documentation explains what happens with an inspection. Please describe these new rules there as well.
+"""
+scope = ["treereg/services/inspecting.py", "treereg/storage/inspections.py", "docs/inspections.md", "tests/test_inspecting.py"]
+relevant = ["treereg/services/inspecting.py", "treereg/errors.py", "treereg/storage/inspections.py", "treereg/model/tree.py", "docs/inspections.md"]
+partial_fails = ["R5", "R6"]
+
+[[requirement]]
+id = "R1"
+quote = "The day of the inspection is before the day on which the tree was planted."
+
+[[requirement]]
+id = "R2"
+quote = "The day is after the day on which the tree was felled. On the day of felling itself an inspection is still possible."
+
+[[requirement]]
+id = "R3"
+quote = "The name of the inspector is blank."
+
+[[requirement]]
+id = "R4"
+quote = "The same inspector has already recorded an inspection of this tree for this day."
+
+[[requirement]]
+id = "R5"
+quote = "Such an inspection is stored, but it must neither change the risk class of the tree nor lead to a work order."
+
+[[requirement]]
+id = "R6"
+quote = "Please describe these new rules there as well."
++++
+=== hidden/test_accept.py
+import re
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from treereg.errors import InvalidInspection
+from treereg.model.inspection import Inspection
+from treereg.model.tree import Tree
+from treereg.services.inspecting import Register, record
+from treereg.settings import load_settings
+from treereg.storage.schema import connect
+
+SETTINGS = load_settings()
+DAY = date(2024, 5, 6)
+DANGEROUS = ("crack", "root_damage")
+
+
+@pytest.fixture
+def register():
+    register = Register.on(connect())
+    register.trees.add_all([
+        Tree(1, "Tilia cordata", "Quay Road", "HAR", 120, 14.0, planted=date(2010, 11, 20), risk="B"),
+        Tree(2, "Quercus robur", "Elm Lane", "HAR", 260, 22.0, felled=DAY, risk="B")])
+    return register
+
+
+def refused(register, inspection):
+    """Is it refused without leaving a trace?"""
+    before = (register.trees.everything(), register.inspections.of_tree(inspection.tree), register.orders.open_orders())
+    with pytest.raises(InvalidInspection):
+        record(register, inspection, SETTINGS)
+    return (register.trees.everything(), register.inspections.of_tree(inspection.tree), register.orders.open_orders()) == before
+
+
+def test_r1_before_planting(register):
+    assert refused(register, Inspection(1, date(2010, 11, 19), "Noor", DANGEROUS))
+    assert record(register, Inspection(1, date(2010, 11, 20), "Noor"), SETTINGS) == ("A", None)
+
+
+def test_r1_day_of_planting_unknown(register):
+    assert record(register, Inspection(2, date(1950, 1, 1), "Noor"), SETTINGS) == ("A", None)
+
+
+def test_r2_after_felling(register):
+    assert refused(register, Inspection(2, date(2024, 5, 7), "Noor", DANGEROUS))
+    risk, order = record(register, Inspection(2, DAY, "Noor", DANGEROUS), SETTINGS)
+    assert risk == "D" and order.tree == 2
+
+
+@pytest.mark.parametrize("name", ["", "   "])
+def test_r3_inspector(register, name):
+    assert refused(register, Inspection(1, DAY, name, DANGEROUS))
+
+
+def test_r4_same_inspector_same_day(register):
+    record(register, Inspection(1, DAY, "Noor"), SETTINGS)
+    assert refused(register, Inspection(1, DAY, "Noor", DANGEROUS)) and refused(register, Inspection(1, DAY, "Noor"))
+
+
+def test_r4_other_inspector_tree_or_day(register):
+    record(register, Inspection(1, DAY, "Noor"), SETTINGS)
+    assert record(register, Inspection(1, DAY, "Bram", DANGEROUS), SETTINGS)[0] == "D" and register.trees.get(1).risk == "D"
+    assert record(register, Inspection(2, DAY, "Noor"), SETTINGS) == ("A", None)
+    assert record(register, Inspection(1, date(2024, 5, 8), "Noor"), SETTINGS) == ("A", None) and register.trees.get(1).risk == "A"
+
+
+def test_r5_typed_later(register):
+    record(register, Inspection(1, DAY, "Noor"), SETTINGS)
+    old = Inspection(1, date(2023, 2, 1), "Bram", DANGEROUS)
+    assert record(register, old, SETTINGS) == ("D", None)
+    assert register.trees.get(1).risk == "A" and register.orders.open_orders() == []
+    assert old in register.inspections.of_tree(1) and register.inspections.latest(1).day == DAY
+
+
+def test_r5_the_rules_count_for_old_inspections_too(register):
+    record(register, Inspection(1, DAY, "Noor"), SETTINGS)
+    old = Inspection(1, date(2023, 2, 1), "Bram")
+    record(register, old, SETTINGS)
+    assert refused(register, old)
+
+
+def test_r6_documentation():
+    text = Path("docs/inspections.md").read_text(encoding="utf-8").lower()
+    for words in ("planted|planting", "felled|felling", "inspector", "same day|twice|second time|already"):
+        assert re.search(words, text), words
+    assert re.search(r"newer|later|older|old inspection|afterwards", text) and "work order that has to be finished within 60 days" in text
+
+
+def test_r3_unknown_defects_as_before(register):
+    assert refused(register, Inspection(1, DAY, "Noor", ("aliens",)))
+=== solution/treereg/services/inspecting.py
+"""An inspector comes back and types what was found."""
+
+from dataclasses import dataclass
+from datetime import timedelta
+
+from treereg.errors import InvalidInspection
+from treereg.model.inspection import DEFECTS, WorkOrder
+from treereg.rules.risk import assess
+from treereg.storage.inspections import InspectionStore
+from treereg.storage.orders import OrderStore
+from treereg.storage.trees import TreeStore
+
+# What the crew has to do, by the most serious defect of the tree
+TASKS = {
+    "root_damage": "secure or fell",
+    "crack": "secure crown",
+    "fungus": "detailed examination",
+    "cavity": "detailed examination",
+    "leaning": "secure trunk",
+    "deadwood": "remove deadwood",
+    "bark_damage": "treat bark",
+}
+
+
+@dataclass
+class Register:
+    """The stores that belong to one database"""
+
+    trees: TreeStore
+    inspections: InspectionStore
+    orders: OrderStore
+
+    @classmethod
+    def on(cls, conn):
+        return cls(TreeStore(conn), InspectionStore(conn), OrderStore(conn))
+
+
+def task_for(defects):
+    return next((task for defect, task in TASKS.items() if defect in defects), "inspect again")
+
+
+def _check(inspection, tree, earlier):
+    """Raises ``InvalidInspection`` if this cannot be right. ``earlier``: what is already stored for the tree"""
+    unknown = [d for d in inspection.defects if d not in DEFECTS]
+    if unknown:
+        raise InvalidInspection(f"unknown defects: {', '.join(unknown)}")
+    if not inspection.inspector.strip():
+        raise InvalidInspection("the name of the inspector is missing")
+    if tree.planted is not None and inspection.day < tree.planted:
+        raise InvalidInspection(f"tree {tree.number} was only planted on {tree.planted.isoformat()}")
+    if tree.felled is not None and inspection.day > tree.felled:
+        raise InvalidInspection(f"tree {tree.number} was felled on {tree.felled.isoformat()}")
+    if any(i.day == inspection.day and i.inspector == inspection.inspector for i in earlier):
+        raise InvalidInspection(f"{inspection.inspector} has already inspected tree {tree.number} on {inspection.day.isoformat()}")
+
+
+def record(register, inspection, settings):
+    """Stores an inspection and what follows from it. Raises ``InvalidInspection`` if it cannot be right (see docs/inspections.md).
+
+    The tree gets its new risk class. For the classes with a number of days in the settings a work order is written.
+    If there already is an inspection with a later day, neither of that happens.
+    Returns ``(risk class, work order or None)``.
+    """
+    tree = register.trees.get(inspection.tree)
+    earlier = register.inspections.of_tree(tree.number)
+    _check(inspection, tree, earlier)
+    risk = assess(tree, inspection.defects)
+    register.inspections.add(inspection)
+    if any(i.day > inspection.day for i in earlier):
+        return risk, None
+    register.trees.set_risk(tree.number, risk)
+    if risk not in settings.order_days:
+        return risk, None
+    due = inspection.day + timedelta(days=settings.order_days[risk])
+    return risk, register.orders.add(WorkOrder(tree.number, task_for(inspection.defects), due))
+=== solution/docs/inspections.md
+# Inspections
+
+An inspector walks around the tree and notes the defects. Everything else follows from the defects.
+
+## Points
+
+| Defect | Points |
+|---|---|
+| `bark_damage` | 10 |
+| `deadwood` | 15 |
+| `leaning` | 20 |
+| `cavity` | 25 |
+| `fungus` | 35 |
+| `crack` | 40 |
+| `root_damage` | 45 |
+
+Each kind of defect counts once. For trees of 20 metres and more the sum is increased by a quarter, because more people are in danger if they fall. There are never more than 100 points.
+
+## Risk classes
+
+| Class | Points | Next inspection |
+|---|---|---|
+| A | 0 to 19 | after 24 months |
+| B | 20 to 49 | after 12 months |
+| C | 50 to 79 | after 6 months, and a work order that has to be finished within 60 days |
+| D | 80 to 100 | after 3 months, and a work order that has to be finished within 7 days |
+
+Trees that are younger than 10 years are inspected every 36 months as long as they are in class A or B. A tree that nobody has inspected yet is due immediately. The numbers are in `config/settings.toml`.
+
+If the day of the next inspection is a Saturday or a Sunday, it moves to the Monday after it.
+
+## What is refused
+
+An inspection is refused, and nothing is stored, if
+
+* it has a defect that is not in the table above,
+* its day is before the day on which the tree was planted, or after the day on which it was felled (on that day itself it is still possible),
+* the name of the inspector is missing,
+* the same inspector has already recorded an inspection of the tree for the same day.
+
+An old inspection may be typed later, when there is already a newer one for the tree. It is stored, but the risk class of the tree stays as it is, and there is no work order.
+
+## The old grades
+
+Until 2020 inspectors gave grades from 1 (good) to 5 (dangerous): 1 for a tree without defects, and one more for each defect. The program still knows them (`treereg/rules/old_score.py`), because old files contain grades and because the yearbook has printed the mean grade since 1998. New code uses points and classes.
+=== partial/treereg/services/inspecting.py
+"""An inspector comes back and types what was found."""
+
+from dataclasses import dataclass
+from datetime import timedelta
+
+from treereg.errors import InvalidInspection
+from treereg.model.inspection import DEFECTS, WorkOrder
+from treereg.rules.risk import assess
+from treereg.storage.inspections import InspectionStore
+from treereg.storage.orders import OrderStore
+from treereg.storage.trees import TreeStore
+
+# What the crew has to do, by the most serious defect of the tree
+TASKS = {
+    "root_damage": "secure or fell",
+    "crack": "secure crown",
+    "fungus": "detailed examination",
+    "cavity": "detailed examination",
+    "leaning": "secure trunk",
+    "deadwood": "remove deadwood",
+    "bark_damage": "treat bark",
+}
+
+
+@dataclass
+class Register:
+    """The stores that belong to one database"""
+
+    trees: TreeStore
+    inspections: InspectionStore
+    orders: OrderStore
+
+    @classmethod
+    def on(cls, conn):
+        return cls(TreeStore(conn), InspectionStore(conn), OrderStore(conn))
+
+
+def task_for(defects):
+    return next((task for defect, task in TASKS.items() if defect in defects), "inspect again")
+
+
+def record(register, inspection, settings):
+    """Stores an inspection and what follows from it.
+
+    The tree gets its new risk class. For the classes with a number of days in the settings a work order is written.
+    Returns ``(risk class, work order or None)``.
+    """
+    unknown = [d for d in inspection.defects if d not in DEFECTS]
+    if unknown:
+        raise InvalidInspection(f"unknown defects: {', '.join(unknown)}")
+    tree = register.trees.get(inspection.tree)
+    if not inspection.inspector.strip():
+        raise InvalidInspection("inspector is missing")
+    if tree.planted and inspection.day < tree.planted:
+        raise InvalidInspection("the tree was not planted yet")
+    if tree.felled and inspection.day > tree.felled:
+        raise InvalidInspection("the tree was already felled")
+    others = register.inspections.of_tree(tree.number)
+    if (inspection.day, inspection.inspector) in [(i.day, i.inspector) for i in others]:
+        raise InvalidInspection("this inspection was already recorded")
+    risk = assess(tree, inspection.defects)
+    register.inspections.add(inspection)
+    if not others or inspection.day >= others[-1].day:
+        register.trees.set_risk(tree.number, risk)
+    if risk not in settings.order_days:
+        return risk, None
+    due = inspection.day + timedelta(days=settings.order_days[risk])
+    return risk, register.orders.add(WorkOrder(tree.number, task_for(inspection.defects), due))

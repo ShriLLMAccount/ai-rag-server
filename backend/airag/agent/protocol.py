@@ -19,7 +19,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from ..workspace.patches import EditBlock, change_blocks
+from ..workspace.patches import Edit, EditBlock, change_blocks
 
 MAX_ANSWER_CHARS = 600_000
 MAX_CALLS = 12
@@ -141,6 +141,13 @@ TOOLS: dict[str, Tool] = {
             ("summary",),
             "end",
         ),
+        Tool(
+            "report_wrong_test",
+            "Say that a test demands something that contradicts the task. The test is then compared with the task again.",
+            {"test": _s("name of the test"), "reason": _s("which words of the task it contradicts", 1000)},
+            ("test", "reason"),
+            "end",
+        ),
     )
 }
 
@@ -159,6 +166,7 @@ class Answer:
     text: str = ""  # what is left: explanations, never acted on
     errors: list[str] = field(default_factory=list)
     truncated: bool = False
+    unfinished: bool = False  # the text ends inside of a file that was not given completely before
     recovered: list[str] = field(default_factory=list)  # deviations from the format that were understood anyway
 
     @property
@@ -213,6 +221,24 @@ _TRAILING_COMMA = re.compile(r'"(?:[^"\\]|\\.)*+(?:"|\Z)|,(\s*+[}\]])', re.S)
 _ASKS = re.compile(r"<<<[ \t]*(?:FILE|EDIT|DELETE|CALL)\b|<{5,9}[ \t]*SEARCH\b")
 
 
+REPEATED = 1500  # characters at the end of an answer that are looked at for a loop
+
+
+def repeats(text: str) -> bool:
+    """Does an answer end in a loop: the same lines six times or more, over a length that no useful text has? Small and strongly
+    compressed models do that until the limit of the answer is reached."""
+    tail = text[-REPEATED:]
+    if len(tail) < REPEATED or not re.search(r"\w", tail):
+        return False
+    fail, k = [0] * len(tail), 0  # length of the longest beginning that is also an end
+    for i in range(1, len(tail)):
+        while k and tail[i] != tail[k]:
+            k = fail[k - 1]
+        k += tail[i] == tail[k]
+        fail[i] = k
+    return len(tail) - fail[-1] <= REPEATED // 6
+
+
 def strip_thinking(text: str) -> str:
     """Without the reasoning part that some models put before the answer. An unfinished one leaves nothing."""
     t = _THINK.sub("", text, count=1)
@@ -222,6 +248,29 @@ def strip_thinking(text: str) -> str:
     if not sep or change_blocks(head)[2]:  # the second: the tag stands inside a file that is being written
         return t
     return rest if not _ASKS.search(head) or _ASKS.search(rest) else t  # a draft does not count if an answer follows
+
+
+# Somebody says that they cannot do it. "The value cannot exceed 100" is part of a description.
+_CANNOT = re.compile(
+    r"\b(?:I|we)(?: am|[’']m)? (?:\w+ ){0,2}(?:can(?:not|[’']t| not)|could(?: not|n[’']t)|unable|not able)\b|(?:^|[.!:] )(?:Unable to|(?:It is|It[’']s|This is) (?:not possible|impossible)\b)", re.I
+)
+_TASK = r"\b(?:task|request|description|specification|requirements?|wording|issue)\b"
+_LACKS = re.compile(
+    r"\b(?:not|n[’']t|without|no|lacks?|lacking|missing|insufficient|needs?|more|additional|further)\b[^.\n]{0,50}\b(?:detail|information|specif\w*|clarif\w*|defin\w*|stated?|says?)"
+    r"|\bclarif|\bunclear\b|\bambiguous\b|\bunspecified\b",
+    re.I,
+)
+
+
+def refusal(text: str) -> tuple[str, bool]:
+    """What a model says in plain words if it sends nothing that can be used: that it cannot do this, and whether information is missing.
+    Empty if the answer is something else, for example a change in a wrong format."""
+    said = " ".join(strip_thinking(text).split())
+    if not 10 <= len(said) <= 1500 or re.search(r"<<<|```|^[{\[]|\bdef \w+\(", said) or re.search(r"={5}|>{5}|<{5}", said):
+        return "", False
+    if not _CANNOT.search(said) and not any(re.search(_TASK, part, re.I) and _LACKS.search(part) for part in re.split(r"(?<=[.!?]) ", said)):
+        return "", False
+    return said, _LACKS.search(said) is not None
 
 
 def load_json(text: str) -> Any:
@@ -388,12 +437,15 @@ def _json_change(c: dict[str, Any], ans: Answer) -> None:
                 "must_be_new": action == "create",
             }
         )
+        # Some models fill in both. Which one is meant shows only next to the file: see ``proposal.check``.
+        if edits := [(e["find"], e["replace"]) for e in c.get("edits") or [] if e["find"].strip()]:
+            ans.changes[-1]["edits"] = edits
 
 
 def _fenced(text: str, ans: Answer, known: set[str]) -> None:
     """Code blocks with a file name next to them, as models write them when they forget the format."""
     marks = list(_FENCE.finditer(text))[:400]
-    i, named = 0, set()
+    i, named, labelled = 0, set(), set()
     while i < len(marks):
         a = marks[i]
         j = next(
@@ -407,10 +459,18 @@ def _fenced(text: str, ans: Answer, known: set[str]) -> None:
         name = _name_near(text, a, known)
         if j is None:
             if name:
+                ans.unfinished = name not in named
                 ans.recovered.append(f"{name}: the code block was not closed")
             return
         body = text[a.end() + 1 : marks[j].start()]
-        if name in named:
+        if name in named and any(c["path"] == name and c["content"].rstrip("\n") == body.rstrip("\n") for c in ans.changes):
+            i = j + 1  # the same text once more says nothing new
+            continue
+        if name in labelled and _labelled(text, a) and body.strip():  # like two FILE blocks: a model that corrects itself
+            ans.changes = [c for c in ans.changes if c["path"] != name]
+            ans.recovered.append(f"{name}: the answer contains this file twice; the last version is used")
+            named.discard(name)
+        elif name in named:
             ans.changes = [c for c in ans.changes if c["path"] != name]
             ans.errors.append(f"{name}: there are several code blocks for this file; give one change in the required format")
             return
@@ -419,6 +479,8 @@ def _fenced(text: str, ans: Answer, known: set[str]) -> None:
             return
         if name and body.strip():
             named.add(name)
+            if _labelled(text, a):
+                labelled.add(name)
             first = body.split("\n", 1)[0]
             if name in first and re.match(r"\s*(?:#|//|/\*|<!--|--)", first) and name not in known:
                 body = body.split("\n", 1)[1] if "\n" in body else ""
@@ -433,6 +495,11 @@ def _fenced(text: str, ans: Answer, known: set[str]) -> None:
             )
             ans.recovered.append(f"{name}: taken from a code block")
         i = j + 1
+
+
+def _labelled(text: str, fence: re.Match[str]) -> bool:
+    """Is the line above ``FILE: path``? Then the block is meant as the whole file, not as an excerpt in an explanation."""
+    return text[max(0, fence.start() - 300) : fence.start()].rstrip().rsplit("\n", 1)[-1].lstrip(" \t*#`<").startswith(("FILE:", "FILE "))
 
 
 def _single(marks: list[re.Match[str]], i: int, j: int) -> bool:
@@ -466,6 +533,8 @@ def parse_answer(text: str, *, known_paths: set[str] | None = None, finish_reaso
         text = text[:MAX_ANSWER_CHARS]
     text = strip_thinking(text)
     blocks, rest, _ = change_blocks(text, known_paths or ())
+    if ans.truncated and len(blocks) > 1 and not blocks[-1].closed and any(b.path == blocks[-1].path and b.closed for b in blocks[:-1]):
+        blocks.pop()  # it had begun to repeat a file that it had given completely
     whole: set[str] = set()
     for b in blocks:
         if not b.closed:  # without a length limit the model just forgot the end mark; the checks see what is missing
@@ -497,6 +566,10 @@ def parse_answer(text: str, *, known_paths: set[str] | None = None, finish_reaso
         rest = "".join(kept) + rest[pos:]
     if not ans.calls and not ans.changes and not ans.errors:
         _fenced(rest, ans, known_paths or set())
+    if ans.truncated and ans.changes and not ans.errors and all(b.closed for b in blocks) and not ans.unfinished and not re.search(r"^[ \t]*<<<", rest, re.M):
+        ans.truncated = False  # it broke off in the words behind the change, which nobody needs
+        ans.recovered.append("the answer was cut off after the change; look whether a file is missing")
+    ans.recovered = list(dict.fromkeys(ans.recovered))
     ans.text = rest.strip()[:8000]
     if not ans.usable and not ans.errors and not ans.truncated:
         ans.errors.append("the answer contains neither a tool call nor a change in the required format")
@@ -510,8 +583,35 @@ def _block(b: EditBlock, ans: Answer) -> None:
         ans.changes.append({"path": b.path, "action": "delete"})
     elif b.kind == "edit":
         ans.changes.append({"path": b.path, "action": "edit", "edits": b.edits})
+    elif edits := _as_patch(b.path, b.content):
+        ans.changes.append({"path": b.path, "action": "edit", "edits": edits})
+        ans.recovered.append(f"{b.path}: the answer gave lines with + and - instead of the complete file")
     else:
         ans.changes.append({"path": b.path, "action": "write", "content": b.content, "must_be_new": False})
+
+
+def _as_patch(path: str, content: str) -> list[Edit]:
+    """A FILE block that contains the lines of a patch (``@@``, then lines with a space, + or - in front): what to replace by what."""
+    lines = [ln for ln in content.rstrip("\n").split("\n") if not ln.startswith(("*** ", "\\ No newline"))]
+    while lines and (not lines[0].strip() or lines[0].startswith(("--- ", "+++ "))):
+        del lines[0]
+    if path.endswith((".diff", ".patch")) or not lines or not lines[0].startswith("@@") or any(ln and not ln.startswith((" ", "+", "-", "@@")) for ln in lines):
+        return []
+    parts: list[list[str]] = []
+    for ln in lines:
+        if ln.startswith("@@"):
+            parts.append([])
+        else:
+            parts[-1].append(ln or " ")
+    out: list[Edit] = []
+    for p in parts:
+        old, new = ("\n".join(ln[1:] for ln in p if ln[0] in keep) for keep in (" -", " +"))
+        if old == new:
+            continue
+        if not old.strip():
+            return []  # nobody knows where these lines belong
+        out.append((old, new))
+    return out
 
 
 # ---- what the model is told ----------------------------------------------------------------------------------------

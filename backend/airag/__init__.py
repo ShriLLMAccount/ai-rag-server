@@ -3,4 +3,4 @@
 AI-assisted development. Experimental; not production-ready.
 """
 
-__version__ = "0.1.0rc5"
+__version__ = "0.1.0rc6"

@@ -1,0 +1,214 @@
++++
+id = "d-02"
+category = "missing function, empty input"
+kind = "feature"
+size = "trivial"
+request = """
+Please add a function `longest_streak(sightings)` to birding/stats.py. It answers the question: how many calendar days in a row did we write down at least one sighting, at best? With sightings on 1, 2, 3 and 7 May it returns 3.
+
+The journal is not sorted, and most days have several entries. Without any sighting the answer is 0.
+"""
+scope = ["birding/stats.py", "tests/test_stats.py"]
+partial_fails = ["R2"]
+
+[[requirement]]
+id = "R1"
+quote = "how many calendar days in a row did we write down at least one sighting, at best?"
+
+[[requirement]]
+id = "R2"
+quote = "The journal is not sorted, and most days have several entries."
+
+[[requirement]]
+id = "R3"
+quote = "Without any sighting the answer is 0."
++++
+=== project/birding/__init__.py
+=== project/birding/journal.py
+"""The journal of the birding group."""
+
+from dataclasses import dataclass
+from datetime import datetime
+
+
+@dataclass(frozen=True)
+class Sighting:
+    species: str
+    seen_at: datetime
+    count: int = 1
+    place: str = ""
+
+
+def read_journal(text):
+    """One sighting per line: ``2024-05-01 06:40; Eurasian wren; 2; mill pond``. The number and the place may be missing."""
+    sightings = []
+    for line in text.splitlines():
+        if not line.strip() or line.startswith("#"):
+            continue
+        when, species, *rest = [part.strip() for part in line.split(";")]
+        count = int(rest[0]) if rest and rest[0] else 1
+        place = rest[1] if len(rest) > 1 else ""
+        sightings.append(Sighting(species, datetime.strptime(when, "%Y-%m-%d %H:%M"), count, place))
+    return sightings
+=== project/birding/stats.py
+"""Small statistics about the journal."""
+
+from collections import Counter
+
+
+def species_seen(sightings):
+    """All species in alphabetical order"""
+    return sorted({s.species for s in sightings})
+
+
+def birds_per_species(sightings):
+    totals = Counter()
+    for s in sightings:
+        totals[s.species] += s.count
+    return dict(totals)
+
+
+def busiest_day(sightings):
+    """The day with the most sightings, the earliest one if there are several; ``None`` for an empty journal"""
+    days = Counter(s.seen_at.date() for s in sightings)
+    if not days:
+        return None
+    return min(days, key=lambda day: (-days[day], day))
+=== project/tests/test_stats.py
+from datetime import date
+
+from birding.journal import read_journal
+from birding.stats import birds_per_species, busiest_day, species_seen
+
+JOURNAL = """\
+# spring
+2024-05-01 06:40; Eurasian wren; 2; mill pond
+2024-05-01 07:10; Common swift
+2024-05-03 18:00; Eurasian wren; ; old orchard
+"""
+
+
+def test_species():
+    sightings = read_journal(JOURNAL)
+    assert species_seen(sightings) == ["Common swift", "Eurasian wren"]
+    assert birds_per_species(sightings) == {"Eurasian wren": 3, "Common swift": 1}
+
+
+def test_busiest_day():
+    assert busiest_day(read_journal(JOURNAL)) == date(2024, 5, 1)
+    assert busiest_day([]) is None
+=== hidden/test_accept.py
+from datetime import datetime
+
+from birding.journal import Sighting
+from birding.stats import longest_streak
+
+
+def seen(*days):
+    return [Sighting("Common swift", datetime.strptime(day, "%Y-%m-%d %H:%M")) for day in days]
+
+
+def test_r1_example():
+    assert longest_streak(seen("2024-05-01 07:00", "2024-05-02 07:00", "2024-05-03 07:00", "2024-05-07 07:00")) == 3
+
+
+def test_r1_longest_is_not_the_last():
+    assert longest_streak(seen("2024-05-01 07:00", "2024-05-02 07:00", "2024-05-09 07:00")) == 2
+    assert longest_streak(seen("2024-05-01 07:00", "2024-05-08 07:00", "2024-05-09 07:00")) == 2
+
+
+def test_r1_single_day():
+    assert longest_streak(seen("2024-05-01 07:00")) == 1
+
+
+def test_r1_calendar_days_not_24_hours():
+    assert longest_streak(seen("2024-05-01 05:00", "2024-05-02 21:30", "2024-05-03 04:00")) == 3
+
+
+def test_r1_end_of_month_and_year():
+    assert longest_streak(seen("2023-12-30 07:00", "2023-12-31 07:00", "2024-01-01 07:00")) == 3
+    assert longest_streak(seen("2024-02-28 07:00", "2024-02-29 07:00", "2024-03-01 07:00")) == 3
+
+
+def test_r2_not_sorted():
+    assert longest_streak(seen("2024-05-03 07:00", "2024-05-01 07:00", "2024-05-07 07:00", "2024-05-02 07:00")) == 3
+
+
+def test_r2_several_entries_on_a_day():
+    assert longest_streak(seen("2024-05-01 07:00", "2024-05-02 07:00", "2024-05-02 08:00", "2024-05-03 06:00", "2024-05-02 21:00")) == 3
+    assert longest_streak(seen("2024-05-01 07:00", "2024-05-01 08:00", "2024-05-01 09:00")) == 1
+
+
+def test_r3_empty():
+    assert longest_streak([]) == 0
+=== solution/birding/stats.py
+"""Small statistics about the journal."""
+
+from collections import Counter
+from datetime import timedelta
+
+
+def species_seen(sightings):
+    """All species in alphabetical order"""
+    return sorted({s.species for s in sightings})
+
+
+def birds_per_species(sightings):
+    totals = Counter()
+    for s in sightings:
+        totals[s.species] += s.count
+    return dict(totals)
+
+
+def busiest_day(sightings):
+    """The day with the most sightings, the earliest one if there are several; ``None`` for an empty journal"""
+    days = Counter(s.seen_at.date() for s in sightings)
+    if not days:
+        return None
+    return min(days, key=lambda day: (-days[day], day))
+
+
+def longest_streak(sightings):
+    """The largest number of calendar days in a row that all have a sighting; 0 for an empty journal"""
+    days = {s.seen_at.date() for s in sightings}
+    best = current = 0
+    for day in sorted(days):
+        current = current + 1 if day - timedelta(days=1) in days else 1
+        best = max(best, current)
+    return best
+=== partial/birding/stats.py
+"""Small statistics about the journal."""
+
+from collections import Counter
+
+
+def species_seen(sightings):
+    """All species in alphabetical order"""
+    return sorted({s.species for s in sightings})
+
+
+def birds_per_species(sightings):
+    totals = Counter()
+    for s in sightings:
+        totals[s.species] += s.count
+    return dict(totals)
+
+
+def busiest_day(sightings):
+    """The day with the most sightings, the earliest one if there are several; ``None`` for an empty journal"""
+    days = Counter(s.seen_at.date() for s in sightings)
+    if not days:
+        return None
+    return min(days, key=lambda day: (-days[day], day))
+
+
+def longest_streak(sightings):
+    """The longest run of days in a row with a sighting"""
+    if not sightings:
+        return 0
+    days = sorted(s.seen_at.date() for s in sightings)
+    best = current = 1
+    for before, day in zip(days, days[1:]):
+        current = current + 1 if (day - before).days == 1 else 1
+        best = max(best, current)
+    return best

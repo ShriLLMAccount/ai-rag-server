@@ -1,0 +1,498 @@
++++
+id = "h-19"
+category = "change with several callers"
+kind = "feature"
+size = "large"
+repo = "h_shared"
+request = """
+The list of due germination tests is full of entries that nobody can do anything about. Two sorts of accessions should not have a next test at all: those that have no seeds left, and those that are in quarantine. (When the quarantine is lifted, the date is there again, calculated as it is now.)
+
+An accession without a next test has no business in the list of due tests, neither in the weekly digest nor in the output of the `retests` command. In all other places where we show the next test, that is on the shelf label, in the viability report and in the passport file, please treat it like any other value that does not exist.
+"""
+scope = ["seedbank/viability/schedule.py", "seedbank/exchange/labels.py", "seedbank/exchange/passport.py", "seedbank/reports/viability.py", "docs/data-formats.md", "tests/test_viability.py", "tests/test_exchange.py", "tests/test_reports.py", "tests/test_cli.py"]
+relevant = ["seedbank/viability/schedule.py", "seedbank/exchange/labels.py", "seedbank/exchange/passport.py", "seedbank/reports/viability.py", "docs/conventions.md"]
+partial_fails = ["R6"]
+
+[[requirement]]
+id = "R1"
+quote = "those that have no seeds left"
+
+[[requirement]]
+id = "R2"
+quote = "those that are in quarantine"
+
+[[requirement]]
+id = "R3"
+quote = "When the quarantine is lifted, the date is there again, calculated as it is now."
+
+[[requirement]]
+id = "R4"
+quote = "on the shelf label"
+
+[[requirement]]
+id = "R5"
+quote = "in the viability report"
+
+[[requirement]]
+id = "R6"
+quote = "in the passport file"
++++
+=== hidden/test_accept.py
+from datetime import date
+
+import pytest
+
+from seedbank import reports
+from seedbank.app import SeedBank
+from seedbank.cli import main
+from seedbank.exchange import labels, passport
+from seedbank.reports.digest import digest
+from seedbank.viability import schedule
+
+ONE, TWO, THREE = "OST-2020-00001", "OST-2020-00002", "OST-2020-00003"
+LATE = date(2024, 1, 8)
+
+
+@pytest.fixture
+def bank():
+    b = SeedBank()
+    for taxon in ("Hordeum vulgare", "Secale cereale", "Vicia faba"):
+        b.receive(taxon, 1000, collected=date(2020, 7, 20), day=date(2020, 8, 3), place="K1-05")
+    return b
+
+
+def due(bank):
+    return [d.number for d in schedule.due(bank, LATE)]
+
+
+def retests(bank, folder):
+    bank.save(folder)
+    lines = []
+    assert main(["--data", str(folder), "retests", "--day", LATE.isoformat()], lines.append) == 0
+    return "\n".join(lines)
+
+
+def tests_in_digest(bank):
+    """The numbers in the first section of the digest."""
+    for part in digest(bank, LATE).split("\n\n"):
+        if part.startswith("Germination tests"):
+            return [line.split()[0] for line in part.splitlines()[1:]]
+    return []
+
+
+def use_up(bank, number):
+    bank.discard(number, bank.catalog.get(number).seeds, date(2021, 5, 1), "mould")
+
+
+def test_r1_no_seeds_left(bank, tmp_path):
+    use_up(bank, TWO)
+    assert due(bank) == [ONE, THREE]
+    assert tests_in_digest(bank) == [ONE, THREE]
+    text = retests(bank, tmp_path)
+    assert TWO not in text and ONE in text and THREE in text
+
+
+def test_r1_no_seeds_left_but_tested(bank):
+    bank.record_test(ONE, 40, date(2020, 9, 1))
+    use_up(bank, ONE)
+    assert due(bank) == [TWO, THREE]
+
+
+def test_r2_quarantine(bank, tmp_path):
+    bank.set_status(ONE, "quarantine")
+    assert due(bank) == [TWO, THREE]
+    assert tests_in_digest(bank) == [TWO, THREE]
+    text = retests(bank, tmp_path)
+    assert ONE not in text and TWO in text
+
+
+def test_r3_quarantine_lifted(bank):
+    bank.record_test(ONE, 45, date(2020, 9, 1))
+    before = labels.label(bank, ONE)
+    bank.set_status(ONE, "quarantine")
+    bank.set_status(ONE, "active")
+    assert labels.label(bank, ONE) == before and "2025-09-01" in before
+    assert [d.day for d in schedule.due(bank, date(2025, 9, 1)) if d.number == ONE] == [date(2025, 9, 1)]
+
+
+def test_r4_shelf_label(bank):
+    use_up(bank, TWO)
+    bank.set_status(ONE, "quarantine")
+    for number in (ONE, TWO):
+        assert labels.label(bank, number).splitlines()[3] == "K1-05  next test -"
+    assert labels.label(bank, THREE).splitlines()[3] == "K1-05  next test 2021-01-20"
+
+
+def test_r5_viability_report(bank):
+    bank.set_status(ONE, "quarantine")
+    rows = {r[0]: r for r in reports.run("viability", bank).rows}
+    assert rows[ONE][5] == "-" and rows[THREE][5] == "2021-01-20"
+
+
+def test_r6_passport(bank):
+    use_up(bank, TWO)
+    bank.set_status(ONE, "quarantine")
+    blocks = passport.read(passport.write(bank, [ONE, TWO, THREE]))
+    assert "NEXTTEST" not in blocks[0] and "NEXTTEST" not in blocks[1]
+    assert blocks[2]["NEXTTEST"] == "2021-01-20"
+    assert [b["NUMBER"] for b in blocks] == [ONE, TWO, THREE]
+=== solution/seedbank/viability/schedule.py
+"""When is the next germination test?"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date, timedelta
+from typing import TYPE_CHECKING
+
+from ..core.accession import Accession
+from ..core.dates import add_months
+
+if TYPE_CHECKING:
+    from ..app import SeedBank
+
+FIRST_TEST_MONTHS = 6
+"""Seeds that were never tested get their first test this long after they were collected."""
+
+NOTICE_DAYS = 30
+"""A test is announced this many days in advance."""
+
+
+@dataclass(frozen=True)
+class Due:
+    number: str
+    day: date
+    overdue: bool
+
+
+def next_test_day(accession: Accession, bank: SeedBank) -> date | None:
+    """``None`` if there is nothing to test: no seeds are left, or the accession is in quarantine."""
+    if accession.exhausted or accession.status == "quarantine":
+        return None
+    last = accession.last_test
+    if last is None:
+        return add_months(accession.collected, FIRST_TEST_MONTHS)
+    return add_months(last.day, _interval(accession, bank))
+
+
+def _interval(accession: Accession, bank: SeedBank) -> int:
+    """Months between two tests. Seeds that germinate badly are watched twice as closely."""
+    rules = bank.settings.viability
+    chamber = bank.chamber_of(accession)
+    months = rules.retest_months_cold if chamber is not None and chamber.cold else rules.retest_months
+    if accession.last_test is not None and accession.last_test.percent < rules.minimum_percent:
+        months = max(1, months // 2)
+    return months
+
+
+def due(bank: SeedBank, today: date, notice_days: int = NOTICE_DAYS) -> list[Due]:
+    """The accessions whose test is due within ``notice_days`` or overdue, the most urgent first."""
+    limit = today + timedelta(days=notice_days)
+    found = []
+    for accession in bank.catalog:
+        day = next_test_day(accession, bank)
+        if day is not None and day <= limit:
+            found.append(Due(accession.number, day, day < today))
+    return sorted(found, key=lambda d: (d.day, d.number))
+=== solution/seedbank/exchange/labels.py
+"""Texts of the labels, laid out by ``config/labels.ini``."""
+
+from __future__ import annotations
+
+import configparser
+from typing import TYPE_CHECKING
+
+from ..core.accession import Accession
+from ..core.amounts import describe
+from ..core.taxa import short_name
+from ..errors import SeedBankError
+from ..settings import CONFIG
+from ..viability.schedule import next_test_day
+
+if TYPE_CHECKING:
+    from ..app import SeedBank
+
+
+def layouts() -> list[str]:
+    return _config().sections()
+
+
+def label(bank: SeedBank, number: str, layout: str = "shelf") -> str:
+    """The text of one label, one line below the other."""
+    config = _config()
+    if layout not in config:
+        raise SeedBankError(f"there is no label {layout!r}")
+    values = _values(bank, bank.catalog.get(number))
+    width = config[layout].getint("width")
+    lines = config[layout]["text"].strip().splitlines()
+    return "\n".join(line.format_map(values)[:width].rstrip() for line in lines)
+
+
+def _values(bank: SeedBank, accession: Accession) -> dict[str, str]:
+    next_test = next_test_day(accession, bank)
+    return {
+        "number": accession.number,
+        "taxon": accession.taxon,
+        "short_taxon": short_name(accession.taxon),
+        "amount": describe(accession.seeds, bank.info(accession).thousand_seed_weight),
+        "place": accession.place or "-",
+        "origin": accession.origin or "-",
+        "collected": accession.collected.isoformat(),
+        "next_test": next_test.isoformat() if next_test else "-",
+        "bank": bank.settings.bank.name,
+    }
+
+
+def _config() -> configparser.ConfigParser:
+    config = configparser.ConfigParser(interpolation=None)
+    config.read(CONFIG / "labels.ini", encoding="utf-8")
+    return config
+=== solution/seedbank/reports/viability.py
+"""Report ``viability``: how well every accession germinates."""
+
+from __future__ import annotations
+
+from datetime import date
+from typing import TYPE_CHECKING
+
+from ..viability import decay_table, forecast
+from ..viability.schedule import next_test_day
+from .registry import report
+from .table import Table
+
+if TYPE_CHECKING:
+    from ..app import SeedBank
+
+_METHODS = {"half-life": forecast.forecast_percent, "table": decay_table.forecast_percent}
+
+
+@report("viability", "Viability of the accessions")
+def viability(bank: SeedBank, day: date | None = None, method: str = "half-life") -> Table:
+    """The forecast is for ``day``; without one it is left out. ``method="table"`` gives the numbers of the statements up to 2021."""
+    expected = _METHODS[method]
+    table = Table(("Accession", "Species", "Last test", "Percent", "Forecast", "Next test"))
+    for a in bank.catalog:
+        if a.exhausted:
+            continue
+        last = a.last_test
+        next_test = next_test_day(a, bank)
+        percent = expected(a, bank.info(a), day) if day else None
+        table.rows.append((
+            a.number,
+            a.taxon,
+            last.day.isoformat() if last else "-",
+            _percent(last.percent if last else None),
+            _percent(percent),
+            next_test.isoformat() if next_test else "-",
+        ))
+    return table
+
+
+def _percent(value: float | None) -> str:
+    return "-" if value is None else f"{value:.1f}"
+=== solution/seedbank/exchange/passport.py
+"""Passport files: the facts about accessions in the exchange format between seed banks."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from typing import TYPE_CHECKING
+
+from ..core.accession import Accession
+from ..errors import SeedBankError
+from ..viability.schedule import next_test_day
+
+if TYPE_CHECKING:
+    from ..app import SeedBank
+
+FIELDS = ("NUMBER", "TAXON", "ORIGIN", "COLLECTED", "SEEDS", "LASTTEST", "NEXTTEST", "HOLDER")
+
+
+def write(bank: SeedBank, numbers: Iterable[str]) -> str:
+    """One block for every accession, in the given order."""
+    return "\n".join(_block(bank, bank.catalog.get(number)) for number in numbers)
+
+
+def read(text: str) -> list[dict[str, str]]:
+    """The blocks of a file of another seed bank. Fields that nobody knows are kept."""
+    blocks: list[dict[str, str]] = [{}]
+    for number, line in enumerate(text.splitlines(), 1):
+        if not line.strip():
+            if blocks[-1]:
+                blocks.append({})
+            continue
+        name, colon, value = line.partition(":")
+        if not colon:
+            raise SeedBankError(f"line {number}: no colon")
+        blocks[-1][name.strip().upper()] = value.strip()
+    return [b for b in blocks if b]
+
+
+def _block(bank: SeedBank, accession: Accession) -> str:
+    last = accession.last_test
+    next_test = next_test_day(accession, bank)
+    values = {
+        "NUMBER": accession.number,
+        "TAXON": accession.taxon,
+        "ORIGIN": accession.origin,
+        "COLLECTED": accession.collected.isoformat(),
+        "SEEDS": str(accession.seeds),
+        "LASTTEST": f"{last.day.isoformat()} {last.percent:.0f}%" if last else "",
+        "NEXTTEST": next_test.isoformat() if next_test else "",
+        "HOLDER": bank.settings.bank.name,
+    }
+    return "".join(f"{name}: {values[name]}\n" for name in FIELDS if values[name])
+=== partial/seedbank/viability/schedule.py
+"""When is the next germination test?"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date, timedelta
+from typing import TYPE_CHECKING
+
+from ..core.accession import Accession
+from ..core.dates import add_months
+
+if TYPE_CHECKING:
+    from ..app import SeedBank
+
+FIRST_TEST_MONTHS = 6
+"""Seeds that were never tested get their first test this long after they were collected."""
+
+NOTICE_DAYS = 30
+"""A test is announced this many days in advance."""
+
+
+@dataclass(frozen=True)
+class Due:
+    number: str
+    day: date
+    overdue: bool
+
+
+def next_test_day(accession: Accession, bank: SeedBank) -> date | None:
+    """``None`` if there is nothing to test: no seeds are left, or the accession is in quarantine."""
+    if accession.exhausted or accession.status == "quarantine":
+        return None
+    last = accession.last_test
+    if last is None:
+        return add_months(accession.collected, FIRST_TEST_MONTHS)
+    return add_months(last.day, _interval(accession, bank))
+
+
+def _interval(accession: Accession, bank: SeedBank) -> int:
+    """Months between two tests. Seeds that germinate badly are watched twice as closely."""
+    rules = bank.settings.viability
+    chamber = bank.chamber_of(accession)
+    months = rules.retest_months_cold if chamber is not None and chamber.cold else rules.retest_months
+    if accession.last_test is not None and accession.last_test.percent < rules.minimum_percent:
+        months = max(1, months // 2)
+    return months
+
+
+def due(bank: SeedBank, today: date, notice_days: int = NOTICE_DAYS) -> list[Due]:
+    """The accessions whose test is due within ``notice_days`` or overdue, the most urgent first."""
+    limit = today + timedelta(days=notice_days)
+    found = []
+    for accession in bank.catalog:
+        day = next_test_day(accession, bank)
+        if day is not None and day <= limit:
+            found.append(Due(accession.number, day, day < today))
+    return sorted(found, key=lambda d: (d.day, d.number))
+=== partial/seedbank/exchange/labels.py
+"""Texts of the labels, laid out by ``config/labels.ini``."""
+
+from __future__ import annotations
+
+import configparser
+from typing import TYPE_CHECKING
+
+from ..core.accession import Accession
+from ..core.amounts import describe
+from ..core.taxa import short_name
+from ..errors import SeedBankError
+from ..settings import CONFIG
+from ..viability.schedule import next_test_day
+
+if TYPE_CHECKING:
+    from ..app import SeedBank
+
+
+def layouts() -> list[str]:
+    return _config().sections()
+
+
+def label(bank: SeedBank, number: str, layout: str = "shelf") -> str:
+    """The text of one label, one line below the other."""
+    config = _config()
+    if layout not in config:
+        raise SeedBankError(f"there is no label {layout!r}")
+    values = _values(bank, bank.catalog.get(number))
+    width = config[layout].getint("width")
+    lines = config[layout]["text"].strip().splitlines()
+    return "\n".join(line.format_map(values)[:width].rstrip() for line in lines)
+
+
+def _values(bank: SeedBank, accession: Accession) -> dict[str, str]:
+    next_test = next_test_day(accession, bank)
+    return {
+        "number": accession.number,
+        "taxon": accession.taxon,
+        "short_taxon": short_name(accession.taxon),
+        "amount": describe(accession.seeds, bank.info(accession).thousand_seed_weight),
+        "place": accession.place or "-",
+        "origin": accession.origin or "-",
+        "collected": accession.collected.isoformat(),
+        "next_test": next_test.isoformat() if next_test else "-",
+        "bank": bank.settings.bank.name,
+    }
+
+
+def _config() -> configparser.ConfigParser:
+    config = configparser.ConfigParser(interpolation=None)
+    config.read(CONFIG / "labels.ini", encoding="utf-8")
+    return config
+=== partial/seedbank/reports/viability.py
+"""Report ``viability``: how well every accession germinates."""
+
+from __future__ import annotations
+
+from datetime import date
+from typing import TYPE_CHECKING
+
+from ..viability import decay_table, forecast
+from ..viability.schedule import next_test_day
+from .registry import report
+from .table import Table
+
+if TYPE_CHECKING:
+    from ..app import SeedBank
+
+_METHODS = {"half-life": forecast.forecast_percent, "table": decay_table.forecast_percent}
+
+
+@report("viability", "Viability of the accessions")
+def viability(bank: SeedBank, day: date | None = None, method: str = "half-life") -> Table:
+    """The forecast is for ``day``; without one it is left out. ``method="table"`` gives the numbers of the statements up to 2021."""
+    expected = _METHODS[method]
+    table = Table(("Accession", "Species", "Last test", "Percent", "Forecast", "Next test"))
+    for a in bank.catalog:
+        if a.exhausted:
+            continue
+        last = a.last_test
+        next_test = next_test_day(a, bank)
+        percent = expected(a, bank.info(a), day) if day else None
+        table.rows.append((
+            a.number,
+            a.taxon,
+            last.day.isoformat() if last else "-",
+            _percent(last.percent if last else None),
+            _percent(percent),
+            next_test.isoformat() if next_test else "-",
+        ))
+    return table
+
+
+def _percent(value: float | None) -> str:
+    return "-" if value is None else f"{value:.1f}"

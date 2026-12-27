@@ -1,0 +1,859 @@
++++
+id = "h-25"
+category = "changed signature with all callers"
+kind = "refactor"
+size = "large"
+repo = "h_shared"
+request = """
+I would like to evaluate why seeds leave the house, but `Journal.withdraw` only takes a free text as the reason, and everybody phrases it differently. From now on it should be called like this:
+
+    withdraw(number, seeds, *, kind, day, reason="")
+
+`kind` is one of `request`, `test`, `duplicate` and `discard`. It has to be given; any other word is a `ValueError`, and nothing is booked then. Every entry of the journal gets the additional field `kind`, the field `reason` stays. All places in the program that take seeds out must use the kind that fits and keep the reason they write today.
+
+`deposit` is called as before; its entries have the kind `intake`. The kind must of course still be there after saving and opening again. The lines in the journal files that we have today do not know a kind: entries read from them get the kind `other`.
+"""
+scope = ["seedbank/store/journal.py", "seedbank/app.py", "seedbank/viability/germination.py", "seedbank/requests/dispatch.py", "seedbank/exchange/duplicates.py", "docs/data-formats.md", "docs/architecture.md", "tests/test_journal.py", "tests/test_requests.py", "tests/test_exchange.py", "tests/test_viability.py"]
+relevant = ["seedbank/store/journal.py", "seedbank/app.py", "seedbank/viability/germination.py", "seedbank/requests/dispatch.py", "seedbank/exchange/duplicates.py"]
+partial_fails = ["R6"]
+
+[[requirement]]
+id = "R1"
+quote = 'withdraw(number, seeds, *, kind, day, reason="")'
+
+[[requirement]]
+id = "R2"
+quote = "any other word is a `ValueError`, and nothing is booked then"
+
+[[requirement]]
+id = "R3"
+quote = "All places in the program that take seeds out must use the kind that fits and keep the reason they write today."
+
+[[requirement]]
+id = "R4"
+quote = "`deposit` is called as before; its entries have the kind `intake`."
+
+[[requirement]]
+id = "R5"
+quote = "The kind must of course still be there after saving and opening again."
+
+[[requirement]]
+id = "R6"
+quote = "entries read from them get the kind `other`"
++++
+=== hidden/test_accept.py
+import json
+from datetime import date
+
+import pytest
+
+from seedbank.app import SeedBank
+from seedbank.exchange.duplicates import send_duplicate
+from seedbank.requests.model import RequestItem, Requester, SeedRequest
+
+OAT = "OST-2021-00001"
+DAY = date(2022, 3, 1)
+
+
+@pytest.fixture
+def bank():
+    b = SeedBank()
+    b.receive("Avena strigosa", 4000, collected=date(2021, 8, 14), day=date(2021, 9, 1), place="K1-01")
+    return b
+
+
+def last(bank):
+    return list(bank.journal.entries())[-1]
+
+
+def busy(bank):
+    """One of everything."""
+    request = SeedRequest("R-118", Requester("Institute"), (RequestItem(OAT, 100),), DAY)
+    bank.approve(request)
+    bank.send(request, DAY)
+    bank.record_test(OAT, 45, DAY)
+    send_duplicate(bank, OAT, "NRD", DAY)
+    bank.discard(OAT, 10, DAY, "mould")
+
+
+def test_r1_call(bank):
+    entry = bank.journal.withdraw(OAT, 5, kind="discard", day=DAY)
+    assert (entry.day, entry.number, entry.seeds, entry.kind, entry.reason) == (DAY, OAT, -5, "discard", "")
+    bank.journal.withdraw(OAT, 5, kind="test", day=DAY, reason="sown twice")
+    assert (last(bank).kind, last(bank).reason) == ("test", "sown twice")
+    assert bank.catalog.get(OAT).seeds == 3990
+
+
+def test_r1_kind_and_day_are_needed_by_name(bank):
+    for args, more in (((OAT, 5), {"day": DAY}), ((OAT, 5), {"kind": "test"}), ((OAT, 5, "test", DAY), {})):
+        with pytest.raises(TypeError):
+            bank.journal.withdraw(*args, **more)
+    assert bank.catalog.get(OAT).seeds == 4000
+
+
+@pytest.mark.parametrize("kind", ["gift", "", "Request", "intake", "other"])
+def test_r2_other_kinds(bank, kind):
+    with pytest.raises(ValueError):
+        bank.journal.withdraw(OAT, 5, kind=kind, day=DAY)
+    assert bank.catalog.get(OAT).seeds == 4000 and len(list(bank.journal.entries())) == 1
+
+
+def test_r3_all_places(bank):
+    busy(bank)
+    assert [(e.kind, e.reason, e.seeds) for e in bank.journal.entries()][1:] == [
+        ("request", "request R-118", -100),
+        ("test", "germination test", -50),
+        ("duplicate", "duplicate for NRD", -300),
+        ("discard", "discarded: mould", -10),
+    ]
+
+
+def test_r4_deposit(bank):
+    bank.journal.deposit(OAT, 7, "found behind the shelf", DAY)
+    assert [(e.kind, e.reason, e.seeds) for e in bank.journal.entries()] == [("intake", "delivery", 4000), ("intake", "found behind the shelf", 7)]
+
+
+def test_r5_files(bank, tmp_path):
+    busy(bank)
+    bank.save(tmp_path)
+    again = SeedBank.open(tmp_path)
+    assert [e.kind for e in again.journal.entries()] == ["intake", "request", "test", "duplicate", "discard"]
+    assert list(again.journal.entries()) == list(bank.journal.entries())
+
+
+def test_r6_old_files(bank, tmp_path):
+    bank.save(tmp_path)
+    old = [
+        {"day": "2021-09-01", "number": OAT, "seeds": 4000, "reason": "delivery"},
+        {"day": "2021-10-01", "number": OAT, "seeds": -50, "reason": "germination test"},
+    ]
+    (tmp_path / "journal.jsonl").write_text("".join(json.dumps(item) + "\n" for item in old))
+    again = SeedBank.open(tmp_path)
+    again.discard(OAT, 1, DAY, "mould")
+    again.save(tmp_path)
+    for bank in (again, SeedBank.open(tmp_path)):
+        assert [(e.kind, e.reason) for e in bank.journal.entries()] == [("other", "delivery"), ("other", "germination test"), ("discard", "discarded: mould")]
+=== solution/seedbank/store/journal.py
+"""The journal: every seed that came in or went out, with the reason. It keeps the stock in the catalogue in step."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from dataclasses import dataclass, replace
+from datetime import date
+from pathlib import Path
+
+from ..errors import NotEnoughSeeds
+from .catalog import Catalog
+
+
+KINDS = ("request", "test", "duplicate", "discard")
+"""Why seeds can leave the house."""
+
+INTAKE = "intake"
+UNKNOWN = "other"  # entries from the time before there were kinds
+
+
+@dataclass(frozen=True)
+class Entry:
+    day: date
+    number: str
+    seeds: int  # negative: went out
+    reason: str
+    kind: str = UNKNOWN
+
+
+class Journal:
+    def __init__(self, catalog: Catalog) -> None:
+        self._catalog = catalog
+        self._entries: list[Entry] = []
+
+    def deposit(self, number: str, seeds: int, reason: str, day: date) -> Entry:
+        """Seeds come in."""
+        return self._book(number, _positive(seeds), INTAKE, reason, day)
+
+    def withdraw(self, number: str, seeds: int, *, kind: str, day: date, reason: str = "") -> Entry:
+        """Seeds go out. More than there are is an error, and nothing is booked. ``kind`` is one of ``KINDS``."""
+        if kind not in KINDS:
+            raise ValueError(f"unknown kind of withdrawal {kind!r}")
+        present = self._catalog.get(number).seeds
+        if _positive(seeds) > present:
+            raise NotEnoughSeeds(number, seeds, present)
+        return self._book(number, -seeds, kind, reason, day)
+
+    def entries(self, number: str | None = None, since: date | None = None, until: date | None = None) -> Iterator[Entry]:
+        """Entries in the order in which they were made. ``since`` and ``until`` are both included."""
+        for entry in self._entries:
+            if number is not None and entry.number != number:
+                continue
+            if (since is None or entry.day >= since) and (until is None or entry.day <= until):
+                yield entry
+
+    def _book(self, number: str, change: int, kind: str, reason: str, day: date) -> Entry:
+        accession = self._catalog.get(number)
+        self._catalog.update(replace(accession, seeds=accession.seeds + change))
+        entry = Entry(day, accession.number, change, reason, kind)
+        self._entries.append(entry)
+        return entry
+
+    # -- file --------------------------------------------------------------------------------------------------------
+    def save(self, path: Path) -> None:
+        lines = [
+            json.dumps({"day": e.day.isoformat(), "number": e.number, "seeds": e.seeds, "kind": e.kind, "reason": e.reason}, ensure_ascii=False)
+            for e in self._entries
+        ]
+        path.write_text("".join(line + "\n" for line in lines), encoding="utf-8")
+
+    def load(self, path: Path) -> None:
+        """Reads the entries of a file. The catalogue already knows their effect and is left alone."""
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                item = json.loads(line)
+                self._entries.append(Entry(date.fromisoformat(item["day"]), item["number"], item["seeds"], item["reason"], item.get("kind", UNKNOWN)))
+
+
+def _positive(seeds: int) -> int:
+    if seeds <= 0:
+        raise ValueError("the number of seeds must be positive")
+    return seeds
+=== solution/seedbank/app.py
+"""The seed bank as one object: everything the other parts need, and the steps of daily work."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import date
+from pathlib import Path
+
+from . import settings as settings_module
+from .core import identifiers
+from .core.accession import Accession, GerminationTest
+from .core.amounts import grams_from_seeds
+from .core.taxa import SpeciesInfo, clean_name, info_for, load_species
+from .errors import RequestRefused, SeedBankError
+from .requests import allocation, dispatch, policy
+from .requests.model import SeedRequest
+from .storage import placement
+from .storage.chambers import Chamber, load_chambers
+from .store.catalog import Catalog
+from .store.journal import Journal
+from .viability import germination
+
+
+class SeedBank:
+    def __init__(self, settings: settings_module.Settings | None = None, catalog: Catalog | None = None) -> None:
+        self.settings = settings or settings_module.load()
+        self.catalog = catalog if catalog is not None else Catalog()
+        self.journal = Journal(self.catalog)
+        self.chambers: dict[str, Chamber] = load_chambers(settings_module.CONFIG / "chambers.json")
+        self.species: dict[str, SpeciesInfo] = load_species(settings_module.CONFIG / "species.json")
+
+    # -- files -------------------------------------------------------------------------------------------------------
+    @classmethod
+    def open(cls, folder: Path | str) -> SeedBank:
+        """The seed bank in a data folder. Missing files mean an empty catalogue and journal."""
+        folder = Path(folder)
+        settings = settings_module.load(folder / "settings.toml")
+        catalog = Catalog.load(folder / "catalog.json") if (folder / "catalog.json").exists() else Catalog()
+        bank = cls(settings, catalog)
+        if (folder / "journal.jsonl").exists():
+            bank.journal.load(folder / "journal.jsonl")
+        return bank
+
+    def save(self, folder: Path | str) -> None:
+        folder = Path(folder)
+        folder.mkdir(parents=True, exist_ok=True)
+        self.catalog.save(folder / "catalog.json")
+        self.journal.save(folder / "journal.jsonl")
+
+    # -- questions ---------------------------------------------------------------------------------------------------
+    def info(self, accession: Accession) -> SpeciesInfo:
+        return info_for(self.species, accession.taxon)
+
+    def chamber_of(self, accession: Accession) -> Chamber | None:
+        """The chamber in which the accession lies; ``None`` if it has no place yet."""
+        if not accession.place:
+            return None
+        return self.chambers.get(placement.split_place(accession.place)[0])
+
+    def seeds_of(self, taxon: str) -> int:
+        """All seeds of a species, over all its accessions."""
+        return sum(a.seeds for a in self.catalog.by_taxon(clean_name(taxon)))
+
+    # -- daily work --------------------------------------------------------------------------------------------------
+    def receive(self, taxon: str, seeds: int, *, collected: date, day: date, origin: str = "", place: str | None = None) -> Accession:
+        """A new accession. Without ``place`` the seeds are put where there is room; an empty text leaves them without a place."""
+        if seeds <= 0:
+            raise SeedBankError("a delivery needs at least one seed")
+        taxon = clean_name(taxon)
+        number = identifiers.next_number(self.catalog.numbers(), self.settings.bank.prefix, day.year)
+        if place is None:
+            place = placement.choose_place(self, grams_from_seeds(seeds, info_for(self.species, taxon).thousand_seed_weight))
+        self.catalog.add(Accession(number, taxon, 0, collected, origin=origin.strip().upper(), place=place))
+        self.journal.deposit(number, seeds, "delivery", day)
+        return self.catalog.get(number)
+
+    def record_test(self, number: str, germinated: int, day: date) -> GerminationTest:
+        """The result of a germination test; the sown seeds leave the stock."""
+        return germination.record_test(self, number, germinated, day)
+
+    def set_status(self, number: str, status: str) -> None:
+        self.catalog.update(replace(self.catalog.get(number), status=status))
+
+    def discard(self, number: str, seeds: int, day: date, why: str) -> None:
+        """Seeds that are thrown away, for example because of mould."""
+        self.journal.withdraw(number, seeds, kind="discard", day=day, reason=f"discarded: {why}")
+
+    # -- seed requests -----------------------------------------------------------------------------------------------
+    def approve(self, request: SeedRequest) -> list[allocation.Allocation]:
+        """Checks the request, grants and reserves the seeds. Raises :class:`RequestRefused` if there are objections."""
+        if objections := policy.check(request, self):
+            request.state = "refused"
+            raise RequestRefused(request.id, objections)
+        request.allocations = allocation.allocate(request, self)
+        allocation.reserve(self, request.allocations)
+        request.state = "approved"
+        return request.allocations
+
+    def send(self, request: SeedRequest, day: date) -> list[dispatch.Packet]:
+        """Packs an approved request and books what goes out."""
+        return dispatch.dispatch(request, self, day)
+=== solution/seedbank/viability/germination.py
+"""Germination tests."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import date
+from typing import TYPE_CHECKING
+
+from ..core.accession import GerminationTest
+from ..errors import SeedBankError
+
+if TYPE_CHECKING:
+    from ..app import SeedBank
+
+
+def record_test(bank: SeedBank, number: str, germinated: int, day: date) -> GerminationTest:
+    """Books the sown seeds and notes the result. Small stocks are tested with what is there."""
+    accession = bank.catalog.get(number)
+    sown = min(bank.settings.viability.sample_size, accession.seeds)
+    if not 0 <= germinated <= sown:
+        raise SeedBankError(f"{germinated} of {sown} seeds cannot have germinated")
+    if day < accession.collected:
+        raise SeedBankError("the test is older than the seeds")
+    bank.journal.withdraw(number, sown, kind="test", day=day, reason="germination test")
+    test = GerminationTest(day, sown, germinated)
+    accession = bank.catalog.get(number)
+    bank.catalog.update(replace(accession, tests=(*accession.tests, test)))
+    return test
+
+
+def trend(tests: tuple[GerminationTest, ...]) -> float | None:
+    """Percentage points per year between the first and the last test; ``None`` with fewer than two different days."""
+    if len(tests) < 2:
+        return None
+    ordered = sorted(tests, key=lambda t: t.day)
+    days = (ordered[-1].day - ordered[0].day).days
+    if days == 0:
+        return None
+    return (ordered[-1].percent - ordered[0].percent) * 365.25 / days
+=== solution/seedbank/requests/dispatch.py
+"""Packing and sending an approved request."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date
+from typing import TYPE_CHECKING
+
+from ..core.amounts import describe
+from ..core.taxa import SpeciesInfo
+from ..errors import NotAllowed
+from .allocation import release
+from .model import SeedRequest
+
+if TYPE_CHECKING:
+    from ..app import SeedBank
+
+
+@dataclass(frozen=True)
+class Packet:
+    number: str
+    taxon: str
+    seeds: int
+    text: str  # what is printed on the packet
+
+
+def pack(number: str, taxon: str, seeds: int, info: SpeciesInfo) -> Packet:
+    lines = [number, taxon]
+    if info.common:
+        lines.append(f"({info.common})")
+    lines.append(describe(seeds, info.thousand_seed_weight))
+    return Packet(number, taxon, seeds, "\n".join(lines))
+
+
+def dispatch(request: SeedRequest, bank: SeedBank, day: date) -> list[Packet]:
+    """Packs every granted accession, books it as withdrawn and lifts the reservation. Accessions of which nothing was
+    granted get no packet."""
+    if request.state != "approved":
+        raise NotAllowed(f"request {request.id} is {request.state}, not approved")
+    packets = []
+    for a in request.allocations:
+        if a.granted == 0:
+            continue
+        accession = bank.catalog.get(a.number)
+        packets.append(pack(a.number, accession.taxon, a.granted, bank.info(accession)))
+        bank.journal.withdraw(a.number, a.granted, kind="request", day=day, reason=f"request {request.id}")
+        release(bank, a)
+    request.state = "sent"
+    return packets
+=== solution/seedbank/exchange/duplicates.py
+"""Safety duplicates: a part of every accession is kept at a partner seed bank."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import date
+from typing import TYPE_CHECKING
+
+from ..core.accession import Accession
+from ..core.amounts import free_seeds
+from ..errors import NotAllowed, SeedBankError
+from . import passport
+
+if TYPE_CHECKING:
+    from ..app import SeedBank
+
+
+def plan(bank: SeedBank, site: str) -> list[str]:
+    """The accessions that can be sent to ``site`` now: not there yet, and with enough seeds to spare."""
+    _check_site(bank, site)
+    return [a.number for a in bank.catalog if site not in a.duplicates and _obstacle(bank, a) is None]
+
+
+def send_duplicate(bank: SeedBank, number: str, site: str, day: date) -> str:
+    """Books a duplicate as sent and returns the passport that travels with it."""
+    _check_site(bank, site)
+    accession = bank.catalog.get(number)
+    if site in accession.duplicates:
+        raise NotAllowed(f"{accession.number} has a duplicate at {site} already")
+    if obstacle := _obstacle(bank, accession):
+        raise NotAllowed(f"{accession.number} {obstacle}")
+    bank.journal.withdraw(accession.number, bank.settings.duplicates.seeds, kind="duplicate", day=day, reason=f"duplicate for {site}")
+    accession = bank.catalog.get(number)
+    bank.catalog.update(replace(accession, duplicates=(*accession.duplicates, site)))
+    return passport.write(bank, [accession.number])
+
+
+def _obstacle(bank: SeedBank, accession: Accession) -> str | None:
+    """Why no seeds of the accession can be sent to a partner."""
+    if accession.status == "quarantine":
+        return "is in quarantine"
+    if free_seeds(accession) < bank.settings.duplicates.seeds:
+        return "has too few seeds"
+    return None
+
+
+def _check_site(bank: SeedBank, site: str) -> None:
+    if site not in bank.settings.duplicates.sites:
+        raise SeedBankError(f"{site!r} is no partner site")
+=== solution/docs/data-formats.md
+# Data formats
+
+## catalog.json
+
+    {"version": 3, "accessions": [{"number": "OST-2021-00003", "taxon": "Avena strigosa", "seeds": 3800, ...}]}
+
+Older versions are brought up to date by `seedbank/store/migrations.py` while reading:
+
+| Version | Until | What was different |
+|---|---|---|
+| 1 | 2016 | genus and species in two fields, amount in `count` |
+| 2 | 2020 | places written as `K1/3` |
+| 3 | today | |
+
+Fields with their default value may be missing.
+
+## journal.jsonl
+
+One JSON object in every line, oldest first:
+
+    {"day": "2024-02-01", "number": "OST-2021-00003", "seeds": -200, "kind": "request", "reason": "request R-118"}
+
+`seeds` is negative for seeds that went out. `kind` is `intake`, `request`, `test`, `duplicate` or `discard`; it is missing in lines
+from before version 3.5 and counts as `other` then. Lines are never changed afterwards.
+
+## Deliveries (CSV)
+
+Collectors send a CSV file with the columns `taxon`, `collected`, `origin` and one of `seeds` or `grams`. Decimal commas are
+accepted. A line with a mistake is reported with its number and skipped, the others are taken.
+
+## Passport files
+
+The exchange format between seed banks: blocks of `FIELD: value` lines, one block for every accession, blocks separated by an
+empty line. Fields: `NUMBER`, `TAXON`, `ORIGIN`, `COLLECTED`, `SEEDS`, `LASTTEST`, `NEXTTEST`, `HOLDER`. A field without a value
+is left out.
+=== partial/seedbank/store/journal.py
+"""The journal: every seed that came in or went out, with the reason. It keeps the stock in the catalogue in step."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from dataclasses import dataclass, replace
+from datetime import date
+from pathlib import Path
+
+from ..errors import NotEnoughSeeds
+from .catalog import Catalog
+
+
+KINDS = ("request", "test", "duplicate", "discard")
+"""Why seeds can leave the house."""
+
+INTAKE = "intake"
+UNKNOWN = "other"  # entries from the time before there were kinds
+
+
+@dataclass(frozen=True)
+class Entry:
+    day: date
+    number: str
+    seeds: int  # negative: went out
+    reason: str
+    kind: str = UNKNOWN
+
+
+class Journal:
+    def __init__(self, catalog: Catalog) -> None:
+        self._catalog = catalog
+        self._entries: list[Entry] = []
+
+    def deposit(self, number: str, seeds: int, reason: str, day: date) -> Entry:
+        """Seeds come in."""
+        return self._book(number, _positive(seeds), INTAKE, reason, day)
+
+    def withdraw(self, number: str, seeds: int, *, kind: str, day: date, reason: str = "") -> Entry:
+        """Seeds go out. More than there are is an error, and nothing is booked. ``kind`` is one of ``KINDS``."""
+        if kind not in KINDS:
+            raise ValueError(f"unknown kind of withdrawal {kind!r}")
+        present = self._catalog.get(number).seeds
+        if _positive(seeds) > present:
+            raise NotEnoughSeeds(number, seeds, present)
+        return self._book(number, -seeds, kind, reason, day)
+
+    def entries(self, number: str | None = None, since: date | None = None, until: date | None = None) -> Iterator[Entry]:
+        """Entries in the order in which they were made. ``since`` and ``until`` are both included."""
+        for entry in self._entries:
+            if number is not None and entry.number != number:
+                continue
+            if (since is None or entry.day >= since) and (until is None or entry.day <= until):
+                yield entry
+
+    def _book(self, number: str, change: int, kind: str, reason: str, day: date) -> Entry:
+        accession = self._catalog.get(number)
+        self._catalog.update(replace(accession, seeds=accession.seeds + change))
+        entry = Entry(day, accession.number, change, reason, kind)
+        self._entries.append(entry)
+        return entry
+
+    # -- file --------------------------------------------------------------------------------------------------------
+    def save(self, path: Path) -> None:
+        lines = [
+            json.dumps({"day": e.day.isoformat(), "number": e.number, "seeds": e.seeds, "kind": e.kind, "reason": e.reason}, ensure_ascii=False)
+            for e in self._entries
+        ]
+        path.write_text("".join(line + "\n" for line in lines), encoding="utf-8")
+
+    def load(self, path: Path) -> None:
+        """Reads the entries of a file. The catalogue already knows their effect and is left alone."""
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                item = json.loads(line)
+                self._entries.append(Entry(date.fromisoformat(item["day"]), item["number"], item["seeds"], item["reason"], item["kind"]))
+
+
+def _positive(seeds: int) -> int:
+    if seeds <= 0:
+        raise ValueError("the number of seeds must be positive")
+    return seeds
+=== partial/seedbank/app.py
+"""The seed bank as one object: everything the other parts need, and the steps of daily work."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import date
+from pathlib import Path
+
+from . import settings as settings_module
+from .core import identifiers
+from .core.accession import Accession, GerminationTest
+from .core.amounts import grams_from_seeds
+from .core.taxa import SpeciesInfo, clean_name, info_for, load_species
+from .errors import RequestRefused, SeedBankError
+from .requests import allocation, dispatch, policy
+from .requests.model import SeedRequest
+from .storage import placement
+from .storage.chambers import Chamber, load_chambers
+from .store.catalog import Catalog
+from .store.journal import Journal
+from .viability import germination
+
+
+class SeedBank:
+    def __init__(self, settings: settings_module.Settings | None = None, catalog: Catalog | None = None) -> None:
+        self.settings = settings or settings_module.load()
+        self.catalog = catalog if catalog is not None else Catalog()
+        self.journal = Journal(self.catalog)
+        self.chambers: dict[str, Chamber] = load_chambers(settings_module.CONFIG / "chambers.json")
+        self.species: dict[str, SpeciesInfo] = load_species(settings_module.CONFIG / "species.json")
+
+    # -- files -------------------------------------------------------------------------------------------------------
+    @classmethod
+    def open(cls, folder: Path | str) -> SeedBank:
+        """The seed bank in a data folder. Missing files mean an empty catalogue and journal."""
+        folder = Path(folder)
+        settings = settings_module.load(folder / "settings.toml")
+        catalog = Catalog.load(folder / "catalog.json") if (folder / "catalog.json").exists() else Catalog()
+        bank = cls(settings, catalog)
+        if (folder / "journal.jsonl").exists():
+            bank.journal.load(folder / "journal.jsonl")
+        return bank
+
+    def save(self, folder: Path | str) -> None:
+        folder = Path(folder)
+        folder.mkdir(parents=True, exist_ok=True)
+        self.catalog.save(folder / "catalog.json")
+        self.journal.save(folder / "journal.jsonl")
+
+    # -- questions ---------------------------------------------------------------------------------------------------
+    def info(self, accession: Accession) -> SpeciesInfo:
+        return info_for(self.species, accession.taxon)
+
+    def chamber_of(self, accession: Accession) -> Chamber | None:
+        """The chamber in which the accession lies; ``None`` if it has no place yet."""
+        if not accession.place:
+            return None
+        return self.chambers.get(placement.split_place(accession.place)[0])
+
+    def seeds_of(self, taxon: str) -> int:
+        """All seeds of a species, over all its accessions."""
+        return sum(a.seeds for a in self.catalog.by_taxon(clean_name(taxon)))
+
+    # -- daily work --------------------------------------------------------------------------------------------------
+    def receive(self, taxon: str, seeds: int, *, collected: date, day: date, origin: str = "", place: str | None = None) -> Accession:
+        """A new accession. Without ``place`` the seeds are put where there is room; an empty text leaves them without a place."""
+        if seeds <= 0:
+            raise SeedBankError("a delivery needs at least one seed")
+        taxon = clean_name(taxon)
+        number = identifiers.next_number(self.catalog.numbers(), self.settings.bank.prefix, day.year)
+        if place is None:
+            place = placement.choose_place(self, grams_from_seeds(seeds, info_for(self.species, taxon).thousand_seed_weight))
+        self.catalog.add(Accession(number, taxon, 0, collected, origin=origin.strip().upper(), place=place))
+        self.journal.deposit(number, seeds, "delivery", day)
+        return self.catalog.get(number)
+
+    def record_test(self, number: str, germinated: int, day: date) -> GerminationTest:
+        """The result of a germination test; the sown seeds leave the stock."""
+        return germination.record_test(self, number, germinated, day)
+
+    def set_status(self, number: str, status: str) -> None:
+        self.catalog.update(replace(self.catalog.get(number), status=status))
+
+    def discard(self, number: str, seeds: int, day: date, why: str) -> None:
+        """Seeds that are thrown away, for example because of mould."""
+        self.journal.withdraw(number, seeds, kind="discard", day=day, reason=f"discarded: {why}")
+
+    # -- seed requests -----------------------------------------------------------------------------------------------
+    def approve(self, request: SeedRequest) -> list[allocation.Allocation]:
+        """Checks the request, grants and reserves the seeds. Raises :class:`RequestRefused` if there are objections."""
+        if objections := policy.check(request, self):
+            request.state = "refused"
+            raise RequestRefused(request.id, objections)
+        request.allocations = allocation.allocate(request, self)
+        allocation.reserve(self, request.allocations)
+        request.state = "approved"
+        return request.allocations
+
+    def send(self, request: SeedRequest, day: date) -> list[dispatch.Packet]:
+        """Packs an approved request and books what goes out."""
+        return dispatch.dispatch(request, self, day)
+=== partial/seedbank/viability/germination.py
+"""Germination tests."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import date
+from typing import TYPE_CHECKING
+
+from ..core.accession import GerminationTest
+from ..errors import SeedBankError
+
+if TYPE_CHECKING:
+    from ..app import SeedBank
+
+
+def record_test(bank: SeedBank, number: str, germinated: int, day: date) -> GerminationTest:
+    """Books the sown seeds and notes the result. Small stocks are tested with what is there."""
+    accession = bank.catalog.get(number)
+    sown = min(bank.settings.viability.sample_size, accession.seeds)
+    if not 0 <= germinated <= sown:
+        raise SeedBankError(f"{germinated} of {sown} seeds cannot have germinated")
+    if day < accession.collected:
+        raise SeedBankError("the test is older than the seeds")
+    bank.journal.withdraw(number, sown, kind="test", day=day, reason="germination test")
+    test = GerminationTest(day, sown, germinated)
+    accession = bank.catalog.get(number)
+    bank.catalog.update(replace(accession, tests=(*accession.tests, test)))
+    return test
+
+
+def trend(tests: tuple[GerminationTest, ...]) -> float | None:
+    """Percentage points per year between the first and the last test; ``None`` with fewer than two different days."""
+    if len(tests) < 2:
+        return None
+    ordered = sorted(tests, key=lambda t: t.day)
+    days = (ordered[-1].day - ordered[0].day).days
+    if days == 0:
+        return None
+    return (ordered[-1].percent - ordered[0].percent) * 365.25 / days
+=== partial/seedbank/requests/dispatch.py
+"""Packing and sending an approved request."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date
+from typing import TYPE_CHECKING
+
+from ..core.amounts import describe
+from ..core.taxa import SpeciesInfo
+from ..errors import NotAllowed
+from .allocation import release
+from .model import SeedRequest
+
+if TYPE_CHECKING:
+    from ..app import SeedBank
+
+
+@dataclass(frozen=True)
+class Packet:
+    number: str
+    taxon: str
+    seeds: int
+    text: str  # what is printed on the packet
+
+
+def pack(number: str, taxon: str, seeds: int, info: SpeciesInfo) -> Packet:
+    lines = [number, taxon]
+    if info.common:
+        lines.append(f"({info.common})")
+    lines.append(describe(seeds, info.thousand_seed_weight))
+    return Packet(number, taxon, seeds, "\n".join(lines))
+
+
+def dispatch(request: SeedRequest, bank: SeedBank, day: date) -> list[Packet]:
+    """Packs every granted accession, books it as withdrawn and lifts the reservation. Accessions of which nothing was
+    granted get no packet."""
+    if request.state != "approved":
+        raise NotAllowed(f"request {request.id} is {request.state}, not approved")
+    packets = []
+    for a in request.allocations:
+        if a.granted == 0:
+            continue
+        accession = bank.catalog.get(a.number)
+        packets.append(pack(a.number, accession.taxon, a.granted, bank.info(accession)))
+        bank.journal.withdraw(a.number, a.granted, kind="request", day=day, reason=f"request {request.id}")
+        release(bank, a)
+    request.state = "sent"
+    return packets
+=== partial/seedbank/exchange/duplicates.py
+"""Safety duplicates: a part of every accession is kept at a partner seed bank."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import date
+from typing import TYPE_CHECKING
+
+from ..core.accession import Accession
+from ..core.amounts import free_seeds
+from ..errors import NotAllowed, SeedBankError
+from . import passport
+
+if TYPE_CHECKING:
+    from ..app import SeedBank
+
+
+def plan(bank: SeedBank, site: str) -> list[str]:
+    """The accessions that can be sent to ``site`` now: not there yet, and with enough seeds to spare."""
+    _check_site(bank, site)
+    return [a.number for a in bank.catalog if site not in a.duplicates and _obstacle(bank, a) is None]
+
+
+def send_duplicate(bank: SeedBank, number: str, site: str, day: date) -> str:
+    """Books a duplicate as sent and returns the passport that travels with it."""
+    _check_site(bank, site)
+    accession = bank.catalog.get(number)
+    if site in accession.duplicates:
+        raise NotAllowed(f"{accession.number} has a duplicate at {site} already")
+    if obstacle := _obstacle(bank, accession):
+        raise NotAllowed(f"{accession.number} {obstacle}")
+    bank.journal.withdraw(accession.number, bank.settings.duplicates.seeds, kind="duplicate", day=day, reason=f"duplicate for {site}")
+    accession = bank.catalog.get(number)
+    bank.catalog.update(replace(accession, duplicates=(*accession.duplicates, site)))
+    return passport.write(bank, [accession.number])
+
+
+def _obstacle(bank: SeedBank, accession: Accession) -> str | None:
+    """Why no seeds of the accession can be sent to a partner."""
+    if accession.status == "quarantine":
+        return "is in quarantine"
+    if free_seeds(accession) < bank.settings.duplicates.seeds:
+        return "has too few seeds"
+    return None
+
+
+def _check_site(bank: SeedBank, site: str) -> None:
+    if site not in bank.settings.duplicates.sites:
+        raise SeedBankError(f"{site!r} is no partner site")
+=== partial/docs/data-formats.md
+# Data formats
+
+## catalog.json
+
+    {"version": 3, "accessions": [{"number": "OST-2021-00003", "taxon": "Avena strigosa", "seeds": 3800, ...}]}
+
+Older versions are brought up to date by `seedbank/store/migrations.py` while reading:
+
+| Version | Until | What was different |
+|---|---|---|
+| 1 | 2016 | genus and species in two fields, amount in `count` |
+| 2 | 2020 | places written as `K1/3` |
+| 3 | today | |
+
+Fields with their default value may be missing.
+
+## journal.jsonl
+
+One JSON object in every line, oldest first:
+
+    {"day": "2024-02-01", "number": "OST-2021-00003", "seeds": -200, "kind": "request", "reason": "request R-118"}
+
+`seeds` is negative for seeds that went out. `kind` is `intake`, `request`, `test`, `duplicate` or `discard`; it is missing in lines
+from before version 3.5 and counts as `other` then. Lines are never changed afterwards.
+
+## Deliveries (CSV)
+
+Collectors send a CSV file with the columns `taxon`, `collected`, `origin` and one of `seeds` or `grams`. Decimal commas are
+accepted. A line with a mistake is reported with its number and skipped, the others are taken.
+
+## Passport files
+
+The exchange format between seed banks: blocks of `FIELD: value` lines, one block for every accession, blocks separated by an
+empty line. Fields: `NUMBER`, `TAXON`, `ORIGIN`, `COLLECTED`, `SEEDS`, `LASTTEST`, `NEXTTEST`, `HOLDER`. A field without a value
+is left out.

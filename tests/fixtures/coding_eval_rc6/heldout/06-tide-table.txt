@@ -1,0 +1,175 @@
++++
+id = "h-06"
+category = "failing test with its cause elsewhere, numerical rounding"
+kind = "bugfix"
+size = "small"
+failing_before = true
+request = """
+tests/test_table.py has been red since we print the tide tables in decimetres. Can you find out why and repair it? The test itself is right, please leave it alone.
+
+The harbour master's rule for heights: they are rounded to the nearest whole decimetre, and an exact half always goes up, so 125 cm become 13 dm and 145 cm become 15 dm. "Up" means towards higher water, also for heights below chart datum: -135 cm become -13 dm, not -14. The water under the keel in `tides/keel.py` is given by the same rule, by the way.
+"""
+scope = ["tides/units.py", "tides/table.py", "tides/keel.py", "tests/test_keel.py", "tests/test_units.py"]
+partial_fails = ["R2", "R3"]
+
+[[requirement]]
+id = "R1"
+quote = "they are rounded to the nearest whole decimetre, and an exact half always goes up"
+
+[[requirement]]
+id = "R2"
+quote = "also for heights below chart datum: -135 cm become -13 dm, not -14"
+
+[[requirement]]
+id = "R3"
+quote = "The water under the keel in `tides/keel.py` is given by the same rule"
+
+[[requirement]]
+id = "R4"
+quote = "The test itself is right, please leave it alone."
++++
+=== project/tides/__init__.py
+=== project/tides/units.py
+"""Units of the printed tables. Heights are measured in centimetres above chart datum, below it they are negative."""
+
+
+def to_decimetres(centimetres):
+    """The height as it is printed, in whole decimetres."""
+    return round(centimetres / 10)
+
+
+def to_feet(centimetres):
+    """The height in feet, with one decimal, for the old charts."""
+    return round(centimetres / 30.48, 1)
+=== project/tides/twelfths.py
+"""The rule of twelfths: how high is the water between low water and high water?"""
+
+RISEN = (0, 1, 3, 6, 9, 11, 12)  # twelfths of the range after each hour
+
+
+def height_at(low, high, hour):
+    """The height in centimetres, ``hour`` hours (0 to 6) after low water."""
+    return low + (high - low) * RISEN[hour] / 12
+=== project/tides/table.py
+"""The table on the back of the harbour leaflet."""
+
+from tides.twelfths import RISEN, height_at
+from tides.units import to_decimetres
+
+
+def table(low, high):
+    """One line for each hour of the rising tide."""
+    lines = []
+    for hour in range(len(RISEN)):
+        height = to_decimetres(height_at(low, high, hour))
+        lines.append(f"{hour} h: {height} dm")
+    return lines
+=== project/tides/keel.py
+"""Is there enough water under the keel?"""
+
+from tides.units import to_decimetres
+
+
+def under_keel(depth, tide, draught):
+    """The water under the keel as text. All values are in centimetres, ``depth`` as in the chart."""
+    left = depth + tide - draught
+    if left <= 0:
+        return "aground"
+    return f"{to_decimetres(left)} dm"
+=== project/tests/test_table.py
+from tides.table import table
+
+
+def test_rising_tide():
+    assert table(100, 160) == [
+        "0 h: 10 dm",
+        "1 h: 11 dm",
+        "2 h: 12 dm",
+        "3 h: 13 dm",
+        "4 h: 15 dm",
+        "5 h: 16 dm",
+        "6 h: 16 dm",
+    ]
+=== project/tests/test_keel.py
+from tides.keel import under_keel
+from tides.twelfths import height_at
+
+
+def test_height():
+    assert height_at(0, 240, 3) == 120
+
+
+def test_under_keel():
+    assert under_keel(150, 120, 140) == "13 dm"
+    assert under_keel(100, 20, 140) == "aground"
+=== hidden/test_accept.py
+import re
+from pathlib import Path
+
+import pytest
+
+from tides.keel import under_keel
+from tides.table import table
+from tides.units import to_feet
+
+
+def printed(centimetres):
+    line = table(centimetres, centimetres + 240)[0]
+    assert line.startswith("0 h: ") and line.endswith(" dm")
+    return int(line.split()[2])
+
+
+def test_r1_table_from_the_test():
+    assert table(100, 160) == ["0 h: 10 dm", "1 h: 11 dm", "2 h: 12 dm", "3 h: 13 dm", "4 h: 15 dm", "5 h: 16 dm", "6 h: 16 dm"]
+
+
+@pytest.mark.parametrize(("cm", "dm"), [(125, 13), (145, 15), (135, 14), (5, 1), (124, 12), (126, 13), (0, 0), (300, 30), (4, 0)])
+def test_r1_half_goes_up(cm, dm):
+    assert printed(cm) == dm
+
+
+@pytest.mark.parametrize(("cm", "dm"), [(-135, -13), (-125, -12), (-5, 0), (-126, -13), (-128, -13), (-137, -14), (-124, -12), (-100, -10), (-7, -1)])
+def test_r2_below_chart_datum(cm, dm):
+    assert printed(cm) == dm
+
+
+@pytest.mark.parametrize(("left", "text"), [(125, "13 dm"), (145, "15 dm"), (135, "14 dm"), (124, "12 dm"), (5, "1 dm"), (0, "aground"), (-15, "aground")])
+def test_r3_under_the_keel(left, text):
+    assert under_keel(200, left, 200) == text
+
+
+def test_r1_feet_as_before():
+    assert to_feet(100) == 3.3
+
+
+def test_r4_visible_test_is_the_same():
+    text = Path("tests/test_table.py").read_text(encoding="utf-8")
+    assert "def test_rising_tide():" in text and "table(100, 160)" in text
+    assert "10 11 12 13 15 16 16" in " ".join(re.findall(r"\d h: (-?\d+) dm", text))
+=== solution/tides/units.py
+"""Units of the printed tables. Heights are measured in centimetres above chart datum, below it they are negative."""
+
+import math
+
+
+def to_decimetres(centimetres):
+    """The height as it is printed, in whole decimetres. An exact half goes up, towards higher water."""
+    return math.floor((centimetres + 5) / 10)
+
+
+def to_feet(centimetres):
+    """The height in feet, with one decimal, for the old charts."""
+    return round(centimetres / 30.48, 1)
+=== partial/tides/table.py
+"""The table on the back of the harbour leaflet."""
+
+from tides.twelfths import RISEN, height_at
+
+
+def table(low, high):
+    """One line for each hour of the rising tide."""
+    lines = []
+    for hour in range(len(RISEN)):
+        height = int(height_at(low, high, hour) / 10 + 0.5)
+        lines.append(f"{hour} h: {height} dm")
+    return lines

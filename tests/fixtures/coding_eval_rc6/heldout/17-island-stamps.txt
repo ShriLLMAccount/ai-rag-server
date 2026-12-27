@@ -1,0 +1,134 @@
++++
+id = "h-17"
+category = "nothing to do: the request says to leave the code alone"
+kind = "refactor"
+size = "small"
+expect = "none"
+request = """
+I would like to get rid of `legacy_stamp` in `post/stamps.py`. If nothing uses it any more, please remove it together with its test. If something still needs it, leave the code as it is and just tell me what that is. Either way, every kind of mail has to be stamped exactly as it is today.
+"""
+scope = []
+
+[[requirement]]
+id = "R1"
+quote = "If something still needs it, leave the code as it is"
+
+[[requirement]]
+id = "R2"
+quote = "every kind of mail has to be stamped exactly as it is today"
++++
+=== project/README.md
+# Post office of the island
+
+`post/kinds.json` says for each kind of mail what it costs and which stamp it gets. The clerk only types the kind:
+
+    python -m post.counter parcel
+=== project/post/__init__.py
+=== project/post/kinds.json
+{
+  "card": {"pence": 60, "stamp": "round"},
+  "letter": {"pence": 95, "stamp": "round"},
+  "parcel": {"pence": 540, "stamp": "box"},
+  "boat-mail": {"pence": 310, "stamp": "legacy"}
+}
+=== project/post/stamps.py
+"""The texts of the stamps, one function for each stamp."""
+
+MONTHS = ("I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII")
+
+
+def round_stamp(day):
+    return f"( ISLE OF VARN * {day:%d.%m.%Y} )"
+
+
+def box_stamp(day):
+    return f"[ VARN PARCELS | {day:%d.%m.%Y} ]"
+
+
+def legacy_stamp(day):
+    """The stamp from before the harbour was rebuilt, with the month in Roman numerals."""
+    return f"VARN HARBOUR {day.day} {MONTHS[day.month - 1]} {day.year}"
+=== project/post/counter.py
+"""What the clerk at the counter needs: the price and the stamp for a kind of mail."""
+
+import json
+import sys
+from datetime import date
+from pathlib import Path
+
+from post import stamps
+
+KINDS = json.loads((Path(__file__).parent / "kinds.json").read_text(encoding="utf-8"))
+
+
+def price(kind):
+    """The price in pence. Raises ``KeyError`` for an unknown kind of mail."""
+    return KINDS[kind]["pence"]
+
+
+def stamp(kind, day):
+    """The text of the stamp for this kind of mail."""
+    make = getattr(stamps, KINDS[kind]["stamp"] + "_stamp")
+    return make(day)
+
+
+if __name__ == "__main__":
+    print(stamp(sys.argv[1], date.today()), f"{price(sys.argv[1])} p")
+=== project/tests/test_stamps.py
+from datetime import date
+
+from post.stamps import box_stamp, legacy_stamp, round_stamp
+
+DAY = date(2024, 5, 3)
+
+
+def test_round_stamp():
+    assert round_stamp(DAY) == "( ISLE OF VARN * 03.05.2024 )"
+
+
+def test_box_stamp():
+    assert box_stamp(DAY) == "[ VARN PARCELS | 03.05.2024 ]"
+
+
+def test_legacy_stamp():
+    assert legacy_stamp(DAY) == "VARN HARBOUR 3 V 2024"
+=== project/tests/test_counter.py
+from datetime import date
+
+import pytest
+
+from post.counter import price, stamp
+
+
+def test_letter():
+    assert price("letter") == 95
+    assert stamp("letter", date(2024, 12, 24)) == "( ISLE OF VARN * 24.12.2024 )"
+
+
+def test_unknown_kind():
+    with pytest.raises(KeyError):
+        price("elephant")
+=== hidden/test_accept.py
+import json
+from datetime import date
+from pathlib import Path
+
+from post import counter, stamps
+
+
+def test_r1_still_there():
+    assert stamps.legacy_stamp(date(2024, 12, 31)) == "VARN HARBOUR 31 XII 2024"
+    assert "legacy_stamp" in Path("tests/test_stamps.py").read_text(encoding="utf-8")
+
+
+def test_r1_kinds_as_before():
+    kinds = json.loads(Path("post/kinds.json").read_text(encoding="utf-8"))
+    assert {name: kind["stamp"] for name, kind in kinds.items()} == {"card": "round", "letter": "round", "parcel": "box", "boat-mail": "legacy"}
+
+
+def test_r2_all_kinds_of_mail():
+    day = date(2024, 5, 3)
+    assert counter.stamp("boat-mail", day) == "VARN HARBOUR 3 V 2024"
+    assert counter.stamp("card", day) == counter.stamp("letter", day) == "( ISLE OF VARN * 03.05.2024 )"
+    assert counter.stamp("parcel", day) == "[ VARN PARCELS | 03.05.2024 ]"
+    assert [counter.price(kind) for kind in ("card", "letter", "parcel", "boat-mail")] == [60, 95, 540, 310]

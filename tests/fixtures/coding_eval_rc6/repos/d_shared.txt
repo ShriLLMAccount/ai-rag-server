@@ -1,0 +1,1657 @@
+=== README.md
+# Tree register
+
+The parks department of Larkhaven looks after about 31,000 trees along streets and in parks. This program knows where they are, when somebody has to look at them again, and what was found the last time.
+
+## Commands
+
+    python -m treereg.cli import trees.csv        read trees from a CSV file
+    python -m treereg.cli inspect 118 --by Noor --defect cavity --defect deadwood
+    python -m treereg.cli due HAR                 trees of a district that have to be inspected
+    python -m treereg.cli report HAR              summary of a district
+    python -m treereg.cli watering                water for young trees in the next 14 days
+
+`--database FILE` in front of the command chooses the database, `--today YYYY-MM-DD` pretends that it is another day.
+
+## Where is what?
+
+| Folder | |
+|---|---|
+| `config/` | settings, species and districts |
+| `treereg/model/` | trees, inspections, work orders, species |
+| `treereg/rules/` | what the law and our own guidelines say: protection, risk, intervals, felling |
+| `treereg/storage/` | SQLite |
+| `treereg/exchange/` | files for other programs |
+| `treereg/services/` | what the staff does every day |
+| `treereg/reports/` | texts for people |
+
+The rules are explained in [docs/inspections.md](docs/inspections.md) and [docs/protection.md](docs/protection.md), the files in [docs/files.md](docs/files.md).
+
+Tests: `python -m pytest tests`
+=== pyproject.toml
+[project]
+name = "treereg"
+version = "4.2.0"
+description = "Tree register of the parks department of Larkhaven"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.scripts]
+treereg = "treereg.cli:main"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+=== config/districts.ini
+; Districts of the city: code, name, and the depot that sends the crews
+
+[HAR]
+name = Harbour
+depot = Quayside
+
+[OLD]
+name = Old Town
+depot = Quayside
+
+[MIL]
+name = Millfields
+depot = Beacon Hill
+
+[UNI]
+name = University
+depot = Beacon Hill
+=== config/settings.toml
+# Settings of the tree register. treereg/settings.py reads this file and checks the values.
+
+[register]
+city = "Larkhaven"
+database = "trees.db"
+
+# Months until the next inspection, by risk class (see docs/inspections.md)
+[inspection]
+A = 24
+B = 12
+C = 6
+D = 3
+young = 36          # trees that are younger than young_years, whatever is in the table above for class A and B
+young_years = 10
+
+[watering]
+years = 3           # after planting
+litres = 80         # for each tree and visit
+every_days = 14
+first_month = 4
+last_month = 9
+
+# Days until a work order has to be finished, by risk class
+[orders]
+C = 60
+D = 7
+=== config/species.toml
+# Species that the department plants or looks after.
+# group: how fast the tree grows (slow, normal, fast). fruit: grown for its fruit, see docs/protection.md
+
+[[species]]
+name = "Acer platanoides"
+common = "Norway maple"
+group = "normal"
+
+[[species]]
+name = "Aesculus hippocastanum"
+common = "Horse chestnut"
+group = "normal"
+
+[[species]]
+name = "Betula pendula"
+common = "Silver birch"
+group = "fast"
+allergenic = true
+
+[[species]]
+name = "Ilex aquifolium"
+common = "Holly"
+group = "slow"
+
+[[species]]
+name = "Juglans regia"
+common = "Walnut"
+group = "slow"
+
+[[species]]
+name = "Malus domestica"
+common = "Apple"
+group = "normal"
+fruit = true
+
+[[species]]
+name = "Platanus × hispanica"
+common = "London plane"
+group = "fast"
+
+[[species]]
+name = "Prunus avium"
+common = "Wild cherry"
+group = "normal"
+fruit = true
+
+[[species]]
+name = "Quercus robur"
+common = "English oak"
+group = "slow"
+
+[[species]]
+name = "Salix alba"
+common = "White willow"
+group = "fast"
+
+[[species]]
+name = "Sorbus aucuparia"
+common = "Rowan"
+group = "normal"
+
+[[species]]
+name = "Taxus baccata"
+common = "Yew"
+group = "slow"
+
+[[species]]
+name = "Tilia cordata"
+common = "Small-leaved lime"
+group = "normal"
+=== docs/files.md
+# Files
+
+## Trees as CSV
+
+The first line has the names of the columns. The separator is a comma.
+
+| Column | | |
+|---|---|---|
+| `number` | needed | number on the badge of the tree |
+| `species` | needed | botanical name |
+| `street` | needed | |
+| `district` | needed | code from `config/districts.ini` |
+| `circumference` | needed | in cm |
+| `height` | | in m |
+| `planted` | | YYYY-MM-DD |
+| `felled` | | YYYY-MM-DD |
+| `risk` | | class A to D of the last inspection |
+| `lat`, `lon` | | position |
+
+Files from the time before 2020 have a column `grade` (1 to 5) instead of `risk`. It is translated: 1 is class A, 2 and 3 are B, 4 is C, 5 is D.
+
+The import stops at the first line that is wrong and says which one it was. Then no tree is stored.
+
+## GeoJSON for the city map
+
+`treereg.exchange.geojson.collection` makes one feature for each tree that has a position. Felled trees are left out. The properties are `number`, `species`, `common`, `diameter` (cm), `protected` and `risk`.
+=== docs/inspections.md
+# Inspections
+
+An inspector walks around the tree and notes the defects. Everything else follows from the defects.
+
+## Points
+
+| Defect | Points |
+|---|---|
+| `bark_damage` | 10 |
+| `deadwood` | 15 |
+| `leaning` | 20 |
+| `cavity` | 25 |
+| `fungus` | 35 |
+| `crack` | 40 |
+| `root_damage` | 45 |
+
+Each kind of defect counts once. For trees of 20 metres and more the sum is increased by a quarter, because more people are in danger if they fall. There are never more than 100 points.
+
+## Risk classes
+
+| Class | Points | Next inspection |
+|---|---|---|
+| A | 0 to 19 | after 24 months |
+| B | 20 to 49 | after 12 months |
+| C | 50 to 79 | after 6 months, and a work order that has to be finished within 60 days |
+| D | 80 to 100 | after 3 months, and a work order that has to be finished within 7 days |
+
+Trees that are younger than 10 years are inspected every 36 months as long as they are in class A or B. A tree that nobody has inspected yet is due immediately. The numbers are in `config/settings.toml`.
+
+If the day of the next inspection is a Saturday or a Sunday, it moves to the Monday after it.
+
+## The old grades
+
+Until 2020 inspectors gave grades from 1 (good) to 5 (dangerous): 1 for a tree without defects, and one more for each defect. The program still knows them (`treereg/rules/old_score.py`), because old files contain grades and because the yearbook has printed the mean grade since 1998. New code uses points and classes.
+=== docs/protection.md
+# Protected trees
+
+The bylaw protects trees with a trunk circumference of 80 cm or more, measured one metre above the ground. It does not matter who owns the tree.
+
+Fruit trees are not protected. Walnut and rowan do not count as fruit trees.
+
+## Felling
+
+A protected tree may only be felled if it is dangerous, that is, in risk class D. Then replacement trees have to be planted: one for each 50 cm of circumference that has been started. A tree with 120 cm needs three.
+
+From 1 March to 30 September birds are nesting. During this time no tree may be felled unless it is in class D, whether it is protected or not.
+
+People who apply for a permit get a letter with the reasons if it is refused (`treereg/reports/letters.py`).
+=== tests/test_csv_trees.py
+from datetime import date
+
+import pytest
+
+from treereg.errors import ImportProblem
+from treereg.exchange.csv_trees import read_trees, write_trees
+
+DISTRICTS = {"HAR": ("Harbour", "Quayside"), "OLD": ("Old Town", "Quayside")}
+HEAD = "number,species,street,district,circumference,height,planted,felled,risk\n"
+
+
+def test_read():
+    first, second = read_trees(HEAD + "7,Tilia  cordata,Quay Road,har,1.2 m,14.5,1998-11-03,,b\n8,Taxus baccata,Elm Lane,OLD,40,,,,\n", DISTRICTS)
+    assert (first.species, first.district, first.circumference, first.height, first.planted, first.risk) == (
+        "Tilia cordata", "HAR", 120, 14.5, date(1998, 11, 3), "B")
+    assert (second.height, second.planted, second.risk, second.lat) == (0.0, None, "", None)
+
+
+def test_old_file():
+    text = "number,species,street,district,circumference,grade\n7,Tilia cordata,Quay Road,HAR,120,4\n8,Tilia cordata,Quay Road,HAR,95,\n"
+    assert [t.risk for t in read_trees(text, DISTRICTS)] == ["C", ""]
+
+
+@pytest.mark.parametrize("line", ["x,Tilia cordata,Quay Road,HAR,120,,,,", "9,,Quay Road,HAR,120,,,,", "9,Tilia cordata,Quay Road,XYZ,120,,,,", "9,Tilia cordata,Quay Road,HAR,120,,,,E"])
+def test_wrong_line(line):
+    with pytest.raises(ImportProblem) as e:
+        read_trees(HEAD + "7,Tilia cordata,Quay Road,HAR,120,,,,\n" + line + "\n", DISTRICTS)
+    assert e.value.line == 3
+
+
+def test_missing_column():
+    with pytest.raises(ImportProblem, match="district"):
+        read_trees("number,species,street,circumference\n", DISTRICTS)
+
+
+def test_there_and_back():
+    trees = read_trees(HEAD + "7,Tilia cordata,Quay Road,HAR,120,14.5,1998-11-03,2024-01-09,B\n", DISTRICTS)
+    assert read_trees(write_trees(trees), DISTRICTS) == trees
+=== tests/test_dates.py
+from datetime import date
+
+import pytest
+
+from treereg.dates import add_months, full_years, is_nesting_season, next_workday, parse_day
+
+
+@pytest.mark.parametrize(("day", "months", "result"), [
+    (date(2023, 5, 10), 6, date(2023, 11, 10)),
+    (date(2023, 5, 10), 24, date(2025, 5, 10)),
+    (date(2023, 1, 31), 1, date(2023, 2, 28)),
+    (date(2024, 1, 31), 1, date(2024, 2, 29)),
+    (date(2023, 10, 15), 2, date(2023, 12, 15)),
+    (date(2023, 10, 15), 3, date(2024, 1, 15)),
+])
+def test_add_months(day, months, result):
+    assert add_months(day, months) == result
+
+
+def test_next_workday():
+    assert next_workday(date(2024, 6, 1)) == next_workday(date(2024, 6, 2)) == date(2024, 6, 3) == next_workday(date(2024, 6, 3))
+
+
+def test_nesting_season():
+    days = [date(2024, 2, 29), date(2024, 3, 1), date(2024, 9, 30), date(2024, 10, 1)]
+    assert [is_nesting_season(d) for d in days] == [False, True, True, False]
+
+
+def test_full_years():
+    assert full_years(date(2014, 5, 2), date(2024, 5, 1)) == 9 and full_years(date(2014, 5, 2), date(2024, 5, 2)) == 10
+
+
+def test_parse_day():
+    assert parse_day(" 2024-05-31 ") == date(2024, 5, 31) and parse_day(" ") is None
+=== tests/test_felling.py
+from dataclasses import replace
+from datetime import date
+
+from treereg.model.tree import Tree
+from treereg.rules.felling import may_fell, objections
+from treereg.rules.protection import is_protected, replacements
+
+LIME = Tree(7, "Tilia cordata", "Quay Road", "HAR", 120)
+WINTER, SUMMER = date(2024, 1, 15), date(2024, 6, 15)
+
+
+def test_protected():
+    assert is_protected(LIME) and not is_protected(replace(LIME, circumference=59))
+    assert not is_protected(replace(LIME, species="Malus domestica")) and is_protected(replace(LIME, species="Juglans regia"))
+
+
+def test_replacements():
+    assert [replacements(replace(LIME, circumference=c)) for c in (50, 100, 120, 151)] == [0, 2, 3, 4]
+
+
+def test_objections():
+    assert objections(LIME, SUMMER) == ["protected", "nesting_season"] and objections(LIME, WINTER) == ["protected"]
+    assert objections(replace(LIME, felled=WINTER), SUMMER) == ["already_felled"]
+
+
+def test_dangerous_trees_may_be_felled():
+    assert may_fell(replace(LIME, risk="D"), SUMMER) and not may_fell(replace(LIME, risk="C"), WINTER)
+=== tests/test_inspecting.py
+from datetime import date
+
+import pytest
+
+from treereg.errors import InvalidInspection, NotFound
+from treereg.model.inspection import Inspection
+from treereg.model.tree import Tree
+from treereg.services.inspecting import Register, record
+from treereg.services.planning import due_trees, tours
+from treereg.settings import load_settings
+from treereg.storage.schema import connect
+
+SETTINGS = load_settings()
+DAY = date(2024, 5, 6)
+
+
+@pytest.fixture
+def register():
+    register = Register.on(connect())
+    register.trees.add_all([
+        Tree(1, "Tilia cordata", "Quay Road", "HAR", 120, 14.0), Tree(2, "Quercus robur", "Elm Lane", "HAR", 260, 22.0), Tree(3, "Taxus baccata", "Quay Rd.", "OLD", 40, 5.0)])
+    return register
+
+
+def test_harmless(register):
+    assert record(register, Inspection(1, DAY, "Noor", ("deadwood",)), SETTINGS) == ("A", None)
+    assert register.trees.get(1).risk == "A" and register.orders.open_orders() == []
+
+
+def test_dangerous(register):
+    risk, order = record(register, Inspection(2, DAY, "Noor", ("crack", "cavity")), SETTINGS)
+    assert risk == "D" and (order.tree, order.task, order.due) == (2, "secure crown", date(2024, 5, 13))
+    assert register.orders.open_orders(2) == [order]
+
+
+def test_refused(register):
+    with pytest.raises(InvalidInspection):
+        record(register, Inspection(1, DAY, "Noor", ("aliens",)), SETTINGS)
+    with pytest.raises(NotFound):
+        record(register, Inspection(99, DAY, "Noor"), SETTINGS)
+    assert register.inspections.of_tree(1) == []
+
+
+def test_due_trees(register):
+    record(register, Inspection(1, DAY, "Noor", ("cavity",)), SETTINGS)
+    record(register, Inspection(2, DAY, "Noor", ("crack", "cavity")), SETTINGS)
+    assert [t.number for t in due_trees(register, DAY, SETTINGS)] == [3]
+    assert [t.number for t in due_trees(register, date(2024, 8, 6), SETTINGS)] == [2, 3]
+    assert [t.number for t in due_trees(register, date(2025, 5, 6), SETTINGS, "HAR")] == [2, 1]
+
+
+def test_tours(register):
+    trees = register.trees.standing()
+    assert [[t.number for t in day] for day in tours(trees, 2)] == [[2], [1, 3]] and tours([]) == []
+=== tests/test_risk.py
+import pytest
+
+from treereg.model.tree import Tree
+from treereg.rules import old_score, risk
+
+SMALL = Tree(1, "Tilia cordata", "Mill Street", "MIL", 70, height=9.0)
+TALL = Tree(2, "Quercus robur", "Mill Street", "MIL", 240, height=20.0)
+
+
+def test_points():
+    assert risk.score(SMALL, []) == 0
+    assert risk.score(SMALL, ["cavity", "deadwood", "cavity"]) == 40
+    assert risk.score(TALL, ["cavity", "deadwood"]) == 50
+    assert risk.score(TALL, ["root_damage", "crack", "fungus"]) == 100
+
+
+@pytest.mark.parametrize(("points", "name"), [(0, "A"), (19, "A"), (20, "B"), (49, "B"), (50, "C"), (79, "C"), (80, "D"), (100, "D")])
+def test_classes(points, name):
+    assert risk.risk_class(points) == name
+
+
+def test_old_grades():
+    with pytest.deprecated_call():
+        assert old_score.score(SMALL, ["cavity", "deadwood"]) == 3
+    assert [old_score.risk_class(g) for g in (1, 2, 3, 4, 5)] == ["A", "B", "B", "C", "D"]
+    with pytest.raises(ValueError):
+        old_score.risk_class(6)
+=== tests/test_storage.py
+from dataclasses import replace
+from datetime import date
+
+import pytest
+
+from treereg.errors import NotFound
+from treereg.model.inspection import Inspection, WorkOrder
+from treereg.model.tree import Tree
+from treereg.storage.inspections import InspectionStore
+from treereg.storage.orders import OrderStore
+from treereg.storage.schema import connect
+from treereg.storage.trees import TreeStore
+
+LIME = Tree(7, "Tilia cordata", "Quay Road", "HAR", 120, 14.5, date(1998, 11, 3), lat=53.1, lon=8.2)
+APPLE = Tree(3, "Malus domestica", "Quay Road", "HAR", 90)
+
+
+@pytest.fixture
+def conn():
+    conn = connect()
+    TreeStore(conn).add_all([LIME, APPLE, Tree(9, "Taxus baccata", "Elm Lane", "OLD", 40, felled=date(2022, 1, 5))])
+    return conn
+
+
+def test_trees(conn):
+    store = TreeStore(conn)
+    assert store.get(7) == LIME and store.standing("HAR") == [APPLE, LIME]
+    assert [t.number for t in store.standing()] == [3, 7] and [t.number for t in store.everything()] == [3, 7, 9]
+    with pytest.raises(NotFound):
+        store.get(8)
+
+
+def test_replace_a_tree(conn):
+    store = TreeStore(conn)
+    store.add_all([replace(LIME, circumference=125)])
+    store.set_risk(7, "B")
+    assert store.get(7) == replace(LIME, circumference=125, risk="B")
+
+
+def test_count_protected(conn):
+    assert TreeStore(conn).count_protected("HAR") == 1 and TreeStore(conn).count_protected("OLD") == 0
+
+
+def test_inspections(conn):
+    store = InspectionStore(conn)
+    may, june = Inspection(7, date(2024, 5, 2), "Noor", ("cavity", "crack")), Inspection(7, date(2023, 6, 1), "Bram", (), "all fine")
+    store.add(may)
+    store.add(june)
+    assert store.of_tree(7) == [june, may] and store.in_year(2024) == [may] and store.of_tree(3) == []
+
+
+def test_orders(conn):
+    store = OrderStore(conn)
+    late = store.add(WorkOrder(7, "remove deadwood", date(2024, 6, 1)))
+    early = store.add(WorkOrder(3, "treat bark", date(2024, 5, 1)))
+    assert store.open_orders() == [early, late] and store.open_orders(7) == [late]
+    assert store.finish(late.id, date(2024, 5, 30)).done == date(2024, 5, 30) and store.open_orders() == [early]
+    assert early.is_late(date(2024, 5, 2)) and not early.is_late(date(2024, 5, 1))
+=== tests/test_text.py
+from treereg.text import fold, natural_key, squeeze, street_key, table
+
+
+def test_fold():
+    assert squeeze("  Mill   Street ") == "Mill Street"
+    assert fold(" Édouard  GROß ") == "edouard gross"
+
+
+def test_street_key():
+    assert street_key("Mill St.") == street_key("mill  street") == "mill street"
+    assert street_key("St. Anne Rd") == "st anne road"
+
+
+def test_natural_key():
+    assert sorted(["Dock 10", "Dock 9", "Canal 3"], key=natural_key) == ["Canal 3", "Dock 9", "Dock 10"]
+
+
+def test_table():
+    assert table([(5, "Yew", "x"), (118, "Holly", "y")]) == ["  5  Yew    x", "118  Holly  y"] and table([]) == []
+=== tests/test_watering.py
+from datetime import date
+
+from treereg.model.tree import Tree
+from treereg.services.watering import needs_water, tank_loads, visits
+from treereg.settings import load_settings
+
+SETTINGS = load_settings()
+YOUNG = Tree(5, "Acer platanoides", "Mill Street", "MIL", 18, 3.0, planted=date(2023, 6, 20))
+OLD = Tree(6, "Acer platanoides", "Mill Street", "MIL", 140, 15.0)
+
+
+def test_needs_water():
+    days = [date(2023, 6, 19), date(2023, 6, 20), date(2023, 10, 1), date(2024, 4, 1), date(2026, 6, 19), date(2026, 6, 20)]
+    assert [needs_water(YOUNG, d, SETTINGS) for d in days] == [False, True, False, True, True, False]
+    assert not needs_water(OLD, date(2024, 6, 1), SETTINGS)
+
+
+def test_visits():
+    plan = visits([OLD, YOUNG], date(2023, 6, 10), date(2023, 7, 10), SETTINGS)
+    assert [(v.day, v.trees, v.litres) for v in plan] == [(date(2023, 6, 24), (5,), 80), (date(2023, 7, 8), (5,), 80)]
+    assert tank_loads(plan) == 2 and tank_loads([]) == 0
+=== treereg/__init__.py
+"""Tree register of the parks department of Larkhaven."""
+
+__version__ = "4.2.0"
+=== treereg/cli.py
+"""Command line."""
+
+import argparse
+import sys
+from datetime import date, timedelta
+from pathlib import Path
+
+from treereg.errors import NotFound, RegisterError
+from treereg.exchange.csv_trees import read_trees
+from treereg.model.inspection import DEFECTS, Inspection
+from treereg.model.species import load_species
+from treereg.reports import district as district_report
+from treereg.services.inspecting import Register, record
+from treereg.services.planning import due_trees
+from treereg.services.watering import visits
+from treereg.settings import load_districts, load_settings
+from treereg.storage.schema import connect
+from treereg.text import table
+
+
+def _parser():
+    p = argparse.ArgumentParser(prog="treereg", description="Tree register")
+    p.add_argument("--database", help="file with the database (default: see config/settings.toml)")
+    p.add_argument("--today", type=date.fromisoformat, default=None, metavar="YYYY-MM-DD")
+    commands = p.add_subparsers(dest="command", required=True)
+    commands.add_parser("import", help="read trees from a CSV file").add_argument("file")
+    c = commands.add_parser("inspect", help="store an inspection")
+    c.add_argument("number", type=int)
+    c.add_argument("--by", required=True, metavar="NAME")
+    c.add_argument("--defect", action="append", default=[], choices=DEFECTS)
+    c.add_argument("--note", default="")
+    commands.add_parser("due", help="trees that have to be inspected").add_argument("district")
+    commands.add_parser("report", help="summary of a district").add_argument("district")
+    commands.add_parser("watering", help="water for young trees in the next 14 days")
+    return p
+
+
+def _run(args, register, settings):
+    """The lines that the command prints"""
+    today = args.today or date.today()
+    if args.command == "import":
+        trees = read_trees(Path(args.file).read_text(encoding="utf-8"), load_districts())
+        register.trees.add_all(trees)
+        return [f"{len(trees)} trees"]
+    if args.command == "inspect":
+        risk, order = record(register, Inspection(args.number, today, args.by, tuple(args.defect), args.note), settings)
+        return [f"class {risk}"] + ([f"work order {order.id}: {order.task} until {order.due.isoformat()}"] if order else [])
+    if args.command == "due":
+        if args.district not in load_districts():
+            raise NotFound("district", args.district)
+        names = load_species()
+        return table([(t.number, names.common_name(t.species), t.street, t.risk or "-") for t in due_trees(register, today, settings, args.district)])
+    if args.command == "report":
+        return district_report.summary(register, args.district, load_districts(), today, settings)
+    plan = visits(register.trees.standing(), today, today + timedelta(days=13), settings)
+    return [f"{v.day.isoformat()}: {len(v.trees)} trees, {v.litres} litres" for v in plan]
+
+
+def main(argv=None):
+    args = _parser().parse_args(argv)
+    settings = load_settings()
+    conn = connect(args.database or settings.database)
+    try:
+        lines = _run(args, Register.on(conn), settings)
+    except RegisterError as error:
+        print(f"treereg: {error}", file=sys.stderr)
+        return 1
+    finally:
+        conn.close()
+    print("\n".join(lines) if lines else "nothing")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+=== treereg/dates.py
+"""Calculating with days."""
+
+import calendar
+from datetime import date, timedelta
+
+NESTING = ((3, 1), (9, 30))  # first and last day of the season in which birds are nesting
+
+
+def add_months(day, months):
+    """The same day some months later. If the month is too short, it is the last day of that month: 31 January + 1 -> 28 or 29 February"""
+    years, month = divmod(day.month - 1 + months, 12)
+    year, month = day.year + years, month + 1
+    return date(year, month, min(day.day, calendar.monthrange(year, month)[1]))
+
+
+def next_workday(day):
+    """The day itself, or the Monday after it if it is a Saturday or a Sunday"""
+    return day + timedelta(days=max(0, 7 - day.weekday()) if day.weekday() >= 5 else 0)
+
+
+def is_nesting_season(day):
+    first, last = NESTING
+    return first <= (day.month, day.day) <= last
+
+
+def full_years(start, day):
+    """How many years have passed between two days? 0 if ``day`` is before the first birthday"""
+    return max(0, day.year - start.year - ((day.month, day.day) < (start.month, start.day)))
+
+
+def parse_day(text):
+    """'2024-05-31' -> date; an empty text -> ``None``"""
+    return date.fromisoformat(text.strip()) if text.strip() else None
+=== treereg/errors.py
+"""Errors that the staff can do something about. The command line shows them without a traceback."""
+
+
+class RegisterError(Exception):
+    """Base class of all errors of the program"""
+
+
+class SettingsError(RegisterError):
+    """A file in config/ has a wrong or missing value."""
+
+
+class NotFound(RegisterError):
+    """There is no tree, species or district with this name or number."""
+
+    def __init__(self, kind, key):
+        super().__init__(f"no {kind} {key!r}")
+        self.kind = kind
+        self.key = key
+
+
+class ImportProblem(RegisterError):
+    """A line of an imported file cannot be used. ``line`` counts from 1 and includes the line with the column names."""
+
+    def __init__(self, line, message):
+        super().__init__(f"line {line}: {message}")
+        self.line = line
+
+
+class InvalidInspection(RegisterError):
+    """An inspection that cannot be right"""
+=== treereg/exchange/__init__.py
+"""Files that come from other programs or go to them. The formats are described in docs/files.md."""
+=== treereg/exchange/csv_trees.py
+"""Trees as CSV. The columns are described in docs/files.md."""
+
+import csv
+import io
+
+from treereg.dates import parse_day
+from treereg.errors import ImportProblem
+from treereg.model.tree import Tree
+from treereg.rules import old_score
+from treereg.settings import CLASSES
+from treereg.text import squeeze
+from treereg.units import centimetres
+
+NEEDED = ("number", "species", "street", "district", "circumference")
+OPTIONAL = ("height", "planted", "felled", "risk", "lat", "lon")
+
+
+def _risk(row):
+    grade = (row.get("grade") or "").strip()
+    if grade:
+        return old_score.risk_class(int(grade))
+    risk = (row.get("risk") or "").strip().upper()
+    if risk and risk not in CLASSES:
+        raise ValueError(f"unknown risk class {risk!r}")
+    return risk
+
+
+def _number(text):
+    return float(text) if text and text.strip() else None
+
+
+def _tree(row, districts):
+    for name in NEEDED:
+        if not (row[name] or "").strip():
+            raise ValueError(f"{name} is empty")
+    district = row["district"].strip().upper()
+    if district not in districts:
+        raise ValueError(f"unknown district {district!r}")
+    return Tree(
+        number=int(row["number"]),
+        species=squeeze(row["species"]),
+        street=squeeze(row["street"]),
+        district=district,
+        circumference=centimetres(row["circumference"]),
+        height=_number(row.get("height")) or 0.0,
+        planted=parse_day(row.get("planted") or ""),
+        felled=parse_day(row.get("felled") or ""),
+        risk=_risk(row),
+        lat=_number(row.get("lat")),
+        lon=_number(row.get("lon")),
+    )
+
+
+def read_trees(text, districts):
+    """All trees of a CSV text. Raises ``ImportProblem`` for the first line that is wrong."""
+    reader = csv.DictReader(io.StringIO(text))
+    missing = [name for name in NEEDED if name not in (reader.fieldnames or ())]
+    if missing:
+        raise ImportProblem(1, f"missing columns: {', '.join(missing)}")
+    trees = []
+    for row in reader:
+        try:
+            trees.append(_tree(row, districts))
+        except ValueError as error:
+            raise ImportProblem(reader.line_num, str(error)) from error
+    return trees
+
+
+def write_trees(trees):
+    out = io.StringIO()
+    writer = csv.writer(out, lineterminator="\n")
+    writer.writerow(NEEDED + OPTIONAL)
+    for tree in trees:
+        values = (getattr(tree, name) for name in NEEDED + OPTIONAL)
+        writer.writerow(["" if v is None else v for v in values])
+    return out.getvalue()
+=== treereg/exchange/geojson.py
+"""Trees for the city map on the website."""
+
+from treereg.rules.protection import is_protected
+from treereg.units import diameter
+
+
+def feature(tree, species):
+    return {
+        "type": "Feature",
+        "geometry": {"type": "Point", "coordinates": [tree.lon, tree.lat]},
+        "properties": {
+            "number": tree.number,
+            "species": tree.species,
+            "common": species.common_name(tree.species),
+            "diameter": diameter(tree.circumference),
+            "protected": is_protected(tree),
+            "risk": tree.risk or None,
+        },
+    }
+
+
+def collection(trees, species):
+    """A GeoJSON object with all standing trees that have a position"""
+    shown = [t for t in trees if t.is_standing and t.lat is not None and t.lon is not None]
+    return {"type": "FeatureCollection", "features": [feature(t, species) for t in shown]}
+=== treereg/model/__init__.py
+"""Trees, species, inspections and work orders."""
+=== treereg/model/inspection.py
+"""Inspections and the work that follows from them."""
+
+from dataclasses import dataclass
+from datetime import date
+
+DEFECTS = ("bark_damage", "deadwood", "leaning", "cavity", "fungus", "crack", "root_damage")
+
+
+@dataclass(frozen=True)
+class Inspection:
+    tree: int  # number of the tree
+    day: date
+    inspector: str
+    defects: tuple[str, ...] = ()
+    note: str = ""
+
+
+@dataclass(frozen=True)
+class WorkOrder:
+    tree: int
+    task: str
+    due: date
+    done: date | None = None
+    id: int | None = None  # given by the database
+
+    def is_late(self, today):
+        return self.done is None and self.due < today
+=== treereg/model/species.py
+"""The species from config/species.toml."""
+
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+
+from treereg.errors import NotFound, SettingsError
+from treereg.settings import CONFIG
+
+GROUPS = ("slow", "normal", "fast")
+
+
+@dataclass(frozen=True)
+class Species:
+    name: str
+    common: str
+    group: str = "normal"
+    fruit: bool = False
+    allergenic: bool = False
+
+
+class SpeciesTable:
+    def __init__(self, species):
+        self._by_name = {s.name: s for s in species}
+
+    def __iter__(self):
+        return iter(self._by_name.values())
+
+    def __contains__(self, name):
+        return name in self._by_name
+
+    def get(self, name):
+        if name not in self._by_name:
+            raise NotFound("species", name)
+        return self._by_name[name]
+
+    def common_name(self, name):
+        """The name for people; the botanical name if the species is not in the table"""
+        return self._by_name[name].common if name in self._by_name else name
+
+
+def load_species(path=CONFIG / "species.toml"):
+    species = [Species(**entry) for entry in tomllib.loads(Path(path).read_text(encoding="utf-8"))["species"]]
+    for s in species:
+        if s.group not in GROUPS:
+            raise SettingsError(f"species {s.name}: unknown group {s.group!r}")
+    return SpeciesTable(species)
+=== treereg/model/tree.py
+"""One tree with a badge."""
+
+from dataclasses import dataclass
+from datetime import date
+
+from treereg.dates import full_years
+
+
+@dataclass(frozen=True)
+class Tree:
+    number: int
+    species: str  # botanical name
+    street: str
+    district: str
+    circumference: int  # cm, one metre above the ground
+    height: float = 0.0  # m
+    planted: date | None = None  # None: older than the register
+    felled: date | None = None
+    risk: str = ""  # class A to D of the last inspection, empty if there was none
+    lat: float | None = None
+    lon: float | None = None
+
+    @property
+    def genus(self):
+        return self.species.split(" ")[0]
+
+    @property
+    def is_standing(self):
+        return self.felled is None
+
+    def age(self, day):
+        """Full years since planting; ``None`` if nobody knows"""
+        return None if self.planted is None else full_years(self.planted, day)
+=== treereg/reports/__init__.py
+"""Texts for people."""
+=== treereg/reports/district.py
+"""Summary of a district for the head of the department."""
+
+from collections import Counter
+
+from treereg.errors import NotFound
+from treereg.services.planning import due_trees
+from treereg.settings import CLASSES
+
+
+def summary(register, district, districts, today, settings):
+    """The lines of the summary"""
+    if district not in districts:
+        raise NotFound("district", district)
+    name, depot = districts[district]
+    trees = register.trees.standing(district)
+    risks = Counter(t.risk for t in trees)
+    lines = [
+        f"{name} ({district}), depot {depot}",
+        f"Trees: {len(trees)}",
+        f"Protected: {register.trees.count_protected(district)}",
+        "Risk: " + ", ".join(f"{c} {risks[c]}" for c in CLASSES),
+        f"Never inspected: {risks['']}",
+        f"Due: {len(due_trees(register, today, settings, district))}",
+    ]
+    latest = [i for i in (register.inspections.latest(t.number) for t in trees) if i is not None]
+    if latest:
+        newest = max(latest, key=lambda i: i.day)
+        lines.append(f"Last inspection: {newest.day.isoformat()} by {newest.inspector}")
+    late = [o for t in trees for o in register.orders.open_orders(t.number) if o.is_late(today)]
+    if late:
+        lines.append(f"Late work orders: {len(late)}")
+    return lines
+=== treereg/reports/letters.py
+"""Letters to citizens."""
+
+from treereg.dates import NESTING
+from treereg.rules import felling
+from treereg.rules.protection import PROTECTED_FROM, replacements
+
+MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
+
+
+def _day(month, day):
+    return f"{day} {MONTHS[month - 1]}"
+
+
+def _reason(objection):
+    if objection == felling.PROTECTED:
+        return f"Trees with a circumference of {PROTECTED_FROM} cm or more are protected."
+    if objection == felling.NESTING_SEASON:
+        first, last = NESTING
+        return f"From {_day(*first)} to {_day(*last)} no tree may be felled because birds are nesting."
+    return "The tree was already felled."
+
+
+def permit_letter(tree, day, name, species, city):
+    """The answer to somebody who wants to fell a tree on this day"""
+    lines = [f"Dear {name},", "", f"you want to fell tree no. {tree.number} ({species.common_name(tree.species)}, {tree.street})."]
+    reasons = [_reason(o) for o in felling.objections(tree, day)]
+    if reasons:
+        lines += ["We cannot allow that:", *(f"- {r}" for r in reasons)]
+    else:
+        lines.append("You may do so.")
+        n = replacements(tree)
+        if n:
+            lines.append(f"Please plant {n} new {'tree' if n == 1 else 'trees'} for it.")
+    return "\n".join([*lines, "", "Parks department", city])
+
+
+def renewal_letter(sponsorship, tree, species, city):
+    """Asks a sponsor to go on"""
+    return "\n".join([
+        f"Dear {sponsorship.name},",
+        "",
+        f"your sponsorship of the {species.common_name(tree.species).lower()} in {tree.street} ends on {_day(sponsorship.end.month, sponsorship.end.day)}.",
+        "Would you like to look after it for some more years?",
+        "",
+        "Parks department",
+        city,
+    ])
+=== treereg/reports/yearly.py
+"""The page about trees in the yearbook of the city."""
+
+import warnings
+from collections import Counter
+
+from treereg.rules import old_score
+from treereg.units import basal_area, round_half_up
+
+
+def mean_grade(register, inspections):
+    """The mean of the old grades with one digit; ``None`` without inspections. The yearbook has printed it since 1998."""
+    if not inspections:
+        return None
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", DeprecationWarning)
+        grades = [old_score.score(register.trees.get(i.tree), i.defects) for i in inspections]
+    return round_half_up(sum(grades) / len(grades), 1)
+
+
+def summary(register, year, species):
+    """The lines for one year"""
+    trees = register.trees.everything()
+    planted = [t for t in trees if t.planted and t.planted.year == year]
+    felled = [t for t in trees if t.felled and t.felled.year == year]
+    inspections = register.inspections.in_year(year)
+    lines = [f"Trees in {year}", f"Planted: {len(planted)}", f"Felled: {len(felled)}", f"Balance: {len(planted) - len(felled):+d}"]
+    if planted:
+        name, n = min(Counter(t.species for t in planted).items(), key=lambda item: (-item[1], item[0]))
+        lines.append(f"Most often planted: {species.common_name(name)} ({n})")
+    lines.append(f"Wood lost: {round_half_up(sum(basal_area(t.circumference) for t in felled), 2):.2f} m2")
+    lines.append(f"Inspections: {len(inspections)}")
+    grade = mean_grade(register, inspections)
+    if grade is not None:
+        lines.append(f"Mean grade: {grade}")
+    return lines
+=== treereg/rules/__init__.py
+"""What the bylaw and the guidelines of the department say. Nothing in here reads or writes anything."""
+=== treereg/rules/felling.py
+"""May a tree be felled? See docs/protection.md."""
+
+from treereg.dates import is_nesting_season
+from treereg.rules.protection import is_protected
+
+PROTECTED = "protected"
+NESTING_SEASON = "nesting_season"
+ALREADY_FELLED = "already_felled"
+
+
+def objections(tree, day):
+    """Everything that speaks against felling the tree on this day; an empty list means that it may be felled."""
+    if not tree.is_standing:
+        return [ALREADY_FELLED]
+    if tree.risk == "D":
+        return []
+    found = []
+    if is_protected(tree):
+        found.append(PROTECTED)
+    if is_nesting_season(day):
+        found.append(NESTING_SEASON)
+    return found
+
+
+def may_fell(tree, day):
+    return not objections(tree, day)
+=== treereg/rules/intervals.py
+"""When does somebody have to look at a tree again? See docs/inspections.md."""
+
+from treereg.dates import add_months, next_workday
+from treereg.rules.risk import assess
+
+
+def months_until_next(tree, risk, day, settings):
+    """Months between an inspection on ``day`` with this result and the next one"""
+    age = tree.age(day)
+    if age is not None and age < settings.young_years and risk in ("A", "B"):
+        return settings.young_months
+    return settings.inspection_months[risk]
+
+
+def next_inspection(tree, last, settings):
+    """The day of the next inspection after ``last``, never a Saturday or Sunday.
+
+    ``None`` if there is nothing to plan: the tree was felled, or it was never inspected (then it is due immediately).
+    """
+    if last is None or not tree.is_standing:
+        return None
+    risk = assess(tree, last.defects)
+    return next_workday(add_months(last.day, months_until_next(tree, risk, last.day, settings)))
+
+
+def is_due(tree, last, today, settings):
+    if not tree.is_standing:
+        return False
+    if last is None:
+        return True
+    return next_inspection(tree, last, settings) <= today
+=== treereg/rules/old_score.py
+"""Grades from 1 (good) to 5 (dangerous), as they were used until 2020.
+
+.. deprecated:: 3.0
+   Use :mod:`treereg.rules.risk`. This module is only here for old files and for the mean grade in the yearbook.
+"""
+
+import warnings
+
+CLASS_OF_GRADE = {1: "A", 2: "B", 3: "B", 4: "C", 5: "D"}
+
+
+def score(tree, defects):
+    """The grade: 1 for a tree without defects, one more for each kind of defect, 5 at most"""
+    warnings.warn("old_score.score is deprecated, use risk.score", DeprecationWarning, stacklevel=2)
+    return min(1 + len(set(defects)), 5)
+
+
+def risk_class(grade):
+    """The class that is nearest to an old grade. Raises ``ValueError`` if there is no such grade."""
+    if grade not in CLASS_OF_GRADE:
+        raise ValueError(f"grades go from 1 to 5, not {grade}")
+    return CLASS_OF_GRADE[grade]
+=== treereg/rules/protection.py
+"""Which trees are protected by the bylaw? See docs/protection.md."""
+
+PROTECTED_FROM = 80  # cm of circumference
+FRUIT_GENERA = ("Malus", "Prunus", "Pyrus")
+REPLACEMENT_STEP = 50  # cm
+
+
+def is_protected(tree):
+    return tree.circumference >= PROTECTED_FROM and tree.genus not in FRUIT_GENERA
+
+
+def replacements(tree):
+    """How many trees have to be planted for this one if it is felled? 0 for a tree that is not protected"""
+    if not is_protected(tree):
+        return 0
+    return -(-tree.circumference // REPLACEMENT_STEP)
+=== treereg/rules/risk.py
+"""Points and risk classes. See docs/inspections.md."""
+
+POINTS = {
+    "bark_damage": 10,
+    "deadwood": 15,
+    "leaning": 20,
+    "cavity": 25,
+    "fungus": 35,
+    "crack": 40,
+    "root_damage": 45,
+}
+CLASS_FROM = (("D", 80), ("C", 50), ("B", 20), ("A", 0))
+TALL_FROM = 20.0  # m
+MOST = 100
+
+
+def score(tree, defects):
+    """0 (no defects) to 100 points. Each kind of defect counts once."""
+    points = sum(POINTS[defect] for defect in set(defects))
+    if tree.height >= TALL_FROM:
+        points += points // 4
+    return min(points, MOST)
+
+
+def risk_class(points):
+    """The class for a number of points: 'A' (harmless) to 'D' (dangerous)"""
+    return next(name for name, start in CLASS_FROM if points >= start)
+
+
+def assess(tree, defects):
+    return risk_class(score(tree, defects))
+=== treereg/services/__init__.py
+"""What the staff does with the register every day."""
+=== treereg/services/inspecting.py
+"""An inspector comes back and types what was found."""
+
+from dataclasses import dataclass
+from datetime import timedelta
+
+from treereg.errors import InvalidInspection
+from treereg.model.inspection import DEFECTS, WorkOrder
+from treereg.rules.risk import assess
+from treereg.storage.inspections import InspectionStore
+from treereg.storage.orders import OrderStore
+from treereg.storage.trees import TreeStore
+
+# What the crew has to do, by the most serious defect of the tree
+TASKS = {
+    "root_damage": "secure or fell",
+    "crack": "secure crown",
+    "fungus": "detailed examination",
+    "cavity": "detailed examination",
+    "leaning": "secure trunk",
+    "deadwood": "remove deadwood",
+    "bark_damage": "treat bark",
+}
+
+
+@dataclass
+class Register:
+    """The stores that belong to one database"""
+
+    trees: TreeStore
+    inspections: InspectionStore
+    orders: OrderStore
+
+    @classmethod
+    def on(cls, conn):
+        return cls(TreeStore(conn), InspectionStore(conn), OrderStore(conn))
+
+
+def task_for(defects):
+    return next((task for defect, task in TASKS.items() if defect in defects), "inspect again")
+
+
+def record(register, inspection, settings):
+    """Stores an inspection and what follows from it.
+
+    The tree gets its new risk class. For the classes with a number of days in the settings a work order is written.
+    Returns ``(risk class, work order or None)``.
+    """
+    unknown = [d for d in inspection.defects if d not in DEFECTS]
+    if unknown:
+        raise InvalidInspection(f"unknown defects: {', '.join(unknown)}")
+    tree = register.trees.get(inspection.tree)
+    risk = assess(tree, inspection.defects)
+    register.inspections.add(inspection)
+    register.trees.set_risk(tree.number, risk)
+    if risk not in settings.order_days:
+        return risk, None
+    due = inspection.day + timedelta(days=settings.order_days[risk])
+    return risk, register.orders.add(WorkOrder(tree.number, task_for(inspection.defects), due))
+=== treereg/services/planning.py
+"""Which trees does an inspector visit next?"""
+
+from treereg.rules.intervals import is_due, next_inspection
+from treereg.text import natural_key, street_key
+
+
+def due_trees(register, today, settings, district=None):
+    """The trees that have to be inspected, the most dangerous first, then by street and number"""
+    due = [t for t in register.trees.standing(district) if is_due(t, register.inspections.latest(t.number), today, settings)]
+    return sorted(due, key=lambda t: (-ord(t.risk or "@"), street_key(t.street), t.number))
+
+
+def tours(trees, size=25):
+    """Lists of at most ``size`` trees for one day each. Trees of one street stay together as long as they fit."""
+    if size < 1:
+        raise ValueError("a tour has at least one tree")
+    streets = {}
+    for tree in trees:
+        streets.setdefault(street_key(tree.street), []).append(tree)
+    days = [[]]
+    for key in sorted(streets, key=natural_key):
+        group = sorted(streets[key], key=lambda t: t.number)
+        if days[-1] and len(days[-1]) + len(group) > size:
+            days.append([])
+        for tree in group:
+            if len(days[-1]) == size:
+                days.append([])
+            days[-1].append(tree)
+    return [day for day in days if day]
+
+
+def workload(register, first, last, settings):
+    """``{(year, month): number of inspections}`` between two days, for planning the staff"""
+    months = {}
+    for tree in register.trees.standing():
+        day = next_inspection(tree, register.inspections.latest(tree.number), settings)
+        if day is not None and first <= day <= last:
+            months[day.year, day.month] = months.get((day.year, day.month), 0) + 1
+    return dict(sorted(months.items()))
+=== treereg/services/sponsors.py
+"""People who pay for a tree. A sponsorship runs for whole years from the day on which it starts."""
+
+from dataclasses import dataclass
+from datetime import date
+
+from treereg.dates import add_months
+
+
+@dataclass(frozen=True)
+class Sponsorship:
+    name: str
+    tree: int
+    start: date
+    years: int = 1
+    amount: int = 0  # whole euros for all years together
+
+    @property
+    def end(self):
+        """The first day on which the sponsorship does not run any more"""
+        return add_months(self.start, 12 * self.years)
+
+
+def running(sponsorships, day):
+    """The sponsorships that run on this day, by name of the sponsor"""
+    return sorted((s for s in sponsorships if s.start <= day < s.end), key=lambda s: (s.name, s.tree))
+
+
+def renewals(sponsorships, today, months=2):
+    """Whom do we have to ask now, because the sponsorship ends within the next months? The first to end comes first."""
+    limit = add_months(today, months)
+    return sorted((s for s in sponsorships if today < s.end <= limit), key=lambda s: (s.end, s.name))
+
+
+def plaque(sponsorship, tree, species):
+    """The text of the small sign at the tree"""
+    return f"{species.common_name(tree.species)} no. {tree.number}\nin the care of {sponsorship.name}"
+
+
+def income(sponsorships, year):
+    """Euros of all sponsorships that have started in a year"""
+    return sum(s.amount for s in sponsorships if s.start.year == year)
+=== treereg/services/watering.py
+"""Young trees need water in the first summers."""
+
+from dataclasses import dataclass
+from datetime import date, timedelta
+
+from treereg.dates import add_months
+from treereg.text import street_key
+
+
+@dataclass(frozen=True)
+class Visit:
+    day: date
+    trees: tuple[int, ...]
+    litres: int
+
+
+def needs_water(tree, day, settings):
+    """In the season, from the day of planting until some years later (see ``[watering]`` in the settings)"""
+    rules = settings.watering
+    if tree.planted is None or not tree.is_standing or not rules.first_month <= day.month <= rules.last_month:
+        return False
+    return tree.planted <= day < add_months(tree.planted, 12 * rules.years)
+
+
+def visits(trees, first, last, settings):
+    """One visit every ``every_days`` days from ``first`` to ``last``. Days on which no tree needs water are left out."""
+    trees = sorted(trees, key=lambda t: (street_key(t.street), t.number))
+    plan = []
+    day = first
+    while day <= last:
+        thirsty = tuple(t.number for t in trees if needs_water(t, day, settings))
+        if thirsty:
+            plan.append(Visit(day, thirsty, len(thirsty) * settings.watering.litres))
+        day += timedelta(days=settings.watering.every_days)
+    return plan
+
+
+def tank_loads(plan, tank=3000):
+    """How often does the lorry have to fill its tank for all visits together? It starts every visit with a full tank."""
+    return sum(-(-visit.litres // tank) for visit in plan)
+=== treereg/settings.py
+"""Reads config/settings.toml and config/districts.ini."""
+
+import configparser
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from treereg.errors import SettingsError
+
+CONFIG = Path(__file__).resolve().parent.parent / "config"
+CLASSES = ("A", "B", "C", "D")
+
+
+@dataclass(frozen=True)
+class Watering:
+    years: int
+    litres: int
+    every_days: int
+    first_month: int
+    last_month: int
+
+
+@dataclass(frozen=True)
+class Settings:
+    city: str
+    database: str
+    inspection_months: dict[str, int]
+    young_months: int
+    young_years: int
+    watering: Watering
+    order_days: dict[str, int] = field(default_factory=dict)
+
+
+def _positive(table, section, key):
+    value = table.get(section, {}).get(key)
+    if not isinstance(value, int) or value < 1:
+        raise SettingsError(f"{section}.{key} has to be a whole number of 1 or more, not {value!r}")
+    return value
+
+
+def parse_settings(text):
+    """The settings from the text of the TOML file. Raises ``SettingsError`` with the name of the first wrong entry."""
+    try:
+        table = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as error:
+        raise SettingsError(str(error)) from error
+    register = table.get("register", {})
+    months = {c: _positive(table, "inspection", c) for c in CLASSES}
+    watering = Watering(**{name: _positive(table, "watering", name) for name in ("years", "litres", "every_days", "first_month", "last_month")})
+    if not watering.first_month <= watering.last_month <= 12:
+        raise SettingsError("watering.first_month and watering.last_month have to be months in the right order")
+    return Settings(
+        city=register.get("city", ""),
+        database=register.get("database", "trees.db"),
+        inspection_months=months,
+        young_months=_positive(table, "inspection", "young"),
+        young_years=_positive(table, "inspection", "young_years"),
+        watering=watering,
+        order_days={c: _positive(table, "orders", c) for c in table.get("orders", {})},
+    )
+
+
+def load_settings(path=CONFIG / "settings.toml"):
+    return parse_settings(Path(path).read_text(encoding="utf-8"))
+
+
+def load_districts(path=CONFIG / "districts.ini"):
+    """``{code: (name, depot)}``"""
+    parser = configparser.ConfigParser()
+    parser.read_string(Path(path).read_text(encoding="utf-8"))
+    return {code: (parser[code]["name"], parser[code]["depot"]) for code in parser.sections()}
+=== treereg/storage/__init__.py
+"""The SQLite database. Each table has its own class; all of them share one connection."""
+=== treereg/storage/inspections.py
+"""The table of the inspections."""
+
+from datetime import date
+
+from treereg.model.inspection import Inspection
+
+
+def _from_row(row):
+    defects = tuple(row["defects"].split()) if row["defects"] else ()
+    return Inspection(row["tree"], date.fromisoformat(row["day"]), row["inspector"], defects, row["note"])
+
+
+class InspectionStore:
+    def __init__(self, conn):
+        self._conn = conn
+
+    def add(self, inspection):
+        with self._conn:
+            self._conn.execute(
+                "INSERT INTO inspection (tree, day, inspector, defects, note) VALUES (?, ?, ?, ?, ?)",
+                (inspection.tree, inspection.day.isoformat(), inspection.inspector, " ".join(inspection.defects), inspection.note),
+            )
+
+    def of_tree(self, number):
+        """All inspections of a tree, the oldest first"""
+        rows = self._conn.execute("SELECT * FROM inspection WHERE tree = ? ORDER BY day, id", (number,))
+        return [_from_row(r) for r in rows]
+
+    def latest(self, number):
+        """The inspection with the latest day; ``None`` if there is none. They are not always typed in the order of the days."""
+        row = self._conn.execute("SELECT * FROM inspection WHERE tree = ? ORDER BY day DESC, id DESC LIMIT 1", (number,)).fetchone()
+        return _from_row(row) if row else None
+
+    def in_year(self, year):
+        rows = self._conn.execute("SELECT * FROM inspection WHERE day BETWEEN ? AND ? ORDER BY day, id", (f"{year}-01-01", f"{year}-12-31"))
+        return [_from_row(r) for r in rows]
+=== treereg/storage/orders.py
+"""The table of the work orders."""
+
+from datetime import date
+
+from treereg.errors import NotFound
+from treereg.model.inspection import WorkOrder
+
+
+def _from_row(row):
+    done = date.fromisoformat(row["done"]) if row["done"] else None
+    return WorkOrder(row["tree"], row["task"], date.fromisoformat(row["due"]), done, row["id"])
+
+
+class OrderStore:
+    def __init__(self, conn):
+        self._conn = conn
+
+    def add(self, order):
+        """The order with the number that the database has given to it"""
+        with self._conn:
+            cursor = self._conn.execute("INSERT INTO work_order (tree, task, due) VALUES (?, ?, ?)", (order.tree, order.task, order.due.isoformat()))
+        return self.get(cursor.lastrowid)
+
+    def get(self, order_id):
+        row = self._conn.execute("SELECT * FROM work_order WHERE id = ?", (order_id,)).fetchone()
+        if row is None:
+            raise NotFound("work order", order_id)
+        return _from_row(row)
+
+    def open_orders(self, tree=None):
+        """What still has to be done, the most urgent first"""
+        rows = self._conn.execute("SELECT * FROM work_order WHERE done IS NULL AND (? IS NULL OR tree = ?) ORDER BY due, id", (tree, tree))
+        return [_from_row(r) for r in rows]
+
+    def finish(self, order_id, day):
+        self.get(order_id)
+        with self._conn:
+            self._conn.execute("UPDATE work_order SET done = ? WHERE id = ?", (day.isoformat(), order_id))
+        return self.get(order_id)
+=== treereg/storage/schema.py
+"""Tables of the database."""
+
+import sqlite3
+
+TABLES = """
+CREATE TABLE IF NOT EXISTS tree (
+    number INTEGER PRIMARY KEY,
+    species TEXT NOT NULL,
+    street TEXT NOT NULL,
+    district TEXT NOT NULL,
+    circumference INTEGER NOT NULL,
+    height REAL NOT NULL DEFAULT 0,
+    planted TEXT,
+    felled TEXT,
+    risk TEXT NOT NULL DEFAULT '',
+    lat REAL,
+    lon REAL
+);
+CREATE INDEX IF NOT EXISTS tree_district ON tree (district);
+CREATE TABLE IF NOT EXISTS inspection (
+    id INTEGER PRIMARY KEY,
+    tree INTEGER NOT NULL REFERENCES tree (number),
+    day TEXT NOT NULL,
+    inspector TEXT NOT NULL,
+    defects TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS inspection_tree ON inspection (tree, day);
+CREATE TABLE IF NOT EXISTS work_order (
+    id INTEGER PRIMARY KEY,
+    tree INTEGER NOT NULL REFERENCES tree (number),
+    task TEXT NOT NULL,
+    due TEXT NOT NULL,
+    done TEXT
+);
+"""
+
+
+def connect(path=":memory:"):
+    """Opens the database and creates the tables that are missing."""
+    conn = sqlite3.connect(path)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.executescript(TABLES)
+    return conn
+=== treereg/storage/trees.py
+"""The table of the trees."""
+
+from datetime import date
+
+from treereg.errors import NotFound
+from treereg.model.tree import Tree
+from treereg.rules.protection import FRUIT_GENERA, PROTECTED_FROM
+
+COLUMNS = ("number", "species", "street", "district", "circumference", "height", "planted", "felled", "risk", "lat", "lon")
+
+
+def _to_row(tree):
+    values = [getattr(tree, name) for name in COLUMNS]
+    return [v.isoformat() if isinstance(v, date) else v for v in values]
+
+
+def _from_row(row):
+    values = dict(row)
+    for name in ("planted", "felled"):
+        if values[name] is not None:
+            values[name] = date.fromisoformat(values[name])
+    return Tree(**values)
+
+
+class TreeStore:
+    def __init__(self, conn):
+        self._conn = conn
+
+    def add_all(self, trees):
+        """Stores all of the trees or, if there is an error, none. A tree whose number is already known is replaced."""
+        with self._conn:
+            self._conn.executemany(
+                f"INSERT INTO tree ({', '.join(COLUMNS)}) VALUES ({', '.join('?' * len(COLUMNS))}) "
+                f"ON CONFLICT (number) DO UPDATE SET {', '.join(f'{c} = excluded.{c}' for c in COLUMNS[1:])}",
+                [_to_row(t) for t in trees],
+            )
+
+    def get(self, number):
+        row = self._conn.execute("SELECT * FROM tree WHERE number = ?", (number,)).fetchone()
+        if row is None:
+            raise NotFound("tree", number)
+        return _from_row(row)
+
+    def standing(self, district=None):
+        """All trees that were not felled, by number"""
+        rows = self._conn.execute("SELECT * FROM tree WHERE felled IS NULL AND (? IS NULL OR district = ?) ORDER BY number", (district, district))
+        return [_from_row(r) for r in rows]
+
+    def everything(self):
+        """Felled trees too"""
+        return [_from_row(r) for r in self._conn.execute("SELECT * FROM tree ORDER BY number")]
+
+    def count_protected(self, district):
+        """How many standing trees of the district are protected? (The biggest districts have 12,000 trees, so the database counts them.)"""
+        marks = ", ".join("?" * len(FRUIT_GENERA))
+        return self._conn.execute(
+            "SELECT COUNT(*) FROM tree WHERE district = ? AND felled IS NULL AND circumference >= ? "
+            f"AND substr(species, 1, instr(species || ' ', ' ') - 1) NOT IN ({marks})",
+            (district, PROTECTED_FROM, *FRUIT_GENERA),
+        ).fetchone()[0]
+
+    def set_risk(self, number, risk):
+        with self._conn:
+            self._conn.execute("UPDATE tree SET risk = ? WHERE number = ?", (risk, number))
+=== treereg/text.py
+"""Small helpers for texts that people have typed."""
+
+import re
+import unicodedata
+
+_ENDINGS = {"st": "street", "rd": "road", "ave": "avenue", "sq": "square", "ln": "lane"}
+
+
+def squeeze(text):
+    """No spaces at the ends and only one between two words"""
+    return " ".join(text.split())
+
+
+def fold(text):
+    """For comparing names: without accents, and capital letters make no difference. 'Édouard' -> 'edouard'"""
+    decomposed = unicodedata.normalize("NFKD", squeeze(text).casefold())
+    return "".join(c for c in decomposed if not unicodedata.combining(c))
+
+
+def street_key(street):
+    """The same key for 'Mill St.', 'mill street' and 'Mill  Street', so that they end up next to each other in lists"""
+    words = [w.rstrip(".") for w in fold(street).split(" ")]
+    words[-1] = _ENDINGS.get(words[-1], words[-1])
+    return " ".join(words)
+
+
+def natural_key(text):
+    """Sorts 'Dock 9' before 'Dock 10'."""
+    return [int(part) if part.isdecimal() else fold(part) for part in re.split(r"(\d+)", text)]
+
+
+def table(rows, gap=2):
+    """Rows of texts as aligned lines. Numbers (int, float) are aligned on the right."""
+    if not rows:
+        return []
+    widths = [max(len(str(row[i])) for row in rows) for i in range(len(rows[0]))]
+    lines = []
+    for row in rows:
+        cells = [str(cell).rjust(w) if isinstance(cell, int | float) else str(cell).ljust(w) for cell, w in zip(row, widths, strict=True)]
+        lines.append((" " * gap).join(cells).rstrip())
+    return lines
+=== treereg/units.py
+"""Measures of a tree. Circumferences and diameters are in cm, heights in m."""
+
+import math
+import re
+from decimal import ROUND_HALF_UP, Decimal
+
+_LENGTH = re.compile(r"(\d+(?:[.,]\d+)?)\s*(mm|cm|m)?")
+_CM = {"mm": Decimal("0.1"), "cm": Decimal(1), "m": Decimal(100)}
+
+
+def round_half_up(value, digits=0):
+    """Commercial rounding: 2.5 -> 3, 0.125 with 2 digits -> 0.13"""
+    result = Decimal(str(value)).quantize(Decimal(1).scaleb(-digits), ROUND_HALF_UP)
+    return float(result) if digits else int(result)
+
+
+def diameter(circumference):
+    """The diameter of the trunk in whole cm"""
+    return round_half_up(circumference / math.pi)
+
+
+def basal_area(circumference):
+    """The area of a cut through the trunk in square metres, with two digits"""
+    radius = circumference / 100 / (2 * math.pi)
+    return round_half_up(math.pi * radius**2, 2)
+
+
+def centimetres(text, default="cm"):
+    """'0,8 m' -> 80, '95' -> 95. Raises ``ValueError`` for everything else."""
+    match = _LENGTH.fullmatch(text.strip().lower())
+    if match is None:
+        raise ValueError(f"not a length: {text!r}")
+    return round_half_up(Decimal(match[1].replace(",", ".")) * _CM[match[2] or default])

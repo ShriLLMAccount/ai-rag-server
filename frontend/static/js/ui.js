@@ -44,10 +44,26 @@ export function errorToast(e) {
   toast(e && e.message ? e.message : String(e), "error", 8000);
 }
 
+/** ``actions``: buttons with a label. One with ``run`` does something first; the dialog, with everything typed into it, stays open until that
+ * succeeded (it returns true). */
 export function modal(title, body, actions = []) {
   return new Promise((resolve) => {
     const root = document.getElementById("modal-root");
-    const close = (v) => { overlay.remove(); resolve(v); };
+    const opener = document.activeElement;
+    const close = (v) => {
+      const inside = overlay.contains(document.activeElement) || document.activeElement === document.body;
+      overlay.remove();
+      if (inside && opener && opener.isConnected) opener.focus(); // somebody who uses the keyboard goes on where they were
+      resolve(v);
+    };
+    const press = async (a, button) => {
+      if (a.run) {
+        button.disabled = true;
+        try { if (!(await a.run())) return; } catch (e) { errorToast(e); return; } finally { button.disabled = false; }
+        if (!overlay.isConnected) return; // closed meanwhile
+      }
+      close(a.value !== undefined ? a.value : a.label);
+    };
     // A longer text that was edited is not thrown away by a click beside the dialog or a key.
     const edited = () => [...overlay.querySelectorAll("textarea")].some((t) => t.value !== before.get(t));
     const leave = async () => { if (!edited() || (await confirmDialog("Discard your text?", "What you wrote in this dialog is not saved.", "Discard", true))) close(null); };
@@ -57,7 +73,7 @@ export function modal(title, body, actions = []) {
         h("h2", {}, title),
         h("div", { class: "modal-body" }, body),
         h("div", { class: "modal-actions" },
-          ...actions.map((a) => h("button", { class: a.class || "", onclick: () => close(a.value !== undefined ? a.value : a.label) }, a.label)),
+          ...actions.map((a) => h("button", { class: a.class || "", onclick: (e) => press(a, e.currentTarget) }, a.label)),
           h("button", { onclick: leave }, "Close"))));
     const before = new Map([...overlay.querySelectorAll("textarea")].map((t) => [t, t.value]));
     overlay.addEventListener("keydown", (e) => { if (e.key === "Escape") leave(); });

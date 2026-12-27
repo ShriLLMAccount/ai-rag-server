@@ -1,0 +1,361 @@
++++
+id = "d-07"
+category = "API handler, pagination"
+kind = "feature"
+size = "medium"
+request = """
+`GET /episodes` answers with every episode we have, by now more than 4,000 of them. The app needs pages.
+
+- New query parameters: `page` (counted from 1, default 1) and `size` (episodes per page, default 20).
+- A `size` of more than 100 is not an error, the answer simply has pages of 100 then.
+- Next to `episodes` the body gets `page`, `size` (the one that was really used), `total` (number of all episodes that match) and `pages` (number of pages; 0 if there is nothing).
+- The filter `show` works as before, and `total` and `pages` refer to the filtered list.
+- If `page` or `size` is not a whole number of 1 or more, the status is 400 and the body has a key `error`.
+- A page behind the last one is not an error: status 200 and an empty list.
+- `GET /shows` gets the same parameters with the same rules; its list stays under `shows`.
+"""
+scope = ["podcasts/api.py", "podcasts/paging.py", "README.md", "tests/test_api.py"]
+partial_fails = ["R2", "R6"]
+
+[[requirement]]
+id = "R1"
+quote = "New query parameters: `page` (counted from 1, default 1) and `size` (episodes per page, default 20)."
+
+[[requirement]]
+id = "R2"
+quote = "A `size` of more than 100 is not an error, the answer simply has pages of 100 then."
+
+[[requirement]]
+id = "R3"
+quote = "The filter `show` works as before, and `total` and `pages` refer to the filtered list."
+
+[[requirement]]
+id = "R4"
+quote = "If `page` or `size` is not a whole number of 1 or more, the status is 400 and the body has a key `error`."
+
+[[requirement]]
+id = "R5"
+quote = "A page behind the last one is not an error: status 200 and an empty list."
+
+[[requirement]]
+id = "R6"
+quote = "`GET /shows` gets the same parameters with the same rules; its list stays under `shows`."
++++
+=== project/README.md
+# Podcast directory
+
+`podcasts.api.handle(catalog, method, path, query)` answers the requests of the app with `(status, body)`.
+
+| Request | Answer |
+|---|---|
+| `GET /episodes` | all episodes, the newest first; `?show=NAME` for one show only |
+| `GET /episodes/ID` | one episode |
+| `GET /shows` | all shows with the number of their episodes, by name |
+=== project/podcasts/__init__.py
+=== project/podcasts/catalog.py
+"""The episodes that the directory knows."""
+
+from collections import Counter
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Episode:
+    id: int
+    show: str
+    title: str
+    published: str  # 2024-05-31
+
+
+class Catalog:
+    def __init__(self, episodes=()):
+        self._episodes = sorted(episodes, key=lambda e: (e.published, e.id), reverse=True)
+
+    def episodes(self, show=None):
+        """The newest first, of one show or of all"""
+        return [e for e in self._episodes if show is None or e.show == show]
+
+    def episode(self, number):
+        return next((e for e in self._episodes if e.id == number), None)
+
+    def shows(self):
+        """``(name, number of episodes)`` by name"""
+        return sorted(Counter(e.show for e in self._episodes).items())
+=== project/podcasts/api.py
+"""The HTTP interface, without the server around it: a request goes in, status and body come out."""
+
+from dataclasses import asdict
+
+
+def list_episodes(catalog, query):
+    found = catalog.episodes(query.get("show"))
+    return 200, {"episodes": [asdict(e) for e in found]}
+
+
+def list_shows(catalog, query):
+    return 200, {"shows": [{"name": name, "episodes": n} for name, n in catalog.shows()]}
+
+
+def one_episode(catalog, text):
+    episode = catalog.episode(int(text)) if text.isdecimal() else None
+    if episode is None:
+        return 404, {"error": f"no episode {text}"}
+    return 200, asdict(episode)
+
+
+def handle(catalog, method, path, query=None):
+    """``query``: the parameters behind the question mark as a dictionary of texts"""
+    if method != "GET":
+        return 405, {"error": f"{method} is not possible"}
+    parts = path.strip("/").split("/")
+    if parts == ["episodes"]:
+        return list_episodes(catalog, query or {})
+    if parts == ["shows"]:
+        return list_shows(catalog, query or {})
+    if parts[0] == "episodes" and len(parts) == 2:
+        return one_episode(catalog, parts[1])
+    return 404, {"error": f"nothing at {path}"}
+=== project/tests/test_api.py
+from podcasts.api import handle
+from podcasts.catalog import Catalog, Episode
+
+CATALOG = Catalog([
+    Episode(1, "Harbour Talk", "Cranes", "2024-01-10"),
+    Episode(2, "Night Trains", "Sleepers", "2024-02-01"),
+    Episode(3, "Harbour Talk", "Pilots", "2024-03-05"),
+])
+
+
+def test_newest_first():
+    status, body = handle(CATALOG, "GET", "/episodes")
+    assert status == 200 and [e["id"] for e in body["episodes"]] == [3, 2, 1]
+
+
+def test_show():
+    _, body = handle(CATALOG, "GET", "/episodes", {"show": "Harbour Talk"})
+    assert [e["title"] for e in body["episodes"]] == ["Pilots", "Cranes"]
+
+
+def test_one_episode():
+    assert handle(CATALOG, "GET", "/episodes/2")[1]["title"] == "Sleepers"
+    assert handle(CATALOG, "GET", "/episodes/9")[0] == 404 and handle(CATALOG, "GET", "/episodes/x")[0] == 404
+
+
+def test_shows():
+    status, body = handle(CATALOG, "GET", "/shows")
+    assert status == 200 and body["shows"] == [{"name": "Harbour Talk", "episodes": 2}, {"name": "Night Trains", "episodes": 1}]
+
+
+def test_errors():
+    assert handle(CATALOG, "POST", "/shows")[0] == 405 and handle(CATALOG, "GET", "/hosts")[0] == 404
+=== hidden/test_accept.py
+import pytest
+
+from podcasts.api import handle
+from podcasts.catalog import Catalog, Episode
+
+# 230 episodes, one a day of a long year; every tenth is "Rare", the others belong to 115 small shows
+CATALOG = Catalog([Episode(n, "Rare" if n % 10 == 0 else f"Show {n % 115:03d}", f"No. {n}", f"2024-{(n - 1) // 28 + 1:02d}-{(n - 1) % 28 + 1:02d}")
+                   for n in range(1, 231)])
+
+
+def get(path, **query):
+    return handle(CATALOG, "GET", path, query)
+
+
+def ids(body):
+    return [e["id"] for e in body["episodes"]]
+
+
+def meta(body):
+    return {k: body[k] for k in ("page", "size", "total", "pages")}
+
+
+def test_r1_defaults():
+    status, body = get("/episodes")
+    assert status == 200 and ids(body) == list(range(230, 210, -1))
+    assert meta(body) == {"page": 1, "size": 20, "total": 230, "pages": 12}
+
+
+def test_r1_page_and_size():
+    status, body = get("/episodes", page="3", size="50")
+    assert status == 200 and ids(body) == list(range(130, 80, -1)) and meta(body) == {"page": 3, "size": 50, "total": 230, "pages": 5}
+    assert ids(get("/episodes", page="5", size="50")[1]) == list(range(30, 0, -1))
+
+
+def test_r1_pages_without_a_rest():
+    assert get("/episodes", size="23")[1]["pages"] == 10
+
+
+def test_r1_other_requests_as_before():
+    assert get("/episodes/7")[1]["title"] == "No. 7" and get("/episodes/999")[0] == 404
+    assert handle(CATALOG, "DELETE", "/episodes")[0] == 405
+
+
+def test_r2_size_is_cut():
+    status, body = get("/episodes", size="500", page="2")
+    assert status == 200 and ids(body) == list(range(130, 30, -1)) and meta(body) == {"page": 2, "size": 100, "total": 230, "pages": 3}
+    assert get("/episodes", size="100")[1]["size"] == 100
+
+
+def test_r3_filter():
+    _, body = get("/episodes", show="Rare", size="10", page="3")
+    assert ids(body) == [30, 20, 10] and meta(body) == {"page": 3, "size": 10, "total": 23, "pages": 3}
+
+
+def test_r3_nothing_matches():
+    status, body = get("/episodes", show="Unheard")
+    assert status == 200 and body["episodes"] == [] and body["total"] == 0 and body["pages"] == 0
+    assert handle(Catalog(), "GET", "/episodes")[1]["pages"] == 0
+
+
+@pytest.mark.parametrize("name", ["page", "size"])
+@pytest.mark.parametrize("value", ["0", "-1", "two", "1.5"])
+def test_r4_refused(name, value):
+    status, body = get("/episodes", **{name: value})
+    assert status == 400 and "error" in body
+
+
+def test_r5_behind_the_last_page():
+    status, body = get("/episodes", page="13")
+    assert status == 200 and body["episodes"] == [] and meta(body) == {"page": 13, "size": 20, "total": 230, "pages": 12}
+
+
+def test_r6_shows():
+    names = [s["name"] for s in handle(Catalog(CATALOG.episodes()), "GET", "/shows", {"size": "100"})[1]["shows"]]
+    total = len(CATALOG.shows())
+    status, body = get("/shows", page="2", size="7")
+    assert status == 200 and [s["name"] for s in body["shows"]] == names[7:14]
+    assert meta(body) == {"page": 2, "size": 7, "total": total, "pages": -(-total // 7)}
+    assert len(get("/shows")[1]["shows"]) == 20
+
+
+def test_r6_shows_refuse_the_same():
+    assert get("/shows", page="0")[0] == 400 and get("/shows", size="x")[0] == 400
+    assert get("/shows", page="99")[0] == 200 and get("/shows", page="99")[1]["shows"] == []
+=== solution/podcasts/paging.py
+"""Pages of a list, as the parameters of a request ask for them."""
+
+DEFAULT_SIZE = 20
+MAX_SIZE = 100
+
+
+def _whole_number(query, name, default):
+    try:
+        value = int(query.get(name, default))
+    except ValueError:
+        value = 0
+    if value < 1:
+        raise ValueError(f"{name} has to be a whole number of 1 or more")
+    return value
+
+
+def cut(items, query):
+    """``(items of the page, {page, size, total, pages})``. Raises ``ValueError`` if a parameter is wrong."""
+    page = _whole_number(query, "page", 1)
+    size = min(_whole_number(query, "size", DEFAULT_SIZE), MAX_SIZE)
+    start = (page - 1) * size
+    return items[start:start + size], {"page": page, "size": size, "total": len(items), "pages": -(-len(items) // size)}
+=== solution/podcasts/api.py
+"""The HTTP interface, without the server around it: a request goes in, status and body come out."""
+
+from dataclasses import asdict
+
+from podcasts.paging import cut
+
+
+def list_episodes(catalog, query):
+    found, numbers = cut(catalog.episodes(query.get("show")), query)
+    return 200, {"episodes": [asdict(e) for e in found], **numbers}
+
+
+def list_shows(catalog, query):
+    found, numbers = cut(catalog.shows(), query)
+    return 200, {"shows": [{"name": name, "episodes": n} for name, n in found], **numbers}
+
+
+def one_episode(catalog, text):
+    episode = catalog.episode(int(text)) if text.isdecimal() else None
+    if episode is None:
+        return 404, {"error": f"no episode {text}"}
+    return 200, asdict(episode)
+
+
+def handle(catalog, method, path, query=None):
+    """``query``: the parameters behind the question mark as a dictionary of texts"""
+    if method != "GET":
+        return 405, {"error": f"{method} is not possible"}
+    parts = path.strip("/").split("/")
+    try:
+        if parts == ["episodes"]:
+            return list_episodes(catalog, query or {})
+        if parts == ["shows"]:
+            return list_shows(catalog, query or {})
+    except ValueError as error:
+        return 400, {"error": str(error)}
+    if parts[0] == "episodes" and len(parts) == 2:
+        return one_episode(catalog, parts[1])
+    return 404, {"error": f"nothing at {path}"}
+=== solution/README.md
+# Podcast directory
+
+`podcasts.api.handle(catalog, method, path, query)` answers the requests of the app with `(status, body)`.
+
+| Request | Answer |
+|---|---|
+| `GET /episodes` | all episodes, the newest first; `?show=NAME` for one show only |
+| `GET /episodes/ID` | one episode |
+| `GET /shows` | all shows with the number of their episodes, by name |
+
+Both lists come in pages: `?page=2&size=50` (default: page 1 with 20 entries, at most 100). The body also has `page`, `size`, `total` and `pages`. A wrong value is answered with status 400.
+=== partial/podcasts/api.py
+"""The HTTP interface, without the server around it: a request goes in, status and body come out."""
+
+from dataclasses import asdict
+
+
+def number(query, name, default):
+    text = query.get(name, str(default))
+    return int(text) if text.isdecimal() else 0
+
+
+def list_episodes(catalog, query):
+    found = catalog.episodes(query.get("show"))
+    page, size = number(query, "page", 1), number(query, "size", 20)
+    if page < 1 or size < 1:
+        return 400, {"error": "page and size have to be 1 or more"}
+    if size > 100:
+        return 400, {"error": "size may be 100 at most"}
+    start = (page - 1) * size
+    return 200, {
+        "episodes": [asdict(e) for e in found[start:start + size]],
+        "page": page,
+        "size": size,
+        "total": len(found),
+        "pages": (len(found) + size - 1) // size,
+    }
+
+
+def list_shows(catalog, query):
+    return 200, {"shows": [{"name": name, "episodes": n} for name, n in catalog.shows()]}
+
+
+def one_episode(catalog, text):
+    episode = catalog.episode(int(text)) if text.isdecimal() else None
+    if episode is None:
+        return 404, {"error": f"no episode {text}"}
+    return 200, asdict(episode)
+
+
+def handle(catalog, method, path, query=None):
+    """``query``: the parameters behind the question mark as a dictionary of texts"""
+    if method != "GET":
+        return 405, {"error": f"{method} is not possible"}
+    parts = path.strip("/").split("/")
+    if parts == ["episodes"]:
+        return list_episodes(catalog, query or {})
+    if parts == ["shows"]:
+        return list_shows(catalog, query or {})
+    if parts[0] == "episodes" and len(parts) == 2:
+        return one_episode(catalog, parts[1])
+    return 404, {"error": f"nothing at {path}"}

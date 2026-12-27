@@ -198,6 +198,9 @@ class ChatRequest:
     # Functions the model may call (coding agent, and only for a provider with ``native_tools``). The adapter returns calls
     # as text, one JSON object ``{"tool": …, "arguments": …}`` each; nothing is ever called by the adapter.
     tools: list[dict[str, Any]] | None = None
+    # The messages describe functions in words. Some servers still take a call out of the model's text and deliver it separately;
+    # the adapter then returns it as text in the same way, otherwise the answer would be empty.
+    described_tools: bool = False
 
 
 @dataclass
@@ -333,6 +336,7 @@ class Provider(abc.ABC):
         self.cfg = cfg
         self.schema_refused: set[str] = set()  # models whose server rejected a request with a schema
         self.tools_refused: set[str] = set()   # the same for tools
+        self.tools_needed: set[str] = set()    # models whose server swallowed a call because the request declared no tools
 
     @property
     def id(self) -> str:
@@ -344,9 +348,10 @@ class Provider(abc.ABC):
     TOOL_REQUESTS = False   # the adapter knows how to send ``ChatRequest.tools``
 
     def accepts_tools(self, model: str) -> bool:
-        """Off unless the operator set ``native_tools``: servers advertise tools for models that hardly manage them."""
-        want = self.cfg.model_settings(model).get("native_tools", self.cfg.config.get("native_tools", False))
-        return self.TOOL_REQUESTS and want is True and model not in self.tools_refused
+        """Off unless the operator set ``native_tools``: servers advertise tools for models that hardly manage them. Without a
+        setting they are also on for a model that writes calls of its own, which its server otherwise throws away."""
+        want = self.cfg.model_settings(model).get("native_tools", self.cfg.config.get("native_tools"))
+        return self.TOOL_REQUESTS and (want is True or want is None and model in self.tools_needed) and model not in self.tools_refused
 
     # Only capabilities the application actually implements may be declared by configuration. ``tools`` and
     # ``json_mode`` have no request path in the chat service, so a configuration that claims them is ignored.

@@ -127,3 +127,8 @@ Status: experimental release candidate. Ordered roughly by impact. "Security" it
 38. Limits of the coding agent, its evidence and its evaluation: [rc5/KNOWN_LIMITATIONS.md](rc5/KNOWN_LIMITATIONS.md). The most important one: "tests passed" means that the tests of the
     project passed on exactly this content. It does not mean that the change is right.
 39. Two installations on one Docker engine remove each other's sandbox containers when they start. This was so before RC5; the agent makes it more likely to be noticed.
+
+## Added by RC6
+
+40. Limits of the list of requirements, of the tests written from a task, and of "verified": [rc6/KNOWN_LIMITATIONS.md](rc6/KNOWN_LIMITATIONS.md). The most important one: "verified" is as
+    good as the tests that you approved.

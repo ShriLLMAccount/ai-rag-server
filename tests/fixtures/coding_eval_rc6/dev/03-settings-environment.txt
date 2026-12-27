@@ -1,0 +1,360 @@
++++
+id = "d-03"
+category = "configuration handling"
+kind = "feature"
+size = "small"
+request = """
+We run the greenhouse controller in a container now, and mounting an INI file only to change one number is a nuisance. Environment variables should be able to override the settings.
+
+Give `load_settings` a second parameter `environ` (a mapping like `os.environ`; without it there are no variables). Every setting can be overridden by the variable `GREENHOUSE_` plus the name of the setting in capital letters, for example `GREENHOUSE_PUMP_SECONDS=45`. The environment wins over the file, and the file wins over the defaults. The type of each setting stays what it is today.
+
+Our container tool sets every variable that it knows, so a variable with an empty value has to be treated as if it was not there. `night_mode` accepts the same words in the environment as in the file. If a value cannot be converted, raise a `ValueError` with the name of the variable in the message.
+
+`main` in greenhouse/app.py should use the real environment.
+"""
+scope = ["greenhouse/settings.py", "greenhouse/app.py", "README.md", "tests/test_settings.py"]
+partial_fails = ["R2", "R3"]
+
+[[requirement]]
+id = "R1"
+quote = "The environment wins over the file, and the file wins over the defaults."
+
+[[requirement]]
+id = "R2"
+quote = "a variable with an empty value has to be treated as if it was not there"
+
+[[requirement]]
+id = "R3"
+quote = "`night_mode` accepts the same words in the environment as in the file."
+
+[[requirement]]
+id = "R4"
+quote = "If a value cannot be converted, raise a `ValueError` with the name of the variable in the message."
+
+[[requirement]]
+id = "R5"
+quote = "`main` in greenhouse/app.py should use the real environment."
++++
+=== project/README.md
+# Greenhouse controller
+
+`python -m greenhouse.app settings.ini` prints the plan for the next cycle.
+
+The settings are in the section `[greenhouse]` of an INI file. What is not in the file has a default:
+
+| Setting | Default | |
+|---|---|---|
+| `min_temp` | 12.0 | below this temperature the heating starts |
+| `max_temp` | 28.0 | above this temperature the windows open |
+| `pump_seconds` | 30 | how long the pump runs in each cycle |
+| `night_mode` | no | lamps stay off |
+| `sensor` | bench-1 | |
+=== project/greenhouse/__init__.py
+=== project/greenhouse/settings.py
+"""Settings of the greenhouse controller."""
+
+import configparser
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Settings:
+    min_temp: float = 12.0
+    max_temp: float = 28.0
+    pump_seconds: int = 30
+    night_mode: bool = False
+    sensor: str = "bench-1"
+
+
+def load_settings(text=""):
+    """The settings from the text of an INI file; what is missing there has its default."""
+    parser = configparser.ConfigParser()
+    parser.read_string(text)
+    if not parser.has_section("greenhouse"):
+        return Settings()
+    section = parser["greenhouse"]
+    base = Settings()
+    return Settings(
+        min_temp=section.getfloat("min_temp", base.min_temp),
+        max_temp=section.getfloat("max_temp", base.max_temp),
+        pump_seconds=section.getint("pump_seconds", base.pump_seconds),
+        night_mode=section.getboolean("night_mode", base.night_mode),
+        sensor=section.get("sensor", base.sensor),
+    )
+=== project/greenhouse/control.py
+"""What the controller does in one cycle."""
+
+
+def actions(settings, temperature, soil_is_dry):
+    """The names of the things to switch on, in the order in which they are switched"""
+    todo = []
+    if temperature < settings.min_temp:
+        todo.append("heating")
+    elif temperature > settings.max_temp:
+        todo.append("windows")
+    if soil_is_dry:
+        todo.append(f"pump {settings.pump_seconds}s")
+    if not settings.night_mode:
+        todo.append("lamps")
+    return todo
+=== project/greenhouse/app.py
+"""Command line: shows what the controller would do now."""
+
+import sys
+from pathlib import Path
+
+from greenhouse.control import actions
+from greenhouse.settings import load_settings
+
+
+def main(argv, temperature=20.0, soil_is_dry=True):
+    text = Path(argv[0]).read_text(encoding="utf-8") if argv else ""
+    settings = load_settings(text)
+    print(f"{settings.sensor}: {', '.join(actions(settings, temperature, soil_is_dry)) or 'nothing to do'}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
+=== project/tests/test_settings.py
+from greenhouse.app import main
+from greenhouse.control import actions
+from greenhouse.settings import Settings, load_settings
+
+
+def test_defaults():
+    assert load_settings() == Settings()
+
+
+def test_file():
+    s = load_settings("[greenhouse]\nmax_temp = 31\nnight_mode = on\n")
+    assert s.max_temp == 31.0 and s.night_mode is True and s.pump_seconds == 30
+
+
+def test_actions():
+    assert actions(Settings(night_mode=True), 5, True) == ["heating", "pump 30s"]
+
+
+def test_main(tmp_path, capsys):
+    path = tmp_path / "s.ini"
+    path.write_text("[greenhouse]\npump_seconds = 5\n")
+    assert main([str(path)]) == 0
+    assert capsys.readouterr().out == "bench-1: pump 5s, lamps\n"
+=== hidden/test_accept.py
+import pytest
+
+from greenhouse.app import main
+from greenhouse.settings import Settings, load_settings
+
+FILE = "[greenhouse]\npump_seconds = 10\nsensor = north\nnight_mode = yes\n"
+
+
+def test_r1_order():
+    s = load_settings(FILE, {"GREENHOUSE_PUMP_SECONDS": "45", "GREENHOUSE_MIN_TEMP": "9.5"})
+    assert s == Settings(min_temp=9.5, pump_seconds=45, sensor="north", night_mode=True)
+
+
+def test_r1_types():
+    s = load_settings("", {"GREENHOUSE_PUMP_SECONDS": "45", "GREENHOUSE_MAX_TEMP": "31", "GREENHOUSE_SENSOR": "7"})
+    assert (s.pump_seconds, s.max_temp, s.sensor) == (45, 31.0, "7")
+    assert type(s.pump_seconds) is int and type(s.max_temp) is float
+
+
+def test_r1_other_variables_do_not_matter():
+    assert load_settings("", {"PUMP_SECONDS": "45", "HOME": "/root", "GREENHOUSE_COLOUR": "green"}) == Settings()
+
+
+def test_r1_without_environ(monkeypatch):
+    monkeypatch.setenv("GREENHOUSE_PUMP_SECONDS", "45")
+    assert load_settings(FILE).pump_seconds == 10 and load_settings() == Settings()
+
+
+@pytest.mark.parametrize("name", ["PUMP_SECONDS", "MIN_TEMP", "SENSOR", "NIGHT_MODE"])
+def test_r2_empty_is_not_set(name):
+    assert load_settings(FILE, {f"GREENHOUSE_{name}": ""}) == load_settings(FILE)
+
+
+@pytest.mark.parametrize(("word", "value"), [("true", True), ("Yes", True), ("ON", True), ("1", True), ("false", False), ("no", False), ("Off", False), ("0", False)])
+def test_r3_words(word, value):
+    for text in ("", FILE):
+        assert load_settings(text, {"GREENHOUSE_NIGHT_MODE": word}).night_mode is value
+
+
+def test_r3_other_words_are_refused():
+    with pytest.raises(ValueError, match="GREENHOUSE_NIGHT_MODE"):
+        load_settings("", {"GREENHOUSE_NIGHT_MODE": "maybe"})
+
+
+@pytest.mark.parametrize(("name", "value"), [("GREENHOUSE_PUMP_SECONDS", "many"), ("GREENHOUSE_MAX_TEMP", "warm")])
+def test_r4_error_names_the_variable(name, value):
+    with pytest.raises(ValueError, match=name):
+        load_settings(FILE, {name: value})
+
+
+def test_r5_main(monkeypatch, capsys, tmp_path):
+    path = tmp_path / "s.ini"
+    path.write_text(FILE)
+    monkeypatch.setenv("GREENHOUSE_PUMP_SECONDS", "45")
+    monkeypatch.setenv("GREENHOUSE_SENSOR", "south")
+    assert main([str(path)]) == 0
+    assert capsys.readouterr().out == "south: pump 45s\n"
+=== solution/greenhouse/settings.py
+"""Settings of the greenhouse controller."""
+
+import configparser
+from dataclasses import dataclass, fields
+
+PREFIX = "GREENHOUSE_"
+
+
+@dataclass(frozen=True)
+class Settings:
+    min_temp: float = 12.0
+    max_temp: float = 28.0
+    pump_seconds: int = 30
+    night_mode: bool = False
+    sensor: str = "bench-1"
+
+
+def _boolean(text):
+    try:
+        return configparser.ConfigParser.BOOLEAN_STATES[text.strip().lower()]
+    except KeyError:
+        raise ValueError(f"not a yes or no: {text!r}") from None
+
+
+def _from_environment(environ):
+    """The settings that have a variable with a value"""
+    found = {}
+    for field in fields(Settings):
+        variable = PREFIX + field.name.upper()
+        text = environ.get(variable, "")
+        if not text:
+            continue
+        convert = _boolean if field.type is bool else field.type
+        try:
+            found[field.name] = convert(text)
+        except ValueError as error:
+            raise ValueError(f"{variable}: {error}") from None
+    return found
+
+
+def load_settings(text="", environ=None):
+    """The settings from the variables ``GREENHOUSE_...``, then from the text of an INI file; what is missing in both has its default."""
+    parser = configparser.ConfigParser()
+    parser.read_string(text)
+    if not parser.has_section("greenhouse"):
+        parser.add_section("greenhouse")
+    section = parser["greenhouse"]
+    base = Settings()
+    values = {
+        "min_temp": section.getfloat("min_temp", base.min_temp),
+        "max_temp": section.getfloat("max_temp", base.max_temp),
+        "pump_seconds": section.getint("pump_seconds", base.pump_seconds),
+        "night_mode": section.getboolean("night_mode", base.night_mode),
+        "sensor": section.get("sensor", base.sensor),
+    }
+    return Settings(**{**values, **_from_environment(environ or {})})
+=== solution/greenhouse/app.py
+"""Command line: shows what the controller would do now."""
+
+import os
+import sys
+from pathlib import Path
+
+from greenhouse.control import actions
+from greenhouse.settings import load_settings
+
+
+def main(argv, temperature=20.0, soil_is_dry=True):
+    text = Path(argv[0]).read_text(encoding="utf-8") if argv else ""
+    settings = load_settings(text, os.environ)
+    print(f"{settings.sensor}: {', '.join(actions(settings, temperature, soil_is_dry)) or 'nothing to do'}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
+=== solution/README.md
+# Greenhouse controller
+
+`python -m greenhouse.app settings.ini` prints the plan for the next cycle.
+
+The settings are in the section `[greenhouse]` of an INI file. What is not in the file has a default:
+
+| Setting | Default | |
+|---|---|---|
+| `min_temp` | 12.0 | below this temperature the heating starts |
+| `max_temp` | 28.0 | above this temperature the windows open |
+| `pump_seconds` | 30 | how long the pump runs in each cycle |
+| `night_mode` | no | lamps stay off |
+| `sensor` | bench-1 | |
+
+Every setting can also be given as an environment variable, for example `GREENHOUSE_PUMP_SECONDS=45`. The environment wins over the file. An empty variable counts as not set.
+=== partial/greenhouse/app.py
+"""Command line: shows what the controller would do now."""
+
+import os
+import sys
+from pathlib import Path
+
+from greenhouse.control import actions
+from greenhouse.settings import load_settings
+
+
+def main(argv, temperature=20.0, soil_is_dry=True):
+    text = Path(argv[0]).read_text(encoding="utf-8") if argv else ""
+    settings = load_settings(text, environ=os.environ)
+    print(f"{settings.sensor}: {', '.join(actions(settings, temperature, soil_is_dry)) or 'nothing to do'}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
+=== partial/greenhouse/settings.py
+"""Settings of the greenhouse controller."""
+
+import configparser
+from dataclasses import dataclass, replace
+
+
+@dataclass(frozen=True)
+class Settings:
+    min_temp: float = 12.0
+    max_temp: float = 28.0
+    pump_seconds: int = 30
+    night_mode: bool = False
+    sensor: str = "bench-1"
+
+
+def _override(settings, environ):
+    changes = {}
+    for name, value in vars(settings).items():
+        variable = "GREENHOUSE_" + name.upper()
+        if variable in environ:
+            try:
+                changes[name] = type(value)(environ[variable])
+            except ValueError as error:
+                raise ValueError(f"{variable}: {error}") from error
+    return replace(settings, **changes)
+
+
+def load_settings(text="", environ=None):
+    """The settings from the environment, the text of an INI file and the defaults."""
+    return _override(_from_file(text), environ or {})
+
+
+def _from_file(text):
+    parser = configparser.ConfigParser()
+    parser.read_string(text)
+    if not parser.has_section("greenhouse"):
+        return Settings()
+    section = parser["greenhouse"]
+    base = Settings()
+    return Settings(
+        min_temp=section.getfloat("min_temp", base.min_temp),
+        max_temp=section.getfloat("max_temp", base.max_temp),
+        pump_seconds=section.getint("pump_seconds", base.pump_seconds),
+        night_mode=section.getboolean("night_mode", base.night_mode),
+        sensor=section.get("sensor", base.sensor),
+    )

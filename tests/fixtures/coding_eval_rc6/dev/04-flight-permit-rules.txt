@@ -1,0 +1,265 @@
++++
+id = "d-04"
+category = "input validation with several rules"
+kind = "feature"
+size = "small"
+request = """
+Half of the applications for drone flights that reach the permit desk break one of the rules. `check(form)` in dronedesk/rules.py should find all of that before a person has to look at it. Please add these rules:
+
+- `height`: at least 1 and at most 120 metres. In the zone "airport" at most 50 metres.
+- `weight`: more than 0 and less than 25 kilograms.
+- `phone`: needed for drones of 2 kilograms and more, otherwise it may stay blank.
+- `end`: has to be later than `start`.
+- All fields except `phone` have to be filled in.
+
+As now, `check` returns the names of the wrong fields. They have to be in the order of the form (`FIELDS`), whatever order the rules are checked in, and each name appears once.
+"""
+criteria = [
+    "a flight at 120 m in the zone \"open\" is fine, at 51 m in the zone \"airport\" it is not",
+    "a drone of exactly 2 kg needs a phone number",
+    "a form with several mistakes gets all of their names at once",
+]
+scope = ["dronedesk/rules.py", "tests/test_desk.py"]
+partial_fails = ["R3", "R6"]
+
+[[requirement]]
+id = "R1"
+quote = "In the zone \"airport\" at most 50 metres."
+
+[[requirement]]
+id = "R2"
+quote = "`weight`: more than 0 and less than 25 kilograms."
+
+[[requirement]]
+id = "R3"
+quote = "needed for drones of 2 kilograms and more, otherwise it may stay blank"
+
+[[requirement]]
+id = "R4"
+quote = "`end`: has to be later than `start`."
+
+[[requirement]]
+id = "R5"
+quote = "All fields except `phone` have to be filled in."
+
+[[requirement]]
+id = "R6"
+quote = "They have to be in the order of the form (`FIELDS`), whatever order the rules are checked in, and each name appears once."
++++
+=== project/dronedesk/__init__.py
+=== project/dronedesk/form.py
+"""Reads the web form of an application.
+
+``read_form`` returns a dictionary with all fields. What was left blank is ``None``. Height and weight are numbers, the times are
+texts of the form HH:MM with two digits each, everything else is text.
+"""
+
+import re
+
+FIELDS = ("pilot", "zone", "height", "weight", "start", "end", "phone")
+ZONES = ("open", "airport")
+NUMBERS = {"height": int, "weight": float}
+
+
+class Unreadable(Exception):
+    """The browser would not have sent this."""
+
+
+def read_form(raw):
+    form = {}
+    for name in FIELDS:
+        text = raw.get(name, "").strip()
+        if not text:
+            form[name] = None
+            continue
+        try:
+            form[name] = NUMBERS.get(name, str)(text)
+        except ValueError:
+            raise Unreadable(name) from None
+    if form["zone"] is not None and form["zone"] not in ZONES:
+        raise Unreadable("zone")
+    for name in ("start", "end"):
+        if form[name] is not None and not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", form[name]):
+            raise Unreadable(name)
+    return form
+=== project/dronedesk/rules.py
+"""The rules for a permit."""
+
+from dronedesk.form import FIELDS
+
+
+def check(form):
+    """The names of the wrong fields of a form as ``read_form`` returns it; an empty list if everything is fine"""
+    wrong = []
+    if form["pilot"] is None:
+        wrong.append("pilot")
+    return wrong
+
+
+def is_complete(form):
+    return all(name in form for name in FIELDS)
+=== project/dronedesk/desk.py
+"""The permit desk: takes applications and numbers them."""
+
+from dronedesk.form import read_form
+from dronedesk.rules import check
+
+
+class Refused(Exception):
+    def __init__(self, fields):
+        super().__init__(", ".join(fields))
+        self.fields = fields
+
+
+class Desk:
+    def __init__(self):
+        self.permits = []
+
+    def apply(self, raw):
+        """The number of the new permit. Raises ``Refused`` with the names of the wrong fields."""
+        form = read_form(raw)
+        wrong = check(form)
+        if wrong:
+            raise Refused(wrong)
+        self.permits.append(form)
+        return len(self.permits)
+=== project/tests/test_desk.py
+import pytest
+
+from dronedesk.desk import Desk, Refused
+from dronedesk.form import Unreadable, read_form
+from dronedesk.rules import check
+
+RAW = {"pilot": "R. Okafor", "zone": "open", "height": "80", "weight": "1.2", "start": "09:30", "end": "10:15", "phone": "555 0101"}
+
+
+def test_permit():
+    desk = Desk()
+    assert desk.apply(RAW) == 1 and desk.apply(RAW) == 2
+
+
+def test_pilot_is_needed():
+    with pytest.raises(Refused) as e:
+        Desk().apply({**RAW, "pilot": " "})
+    assert e.value.fields == ["pilot"]
+
+
+def test_read_form():
+    form = read_form({**RAW, "phone": ""})
+    assert form["height"] == 80 and form["weight"] == 1.2 and form["phone"] is None and check(form) == []
+    with pytest.raises(Unreadable):
+        read_form({**RAW, "start": "9:30"})
+=== hidden/test_accept.py
+import pytest
+
+from dronedesk.desk import Desk, Refused
+from dronedesk.rules import check
+
+GOOD = {"pilot": "R. Okafor", "zone": "open", "height": 80, "weight": 1.2, "start": "09:30", "end": "10:15", "phone": "555 0101"}
+
+
+def wrong(**change):
+    return check({**GOOD, **change})
+
+
+@pytest.mark.parametrize(("zone", "height"), [("open", 0), ("open", -5), ("open", 121), ("airport", 0), ("airport", 51), ("airport", 120)])
+def test_r1_height_refused(zone, height):
+    assert wrong(zone=zone, height=height) == ["height"]
+
+
+@pytest.mark.parametrize(("zone", "height"), [("open", 1), ("open", 120), ("airport", 1), ("airport", 50)])
+def test_r1_height_accepted(zone, height):
+    assert wrong(zone=zone, height=height) == []
+
+
+@pytest.mark.parametrize(("weight", "result"), [(0, ["weight"]), (-1.0, ["weight"]), (25, ["weight"]), (40.5, ["weight"]), (0.1, []), (24.9, [])])
+def test_r2_weight(weight, result):
+    assert wrong(weight=weight) == result
+
+
+@pytest.mark.parametrize(("weight", "result"), [(1.99, []), (2, ["phone"]), (2.0, ["phone"]), (7.5, ["phone"])])
+def test_r3_phone(weight, result):
+    assert wrong(weight=weight, phone=None) == result
+    assert wrong(weight=weight) == []
+
+
+@pytest.mark.parametrize(("start", "end", "result"), [("09:30", "09:30", ["end"]), ("14:00", "09:59", ["end"]), ("09:59", "10:00", []), ("00:00", "23:59", [])])
+def test_r4_end(start, end, result):
+    assert wrong(start=start, end=end) == result
+
+
+@pytest.mark.parametrize("name", ["pilot", "height", "weight", "end"])
+def test_r5_blank(name):
+    assert wrong(**{name: None}) == [name]
+
+
+def test_r5_blank_zone_and_start():
+    assert "zone" in wrong(zone=None) and "start" in wrong(start=None)
+
+
+def test_r5_desk_refuses():
+    desk = Desk()
+    with pytest.raises(Refused):
+        desk.apply({"pilot": "R. Okafor"})
+    assert desk.permits == []
+
+
+def test_r6_all_at_once_in_order():
+    assert wrong(phone=None, weight=3, height=200, pilot=None) == ["pilot", "height", "phone"]
+    assert wrong(end="08:00", weight=30, zone="airport", height=60, phone=None) == ["height", "weight", "end", "phone"]
+=== solution/dronedesk/rules.py
+"""The rules for a permit."""
+
+from dronedesk.form import FIELDS
+
+MAX_HEIGHT = {"open": 120, "airport": 50}
+WEIGHT_LIMIT = 25
+PHONE_FROM = 2
+
+
+def check(form):
+    """The names of the wrong fields of a form as ``read_form`` returns it; an empty list if everything is fine"""
+    wrong = {name for name in FIELDS if form[name] is None and name != "phone"}
+    height, weight, start, end = (form[name] for name in ("height", "weight", "start", "end"))
+    if height is not None and not 1 <= height <= MAX_HEIGHT.get(form["zone"], MAX_HEIGHT["open"]):
+        wrong.add("height")
+    if weight is not None:
+        if not 0 < weight < WEIGHT_LIMIT:
+            wrong.add("weight")
+        if weight >= PHONE_FROM and form["phone"] is None:
+            wrong.add("phone")
+    if start is not None and end is not None and end <= start:
+        wrong.add("end")
+    return [name for name in FIELDS if name in wrong]
+
+
+def is_complete(form):
+    return all(name in form for name in FIELDS)
+=== partial/dronedesk/rules.py
+"""The rules for a permit."""
+
+from dronedesk.form import FIELDS
+
+
+def check(form):
+    """The names of the wrong fields of a form as ``read_form`` returns it; an empty list if everything is fine"""
+    wrong = []
+    for name in FIELDS:
+        if name != "phone" and form[name] is None:
+            wrong.append(name)
+    if wrong:
+        return wrong
+    if form["weight"] <= 0 or form["weight"] >= 25:
+        wrong.append("weight")
+    if form["weight"] > 2 and form["phone"] is None:
+        wrong.append("phone")
+    limit = 50 if form["zone"] == "airport" else 120
+    if form["height"] < 1 or form["height"] > limit:
+        wrong.append("height")
+    if form["end"] <= form["start"]:
+        wrong.append("end")
+    return wrong
+
+
+def is_complete(form):
+    return all(name in form for name in FIELDS)
