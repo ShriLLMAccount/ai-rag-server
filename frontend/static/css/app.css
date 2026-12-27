@@ -82,6 +82,12 @@ table.grid th, table.grid td { border: 1px solid var(--border); padding: 5px 7px
 table.grid th { background: var(--panel-2); font-weight: 600; }
 .page { padding: 12px 18px; overflow: auto; flex: 1; }
 .form { max-width: 760px; }
+.overall { border: 1px solid var(--border); border-left: 4px solid var(--ok); border-radius: var(--radius); background: var(--panel); padding: 10px 14px; margin: 0 0 10px; }
+.overall.warn { border-left-color: var(--warn); } .overall.error { border-left-color: var(--error); }
+.attention { list-style: none; margin: 0 0 10px; padding: 0; } .attention li { padding: 4px 0; overflow-wrap: anywhere; }
+.usage { margin: 0 0 10px; } .usage .meter { margin: 4px 0; }
+.usage-label { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.wrap-any { overflow-wrap: anywhere; }
 
 /* Shell */
 #topbar { display: flex; align-items: center; gap: 14px; padding: 6px 14px; background: var(--panel); border-bottom: 1px solid var(--border); flex: none; }

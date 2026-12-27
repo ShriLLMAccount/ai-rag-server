@@ -162,7 +162,9 @@ def one(tree: Path, docs: int) -> dict[str, Any]:
             runs = []
             for i in range(3):
                 extra = [] if name == "backup" else [str(max((data / "backups").glob("*.tar.gz"), key=lambda f: f.stat().st_mtime))]
-                runs.append(t.cli(*args, *extra, data=target.with_name(f"other{i}") if target else None))
+                if target:
+                    extra += ["--target-dir", str(target.with_name(f"other{i}"))]
+                runs.append(t.cli(*args, *extra))
                 time.sleep(1.1 if name == "backup" else 0)  # names have seconds
             out[name + " (s)"] = spread([r["s"] for r in runs])
             out[name + ", peak memory (MB)"] = max(r["peak_mb"] for r in runs)

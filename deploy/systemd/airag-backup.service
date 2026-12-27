@@ -1,0 +1,17 @@
+# A verified backup, then all but the newest ones are deleted. Set User= and the directory of the checkout.
+# Without Docker replace the two lines by:
+#   Environment=AIRAG_DATA_DIR=/srv/airag/data
+#   ExecStart=/srv/airag/venv/bin/airag backup create
+#   ExecStart=/srv/airag/venv/bin/airag backup prune --keep 14
+[Unit]
+Description=Backup of ai-rag-server
+After=docker.service
+
+[Service]
+Type=oneshot
+User=airag-admin
+WorkingDirectory=/opt/ai-rag-server
+ExecStart=/opt/ai-rag-server/airagctl backup
+ExecStart=/opt/ai-rag-server/airagctl --yes prune 14
+Nice=10
+IOSchedulingClass=idle

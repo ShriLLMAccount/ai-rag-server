@@ -1,7 +1,7 @@
 // Administration: resource monitoring, providers, workers, inference jobs and the audit log.
 import { del, get, post, postText, put } from "./api.js";
 import { refreshProviders, state } from "./app.js";
-import { CLASSIFICATIONS, badge, clear, confirmDialog, errorToast, fmtBytes, fmtTime, h, modal, select, statusBadge, toast } from "./ui.js";
+import { CLASSIFICATIONS, badge, clear, confirmDialog, drawing, errorToast, fill, fmtBytes, fmtTime, h, modal, select, statusBadge, toast } from "./ui.js";
 
 let timer = null;
 
@@ -25,43 +25,135 @@ function again() {
   mount(clear(document.getElementById("view"))).catch(errorToast);
 }
 
-const kb = (x) => (x === undefined || x === null ? "?" : fmtBytes(x * 1024));
-
 function kv(obj) {
   return h("dl", { class: "kv" }, ...Object.entries(obj || {}).flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, String(v))]));
 }
 
 async function viewStatus(body) {
-  const s = await get("/api/admin/status");
-  const sys = s.system || {};
-  const memUsedPct = sys.memtotal_kb ? Math.round(100 * (1 - sys.memavailable_kb / sys.memtotal_kb)) : null;
-  body.append(
+  const box = h("div", {});
+  body.append(box);
+  const wanted = drawing(body);
+  let failures = 0;
+  const show = async () => {
+    unmount();
+    try {
+      const [s, o] = await Promise.all([get("/api/admin/status"), get("/api/admin/operations")]);
+      if (!wanted()) return;
+      failures = 0;
+      const focused = document.activeElement && box.contains(document.activeElement) ? document.activeElement.getAttribute("data-key") : null;
+      fill(box, ...operationsPart(o, show), ...statusPart(s));
+      if (focused) { const el = box.querySelector(`[data-key="${CSS.escape(focused)}"]`); if (el) el.focus(); }
+      timer = setTimeout(show, o.backups.running ? 1500 : 15000);
+    } catch (e) {
+      if (!wanted()) return;
+      if (!box.firstChild) throw e;
+      // What is shown is old now, and says so. A server that restarts comes back.
+      if (!failures++) box.prepend(h("div", { class: "warn-box", role: "status" }, `The server does not answer (${e.message}). The values below are from before; trying again.`));
+      timer = setTimeout(show, 5000);
+    }
+  };
+  await show();
+}
+
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many || `${one}s`}`;
+const unknown = "cannot be measured here";
+
+function ago(ts) {
+  const s = Math.max(0, Date.now() / 1000 - ts);
+  if (s < 90) return "just now";
+  if (s < 5400) return `${Math.round(s / 60)} minutes ago`;
+  if (s < 129600) return `${Math.round(s / 3600)} hours ago`;
+  return `${Math.round(s / 86400)} days ago`;
+}
+
+function duration(s) {
+  const d = Math.floor(s / 86400), hours = Math.floor(s / 3600) % 24, m = Math.floor(s / 60) % 60;
+  return d ? `${plural(d, "day")} ${plural(hours, "hour")}` : hours ? `${plural(hours, "hour")} ${m} min` : `${m} min`;
+}
+
+/** A bar for "used of a limit". Without a limit there is no bar: half of an unknown amount is no information. */
+function usage(label, used, limit, note = "") {
+  if (used === null || used === undefined) return h("div", { class: "usage" }, h("div", { class: "usage-label" }, h("span", {}, label), h("span", { class: "muted" }, unknown)));
+  const pct = limit ? Math.min(100, Math.round((100 * used) / limit)) : null;
+  const level = pct === null || pct < 80 ? "" : pct < 92 ? "high" : "full";
+  return h("div", { class: "usage" },
+    h("div", { class: "usage-label" }, h("span", {}, label), h("strong", {}, limit ? `${fmtBytes(used)} of ${fmtBytes(limit)}` : fmtBytes(used))),
+    pct === null ? null : h("div", { class: `meter ${level}`, role: "meter", "aria-label": label, "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": pct, "aria-valuetext": `${pct} percent` },
+      h("i", { style: `width:${pct}%` })),
+    h("div", { class: "small muted" }, [pct === null ? "" : `${pct} %${level ? (level === "full" ? ", nearly full" : ", getting full") : ""}`, note].filter(Boolean).join(" · ")));
+}
+
+function operationsPart(o, show) {
+  const app = o.application, m = o.machine, st = o.storage, w = o.waiting, g = o.going_on;
+  const attention = o.checks.filter((c) => c.status !== "ok").sort((a, b) => (a.status === "fail" ? 0 : 1) - (b.status === "fail" ? 0 : 1));
+  if (!o.database_ok) attention.unshift({ status: "fail", name: "database", message: "the database cannot be read" });
+  const failed = attention.some((c) => c.status === "fail");
+  const waits = [[w.commands, "command", "asks for approval", "ask for approval"], [w.runs, "coding run", "waits for a decision", "wait for a decision"], [w.stopped_runs, "coding run", "is paused or blocked", "are paused or blocked"],
+    [w.patches, "patch", "is proposed", "are proposed", "patches"], [w.reviews, "review", "is paused", "are paused"]]
+    .filter(([n]) => n).map(([n, one, is, are, many]) => `${plural(n, one, many)} ${n === 1 ? is : are}`);
+  const busy = [[g.answers, "answer"], [g.runs, "coding run"], [g.commands, "command"], [g.indexing, "index", "indexes"], [g.reviews, "review"], [g.jobs, "job"]].filter(([n]) => n).map((x) => plural(...x));
+  return [
+    h("div", { class: `overall ${failed ? "error" : attention.length ? "warn" : "ok"}` },
+      h("strong", {}, failed ? "Something does not work" : attention.length ? `Running; ${plural(attention.length, "thing")} to look after` : "Everything is in order"),
+      h("span", { class: "muted" }, ` Version ${o.version}, running for ${duration(o.uptime_s)}`)),
+    attention.length ? h("ul", { class: "attention" }, ...attention.map((c) => h("li", {}, badge(c.status === "fail" ? "problem" : "notice", c.status === "fail" ? "error" : "warn"), h("strong", {}, ` ${c.name}: `), c.message))) : null,
     h("div", { class: "cards" },
-      h("section", { class: "card" }, h("h3", {}, "Application"),
-        kv({ version: s.version, schema: s.schema_version, uptime: `${Math.round((s.process.uptime_s || 0) / 60)} min`,
-          "process RSS": kb(s.process.vmrss_kb), "peak RSS": kb(s.process.vmhwm_kb), "active generations": s.active_generations })),
-      h("section", { class: "card" }, h("h3", {}, "Host"),
-        kv({ cpus: sys.cpus, load: (sys.loadavg || []).join(" / "), memory: `${kb(sys.memtotal_kb - sys.memavailable_kb)} used of ${kb(sys.memtotal_kb)}${memUsedPct !== null ? ` (${memUsedPct}%)` : ""}`,
-          swap: `${kb((sys.swaptotal_kb || 0) - (sys.swapfree_kb || 0))} of ${kb(sys.swaptotal_kb)}` })),
+      h("section", { class: "card" }, h("h3", {}, app.container ? "This container" : "This application"),
+        app.container ? usage("Memory", app.container_memory_bytes, app.memory_limit_bytes, app.memory_limit_bytes ? "without file cache" : "no limit is set")
+          : usage("Memory", app.memory_bytes, app.memory_limit_bytes),
+        kv({ ...(app.container ? { "server process": app.memory_bytes ? fmtBytes(app.memory_bytes) : unknown } : {}), "processor limit": app.cpu_limit ?? "none",
+          "average use": app.cpu_percent_since_start === null ? "too early to tell" : `${app.cpu_percent_since_start} % of one core` })),
+      h("section", { class: "card" }, h("h3", {}, "Whole machine"),
+        usage("Memory", m.memory_bytes && m.available_bytes !== null ? m.memory_bytes - m.available_bytes : null, m.memory_bytes, "all programs"),
+        kv({ processors: m.cpus, "load (1, 5, 15 min)": m.load.length ? m.load.join(" / ") : unknown })),
       h("section", { class: "card" }, h("h3", {}, "Storage"),
-        kv({ disk: `${fmtBytes(s.storage.disk_used)} used, ${fmtBytes(s.storage.disk_free)} free`, database: fmtBytes(s.storage.database_bytes),
-          uploads: fmtBytes(s.storage.uploads_bytes), workspaces: fmtBytes(s.storage.workspaces_bytes), backups: fmtBytes(s.storage.backups_bytes),
-          logs: fmtBytes(s.storage.logs_bytes) })),
+        usage("Disk with the data", st.disk_used, st.disk_used + st.disk_free, `${fmtBytes(st.disk_free)} free`),
+        kv({ database: fmtBytes(st.database_bytes), workspaces: fmtBytes(st.workspaces_bytes), uploads: fmtBytes(st.uploads_bytes), backups: fmtBytes(st.backups_bytes),
+          ...(st.previous_data_bytes ? { "data from before a restore": fmtBytes(st.previous_data_bytes) } : {}) })),
+      h("section", { class: "card" }, h("h3", {}, "Now"),
+        kv({ "going on": busy.join(", ") || "nothing", "waits for a person": waits.join(", ") || "nothing" })),
+      h("section", { class: "card" }, h("h3", {}, "Upgrade"),
+        h("p", {}, o.upgrade.ready ? badge("ready", "ok") : badge("not yet", "warn"), o.upgrade.ready ? " Nothing speaks against an upgrade." : " First:"),
+        o.upgrade.ready ? null : h("ul", { class: "warnings" }, ...o.upgrade.reasons.map((r) => h("li", {}, r))),
+        h("p", { class: "small muted" }, `Database schema ${o.schema.now ?? "?"} of ${o.schema.newest}. An upgrade is made on the machine with ./airagctl upgrade; it makes a backup first.`))),
+    backupsPart(o.backups, show)];
+}
+
+function backupsPart(b, show) {
+  const act = async (path) => { try { await post(path); await show(); } catch (e) { errorToast(e); } };
+  const r = b.last_result;
+  const running = b.running ? h("span", { role: "status" }, badge(b.running.what === "backup" ? "making a backup…" : "checking…", "info")) : null;
+  return h("section", { class: "card", id: "backups" },
+    h("div", { class: "row wrap" }, h("h3", {}, "Backups"), h("span", { class: "spacer" }), running,
+      h("button", { class: "primary", "data-key": "backup", disabled: Boolean(b.running), onclick: () => act("/api/admin/backups") }, "Make a backup now")),
+    h("p", {}, b.last && b.last.created_at ? `The last backup was made ${ago(b.last.created_at)} (${fmtBytes(b.last.bytes)}, ${b.last.seconds} s)${b.last.verified ? " and passed its check." : "; it was not checked."}` : "No backup was made here yet."),
+    r && !r.ok ? h("div", { class: "warn-box" }, `${r.what === "backup" ? "The backup" : "The check"} failed: ${r.error}`) : null,
+    r && r.ok && r.problems ? h("p", { class: "warn small" }, `${r.name}: ${plural(r.problems, "remark")}; airag backup verify shows them.`) : null,
+    b.files.length ? h("div", { class: "table-wrap" }, h("table", { class: "grid" }, h("thead", {}, h("tr", {}, ...["Backup", "Made", "Size", "Last check", ""].map((x) => h("th", {}, x)))),
+      h("tbody", {}, ...b.files.map((f) => h("tr", {}, h("td", { class: "wrap-any" }, f.name, f.kind === "before-upgrade" ? h("span", {}, " ", badge("before an upgrade", "muted")) : null), h("td", {}, fmtTime(f.mtime)), h("td", {}, fmtBytes(f.bytes)),
+        h("td", {}, f.checked_at ? badge(`good, ${ago(f.checked_at)}`, "ok") : h("span", { class: "muted" }, "not recorded")),
+        h("td", {}, h("button", { "data-key": `check-${f.name}`, "aria-label": `Check ${f.name}`, disabled: Boolean(b.running), onclick: () => act(`/api/admin/backups/${encodeURIComponent(f.name)}/verify`) }, "Check"))))))) : null,
+    b.count > b.files.length ? h("p", { class: "small muted" }, `${b.count - b.files.length} older ones are not shown.`) : null,
+    h("p", { class: "small muted" }, "These files are on the same disk as the data. Copy them to another machine: ./airagctl export-backup. Restoring and deleting are done on the machine with ./airagctl restore and prune."));
+}
+
+function statusPart(s) {
+  return [
+    h("div", { class: "cards" },
       h("section", { class: "card" }, h("h3", {}, "Counts"), kv(s.counts)),
-      h("section", { class: "card" }, h("h3", {}, "Activity"),
+      h("section", { class: "card" }, h("h3", {}, "Records"),
         kv({ "inference jobs": fmtCounts(s.inference_jobs), workers: fmtCounts(s.workers), executions: fmtCounts(s.executions), "review runs": fmtCounts(s.workflow_runs),
           sandbox: s.sandbox ? `${s.sandbox.backend} (${s.sandbox.available ? "available" : "unavailable"})` : "disabled" }))),
     h("h3", {}, "Providers"),
-    h("table", { class: "grid" }, h("thead", {}, h("tr", {}, ...["Provider", "Kind", "Locality", "Approved", "Health", "Requests today", "Errors", "Avg latency"].map((x) => h("th", {}, x)))),
+    h("div", { class: "table-wrap" }, h("table", { class: "grid" }, h("thead", {}, h("tr", {}, ...["Provider", "Kind", "Locality", "Approved", "Health", "Requests today", "Errors", "Avg latency"].map((x) => h("th", {}, x)))),
       h("tbody", {}, ...s.providers.map((p) => h("tr", {},
         h("td", {}, p.id, p.enabled ? "" : h("span", { class: "muted" }, " (disabled)")), h("td", {}, p.kind), h("td", {}, p.locality),
         h("td", {}, ...p.approved.map((c) => badge(c))), h("td", {}, healthBadge(p.availability)),
         h("td", {}, String(p.usage_today.requests || 0)), h("td", {}, String(p.usage_today.errors || 0)),
-        h("td", {}, p.avg_latency_ms ? `${p.avg_latency_ms} ms` : "—"))))),
+        h("td", {}, p.avg_latency_ms ? `${p.avg_latency_ms} ms` : "—")))))),
     s.indexing.length ? h("div", {}, h("h3", {}, "Indexing"), h("ul", { class: "plain small" }, ...s.indexing.map((i) => h("li", {}, `${i.name}: `, statusBadge(i.status), ` ${fmtTime(i.last_indexed_at)}`, i.error ? h("span", { class: "error" }, ` ${i.error}`) : null)))) : null,
     h("h3", {}, "Recent errors"),
-    s.recent_errors.length ? h("pre", { class: "console small" }, s.recent_errors.map((e) => `${fmtTime(e.ts)} ${e.level} ${e.logger}: ${e.msg}`).join("\n")) : h("p", { class: "muted" }, "None."));
-  timer = setTimeout(() => { if (location.hash.startsWith("#/admin") && !location.hash.match(/#\/admin\/(?!status)/)) again(); }, 15000);
+    s.recent_errors.length ? h("pre", { class: "console small" }, s.recent_errors.map((e) => `${fmtTime(e.ts)} ${e.level} ${e.logger}: ${e.msg}`).join("\n")) : h("p", { class: "muted" }, "None since the start.")];
 }
 
 function fmtCounts(o) { const e = Object.entries(o || {}); return e.length ? e.map(([k, v]) => `${k}: ${v}`).join(", ") : "none"; }

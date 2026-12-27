@@ -63,6 +63,9 @@ jobs:
       - name: Ruff
         run: .venv/bin/ruff check .
 
+      - name: ShellCheck
+        run: shellcheck airagctl
+
       - name: Notebook templates are generated from scripts/build_notebooks.py
         run: .venv/bin/python scripts/build_notebooks.py --check
 
@@ -216,3 +219,68 @@ jobs:
         run: |
           docker rm -f airag-ci >/dev/null 2>&1 || true
           docker volume rm airag-ci-data >/dev/null 2>&1 || true
+
+  machine:
+    # The way of an operator on a new machine, on both architectures. The ARM64 runner is a real ARM64 machine, not an emulation.
+    name: Installation and move of data (${{ matrix.arch }}, native)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86-64, runner: ubuntu-24.04 }
+          - { arch: ARM64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    steps:
+      - name: Check out ${{ github.sha }}
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git init -q .
+          git remote add origin "$SERVER/$REPO.git"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.$SERVER/.extraheader" GIT_CONFIG_VALUE_0="$auth" \
+            git fetch -q --no-tags --depth=1 origin "$SHA"
+          git -c advice.detachedHead=false checkout -q FETCH_HEAD
+          uname -a
+
+      - name: Install and start with airagctl, as the guide says
+        run: |
+          set -euo pipefail
+          ./airagctl init --profile minimal --data-dir "$HOME/airag-data" --uid "$(id -u)" --gid "$(id -g)"
+          ./airagctl preflight
+          ./airagctl build
+          printf 'synthetic-ci-password\n' | ./airagctl create-admin owner
+          ./airagctl start
+          ./airagctl health
+          ./airagctl backup
+          ./airagctl backups
+          ./airagctl diagnostics /tmp/diagnostics.json
+          python3 -c "import json; d = json.load(open('/tmp/diagnostics.json')); print(json.dumps(d.get('machine', d), indent=1)[:1500])"
+          ./airagctl restart
+          ./airagctl status
+
+      - name: Remove it; the data stay
+        run: |
+          set -euo pipefail
+          docker tag airag:local airag:ci
+          ./airagctl --yes uninstall
+          test -f "$HOME/airag-data/airag.db" && test -f .env
+          ls "$HOME/airag-data/backups"
+
+      - name: Create virtualenv and install
+        run: |
+          set -euo pipefail
+          python3 -m venv .venv || { sudo apt-get update -q && sudo apt-get install -y -q python3-venv && python3 -m venv .venv; }
+          .venv/bin/pip install -q -e '.[dev]'
+
+      - name: Build sandbox image
+        run: docker build -q -t airag-sandbox:latest sandbox/
+
+      - name: Move a filled installation over three machines (scripts/migration_drill.py)
+        run: sudo .venv/bin/python scripts/migration_drill.py --image airag:ci --work "$RUNNER_TEMP/drill" --files 18
+
+      - name: Tests on ARM64 (unit, integration, security, Docker sandbox)
+        if: matrix.arch == 'ARM64'
+        run: .venv/bin/python -m pytest -q -ra -m "not browser"

@@ -57,6 +57,7 @@ class AppContext:
     git: Any = None
     orchestrator: Any = None
     agent: Any = None
+    operations: Any = None
     started_at: float = field(default_factory=time.time)
     _housekeeper: asyncio.Task[None] | None = None
 
@@ -187,6 +188,9 @@ def build_context(settings: Settings) -> AppContext:
 
 def _wire_optional(ctx: AppContext) -> None:
     """Attach workspace/sandbox/git/orchestration services."""
+    from ..ops.overview import Operations
+
+    ctx.operations = Operations(ctx)
     from ..agent.service import AgentService
     from ..gitops.service import GitService
     from ..orchestration.runner import Orchestrator

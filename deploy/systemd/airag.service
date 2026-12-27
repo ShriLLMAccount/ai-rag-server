@@ -1,0 +1,41 @@
+# Without containers: the application in a virtual environment. See docs/rc7/DEPLOYMENT_GUIDE.md, "Without Docker".
+# Install: sudo cp deploy/systemd/airag.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now airag
+[Unit]
+Description=ai-rag-server
+After=network.target
+# A start that fails again and again is given up after five times in ten minutes; journalctl -u airag says why.
+StartLimitIntervalSec=600
+StartLimitBurst=5
+
+[Service]
+User=airag
+Group=airag
+Environment=AIRAG_DATA_DIR=/srv/airag/data
+Environment=AIRAG_STATIC_DIR=/srv/airag/app/frontend/static
+# Settings and keys of providers, readable only for root and this service (chmod 640, root:airag). May be missing.
+EnvironmentFile=-/etc/airag/airag.env
+ExecStart=/srv/airag/venv/bin/airag serve
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+MemoryMax=6G
+TasksMax=512
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ReadWritePaths=/srv/airag/data
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,12 @@
+# Install both files: sudo cp deploy/systemd/airag-backup.* /etc/systemd/system/ && sudo systemctl enable --now airag-backup.timer
+[Unit]
+Description=Daily backup of ai-rag-server
+
+[Timer]
+OnCalendar=*-*-* 03:40:00
+RandomizedDelaySec=15m
+# A laptop that was off at that time makes the backup when it is on again.
+Persistent=true
+
+[Install]
+WantedBy=timers.target
