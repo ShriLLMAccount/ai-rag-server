@@ -5,7 +5,19 @@ platform on an ordinary machine, keep it running, repair it, and take everything
 
 ## 1. Summary
 
-@@SUMMARY@@
+**An installation can be moved, repaired and upgraded without losing data, as far as containers can show it.** Data that RC5, RC6 and RC7 wrote arrived completely on a second and a third "machine", and nothing started there by itself.
+Upgrades that failed, were killed or lost their connection ended either in the new version or in the old one, always with all data.
+
+**It runs on x86-64 and ARM64.** Both are built, installed and tested natively at every push, and an archive of one can be restored on the other.
+
+**It costs little.** Memory and start are as in RC6, a backup takes about a third of the time, and twenty browsers get four times as many answers. Storing something takes 1 to 2 ms more, because it is on the disk before it is confirmed.
+
+**@@STAB_SUMMARY@@**
+
+**RC6 had serious defects here**, and they are the reason for RC7: a Git repository could be lost in a backup, a restore could run over a working server or leave an empty installation behind, and any command of a newer version changed the
+database without a backup. They are corrected, each with a test that fails on RC6.
+
+**What is not shown:** that it works on a physical machine. Nobody has pulled a plug, closed a lid or used it for weeks.
 
 ## 2. How to read the evidence
 
@@ -35,7 +47,24 @@ platform on an ordinary machine, keep it running, repair it, and take everything
 
 ## 4. Tests
 
-@@TESTS@@
+| Where | Passed | Skipped | Expected failures | Failed |
+|---|---|---|---|---|
+| Development container, x86-64, Python 3.13, without containers and browser | 2,485 | 9 | 2 | 0 |
+| the same, tests that start containers | 21 | 0 | 0 | 0 |
+| the same, browser (Chromium) | 6 | 0 | 0 | 0 |
+| GitHub, x86-64, Python 3.12, with the Docker sandbox | @@CI12@@ | 9 | 2 | 0 |
+| GitHub, **ARM64 native**, Python 3.12, with the Docker sandbox | @@CIARM@@ | 9 | 2 | 0 |
+| GitHub, x86-64, Python 3.11 in a container without Git and Docker | @@CI11@@ | 60 | 2 | 0 |
+| GitHub, browser | 6 | 0 | 0 | 0 |
+
+RC6 had 2,313 passing tests at the same place as the first line. Beside the tests:
+
+| Drill | Where | Result |
+|---|---|---|
+| Move over three machines, from RC7 / RC6 / RC5 | development container | 86 of 86 / 91 of 91 / 91 of 91 checks |
+| The same from RC6 | GitHub, x86-64 and ARM64 | 91 of 91 each |
+| Upgrades that fail, are killed or lose the connection, from RC6 / RC5 | development container | 43 of 43 each |
+| The same from RC5 | GitHub, x86-64 and ARM64 | 34 of 34 each |
 
 Skipped everywhere: eight tests against a running model or provider, and one that needs a model file of RC3. The two expected failures are known gaps of RC5 in the check of answers. On Python 3.11 the tests that need Docker, Git or
 `shellcheck` are skipped too, because that container has none of them; they run in the other jobs. No test was removed or weakened; three were made independent of the machine, and one that asked for too much was made exact

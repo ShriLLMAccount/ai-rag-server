@@ -1,14 +1,14 @@
 # RC7 at a glance
 
-**Now:** everything is implemented and reviewed; the last measurements and the long run are under way. After them only reports are left. A word between two pairs of `@` in a report is a place where a result of these measurements will stand.
+**Now:** everything is implemented, reviewed and measured, except for the long run, which is under way (5 hours, from 2026-12-27 21:28 UTC). After it only reports are left. A word between two pairs of `@` in a report is a place where a result will stand.
 
 | | |
 |---|---|
 | Branch | `claude/relaxed-allen-nysc12`, started from RC6 `8ec0a6cbb4e996b3515aec220041eafabee4740a` |
 | Done | [audit](BASELINE_AUDIT.md), [plan](IMPLEMENTATION_PLAN.md); data safety; `airagctl`; migration and upgrade drills from RC5, RC6 and RC7 data; faults; administration page; systemd units; CI with installation, move and upgrades on x86-64 and ARM64; seven reviews with their corrections |
-| Last commit with a complete green CI run | `01e6b0d` (seven jobs, both architectures) |
-| Next | benchmarks → [RESOURCE_BENCHMARKS.md](RESOURCE_BENCHMARKS.md); long run of 5 hours → [STABILITY_TEST_REPORT.md](STABILITY_TEST_REPORT.md); readiness report; last regression |
-| Running measurements | `scripts/bench_server.py` and `scripts/bench_scale.py`, RC6 and RC7 by turns, then `scripts/stability.py --hours 5` |
+| Last commit with a complete green CI run | `60f83f6` (seven jobs, both architectures) |
+| Next | when the long run has ended: [STABILITY_TEST_REPORT.md](STABILITY_TEST_REPORT.md), its places in [RC7_READINESS_REPORT.md](RC7_READINESS_REPORT.md) and [PULL_REQUEST_DRAFT.md](PULL_REQUEST_DRAFT.md); CI of the last commit; clean up |
+| Running measurements | `scripts/stability.py --hours 5`, application code of `01e6b0d`. If it was interrupted, the same command goes on with a new segment |
 | Blockers | none |
 
 ## How to resume
