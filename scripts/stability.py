@@ -337,7 +337,7 @@ def operate(run: Run, until: float, minutes: float) -> None:
                 burst(run)
         if t - last_outage > OUTAGE_EVERY:
             last_outage = t
-            run.no_model_until = t + OUTAGE_S + 15
+            run.no_model_until = t + OUTAGE_S + 45  # after three failures a provider is left alone for 30 seconds
             sh("docker", "stop", "-t", "1", f"{h.project}-model")
             time.sleep(OUTAGE_S)
             sh("docker", "start", f"{h.project}-model")
