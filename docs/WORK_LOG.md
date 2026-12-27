@@ -561,3 +561,19 @@ Branch `claude/practical-einstein-e6w4x2`, based on RC5 `fc962ef`. The detailed 
    after it was written anew, 13 more; all corrected with tests.
 7. **Second comparison** on the 17 other held-out tasks with the corrected version: RC6 solved 8, RC5 2, a single request 4 (RC6 against RC5: p = 0.07), with 25 % fewer input tokens than RC5. 6 of 13 results with passing tests were still wrong.
 8. **Strategies on the same 17 tasks.** *Quick* solved 7 with a third of the tokens of the automatic choice (8), *thorough* 7 with 41 % more. That more effort helps is not shown; the default was not changed.
+
+## RC7 (2026-12-27) — installation, recovery, move to another machine, operation
+
+Branch `claude/relaxed-allen-nysc12`, from RC6 commit `8ec0a6c`. The detailed log is [rc7/WORK_LOG.md](rc7/WORK_LOG.md); it is not repeated here.
+
+**Objective:** one person can install the platform on an ordinary machine, keep it running, repair it, and take everything to another machine.
+
+**Changes:** `airagctl` for everything on the host; backups of one moment that are checked when they are made; restores and upgrades that never change the present data in place; nothing continues by itself after a restore;
+Admin → Status; locked dependencies; x86-64 and ARM64 in CI. Search, models, coding agent and database schema did not change.
+
+**Validation:** drills with containers as machines from data that RC5, RC6 and RC7 wrote, faults on a small file system that is really full, kills and lost connections at every step, seven reviews with fresh contexts, a comparison
+with RC6 and a run of several hours. Results: [TEST_RESULTS.md](TEST_RESULTS.md) and [rc7/RC7_READINESS_REPORT.md](rc7/RC7_READINESS_REPORT.md).
+
+**Limits:** no physical machine, no real power cut, no outside provider, no real data: [rc7/KNOWN_LIMITATIONS.md](rc7/KNOWN_LIMITATIONS.md).
+
+**Next action:** the owner decides about the pull request, then a trial on the laptop.
