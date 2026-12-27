@@ -86,6 +86,7 @@ class Run:
                 self.done[kind] += 1
                 self.latency.setdefault(kind, deque(maxlen=400)).append(time.monotonic() - t)
             if r.status_code == 429 or (r.status_code == 503 and self.disturbed()):
+                self.done[f"told to wait ({r.status_code})"] += 1
                 time.sleep(2)
                 continue
             if r.status_code >= 400 and r.status_code not in ok:
@@ -128,6 +129,19 @@ class Person(threading.Thread):
             self.run_.stop.wait(self.rnd.uniform(0.3, 1.5))
 
 
+class Patient:
+    """The client that the drill expects, which waits like everybody else when the limit of requests is reached."""
+
+    def __init__(self, p: Person) -> None:
+        self.p = p
+
+    def get(self, url: str, **kw: Any) -> httpx.Response:
+        return self.p.run_.call(self.p.c, "GET", url, kind="agent run", **kw)
+
+    def post(self, url: str, **kw: Any) -> httpx.Response:
+        return self.p.run_.call(self.p.c, "POST", url, kind="agent run", **kw)
+
+
 def chatting(p: Person) -> None:
     """Conversations: read to the end, left in the middle, cancelled, with a provider that breaks, without the model server."""
     cid = p("POST", "/api/conversations", "new conversation", json={"title": p.text(3), "provider_id": "drill", "model": "scripted"})["id"]
@@ -145,6 +159,10 @@ def chatting(p: Person) -> None:
             if r.status_code == 409 and b"repeated failures" in r.read():
                 p.run_.done["provider set aside after failures"] += 1  # as it should be: the circuit breaker
                 p.run_.stop.wait(3)
+                continue
+            if r.status_code == 429:
+                p.run_.done["told to wait (429)"] += 1
+                p.run_.stop.wait(2)
                 continue
             if r.status_code != 200:
                 raise Unexpected(f"chat: {r.status_code} {r.read()[:300]!r}")
@@ -233,7 +251,7 @@ def coding(p: Person) -> None:
     if len(ran) != len(set(ran)):
         raise Unexpected(f"DOUBLE EXECUTION: {ran}")
     if p.run_.no_model_until < time.time() - 5:
-        complete_run(p.c, pid)
+        complete_run(Patient(p), pid)  # type: ignore[arg-type]
         p.run_.done["agent runs completed"] += 1
     log = p("GET", f"/api/projects/{pid}/git/log", "git")
     if len(log if isinstance(log, list) else log.get("commits", [])) < 6:
