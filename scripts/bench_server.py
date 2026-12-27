@@ -2,6 +2,7 @@
 """Measure the real server process and its backups, for this tree or another one (RC6 vs RC7).
 
     python scripts/bench_server.py [--tree /path/to/rc6] [--docs 0,1000] [--json out.json]
+    python scripts/bench_server.py --files 1000,20000,100000     # only backup, check and restore, with many small files
 
 For each number of documents: an installation is filled, then the server is started five times (time until the first answer,
 memory, processor use while nothing happens, orderly stop), asked over HTTP by one and by twenty clients, and backed up, checked
@@ -11,6 +12,7 @@ and restored with the command line. Uses only what both versions have. Numbers d
 from __future__ import annotations
 
 import argparse
+import compileall
 import json
 import os
 import random
@@ -159,19 +161,36 @@ def one(tree: Path, docs: int) -> dict[str, Any]:
         out |= {"start until the first answer (s)": spread(starts), "memory when idle (MB)": spread(mem, 1), "processor when idle (% of a core)": spread(idle), "stop (s)": spread(stops)}
         out["data (MB)"] = round(sum(f.stat().st_size for f in data.rglob("*") if f.is_file()) / 1e6, 1)
 
-        for name, args, target in (("backup", ["backup", "create"], None), ("check of the backup", ["backup", "verify"], None), ("restore on a new machine", ["backup", "restore"], tmp / "other")):
-            runs = []
-            for i in range(3):
-                extra = [] if name == "backup" else [str(max((data / "backups").glob("*.tar.gz"), key=lambda f: f.stat().st_mtime))]
-                if target:
-                    extra += ["--target-dir", str(target.with_name(f"other{i}"))]
-                runs.append(t.cli(*args, *extra))
-                time.sleep(1.1 if name == "backup" else 0)  # names have seconds
-            out[name + " (s)"] = spread([r["s"] for r in runs])
-            out[name + ", peak memory (MB)"] = max(r["peak_mb"] for r in runs)
-        out["archive (MB)"] = round(max(f.stat().st_size for f in (data / "backups").glob("*.tar.gz")) / 1e6, 1)
+        backups(t, data, tmp, out)
         out["left in tmp"] = sum(1 for _ in (data / "tmp").iterdir()) if (data / "tmp").is_dir() else 0
         c.close()
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return out
+
+
+def backups(t: Tree, data: Path, tmp: Path, out: dict[str, Any], times: int = 3) -> None:
+    for name, args, target in (("backup", ["backup", "create"], None), ("check of the backup", ["backup", "verify"], None), ("restore on a new machine", ["backup", "restore"], tmp / "other")):
+        runs = []
+        for i in range(times):
+            extra = [] if name == "backup" else [str(max((data / "backups").glob("*.tar.gz"), key=lambda f: f.stat().st_mtime))]
+            if target:
+                extra += ["--target-dir", str(target.with_name(f"other{i}"))]
+            runs.append(t.cli(*args, *extra))
+            time.sleep(1.1 if name == "backup" else 0)  # names have seconds
+        out[name + " (s)"] = spread([r["s"] for r in runs])
+        out[name + ", peak memory (MB)"] = max(r["peak_mb"] for r in runs)
+    out["archive (MB)"] = round(max(f.stat().st_size for f in (data / "backups").glob("*.tar.gz")) / 1e6, 1)
+
+
+def many_files(tree: Path, files: int) -> dict[str, Any]:
+    tmp = Path(tempfile.mkdtemp(prefix="airag-server-"))
+    out: dict[str, Any] = {"files": files}
+    try:
+        t = Tree(tree, tmp / "data")
+        t.cli("user", "create", "--admin", "bench", "--password-stdin", stdin=PASSWORD + "\n")
+        write_corpus(tmp / "data" / "workspaces" / "p", files)
+        backups(t, tmp / "data", tmp, out, times=1)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     return out
@@ -181,11 +200,14 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--tree", type=Path, default=ROOT)
     ap.add_argument("--docs", default="0,1000")
+    ap.add_argument("--files", default="")
     ap.add_argument("--json", type=Path)
     a = ap.parse_args()
+    # Without this a new checkout seems to be slower than an old one: Python compiles all files again at every start (0.5 s, 7 MB).
+    compileall.compile_dir(a.tree / "backend", quiet=1)
     runs = []
-    for n in a.docs.split(","):
-        runs.append(one(a.tree.resolve(), int(n)))
+    for n in (a.files or a.docs).split(","):
+        runs.append((many_files if a.files else one)(a.tree.resolve(), int(n)))
         print(json.dumps(runs[-1], indent=1), flush=True)
     if a.json:
         a.json.write_text(json.dumps({"tree": a.tree.resolve().name, "runs": runs}, indent=1) + "\n")

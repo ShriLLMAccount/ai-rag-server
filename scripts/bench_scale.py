@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import compileall
 import json
 import logging
 import os
@@ -268,6 +269,7 @@ def main() -> int:
     if a.one_chat:
         print(json.dumps(conversations(tree, a.one_chat)))
         return 0
+    compileall.compile_dir(tree / "backend", quiet=1)  # a new checkout and an old one begin with the same
     if a.turns:
         chats = []
         for n in a.turns.split(","):
