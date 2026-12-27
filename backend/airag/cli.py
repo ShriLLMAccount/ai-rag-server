@@ -367,7 +367,7 @@ def cmd_backup(args: argparse.Namespace) -> int:
         if info["previous_moved_to"]:
             print(f"  the data that was there is now in {info['previous_moved_to']}")
     elif args.backup_cmd == "prune":
-        _show(backup.prune_backups(s, args.keep, dry_run=args.dry_run))
+        _show(backup.prune_backups(s, args.keep, before_upgrade=args.before_upgrade, dry_run=args.dry_run))
     return 0
 
 
@@ -492,6 +492,7 @@ def build_parser() -> argparse.ArgumentParser:
     bu.add_argument("--dry-run", action="store_true")
     bk = bs.add_parser("prune", help="delete all but the newest backups")
     bk.add_argument("--keep", type=int, required=True)
+    bk.add_argument("--before-upgrade", action="store_true", help="those that were made before upgrades, instead of the others")
     bk.add_argument("--dry-run", action="store_true")
     bp.set_defaults(func=cmd_backup)
 

@@ -6,9 +6,13 @@ import json
 import os
 import re
 import shutil
+import signal
 import socket
 import stat
 import subprocess
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -18,15 +22,32 @@ from conftest import docker_available
 
 ROOT = Path(__file__).resolve().parents[2]
 DOCKER = r"""#!/bin/bash
+# An image is a file with its id; "running" holds the id of the container's image.
 printf '%s\n' "$*" >> "$CALLS"
+file() { printf '%s/image-%s' "$STATE" "${1//[:\/]/_}"; }
+id_of() { if [[ $1 == sha:* ]]; then grep -qrx "$1" "$STATE" && echo "$1"; else cat "$(file "$1")" 2>/dev/null; fi; }
+used() { printf '%s' "${AIRAG_IMAGE:-airag:local}"; }
 case "$*" in
     "version -f"*) echo 29.0.0 ;;
     "compose version --short") echo 2.30.0 ;;
+    "buildx version") [[ ! -e $STATE/no-buildx ]] ;;
+    *"config -q") if [[ -e $STATE/config-error ]]; then cat "$STATE/config-error" >&2; exit 15; fi ;;
     *"ps --all --quiet app"*) [[ -e $STATE/running ]] && echo c1; exit 0 ;;
     "inspect -f {{.State.Running}}"*) echo true ;;
     "inspect -f {{.RestartCount}}"*) echo 0 ;;
-    "image inspect"*) [[ -e "$STATE/image-${3//[:\/]/_}" ]] ;;
-    *"upgrade --dry-run") printf '{\n  "state": "current",\n  "schema": 7,\n  "newest": 7\n}\n' ;;
+    "inspect -f {{.Image}}"*) cat "$STATE/running" ;;
+    "inspect -f {{index .Config.Labels"*) cat "$STATE/working_dir" 2>/dev/null ;;
+    "image inspect -f {{index .Config.Labels"*) [[ -e $STATE/old-version ]] || echo 1 ;;
+    "image inspect -f"*) id_of "$5" ;;
+    "image inspect"*) id_of "$3" >/dev/null ;;
+    "tag "*) id_of "$2" >"$STATE/new" && mv "$STATE/new" "$(file "$3")" ;;
+    "image rm"*) rm -f "$(file "$3")" ;;
+    *" up "*) id_of "$(used)" >"$STATE/running" ;;
+    *"upgrade --dry-run") [[ -z $SLOW ]] || sleep "$SLOW"; printf '{\n  "state": "current",\n  "schema": 7,\n  "newest": 7\n}\n' ;;
+    *"backup import "*) cat >"$STATE/imported"; echo "imported and verified: ${IMPORTED_AS:-${*##* }}" ;;
+    *"backup list"*) echo "airag-before-upgrade-20260101T000000Z.tar.gz 1 bytes" ;;
+    *"exec sha256sum"*) echo "$(printf archive | sha256sum | cut -d' ' -f1)  x" ;;
+    *"exec cat"*) printf archive ;;
 esac
 """
 
@@ -46,8 +67,16 @@ class Machine:
         self.log.touch()
         self.env = {"PATH": f"{self.bin}:{os.environ['PATH']}", "CALLS": str(self.log), "STATE": str(self.state), "HOME": str(tmp)}
 
-    def __call__(self, *args: str, stdin: str = "", **env: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run([str(self.dir / "airagctl"), *args], input=stdin, capture_output=True, text=True, check=False, timeout=60, env={**self.env, **env})
+    def __call__(self, *args: str, stdin: str = "", cwd: Path | None = None, **env: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([str(self.dir / "airagctl"), *args], input=stdin, capture_output=True, text=True, check=False, timeout=60, cwd=cwd,
+                              env={**self.env, **env})
+
+    def image(self, name: str) -> str:
+        f = self.state / f"image-{name.replace(':', '_')}"
+        return f.read_text().strip() if f.exists() else ""
+
+    def set_image(self, name: str, image_id: str) -> None:
+        (self.state / f"image-{name.replace(':', '_')}").write_text(image_id + "\n")
 
     @property
     def calls(self) -> list[str]:
@@ -63,8 +92,22 @@ class Machine:
             os.chown(data, 1000, 1000)
         (self.dir / ".env").write_text("".join(f"{k}={v}\n" for k, v in settings.items()))
         (self.dir / ".env").chmod(0o600)
-        (self.state / "image-airag_local").touch()
+        self.set_image("airag:local", "sha:one")
         return data
+
+    def answer(self) -> HTTPServer:
+        """The application on the port of this machine: always healthy."""
+        class Healthy(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                self.send_response(200)
+                self.end_headers()
+
+            def log_message(self, *_: Any) -> None:
+                pass
+
+        srv = HTTPServer(("127.0.0.1", int(settings_of(self)["AIRAG_UI_PORT"])), Healthy)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        return srv
 
 
 def _free() -> int:
@@ -205,6 +248,144 @@ def test_unknown_commands_and_missing_configuration(ctl: Machine) -> None:
 
 
 @pytest.mark.skipif(not shutil.which("shellcheck"), reason="shellcheck is not installed")
+def test_a_file_that_is_restored_is_always_the_one_that_was_named(ctl: Machine, tmp_path: Path) -> None:
+    """There may be an older backup with the same name, so the file is imported, and the name that the import gives it is used."""
+    ctl.ready(tmp_path)
+    usb = tmp_path / "usb"
+    usb.mkdir()
+    (usb / "backup.tar.gz").write_bytes(b"the newer one")
+    for name, cwd in ((str(usb / "backup.tar.gz"), None), ("backup.tar.gz", usb), ("./backup.tar.gz", usb)):
+        r = ctl("--yes", "restore", name, cwd=cwd, IMPORTED_AS="backup-2.tar.gz")
+        assert r.returncode == 0, r.stderr
+        assert (ctl.state / "imported").read_bytes() == b"the newer one"
+        assert ctl.calls[-1].endswith("backup restore /data/backups/backup-2.tar.gz --force"), ctl.calls[-3:]
+        (ctl.state / "imported").unlink()
+    assert ctl("--yes", "restore", "backup.tar.gz").returncode == 0 and not (ctl.state / "imported").exists()  # a name, not a file here
+
+
+def test_the_restore_says_what_comes_back(ctl: Machine, tmp_path: Path) -> None:
+    ctl.ready(tmp_path)
+    r = ctl("restore", "x.tar.gz")
+    assert r.returncode == 1 and "passwords" in r.stderr and not any("--force" in c and "--dry-run" not in c for c in ctl.calls)
+
+
+def test_paths_are_those_of_the_person(ctl: Machine, tmp_path: Path) -> None:
+    ctl.ready(tmp_path)
+    usb = tmp_path / "usb"
+    usb.mkdir()
+    before = sorted(p.name for p in ctl.dir.iterdir())
+    r = ctl("export-backup", "airag-backup-20260101T000000Z.tar.gz", ".", cwd=usb)
+    assert r.returncode == 0 and str(usb) in r.stdout, r.stderr
+    assert (usb / "airag-backup-20260101T000000Z.tar.gz").read_bytes() == b"archive"
+    assert ctl("diagnostics", "report.json", cwd=usb).returncode == 0 and (usb / "report.json").is_file()
+    assert ctl("--dry-run", "diagnostics", "other.json", cwd=usb).returncode == 0 and not (usb / "other.json").exists()
+    assert sorted(p.name for p in ctl.dir.iterdir()) == before
+
+
+def test_secrets_of_the_configuration_are_not_shown(ctl: Machine, tmp_path: Path) -> None:
+    ctl.ready(tmp_path, AIRAG_KEY_ACME_BANK="sentinel-secret")
+    (ctl.state / "config-error").write_text('failed to read .env: line 9: unterminated quoted value "sentinel-secret\n')
+    for cmd in ("preflight", "start", "check-config"):
+        r = ctl(cmd)
+        assert r.returncode == 1 and "sentinel" not in r.stdout + r.stderr and "line 9" in r.stdout + r.stderr, r
+    (ctl.state / "config-error").unlink()
+    r = ctl("diagnostics")
+    assert r.returncode == 0 and "ACME" not in r.stdout and '"other_settings_in_env_file": 1' in r.stdout
+
+
+@pytest.mark.parametrize("line", ["AIRAG_UI_PORT: 19181", "AIRAG_HOST_DATA_DIR=${HOME}/data", 'AIRAG_IMAGE="$X:local"'])
+def test_what_compose_reads_differently_is_refused(ctl: Machine, tmp_path: Path, line: str) -> None:
+    ctl.ready(tmp_path)
+    env = ctl.dir / ".env"
+    env.write_text(env.read_text() + f"AIRAG_KEY_X='a$b'\n# AIRAG_CPUS=$X\n{line}\n")
+    r = ctl("start")
+    assert r.returncode == 1 and "line 8" in r.stderr and not any(" up " in c for c in ctl.calls), r.stderr
+
+
+def test_a_second_checkout_does_not_take_over_the_first(ctl: Machine, tmp_path: Path) -> None:
+    ctl.ready(tmp_path)
+    first = tmp_path / "first"
+    first.mkdir()
+    (first / "compose.yaml").touch()
+    (ctl.state / "running").write_text("sha:one\n")
+    (ctl.state / "working_dir").write_text(f"{first}\n")
+    for cmd in (["create-admin", "x"], ["start"], ["stop"], ["backup"]):
+        r = ctl("--yes", *cmd, stdin="synthetic-password-1\n")
+        assert r.returncode == 1 and str(first) in r.stderr and "COMPOSE_PROJECT_NAME" in r.stderr, (cmd, r.stderr)
+    assert not any(w in c for c in ctl.calls for w in (" up ", " stop", " run ", " exec "))
+    (first / "compose.yaml").unlink()  # it was moved: this is its new place
+    assert ctl("stop").returncode == 0
+
+
+def test_a_docker_without_buildx_is_found_before_the_build(ctl: Machine, tmp_path: Path) -> None:
+    (ctl.state / "no-buildx").touch()
+    r = ctl("preflight")
+    assert r.returncode == 1 and "buildx" in r.stdout
+
+
+def test_an_older_version_is_recognised(ctl: Machine, tmp_path: Path) -> None:
+    ctl.ready(tmp_path)
+    (ctl.state / "old-version").touch()
+    for cmd in (["backups"], ["prune", "3"], ["cleanup"], ["diagnostics"], ["undo-restore"]):
+        r = ctl("--yes", *cmd)
+        assert r.returncode == 1 and "older than this script" in r.stderr and "./airagctl upgrade" in r.stderr, (cmd, r.stderr)
+    assert ctl("--yes", "restore", "x.tar.gz").returncode == 0
+    assert ctl.calls[-1].endswith("backup restore /data/backups/x.tar.gz --force --target-dir /data")
+    assert ctl("backup").returncode == 0 and ctl("verify", "x.tar.gz").returncode == 0
+
+
+def test_the_way_back_is_the_version_that_ran(ctl: Machine, tmp_path: Path) -> None:
+    ctl.ready(tmp_path)
+    (ctl.state / "running").write_text("sha:one\n")
+    ctl.set_image("airag:local", "sha:two")  # built before the upgrade was asked for
+    ctl.set_image("airag-new:airag", "sha:two")
+    srv = ctl.answer()
+    try:
+        r = ctl("--yes", "upgrade", "--no-build")
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert (ctl.image("airag-previous:airag"), ctl.image("airag:local"), (ctl.state / "running").read_text()) == ("sha:one", "sha:two", "sha:two\n")
+        ctl.set_image("airag-new:airag", "sha:two")
+        again = ctl("--yes", "upgrade", "--no-build")
+        assert again.returncode == 0 and "already" in again.stdout and ctl.image("airag-previous:airag") == "sha:one"
+        env = ctl.dir / ".env"
+        text = env.read_text()
+        env.write_text(text + "AIRAG_IMAGE=airag:other\n")
+        ctl.set_image("airag:other", "sha:two")
+        r = ctl("--yes", "rollback", AIRAG_IMAGE="airag:other")
+        assert r.returncode == 1 and "Set it back" in r.stdout + r.stderr and (ctl.state / "running").read_text() == "sha:two\n"
+        env.write_text(text)
+        ctl.set_image("airag:local", "sha:one")  # a first attempt was killed after it had exchanged the names
+        r = ctl("--yes", "rollback")
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert (ctl.state / "running").read_text() == "sha:one\n" and "undone=" in (ctl.dir / ".airagctl" / "upgrade").read_text()
+    finally:
+        srv.shutdown()
+
+
+def test_an_upgrade_survives_the_loss_of_the_connection(ctl: Machine, tmp_path: Path) -> None:
+    ctl.ready(tmp_path)
+    (ctl.state / "running").write_text("sha:one\n")
+    ctl.set_image("airag-new:airag", "sha:two")
+    srv = ctl.answer()
+    try:
+        p = subprocess.Popen([str(ctl.dir / "airagctl"), "--yes", "upgrade", "--no-build"], env={**ctl.env, "SLOW": "2"}, start_new_session=True,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        while not any(c.endswith("upgrade --dry-run") for c in ctl.calls):
+            time.sleep(0.05)
+        os.killpg(p.pid, signal.SIGHUP)
+        said = p.communicate(timeout=60)[0]
+        assert p.returncode == 0 and "Upgraded" in said and (ctl.state / "running").read_text() == "sha:two\n", said
+        assert "Upgraded" in (ctl.dir / ".airagctl" / "last.log").read_text()
+    finally:
+        srv.shutdown()
+
+
+def test_the_data_of_before_a_restore_is_not_deleted_without_a_question(ctl: Machine, tmp_path: Path) -> None:
+    ctl.ready(tmp_path)
+    r = ctl("cleanup", "--previous-data")
+    assert r.returncode == 1 and "--yes" in r.stderr and not any("cleanup" in c for c in ctl.calls)
+
+
 def test_shellcheck() -> None:
     r = subprocess.run(["shellcheck", str(ROOT / "airagctl")], capture_output=True, text=True, check=False)
     assert r.returncode == 0, r.stdout

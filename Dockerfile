@@ -51,6 +51,8 @@ ENV PATH=/opt/airag/bin:$PATH \
     AIRAG_STATIC_DIR=/app/frontend/static \
     AIRAG_HOST=0.0.0.0 \
     AIRAG_WORKER_HOST=0.0.0.0
+# airagctl looks for it: versions without it know fewer commands.
+LABEL airag.airagctl=1
 USER 1000:1000
 WORKDIR /home/airag
 VOLUME ["/data"]

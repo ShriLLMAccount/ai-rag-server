@@ -29,7 +29,7 @@ LOOK = r'''
 import hashlib, json, os, sqlite3
 c = sqlite3.connect("/data/airag.db", timeout=30)
 out = {"schema": c.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0], "integrity": c.execute("PRAGMA integrity_check").fetchone()[0]}
-for t, columns in {"users": "id, username, password_hash", "projects": "id, name", "messages": "id, role, content", "chunks": "id, text", "files": "id, name, sha256"}.items():
+for t, columns in {"users": "id, username, password_hash", "projects": "id, name", "messages": "id, role, content", "chunks": "id, text", "files": "id, filename, sha256"}.items():
     out[t] = hashlib.sha256(repr(c.execute(f"SELECT {columns} FROM {t} ORDER BY id").fetchall()).encode()).hexdigest()[:16]
 out["files_on_disk"] = sorted((os.path.relpath(os.path.join(r, f), "/data"), os.path.getsize(os.path.join(r, f))) for top in ("uploads", "workspaces") for r, _, fs in os.walk("/data/" + top) for f in fs)
 print(json.dumps(out))
@@ -61,10 +61,21 @@ def fill(h: Host) -> None:
     for n in range(3):
         pid = good(c.post("/api/projects", json={"name": f"project {n}"}))["id"]
         for m in range(4):
-            good(c.post(f"/api/projects/{pid}/files", files={"file": (f"note-{m}.md", f"# Note {m}\n\n" + "The harbor lantern is made of copper. " * 40)}))
+            text = f"# Note {m}\n\n" + "The harbor lantern is made of copper. " * 40
+            good(c.put(f"/api/projects/{pid}/files/content", json={"path": f"docs/note-{m}.md", "content": text}))
+        good(c.post("/api/files", data={"project_id": pid, "kind": "document"}, files={"file": (f"upload-{n}.md", text.encode(), "text/markdown")}))
         conv = good(c.post("/api/conversations", json={"title": "synthetic", "project_id": pid}))["id"]
         with c.stream("POST", f"/api/conversations/{conv}/messages", json={"content": "What is the lantern made of?", "provider_id": "simulated", "model": "sim-small"}) as r:
             r.read()
+
+
+def hung_up(h: Host, after_s: float) -> int:
+    """The upgrade, with the signal that a dropped connection sends to everything that was started from it."""
+    p = subprocess.Popen(["./airagctl", "--yes", "upgrade", "--no-build"], cwd=h.dir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True, text=True)
+    time.sleep(after_s)
+    os.killpg(p.pid, signal.SIGHUP)
+    print("\n".join("      | " + x for x in p.communicate()[0].splitlines() if x.startswith(("==", "Upgraded", "error"))))
+    return p.returncode
 
 
 def main() -> int:
@@ -88,7 +99,7 @@ def main() -> int:
         small.mkdir()
         sh("mount", "-t", "tmpfs", "-o", "size=1400m,mode=755", "tmpfs", small)
         h = Host(work, "U", args.old, port=args.port, uid=1000, data=small / "data", init=["--profile", "minimal", "--memory", "1g"])
-        env, new = h.dir / ".env", h.image + "-new"
+        env, new = h.dir / ".env", f"airag-new:{h.project}"
         h.ctl("start")
         fill(h)
         before, old = look(h), version(h)
@@ -116,7 +127,7 @@ def main() -> int:
         with ballast.open("wb") as fh:
             os.posix_fallocate(fh.fileno(), 0, free - 60 * 1024**2)
         r = h.ctl("upgrade", "--no-build", ok=False)
-        check("full disk: the upgrade is refused and says so", r.returncode == 1 and "MB free" in r.stderr, r.stdout + r.stderr)
+        check("full disk: the upgrade is refused and says so", r.returncode == 1 and "MB free" in r.stdout + r.stderr, r.stdout + r.stderr)
         untouched("full disk", was)
         ballast.unlink()
 
@@ -124,7 +135,7 @@ def main() -> int:
         sh("docker", "build", "-q", "-t", f"{h.project}:broken", "-", stdin=f"FROM {args.new}\nENTRYPOINT [\"sh\", \"-c\", \"[ \\\"$1\\\" != serve ] || exit 3; exec airag \\\"$@\\\"\", \"sh\"]\n")
         sh("docker", "tag", f"{h.project}:broken", new)
         r = timed("a version that does not start: upgrade and return (s)", lambda: h.ctl("upgrade", "--no-build", ok=False))
-        check("broken version: the upgrade says that it was undone", r.returncode == 1 and "was undone" in r.stderr, r.stdout + r.stderr)
+        check("broken version: the upgrade says that it was undone", r.returncode == 1 and "was undone" in r.stdout + r.stderr, r.stdout + r.stderr)
         check("broken version: the old one runs again", version(h) == old, version(h))
         now = look(h)
         check("broken version: data and schema are as before", now == before, now)
@@ -190,6 +201,34 @@ def main() -> int:
             check("rollback: later work was moved aside, not deleted", any(p.name.startswith("pre-restore-") for p in h.data.iterdir()))
         r = h.ctl("rollback", ok=False)
         check("a second rollback is refused", r.returncode == 1 and "already" in r.stderr, r.stderr)
+
+        # 6. what people do: build before the upgrade, upgrade twice, lose the connection, use the old version again
+        h.ctl("backup")
+        sh("docker", "tag", args.new, h.image)  # as ./airagctl build does; the container is still the old one
+        fresh()
+        r = timed("upgrade while the connection drops (s)", lambda: hung_up(h, 3.0))
+        check("connection lost during the upgrade: it is finished all the same", r == 0 and version(h) not in ("", old), r)
+        fresh()
+        r = h.ctl("upgrade", "--no-build")
+        check("the same upgrade once more: nothing to do", "already" in r.stdout, r.stdout + r.stderr)
+        p = subprocess.Popen(["./airagctl", "--yes", "rollback"], cwd=h.dir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True, text=True)
+        while "Container" not in (line := p.stdout.readline()) or "Start" not in line:  # type: ignore[union-attr]
+            if not line:
+                break
+        os.killpg(p.pid, signal.SIGKILL)
+        p.communicate()
+        r = h.ctl("rollback", ok=False)
+        now = look(h)
+        check("a rollback that was killed at the start of the old version is completed by a second one",
+              r.returncode == 0 and version(h) == old and now["schema"] == before["schema"], r.stdout + r.stderr)
+        h.ctl("backup")
+        name = sorted(p.name for p in (h.data / "backups").iterdir() if p.name.startswith("airag-backup-"))[-1]
+        good(h.login("alice").post("/api/projects", json={"name": "made after the backup"}))
+        r = h.ctl("restore", name, ok=False)
+        names = {p["name"] for p in good(h.login("alice").get("/api/projects"))}
+        check("this airagctl backs up and restores the old version too", r.returncode == 0 and "made after the backup" not in names and version(h) == old, r.stdout + r.stderr)
+        r = h.ctl("prune", "3", ok=False)
+        check("and says what the old version cannot do", r.returncode == 1 and "older than this script" in r.stderr, r.stderr)
         check("nothing temporary is left", not [p.name for p in h.data.iterdir() if p.name.startswith((".upgrade-", ".restore-"))], list(h.data.iterdir()))
     finally:
         if h is not None:

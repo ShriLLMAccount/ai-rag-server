@@ -891,16 +891,16 @@ def list_backups(directory: Path) -> list[dict[str, Any]]:
     return sorted(found, key=lambda b: (b["created_at_utc"], b["mtime"], b["name"]), reverse=True)
 
 
-def prune_backups(settings: Settings, keep: int, *, dry_run: bool = False) -> dict[str, Any]:
+def prune_backups(settings: Settings, keep: int, *, before_upgrade: bool = False, dry_run: bool = False) -> dict[str, Any]:
     """Delete all but the newest ``keep`` backups, and as many of those without workspaces.
 
-    Backups made before an upgrade are never deleted by this. If the newest one lacks files that the database knows, the newest
+    Backups made before an upgrade are only deleted when they are asked for: with ``before_upgrade``, and then nothing else. If the newest one lacks files that the database knows, the newest
     one that has everything is kept as well: it may be the only copy of what was lost since.
     """
     if keep < 1:
         raise BackupError("at least one backup has to be kept")
     with datadir.operation(settings.data_dir, "prune backups"):
-        full, slim = ([b for b in list_backups(settings.backups_dir) if b["kind"] == k] for k in ("backup", "without-workspaces"))
+        full, slim = ([b for b in list_backups(settings.backups_dir) if b["kind"] == k] for k in (("before-upgrade", "") if before_upgrade else ("backup", "without-workspaces")))
         old, complete = full[keep:], None
         if old:
             check = lambda b: verify_backup(settings.backups_dir / b["name"], scratch=settings.tmp_dir)  # noqa: E731

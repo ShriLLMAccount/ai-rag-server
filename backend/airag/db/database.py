@@ -13,6 +13,7 @@ Design notes:
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import os
@@ -43,6 +44,11 @@ def loads(value: str | None, default: Any = None) -> Any:
     return json.loads(value)
 
 
+# Python gives its global lock away and takes it back at every row. With more threads than this doing so at once, they spend their
+# time waiting for each other: 20 clients got 30 answers per second where one got 280.
+READERS = 2
+
+
 class Database:
     def __init__(self, path: Path | str, *, timeout_s: float = 10.0) -> None:
         self.path = str(path)
@@ -51,6 +57,7 @@ class Database:
         self._all: list[tuple[threading.Thread, sqlite3.Connection]] = []
         self._lock = threading.Lock()
         self._closed = False
+        self._readers = threading.BoundedSemaphore(READERS)
         self._file: tuple[int, int] | None = None
 
     # -- connection management -------------------------------------------
@@ -164,7 +171,14 @@ class Database:
             return c.execute(sql, params)
 
     def query(self, sql: str, params: Any = ()) -> list[sqlite3.Row]:
-        return self.conn.execute(sql, params).fetchall()
+        conn = self.conn
+        # The event loop does not wait for a long search of somebody else, and nobody waits for ever.
+        turn = self._readers.acquire(timeout=0.01 if asyncio._get_running_loop() else 1.0)
+        try:
+            return conn.execute(sql, params).fetchall()
+        finally:
+            if turn:
+                self._readers.release()
 
     def one(self, sql: str, params: Any = ()) -> sqlite3.Row | None:
         return self.conn.execute(sql, params).fetchone()
