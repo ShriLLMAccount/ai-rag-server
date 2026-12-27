@@ -11,6 +11,7 @@ from ..auth.service import AuthService
 from ..config import Settings
 from ..db import Database
 from ..db.migrate import migrate
+from ..ops import restored
 from ..providers.base import ProviderConfig
 from ..providers.registry import ProviderRegistry
 from ..providers.worker_pool import WorkerPoolProvider
@@ -73,6 +74,7 @@ class AppContext:
             self.orchestrator.recover_on_startup()
         if self.agent is not None:
             self.agent.recover_on_startup()      # after patches and executions: it reads what became of them
+        restored.hold(self.db)  # after a restore nothing continues without a person
         if background:
             self.broker.start_reaper()
             self.providers.start_background_health()
@@ -87,6 +89,8 @@ class AppContext:
             await self.agent.aclose()
         if self.orchestrator is not None:
             await self.orchestrator.aclose()
+        if self.executions is not None:
+            await self.executions.aclose()
         await self.broker.aclose()
         await self.providers.aclose()
         if self.sandbox is not None and hasattr(self.sandbox, "aclose"):

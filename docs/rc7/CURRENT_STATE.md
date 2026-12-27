@@ -1,12 +1,12 @@
 # RC7 at a glance
 
-**Now:** audit done, implementation begins.
+**Now:** data safety, backup, restore and upgrade are done and tested; next is the operator tool `airagctl` and the migration drill.
 
 | | |
 |---|---|
 | Branch | `claude/relaxed-allen-nysc12`, started from RC6 `8ec0a6cbb4e996b3515aec220041eafabee4740a` |
-| Done | [baseline audit](BASELINE_AUDIT.md), [plan](IMPLEMENTATION_PLAN.md) |
-| Next | P0 of the plan: locks, restore, backup, upgrade |
+| Done | [baseline audit](BASELINE_AUDIT.md), [plan](IMPLEMENTATION_PLAN.md); locks on the data directory, crash-safe restore, complete backups, hold after a restore, upgrade on a copy; locked dependencies |
+| Next | `airagctl` (deployment tool), migration drill A → B → C, resilience tests, dashboard, benchmarks, long run, reviews |
 | Running measurements | none |
 | Blockers | none |
 
