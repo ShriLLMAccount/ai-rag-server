@@ -25,3 +25,6 @@ sandbox
 node_modules
 *.gguf
 *.safetensors
+.airagctl
+airagctl
+deploy/systemd

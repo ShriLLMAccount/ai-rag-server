@@ -214,6 +214,25 @@ def has_data(data_dir: Path) -> bool:
     return db.is_symlink() or db.is_file() or has_files(data_dir)
 
 
+def not_writable(data_dir: Path) -> str:
+    """Why the application cannot write its data; "" if it can. Docker, for one, creates a missing directory as root."""
+    for name in ("", "tmp", "ops", "backups", "logs", *TREES):
+        p = data_dir / name
+        try:
+            st = p.stat()
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            return f"{p} cannot be read: {exc.strerror}"
+        if os.access(p, os.R_OK | os.W_OK | os.X_OK):
+            continue
+        if os.statvfs(p).f_flag & os.ST_RDONLY:
+            return f"{p} is on a read-only file system"
+        return (f"{p} belongs to user {st.st_uid}, and the application runs as user {os.geteuid()}. On the machine that holds it:"
+                f" sudo chown -R {os.geteuid()}:{os.getegid()} <data directory>")
+    return ""
+
+
 def strangers(data_dir: Path) -> list[str]:
     """Entries that no installation makes: probably the wrong directory."""
     return sorted(p.name for p in data_dir.iterdir()

@@ -80,6 +80,8 @@ def cmd_serve(args: argparse.Namespace) -> int:
         print(f"WARNING: {w}", file=sys.stderr)
     for name in unknown_variables():
         print(f"WARNING: unknown setting {name} is ignored", file=sys.stderr)
+    if reason := datadir.not_writable(settings.data_dir):
+        raise datadir.DataDirError(reason)
     settings.ensure_dirs()
     # Held until the process ends. First of all: a second server would mark the work of the first one as interrupted.
     held = [datadir.server(settings.data_dir, wait_s=5.0)]
@@ -213,6 +215,29 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_preflight(args: argparse.Namespace) -> int:
+    from .ops import checks
+
+    found = checks.preflight(load_settings(config_file=args.config))
+    if args.json:
+        _show(found)
+    else:
+        for c in found:
+            print(f"{c['status']:4}  {c['name']}: {c['message']}")
+    return 1 if any(c["status"] == checks.FAIL for c in found) else 0
+
+
+def cmd_diagnostics(args: argparse.Namespace) -> int:
+    from .ops import checks
+
+    lines: Any = sys.stdin if args.log == "-" else ()
+    if args.log and args.log != "-":
+        with open(args.log, encoding="utf-8", errors="replace") as fh:
+            lines = fh.readlines()
+    _show(checks.diagnostics(load_settings(config_file=args.config), lines))
+    return 0
+
+
 def cmd_status(args: argparse.Namespace) -> int:
     from .core import resources
     from .ops import datadir
@@ -267,7 +292,8 @@ def cmd_backup(args: argparse.Namespace) -> int:
     s = load_settings(config_file=args.config)
     if args.backup_cmd == "create":
         datadir.finish_interrupted_restore(s.data_dir)
-        info = backup.run_backup(s, Path(args.output) if args.output else None, include_workspaces=not args.no_workspaces)
+        info = backup.run_backup(s, Path(args.output) if args.output else None, include_workspaces=not args.no_workspaces,
+                                 name="airag-before-upgrade" if args.before_upgrade else "airag-backup")
         if args.json:
             _show(info)
             return 0
@@ -416,6 +442,12 @@ def build_parser() -> argparse.ArgumentParser:
     ug.set_defaults(func=cmd_upgrade)
     sub.add_parser("migrate", help="the same as upgrade; also creates a new database").set_defaults(func=cmd_upgrade)
     sub.add_parser("status", help="print status summary").set_defaults(func=cmd_status)
+    pf = sub.add_parser("preflight", help="check the machine, the data directory and the configuration; changes nothing")
+    pf.add_argument("--json", action="store_true")
+    pf.set_defaults(func=cmd_preflight)
+    dg = sub.add_parser("diagnostics", help="facts for a problem report, without names, texts, addresses and credentials")
+    dg.add_argument("--log", help="also summarise the warnings of this log file; - reads standard input")
+    dg.set_defaults(func=cmd_diagnostics)
 
     bp = sub.add_parser("backup", help="create, list, verify, restore or prune backups")
     bs = bp.add_subparsers(dest="backup_cmd", required=True)
@@ -423,6 +455,7 @@ def build_parser() -> argparse.ArgumentParser:
     bc.add_argument("--output")
     bc.add_argument("--no-workspaces", action="store_true")
     bc.add_argument("--json", action="store_true")
+    bc.add_argument("--before-upgrade", action="store_true", help="give it the name of a backup that prune never deletes")
     bs.add_parser("list").add_argument("--json", action="store_true")
     bv = bs.add_parser("verify")
     bv.add_argument("archive")

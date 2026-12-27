@@ -109,11 +109,23 @@ def run_broker(settings: Settings, host: str, port: int) -> int:
     sandbox = DockerSandbox(settings.sandbox, str(settings.workspaces_dir))
     app = create_broker_app(settings, sandbox, token)
 
+    class Server(uvicorn.Server):
+        """At the signal to stop, the commands end first: the web server waits for their output."""
+
+        def handle_exit(self, sig: int, frame: Any) -> None:
+            super().handle_exit(sig, frame)
+            loop.call_soon_threadsafe(lambda: stopping.append(loop.create_task(sandbox.stop_all())))
+
+    stopping: list[asyncio.Task[None]] = []
+    loop: asyncio.AbstractEventLoop
+
     async def main() -> None:
+        nonlocal loop
+        loop = asyncio.get_running_loop()
         removed = await sandbox.cleanup_orphans()
         if removed:
             log.warning("removed %d orphaned sandbox container(s)", removed)
-        server = uvicorn.Server(uvicorn.Config(app, host=host, port=port, log_config=None, server_header=False))
+        server = Server(uvicorn.Config(app, host=host, port=port, log_config=None, server_header=False, timeout_graceful_shutdown=10))
         await server.serve()
         await sandbox.aclose()
 

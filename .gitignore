@@ -120,3 +120,6 @@ Thumbs.db
 
 # --- Local agent scratch (never public) ---
 .claude/settings.local.json
+
+# What ./airagctl remembers about the last upgrade
+/.airagctl/

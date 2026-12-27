@@ -72,6 +72,8 @@ class DockerSandbox(SandboxBackend):
         self.workspaces_dir = workspaces_dir
         self.uid = uid or settings.uid
         self._running: dict[str, str] = {}
+        self._ending: set[asyncio.Task[None]] = set()
+        self._stopping = False
         self._cpus: int | None = None
         self._mine = os.path.normpath(settings.host_workspace_root or workspaces_dir) + "/"
 
@@ -195,7 +197,9 @@ class DockerSandbox(SandboxBackend):
                 exit_code = st.get("ExitCode", exit_code)
             result: dict[str, Any] = {"type": "exit", "status": status, "exit_code": exit_code,
                                       "truncated": truncated, "seconds": round(time.monotonic() - t0, 3)}
-            if status == "quota":
+            if self._stopping:
+                result.update(status="interrupted", exit_code=None, error="the sandbox was stopped")
+            elif status == "quota":
                 result["error"] = f"workspace quota exceeded ({self.settings.workspace_quota_mb} MB); execution stopped"
             yield result
         finally:
@@ -203,11 +207,26 @@ class DockerSandbox(SandboxBackend):
                 quota_task.cancel()
             if pump_task is not None:
                 pump_task.cancel()
+            # In a task of its own: when the application goes away, the web server cancels everything that is awaited here,
+            # and the container would go on without anybody who knows it.
+            end = asyncio.create_task(self._end(spec.execution_id, cid))
+            self._ending.add(end)
+            end.add_done_callback(self._ending.discard)
+            await asyncio.shield(end)
+
+    async def _end(self, execution_id: str, cid: str) -> None:
+        with contextlib.suppress(Exception):
+            await self.engine.kill(cid)
+        with contextlib.suppress(Exception):
+            await self.engine.remove(cid)
+        self._running.pop(execution_id, None)
+
+    async def stop_all(self) -> None:
+        """No command outlives the process that watches it."""
+        self._stopping = True
+        for cid in list(self._running.values()):
             with contextlib.suppress(Exception):
                 await self.engine.kill(cid)
-            with contextlib.suppress(Exception):
-                await self.engine.remove(cid)
-            self._running.pop(spec.execution_id, None)
 
     async def kill(self, execution_id: str) -> None:
         cid = self._running.get(execution_id)
@@ -232,6 +251,11 @@ class DockerSandbox(SandboxBackend):
         return n
 
     async def aclose(self) -> None:
+        await self.stop_all()
+        if self._ending:
+            await asyncio.wait(self._ending, timeout=8)
+        for execution_id, cid in list(self._running.items()):
+            await self._end(execution_id, cid)
         await self.engine.aclose()
 
 

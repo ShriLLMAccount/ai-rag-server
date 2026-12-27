@@ -54,7 +54,11 @@ services:
       AIRAG_SANDBOX__BACKEND: ${AIRAG_SANDBOX_BACKEND:-disabled}
       AIRAG_SANDBOX__BROKER_URL: http://sandbox-broker:8090
     volumes:
-      - ${AIRAG_HOST_DATA_DIR:?set AIRAG_HOST_DATA_DIR in .env to an absolute path}:/data
+      # Docker would create a missing directory as root, which the application could not use: an error is better.
+      - type: bind
+        source: ${AIRAG_HOST_DATA_DIR:?set AIRAG_HOST_DATA_DIR in .env to an absolute path}
+        target: /data
+        bind: { create_host_path: false }
       - ./configuration:/config:ro
     ports:
       - "127.0.0.1:${AIRAG_UI_PORT:-8080}:8080"      # UI/API — loopback only
@@ -89,7 +93,12 @@ services:
       - "${DOCKER_GID:-65534}"
     volumes:
       # Only the workspaces (read-only): the broker must not be able to read the database, uploads or backups.
-      - ${AIRAG_HOST_DATA_DIR}/workspaces:/data/workspaces:ro
+      # `airag user create` and ./airagctl start make the directory.
+      - type: bind
+        source: ${AIRAG_HOST_DATA_DIR}/workspaces
+        target: /data/workspaces
+        read_only: true
+        bind: { create_host_path: false }
       - ./configuration:/config:ro  # AIRAG_CONFIG may point here
       - /var/run/docker.sock:/var/run/docker.sock
     # The image declares VOLUME /data; without this Docker would create an anonymous writable volume there on

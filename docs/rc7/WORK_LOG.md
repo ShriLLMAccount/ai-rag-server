@@ -16,3 +16,13 @@
 * Sandbox: own user id, no more processors than the machine has, orphans only of the own installation, commands end with the application.
 * Image: dependencies locked with hashes, the package is built in a separate stage.
 * Fail-first: the 18 `test_defect_*` tests of `test_rc7_data_safety.py` and `test_rc7_after_restore.py` fail on RC6's code and pass now.
+
+## 2026-12-27: operator tool and migration drill
+
+* `airagctl` (bash, no other dependency than Docker): preflight, init, start/stop, backups in and out, upgrade with automatic return, rollback, uninstall without data loss. `airag preflight` and `airag diagnostics` inside the application.
+* `scripts/migration_drill.py`: machine A is filled through the API, moved to B, used there, moved to C.
+* Found by the drill, present in RC6 as well:
+  * With the sandbox profile, Docker created `workspaces` as root at the first start; every new project then failed with an error 500.
+  * A sandbox container went on when the application or the broker ended, because the web server cancels the clean-up. Fail-first in `test_rc7_sandbox_docker.py`.
+  * `AIRAG_WORKER_PORT` in `.env` also changed the port inside the container; the broker could not read `/config`.
+* Found in new code: a health check that writes to a connection that Docker drops ended `airagctl` with SIGPIPE in the middle of an upgrade.
