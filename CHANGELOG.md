@@ -12,13 +12,13 @@ models are unchanged, and so is the database schema (7). Evidence and limits: `d
 - **`./airagctl`**: check a machine, write `.env` for it, build, start, stop, status, backups in and out, restore, upgrade with automatic return, rollback, diagnostics without private things, uninstall
   without data loss. Bash and Docker are enough; `--dry-run` shows what would happen. It installs nothing, opens nothing and never uses sudo.
 - **Backups of one point in time**, checked when they are made, with links, empty directories, times and Git repositories. `airag backup list`, `prune`, `airag cleanup`.
-- **A restore that survives a kill at any moment.** The present data is moved aside, never deleted. Nothing continues by itself afterwards: unfinished work is paused, approved commands are asked for again.
-- **Upgrades on a copy** after a verified backup, exchanged by one rename. A version that does not start is replaced by the previous one.
+- **A restore that survives a kill at any moment** and can be undone (`undo-restore`). The present data is moved aside, never deleted. Single files can be taken out of a backup (`unpack`). Nothing continues by itself afterwards: unfinished work is paused, approved commands are asked for again.
+- **Upgrades on a copy** after a verified backup, exchanged by one rename. A version that does not start is replaced by the previous one. A lost connection does not interrupt an upgrade.
 - **Locks**: one server and one maintenance operation for each data directory.
 - **Admin → Status** shows memory, disk, backups, what needs attention, what waits for you, and whether an upgrade is possible. A backup can be made and checked there.
 - User, memory and processor limits come from `.env`; ARM64 is built and tested. Python packages are locked with hashes.
 - `airag preflight`, `airag diagnostics`; systemd units and a timer in `deploy/systemd/`.
-- `scripts/migration_drill.py` (three machines), `scripts/stability.py` (hours of mixed load), `scripts/bench_server.py`.
+- `scripts/migration_drill.py` (three machines), `scripts/upgrade_drill.py` (upgrades that go wrong), `scripts/stability.py` (hours of mixed load), `scripts/bench_server.py`.
 
 ### Fixed
 - A Git repository in a workspace could be unusable after backup and restore (empty directories were not archived).
@@ -31,6 +31,10 @@ models are unchanged, and so is the database schema (7). Evidence and limits: `d
 - With the sandbox, Docker created the workspace directory as root at the first start, and no project could be created.
 - `compose.yaml` did not start on a machine with fewer than three processors.
 - Files of interrupted uploads, writes and imports, and expired sessions stayed for ever.
+- Connections of ended threads stayed open, so the server could run out of files after days.
+- What was confirmed in the last seconds before a power cut could be lost; the database and uploads are flushed first now.
+- Twenty browsers at the same time were much slower than one after the other.
+- A backup said nothing about a workspace or an upload that was missing on the disk, and a small crafted archive could fill the memory.
 
 ### Changed
 - **`compose.yaml` has no processor limit unless `AIRAG_CPUS` is set** (it was 3), and does not create a missing data directory any more.

@@ -1,13 +1,14 @@
 # RC7 at a glance
 
-**Now:** everything is implemented; measurements, the long run, reviews and the regression are under way.
+**Now:** everything is implemented and reviewed; the last measurements and the long run are under way. After them only reports are left.
 
 | | |
 |---|---|
 | Branch | `claude/relaxed-allen-nysc12`, started from RC6 `8ec0a6cbb4e996b3515aec220041eafabee4740a` |
-| Done | [audit](BASELINE_AUDIT.md), [plan](IMPLEMENTATION_PLAN.md); data safety; `airagctl`; migration drill from RC5, RC6 and RC7 data; faults; administration page; systemd units; CI with installation and move on x86-64 and ARM64 |
-| Next | benchmarks → [RESOURCE_BENCHMARKS.md](RESOURCE_BENCHMARKS.md); upgrade drill; long run → [STABILITY_TEST_REPORT.md](STABILITY_TEST_REPORT.md); seven reviews; regression on Python 3.11, 3.12, 3.13; readiness report |
-| Running measurements | `scripts/bench_server.py` and `scripts/bench_scale.py`, RC6 and RC7 by turns |
+| Done | [audit](BASELINE_AUDIT.md), [plan](IMPLEMENTATION_PLAN.md); data safety; `airagctl`; migration and upgrade drills from RC5, RC6 and RC7 data; faults; administration page; systemd units; CI with installation, move and upgrades on x86-64 and ARM64; seven reviews with their corrections |
+| Last commit with a complete green CI run | `01e6b0d` (seven jobs, both architectures) |
+| Next | benchmarks → [RESOURCE_BENCHMARKS.md](RESOURCE_BENCHMARKS.md); long run of 5 hours → [STABILITY_TEST_REPORT.md](STABILITY_TEST_REPORT.md); readiness report; last regression |
+| Running measurements | `scripts/bench_server.py` and `scripts/bench_scale.py`, RC6 and RC7 by turns, then `scripts/stability.py --hours 5` |
 | Blockers | none |
 
 ## How to resume

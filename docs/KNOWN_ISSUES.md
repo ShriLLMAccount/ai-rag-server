@@ -132,3 +132,8 @@ Status: experimental release candidate. Ordered roughly by impact. "Security" it
 
 40. Limits of the list of requirements, of the tests written from a task, and of "verified": [rc6/KNOWN_LIMITATIONS.md](rc6/KNOWN_LIMITATIONS.md). The most important one: "verified" is as
     good as the tests that you approved.
+
+## Added by RC7
+
+41. Limits of installation, backup, upgrade and operation: [rc7/KNOWN_LIMITATIONS.md](rc7/KNOWN_LIMITATIONS.md). The most important ones: nothing ran on a physical machine, no real power cut was tried, and a backup on the same
+    disk does not help when that disk fails.
