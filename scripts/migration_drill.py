@@ -177,7 +177,8 @@ class Host:
         sh("docker", "rm", "-f", f"{self.project}-model", ok=False)
         if self.dir.exists():
             self.compose("down", "--remove-orphans", "--timeout", "15", ok=False)
-        sh("docker", "image", "rm", self.image, ok=False)
+        for name in (self.image, self.image + "-new", f"{self.project}:previous"):
+            sh("docker", "image", "rm", name, ok=False)
         shutil.rmtree(self.dir, ignore_errors=True)
         shutil.rmtree(self.data, ignore_errors=True)
 

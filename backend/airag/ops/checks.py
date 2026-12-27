@@ -270,7 +270,8 @@ def diagnostics(settings: Settings, log_lines: Iterable[str] = ()) -> dict[str, 
                 for table in ("users", "projects", "conversations", "messages", "documents", "chunks", "files", "providers"):
                     counts[table] = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]  # noqa: S608 - fixed names
                 for table in ("agent_runs", "executions", "workflow_runs", "inference_jobs", "workers", "index_state"):
-                    counts[table] = dict(conn.execute(f"SELECT status, COUNT(*) FROM {table} GROUP BY status").fetchall())  # noqa: S608
+                    column = "state" if table == "agent_runs" else "status"
+                    counts[table] = dict(conn.execute(f"SELECT {column}, COUNT(*) FROM {table} GROUP BY 1").fetchall())  # noqa: S608
                 providers = [{"kind": k, "enabled": bool(e), "locality": loc} for k, e, loc in
                              conn.execute("SELECT kind, enabled, locality FROM providers ORDER BY kind")]
             finally:
