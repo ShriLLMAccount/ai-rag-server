@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import json
 import logging
 import os
@@ -26,7 +27,7 @@ from ..aio import wait_for
 from ..config import SandboxSettings
 from ..workspace import safefs
 from .docker_engine import DockerEngine, DockerError
-from .spec import SANDBOX_UID, RunSpec, SpecError, container_body, validate_spec
+from .spec import RunSpec, SpecError, container_body, validate_spec
 
 log = logging.getLogger("airag.sandbox")
 
@@ -65,12 +66,14 @@ class DisabledSandbox(SandboxBackend):
 class DockerSandbox(SandboxBackend):
     name = "docker"
 
-    def __init__(self, settings: SandboxSettings, workspaces_dir: str, *, uid: int = SANDBOX_UID) -> None:
+    def __init__(self, settings: SandboxSettings, workspaces_dir: str, *, uid: int = 0) -> None:
         self.settings = settings
         self.engine = DockerEngine(settings.docker_socket)
         self.workspaces_dir = workspaces_dir
-        self.uid = uid
+        self.uid = uid or settings.uid
         self._running: dict[str, str] = {}
+        self._cpus: int | None = None
+        self._mine = os.path.normpath(settings.host_workspace_root or workspaces_dir) + "/"
 
     async def available(self) -> bool:
         if not await self.engine.ping():
@@ -91,6 +94,10 @@ class DockerSandbox(SandboxBackend):
 
     async def run(self, spec: RunSpec) -> AsyncIterator[dict[str, Any]]:  # type: ignore[override]
         validate_spec(spec, self.settings)
+        if self._cpus is None:
+            self._cpus = await self.engine.cpus()
+        if self._cpus:
+            spec = dataclasses.replace(spec, cpus=min(spec.cpus, self._cpus))  # a machine with fewer processors than the limit
         host_ws, git_exists = self._host_path(spec.project_id)
         local_ws = os.path.join(self.workspaces_dir, spec.project_id)
         quota_bytes = max(0, self.settings.workspace_quota_mb) * 1024 * 1024
@@ -211,11 +218,12 @@ class DockerSandbox(SandboxBackend):
             await self.engine.kill(c["Id"])
 
     async def cleanup_orphans(self) -> int:
+        """Containers of this installation that nobody waits for. Another installation on the same engine has other workspaces."""
         n = 0
         try:
             for c in await self.engine.list_labeled("airag.execution"):
                 exec_id = c.get("Labels", {}).get("airag.execution")
-                if exec_id in self._running:
+                if exec_id in self._running or not any(str(m.get("Source", "")).startswith(self._mine) for m in c.get("Mounts") or []):
                     continue
                 await self.engine.remove(c["Id"])
                 n += 1

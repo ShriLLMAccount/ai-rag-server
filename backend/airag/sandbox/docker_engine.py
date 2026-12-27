@@ -64,6 +64,10 @@ class DockerEngine:
                 return False
             raise
 
+    async def cpus(self) -> int:
+        """Processors that Docker can give to a container; a request for more is refused by it."""
+        return int((await self._req("GET", "/info")).json().get("NCPU") or 0)
+
     async def create(self, body: dict[str, Any], name: str | None = None) -> str:
         q = f"?name={quote(name)}" if name else ""
         r = await self._req("POST", f"/containers/create{q}", json=body)

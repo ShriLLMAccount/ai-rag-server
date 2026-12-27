@@ -66,6 +66,7 @@ class ExecutionService:
         self._live: dict[str, _Live] = {}
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._cancelled: set[str] = set()  # cancel was asked for while the command ran
+        self._stopping = False
 
     @property
     def enabled(self) -> bool:
@@ -216,7 +217,7 @@ class ExecutionService:
         except SandboxUnavailable as exc:
             status, error = "failed", str(exc)
         except asyncio.CancelledError:
-            status, error = "cancelled", "cancelled"
+            status, error = ("interrupted", "application stopped") if self._stopping else ("cancelled", "cancelled")
             with contextlib.suppress(Exception):
                 await self.backend.kill(exec_id)
         except Exception as exc:
@@ -250,6 +251,15 @@ class ExecutionService:
             task.cancel()
         audit(self.db, user_id, "execution_cancelled", "execution", exec_id)
         return self.get(project_id, exec_id)
+
+    async def aclose(self) -> None:
+        """Before the database closes: a command does not outlive the application, and its end is written down."""
+        self._stopping = True
+        tasks = list(self._tasks.values())
+        for t in tasks:
+            t.cancel()
+        if tasks:
+            await asyncio.wait(tasks, timeout=8)
 
     def live_output(self, exec_id: str) -> str | None:
         """What a command has printed so far; None when it is over (the output is then in the database)."""
