@@ -1,6 +1,6 @@
 # RC7 at a glance
 
-**Now:** everything is implemented, reviewed and measured, except for the long run, which is under way (5 hours, from 2026-12-27 21:28 UTC). After it only reports are left. A word between two pairs of `@` in a report is a place where a result will stand.
+**Now:** everything is implemented, reviewed and measured, except for the long run, which is under way (5 hours, from 2026-12-27 21:41 UTC). After it only reports are left. A word between two pairs of `@` in a report is a place where a result will stand.
 
 | | |
 |---|---|

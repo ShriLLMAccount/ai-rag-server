@@ -106,3 +106,5 @@ A small synthetic archive from x86-64 and one from ARM64 are in `tests/fixtures/
 * All drills were repeated with the code of `01e6b0d`, and all checks passed. The raw data is in [results/](results/).
 * **A comparison with RC6 was thrown away.** It showed that RC7 starts 0.5 s later and needs 7 MB more. Both had the same cause, and it was in the measurement: RC7 was measured in a new checkout without compiled Python files, RC6 in an
   old one that had them. With equal conditions the difference was gone. The scripts now compile both first, and everything was measured again. The Docker image contains the compiled files.
+* **The first start of the long run was ended after 8 minutes**, because the script took "rate limit exceeded" for an error: the application allows 600 requests a minute for one person, and a simulated person with three jobs asked more
+  often. The people wait now, and the report counts how often. A trial beside the old run was refused by `airagctl`, because both had the same project name, which is what this protection is for.
