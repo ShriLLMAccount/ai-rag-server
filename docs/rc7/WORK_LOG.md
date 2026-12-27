@@ -100,3 +100,9 @@ Also found meanwhile:
 * A browser test waited for something that is only on another tab, and four tests depended on the machine or on chance.
 
 A small synthetic archive from x86-64 and one from ARM64 are in `tests/fixtures/archives/`; `test_rc7_archives.py` restores both wherever the tests run.
+
+## 2026-12-27: measurements and long run
+
+* All drills were repeated with the code of `01e6b0d`, and all checks passed. The raw data is in [results/](results/).
+* **A comparison with RC6 was thrown away.** It showed that RC7 starts 0.5 s later and needs 7 MB more. Both had the same cause, and it was in the measurement: RC7 was measured in a new checkout without compiled Python files, RC6 in an
+  old one that had them. With equal conditions the difference was gone. The scripts now compile both first, and everything was measured again. The Docker image contains the compiled files.
