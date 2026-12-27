@@ -31,6 +31,8 @@ For people who use the application. Replaces the guide of RC5; how it works insi
 | standard | for large tasks | yes, by a model | no | most tasks |
 | thorough | yes | yes, asked again for points without a test | yes | long specifications |
 
+**Slow or expensive model?** Try *quick* first and read the change with care. In a measurement with a small local model it solved about as many tasks as the others for a third of the tokens or less, but it can show almost nothing about its result.
+
 The plan says what will really happen in this run, for example "no tests are written from the task". If you leave the choice to the application, it adds work after a
 failure (another correction, a last look), within the limits of the run. Your own choice is never changed.
 

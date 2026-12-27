@@ -24,7 +24,7 @@ Models for the benchmark: `scripts/fetch_oci_model.py`; llama.cpp is built from 
 
 ## Repeat or continue a measurement
 
-Both comparisons are finished: `results/coding/heldout-gptoss-*` (version `6ab5415`, even tasks) and `results/coding/heldout2-gptoss-*` (version `8ccd7bd`, odd tasks). **All 34 held-out tasks are known now.** Whoever changes the agent after this needs new
+Both comparisons are finished: `results/coding/heldout-gptoss-*` (version `6ab5415`, even tasks) and `results/coding/heldout2-gptoss-*` (version `8ccd7bd`, odd tasks). The fixed strategies ran on the odd tasks too: `results/coding/strategy-*`. **All 34 held-out tasks are known now.** Whoever changes the agent after this needs new
 unseen tasks for a fair comparison; the 14 validation tasks have not been used with a real model yet. In a new container:
 
 ```bash

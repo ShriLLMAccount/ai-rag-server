@@ -25,7 +25,7 @@ So every version sends exactly the requests that a model without mistakes would 
 thorough and need 1.5 and 1.7 times as many tokens as with RC5. That is intended; they are the tasks in which most can be overlooked.
 
 * *Automatic* is what a new run uses. It chose standard for 14 tasks, thorough for 2, quick for 2.
-* A quick run needs the fewest tokens, but nobody writes tests for the requirements then. The result says "not verified". Fewer tokens are therefore no reason to choose it for a task that matters.
+* A quick run needs the fewest tokens, but nobody writes tests for the requirements then. The result says "not verified". Fewer tokens alone are therefore no reason to choose it for a task that matters. With a real model it solved about as many tasks as the others ([CODING_EVALUATION.md](CODING_EVALUATION.md#strategies-does-more-effort-help)).
 * Thorough costs more than RC5. It plans, writes tests, asks once more for requirements without a test, and has a last look at what no test shows.
 
 Where the tokens go, mean for a task:

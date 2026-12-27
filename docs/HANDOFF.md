@@ -1,6 +1,6 @@
 # Handoff
 
-For the next person or agent picking this up. Last updated 2026-12-24 (RC6).
+For the next person or agent picking this up. Last updated 2026-12-27 (RC6).
 
 ## Where things stand
 

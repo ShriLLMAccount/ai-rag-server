@@ -2,6 +2,7 @@
 
 **In short.** On 17 unseen tasks with a real local model (gpt-oss 20B) the final version of RC6 solved **8**, RC5 **2** and a single request **4**. That is a clear direction, but with so few tasks not a proof (p = 0.07). RC6 read a quarter fewer
 tokens than RC5. **About half of its results with passing tests were still wrong**, so every change has to be read. An earlier version of RC6 had solved 3 of 17 other tasks against 5 of RC5; the reason was found and corrected between the two rounds.
+**More effort did not help measurably:** on the same tasks *quick* solved 7 with a third of the tokens, *thorough* 7 with 41 % more ([strategies](#strategies-does-more-effort-help)).
 
 Real local inference on a processor, invented tasks, real test runs in the Docker sandbox. No external provider, no large model and no real project was measured.
 
@@ -217,11 +218,37 @@ the beginning: once because test runs had paused the model, once because the ord
 
 ## Strategies: does more effort help?
 
-*Written on 26 December, 15:02 UTC, before any of these results was opened.*
-
-The frozen version runs the 17 odd tasks again, once with *quick* and once with *thorough* for all of them. The automatic choice of the second comparison (14 times *standard*, 3 times *thorough*) is the third column. Nothing in RC6 was changed after
+**The rules, written on 26 December, 15:02 UTC, before any of these results was opened.** The frozen version runs the 17 odd tasks again, once with *quick* and once with *thorough* for all of them. The automatic choice of the second comparison (14 times *standard*, 3 times *thorough*) is the third column. Nothing in RC6 was changed after
 these tasks were opened. What is reported: solved tasks, requirements met, wrong claims, input tokens, minutes. A difference counts under the same rule as above (exact test, p < 0.05). For the three tasks for which "automatic" chose *thorough*, the two
 runs are repetitions of the same thing; they show how much results vary by themselves.
+
+**Result (27 December): with this model more effort costs more and does not solve measurably more.**
+
+| | quick | automatic (second comparison) | thorough |
+|---|---|---|---|
+| solved, of 17 | 7 (22 to 64 %) | 8 (26 to 69 %) | 7 (22 to 64 %) |
+| against automatic, task by task | 1 more, 2 fewer, p = 1.00 | – | 1 more, 2 fewer, p = 1.00 |
+| requirements met, of 85 | 49 | 58 | 59 |
+| says "the tests pass", but is wrong | 7 of 13 | 6 of 13 | 5 of 12 |
+| input tokens, mean | 8,707 | 25,559 | 36,027 |
+| against automatic | **34 %** (20 to 53 %) | – | **141 %** (111 to 179 %) |
+| requests, mean | 2.4 | 7.6 | 11.5 |
+| minutes, mean | 7.1 | 23.8 | 35.7 |
+| single points called "verified"; of those that can be checked, not met | 2; 1 of 1 | 52; 4 of 28 | 40; 4 of 25 |
+| level of the results with a change: failed, partly, not verified | 1, 1, 12 | 2, 10, 3 | 3, 9, 3 |
+
+* **Only the differences in tokens and time are proven.** In solved tasks and requirements met, none is.
+* **The tests from the task have not shown that they make programs better.** *Quick* leaves them out, apart from literal examples in the task, and solved about as many tasks, all of them without a correction. What the tests do give is evidence: without them RC6 can show almost nothing, and says "not verified" for 12 of its 14 results with a change.
+* **The same thing twice gives different results.** Of the three tasks that ran twice with *thorough*, h-13 was wrong once (5 of 6) and solved once, h-27 met 6 and then 4 of 7 requirements, and h-29 was given up both times. Differences of one or two tasks mean nothing here.
+* Five tasks were solved with every strategy (h-01, h-03, h-05, h-11, h-23), seven with none (h-09, h-15, h-19, h-25, h-27, h-29, h-31). There more effort did not help.
+* *Thorough* changed a program that already did what was asked (h-17): blank lines, a comment and a new test. The other two changed nothing there, which was right.
+* **Against the other programs** (looked at afterwards, so only a hint): *quick* solved 7 tasks, RC5 2 (7 more, 2 fewer, p = 0.18), with 26 % of its input tokens (15 to 40 %). Against the single request, which solved 4, it was 5 more and 2 fewer (p = 0.45), with three times the tokens.
+
+**What follows.** The default stays *automatic*: a new default would rest on a result that is not proven, on tasks that are known now. But if the model is slow or costs money, *quick* first and a careful look at the change is a reasonable way to work with a model of this size.
+A next version should test on new tasks whether *quick* is enough and when the tests from the task are worth their price.
+
+*Small print:* the container restarted during the last run (h-33, thorough); it was repeated from the beginning. The results of two tasks with *thorough* (h-27 and h-31: "wrong") came into view shortly before the last run was finished; nothing depended on it.
+Raw data: `results/coding/strategy-{quick,thorough}-gptoss.jsonl`, `strategy-gptoss-table.json`.
 
 ## Development tasks: what a real model does
 

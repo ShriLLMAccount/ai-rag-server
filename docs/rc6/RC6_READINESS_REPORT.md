@@ -8,6 +8,8 @@ outside this project has audited it.
 
 **On 17 unseen tasks with a real local model (gpt-oss 20B) RC6 solved 8, RC5 2 and a single request 4.** The direction is clear, but it is not a proof (p = 0.07; the limit set before was 0.05). RC6 met 58 of 85 requirements, RC5 43, and read 25 % fewer input tokens (interval: 6 to 42 %; the goal was 30 %).
 
+**More effort did not help measurably.** On the same tasks the strategy *quick*, without tests from the task, solved 7 with a third of the tokens, and *thorough* 7 with 41 % more. So the new tests give evidence, but it is not shown that they make programs better.
+
 **It is still not reliable.** 6 of the 13 results of RC6 whose tests had passed were wrong. RC6 called none of them "verified" as a whole, but it did not call the right ones "verified" either. With a model of this size every change has to be read.
 
 This was the second round. In the first, on 17 other tasks, an earlier version of RC6 solved 3 and RC5 5: tests that the model had written itself were mostly wrong, and RC6 bent right programs to fit them. That was corrected between the rounds. The details, also what weakens the result, are in [CODING_EVALUATION.md](CODING_EVALUATION.md).
@@ -20,7 +22,7 @@ Every requirement of a task is listed and followed to the end (in the second rou
 |---|---|---|
 | A | far fewer wrong results with misleading claims | **missed.** Second round: 6 of 13 against 4 of 5; the share is smaller, the number is not. Instead of only "tests passed" the page now says for every requirement what is not shown |
 | B | more requirements met and verified | **met more often** in the second round, 58 against 43 of 85 (not proven); 24 of 28 points called verified were right |
-| C | 30 % fewer input tokens | **missed, 25 % fewer.** 19 to 21 % without the tool descriptions, and that part is not proven |
+| C | 30 % fewer input tokens | **missed, 25 % fewer.** 19 to 21 % without the tool descriptions, and that part is not proven. The strategy *quick* needed 74 % fewer (60 to 85 %) and solved 7 tasks, but it shows almost nothing about its results and is not what a new run normally uses |
 | D | no more broken tests of a project than before | **kept:** 4 of 34 results over both rounds, RC5 3 of 34 |
 | E | more tasks solved with the same means | 8 against 2 in the second round, 3 against 5 with the earlier version in the first; **not proven** |
 | F | fewer requests for simple tasks | 3.8 instead of 5.4 for the 5 small tasks of the second round, 3.6 instead of 3.0 for the 7 of the first |
@@ -81,7 +83,9 @@ else gets a weaker word: "implemented, not shown", "its test also passes without
 ## 7. Adaptive execution
 
 Quick, standard and thorough differ in effort (a plan, who writes tests, a last look), never in limits, approvals or privacy. The choice is explained and can be changed. A failure can raise the effort within the limits
-of the run. *Implemented; integration tested; real-model tested with the automatic choice.* With a perfect model, *quick* needs 61 % fewer tokens than RC5, *standard* 33 % fewer, *thorough* 37 % more. Whether more effort gives better results with real models was not measured.
+of the run. *Implemented; integration tested; real-model tested.* With a perfect model, *quick* needs 61 % fewer tokens than RC5, *standard* 33 % fewer, *thorough* 37 % more.
+With a real model on 17 tasks: *quick* solved 7 (8,707 input tokens, 7 minutes for each task), the automatic choice 8 (25,559; 24), *thorough* 7 (36,027; 36). Only the differences in tokens and time are proven. *Quick* ends with "not verified" almost always. The default stays automatic; for a slow or
+expensive model *quick* is a reasonable first try, if you read the change. [CODING_EVALUATION.md](CODING_EVALUATION.md#strategies-does-more-effort-help)
 
 ## 8. Context and tokens
 
@@ -133,6 +137,8 @@ gpt-oss 20B on 4 processor cores, 17 unseen tasks in each round, no task in both
 | wrong, but says "the tests pass" | 3 of 7 | 4 of 7 | says nothing |
 | input tokens, mean | 33,033 | 28,833 | 2,948 |
 
+The tasks of the second round were also run with fixed strategies: *quick* solved 7 (8,707 input tokens), *thorough* 7 (36,027).
+
 RC5, which did not change, solved 5 in one round and 2 in the other: that is how uncertain such numbers are. Method, causes and development runs: [CODING_EVALUATION.md](CODING_EVALUATION.md).
 
 ## 16. Performance
@@ -173,11 +179,13 @@ The full list is in [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md). The most impor
 
 1. **Open the pull request?** The text is ready in [PULL_REQUEST_DRAFT.md](PULL_REQUEST_DRAFT.md): a draft from `claude/practical-einstein-e6w4x2` into the RC5 branch `claude/stoic-lamport-7bolsc`. It is not opened without your word.
 2. **Which model for real work?** With the strongest model that was measured (gpt-oss 20B) RC6 solved about half of the small tasks completely. That is not enough to rely on; read every change. A larger model was not measured.
-3. **Try it on one of your own projects**, on a copy, before RC7. Nothing here replaces that.
+3. **Which strategy?** The automatic choice stays the default. With a slow model start with *quick*; it solved about as many tasks for a third of the tokens, but leaves the checking to you.
+4. **Try it on one of your own projects**, on a copy, before RC7. Nothing here replaces that.
 
 ## 22. Deferred
 
 * Tests before the change for other languages than Python.
+* Whether *quick* is enough as a default, and when tests from the task are worth their price: needs new unseen tasks.
 * Measured benefit of memory, of two different models in one task, and of a second opinion on tests.
 * A model that judges whether an assertion is strong enough. Tests that change the program on purpose and see whether a test notices would be a way without a model.
 * Larger models, external providers and the target laptop: RC7.

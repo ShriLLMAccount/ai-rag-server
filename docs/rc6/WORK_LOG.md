@@ -336,3 +336,12 @@ by me after a minute and starts again from the beginning.
   are clean. GitHub Actions passed for `1c79d3d`.
 * **The blind question is worse on new tasks than on the known ones:** it confirmed 19 of 21 right tests, but also 17 of 40 wrong ones (known tasks: 17 of 54). At the first try my script had not found the tests that RC6 had renamed; that was corrected before the numbers were read.
 * The runs with *quick* and *thorough* go on; 2 of 34 are finished, unseen.
+
+## 2026-12-27, 04:20 UTC: more effort does not help measurably
+
+* **All 34 runs with fixed strategies are finished and read by the rules written before.** Solved: *quick* 7, automatic 8, *thorough* 7 of 17. Requirements met: 49, 58, 59 of 85. Input tokens: 34 %, 100 %, 141 %. Only the differences in tokens and time are proven.
+* **An uncomfortable result for RC6:** without tests from the task, *quick* solved about as many tasks. The tests give evidence for single requirements; that they make programs better is not shown. The default was not changed, because these tasks are known now and the
+  result is not proven. It is a question for new tasks.
+* Three tasks ran twice with exactly the same settings; one of them was wrong once and solved once. That is how much a single run is worth.
+* The container was restarted at 03:36 UTC, during the last run (h-33, *thorough*). The other 33 runs were not touched; this one was repeated from the beginning. While looking for its state I saw that h-27 and h-31 were "wrong", before the last run was finished.
+* RC6 itself was not changed; `8ccd7bd` stays the measured version.

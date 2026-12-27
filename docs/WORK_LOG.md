@@ -560,3 +560,4 @@ Branch `claude/practical-einstein-e6w4x2`, based on RC5 `fc962ef`. The detailed 
 6. **Correction and its review.** Such a test may steer a correction only if its value was confirmed blind. A sixth context found 19 faults in that correction and,
    after it was written anew, 13 more; all corrected with tests.
 7. **Second comparison** on the 17 other held-out tasks with the corrected version: RC6 solved 8, RC5 2, a single request 4 (RC6 against RC5: p = 0.07), with 25 % fewer input tokens than RC5. 6 of 13 results with passing tests were still wrong.
+8. **Strategies on the same 17 tasks.** *Quick* solved 7 with a third of the tokens of the automatic choice (8), *thorough* 7 with 41 % more. That more effort helps is not shown; the default was not changed.

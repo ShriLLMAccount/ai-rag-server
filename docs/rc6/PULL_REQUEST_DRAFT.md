@@ -34,6 +34,7 @@ Everything still needs your approval: plan, tests, change, each command, result.
 
 * The difference in solved tasks is not proven (p = 0.07). About every second result with passing tests was still wrong.
 * This was the second round. In the first one, on 17 other tasks, an earlier version solved 3 and RC5 5, because wrong tests that the model had written itself spoiled right programs. That was corrected in between.
+* More effort did not help measurably: on the 17 tasks *quick* solved 7 with a third of the tokens, *thorough* 7 with 41 % more. The tests from the task give evidence; that they make programs better is not shown.
 
 Details: `docs/rc6/CODING_EVALUATION.md`, `docs/rc6/CONTEXT_EFFICIENCY.md`.
 

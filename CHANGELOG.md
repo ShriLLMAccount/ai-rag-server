@@ -9,7 +9,7 @@ Sixth release candidate, built on the exact RC5 commit `fc962ef`. Focus: does th
 limits: `docs/rc6/`. **Not production-ready.**
 
 **Measured with a real local model (gpt-oss 20B) on 17 unseen invented tasks:** RC6 solved 8, RC5 2, a single request to the same model 4; that is not a proof (p = 0.07). RC6 read 25 % fewer tokens than RC5. **6 of 13 results of RC6 whose tests had passed were still wrong**: read every change.
-Before a correction an earlier version had solved 3 of 17 other tasks, RC5 5. `docs/rc6/CODING_EVALUATION.md`.
+The strategy *quick* solved 7 of the same tasks with a third of the tokens, *thorough* 7 with 41 % more. Before a correction an earlier version had solved 3 of 17 other tasks, RC5 5. `docs/rc6/CODING_EVALUATION.md`.
 
 ### Added
 - **Every point of a task is listed and followed to the end.** Sentences, list entries and acceptance criteria become stored requirements with their own words. No model
