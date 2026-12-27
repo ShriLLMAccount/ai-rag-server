@@ -76,9 +76,10 @@ AIRAG_TRUSTED_PROXIES=<proxy address or CIDR>
 `AIRAG_TRUSTED_PROXIES` matters beyond cookies. The application takes the client address for **login
 throttling** and the **audit log** from the connection; behind a tunnel or reverse proxy on the same machine
 that address is always the proxy's, so without this setting every visitor shares one failure counter and one
-address in the audit log. Set it to the address the proxy connects from — `127.0.0.1/32` for a proxy or
-`cloudflared` running on the host, the compose network's subnet (`docker network inspect airag_default`) for
-one running as a container — and only that: the first untrusted address in `X-Forwarded-For` is then used as
+address in the audit log. Set it to the address that the application sees — and only that. With Docker
+Compose this is an address of the compose network, also for a proxy or `cloudflared` on the host, whose connections arrive from the network's
+gateway: use the subnet that `docker network inspect -f '{{(index .IPAM.Config 0).Subnet}}' airag_default` prints. Without Docker it is
+`127.0.0.1/32`. To check it, sign in with a wrong password and look at the address in Admin → Audit: the first untrusted address in `X-Forwarded-For` is then used as
 the client. The server prints a warning at start-up if `AIRAG_PUBLIC_BASE_URL` is set and this is empty.
 Failed logins are counted per (username, client address), with a higher ceiling per username overall.
 

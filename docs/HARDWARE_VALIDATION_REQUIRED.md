@@ -1,7 +1,9 @@
 # Hardware validation required
 
+Install with the [deployment guide](rc7/DEPLOYMENT_GUIDE.md) and its checklist first; the checks here come after that.
+
 Everything so far ran in a cloud development container (4 vCPU, ~15 GB RAM, Python 3.13) and on
-GitHub-hosted runners. **None of it establishes behaviour or performance on the target machines.** This
+GitHub-hosted runners, x86-64 and ARM64. **None of it establishes behaviour or performance on the target machines.** This
 page lists what must be measured on real hardware, by the owner, before the platform is relied on.
 Record results in [TEST_RESULTS.md](TEST_RESULTS.md) under a dated "Hardware" heading.
 
@@ -11,20 +13,21 @@ The project did not access, reconfigure or stress-test any physical machine.
 
 The validation must not modify unrelated operating-system settings. **Do not** change swap, sysctl values, power or
 firewall settings, kernel parameters or other services to make a check pass: if a check seems to need that, stop,
-record it as a finding, and decide separately. The application writes only under its data directory
+record it as a finding, and decide separately. (The only setting that the deployment guide asks for is that closing the lid does not suspend the
+laptop; that is a decision about the machine, made before the validation, not to pass a check.) The application writes only under its data directory
 (`AIRAG_HOST_DATA_DIR`), plus the Docker images/containers/network of the `airag` compose project.
 
 | # | Pre-flight check (read-only) | Command | Record / stop if |
 |---|---|---|---|
 | P1 | OS and kernel | `cat /etc/os-release; uname -r` | Debian 13 expected; record anything else |
 | P2 | RAM and swap | `free -m; swapon --show` | < 12 GB free after the OS: reconsider the 6 GB app cap |
-| P3 | Storage | `df -h "$(dirname "$AIRAG_HOST_DATA_DIR")"; lsblk -d -o NAME,ROTA,SIZE` | < 20 GB free, or data dir on a nearly full volume |
+| P3 | Storage | `df -h "$(dirname "$AIRAG_HOST_DATA_DIR")"; lsblk -d -o NAME,ROTA,SIZE` | < 30 GB free, or data dir on a nearly full volume |
 | P4 | CPU | `lscpu | head -20; nproc` | Record model and threads (expected: 4 cores / 8 threads) |
 | P5 | Existing services and ports | `systemctl list-units --type=service --state=running; ss -ltnp | grep -E ':(8080|8081|8090)\b'` | A port in use: choose `AIRAG_UI_PORT`/`AIRAG_WORKER_PORT` instead of stopping the other service |
 | P6 | Container runtime | `docker --version; docker compose version; docker info --format '{{.Rootless}} {{.CgroupVersion}}'` | Record rootless/cgroup; `docker` group membership is root-equivalent (see KNOWN_ISSUES #1) |
 | P7 | Thermal sensors without installing anything | `cat /sys/class/thermal/thermal_zone*/temp` (milli-°C) | Record idle temperatures for comparison with A8 |
 | P8 | **Back up what matters first** | Copy anything on this machine you cannot recreate to another device | The application does not need or touch existing data, but a mistake in the data-dir path is yours to avoid |
-| P9 | Create the data directory with the right owner/mode | `sudo install -d -o 1000 -g 1000 -m 700 "$AIRAG_HOST_DATA_DIR"` | Must be an absolute path on the volume checked in P3 |
+| P9 | Create the data directory with the right owner/mode | `./airagctl init` prints the command with the right numbers | Must be an absolute path on the volume checked in P3 |
 
 ## A. Application server — 2015 MacBook Pro, 4 cores, 16 GB, Debian 13, no GPU
 
@@ -32,7 +35,7 @@ record it as a finding, and decide separately. The application writes only under
 |---|---|---|---|
 | A1 | Install from source | `python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'` | Installs; `airag --help` works |
 | A2 | Test suite on the host | `.venv/bin/python -m pytest -q -ra` (Docker tests need the sandbox image) | All pass or skips explained |
-| A3 | Compose stack | `docs/DEPLOYMENT.md` §2 | Both services healthy; UI only on `127.0.0.1` |
+| A3 | Compose stack | [Deployment guide](rc7/DEPLOYMENT_GUIDE.md), first installation | `./airagctl status` healthy; UI only on `127.0.0.1` |
 | A4 | Idle footprint | `docker stats` after 10 min idle | App < 300 MB RSS, ~0% CPU |
 | A5 | Indexing and search | `AIRAG_PERF_OUT=perf-host.json .venv/bin/python -m pytest -q -s -m perf tests/perf` | Record numbers; compare with the dev-container figures in TEST_RESULTS.md |
 | A6 | A real repository | Import a repository you own (ZIP or clone), index it, search it | Index completes; app stays responsive |
@@ -40,25 +43,25 @@ record it as a finding, and decide separately. The application writes only under
 | A8 | Thermals | Run A5/A7 for 30 min; watch `sensors` | No sustained throttling |
 | A9 | Sandbox | Build `sandbox/`, start the `sandbox` profile, run a project's tests from the Code view | Runs; network blocked; limits enforced |
 | A10 | Rootless Docker or gVisor (recommended) | Configure, set `sandbox.runtime = "runsc"` for gVisor, repeat A9 and `tests/integration/test_sandbox_docker.py` | Same results |
-| A11 | Backup / restore | `docs/DEPLOYMENT.md` §4, with real data | Restore round-trip succeeds; timing recorded |
+| A11 | Backup / restore | `./airagctl backup`, `restore NAME`, `undo-restore`, with real data | Everything is there again; timing recorded |
 | A12 | Restart resilience | `sudo systemctl restart docker` (or reboot) during a streamed answer | Message marked interrupted; app recovers |
 | A13 | Remote access | Your chosen method (SSH / Tailscale / Cloudflare Access); set `AIRAG_ALLOWED_HOSTS` if needed | Login works only through the intended path |
 | A14 | Browser test against the host | `tests/e2e/ui_walk.cjs` with `BASE=http://127.0.0.1:8080` and a test account | 19/19 steps |
 
-| A15 | Container limits really enforced | `docker inspect airag-app-1 --format '{{.HostConfig.Memory}} {{.HostConfig.NanoCpus}} {{.HostConfig.PidsLimit}} {{.HostConfig.ReadonlyRootfs}}'` | `6442450944 3000000000 512 true` |
+| A15 | Container limits really enforced | `docker inspect airag-app-1 --format '{{.HostConfig.Memory}} {{.HostConfig.NanoCpus}} {{.HostConfig.PidsLimit}} {{.HostConfig.ReadonlyRootfs}}'` | Memory and processors as in `.env` (`AIRAG_MEM_LIMIT`, `AIRAG_CPUS`; 0 = no limit), `512 true` |
 | A16 | Simulated inference end to end (no model, no network) | Log in, open a chat with the built-in *Simulated* provider, send a message; run `docker compose exec app airag status` | Streamed answer; integrity `ok` |
 | A17 | Worker protocol on the host (still simulated) | `.venv/bin/python -m pytest -q tests/integration/test_worker_e2e.py tests/integration/test_audit_rc2_faults.py -k worker` | Pass |
 | A18 | First approved real provider — local only | Follow PROVIDER_COMPATIBILITY.md with a *small* llama.cpp/Ollama model on this machine, `local` locality, approve for `local_only`/`private` only | One streamed answer, one cancellation, one model listing; nothing leaves the machine (check `ss -tnp` for unexpected connections) |
 | A19 | Graceful stop and hard kill | `time docker compose stop`; then `docker compose up -d`, start a streamed answer and `docker kill airag-app-1` | Stop < 15 s; after the kill the message is `interrupted` and the database integrity is `ok` (`airag status`) |
-| A20 | Upgrade and rollback | Backup (A11) → `git pull` → `docker compose build && docker compose up -d` → verify → check out the previous tag, rebuild, `up -d` | Data opens in both directions (the RC2→baseline path was verified in a container; repeat on the host) |
+| A20 | Upgrade and rollback | [Upgrade and rollback](rc7/UPGRADE_AND_ROLLBACK.md): `./airagctl upgrade`, look around, `./airagctl rollback` | Both end with "healthy", and everything is there (RC5 and RC6 → RC7 and back were verified in containers) |
 | A21 | Quota watchdog (only if the sandbox is enabled) | Run `dd if=/dev/zero of=big bs=1M count=100000` in a project with a small `sandbox.workspace_quota_mb` | Stops with status `quota`; host disk not filled |
 
 ### Rollback and removal (when you stop using the platform)
 
-1. `docker compose --profile sandbox down` (stops the app and the broker).
-2. Export what you want to keep: `docker compose run --rm app backup create` (copy the archive off the machine first).
-3. Remove images: `docker image rm airag:local airag-sandbox:latest`; remove the compose network/volumes with `docker compose down -v` only if you did not keep data in volumes.
-4. Delete `AIRAG_HOST_DATA_DIR` (it contains conversations, documents, workspaces) — after step 2 and only if you are sure of the path.
+1. `./airagctl backup`, then `./airagctl export-backup NAME FILE` to another machine.
+2. `./airagctl uninstall` removes containers, network and images; data and `.env` stay.
+3. Remove what is left of the build: `docker builder prune` (concerns every project on this machine).
+4. Delete `AIRAG_HOST_DATA_DIR` (it contains conversations, documents, workspaces) — after step 1 and only if you are sure of the path.
 5. Nothing else on the host was changed by the project; if you added your user to the `docker` group or edited `.env`/firewall rules/tunnel configuration yourself, undo those separately.
 
 ## B. Notebook GPU workers — Kaggle 2× T4 (UNVERIFIED platform limits)

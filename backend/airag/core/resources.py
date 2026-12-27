@@ -99,14 +99,11 @@ def load_average() -> list[float]:
         return []
 
 
-def dir_size(path: Path, max_entries: int = 200_000) -> int:
+def dir_size(path: Path) -> int:
+    """Looks at every file: a second or more for hundreds of thousands of them, so answers to a browser use a value that is kept."""
     total = 0
-    n = 0
     for root, _dirs, files in os.walk(path, followlinks=False):
         for f in files:
-            n += 1
-            if n > max_entries:
-                return total
             try:
                 st = os.lstat(os.path.join(root, f))
                 total += st.st_size

@@ -7,7 +7,7 @@
 Three people chat, load documents, search, write files, commit, run commands in the sandbox and let the coding agent work, with
 models that are scripts. The operator makes and checks a backup every 12 minutes. The model server disappears for 45 seconds
 every 17 minutes; the application is restarted in an orderly way or killed at the times in RESTARTS. Whatever the application
-confirmed is asked for again later. The amount of data stays bounded: old projects and conversations are deleted, so that memory
+confirmed is asked for again later. Every 25 minutes everybody rests for three minutes, except for bursts of 20 browsers. The amount of data stays bounded: old projects and conversations are deleted, so that memory
 that keeps growing means a leak. Everything is written to DIR as it happens: samples.jsonl (every 30 s), events.jsonl, segments.json.
 A run that was stopped and went on is reported as several segments, never as one.
 """
@@ -37,6 +37,7 @@ from migration_drill import CALC, PASSWORDS, WORDS, Host, complete_run, sh
 
 RESTARTS = [("orderly", 15), ("kill", 30), ("orderly", 45), ("kill", 60)]  # minutes; afterwards every 80 minutes, by turns
 BACKUP_EVERY, OUTAGE_EVERY, OUTAGE_S, SAMPLE_EVERY = 12 * 60, 17 * 60, 45, 30
+REST_EVERY, REST_S = 25 * 60, 180  # nobody works for a while, except bursts of 20 browsers at once
 
 
 class Unexpected(Exception):
@@ -44,18 +45,27 @@ class Unexpected(Exception):
 
 
 class Run:
-    def __init__(self, host: Host, work: Path, begin: float) -> None:
-        self.h, self.work, self.begin = host, work, begin
+    def __init__(self, host: Host, work: Path, begin: float, segment: int = 0) -> None:
+        self.h, self.work, self.begin, self.segment = host, work, begin, segment
         self.stop = threading.Event()
+        self.rest = threading.Event()  # set: nobody works
         self.calm_from = 0.0  # until then errors of connections are the consequence of what this script did
         self.no_model_until = 0.0
         self.lock = threading.Lock()
         self.done: Counter[str] = Counter()
         self.latency: dict[str, deque[float]] = {}
+        self.people: list[threading.Thread] = []
+        self.gone: set[str] = set()
 
     def log(self, file: str, **what: Any) -> None:
         with self.lock, open(self.work / file, "a") as fh:
-            fh.write(json.dumps({"t": round(time.time() - self.begin, 1), **what}) + "\n")
+            fh.write(json.dumps({"t": round(time.time() - self.begin, 1), "segment": self.segment, **what}) + "\n")
+
+    def watch(self) -> None:
+        for p in self.people:
+            if not p.is_alive() and p.name not in self.gone:
+                self.gone.add(p.name)
+                self.log("events.jsonl", kind="UNEXPECTED", who=p.name, what="this person does not work any more: an error in the script")
 
     def disturbed(self) -> bool:
         return time.time() < self.calm_from
@@ -103,10 +113,13 @@ class Person(threading.Thread):
 
     def run(self) -> None:
         while not self.run_.stop.is_set():
+            if self.run_.rest.is_set():
+                self.run_.stop.wait(1)
+                continue
             try:
                 self.work(self)
-            except (httpx.HTTPError, Unexpected, SystemExit, KeyError, AssertionError) as exc:
-                if self.run_.disturbed():
+            except BaseException as exc:  # whatever it is: a loop that ended would only make the application look good
+                if self.run_.disturbed() and not str(exc).startswith(("DATA LOSS", "DOUBLE EXECUTION")):
                     self.run_.log("events.jsonl", kind="interrupted", who=self.name, what=str(exc)[:200])
                     time.sleep(3)
                 else:
@@ -239,6 +252,25 @@ def looking(p: Person) -> None:
     p.run_.stop.wait(2)
 
 
+def burst(run: Run, clients: int = 20) -> None:
+    """Many browsers at once for a moment; afterwards the threads that answered them end one by one."""
+    def one() -> None:
+        try:
+            c = run.h.login("bob")
+            for _ in range(5):
+                run.call(c, "GET", "/api/conversations", kind="parallel pages")
+            c.close()
+        except Exception as exc:
+            if not run.disturbed():
+                run.log("events.jsonl", kind="UNEXPECTED", who="burst", what=f"{type(exc).__name__}: {exc}"[:600])
+
+    threads = [threading.Thread(target=one, daemon=True) for _ in range(clients)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(120)
+
+
 # -- the operator --------------------------------------------------------------------------------------------------------
 def process(h: Host, service: str) -> tuple[int, str]:
     cid = h.compose("ps", "-q", service, ok=False).stdout.strip()
@@ -280,7 +312,7 @@ def sample(h: Host) -> dict[str, Any]:
 
 def operate(run: Run, until: float, minutes: float) -> None:
     h = run.h
-    last_backup = last_outage = time.time()
+    last_backup = last_outage = last_rest = time.time()
     plan = [(k, m) for k, m in RESTARTS if m > minutes]
     m = max(RESTARTS[-1][1], minutes) + 80
     while len(plan) < 40:
@@ -292,7 +324,17 @@ def operate(run: Run, until: float, minutes: float) -> None:
             done = dict(run.done)
             ms = {k: round(1000 * statistics.median(v), 1) for k, v in run.latency.items() if v}
             p95 = {k: round(1000 * sorted(v)[int(len(v) * 0.95)], 1) for k, v in run.latency.items() if v}
-        run.log("samples.jsonl", **sample(h), done=done, median_ms=ms, p95_ms=p95)
+        run.log("samples.jsonl", **sample(h), done=done, median_ms=ms, p95_ms=p95, resting=run.rest.is_set())
+        run.watch()
+        if t - last_rest > REST_EVERY:
+            run.rest.set()
+            last_rest = t
+        elif run.rest.is_set():
+            if t - last_rest > REST_S:
+                run.rest.clear()
+                run.log("events.jsonl", kind="rest", what="nobody worked, bursts of 20 browsers", seconds=round(t - last_rest))
+            else:
+                burst(run)
         if t - last_outage > OUTAGE_EVERY:
             last_outage = t
             run.no_model_until = t + OUTAGE_S + 15
@@ -353,10 +395,8 @@ def report(work: Path) -> dict[str, Any]:
     }
     total: Counter[str] = Counter()
     for i, _ in enumerate(segments):
-        own = [s for s in samples if s.get("segment", 0) == i] or samples
-        total.update(own[-1]["done"])
-        if len(segments) == 1:
-            break
+        if own := [s for s in samples if s.get("segment", 0) == i]:
+            total.update(own[-1]["done"])
     out["operations"] = dict(total.most_common())
     for own in lives.values():
         warm = [s for s in own if s["t"] - own[0]["t"] > 600]
@@ -364,7 +404,8 @@ def report(work: Path) -> dict[str, Any]:
         out["processes"].append({
             "minutes": round((own[-1]["t"] - own[0]["t"]) / 60), "rss_mb_first_last_max": [own[0]["app"]["rss_mb"], own[-1]["app"]["rss_mb"], max(s["app"]["rss_mb"] for s in own)],
             "rss_mb_per_hour_after_10_min": round(slope([(s["t"], s["app"]["rss_mb"]) for s in warm]), 1), "cpu_percent_mean": round(100 * statistics.mean(cpu), 1) if cpu else None,
-            "fds_max": max(s["app"]["fds"] for s in own), "threads_max": max(s["app"]["threads"] for s in own)})
+            "fds_first_last_max": [own[0]["app"]["fds"], own[-1]["app"]["fds"], max(s["app"]["fds"] for s in own)],
+            "fds_per_hour_after_10_min": round(slope([(s["t"], s["app"]["fds"]) for s in warm]), 1), "threads_max": max(s["app"]["threads"] for s in own)})
     last = [s for s in samples if s.get("db_mb")]
     out["storage"] = {k: [last[0][k], last[len(last) // 2][k], last[-1][k], max(s[k] for s in last)] for k in ("db_mb", "wal_mb", "data_mb", "tmp_files", "sandbox_containers")}
     out["backups"] = [{"minute": round(e["t"] / 60), "seconds": e["seconds"], "mb": e["mb"]} for e in events if e["kind"] == "backup"]
@@ -391,8 +432,9 @@ def main() -> int:
         return 0
     work.mkdir(parents=True, exist_ok=True)
     drill.RUN = "stability"
-    global RESTARTS, BACKUP_EVERY, OUTAGE_EVERY, OUTAGE_S, SAMPLE_EVERY
-    BACKUP_EVERY, OUTAGE_EVERY, OUTAGE_S, SAMPLE_EVERY = (x / args.faster for x in (BACKUP_EVERY, OUTAGE_EVERY, OUTAGE_S, SAMPLE_EVERY))
+    global RESTARTS, BACKUP_EVERY, OUTAGE_EVERY, OUTAGE_S, SAMPLE_EVERY, REST_EVERY, REST_S
+    BACKUP_EVERY, OUTAGE_EVERY, OUTAGE_S, SAMPLE_EVERY, REST_EVERY, REST_S = (
+        x / args.faster for x in (BACKUP_EVERY, OUTAGE_EVERY, OUTAGE_S, SAMPLE_EVERY, REST_EVERY, REST_S))
     RESTARTS = [(k, m / args.faster) for k, m in RESTARTS]
     seg_file = work / "segments.json"
     segments = json.loads(seg_file.read_text()) if seg_file.exists() else []
@@ -421,8 +463,8 @@ def main() -> int:
         h.login(u)
     begin = segments[0]["begin"] if segments else time.time()
     segments.append({"begin": time.time(), "end": time.time(), "commit": commit, "image": sh("docker", "inspect", "-f", "{{.Id}}", h.image).stdout.strip()[:19]})
-    run = Run(h, work, begin)
-    people = [Person(run, "alice", chatting, 1), Person(run, "bob", documents, 2), Person(run, "alice", coding, 3), Person(run, "carol", chatting, 4), Person(run, "alice", looking, 5)]
+    run = Run(h, work, begin, len(segments) - 1)
+    people = run.people = [Person(run, "alice", chatting, 1), Person(run, "bob", documents, 2), Person(run, "alice", coding, 3), Person(run, "carol", chatting, 4), Person(run, "alice", looking, 5)]
     for p in people:
         p.start()
     beat = threading.Thread(target=heartbeat, args=(run, segments, seg_file), daemon=True)
@@ -444,7 +486,11 @@ def main() -> int:
         print(json.dumps(out, indent=1))
         if args.remove:
             h.remove()
-    return 1 if out["unexpected"] else 0
+    bad = [name for name, wrong in {
+        "unexpected events": out["unexpected"], "integrity": final["integrity"] != [["ok"]], "foreign keys": final["foreign_keys"],
+        "answers that never ended": final["streaming_left"] != [[0]], "errors in the log": final["log_errors"]}.items() if wrong]
+    print("NOT IN ORDER: " + ", ".join(bad) if bad else "all in order")
+    return 1 if bad else 0
 
 
 def heartbeat(run: Run, segments: list[dict[str, Any]], file: Path) -> None:

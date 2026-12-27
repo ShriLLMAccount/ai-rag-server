@@ -67,7 +67,7 @@ The authoritative and current detail lives in
 
 ```bash
 ./airagctl preflight          # what this machine lacks; changes nothing
-./airagctl init               # writes .env for this machine: limits, user, data directory
+./airagctl init               # writes .env for this machine; if it prints a "sudo install -d ..." line, run that: it makes the data directory
 ./airagctl build
 ./airagctl create-admin <name>
 ./airagctl start              # UI on http://127.0.0.1:8080, reachable from this machine only

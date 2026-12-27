@@ -11,6 +11,12 @@
 *.airag-backup
 *.airag-backup.tar
 *.airag-backup.tar.gz
+airag-backup-*
+airag-before-upgrade-*
+pre-restore-*
+*.tar.gz.part
+*.tar.gz.partial
+diagnostics*.json
 /workspaces/
 /uploads/
 
@@ -62,6 +68,8 @@ tailscale-authkey*
 *.tfstate.*
 configuration/local/
 configuration/*.local.toml
+configuration/airag.toml
+configuration/providers.toml
 configuration/*.local.yaml
 providers.local.toml
 

@@ -16,11 +16,14 @@ RC7 has the same database schema as RC6 (7). Going from RC6 to RC7 and back chan
 | Checks machine, disk and `.env`, builds the new image beside the present one | nothing has changed; the present version kept running |
 | Tries the migrations on a copy of the database, with the new version | the same |
 | Checks the configuration with the new version | the same |
-| Stops the application, keeps the present image as `airag:previous`, makes a verified backup `airag-before-upgrade-…` | the present version is started again |
+| Stops the application, keeps the present image as `airag-previous:<project>`, makes a verified backup `airag-before-upgrade-…` | the present version is started again |
 | Migrates a **copy**, checks it, and exchanges it for the database by renaming | the present version is started again, on its untouched database |
 | Starts the new version and waits until `/healthz` is good | the previous version is put back, together with its data if the schema has changed |
 
-The database that is in use is never migrated in place, so an interruption at any moment leaves either the old or the new one.
+The database that is in use is never migrated in place, so an interruption at any moment leaves either the old or the new one. After an interruption `./airagctl upgrade` goes on, `./airagctl start` starts what is there, and
+`./airagctl rollback` returns. A connection that drops does not interrupt it; what was said is in `.airagctl/last.log`.
+
+`./airagctl build` by itself changes nothing that runs. The version to return to is the one of the running container, also if the image was built before. With the sandbox its image is exchanged and returned together with the application.
 
 `airag serve` of a newer version does the same by itself when it finds older data: backup, copy, exchange. All other commands of `airag` refuse data of another version instead of changing it. That was different before RC7.
 
@@ -31,9 +34,20 @@ The database that is in use is never migrated in place, so an interruption at an
 * Same schema (RC6 ↔ RC7): only the image is exchanged. Nothing is lost.
 * Changed schema (RC5 → RC7): the image is exchanged **and** the backup from before the upgrade is restored. What was done since the upgrade is moved into `pre-restore-<time>/` and is not visible in the old version. Everybody signs in again.
 
-`rollback` can be used until the next upgrade: only one previous image is kept. For older ones check out that version, `./airagctl build`, and restore a backup that it can read.
+`rollback` can be used until the next upgrade: only one previous image is kept.
 
-After a rollback the checkout still has the new files. Check out the old version as well before you build again.
+After a rollback to RC6 or older the checkout still has the new files, and that is useful: `airagctl` exists since RC7. Until the next upgrade it can start, stop, make, check and restore backups with the old version, and it says
+what the old version cannot do. The daily `prune` does not work in that time.
+
+**An older version from its own checkout** (only if the image is gone) is built and used with Docker Compose, because it has no `airagctl`:
+
+```bash
+git checkout <old version>
+docker compose build
+docker compose stop
+docker compose run --rm -T app backup restore /data/backups/NAME --target-dir /data --force   # a backup that this version can read
+docker compose up -d
+```
 
 ## From which versions
 
@@ -44,8 +58,8 @@ After a rollback the checkout still has the new files. Check out the old version
 | RC2, RC3, RC4 | the migrations are tested with databases of these versions; a complete move was not |
 | An archive made by RC5 or RC6 | can be restored by RC7; it is migrated at the next start |
 
-The first upgrade **to** RC7 uses the `airagctl` of the new checkout. If the installation was started with `docker compose` before, there is no difference: `.env`, the data directory and the project name stay the same.
-Two things to look at in an old `.env`: the user is 1000 unless `AIRAG_UID` says something else, and the processor limit, formerly 3, is now "none" unless `AIRAG_CPUS` is set.
+The first upgrade **to** RC7 uses the `airagctl` of the new checkout. If the installation was started with `docker compose` before, `.env`, the data directory and the project name stay the same.
+Three things to look at in an old `.env`: lines have to be written as `NAME=value` with the value itself (`airagctl` names the line otherwise), the user is 1000 unless `AIRAG_UID` says something else, and the processor limit, formerly 3, is now "none" unless `AIRAG_CPUS` is set. If the installation came from another directory that still exists, use that one: `git fetch && git checkout <new version>` there.
 
 ## Messages
 

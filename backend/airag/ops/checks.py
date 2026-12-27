@@ -90,7 +90,7 @@ def _machine(settings: Settings) -> Iterator[tuple[str, str, str]]:
         yield "git", WARN, "git is not installed: repositories in workspaces and coding runs that use them are not available"
 
 
-def _data(settings: Settings) -> Iterator[tuple[str, str, str]]:
+def _data(settings: Settings, previous_data_bytes: int | None) -> Iterator[tuple[str, str, str]]:
     from .upgrade import UpgradeError, inspect
 
     data = settings.data_dir
@@ -147,7 +147,8 @@ def _data(settings: Settings) -> Iterator[tuple[str, str, str]]:
         yield "database", FAIL, f"it cannot be used: {st2.get('error')}"
     aside = [p for p in data.glob(datadir.ASIDE + "*") if p.is_dir()]
     if aside:
-        yield "previous data", WARN, (f"{len(aside)} copy(ies) of data from before a restore take {sum(map(resources.dir_size, aside)) // MB} MB;"
+        taken = sum(map(resources.dir_size, aside)) if previous_data_bytes is None else previous_data_bytes
+        yield "previous data", WARN, (f"{len(aside)} copy(ies) of data from before a restore take {taken // MB} MB;"
                                       f" {command('cleanup --previous-data', 'cleanup --previous-data')} removes them,"
                                       f" {command('undo-restore', 'backup undo-restore')} brings the last one back")
 
@@ -215,10 +216,11 @@ def _configuration(settings: Settings) -> Iterator[tuple[str, str, str]]:
             yield "credentials", WARN, "providers refer to credentials that are not set here: " + ", ".join(missing)
 
 
-def preflight(settings: Settings, *, now: float | None = None) -> list[dict[str, str]]:
-    """``[{"name", "status": ok|warn|fail, "message"}]``. "fail" means that the application would not work."""
+def preflight(settings: Settings, *, now: float | None = None, previous_data_bytes: int | None = None) -> list[dict[str, str]]:
+    """``[{"name", "status": ok|warn|fail, "message"}]``. "fail" means that the application would not work.
+    ``previous_data_bytes``: known already, so that nothing has to be measured."""
     out = []
-    for part in (_machine(settings), _data(settings), _configuration(settings), _care(settings, time.time() if now is None else now)):
+    for part in (_machine(settings), _data(settings, previous_data_bytes), _configuration(settings), _care(settings, time.time() if now is None else now)):
         out += [{"name": n, "status": s, "message": m} for n, s, m in part]
     return out
 

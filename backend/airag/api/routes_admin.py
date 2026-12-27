@@ -54,7 +54,7 @@ async def status(request: Request, user: User = Depends(admin_user)) -> dict[str
         " FROM index_state i JOIN projects p ON p.id = i.project_id ORDER BY i.last_indexed_at DESC LIMIT 50")]
     for i in indexing:
         i["progress"] = loads(i.pop("progress_json"), {})
-    storage = await asyncio.to_thread(resources.storage_usage, ctx.settings.data_dir)
+    storage = await asyncio.to_thread(ctx.operations.storage)
     return {
         "version": __version__,
         "schema_version": current_version(db),

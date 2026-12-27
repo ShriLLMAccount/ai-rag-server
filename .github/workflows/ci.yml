@@ -167,6 +167,8 @@ jobs:
           .venv/bin/python -m pip install -q --upgrade pip
           .venv/bin/pip install -q -e '.[dev]'
           .venv/bin/pip-audit --skip-editable
+          # What the image installs, with the versions and hashes of the lock files
+          .venv/bin/pip-audit --disable-pip --require-hashes -r requirements.lock -r deploy/build-tools.lock
 
       - name: Node dependency audit (e2e test tooling only)
         working-directory: tests/e2e
@@ -281,7 +283,7 @@ jobs:
       - name: Build sandbox image
         run: docker build -q -t airag-sandbox:latest sandbox/
 
-      - name: Build the versions that people upgrade from (RC6 and RC5, by commit)
+      - name: Fetch the versions that people upgrade from (RC6 and RC5, by commit)
         env:
           TOKEN: ${{ github.token }}
         run: |
@@ -291,8 +293,12 @@ jobs:
             GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.$SERVER/.extraheader" GIT_CONFIG_VALUE_0="$auth" \
               git fetch -q --no-tags --depth=1 origin "${v#*=}"
             git archive --prefix="old-${v%%=*}/" "${v#*=}" | tar -x -C "$RUNNER_TEMP"
-            docker build -q -t "airag:${v%%=*}" "$RUNNER_TEMP/old-${v%%=*}"
           done
+
+      - name: Build them (without the token)
+        run: |
+          set -euo pipefail
+          for v in rc6 rc5; do docker build -q -t "airag:$v" "$RUNNER_TEMP/old-$v"; done
 
       - name: Upgrade data that RC6 wrote, then move it over three machines (scripts/migration_drill.py)
         run: sudo .venv/bin/python scripts/migration_drill.py --image airag:ci --source-image airag:rc6 --work "$RUNNER_TEMP/drill" --files 18

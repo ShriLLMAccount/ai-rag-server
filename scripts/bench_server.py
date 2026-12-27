@@ -48,8 +48,9 @@ class Tree:
 
     def cli(self, *args: str, data: Path | None = None, stdin: str = "") -> dict[str, Any]:
         """One command: seconds and peak memory of its process."""
-        code = "import resource,sys\nfrom airag.cli import main\ntry: rc = main()\nexcept SystemExit as e: rc = e.code\n" \
-               "print('PEAK', resource.getrusage(resource.RUSAGE_SELF).ru_maxrss, file=sys.stderr)\nsys.exit(rc)"
+        # Not ru_maxrss: a new process begins with the peak of the one that started it.
+        code = "import re,sys\nfrom airag.cli import main\ntry: rc = main()\nexcept SystemExit as e: rc = e.code\n" \
+               "print('PEAK', re.search('VmHWM:\\\\s+(\\\\d+)', open('/proc/self/status').read())[1], file=sys.stderr)\nsys.exit(rc)"
         t = time.monotonic()
         r = subprocess.run([sys.executable, "-W", "ignore", "-c", code, *args], env=self.env | ({"AIRAG_DATA_DIR": str(data)} if data else {}), input=stdin,
                            capture_output=True, text=True, check=False)

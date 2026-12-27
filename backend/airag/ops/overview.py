@@ -40,6 +40,7 @@ class Operations:
         self.running: dict[str, Any] | None = None
         self.last: dict[str, Any] | None = None
         self._storage: tuple[float, dict[str, Any]] = (0.0, {})
+        self._measuring = threading.Lock()
 
     def start(self, what: str, work: Callable[[], dict[str, Any]], **about: Any) -> dict[str, Any]:
         with self._lock:
@@ -85,12 +86,14 @@ class Operations:
         return self.start("check", work, name=name)
 
     def storage(self) -> dict[str, Any]:
-        at, known = self._storage
-        if time.monotonic() - at > MEASURE_AGAIN_S or not known:
-            data = self.ctx.settings.data_dir
-            known = {**resources.storage_usage(data), "measured_at": time.time(),
-                     "previous_data_bytes": sum(resources.dir_size(p) for p in data.glob(datadir.ASIDE + "*") if p.is_dir())}
-            self._storage = (time.monotonic(), known)
+        """The files are measured every now and then, the free space is always the present one."""
+        with self._measuring:  # several open pages wait for one measurement
+            at, known = self._storage
+            if time.monotonic() - at > MEASURE_AGAIN_S or not known:
+                data = self.ctx.settings.data_dir
+                known = {**resources.storage_usage(data), "measured_at": time.time(),
+                         "previous_data_bytes": sum(resources.dir_size(p) for p in data.glob(datadir.ASIDE + "*") if p.is_dir())}
+                self._storage = (time.monotonic(), known)
         du = shutil.disk_usage(self.ctx.settings.data_dir)
         return {**known, "disk_total": du.total, "disk_free": du.free, "disk_used": du.used}
 
@@ -135,7 +138,8 @@ def _going_on(ctx: AppContext) -> dict[str, int]:
 def overview(ctx: AppContext) -> dict[str, Any]:
     """Blocking: call it in a thread. Values that cannot be measured are None, never a guess."""
     s = ctx.settings
-    found = checks.preflight(s)
+    storage = ctx.operations.storage()
+    found = checks.preflight(s, previous_data_bytes=storage["previous_data_bytes"])
     lim, sysmem, cpu = resources.limits(), resources.system_memory(), resources.process_cpu()
     against = [c for c in found if c["name"] not in _NOT_ABOUT_UPGRADES and (c["status"] == checks.FAIL or c["name"] in ("free space", "restore")
                                                                               and c["status"] != checks.OK)]

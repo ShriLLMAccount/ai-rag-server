@@ -124,6 +124,6 @@ def test_what_waits_for_a_person_is_counted_and_no_credential_is_shown(app_ctx: 
 def test_reasons_against_an_upgrade(app_ctx: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     c, _ = app_ctx
     real = overview.checks.preflight
-    monkeypatch.setattr(overview.checks, "preflight", lambda s: [*(x for x in real(s) if x["name"] != "free space"), {"name": "free space", "status": "warn", "message": "700 MB free"}])
+    monkeypatch.setattr(overview.checks, "preflight", lambda s, **k: [*(x for x in real(s, **k) if x["name"] != "free space"), {"name": "free space", "status": "warn", "message": "700 MB free"}])
     up = c.get("/api/admin/operations").json()["upgrade"]
     assert up == {"ready": False, "reasons": ["700 MB free"]}

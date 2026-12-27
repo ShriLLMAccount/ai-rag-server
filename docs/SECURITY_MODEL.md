@@ -1,7 +1,8 @@
 # Security model
 
-This describes what the application defends against, how, and where the defences stop. It reflects
-the code at version `0.1.0rc2` (after a second, fresh-context AI-assisted audit, see `docs/audit/`). Both reviews
+This describes what the application defends against, how, and where the defences stop. It was
+written for version `0.1.0rc2` (after a second, fresh-context AI-assisted audit, see `docs/audit/`); the sections at the end say what later versions
+changed, up to `0.1.0rc7`. Both reviews
 are internal to the AI-assisted process; no independent external review has been done. Report vulnerabilities as described in [../SECURITY.md](../SECURITY.md).
 
 ## Assets
@@ -82,8 +83,8 @@ are internal to the AI-assisted process; no independent external review has been
   never indexed.
 * ZIP import: entry count, total size, per-file size and compression-ratio limits; no symlinks; no
   absolute or `..` paths.
-* Backups: restore accepts only regular files listed in the archive's manifest, with sizes and SHA-256
-  checked, staged inside the target and swapped atomically. (The manifest is not signed: it detects
+* Backups: restore accepts only regular files, and links that end inside their workspace, listed in the archive's manifest, with sizes and SHA-256
+  checked, staged inside the target and exchanged with a journal, so that an interruption leaves the old or the new state. (The manifest is not signed: it detects
   corruption and malformed archives, not a deliberately forged backup.)
 
 ### Patches and execution
@@ -92,7 +93,7 @@ are internal to the AI-assisted process; no independent external review has been
   on failure; every step is audited; patches can be reverted.
 * Execution is **disabled by default**. When enabled, the app sends commands to a separate **sandbox
   broker** (bearer token) that alone holds the Docker socket. Containers run with no network, read-only
-  root filesystem, all capabilities dropped, `no-new-privileges`, uid 1000, PID/memory/CPU/time limits,
+  root filesystem, all capabilities dropped, `no-new-privileges`, the user of the application (`AIRAG_UID`, never root), PID/memory/CPU/time limits,
   a size-limited `/tmp`, the project mounted read-write and `.git` read-only. Model-originated commands
   need explicit approval. There is no interactive or host terminal.
 
@@ -140,7 +141,8 @@ are internal to the AI-assisted process; no independent external review has been
   while a sandbox execution that started without a read-only `.git` is running (and executions are refused while
   `git init/clone` runs).
 * **Sandbox:** besides the limits above, `RLIMIT_FSIZE` equals the workspace quota and the broker kills an execution
-  whose workspace grows beyond the quota (status `quota`). The compose broker mounts only the workspaces read-only.
+  whose workspace grows beyond the quota (status `quota`). The compose broker mounts the workspaces and `configuration/`, both read-only. It gets
+  all variables of `.env`, so also provider keys; it does not use them, and commands in the sandbox do not see them.
 * **Login:** failures are throttled per (username, client address) with a high ceiling per username; a successful
   login clears only that client's per-username counter; password changes share the budget. Set
   `AIRAG_TRUSTED_PROXIES` behind a tunnel/proxy (a start-up warning appears when `AIRAG_PUBLIC_BASE_URL` is set without it).
