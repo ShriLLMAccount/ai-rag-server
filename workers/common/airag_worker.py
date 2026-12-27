@@ -47,7 +47,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlparse
 
-__version__ = "0.1.0rc6"
+__version__ = "0.1.0rc7"
 log = logging.getLogger("airag.worker")
 
 MAX_CHUNK_BATCH_CHARS = 16_000

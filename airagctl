@@ -370,7 +370,9 @@ cmd_start() {
         run in_container 'mkdir -p -m 700 /data/workspaces'  # the broker mounts it, so it has to exist before the first start
     fi
     run compose up --detach --no-build --remove-orphans
-    ((DRY)) || wait_healthy 180
+    ((DRY)) && return
+    wait_healthy 180
+    ! half_done || printf 'done=%s\n' "$(date -u +%FT%TZ)" >>"$RECORD/upgrade"  # the start has finished an interrupted upgrade
 }
 cmd_stop() { need_env; need_docker; run compose stop; }
 cmd_restart() { cmd_stop; cmd_start; }
@@ -491,9 +493,12 @@ cmd_restore() {
 # -- upgrades --------------------------------------------------------------------------------------------------------
 json_number() { sed -nE "s/^ *\"$1\": ([0-9]+),?$/\1/p" | head -n 1; }
 record() { sed -nE "s/^$1=(.*)$/\1/p" "$RECORD/upgrade" 2>/dev/null | tail -n 1; }
+image_id() { docker image inspect -f '{{.Id}}' "$1" 2>/dev/null; }
+# An upgrade that was killed after the images had been exchanged: the image under the usual name is the new one already.
+half_done() { [[ -n $(record new) && -z $(record "done") && -z $(record undone) && $(image_id "$(image)") == "$(record new)" ]]; }
 
 cmd_upgrade() {
-    local build=1 back=1 img before='' after='' point='' report
+    local build=1 back=1 img before='' after='' now='' old='' point='' report
     while (($#)); do
         case $1 in
             --no-build) build=0 ;;
@@ -527,17 +532,25 @@ cmd_upgrade() {
     say "== trying the upgrade on a copy"
     report=$(AIRAG_IMAGE=$new airag_alone upgrade --dry-run) || die "the new version cannot use this data; nothing was changed"
     AIRAG_IMAGE=$new airag_alone check-config || die "the new version does not accept the configuration; nothing was changed"
-    before=$(json_number schema <<<"$report") after=$(json_number newest <<<"$report")
-    say "   database schema: $before, needed: $after"
+    now=$(json_number schema <<<"$report") after=$(json_number newest <<<"$report")
+    say "   database schema: $now, needed: $after"
+    if half_done; then
+        say "== an upgrade was interrupted on $(record at); going on with it"
+        old=$(record old) before=$(record schema_before)
+    else old=$(image_id "$img") before=$now; fi
     say "== stopping the present version"
     compose stop
+    # Written down first, so that the way back is known if this script is killed at the next line.
+    printf 'at=%s\nimage=%s\nold=%s\nnew=%s\nschema_before=%s\nschema_after=%s\n' \
+        "$(date -u +%FT%TZ)" "$img" "$old" "$(image_id "$new")" "$before" "$after" >"$RECORD/upgrade.tmp"
+    mv "$RECORD/upgrade.tmp" "$RECORD/upgrade"
     # Two names for two images: the old one stays available whatever happens next.
-    docker tag "$img" "$(previous_image)"
+    docker tag "$old" "$(previous_image)"
     docker tag "$new" "$img"
-    printf 'at=%s\nimage=%s\nschema_before=%s\nschema_after=%s\n' "$(date -u +%FT%TZ)" "$img" "$before" "$after" >"$RECORD/upgrade"
     say "== backup and upgrade"
     local good=1
-    # Always a backup, also when the database stays as it is: the way back must exist before the new version writes.
+    # Always a backup, also when the database stays as it is: the way back must exist before the new version writes. If the schema
+    # changes, `airag upgrade` makes it; if that has happened already, before an interruption, one of now would not be a way back.
     if [[ $before == "$after" ]]; then
         airag_alone backup create --before-upgrade || good=0
     fi
@@ -556,14 +569,16 @@ cmd_upgrade() {
         fi
         die "the new version did not come up. To return to the previous one: ./airagctl rollback"
     fi
+    printf 'done=%s\n' "$(date -u +%FT%TZ)" >>"$RECORD/upgrade"
     docker image rm "$new" >/dev/null 2>&1 || true
     say "Upgraded. The state before it is in the backup $point; to return: ./airagctl rollback"
 }
 
 rollback_now() {
-    local img before now point
+    local img before now point old
     img=$(record image)
-    before=$(record schema_before) point=$(record backup)
+    before=$(record schema_before) point=$(record backup) old=$(record old)
+    [[ -z $old ]] || ! have_image "$old" || docker tag "$old" "$(previous_image)"
     have_image "$(previous_image)" || die "there is no image $(previous_image)"
     compose stop
     # The database as it is now, seen by the newer version, which knows both schemas

@@ -3,7 +3,41 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow semantic versioning.
 
-## [Unreleased] — 0.1.0rc6 (requirements and evidence)
+## [Unreleased] — 0.1.0rc7 (installation, recovery and operation)
+
+Seventh release candidate, built on the exact RC6 commit `8ec0a6c`. Focus: install it, keep it running, repair it, and move it to another machine. The coding agent, search and
+models are unchanged, and so is the database schema (7). Evidence and limits: `docs/rc7/`. **Not production-ready.**
+
+### Added
+- **`./airagctl`**: check a machine, write `.env` for it, build, start, stop, status, backups in and out, restore, upgrade with automatic return, rollback, diagnostics without private things, uninstall
+  without data loss. Bash and Docker are enough; `--dry-run` shows what would happen. It installs nothing, opens nothing and never uses sudo.
+- **Backups of one point in time**, checked when they are made, with links, empty directories, times and Git repositories. `airag backup list`, `prune`, `airag cleanup`.
+- **A restore that survives a kill at any moment.** The present data is moved aside, never deleted. Nothing continues by itself afterwards: unfinished work is paused, approved commands are asked for again.
+- **Upgrades on a copy** after a verified backup, exchanged by one rename. A version that does not start is replaced by the previous one.
+- **Locks**: one server and one maintenance operation for each data directory.
+- **Admin → Status** shows memory, disk, backups, what needs attention, what waits for you, and whether an upgrade is possible. A backup can be made and checked there.
+- User, memory and processor limits come from `.env`; ARM64 is built and tested. Python packages are locked with hashes.
+- `airag preflight`, `airag diagnostics`; systemd units and a timer in `deploy/systemd/`.
+- `scripts/migration_drill.py` (three machines), `scripts/stability.py` (hours of mixed load), `scripts/bench_server.py`.
+
+### Fixed
+- A Git repository in a workspace could be unusable after backup and restore (empty directories were not archived).
+- A restore was possible while the server ran; one that was killed half way left an empty installation that called itself healthy; after a crash nothing could be restored.
+- Any command of a newer version migrated the database without a backup. A second server on the same data marked the work of the first as failed.
+- After a restore, reviews and agent runs asked providers again by themselves, and old sessions and worker tokens were valid again.
+- `/healthz` answered 200 when the database could not be read.
+- A full disk lost the answer that was being written and gave "internal server error" for most requests.
+- A sandbox container could go on running after the application had ended. Two installations on one machine removed each other's containers.
+- With the sandbox, Docker created the workspace directory as root at the first start, and no project could be created.
+- `compose.yaml` did not start on a machine with fewer than three processors.
+- Files of interrupted uploads, writes and imports, and expired sessions stayed for ever.
+
+### Changed
+- **`compose.yaml` has no processor limit unless `AIRAG_CPUS` is set** (it was 3), and does not create a missing data directory any more.
+- Only `airag serve` and `airag upgrade` change the database schema; other commands refuse data of another version.
+- Everybody has to sign in again, and workers have to be enrolled again, after a restore.
+
+## 0.1.0rc6 (requirements and evidence)
 
 Sixth release candidate, built on the exact RC5 commit `fc962ef`. Focus: does the finished change do what the task asked for, and how does anybody know? Evidence and
 limits: `docs/rc6/`. **Not production-ready.**

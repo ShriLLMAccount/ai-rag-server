@@ -4,8 +4,8 @@
 model have run through the application and were measured; no external provider, accelerator session or physical deployment
 has been validated; no independent review.**
 
-Version `0.1.0rc6` (built on `0.1.0rc5`, commit `fc962ef`; before that `0.1.0rc4`, `fc3209a`, `0.1.0rc3`, `ca37008`, `0.1.0rc2`, `ab501f8`, and `0.1.0rc1`, `821916d`;
-see [rc6/RC6_READINESS_REPORT.md](rc6/RC6_READINESS_REPORT.md), [rc5/RC5_READINESS_REPORT.md](rc5/RC5_READINESS_REPORT.md), [rc4/RC4_READINESS_REPORT.md](rc4/RC4_READINESS_REPORT.md), [rc3/RC3_READINESS_REPORT.md](rc3/RC3_READINESS_REPORT.md) and
+Version `0.1.0rc7` (built on `0.1.0rc6`, commit `8ec0a6c`; before that `0.1.0rc5`, `fc962ef`; `0.1.0rc4`, `fc3209a`, `0.1.0rc3`, `ca37008`, `0.1.0rc2`, `ab501f8`, and `0.1.0rc1`, `821916d`;
+see [rc7/RC7_READINESS_REPORT.md](rc7/RC7_READINESS_REPORT.md), [rc6/RC6_READINESS_REPORT.md](rc6/RC6_READINESS_REPORT.md), [rc5/RC5_READINESS_REPORT.md](rc5/RC5_READINESS_REPORT.md), [rc4/RC4_READINESS_REPORT.md](rc4/RC4_READINESS_REPORT.md), [rc3/RC3_READINESS_REPORT.md](rc3/RC3_READINESS_REPORT.md) and
 [audit/RC2_READINESS_REPORT.md](audit/RC2_READINESS_REPORT.md)). Not production-ready. Built with substantial AI assistance; nothing here has had an
 independent (external) security review. See [KNOWN_ISSUES.md](KNOWN_ISSUES.md) before using it.
 
@@ -55,8 +55,10 @@ Every "tested" claim below refers to runs recorded in [TEST_RESULTS.md](TEST_RES
 | Kaggle GPU / Kaggle TPU / Colab notebooks | Hardware detection, memory pre-flight, one pinned model, smoke test, bounded run; `MODE = "batch"` default (RC3) | Hardware-independent cells **executed** with simulated hardware; KV formula verified against a real llama.cpp run | **Never run on Kaggle or Colab**; no GPU/TPU; policies unread; TPU notebook experimental |
 | Local inference box (future laptop) | Configuration only | Example config validated | Hardware-dependent |
 | Multi-model review orchestration (roles, independent reviews, cross-review, synthesis, budgets, checkpoints, cancel/resume, handoff records, reports) | Yes | Integration (simulated providers) | Review quality with real models |
-| Backups (WAL-consistent), verify, restore, CLI | Yes | Integration, containerized procedure | Target host |
-| Admin monitoring, audit log, structured JSON logs | Yes | Integration, browser | — |
+| Backups of one point in time, verify, restore that survives a kill, hold after a restore, retention | Yes (RC7) | Unit/integration (kills, full disk, damaged and foreign archives), containerized drill over three machines ([rc7/MIGRATION_TEST_REPORT.md](rc7/MIGRATION_TEST_REPORT.md)) | Target host, power cut |
+| Upgrade on a copy, automatic return, rollback | Yes (RC7) | Containerized with data that RC5 and RC6 wrote | Target host |
+| `airagctl`: installation, operation, diagnostics | Yes (RC7) | Unit (stub), containerized, GitHub x86-64 and ARM64 runners | Target host |
+| Admin monitoring (machine, storage, backups, attention, upgrade readiness), audit log, structured JSON logs | Yes (extended in RC7) | Integration, browser (desktop, phone, light, dark) | — |
 | Docker image, compose stack (hardened), systemd guidance | Yes | Containerized (dev container and GitHub runner) | Debian 13 host |
 | CI: lint, tests (3.11, 3.12), browser E2E, image smoke test, secret + dependency scanning | Yes | GitHub Actions run on the development branch | — |
 
