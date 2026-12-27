@@ -13,11 +13,11 @@ readonly CALLER=$PWD
 cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 readonly HERE=$PWD ENV_FILE=.env RECORD=.airagctl
 readonly DEFAULT_IMAGE=airag:local SANDBOX_IMAGE=airag-sandbox:latest
-DRY=0 YES=0 UNFINISHED='' STEP='' LOGGER=''
+DRY=0 YES=0 SAID=0 UNFINISHED='' STEP='' LOGGER='' OWN_SESSION=()
 
 say() { printf '%s\n' "$*"; }
 note() { printf '%s\n' "$*" >&2; }
-die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+die() { SAID=1; printf 'error: %s\n' "$*" >&2; exit 1; }
 usage_error() { printf 'error: %s\nSee ./airagctl help\n' "$*" >&2; exit 2; }
 
 # Runs a command, or prints it with --dry-run. Values of secrets are never passed as arguments.
@@ -30,17 +30,21 @@ from_caller() { if [[ $1 == /* ]]; then printf '%s' "$1"; else printf '%s/%s' "$
 
 # For what must not stop half way when the connection to the machine drops: the signal is ignored, also by the commands that are
 # started from here, and everything that is said is in a file as well, because the terminal, or the pipe of ssh, may be gone.
+# "docker compose run" does not ignore it: it hands every signal on to the container. So it gets a session of its own, which no
+# terminal can reach. For Ctrl-C that means: the present step is finished first.
 keep_going() {
     mkdir -p "$RECORD"
     trap '' HUP
+    ! setsid --wait true 2>/dev/null || OWN_SESSION=(setsid --wait)
     exec > >(trap '' INT TERM PIPE; exec tee "$RECORD/last.log") 2>&1  # PIPE: tee goes on writing the file when nobody reads
     LOGGER=$!
     trap 'interrupted' INT TERM
 }
 interrupted() {
     trap '' INT TERM
+    SAID=1
     note ""
-    note "Interrupted while $STEP. The application may be stopped now."
+    note "Interrupted${STEP:+ while $STEP. The application may be stopped now}."
     exit 130
 }
 
@@ -93,7 +97,7 @@ sandbox_on() { [[ $(setting AIRAG_SANDBOX_BACKEND disabled) == broker ]]; }
 compose() {
     local extra=()
     sandbox_on && extra=(--profile sandbox)
-    docker compose "${extra[@]}" "$@"
+    "${OWN_SESSION[@]}" docker compose "${extra[@]}" "$@"
 }
 need_env() {
     [[ -e $ENV_FILE ]] || die "there is no $HERE/.env yet. Run: ./airagctl init"
@@ -688,7 +692,8 @@ cmd_upgrade() {
     fi
     ((good)) && { airag_alone upgrade || good=0; }
     if ((good)); then
-        point=$(airag_alone backup list | sed -nE 's/^(airag-before-upgrade-[^[:space:]]+).*/\1/p' | head -n 1)
+        # Only for the message and as a short cut: a rollback finds the backup itself.
+        point=$(airag_alone backup list | sed -nE 's/^(airag-before-upgrade-[^[:space:]]+).*/\1/p' | sed -n 1p) || true
         printf 'backup=%s\n' "$point" >>"$RECORD/upgrade"
         say "== starting the new version"
         compose up --detach --no-build --remove-orphans && wait_healthy 180 || good=0
@@ -836,6 +841,11 @@ set -- "${rest[@]}"
 
 TMPDIR_OWN=$(mktemp -d)
 at_exit() {
+    local code=$?
+    if ((code && !SAID)) && [[ -n $LOGGER ]]; then
+        note ""
+        note "A command failed (code $code)${STEP:+ while $STEP. The application may be stopped now}."
+    fi
     rm -rf "$TMPDIR_OWN" ${UNFINISHED:+"$UNFINISHED"}
     if [[ -n $LOGGER ]]; then exec >&- 2>&-; wait "$LOGGER" 2>/dev/null || true; fi
 }

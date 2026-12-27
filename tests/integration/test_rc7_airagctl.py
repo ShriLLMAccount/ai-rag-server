@@ -12,6 +12,7 @@ import stat
 import subprocess
 import threading
 import time
+from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
@@ -24,6 +25,10 @@ ROOT = Path(__file__).resolve().parents[2]
 DOCKER = r"""#!/bin/bash
 # An image is a file with its id; "running" holds the id of the container's image.
 printf '%s\n' "$*" >> "$CALLS"
+# "docker compose run" passes every signal on to the container, also those that were ignored when it was started. So does this.
+if [[ -n $SLOW && $* == *"$SLOW" ]]; then
+    python3 -c 'import signal, sys, time; signal.signal(signal.SIGHUP, lambda *_: sys.exit(129)); print("slow", file=open(sys.argv[1], "w")); time.sleep(1)' "$STATE/slow" || exit
+fi
 file() { printf '%s/image-%s' "$STATE" "${1//[:\/]/_}"; }
 id_of() { if [[ $1 == sha:* ]]; then grep -qrx "$1" "$STATE" && echo "$1"; else cat "$(file "$1")" 2>/dev/null; fi; }
 used() { printf '%s' "${AIRAG_IMAGE:-airag:local}"; }
@@ -40,10 +45,11 @@ case "$*" in
     "image inspect -f {{index .Config.Labels"*) [[ -e $STATE/old-version ]] || echo 1 ;;
     "image inspect -f"*) id_of "$5" ;;
     "image inspect"*) id_of "$3" >/dev/null ;;
+    *" stop") if [[ -e $STATE/stop-fails ]]; then exit 9; fi ;;
     "tag "*) id_of "$2" >"$STATE/new" && mv "$STATE/new" "$(file "$3")" ;;
     "image rm"*) rm -f "$(file "$3")" ;;
     *" up "*) id_of "$(used)" >"$STATE/running" ;;
-    *"upgrade --dry-run") [[ -z $SLOW ]] || sleep "$SLOW"; printf '{\n  "state": "current",\n  "schema": 7,\n  "newest": 7\n}\n' ;;
+    *"upgrade --dry-run") printf '{\n  "state": "current",\n  "schema": 7,\n  "newest": 7\n}\n' ;;
     *"backup import "*) cat >"$STATE/imported"; echo "imported and verified: ${IMPORTED_AS:-${*##* }}" ;;
     *"backup list"*) echo "airag-before-upgrade-20260101T000000Z.tar.gz 1 bytes" ;;
     *"exec sha256sum"*) echo "$(printf archive | sha256sum | cut -d' ' -f1)  x" ;;
@@ -108,6 +114,13 @@ class Machine:
         srv = HTTPServer(("127.0.0.1", int(settings_of(self)["AIRAG_UI_PORT"])), Healthy)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         return srv
+
+
+def _until(ready: Callable[[], bool], timeout_s: float = 20) -> bool:
+    end = time.monotonic() + timeout_s
+    while not ready() and time.monotonic() < end:
+        time.sleep(0.02)
+    return ready()
 
 
 def _free() -> int:
@@ -397,22 +410,32 @@ def test_the_way_back_is_the_version_that_ran(ctl: Machine, tmp_path: Path) -> N
         srv.shutdown()
 
 
-def test_an_upgrade_survives_the_loss_of_the_connection(ctl: Machine, tmp_path: Path) -> None:
+@pytest.mark.parametrize("step", ["upgrade --dry-run", " stop", "app backup create --before-upgrade", "app upgrade", "app backup list", "--remove-orphans"])
+def test_an_upgrade_survives_the_loss_of_the_connection(ctl: Machine, tmp_path: Path, step: str) -> None:
     ctl.ready(tmp_path)
     (ctl.state / "running").write_text("sha:one\n")
     ctl.set_image("airag-new:airag", "sha:two")
     srv = ctl.answer()
     try:
-        p = subprocess.Popen([str(ctl.dir / "airagctl"), "--yes", "upgrade", "--no-build"], env={**ctl.env, "SLOW": "2"}, start_new_session=True,
+        p = subprocess.Popen([str(ctl.dir / "airagctl"), "--yes", "upgrade", "--no-build"], env={**ctl.env, "SLOW": step}, start_new_session=True,
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        while not any(c.endswith("upgrade --dry-run") for c in ctl.calls):
-            time.sleep(0.05)
+        assert _until(lambda: (ctl.state / "slow").exists() and (ctl.state / "slow").read_text() == "slow\n")
         os.killpg(p.pid, signal.SIGHUP)
         said = p.communicate(timeout=60)[0]
         assert p.returncode == 0 and "Upgraded" in said and (ctl.state / "running").read_text() == "sha:two\n", said
         assert "Upgraded" in (ctl.dir / ".airagctl" / "last.log").read_text()
     finally:
         srv.shutdown()
+
+
+def test_an_upgrade_never_ends_without_a_word(ctl: Machine, tmp_path: Path) -> None:
+    ctl.ready(tmp_path)
+    (ctl.state / "running").write_text("sha:one\n")
+    ctl.set_image("airag-new:airag", "sha:two")
+    (ctl.state / "stop-fails").touch()
+    r = ctl("--yes", "upgrade", "--no-build")
+    said = r.stdout + r.stderr
+    assert r.returncode == 9 and "may be stopped" in said and "To go on: ./airagctl upgrade" in said, said
 
 
 def test_an_upgrade_goes_on_when_nobody_reads_what_it_says(ctl: Machine, tmp_path: Path) -> None:
@@ -422,7 +445,7 @@ def test_an_upgrade_goes_on_when_nobody_reads_what_it_says(ctl: Machine, tmp_pat
     ctl.set_image("airag-new:airag", "sha:two")
     srv = ctl.answer()
     try:
-        p = subprocess.Popen([str(ctl.dir / "airagctl"), "--yes", "upgrade", "--no-build"], env={**ctl.env, "SLOW": "1"},
+        p = subprocess.Popen([str(ctl.dir / "airagctl"), "--yes", "upgrade", "--no-build"], env={**ctl.env, "SLOW": "upgrade --dry-run"},
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         assert p.stdout is not None and p.stdout.readline()
         p.stdout.close()

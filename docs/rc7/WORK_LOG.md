@@ -91,6 +91,12 @@ corrected. `test_rc7_last_review.py` and new tests in `test_rc7_airagctl.py` hol
 | The hourly clean-up could delete the copy of an `upgrade --dry-run` that was running | The rehearsal holds the lock |
 | After a return to RC5, unfinished runs do not wait, although the restore said so | Said correctly: [UPGRADE_AND_ROLLBACK.md](UPGRADE_AND_ROLLBACK.md) |
 
-Also found meanwhile: a check that had no room to unpack an archive marked it as damaged. A browser test waited for something that is only on another tab, and three tests depended on the machine (GitHub showed that).
+Also found meanwhile:
+
+* On GitHub's machines the upgrade drill failed when the connection dropped at another moment than here: `docker compose run` hands the signal on to the container, so the step inside ended, although the script went on. Docker now runs in a
+  session of its own. A test drops the connection at each of the six steps, the drill at up to five moments, with real containers. If a command fails in the middle of an exchange, the script now always says so.
+* A check that had no room to unpack an archive marked it as damaged.
+* 15,257 archives with one changed bit each were checked: all were refused, except 66 whose content is byte for byte the same (gzip has bits that mean nothing).
+* A browser test waited for something that is only on another tab, and four tests depended on the machine or on chance.
 
 A small synthetic archive from x86-64 and one from ARM64 are in `tests/fixtures/archives/`; `test_rc7_archives.py` restores both wherever the tests run.

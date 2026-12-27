@@ -300,12 +300,6 @@ jobs:
           set -euo pipefail
           for v in rc6 rc5; do docker build -q -t "airag:$v" "$RUNNER_TEMP/old-$v"; done
 
-      - name: Show the small synthetic archive of this architecture (for tests/fixtures/archives)
-        if: matrix.arch == 'ARM64'
-        run: |
-          .venv/bin/python -W ignore tests/fixtures/archives/make.py "$RUNNER_TEMP/a.tar.gz"
-          echo "ARCHIVE-BEGIN"; base64 -w 200 "$RUNNER_TEMP/a.tar.gz"; echo "ARCHIVE-END"
-
       - name: Upgrade data that RC6 wrote, then move it over three machines (scripts/migration_drill.py)
         run: sudo .venv/bin/python scripts/migration_drill.py --image airag:ci --source-image airag:rc6 --work "$RUNNER_TEMP/drill" --files 18
 

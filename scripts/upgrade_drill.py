@@ -11,6 +11,7 @@ Needs Docker and root (it mounts a small file system in memory for the full disk
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import shutil
@@ -67,6 +68,21 @@ def fill(h: Host) -> None:
         conv = good(c.post("/api/conversations", json={"title": "synthetic", "project_id": pid}))["id"]
         with c.stream("POST", f"/api/conversations/{conv}/messages", json={"content": "What is the lantern made of?", "provider_id": "simulated", "model": "sim-small"}) as r:
             r.read()
+
+
+def cut_off(p: subprocess.Popen[str]) -> str:
+    """SIGKILL for the script and for everything that it started, also for what has a session of its own."""
+    parent = {}
+    for stat in Path("/proc").glob("[0-9]*/stat"):
+        with contextlib.suppress(OSError):
+            parent[int(stat.parent.name)] = int(stat.read_text().rpartition(")")[2].split()[1])
+    doomed = {p.pid}
+    while more := {pid for pid, of in parent.items() if of in doomed} - doomed:
+        doomed |= more
+    for pid in sorted(doomed):
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGKILL)
+    return p.communicate()[0]
 
 
 def hung_up(h: Host, after_s: float) -> int:
@@ -151,7 +167,8 @@ def main() -> int:
         after = look(h)
         check("upgrade: content is the same, schema is new", content(after) == content(before) and version(h) != old, whole.stdout)
         length, moments, continued = MEASURED["upgrade without an interruption (s)"], [], 0
-        for n in range(args.kills):
+
+        def old_again() -> None:
             h.compose("down", "--timeout", "2")
             shutil.rmtree(h.data)
             shutil.copytree(copy, h.data, symlinks=True)
@@ -160,11 +177,13 @@ def main() -> int:
             sh("docker", "tag", args.old, h.image)
             fresh()
             h.ctl("start")
+
+        for n in range(args.kills):
+            old_again()
             wait = length * (n + 0.5) / args.kills
             p = subprocess.Popen(["./airagctl", "--yes", "upgrade", "--no-build"], cwd=h.dir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True, text=True)
             time.sleep(wait)
-            os.killpg(p.pid, signal.SIGKILL)
-            said = p.communicate()[0]
+            said = cut_off(p)
             for cid in sh("docker", "ps", "-q", "--filter", f"label=com.docker.compose.project={h.project}").stdout.split():
                 sh("docker", "kill", cid, ok=False)  # as if the machine had gone
             step = [line for line in said.splitlines() if line.startswith("==")][-1:] or ["== before the first step"]
@@ -180,13 +199,17 @@ def main() -> int:
                 r = h.ctl("rollback", ok=False)
                 now = look(h)
                 check("      and the way back leads to the old version with all data", r.returncode == 0 and version(h) == old and now == before, f"{r.stdout}{r.stderr} {version(h)} {now['schema']}")
+        for n in range(args.kills // 2):
+            old_again()
+            wait = length * (n + 0.5) / (args.kills // 2)
+            r = hung_up(h, wait)
+            now = look(h)
+            check(f"connection lost after {wait:.1f} s: the upgrade is finished all the same", r == 0 and version(h) not in ("", old) and content(now) == content(before), r)
         MEASURED["killed at"] = moments
         MEASURED["interrupted upgrades that were continued"] = continued
 
         # 5. work after the upgrade, then back
-        shutil.rmtree(h.dir / ".airagctl", ignore_errors=True)
-        fresh()
-        h.ctl("start")
+        old_again()
         h.ctl("upgrade", "--no-build")
         c = h.login("alice")
         good(c.post("/api/projects", json={"name": "made after the upgrade"}))
@@ -215,8 +238,7 @@ def main() -> int:
         while "Container" not in (line := p.stdout.readline()) or "Start" not in line:  # type: ignore[union-attr]
             if not line:
                 break
-        os.killpg(p.pid, signal.SIGKILL)
-        p.communicate()
+        cut_off(p)
         r = h.ctl("rollback", ok=False)
         now = look(h)
         check("a rollback that was killed at the start of the old version is completed by a second one",

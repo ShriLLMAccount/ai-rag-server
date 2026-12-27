@@ -327,8 +327,12 @@ def test_defect_damaged_archives_are_refused_with_a_message(tmp_path: Path) -> N
             flipped.append(bytes(b))
     for n, content in enumerate([*cut, *flipped, b"not an archive", gzip.compress(b"not a tar"), gzip.compress(b"\0" * 10240)]):
         bad.write_bytes(content)
-        with pytest.raises(BackupError):
-            print(n, verify_backup(bad))
+        try:
+            verify_backup(bad)
+        except BackupError:
+            continue
+        # gzip has a few bits that mean nothing, one in about a thousand. Nothing else may pass.
+        assert content in flipped and gzip.decompress(content) == gzip.decompress(good), n
     bad.write_bytes(good[: len(good) // 2])
     for args in (("verify", str(bad)), ("verify", str(tmp_path / "none.tar.gz")),
                  ("restore", str(bad), "--target-dir", str(tmp_path / "t"))):
