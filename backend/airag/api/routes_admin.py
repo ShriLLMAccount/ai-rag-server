@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Response
 
 from .. import __version__
 from ..auth.service import User
@@ -19,14 +19,15 @@ router = APIRouter(tags=["admin"])
 
 
 @router.get("/healthz")
-def healthz(request: Request) -> dict:
-    """Unauthenticated liveness probe: reveals no data beyond ok/version."""
+def healthz(request: Request, response: Response) -> dict:
+    """Unauthenticated liveness probe: reveals no data beyond ok/version. 503 when the database cannot be read."""
     ctx = get_ctx(request)
     try:
-        ctx.db.scalar("SELECT 1")
-        ok = True
+        ok = ctx.db.readable()
     except Exception:
         ok = False
+    if not ok:
+        response.status_code = 503
     return {"ok": ok, "version": __version__}
 
 

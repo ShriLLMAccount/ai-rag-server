@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import shutil
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -54,6 +57,8 @@ class AppContext:
     git: Any = None
     orchestrator: Any = None
     agent: Any = None
+    started_at: float = field(default_factory=time.time)
+    _housekeeper: asyncio.Task[None] | None = None
 
     async def startup(self, *, background: bool = True) -> None:
         if self.started:
@@ -82,9 +87,33 @@ class AppContext:
                 self.orchestrator.start()
             if self.agent is not None:
                 self.agent.start()
+            self._housekeeper = asyncio.get_running_loop().create_task(self._housekeeping())
+
+    async def _housekeeping(self, every_s: float = 3600.0) -> None:
+        """For a server that runs for months."""
+        from ..ops import datadir
+        from ..ops.checks import LOW_FREE
+
+        try:
+            if n := await asyncio.to_thread(datadir.remove_half_written, self.settings.data_dir, self.started_at):
+                log.warning("removed %d half-written file(s) of an earlier run from workspaces", n)
+        except Exception:
+            log.exception("looking for half-written files failed")
+        while True:
+            await asyncio.sleep(every_s)
+            try:
+                self.auth.purge_expired()
+                free = shutil.disk_usage(self.settings.data_dir).free
+                if free < LOW_FREE:
+                    log.warning("only %d MB are free for the data", free >> 20)
+            except Exception:
+                log.exception("housekeeping failed; next attempt in %d s", every_s)
 
     async def shutdown(self) -> None:
+        if self._housekeeper is not None:
+            self._housekeeper.cancel()
         await self.generations.shutdown()
+        await self.chat.aclose()
         if self.agent is not None:
             await self.agent.aclose()
         if self.orchestrator is not None:

@@ -21,6 +21,7 @@ import os
 import re
 import shutil
 import sqlite3
+import stat
 import time
 from pathlib import Path
 from typing import Any
@@ -300,6 +301,7 @@ def finish_interrupted_restore(data_dir: Path) -> bool:
 # -- leftovers -------------------------------------------------------------------------------------------------------
 _LEFT_IN_BACKUPS = re.compile(r"(\.airag-verify-.+|.+\.partial)")
 _LEFT_IN_TMP = re.compile(r"(airag-backup-|import-|\.airag-verify-).+")
+_HALF_WRITTEN = re.compile(r"\.airag-tmp-[0-9a-f]{12}")  # see workspace/safefs.py
 _UPLOAD = re.compile(r"f_[0-9a-f]{32}\.bin")
 
 
@@ -337,6 +339,22 @@ def leftovers(data_dir: Path, known_uploads: set[str] | None = None) -> list[Pat
         found += [p for p in (data_dir / "uploads").iterdir()
                   if _UPLOAD.fullmatch(p.name) and p.name not in known_uploads and p.lstat().st_mtime < now - 3600]
     return sorted(found)
+
+
+def remove_half_written(data_dir: Path, before: float) -> int:
+    """Files that a killed server had begun to write into a workspace. ``before``: when this server started."""
+    n = 0
+    for root, dirs, files in os.walk(data_dir / "workspaces", followlinks=False):
+        dirs[:] = [d for d in dirs if d != ".git"]
+        for name in files:
+            if _HALF_WRITTEN.fullmatch(name):
+                p = os.path.join(root, name)
+                with contextlib.suppress(OSError):
+                    st = os.lstat(p)
+                    if stat.S_ISREG(st.st_mode) and st.st_mtime < before:
+                        os.unlink(p)
+                        n += 1
+    return n
 
 
 def remove_leftovers(data_dir: Path, known_uploads: set[str] | None = None) -> dict[str, int]:

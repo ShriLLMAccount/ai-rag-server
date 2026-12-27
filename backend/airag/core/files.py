@@ -99,12 +99,16 @@ class FileStore:
         name = sanitize_filename(filename)
         mime = sniff_mime(name, head)
         t = now()
-        self.db.execute(
-            "INSERT INTO files(id, owner_id, project_id, conversation_id, filename, mime, size, sha256, storage_name,"
-            " classification, kind, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-            (fid, owner_id, project_id, conversation_id, name, mime, size, h.hexdigest(), storage, classification,
-             kind, t),
-        )
+        try:
+            self.db.execute(
+                "INSERT INTO files(id, owner_id, project_id, conversation_id, filename, mime, size, sha256, storage_name,"
+                " classification, kind, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                (fid, owner_id, project_id, conversation_id, name, mime, size, h.hexdigest(), storage, classification,
+                 kind, t),
+            )
+        except BaseException:
+            dest.unlink(missing_ok=True)  # no record would ever lead to it
+            raise
         return {"id": fid, "filename": name, "mime": mime, "size": size, "sha256": h.hexdigest(),
                 "project_id": project_id, "conversation_id": conversation_id, "classification": classification,
                 "kind": kind, "created_at": t}

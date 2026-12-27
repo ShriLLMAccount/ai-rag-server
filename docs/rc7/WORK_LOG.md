@@ -26,3 +26,15 @@
   * A sandbox container went on when the application or the broker ended, because the web server cancels the clean-up. Fail-first in `test_rc7_sandbox_docker.py`.
   * `AIRAG_WORKER_PORT` in `.env` also changed the port inside the container; the broker could not read `/config`.
 * Found in new code: a health check that writes to a connection that Docker drops ended `airagctl` with SIGPIPE in the middle of an upgrade.
+
+## 2026-12-27: faults
+
+`tests/integration/test_rc7_faults.py` uses a small file system of its own for a disk that is really full. Defects of RC6 that it shows, all corrected:
+
+* `/healthz` answered 200 when the database was gone; it is 503 now, so Docker shows the container as unhealthy.
+* A full disk gave "internal server error" for everything that is stored in the database; now 507 with a reason, 503 for a busy or read-only database.
+* An answer that ended while the disk was full was lost, and the message stayed "in progress" until the next start. It is kept in memory and stored as soon as that works.
+* An upload whose record could not be stored stayed on the disk. A kill during a write left `.airag-tmp-…` files in a workspace, where they were listed and indexed; the next start removes them.
+* Expired sessions are removed every hour, and little free space is logged. The write-ahead log no longer keeps its largest size.
+
+The drill from data that RC6 itself wrote passes (91 of 91 checks).

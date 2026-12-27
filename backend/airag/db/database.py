@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import sqlite3
 import threading
 import time
@@ -50,6 +51,7 @@ class Database:
         self._all: list[sqlite3.Connection] = []
         self._lock = threading.Lock()
         self._closed = False
+        self._file: tuple[int, int] | None = None
 
     # -- connection management -------------------------------------------
     def _connect(self) -> sqlite3.Connection:
@@ -65,6 +67,7 @@ class Database:
         conn.execute("PRAGMA foreign_keys=ON")
         conn.execute(f"PRAGMA busy_timeout={int(self.timeout_s * 1000)}")
         conn.execute("PRAGMA temp_store=MEMORY")
+        conn.execute("PRAGMA journal_size_limit=67108864")  # a large import leaves no large write-ahead log for ever
         return conn
 
     @property
@@ -78,6 +81,16 @@ class Database:
             with self._lock:
                 self._all.append(c)
         return c
+
+    def readable(self) -> bool:
+        """Reads from the file, and makes sure that it is still the one that was opened (a volume can go away)."""
+        self.conn.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()
+        try:
+            st = os.stat(self.path)
+        except OSError:
+            return False
+        self._file = self._file or (st.st_dev, st.st_ino)
+        return self._file == (st.st_dev, st.st_ino)
 
     def close(self) -> None:
         self._closed = True
