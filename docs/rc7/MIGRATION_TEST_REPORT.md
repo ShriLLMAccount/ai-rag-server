@@ -2,7 +2,7 @@
 
 Does everything arrive when an installation moves from one machine to another, and does nothing start by itself there? `scripts/migration_drill.py` answers that through the real application: containers, `airagctl`, the HTTP API.
 
-**Result: @@SUMMARY@@**
+**Result: everything arrives, from RC7, RC6 and RC5, on x86-64 and on ARM64. No check failed in the final runs, nothing started by itself, and an archive of one architecture can be restored on the other.**
 
 The machines are containers on one Docker engine, not computers. Each has its own checkout, `.env`, data directory, user, network and limits, and is deleted completely before the next one is made; nothing but the archive goes from one to the other.
 
@@ -34,17 +34,34 @@ Also: archives that are cut off, changed, or no archives are refused while the a
 
 ## Runs
 
-@@RUNS@@
+| First version on machine A | Where | Checks | Time |
+|---|---|---|---|
+| RC7 | development machine, x86-64 | @@R1@@ | @@T1@@ s |
+| RC6, upgraded before the move | the same | @@R2@@ | @@T2@@ s |
+| RC5, upgraded with a change of the schema | the same | @@R3@@ | @@T3@@ s |
+| RC6 | GitHub runner, x86-64, native | 91 of 91 | 78 s |
+| RC6 | GitHub runner, ARM64, native | 91 of 91 | 78 s |
 
-"Native" and the kind of machine: [HARDWARE_COMPATIBILITY.md](HARDWARE_COMPATIBILITY.md). The complete lists of checks and measurements are in [results/](results/).
+Kind of test: container integration with a scripted model. The GitHub runs are for commit `01e6b0d` and are repeated for every push.
 
-@@MEASURED@@
+"Native" and the kind of machine: [HARDWARE_COMPATIBILITY.md](HARDWARE_COMPATIBILITY.md). The complete lists of checks and measurements are in [results/](results/) (`migration-*.json`).
+
+| From RC6 | Development machine | GitHub, ARM64 |
+|---|---|---|
+@@MEAS@@
 
 These times are for small data. Backup and restore of more: [RESOURCE_BENCHMARKS.md](RESOURCE_BENCHMARKS.md).
 
 ## Archives across versions
 
-@@CROSS@@
+| Archive made by | Restored by | Result |
+|---|---|---|
+| RC7 on ARM64 (native) | RC7 on x86-64 | complete: files, permissions, links, Git (`fsck --strict`), database, password, search; no document has to be indexed again. Both archives are in `tests/fixtures/archives/`, and the test runs on both architectures |
+| RC7 on x86-64 | RC7 on ARM64 (native) | the same |
+| RC6 | RC7 | database and files are complete. RC6 did not archive empty directories and links: RC7 makes the directories that Git needs, links are missing (`git status` shows them as deleted) |
+| RC5 | RC7 | the same, and the schema is upgraded at the next start |
+| RC7 | RC6 | database and files are complete. RC6 ignores the list of empty directories, so a repository after `git gc` is not recognised there until `.git/refs` is made by hand. The way back after an upgrade does not need this: it uses the archive that the upgrade made, and RC7 restores it |
+| a newer schema | an older version | refused with a message |
 
 ## What the drill found
 

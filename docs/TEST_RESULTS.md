@@ -12,6 +12,29 @@ target laptop, a GPU, a TPU, or against a live inference provider.
 | Py3.11 container | `python:3.11-slim` (digest-pinned) inside the dev container and in CI; no git, no Docker inside. |
 | GitHub runner | `ubuntu-24.04` hosted runner, Python 3.12.3, Docker, non-root user `runner`. |
 
+## RC7 results (2026-12-27, branch `claude/relaxed-allen-nysc12`)
+
+In a development container (4 vCPU, 16 GB, Docker started inside it) and on GitHub's x86-64 and ARM64 runners. **Not run:** anything on the target laptop, any external provider, GPU or TPU, a notebook platform.
+
+| Run | Kind | Result |
+|---|---|---|
+| Python 3.13 without containers and browser | unit, integration, security, performance limits; development container | **@@N313@@** passed, 2 expected failures, 9 skipped |
+| Python 3.12 with the Docker sandbox | the same and containers; GitHub, x86-64 | 2,506 passed, 2 expected failures, 9 skipped |
+| Python 3.12 with the Docker sandbox | the same; GitHub, **ARM64, native** | 2,506 passed, 2 expected failures, 9 skipped |
+| Python 3.11 in a container without Git and Docker | GitHub | 2,438 passed, 2 expected failures, 60 skipped (they need Git, Docker, name spaces or `shellcheck`) |
+| Tests that start containers | development container | 21 passed |
+| Headless Chromium | browser: six walks, one of them the administration page on a desktop and a phone | 6 passed, here and on GitHub |
+| `scripts/migration_drill.py` from RC7, RC6 and RC5 | three machines as containers, scripted model | @@DRILLS@@ |
+| `scripts/upgrade_drill.py` from RC6 and RC5 | upgrades that fail, are killed or lose their connection | @@UPDRILLS@@ |
+| `scripts/stability.py` | hours of mixed work in containers | [rc7/STABILITY_TEST_REPORT.md](rc7/STABILITY_TEST_REPORT.md) |
+| RC6 against RC7 | performance in the development container, no model | [rc7/RESOURCE_BENCHMARKS.md](rc7/RESOURCE_BENCHMARKS.md) |
+| Application on a processor without AVX | **emulated** (QEMU, Nehalem) | preflight, index, search, backup work |
+| Smallest profile | container with 2 processors and 1.25 GB | 5,000 documents, 5 people, backup and restore: no process was killed, at most 131 MB used |
+| Defects of RC6: `test_defect_*` run on RC6; findings of the reviews run on the reviewed version | regression | all fail there, all pass now |
+| `ruff`, `shellcheck`, `secret_scan.py`, `build_notebooks.py --check`, `pip-audit` of the lock files, `systemd-analyze verify` | static | clean |
+
+Two tests in the repository are expected failures and nine are skipped for the reasons given for RC6 below.
+
 ## RC6 results (2026-12-26, branch `claude/practical-einstein-e6w4x2`)
 
 In a development container (4 vCPU, 16 GB, Docker started inside it) and on GitHub. **Not run:** anything on the target laptop, any external provider, GPU or TPU, a notebook platform.

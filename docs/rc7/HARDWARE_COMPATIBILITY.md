@@ -9,12 +9,12 @@ How something was tested is part of the result:
 
 | | x86-64 | ARM64 |
 |---|---|---|
-| Image is built from the locked packages | native (here and on GitHub) | @@ARM_BUILD@@ |
-| Installation with `airagctl`, start, backup, restart, removal | native (here and on GitHub) | @@ARM_CTL@@ |
-| Move over three machines with sandbox and coding agent | native (here and on GitHub) | @@ARM_DRILL@@ |
-| Test suite | native: Python 3.11, 3.12, 3.13 | @@ARM_SUITE@@ |
+| Image is built from the locked packages | native (here and on GitHub) | native (GitHub) |
+| Installation with `airagctl`, start, backup, restart, removal | native (here and on GitHub) | native (GitHub) |
+| Move over three machines with sandbox and coding agent | native (here and on GitHub) | native (GitHub): 91 of 91 checks, and 34 of 34 of the upgrade drill |
+| Test suite | native: Python 3.11, 3.12, 3.13 | native (GitHub), Python 3.12, with the Docker sandbox: 2,506 passed, 9 skipped, 2 expected failures |
 | Browser tests | native | not tested; the browser runs on another machine anyway |
-| Move between the architectures | @@ARM_MOVE@@ | |
+| Move between the architectures | an archive made on native ARM64 is restored completely | an archive made on x86-64 is restored completely (native) |
 | 32-bit ARM, RISC-V, macOS or Windows without a Linux VM | not supported | |
 
 ## Processor
@@ -22,7 +22,7 @@ How something was tested is part of the result:
 | | |
 |---|---|
 | Needed | x86-64 with SSE4.2 and POPCNT ("x86-64-v2", Intel since about 2009, AMD since about 2011), because the published NumPy packages need it; or any 64-bit ARM (ARMv8-A) |
-| AVX, AVX2 | not needed: NumPy chooses at run time. @@NOAVX@@ |
+| AVX, AVX2 | not needed: NumPy chooses at run time. Tested under QEMU with the processor of 2008 (`-cpu Nehalem`: SSE4.2, no AVX): preflight, account, 30 documents, index, hybrid search and a checked backup work (emulated) |
 | Without SSE4.2 | NumPy refuses to start. `preflight` says so |
 | GPU | not used |
 | Processors | 2 or more. With one it works, but indexing and answers wait for each other. `AIRAG_CPUS` may not be larger than what the machine has; `init` takes care of it |
@@ -39,7 +39,7 @@ A laptop from 2015 with a fourth- or fifth-generation Intel Core has AVX2 and is
 | 16 GB | standard | The first target. A small local model fits beside it |
 | less than 1.7 GB | | `preflight` refuses |
 
-What the application really used is in [RESOURCE_BENCHMARKS.md](RESOURCE_BENCHMARKS.md): @@MEM@@. The minimal profile was tested with a container limited to 2 processors and 2 GB: @@MINIMAL@@.
+What the application really used is in [RESOURCE_BENCHMARKS.md](RESOURCE_BENCHMARKS.md): @@MEM@@. The minimal profile was tested with 2 processors and 1.25 GB, which is what `init` gives on a machine with 2 GB: 5,000 documents were indexed in 16 s, a search took 82 ms, five people chatted at the same time, a file of 20 MB was uploaded, a backup and a restore were made. The application used 56 MB idle and at most 131 MB; nothing was killed for memory. This was a container with these limits, not a machine of that size.
 
 Not practical: a language model for coding in the memory of a 4 GB machine, the sandbox with less than 6 GB, 10,000 documents and more on an SD card.
 

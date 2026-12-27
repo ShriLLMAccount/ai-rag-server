@@ -1,6 +1,6 @@
 # RC7 at a glance
 
-**Now:** everything is implemented and reviewed; the last measurements and the long run are under way. After them only reports are left.
+**Now:** everything is implemented and reviewed; the last measurements and the long run are under way. After them only reports are left. A word between two pairs of `@` in a report is a place where a result of these measurements will stand.
 
 | | |
 |---|---|
