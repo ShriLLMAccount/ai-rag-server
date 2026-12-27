@@ -36,10 +36,10 @@ Also: archives that are cut off, changed, or no archives are refused while the a
 
 | First version on machine A | Where | Checks | Time |
 |---|---|---|---|
-| RC7 | development machine, x86-64 | @@R1@@ | @@T1@@ s |
-| RC6, upgraded before the move | the same | @@R2@@ | @@T2@@ s |
-| RC5, upgraded with a change of the schema | the same | @@R3@@ | @@T3@@ s |
-| RC6 | GitHub runner, x86-64, native | 91 of 91 | 78 s |
+| RC7 | development machine, x86-64 | 86 of 86 | 96 s |
+| RC6, upgraded before the move | the same | 91 of 91 | 111 s |
+| RC5, upgraded with a change of the schema | the same | 91 of 91 | 110 s |
+| RC6 | GitHub runner, x86-64, native | 91 of 91 | 79 s |
 | RC6 | GitHub runner, ARM64, native | 91 of 91 | 78 s |
 
 Kind of test: container integration with a scripted model. The GitHub runs are for commit `01e6b0d` and are repeated for every push.
@@ -48,7 +48,22 @@ Kind of test: container integration with a scripted model. The GitHub runs are f
 
 | From RC6 | Development machine | GitHub, ARM64 |
 |---|---|---|
-@@MEAS@@
+| data | 2.09 MB | 1.09 MB |
+| archive | 0.30 MB | 0.12 MB |
+| rows in the database | 1,049 | 513 |
+| files and directories | 206 | 118 |
+| upgrade from RC6 with its backup | 12.06 s | 7.18 s |
+| backup, with its check | 1.36 s | 0.85 s |
+| export with comparison of the checksum | 1.47 s | 0.73 s |
+| B: import and restore | 4.32 s | 2.72 s |
+| B: start until healthy | 3.54 s | 2.81 s |
+| B: index of all projects again, nothing changed | 0.01 s | 0 s |
+| B: index of one project from nothing | 0.06 s | 0.02 s |
+| C: import and restore | 4.28 s | 2.73 s |
+| C: start until healthy | 4.51 s | 3.15 s |
+| most memory of a container, file cache included | 94 MB | 95 MB |
+
+**The columns cannot be compared with each other:** the run on GitHub uses fewer documents (`--files 18` instead of 90), and on the development machine three drills ran at the same time.
 
 These times are for small data. Backup and restore of more: [RESOURCE_BENCHMARKS.md](RESOURCE_BENCHMARKS.md).
 

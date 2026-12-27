@@ -1,0 +1,199 @@
+{
+ "checks": [
+  {
+   "check": "invalid setting: the upgrade is refused and says so",
+   "ok": true
+  },
+  {
+   "check": "invalid setting: the old version runs on in the same container",
+   "ok": true
+  },
+  {
+   "check": "invalid setting: the data is as before",
+   "ok": true
+  },
+  {
+   "check": "full disk: the upgrade is refused and says so",
+   "ok": true
+  },
+  {
+   "check": "full disk: the old version runs on in the same container",
+   "ok": true
+  },
+  {
+   "check": "full disk: the data is as before",
+   "ok": true
+  },
+  {
+   "check": "broken version: the upgrade says that it was undone",
+   "ok": true
+  },
+  {
+   "check": "broken version: the old one runs again",
+   "ok": true
+  },
+  {
+   "check": "broken version: data and schema are as before",
+   "ok": true
+  },
+  {
+   "check": "upgrade: content is the same, schema is new",
+   "ok": true
+  },
+  {
+   "check": "killed after 0.5 s (before the first step), then upgrade: it runs, with all data",
+   "ok": true
+  },
+  {
+   "check": "      and the way back leads to the old version with all data",
+   "ok": true
+  },
+  {
+   "check": "killed after 1.5 s (trying the upgrade on a copy), then start: it runs, with all data",
+   "ok": true
+  },
+  {
+   "check": "killed after 2.5 s (trying the upgrade on a copy), then upgrade: it runs, with all data",
+   "ok": true
+  },
+  {
+   "check": "      and the way back leads to the old version with all data",
+   "ok": true
+  },
+  {
+   "check": "killed after 3.5 s (stopping the present version), then start: it runs, with all data",
+   "ok": true
+  },
+  {
+   "check": "killed after 4.5 s (backup and upgrade), then upgrade: it runs, with all data",
+   "ok": true
+  },
+  {
+   "check": "      and the way back leads to the old version with all data",
+   "ok": true
+  },
+  {
+   "check": "killed after 5.6 s (backup and upgrade), then start: it runs, with all data",
+   "ok": true
+  },
+  {
+   "check": "      and the way back leads to the old version with all data",
+   "ok": true
+  },
+  {
+   "check": "killed after 6.6 s (starting the new version), then upgrade: it runs, with all data",
+   "ok": true
+  },
+  {
+   "check": "      and the way back leads to the old version with all data",
+   "ok": true
+  },
+  {
+   "check": "killed after 7.6 s (starting the new version), then start: it runs, with all data",
+   "ok": true
+  },
+  {
+   "check": "      and the way back leads to the old version with all data",
+   "ok": true
+  },
+  {
+   "check": "killed after 8.6 s (starting the new version), then upgrade: it runs, with all data",
+   "ok": true
+  },
+  {
+   "check": "      and the way back leads to the old version with all data",
+   "ok": true
+  },
+  {
+   "check": "killed after 9.6 s (starting the new version), then start: it runs, with all data",
+   "ok": true
+  },
+  {
+   "check": "      and the way back leads to the old version with all data",
+   "ok": true
+  },
+  {
+   "check": "connection lost after 1.0 s: the upgrade is finished all the same",
+   "ok": true
+  },
+  {
+   "check": "connection lost after 3.0 s: the upgrade is finished all the same",
+   "ok": true
+  },
+  {
+   "check": "connection lost after 5.1 s: the upgrade is finished all the same",
+   "ok": true
+  },
+  {
+   "check": "connection lost after 7.1 s: the upgrade is finished all the same",
+   "ok": true
+  },
+  {
+   "check": "connection lost after 9.1 s: the upgrade is finished all the same",
+   "ok": true
+  },
+  {
+   "check": "rollback: the old version runs and the user can sign in",
+   "ok": true
+  },
+  {
+   "check": "rollback: the data from before the upgrade",
+   "ok": true
+  },
+  {
+   "check": "rollback: later work was moved aside, not deleted",
+   "ok": true
+  },
+  {
+   "check": "a second rollback is refused",
+   "ok": true
+  },
+  {
+   "check": "connection lost during the upgrade: it is finished all the same",
+   "ok": true
+  },
+  {
+   "check": "the same upgrade once more: nothing to do",
+   "ok": true
+  },
+  {
+   "check": "a rollback that was killed at the start of the old version is completed by a second one",
+   "ok": true
+  },
+  {
+   "check": "this airagctl backs up and restores the old version too",
+   "ok": true
+  },
+  {
+   "check": "and says what the old version cannot do",
+   "ok": true
+  },
+  {
+   "check": "nothing temporary is left",
+   "ok": true
+  }
+ ],
+ "measured": {
+  "a version that does not start: upgrade and return (s)": 13.87,
+  "upgrade without an interruption (s)": 10.11,
+  "killed at": [
+   "0.5 s: before the first step",
+   "1.5 s: trying the upgrade on a copy",
+   "2.5 s: trying the upgrade on a copy",
+   "3.5 s: stopping the present version",
+   "4.5 s: backup and upgrade",
+   "5.6 s: backup and upgrade",
+   "6.6 s: starting the new version",
+   "7.6 s: starting the new version",
+   "8.6 s: starting the new version",
+   "9.6 s: starting the new version"
+  ],
+  "interrupted upgrades that were continued": 3,
+  "rollback (s)": 6.66,
+  "upgrade while the connection drops (s)": 8.62
+ },
+ "old": "airag:rc5",
+ "new": "airag:rc7-git",
+ "where": "development container, x86-64, 4 processors; several drills ran at the same time",
+ "revision": "01e6b0d"
+}
