@@ -1,0 +1,144 @@
+{
+ "machine": "cloud development container, x86-64, 4 processors, 16 GB, Python 3.13; nothing else was running",
+ "versions": {
+  "rc6": "8ec0a6c",
+  "rc7": "a7dc3e7, application code as in 01e6b0d"
+ },
+ "order": "RC7 first, one round, each step once",
+ "rc6": [
+  {
+   "files": 1000,
+   "backup (s)": {
+    "median": 0.32,
+    "min": 0.32,
+    "max": 0.32
+   },
+   "backup, peak memory (MB)": 28.6,
+   "check of the backup (s)": {
+    "median": 0.2,
+    "min": 0.2,
+    "max": 0.2
+   },
+   "check of the backup, peak memory (MB)": 28.1,
+   "restore on a new machine (s)": {
+    "median": 0.2,
+    "min": 0.2,
+    "max": 0.2
+   },
+   "restore on a new machine, peak memory (MB)": 28.0,
+   "archive (MB)": 0.2
+  },
+  {
+   "files": 20000,
+   "backup (s)": {
+    "median": 3.57,
+    "min": 3.57,
+    "max": 3.57
+   },
+   "backup, peak memory (MB)": 59.4,
+   "check of the backup (s)": {
+    "median": 1.07,
+    "min": 1.07,
+    "max": 1.07
+   },
+   "check of the backup, peak memory (MB)": 52.1,
+   "restore on a new machine (s)": {
+    "median": 1.4,
+    "min": 1.4,
+    "max": 1.4
+   },
+   "restore on a new machine, peak memory (MB)": 51.4,
+   "archive (MB)": 4.2
+  },
+  {
+   "files": 100000,
+   "backup (s)": {
+    "median": 21.83,
+    "min": 21.83,
+    "max": 21.83
+   },
+   "backup, peak memory (MB)": 198.4,
+   "check of the backup (s)": {
+    "median": 4.12,
+    "min": 4.12,
+    "max": 4.12
+   },
+   "check of the backup, peak memory (MB)": 146.4,
+   "restore on a new machine (s)": {
+    "median": 8.0,
+    "min": 8.0,
+    "max": 8.0
+   },
+   "restore on a new machine, peak memory (MB)": 146.1,
+   "archive (MB)": 20.7
+  }
+ ],
+ "rc7": [
+  {
+   "files": 1000,
+   "backup (s)": {
+    "median": 0.36,
+    "min": 0.36,
+    "max": 0.36
+   },
+   "backup, peak memory (MB)": 30.9,
+   "check of the backup (s)": {
+    "median": 0.27,
+    "min": 0.27,
+    "max": 0.27
+   },
+   "check of the backup, peak memory (MB)": 28.4,
+   "restore on a new machine (s)": {
+    "median": 0.27,
+    "min": 0.27,
+    "max": 0.27
+   },
+   "restore on a new machine, peak memory (MB)": 29.1,
+   "archive (MB)": 0.3
+  },
+  {
+   "files": 20000,
+   "backup (s)": {
+    "median": 3.67,
+    "min": 3.67,
+    "max": 3.67
+   },
+   "backup, peak memory (MB)": 85.3,
+   "check of the backup (s)": {
+    "median": 1.23,
+    "min": 1.23,
+    "max": 1.23
+   },
+   "check of the backup, peak memory (MB)": 60.5,
+   "restore on a new machine (s)": {
+    "median": 2.14,
+    "min": 2.14,
+    "max": 2.14
+   },
+   "restore on a new machine, peak memory (MB)": 61.2,
+   "archive (MB)": 4.5
+  },
+  {
+   "files": 100000,
+   "backup (s)": {
+    "median": 17.92,
+    "min": 17.92,
+    "max": 17.92
+   },
+   "backup, peak memory (MB)": 317.1,
+   "check of the backup (s)": {
+    "median": 6.26,
+    "min": 6.26,
+    "max": 6.26
+   },
+   "check of the backup, peak memory (MB)": 207.9,
+   "restore on a new machine (s)": {
+    "median": 10.02,
+    "min": 10.02,
+    "max": 10.02
+   },
+   "restore on a new machine, peak memory (MB)": 207.9,
+   "archive (MB)": 22.3
+  }
+ ]
+}

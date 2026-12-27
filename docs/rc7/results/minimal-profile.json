@@ -1,0 +1,15 @@
+{
+ "where": "container with 2 processors and 1280 MB on the development container",
+ "start_s": 3.3,
+ "idle_mb": 56,
+ "index_5000_docs_s": 15.6,
+ "peak_index_mb": 75,
+ "search_ms_median": 71,
+ "25_answers_5_people_s": 9.4,
+ "backup_s": 3.0,
+ "restore_s": 6.9,
+ "peak_work_mb": 166,
+ "oom_kills": 0,
+ "limit": "1342177280",
+ "db_mb": 23
+}

@@ -39,7 +39,7 @@ A laptop from 2015 with a fourth- or fifth-generation Intel Core has AVX2 and is
 | 16 GB | standard | The first target. A small local model fits beside it |
 | less than 1.7 GB | | `preflight` refuses |
 
-What the application really used is in [RESOURCE_BENCHMARKS.md](RESOURCE_BENCHMARKS.md): @@MEM@@. The minimal profile was tested with 2 processors and 1.25 GB, which is what `init` gives on a machine with 2 GB: 5,000 documents were indexed in 16 s, a search took 82 ms, five people chatted at the same time, a file of 20 MB was uploaded, a backup and a restore were made. The application used 56 MB idle and at most 131 MB; nothing was killed for memory. This was a container with these limits, not a machine of that size.
+What the application really used is in [RESOURCE_BENCHMARKS.md](RESOURCE_BENCHMARKS.md): 78 MB when idle, 108 MB after work with 1,000 documents, 160 MB with 10,000. The minimal profile was tested with 2 processors and 1.25 GB, which is what `init` gives on a machine with 2 GB: 5,000 documents were indexed in 16 s, a search took 71 ms, five people chatted at the same time, a file of 20 MB was uploaded, a backup and a restore were made. The application used 56 MB idle and at most 166 MB; nothing was killed for memory. This was a container with these limits, not a machine of that size.
 
 Not practical: a language model for coding in the memory of a 4 GB machine, the sandbox with less than 6 GB, 10,000 documents and more on an SD card.
 
