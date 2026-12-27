@@ -177,7 +177,7 @@ class Host:
         sh("docker", "rm", "-f", f"{self.project}-model", ok=False)
         if self.dir.exists():
             self.compose("down", "--remove-orphans", "--timeout", "15", ok=False)
-        for name in (self.image, self.image + "-new", f"{self.project}:previous"):
+        for name in (self.image, *(f"airag-{what}:{self.project}" for what in ("new", "previous", "undone"))):
             sh("docker", "image", "rm", name, ok=False)
         shutil.rmtree(self.dir, ignore_errors=True)
         shutil.rmtree(self.data, ignore_errors=True)
@@ -511,7 +511,7 @@ def main() -> int:
         ids = timed("A: filling with synthetic data (s)", lambda: fill(a, args.files))
         if args.source_image:
             before = fingerprint(a)
-            sh("docker", "tag", args.image, a.image + "-new")
+            sh("docker", "tag", args.image, f"airag-new:{a.project}")
             timed("A: upgrade from the older version (s)", lambda: a.ctl("upgrade", "--no-build"))
             version = httpx.get(f"http://127.0.0.1:{a.port}/healthz", trust_env=False).json()["version"]
             print(f"      upgraded to {version}")
