@@ -104,7 +104,9 @@ def rehearse(settings: Settings) -> dict[str, Any]:
     out = {**st, "app_version": __version__, "database_bytes": size, "free_bytes": shutil.disk_usage(settings.data_dir).free}
     if st["state"] == "pending":
         datadir.check_space(settings.data_dir, 2 * size, "the rehearsal")
-        with tempfile.TemporaryDirectory(prefix=datadir.UPGRADE, dir=settings.data_dir) as tmp:
+        # The lock keeps the hourly clean-up of a running server away from the copy.
+        with datadir.operation(settings.data_dir, "rehearsal of an upgrade", wait_s=30), \
+                tempfile.TemporaryDirectory(prefix=datadir.UPGRADE, dir=settings.data_dir) as tmp:
             copy = Path(tmp) / "airag.db"
             conn = sqlite3.connect(settings.db_path, timeout=30, isolation_level=None)
             try:

@@ -281,7 +281,7 @@ def unknown_variables(env: dict[str, str] | None = None) -> list[str]:
     env = dict(os.environ) if env is None else env
     known = {"AIRAG_CONFIG", "AIRAG_STATIC_DIR", "AIRAG_BROKER_HOST", "AIRAG_BROKER_PORT",
              "AIRAG_HOST_DATA_DIR", "AIRAG_UI_PORT", "AIRAG_SANDBOX_BACKEND", "AIRAG_UID", "AIRAG_GID", "AIRAG_MEM_LIMIT",
-             "AIRAG_CPUS", "AIRAG_IMAGE"}  # from AIRAG_HOST_DATA_DIR on: compose.yaml
+             "AIRAG_CPUS", "AIRAG_IMAGE", "AIRAG_BUILD_CA"}  # from AIRAG_HOST_DATA_DIR on: compose.yaml and airagctl
 
     def walk(obj: Any, prefix: str) -> None:
         for f in dataclasses.fields(obj):

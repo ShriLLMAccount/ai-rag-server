@@ -330,6 +330,7 @@ def test_a_problem_report_has_no_names_in_it(tmp_path: Path, monkeypatch: pytest
     handler.setFormatter(JsonFormatter())
     handler.addFilter(RedactingFilter())
     for x in (log, foreign):
+        caplog.set_level(logging.INFO, x.name)  # whatever level an earlier test left behind
         x.addHandler(handler)
     try:
         log.warning("%s failed: %s", "backup", "cannot read data/workspaces/p_1/Kuendigung Mueller.docx: Permission denied")

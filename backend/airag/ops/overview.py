@@ -79,7 +79,7 @@ class Operations:
             try:
                 info = backup.verify_backup(s.backups_dir / name, scratch=s.tmp_dir)
             except backup.BackupError as exc:
-                backup.note_check(s, name, False, str(exc))
+                backup.note_failed_check(s, name, exc)
                 raise
             backup.note_check(s, name, True)
             return {"name": name, "restorable_here": info["restorable_here"], "problems": len(info["problems"])}

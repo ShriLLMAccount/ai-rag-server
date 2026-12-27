@@ -32,7 +32,7 @@ case "$*" in
     "compose version --short") echo 2.30.0 ;;
     "buildx version") [[ ! -e $STATE/no-buildx ]] ;;
     *"config -q") if [[ -e $STATE/config-error ]]; then cat "$STATE/config-error" >&2; exit 15; fi ;;
-    *"ps --all --quiet app"*) [[ -e $STATE/running ]] && echo c1; exit 0 ;;
+    *"ps --all --quiet app"*) [[ ! -e $STATE/config-error ]] || { cat "$STATE/config-error" >&2; exit 15; }; [[ -e $STATE/running ]] && echo c1; exit 0 ;;
     "inspect -f {{.State.Running}}"*) echo true ;;
     "inspect -f {{.RestartCount}}"*) echo 0 ;;
     "inspect -f {{.Image}}"*) cat "$STATE/running" ;;
@@ -317,6 +317,41 @@ def test_a_second_checkout_does_not_take_over_the_first(ctl: Machine, tmp_path: 
     assert ctl("stop").returncode == 0
 
 
+def test_an_installation_that_was_started_through_a_link_is_the_same_one(ctl: Machine, tmp_path: Path) -> None:
+    ctl.ready(tmp_path)
+    link = tmp_path / "link"
+    link.symlink_to(ctl.dir)
+    (ctl.state / "running").write_text("sha:one\n")
+    (ctl.state / "working_dir").write_text(f"{link}\n")  # what "docker compose up" notes when it is called there
+    r = ctl("stop")
+    assert r.returncode == 0, r.stderr
+
+
+@pytest.mark.parametrize("cmd", ["start", "stop", "restart", "status", "backup", "check-config", "upgrade"])
+def test_a_mistake_in_the_configuration_is_always_said(ctl: Machine, tmp_path: Path, cmd: str) -> None:
+    ctl.ready(tmp_path)
+    (ctl.state / "config-error").write_text('failed to read .env: line 7: unterminated quoted value "SECRET\n')
+    r = ctl("--yes", cmd)
+    assert r.returncode == 1 and "line 7" in r.stderr and "SECRET" not in r.stdout + r.stderr, (r.stdout, r.stderr)
+
+
+def test_little_space_does_not_keep_the_application_from_starting(ctl: Machine, tmp_path: Path) -> None:
+    ctl.ready(tmp_path)
+    (ctl.bin / "df").write_text("#!/bin/sh\necho 'Filesystem 1024-blocks Used Available Capacity Mounted on'\necho 'x 1000000 700000 296960 71% /'\n")
+    (ctl.bin / "df").chmod(0o755)
+    (ctl.state / "running").write_text("sha:one\n")  # it holds its ports itself
+    srv = ctl.answer()
+    try:
+        for cmd in ("start", "restart"):
+            r = ctl(cmd)
+            assert r.returncode == 0 and "290 MB free" in r.stdout + r.stderr and any(" up " in c for c in ctl.calls), (cmd, r.stdout, r.stderr)
+    finally:
+        srv.shutdown()
+    ctl.set_image("airag-new:airag", "sha:two")
+    r = ctl("--yes", "upgrade", "--no-build")
+    assert r.returncode == 1 and "290 MB free" in r.stderr and "nothing was changed" in r.stderr  # this needs the space
+
+
 def test_a_docker_without_buildx_is_found_before_the_build(ctl: Machine, tmp_path: Path) -> None:
     (ctl.state / "no-buildx").touch()
     r = ctl("preflight")
@@ -380,12 +415,30 @@ def test_an_upgrade_survives_the_loss_of_the_connection(ctl: Machine, tmp_path: 
         srv.shutdown()
 
 
+def test_an_upgrade_goes_on_when_nobody_reads_what_it_says(ctl: Machine, tmp_path: Path) -> None:
+    """``ssh machine ./airagctl --yes upgrade``: without a terminal there is no signal when the connection drops, only a closed pipe."""
+    ctl.ready(tmp_path)
+    (ctl.state / "running").write_text("sha:one\n")
+    ctl.set_image("airag-new:airag", "sha:two")
+    srv = ctl.answer()
+    try:
+        p = subprocess.Popen([str(ctl.dir / "airagctl"), "--yes", "upgrade", "--no-build"], env={**ctl.env, "SLOW": "1"},
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        assert p.stdout is not None and p.stdout.readline()
+        p.stdout.close()
+        assert p.wait(timeout=60) == 0 and (ctl.state / "running").read_text() == "sha:two\n"
+        assert "Upgraded" in (ctl.dir / ".airagctl" / "last.log").read_text()
+    finally:
+        srv.shutdown()
+
+
 def test_the_data_of_before_a_restore_is_not_deleted_without_a_question(ctl: Machine, tmp_path: Path) -> None:
     ctl.ready(tmp_path)
     r = ctl("cleanup", "--previous-data")
     assert r.returncode == 1 and "--yes" in r.stderr and not any("cleanup" in c for c in ctl.calls)
 
 
+@pytest.mark.skipif(shutil.which("shellcheck") is None, reason="shellcheck is not installed; CI runs it in the lint job in any case")
 def test_shellcheck() -> None:
     r = subprocess.run(["shellcheck", str(ROOT / "airagctl")], capture_output=True, text=True, check=False)
     assert r.returncode == 0, r.stdout

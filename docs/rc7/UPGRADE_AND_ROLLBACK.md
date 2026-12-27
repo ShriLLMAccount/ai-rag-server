@@ -32,12 +32,13 @@ The database that is in use is never migrated in place, so an interruption at an
 **Checking out the old commit does not undo a migration.** An older version refuses a newer database, and that is right. The way back is the backup that the upgrade made:
 
 * Same schema (RC6 ↔ RC7): only the image is exchanged. Nothing is lost.
-* Changed schema (RC5 → RC7): the image is exchanged **and** the backup from before the upgrade is restored. What was done since the upgrade is moved into `pre-restore-<time>/` and is not visible in the old version. Everybody signs in again.
+* Changed schema (RC5 → RC7): the image is exchanged **and** the backup from before the upgrade is restored. What was done since the upgrade is moved into `pre-restore-<time>/` and is not visible in the old version. Everybody signs in again. RC5 does not know that its data was restored: agent runs that were under way when the backup was made go on by themselves, and may
+  repeat a request or a command in the sandbox that RC7 has already made. Cancel or pause them before the upgrade if that matters.
 
 `rollback` can be used until the next upgrade: only one previous image is kept.
 
 After a rollback to RC6 or older the checkout still has the new files, and that is useful: `airagctl` exists since RC7. Until the next upgrade it can start, stop, make, check and restore backups with the old version, and it says
-what the old version cannot do. The daily `prune` does not work in that time.
+what the old version cannot do. The daily `prune` does not work in that time; the daily backup does, so look at the space.
 
 **An older version from its own checkout** (only if the image is gone) is built and used with Docker Compose, because it has no `airagctl`:
 

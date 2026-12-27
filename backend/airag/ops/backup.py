@@ -36,6 +36,7 @@ import tarfile
 import tempfile
 import time
 import zlib
+from collections.abc import Iterator
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -71,6 +72,10 @@ _LOCAL_SETTINGS = frozenset({"data_dir", "host", "worker_host", "public_base_url
 
 class BackupError(DataDirError):
     pass
+
+
+class NotEnoughSpace(BackupError):
+    """This machine is the problem, not the archive."""
 
 
 class _Changed(BackupError):
@@ -498,6 +503,12 @@ def note_check(settings: Settings, name: str, ok: bool, error: str = "") -> None
     datadir.note_state(settings.data_dir, checks=kept | {name: {"at": time.time(), "ok": ok} | ({"error": error[:300]} if error else {})})
 
 
+def note_failed_check(settings: Settings, name: str, exc: BackupError) -> None:
+    """A check that had no space to work in says nothing about the backup."""
+    if not isinstance(exc, NotEnoughSpace):
+        note_check(settings, name, False, str(exc))
+
+
 def import_backup(settings: Settings, source: Any, name: str) -> dict[str, Any]:
     """Copy an archive from a stream into the directory of backups. It gets its name only when it has passed the check, and
     never the name of another one."""
@@ -604,14 +615,36 @@ class _Unpacker:
 
     def file(self, name: str, size: int, executable: bool) -> Any:
         if size > self.left:
-            raise BackupError("not enough free space to unpack this backup; nothing was changed")
+            raise NotEnoughSpace("not enough free space to unpack this backup; nothing was changed")
         self.left -= size
         self.directory(str(PurePosixPath(name).parent))
         fd = os.open(self.base / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o700 if executable else 0o600)
         return os.fdopen(fd, "wb")
 
 
-def _read_archive(archive: Path, unpack: _Unpacker, everything: bool) -> tuple[dict[str, Any], int]:
+class _Nowhere:
+    """For a check that needs no space."""
+
+    def file(self, name: str, size: int, executable: bool) -> Any:
+        return open(os.devnull, "wb")
+
+
+@contextlib.contextmanager
+def _said_plainly() -> Iterator[None]:
+    """What can go wrong while an archive is read, as a ``BackupError``."""
+    try:
+        yield
+    except (tarfile.TarError, gzip.BadGzipFile, EOFError, zlib.error) as exc:
+        raise BackupError(f"cannot open archive: it is damaged, incomplete or not a backup ({exc})") from exc
+    except sqlite3.Error as exc:
+        raise BackupError(f"the database in the archive cannot be read: {exc}") from exc
+    except OSError as exc:
+        if exc.errno == errno.ENOSPC:
+            raise NotEnoughSpace("cannot read the archive: not enough free space to unpack it") from exc
+        raise BackupError(f"cannot read the archive: {exc.strerror or exc}") from exc
+
+
+def _read_archive(archive: Path, unpack: _Unpacker | _Nowhere, everything: bool) -> tuple[dict[str, Any], int]:
     """One pass through the archive. Returns the manifest, after comparing every member with it, and the total size."""
     seen: dict[str, tuple[int, str]] = {}
     manifest: dict[str, Any] | None = None
@@ -670,26 +703,18 @@ def verify_backup(archive: Path, *, scratch: Path | None = None, _extract_to: Pa
     if not archive.is_file():
         raise BackupError(f"{archive} is not a file")
     places = [p for p in (_extract_to, archive.parent, scratch) if p is not None and p.is_dir() and os.access(p, os.W_OK)]
-    try:
-        with tempfile.TemporaryDirectory(prefix=".airag-verify-", dir=places[0] if places else None) as tmp:
-            base = _extract_to or Path(tmp)
-            manifest, total = _read_archive(archive, _Unpacker(base), everything=_extract_to is not None)
-            db_file = base / DB_MEMBER
-            integrity = _integrity(db_file)
-            if integrity != "ok":
-                raise BackupError(f"database in archive failed integrity check: {integrity}")
-            versions = _schema_versions(db_file)
-            if not versions:
-                raise BackupError("database in archive has no schema migrations table")
-            have = {f["path"] for f in manifest["files"]}
-            lost = [i for n, i in _uploads_in(db_file).items() if f"data/uploads/{n}" not in have]
-    except (tarfile.TarError, gzip.BadGzipFile, EOFError, zlib.error) as exc:
-        raise BackupError(f"cannot open archive: it is damaged, incomplete or not a backup ({exc})") from exc
-    except sqlite3.Error as exc:
-        raise BackupError(f"the database in the archive cannot be read: {exc}") from exc
-    except OSError as exc:
-        why = "not enough free space to unpack it" if exc.errno == errno.ENOSPC else (exc.strerror or str(exc))
-        raise BackupError(f"cannot read the archive: {why}") from exc
+    with _said_plainly(), tempfile.TemporaryDirectory(prefix=".airag-verify-", dir=places[0] if places else None) as tmp:
+        base = _extract_to or Path(tmp)
+        manifest, total = _read_archive(archive, _Unpacker(base), everything=_extract_to is not None)
+        db_file = base / DB_MEMBER
+        integrity = _integrity(db_file)
+        if integrity != "ok":
+            raise BackupError(f"database in archive failed integrity check: {integrity}")
+        versions = _schema_versions(db_file)
+        if not versions:
+            raise BackupError("database in archive has no schema migrations table")
+        have = {f["path"] for f in manifest["files"]}
+        lost = [i for n, i in _uploads_in(db_file).items() if f"data/uploads/{n}" not in have]
     newest = newest_schema()
     consistency = manifest.get("consistency") if isinstance(manifest.get("consistency"), dict) else {}
     return {
@@ -716,12 +741,6 @@ def _finish_tree(staging: Path, manifest: dict[str, Any]) -> list[str]:
     """Empty directories, links and times: what tar members do not carry."""
     skipped: list[str] = []
     made: list[tuple[str, Path]] = []
-    if "dirs" not in manifest:  # Before 0.1.0rc7 empty directories were left out, and without these two Git does not recognise a repository.
-        names = {f["path"] for f in manifest["files"]}
-        for git in (n.removesuffix("/HEAD") for n in names if n.endswith("/HEAD") and "/.git/" in n):
-            if f"{git}/config" in names:
-                for d in ("objects", "refs"):
-                    (staging / git / d).mkdir(parents=True, exist_ok=True)
     if "dirs" not in manifest:  # Before 0.1.0rc7 empty directories were left out, and without these two Git does not recognise a repository.
         names = {f["path"] for f in manifest["files"]}
         for git in (n.removesuffix("/HEAD") for n in names if n.endswith("/HEAD") and "/.git/" in n):
@@ -903,25 +922,48 @@ def list_backups(directory: Path) -> list[dict[str, Any]]:
     return sorted(found, key=lambda b: (b["created_at_utc"], b["mtime"], b["name"]), reverse=True)
 
 
+def _lacks_files(settings: Settings, name: str) -> bool:
+    """Whether an archive, which has to be undamaged, was made without files that the database knows."""
+    archive = settings.backups_dir / name
+    try:
+        with _said_plainly():
+            manifest, _ = _read_archive(archive, _Nowhere(), everything=False)
+        missing = manifest.get("missing")
+        if not isinstance(missing, int):  # made before 0.1.0rc7: only the database in it can tell
+            missing = verify_backup(archive, scratch=settings.tmp_dir)["missing"]
+    except BackupError as exc:
+        note_failed_check(settings, name, exc)
+        raise
+    return bool(missing)
+
+
 def prune_backups(settings: Settings, keep: int, *, before_upgrade: bool = False, dry_run: bool = False) -> dict[str, Any]:
     """Delete all but the newest ``keep`` backups, and as many of those without workspaces.
 
-    Backups made before an upgrade are only deleted when they are asked for: with ``before_upgrade``, and then nothing else. If the newest one lacks files that the database knows, the newest
-    one that has everything is kept as well: it may be the only copy of what was lost since.
+    Backups made before an upgrade are only deleted when they are asked for: with ``before_upgrade``, and then nothing else.
+    If the newest one lacks files that the database knows, the newest one that has everything is kept as well: it may be the
+    only copy of what was lost since. The checks need no space, because a full disk is the reason to come here.
     """
     if keep < 1:
         raise BackupError("at least one backup has to be kept")
     with datadir.operation(settings.data_dir, "prune backups"):
-        full, slim = ([b for b in list_backups(settings.backups_dir) if b["kind"] == k] for k in (("before-upgrade", "") if before_upgrade else ("backup", "without-workspaces")))
+        kinds = ("before-upgrade", "") if before_upgrade else ("backup", "without-workspaces")
+        full, slim = ([b for b in list_backups(settings.backups_dir) if b["kind"] == k] for k in kinds)
         old, complete = full[keep:], None
         if old:
-            check = lambda b: verify_backup(settings.backups_dir / b["name"], scratch=settings.tmp_dir)  # noqa: E731
-            if check(full[0])["missing"]:  # if it is damaged, this ends here: the rest may be the only good ones
-                for b in full[1:]:
-                    with contextlib.suppress(BackupError):
-                        if not check(b)["missing"]:
-                            complete = b
-                            break
+            try:
+                lacking = _lacks_files(settings, full[0]["name"])
+            except NotEnoughSpace as exc:
+                raise NotEnoughSpace(f"{full[0]['name']} was made by an older version and has to be unpacked for its check, but there is not"
+                                     " enough free space. Nothing was deleted. Move or delete an old backup yourself, then try again") from exc
+            except BackupError as exc:
+                raise BackupError(f"the newest backup, {full[0]['name']}, is damaged ({exc}). Nothing was deleted, because an older one may be"
+                                  " the only good one. Make a new backup, or delete the damaged file, then try again") from exc
+            for b in full[1:] if lacking else ():
+                with contextlib.suppress(BackupError):
+                    if not _lacks_files(settings, b["name"]):
+                        complete = b
+                        break
         old = [b for b in old if b is not complete] + slim[keep:]
         if not dry_run:
             for b in old:

@@ -74,3 +74,23 @@ version, and the 11 that begin with `test_defect_` fail on RC6 too.
 | The sandbox broker gets all variables of `.env` | Not changed: [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md), 22 |
 
 Found while the corrections were tested: Git repositories in archives that **RC6** made can be unusable after a restore, because these archives lack empty directories. RC7 makes the ones that Git needs when it restores such an archive.
+
+## 2026-12-27: seventh review, of the corrected version
+
+A new reviewer looked for regressions in the corrections, at commit `9534004`: verdict "not yet", with six findings that had to be corrected first. None destroyed data; four were in code that was written after the six reviews. All are
+corrected. `test_rc7_last_review.py` and new tests in `test_rc7_airagctl.py` hold them; they failed before (16 of 16).
+
+| Finding | Now |
+|---|---|
+| In the timer, a `prune` that failed (damaged newest backup, full disk, after a return to RC6) stopped the daily backup, every day | The backup is made in any case; `prune` names the damaged archive, and the page shows it |
+| `prune` needed free space, on the full disk that it should help with | It reads the archives without unpacking anything |
+| `ssh machine ./airagctl --yes upgrade` without a terminal stopped half way when the connection dropped: nobody read the pipe | It goes on; the log is complete |
+| A mistake in `.env` made most commands end without a word | They name the line, never its content |
+| `start` refused with less than 1 GB free, also when the space was taken by data that one wanted to look at | A warning; `upgrade` still refuses |
+| An installation that was started through a symbolic link was taken for somebody else's | It is the same directory |
+| The hourly clean-up could delete the copy of an `upgrade --dry-run` that was running | The rehearsal holds the lock |
+| After a return to RC5, unfinished runs do not wait, although the restore said so | Said correctly: [UPGRADE_AND_ROLLBACK.md](UPGRADE_AND_ROLLBACK.md) |
+
+Also found meanwhile: a check that had no room to unpack an archive marked it as damaged. A browser test waited for something that is only on another tab, and three tests depended on the machine (GitHub showed that).
+
+A small synthetic archive from x86-64 and one from ARM64 are in `tests/fixtures/archives/`; `test_rc7_archives.py` restores both wherever the tests run.

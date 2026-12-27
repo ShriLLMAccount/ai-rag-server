@@ -116,6 +116,6 @@ def hold(db: Database) -> dict[str, int] | None:
             "UPDATE workflow_runs SET status='paused', error=?, updated_at=? WHERE status IN ('pending','running')", (why, now())).rowcount
         c.execute("DELETE FROM settings WHERE key=?", (MARK,))
         audit(db, "system", "restore.first_start", "backup", str(mark.get("archive", "")), created_at_utc=mark.get("created_at_utc"), **held)
-    log.warning("first start after a restore: %d agent run(s) and %d workflow run(s) wait for you; all sessions and worker tokens were removed",
+    log.warning("first start after a restore: %d agent run(s) and %d workflow run(s) wait for you; sessions and worker tokens are not part of a backup",
                 held["agent_runs"], held["workflow_runs"])
     return held

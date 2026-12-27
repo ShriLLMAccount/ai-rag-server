@@ -203,7 +203,7 @@ def test_a_server_does_not_start_on_a_read_only_disk(tmp_path: Path) -> None:
     small.mkdir()
     (tmp_path / "password").write_text(TEST_PASSWORD)
     script = f"mount -t tmpfs -o size=20m small {small} && mkdir {small}/data && " + '"$@" user create --admin alice --password-stdin < "$PASSWORD" && '
-    script += f'mount -o remount,ro {small} && "$@" serve; echo "code $?"; "$@" preflight; echo "code $?"'
+    script += f'mount -o remount,bind,ro {small} && "$@" serve; echo "code $?"; "$@" preflight; echo "code $?"'
     r = subprocess.run(["unshare", "-rm", "sh", "-c", script, "sh", *CLI], env=env_for(small / "data", PASSWORD=str(tmp_path / "password")), capture_output=True,
                        text=True, check=False, timeout=60)
     assert r.stdout.count("code 1") == 2 and "read-only" in r.stderr and "Traceback" not in r.stdout + r.stderr, r.stdout + r.stderr

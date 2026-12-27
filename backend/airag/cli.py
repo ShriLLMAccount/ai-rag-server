@@ -322,7 +322,7 @@ def cmd_backup(args: argparse.Namespace) -> int:
             info = backup.verify_backup(archive, scratch=scratch)
         except backup.BackupError as exc:
             if ours and archive.is_file():
-                backup.note_check(s, archive.name, False, str(exc))
+                backup.note_failed_check(s, archive.name, exc)
             raise
         if ours:
             backup.note_check(s, archive.name, True)
@@ -357,7 +357,7 @@ def cmd_backup(args: argparse.Namespace) -> int:
             print("  the configuration is not part of a backup. Settings that differed from the defaults: "
                   + checks.command("verify NAME", "backup verify ARCHIVE"))
         print("  accounts, passwords and the permissions of providers are those of the backup too")
-        print("  everybody has to sign in again, workers need new tokens, and unfinished runs wait until you continue them")
+        print("  everybody has to sign in again, workers need new tokens, and unfinished runs wait until you continue them (in 0.1.0rc7 or newer)")
     elif args.backup_cmd == "undo-restore":
         info = backup.undo_restore(s.data_dir, args.name or "", dry_run=args.dry_run)
         if args.dry_run:
@@ -476,7 +476,7 @@ def build_parser() -> argparse.ArgumentParser:
     bc.add_argument("--output")
     bc.add_argument("--no-workspaces", action="store_true")
     bc.add_argument("--json", action="store_true")
-    bc.add_argument("--before-upgrade", action="store_true", help="give it the name of a backup that prune never deletes")
+    bc.add_argument("--before-upgrade", action="store_true", help="give it the name of a backup that prune deletes only when it is asked to (prune --before-upgrade)")
     bs.add_parser("list").add_argument("--json", action="store_true")
     bv = bs.add_parser("verify")
     bv.add_argument("archive")

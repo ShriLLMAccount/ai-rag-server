@@ -29,11 +29,11 @@ run() {
 from_caller() { if [[ $1 == /* ]]; then printf '%s' "$1"; else printf '%s/%s' "${CALLER%/}" "$1"; fi; }
 
 # For what must not stop half way when the connection to the machine drops: the signal is ignored, also by the commands that are
-# started from here, and everything that is said is in a file as well, because the terminal may be gone.
+# started from here, and everything that is said is in a file as well, because the terminal, or the pipe of ssh, may be gone.
 keep_going() {
     mkdir -p "$RECORD"
     trap '' HUP
-    exec > >(trap '' INT TERM; exec tee "$RECORD/last.log") 2>&1
+    exec > >(trap '' INT TERM PIPE; exec tee "$RECORD/last.log") 2>&1  # PIPE: tee goes on writing the file when nobody reads
     LOGGER=$!
     trap 'interrupted' INT TERM
 }
@@ -104,14 +104,14 @@ need_docker() {
     docker info >/dev/null 2>&1 || die "the Docker daemon does not answer. Is it running (systemctl status docker), and may this user use it (group docker)?"
     # Compose finds containers by the name of the project. In a second checkout with the same name it would replace those of the first.
     local id at
-    id=$(container)
+    id=$(container) || die "compose.yaml and .env: $(compose_problem && printf 'docker compose ps does not work. Try it yourself in %s' "$HERE")"
     [[ -n $id ]] || return 0
     at=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$id" 2>/dev/null) || return 0
-    if [[ -n $at && $at != "$HERE" && -e $at/compose.yaml ]]; then
+    if [[ -n $at && ! $at -ef $HERE && -e $at/compose.yaml ]]; then  # -ef: the same directory, perhaps through a link
         die "the containers of the project \"$(project)\" belong to the installation in $at. For a second installation set COMPOSE_PROJECT_NAME, AIRAG_IMAGE and other ports in $HERE/.env"
     fi
 }
-container() { compose ps --all --quiet app 2>/dev/null | head -n 1; }
+container() { compose ps --all --quiet app 2>/dev/null | sed -n 1p; }
 running() { local id; id=$(container) && [[ -n $id && $(docker inspect -f '{{.State.Running}}' "$id" 2>/dev/null) == true ]]; }
 have_image() { docker image inspect "$1" >/dev/null 2>&1; }
 need_image() { have_image "$(image)" || die "the image $(image) is not there yet. Run: ./airagctl build"; }
@@ -430,10 +430,12 @@ cmd_create_admin() {
 }
 
 # -- operation -------------------------------------------------------------------------------------------------------
+# Little space is no reason to stay away: what takes it may be something to look at in the application before it is deleted.
 must_fit() {
     FAILED=0
     check_configuration >"$TMPDIR_OWN/check" || true
-    if ((FAILED)); then grep '^fail' "$TMPDIR_OWN/check" >&2; die "$1"; fi
+    sed -n 's/^fail  disk:/warn  disk:/p' "$TMPDIR_OWN/check" >&2
+    if grep '^fail' "$TMPDIR_OWN/check" | grep -v '^fail  disk:' >&2; then die "$1"; fi
 }
 cmd_start() {
     need_env; need_docker; need_image
