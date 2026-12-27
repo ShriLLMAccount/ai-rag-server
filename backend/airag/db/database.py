@@ -48,7 +48,7 @@ class Database:
         self.path = str(path)
         self.timeout_s = timeout_s
         self._local = threading.local()
-        self._all: list[sqlite3.Connection] = []
+        self._all: list[tuple[threading.Thread, sqlite3.Connection]] = []
         self._lock = threading.Lock()
         self._closed = False
         self._file: tuple[int, int] | None = None
@@ -63,7 +63,7 @@ class Database:
         )
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA synchronous=NORMAL")
+        conn.execute("PRAGMA synchronous=FULL")  # what was confirmed, above all an approval that was used, survives a power cut
         conn.execute("PRAGMA foreign_keys=ON")
         conn.execute(f"PRAGMA busy_timeout={int(self.timeout_s * 1000)}")
         conn.execute("PRAGMA temp_store=MEMORY")
@@ -79,7 +79,13 @@ class Database:
             c = self._connect()
             self._local.conn = c
             with self._lock:
-                self._all.append(c)
+                # The web framework ends idle threads and starts new ones. The connections of ended ones are of use to nobody,
+                # and each holds open files.
+                ended = [old for t, old in self._all if not t.is_alive()]
+                self._all = [(t, old) for t, old in self._all if t.is_alive()] + [(threading.current_thread(), c)]
+            for old in ended:
+                with contextlib.suppress(sqlite3.Error):
+                    old.close()
         return c
 
     def readable(self) -> bool:
@@ -95,7 +101,7 @@ class Database:
     def close(self) -> None:
         self._closed = True
         with self._lock:
-            for c in self._all:
+            for _, c in self._all:
                 with contextlib.suppress(Exception):
                     c.close()
             self._all.clear()
@@ -103,8 +109,21 @@ class Database:
 
     # -- transactions ------------------------------------------------------
     @contextlib.contextmanager
-    def tx(self) -> Iterator[sqlite3.Connection]:
-        """Write transaction (BEGIN IMMEDIATE). Nested use joins the outer one."""
+    def impatient(self, wait_s: float = 0.25) -> Iterator[None]:
+        """For writes on the event loop that can be left out this time: they do not wait long for another writer."""
+        c = self.conn
+        c.execute(f"PRAGMA busy_timeout={int(wait_s * 1000)}")
+        try:
+            yield
+        finally:
+            c.execute(f"PRAGMA busy_timeout={int(self.timeout_s * 1000)}")
+
+    @contextlib.contextmanager
+    def tx(self, *, relaxed: bool = False) -> Iterator[sqlite3.Connection]:
+        """Write transaction (BEGIN IMMEDIATE). Nested use joins the outer one.
+
+        ``relaxed``: for many small transactions with data that can be computed again. A power cut may undo the last ones.
+        """
         c = self.conn
         depth = getattr(self._local, "depth", 0)
         if depth > 0:
@@ -114,18 +133,28 @@ class Database:
             finally:
                 self._local.depth -= 1
             return
-        c.execute("BEGIN IMMEDIATE")
-        self._local.depth = 1
+        if relaxed:
+            c.execute("PRAGMA synchronous=NORMAL")
         try:
-            yield c
-        except BaseException:
+            c.execute("BEGIN IMMEDIATE")
+            self._local.depth = 1
+            try:
+                yield c
+            except BaseException:
+                self._local.depth = 0
+                with contextlib.suppress(Exception):
+                    c.execute("ROLLBACK")
+                raise
             self._local.depth = 0
-            with contextlib.suppress(Exception):
-                c.execute("ROLLBACK")
-            raise
-        else:
-            self._local.depth = 0
-            c.execute("COMMIT")
+            try:
+                c.execute("COMMIT")
+            except BaseException:
+                with contextlib.suppress(Exception):  # otherwise the next transaction of this thread could not begin
+                    c.execute("ROLLBACK")
+                raise
+        finally:
+            if relaxed:
+                c.execute("PRAGMA synchronous=FULL")
 
     # -- helpers -----------------------------------------------------------
     def execute(self, sql: str, params: Any = ()) -> sqlite3.Cursor:

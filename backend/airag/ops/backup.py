@@ -18,6 +18,7 @@ It can be interrupted at any moment: before the note, nothing has changed; after
 
 from __future__ import annotations
 
+import calendar
 import contextlib
 import dataclasses
 import errno
@@ -56,7 +57,11 @@ RESTORABLE_DIRS = frozenset({"uploads", "patch-backups", "workspaces"})
 RESERVE_BYTES = 100 * 1024 * 1024  # stays free on the disk
 RETRY_FOR_S = 120.0
 NAME = "airag-backup"
-_ARCHIVE = re.compile(r"airag-(?:backup|before-upgrade)-(\d{8}T\d{6}Z)(?:-\d+)?\.tar\.gz")
+WITHOUT = "airag-backup-without-workspaces"  # the name says it, because such a backup cannot bring back the files of projects
+_ARCHIVE = re.compile(r"(airag-backup|airag-backup-without-workspaces|airag-before-upgrade)-(\d{8}T\d{6}Z)(?:-\d+)?\.tar\.gz")
+_KIND = {NAME: "backup", WITHOUT: "without-workspaces", "airag-before-upgrade": "before-upgrade"}
+_IMPORTABLE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,150}\.tar\.gz")
+MAX_HEADER_BYTES = 1024 * 1024  # of one member: a long name, not a way to fill the memory
 _UPLOAD = re.compile(r"f_[0-9a-f]{32}\.bin")
 # Addresses and paths of one machine: only their names go into a backup.
 _LOCAL_SETTINGS = frozenset({"data_dir", "host", "worker_host", "public_base_url", "trusted_proxies", "allowed_origins",
@@ -209,7 +214,11 @@ class _Tree:
         self.dirs: list[str] = []
         self.links: dict[str, str] = {}
         self.special: list[str] = []
-        if not base.is_dir() or base.is_symlink():
+        if base.is_symlink():  # the whole directory may lie on another disk; links below it are kept as links
+            if not base.is_dir():
+                raise BackupError(f"{base} is a link to {os.readlink(base)}, which is not there. Is a disk not mounted?")
+            base = base.resolve()
+        if not base.is_dir():
             return
 
         def failed(exc: OSError) -> None:
@@ -219,11 +228,13 @@ class _Tree:
         for root, dirs, files in os.walk(base, followlinks=False, onerror=failed):
             here = arc if root == str(base) else f"{arc}/{Path(root).relative_to(base).as_posix()}"
             real = sorted(d for d in dirs if not os.path.islink(os.path.join(root, d)))
+            holds_files = False
             for name in sorted({*files, *dirs} - set(real)):
                 p = Path(root) / name
                 try:
                     st = p.lstat()
                     if stat.S_ISREG(st.st_mode):
+                        holds_files = True
                         self.files[f"{here}/{name}"] = p, (st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_ino)
                     elif stat.S_ISLNK(st.st_mode):
                         self.links[f"{here}/{name}"] = os.readlink(p)
@@ -231,7 +242,7 @@ class _Tree:
                         self.special.append(f"{here}/{name}")
                 except FileNotFoundError:
                     continue
-            if not real and not files and here != arc and len(dirs) == len(real):
+            if not real and not holds_files and here != arc:  # nothing else would make it again, also if it holds links
                 self.dirs.append(here)
             dirs[:] = real
 
@@ -289,6 +300,18 @@ def _link_stays_inside(arc: str, target: str) -> bool:
     return tuple(end[:3]) == parts[:3]
 
 
+def _projects(db_file: Path) -> set[str]:
+    """Projects of users. Each has a directory from the moment it is made."""
+    conn = _readonly(db_file)
+    try:
+        kind = "kind" in {r[1] for r in conn.execute("PRAGMA table_info(projects)")}
+        return {r[0] for r in conn.execute("SELECT id FROM projects WHERE kind='user'" if kind else "SELECT id FROM projects")}
+    except sqlite3.DatabaseError:
+        return set()
+    finally:
+        conn.close()
+
+
 def _snapshot(settings: Settings, copy: Path) -> None:
     conn = sqlite3.connect(f"{settings.db_path.resolve().as_uri()}?mode=rw", uri=True, timeout=30, isolation_level=None)
     try:
@@ -299,7 +322,7 @@ def _snapshot(settings: Settings, copy: Path) -> None:
     restored.remove_credentials(copy)
 
 
-def _write_archive(settings: Settings, out: Path, stamp: str, *, include_workspaces: bool, last_try: bool) -> dict[str, Any]:
+def _write_archive(settings: Settings, partial: Path, stamp: str, *, include_workspaces: bool, last_try: bool) -> dict[str, Any]:
     trees = {"patch-backups": settings.patch_backups_dir}
     if include_workspaces:
         trees["workspaces"] = settings.workspaces_dir
@@ -332,12 +355,15 @@ def _write_archive(settings: Settings, out: Path, stamp: str, *, include_workspa
                 else:
                     problems.append(f"link not kept, because it leads out of the workspace: {a}")
             problems += [f"not a regular file, not kept: {a}" for a in t.special]
+        lost: list[str] = []  # the database knows it, and the disk does not have it
+        if include_workspaces:
+            lost += [f"the workspace of project {p} is missing on the disk" for p in sorted(_projects(db_copy))
+                     if not (settings.workspaces_dir / p).is_dir()]
 
-        partial = out.with_name(out.name + ".partial")
         fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         try:
             with os.fdopen(fd, "wb") as raw:
-                sink = _Sink(raw, out.parent)
+                sink = _Sink(raw, partial.parent)
                 with tarfile.open(fileobj=sink, mode="w:gz", compresslevel=6) as tar:  # type: ignore[arg-type]
                     files = [m for src, arc in members if (m := _add_file(tar, src, arc)) is not None]
                     have = {f["path"] for f in files}
@@ -348,7 +374,8 @@ def _write_archive(settings: Settings, out: Path, stamp: str, *, include_workspa
                         changed.append("data/uploads")  # deleted by a user while the backup ran
                     if changed and not last_try:
                         raise _Changed(f"{changed[0]} changed while it was being backed up")
-                    problems += [f"uploaded file is missing on the disk: {known[n]}" for n in missing]
+                    lost += [f"uploaded file is missing on the disk: {known[n]}" for n in missing]
+                    problems = lost + problems
                     manifest = {
                         "format": FORMAT_VERSION,
                         "minor": FORMAT_MINOR,
@@ -362,6 +389,7 @@ def _write_archive(settings: Settings, out: Path, stamp: str, *, include_workspa
                         "consistency": {"point_in_time": not changed, "changed": changed[:50], "changed_count": len(changed)},
                         "problems": problems[:200],
                         "problem_count": len(problems),
+                        "missing": len(lost),
                         "credentials_removed": list(restored.CREDENTIAL_TABLES),
                         "credentials_used": _credentials_used(settings, db_copy),
                         "credential_like_files": sum(is_secret_path(a.split("/", 3)[-1]) for a in have if a.startswith("data/workspaces/")),
@@ -376,15 +404,13 @@ def _write_archive(settings: Settings, out: Path, stamp: str, *, include_workspa
                     tar.addfile(info, io.BytesIO(manifest_bytes))
                 raw.flush()
                 os.fsync(raw.fileno())
-            os.replace(partial, out)
-            datadir.fsync_dir(out.parent)
         except BaseException:
             with contextlib.suppress(OSError):
                 os.unlink(partial)
             raise
-    return {"path": str(out), "bytes": sink.size, "sha256": sink.h.hexdigest(), "files": len(files),
+    return {"bytes": sink.size, "sha256": sink.h.hexdigest(), "files": len(files),
             "data_bytes": sum(f["size"] for f in files), "point_in_time": not changed, "changed_count": len(changed),
-            "problems": manifest["problems"], "problem_count": len(problems), "includes_workspaces": include_workspaces,
+            "problems": manifest["problems"], "problem_count": len(problems), "missing": len(lost), "includes_workspaces": include_workspaces,
             "credential_like_files": manifest["credential_like_files"]}
 
 
@@ -417,7 +443,10 @@ def run_backup(settings: Settings, out: Path | None = None, *, include_workspace
             held.enter_context(datadir.use(data))
             held.enter_context(datadir.operation(data, "backup"))
         stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+        if name == NAME and not include_workspaces:
+            name = WITHOUT
         out = Path(out).absolute() if out is not None else _free_name(settings.backups_dir, name, stamp)
+        partial = out.with_name(out.name + ".partial")
         if out.exists():
             raise BackupError(f"{out} already exists")
         if any(out.resolve().is_relative_to(d.resolve()) for d in (settings.uploads_dir, settings.workspaces_dir, settings.patch_backups_dir)):
@@ -428,20 +457,23 @@ def run_backup(settings: Settings, out: Path | None = None, *, include_workspace
             for attempt in (1, 2, 3):
                 last_try = attempt == 3 or time.monotonic() - start > RETRY_FOR_S
                 try:
-                    info = _write_archive(settings, out, stamp, include_workspaces=include_workspaces, last_try=last_try)
+                    info = _write_archive(settings, partial, stamp, include_workspaces=include_workspaces, last_try=last_try)
                     break
                 except _Changed:
                     if last_try:
                         raise
             info["seconds"] = round(time.monotonic() - start, 2)
-            if verify:
-                try:
-                    verify_backup(out, scratch=settings.tmp_dir)  # an archive that cannot be restored is worse than none
-                except BackupError:
-                    with contextlib.suppress(OSError):
-                        out.unlink()
-                    raise
-                info["verified"], info["verify_seconds"] = True, round(time.monotonic() - start - info["seconds"], 2)
+            try:
+                if verify:
+                    verify_backup(partial, scratch=settings.tmp_dir)  # an archive that cannot be restored is worse than none
+                    info["verified"], info["verify_seconds"] = True, round(time.monotonic() - start - info["seconds"], 2)
+                os.replace(partial, out)  # only what was checked has the name of a backup
+                datadir.fsync_dir(out.parent)
+            except BaseException:
+                with contextlib.suppress(OSError):
+                    partial.unlink()
+                raise
+            info["path"] = str(out)
         except sqlite3.Error as exc:
             hint = " (is the disk full?)" if "disk" in str(exc) or "full" in str(exc) else ""
             raise BackupError(f"the database could not be copied: {exc}{hint}") from exc
@@ -453,7 +485,59 @@ def run_backup(settings: Settings, out: Path | None = None, *, include_workspace
             raise BackupError(str(exc)) from exc
         info["created_at"] = time.time()
         datadir.note_state(data, last_backup={k: v for k, v in info.items() if k != "problems"})
+        if verify and out.parent == settings.backups_dir.absolute():
+            note_check(settings, out.name, True)
     return info
+
+
+def note_check(settings: Settings, name: str, ok: bool, error: str = "") -> None:
+    """The result of the last check of every backup that is still there."""
+    known = datadir.read_state(settings.data_dir).get("checks")
+    there = {b["name"] for b in list_backups(settings.backups_dir)}
+    kept = {k: v for k, v in known.items() if k in there} if isinstance(known, dict) else {}
+    datadir.note_state(settings.data_dir, checks=kept | {name: {"at": time.time(), "ok": ok} | ({"error": error[:300]} if error else {})})
+
+
+def import_backup(settings: Settings, source: Any, name: str) -> dict[str, Any]:
+    """Copy an archive from a stream into the directory of backups. It gets its name only when it has passed the check, and
+    never the name of another one."""
+    if not _IMPORTABLE.fullmatch(name):
+        raise BackupError("the name of an archive has to end in .tar.gz and may hold only letters, digits, dots, - and _; rename the file")
+    where = settings.backups_dir
+    where.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with datadir.operation(settings.data_dir, "import of a backup"):
+        partial = where / f"{name}.partial"
+        partial.unlink(missing_ok=True)  # of an import that was killed: the lock is ours
+        try:
+            with os.fdopen(os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), "wb") as raw:
+                sink = _Sink(raw, where)
+                while chunk := source.read(1 << 20):
+                    sink.write(chunk)
+                raw.flush()
+                os.fsync(raw.fileno())
+            info, digest = verify_backup(partial, scratch=settings.tmp_dir), sink.h.hexdigest()
+            stem, n, final = name.removesuffix(".tar.gz"), 1, name
+            while os.path.lexists(where / final):
+                p = where / final
+                if p.is_file() and not p.is_symlink() and p.stat().st_size == sink.size and _sha256(p) == digest:
+                    partial.unlink()
+                    return info | {"name": final, "sha256": digest, "was_there": True}
+                n += 1
+                final = f"{stem}-{n}.tar.gz"
+            os.replace(partial, where / final)
+            datadir.fsync_dir(where)
+        except OSError as exc:
+            raise BackupError(f"the backup could not be copied: {exc.strerror or exc}") from exc
+        finally:
+            with contextlib.suppress(OSError):
+                partial.unlink(missing_ok=True)
+        note_check(settings, final, True)
+    return info | {"name": final, "sha256": digest, "was_there": False}
+
+
+def _sha256(path: Path) -> str:
+    with open(path, "rb") as fh:
+        return hashlib.file_digest(fh, "sha256").hexdigest()
 
 
 def create_backup(settings: Settings, out: Path | None = None, *, include_workspaces: bool = True,
@@ -492,6 +576,15 @@ def _parse_manifest(raw: bytes) -> dict[str, Any]:
     return m
 
 
+class _Member(tarfile.TarInfo):
+    """Refuses headers that would be read into the memory as a whole, before they are read."""
+
+    def _proc_member(self, tar: tarfile.TarFile) -> Any:
+        if self.type not in (tarfile.REGTYPE, tarfile.AREGTYPE, tarfile.CONTTYPE) and self.size > MAX_HEADER_BYTES:
+            raise BackupError("the archive holds a header of an unreasonable size")
+        return super()._proc_member(tar)  # type: ignore[misc]
+
+
 class _Unpacker:
     """Writes checked members below ``base``, never through a link, never over something, and never onto a full disk."""
 
@@ -523,10 +616,10 @@ def _read_archive(archive: Path, unpack: _Unpacker, everything: bool) -> tuple[d
     seen: dict[str, tuple[int, str]] = {}
     manifest: dict[str, Any] | None = None
     # Read as a stream to its end: only then has gzip compared its own checksum too.
-    with gzip.open(archive, "rb") as gz, tarfile.open(fileobj=gz, mode="r|") as tar:
+    with gzip.open(archive, "rb") as gz, tarfile.open(fileobj=gz, mode="r|", tarinfo=_Member) as tar:
         for m in tar:
             name = _safe_member_name(m.name)
-            if not m.isfile():
+            if not m.isfile() or m.issparse():
                 raise BackupError(f"non-regular member in archive: {name!r}")
             fh = tar.extractfile(m)
             assert fh is not None
@@ -608,6 +701,7 @@ def verify_backup(archive: Path, *, scratch: Path | None = None, _extract_to: Pa
         "files": len(have),
         "bytes": total,
         "includes_workspaces": manifest.get("includes_workspaces"),
+        "missing": manifest["missing"] if isinstance(manifest.get("missing"), int) else len(lost),
         "point_in_time": consistency.get("point_in_time"),  # None: made by a version that did not record it
         "problems": [*(manifest.get("problems") or []), *([] if manifest.get("minor") else
                                                           [f"uploaded file is missing in the backup: {i}" for i in lost])],
@@ -621,6 +715,7 @@ def verify_backup(archive: Path, *, scratch: Path | None = None, _extract_to: Pa
 def _finish_tree(staging: Path, manifest: dict[str, Any]) -> list[str]:
     """Empty directories, links and times: what tar members do not carry."""
     skipped: list[str] = []
+    made: list[tuple[str, Path]] = []
     for d in manifest.get("dirs", []):
         rel = _safe_member_name(d)
         with contextlib.suppress(FileExistsError):
@@ -640,13 +735,22 @@ def _finish_tree(staging: Path, manifest: dict[str, Any]) -> list[str]:
             skipped.append(f"link not restored: {rel}")
             continue
         os.symlink(target, p)
+        made.append((rel, p))
+    # A link can lead out by way of another one: only where each of them ends says it.
+    root = os.path.realpath(staging)
+    while out := [(rel, p) for rel, p in made if not os.path.realpath(p).startswith("/".join([root, *PurePosixPath(rel).parts[:3]]) + "/")
+                  and os.path.realpath(p) != "/".join([root, *PurePosixPath(rel).parts[:3]])]:
+        for rel, p in out:
+            p.unlink()
+            skipped.append(f"link not restored, because it leads out of the workspace: {rel}")
+        made = [x for x in made if x not in out]
     return skipped
 
 
-def _check_target(target: Path) -> None:
+def _check_target(target: Path, names: tuple[str, ...] = datadir.REPLACED) -> None:
     """Everything that could make the renaming fail half way is found out before."""
     dev = target.stat().st_dev
-    for name in datadir.REPLACED:
+    for name in names:
         p = target / name
         if not os.path.lexists(p):
             continue
@@ -677,9 +781,11 @@ def restore_backup(archive: Path, target_dir: Path, *, force: bool = False, dry_
                           " the right directory, use --force; those files stay as they are")
     if dry_run:
         info = verify_backup(archive)
+        _check_version(info)
         if there:
-            _check_target(target)
+            _check_target(target, _replaced(info))
         return info | {"dry_run": True, "would_restore_into": str(target), "would_move_aside": occupied,
+                       "would_keep": [] if info["includes_workspaces"] is not False else ["workspaces"],
                        "in_use": there and datadir.server_runs(target)}
     was_empty = not there or not any(target.iterdir())
     target.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -689,44 +795,87 @@ def restore_backup(archive: Path, target_dir: Path, *, force: bool = False, dry_
         use = held.enter_context(datadir.exclusive(target, "restore"))
         if datadir.database_in_use(target / "airag.db"):
             raise InUse(f"another process has {target / 'airag.db'} open; stop the application before restoring")
-        _check_target(target)
         staging = Path(tempfile.mkdtemp(prefix=datadir.STAGING, dir=target))
-        journal = False
+        journal = target / datadir.JOURNAL  # from the moment it is there, the staging directory is needed
         try:
             info = verify_backup(archive, _extract_to=staging)
             manifest = info.pop("_manifest")
-            if not info["restorable_here"]:
-                raise BackupError(f"this backup was made by a newer version ({info['app_version']}, database schema"
-                                  f" {info['schema_versions'][-1]}); install that version or a newer one to restore it")
+            _check_version(info)
+            replaced = _replaced(info)
+            _check_target(target, replaced)
             info["problems"] += _finish_tree(staging, manifest)
             restored.prepare(staging / DB_MEMBER, archive=archive.name, created=str(info["created_at_utc"] or ""))
             info["seconds_to_unpack"] = round(time.monotonic() - start, 2)
-            aside = target / f"{datadir.ASIDE}{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}"
-            while aside.exists():
-                aside = aside.with_name(aside.name + "-2")
-            incoming = [n for n in datadir.REPLACED if (staging / "data" / n).exists()]
+            info["revived"] = restored.revived(target / "airag.db", staging / DB_MEMBER) if occupied else []
+            incoming = [n for n in replaced if (staging / "data" / n).exists()]
             os.sync()  # the new files must be on the disk before the old ones are moved away
-            datadir.write_journal(target, staging=staging, aside=aside, incoming=incoming, archive=archive.name)
-            journal = True
+            datadir.write_journal(target, source=f"{staging.name}/data", aside=datadir.new_aside(target), incoming=incoming, replaced=replaced,
+                                  archive=archive.name)
             done = datadir.put_in_place(target)
             assert done is not None
         except (OSError, sqlite3.Error) as exc:
-            if journal:
+            if journal.exists():
                 raise BackupError(f"the restore was interrupted while files were being moved ({exc}). Nothing is lost: correct the cause, then"
                                   " start the application or repeat the command; it continues where it stopped") from exc
             why = "not enough free space" if getattr(exc, "errno", None) == errno.ENOSPC else str(exc)
             raise BackupError(f"the backup could not be restored ({why}); the present data was not changed") from exc
         finally:
-            if not journal:
+            if not journal.exists():
                 shutil.rmtree(staging, ignore_errors=True)
                 if was_empty:  # leave nothing behind, not even the lock files
                     for lock in (use, ops):
                         with contextlib.suppress(OSError):
                             lock.path.unlink()
-        info |= {"restored_into": str(target), "previous_moved_to": done["previous_moved_to"], "seconds": round(time.monotonic() - start, 2)}
+        info |= {"restored_into": str(target), "previous_moved_to": done["previous_moved_to"], "seconds": round(time.monotonic() - start, 2),
+                 "kept": [n for n in datadir.TREES if n not in replaced and (target / n).is_dir()]}
         datadir.note_state(target, last_restore={"at": time.time(), "archive": archive.name, "previous_moved_to": done["previous_moved_to"],
                                                  "app_version": info["app_version"], "created_at_utc": info["created_at_utc"]})
     return info
+
+
+def _check_version(info: dict[str, Any]) -> None:
+    if not info["restorable_here"]:
+        raise BackupError(f"this backup was made by a newer version ({info['app_version']}, database schema"
+                          f" {info['schema_versions'][-1]}); install that version or a newer one to restore it")
+
+
+def _replaced(info: dict[str, Any]) -> tuple[str, ...]:
+    """A backup without workspaces has nothing to put in the place of the present ones, so they stay."""
+    return tuple(n for n in datadir.REPLACED if n != "workspaces" or info["includes_workspaces"] is not False)
+
+
+def undo_restore(data: Path, name: str = "", *, dry_run: bool = False) -> dict[str, Any]:
+    """Exchange the data of a stopped installation with what a restore has moved aside. What is there now is moved aside in turn."""
+    if not dry_run:
+        datadir.finish_interrupted_restore(data)
+    there = sorted((p for p in data.glob(datadir.ASIDE + "*") if p.is_dir() and not p.is_symlink()), key=lambda p: p.stat().st_mtime)
+    before = next((p for p in there if p.name == name), None) if name else (there[-1] if there else None)
+    if before is None or not (before / "airag.db").is_file():
+        raise BackupError(f"there is no data from before a restore in {data}" + (f" with the name {name}" if name else "")
+                          + (f"; there are: {', '.join(p.name for p in there)}" if there and name else ""))
+    try:
+        journal = json.loads((before / datadir.JOURNAL).read_text(encoding="utf-8"))
+        moved = set(map(str, journal["replaced"]))
+    except (OSError, ValueError, KeyError, TypeError):
+        journal, moved = {}, set(datadir.REPLACED) - ({"workspaces"} if not (before / "workspaces").exists() else set())
+    replaced = tuple(n for n in datadir.REPLACED if n in moved)
+    out = {"bring_back": before.name, "was_replaced_by": journal.get("archive", ""), "at": journal.get("started_at")}
+    if dry_run:
+        return out | {"dry_run": True, "in_use": datadir.server_runs(data)}
+    with datadir.operation(data, "undoing a restore"), datadir.exclusive(data, "undoing a restore"):
+        if datadir.database_in_use(data / "airag.db"):
+            raise InUse(f"another process has {data / 'airag.db'} open; stop the application first")
+        _check_target(data, replaced)
+        datadir.write_journal(data, source=before.name, aside=datadir.new_aside(data), replaced=replaced, archive="",
+                              incoming=[n for n in replaced if os.path.lexists(before / n)])
+        try:
+            done = datadir.put_in_place(data)
+        except OSError as exc:
+            raise BackupError(f"it was interrupted while files were being moved ({exc}). Nothing is lost: correct the cause, then start the"
+                              " application or repeat the command; it continues where it stopped") from exc
+        assert done is not None
+        datadir.note_state(data, last_restore={"at": time.time(), "undone": before.name, "previous_moved_to": done["previous_moved_to"]})
+    return out | {"previous_moved_to": done["previous_moved_to"]}
 
 
 # -- keeping order ---------------------------------------------------------------------------------------------------
@@ -737,21 +886,33 @@ def list_backups(directory: Path) -> list[dict[str, Any]]:
         for p in directory.iterdir():
             if (m := _ARCHIVE.fullmatch(p.name)) and p.is_file() and not p.is_symlink():
                 st = p.stat()
-                found.append({"name": p.name, "created_at_utc": m[1], "bytes": st.st_size, "mtime": st.st_mtime,
-                              "kind": "before-upgrade" if "before-upgrade" in p.name else "backup"})
+                found.append({"name": p.name, "created_at_utc": m[2], "bytes": st.st_size, "mtime": st.st_mtime, "kind": _KIND[m[1]],
+                              "created_at": calendar.timegm(time.strptime(m[2], "%Y%m%dT%H%M%SZ"))})  # a copy has a new file time
     return sorted(found, key=lambda b: (b["created_at_utc"], b["mtime"], b["name"]), reverse=True)
 
 
 def prune_backups(settings: Settings, keep: int, *, dry_run: bool = False) -> dict[str, Any]:
-    """Delete all but the newest ``keep`` ordinary backups. Backups made before an upgrade are never deleted by this."""
+    """Delete all but the newest ``keep`` backups, and as many of those without workspaces.
+
+    Backups made before an upgrade are never deleted by this. If the newest one lacks files that the database knows, the newest
+    one that has everything is kept as well: it may be the only copy of what was lost since.
+    """
     if keep < 1:
         raise BackupError("at least one backup has to be kept")
     with datadir.operation(settings.data_dir, "prune backups"):
-        old = [b for b in list_backups(settings.backups_dir) if b["kind"] == "backup"][keep:]
-        if old and not dry_run:
-            newest = list_backups(settings.backups_dir)
-            first = next(b for b in newest if b["kind"] == "backup")
-            verify_backup(settings.backups_dir / first["name"], scratch=settings.tmp_dir)  # the rest may be the only good ones
+        full, slim = ([b for b in list_backups(settings.backups_dir) if b["kind"] == k] for k in ("backup", "without-workspaces"))
+        old, complete = full[keep:], None
+        if old:
+            check = lambda b: verify_backup(settings.backups_dir / b["name"], scratch=settings.tmp_dir)  # noqa: E731
+            if check(full[0])["missing"]:  # if it is damaged, this ends here: the rest may be the only good ones
+                for b in full[1:]:
+                    with contextlib.suppress(BackupError):
+                        if not check(b)["missing"]:
+                            complete = b
+                            break
+        old = [b for b in old if b is not complete] + slim[keep:]
+        if not dry_run:
             for b in old:
                 (settings.backups_dir / b["name"]).unlink()
-    return {"deleted" if not dry_run else "would_delete": [b["name"] for b in old], "bytes": sum(b["bytes"] for b in old), "kept": keep}
+    return {"deleted" if not dry_run else "would_delete": [b["name"] for b in old], "bytes": sum(b["bytes"] for b in old), "kept": keep} | (
+        {"kept_because_newer_ones_lack_files": complete["name"]} if complete and complete in full[keep:] else {})

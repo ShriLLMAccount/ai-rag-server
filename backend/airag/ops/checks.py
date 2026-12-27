@@ -6,12 +6,14 @@
 
 from __future__ import annotations
 
+import contextlib
 import ipaddress
 import json
 import os
 import platform
 import re
 import shutil
+import socket
 import sqlite3
 import sys
 import time
@@ -37,6 +39,11 @@ BACKUP_AGE_DAYS = 7
 # SQLite needs working locks and shared memory; a network or FAT file system gives neither reliably.
 _BAD_FILE_SYSTEMS = {"nfs", "nfs4", "cifs", "smb3", "smbfs", "9p", "sshfs", "fuse.sshfs", "davfs", "fuse.rclone", "glusterfs", "ceph"}
 _NO_PERMISSIONS = {"vfat", "exfat", "msdos", "ntfs", "ntfs3", "fuseblk"}
+
+
+def command(airagctl: str, airag: str) -> str:
+    """How a person runs this here: on the host of a container there is no ``airag``."""
+    return f"./airagctl {airagctl}" if resources.in_container() else f"airag {airag}"
 
 
 def file_system(path: Path) -> str:
@@ -141,7 +148,8 @@ def _data(settings: Settings) -> Iterator[tuple[str, str, str]]:
     aside = [p for p in data.glob(datadir.ASIDE + "*") if p.is_dir()]
     if aside:
         yield "previous data", WARN, (f"{len(aside)} copy(ies) of data from before a restore take {sum(map(resources.dir_size, aside)) // MB} MB;"
-                                      " airag cleanup --previous-data removes them")
+                                      f" {command('cleanup --previous-data', 'cleanup --previous-data')} removes them,"
+                                      f" {command('undo-restore', 'backup undo-restore')} brings the last one back")
 
 
 def _care(settings: Settings, now: float) -> Iterator[tuple[str, str, str]]:
@@ -155,14 +163,24 @@ def _care(settings: Settings, now: float) -> Iterator[tuple[str, str, str]]:
     from .backup import list_backups
 
     backups = [b for b in list_backups(settings.backups_dir) if b["kind"] == "backup"]
-    last = state.get("last_backup") or {}
-    newest = max([b["mtime"] for b in backups] + [float(last.get("created_at") or 0)], default=0.0)
+    last, checks = state.get("last_backup") or {}, state.get("checks") or {}
+    bad = [b["name"] for b in backups if (checks.get(b["name"]) or {}).get("ok") is False]
+    good = [b["created_at"] for b in backups if b["name"] not in bad]
+    # One that was written to another place counts too, as long as it is there; what was moved away cannot be known.
+    if (p := str(last.get("path") or "")) and Path(p).parent != settings.backups_dir.absolute() and last.get("includes_workspaces") and Path(p).is_file():
+        good.append(float(last.get("created_at") or 0))
+    newest = max(good, default=0.0)
+    if bad:
+        yield "backup", WARN, f"{len(bad)} backup(s) did not pass the last check: {', '.join(bad[:3])}"
     if not newest:
-        yield "backup", WARN, "there is no backup yet"
+        yield "backup", WARN, "there is no usable backup" if bad else "there is no backup yet" if not last else "the backups that were made are not here any more"
     elif now - newest > BACKUP_AGE_DAYS * DAY:
         yield "backup", WARN, f"the last backup is {int((now - newest) / DAY)} days old"
     else:
         yield "backup", OK, f"the last backup is {(now - newest) / 3600:.0f} hours old"
+        if last.get("missing") and not bad:
+            yield "backup", WARN, (f"the last backup lacks {last['missing']} upload(s) or workspace(s) that the database knows, because they are missing"
+                                   f" on the disk. An older backup may have them; {command('verify', 'backup verify')} says what a backup lacks")
 
 
 def _configuration(settings: Settings) -> Iterator[tuple[str, str, str]]:
@@ -224,8 +242,13 @@ def _six(m: re.Match[str]) -> str:
         return m[0]  # a time
 
 
-def without_private_things(text: str) -> str:
-    """For texts that leave the machine. More is removed than would be needed; the kind of the problem stays readable."""
+def without_private_things(text: str, names: Iterable[str] = ()) -> str:
+    """For texts that leave the machine. More is removed than would be needed; the kind of the problem stays readable.
+
+    ``names``: what is known to be private here and has no form by which it could be recognised.
+    """
+    for n in sorted({n for n in names if len(n) > 1}, key=len, reverse=True):
+        text = re.sub(rf"(?<!\w){re.escape(n)}(?!\w)", "<name>", text)
     text = re.sub(r"(?i)(?<![\w.])[0-9a-f:.]*:[0-9a-f:.]*:[0-9a-f:.]*", _six, redact(text)[0])
     for pattern, instead in _PRIVATE:
         text = pattern.sub(instead, text)
@@ -239,20 +262,40 @@ def summarize_log(lines: Iterable[str], keep: int = 30) -> dict[str, Any]:
     for line in lines:
         try:
             rec = json.loads(line[line.index("{"):])
-            level, logger, msg = str(rec["level"]), str(rec["logger"]), str(rec["msg"])
+            level, logger = str(rec["level"]), str(rec["logger"])
         except (ValueError, KeyError, TypeError):
             levels["other"] += 1
             continue
         levels[level] += 1
         if level not in ("WARNING", "ERROR", "CRITICAL"):
             continue
-        text = without_private_things(msg)[:300]
+        if not isinstance(shape := rec.get("shape"), str):
+            text = "(the text was left out: the version that wrote it did not mark the names in it)"
+        else:
+            text = without_private_things(shape)[:300]
         if rec.get("exc"):
-            text += " | " + without_private_things(str(rec["exc"]).strip().splitlines()[-1])[:200]
+            last = str(rec["exc"]).strip().splitlines()[-1]
+            kind, number = re.match(r"[\w.]+", last), re.search(r"\[Errno \d+\]", last)
+            text += f" | {kind[0] if kind else 'error'}{' ' + number[0] if number else ''}"
         entry = seen.setdefault((level, logger, text), {"level": level, "logger": logger, "message": text, "times": 0})
         entry["times"] += 1
         entry["last"] = rec.get("ts")
     return {"lines_by_level": dict(levels), "problems": sorted(seen.values(), key=lambda e: float(e["last"] or 0))[-keep:]}
+
+
+def _known_names(settings: Settings) -> set[str]:
+    """Names of this installation that may stand in the message of a check."""
+    out = {str(settings.data_dir), str(settings.data_dir.resolve()), settings.data_dir.name, str(settings.providers_file or ""), socket.gethostname(),
+           settings.public_base_url, settings.host, settings.worker_host, *settings.allowed_hosts, *settings.allowed_origins, *settings.trusted_proxies}
+    if settings.db_path.is_file():
+        with contextlib.suppress(sqlite3.Error):
+            conn = sqlite3.connect(f"{settings.db_path.resolve().as_uri()}?mode=ro", uri=True, timeout=10)
+            try:
+                for sql in ("SELECT id, display_name FROM providers", "SELECT username, id FROM users", "SELECT name, id FROM projects"):
+                    out |= {str(x) for r in conn.execute(sql) for x in r}
+            finally:
+                conn.close()
+    return out
 
 
 def diagnostics(settings: Settings, log_lines: Iterable[str] = ()) -> dict[str, Any]:
@@ -280,6 +323,12 @@ def diagnostics(settings: Settings, log_lines: Iterable[str] = ()) -> dict[str, 
             integrity = f"{type(exc).__name__}: {without_private_things(str(exc))}"
     usage = resources.storage_usage(settings.data_dir) if settings.data_dir.is_dir() else {}
     changed = describe_settings(settings)
+    known = _known_names(settings)
+
+    def said(c: dict[str, str]) -> str:
+        if c["name"] == "credentials":
+            return f"{c['message'].count(', ') + 1} credential(s) that providers refer to are not set here"
+        return without_private_things(c["message"], known)
     state = datadir.read_state(settings.data_dir)
     keep = ("at", "created_at", "ok", "bytes", "files", "seconds", "verified", "point_in_time", "changed_count", "app_version", "from_schema",
             "to_schema", "applied", "schema")
@@ -291,7 +340,7 @@ def diagnostics(settings: Settings, log_lines: Iterable[str] = ()) -> dict[str, 
                      if settings.data_dir.exists() else ""},
         "limits": resources.limits(),
         "server_running": datadir.server_runs(settings.data_dir) if settings.data_dir.is_dir() else False,
-        "checks": [{**c, "message": without_private_things(c["message"])} for c in preflight(settings)],
+        "checks": [{**c, "message": said(c)} for c in preflight(settings)],
         "database": {"integrity": integrity, "counts": counts},
         "providers": providers,
         "storage": usage,

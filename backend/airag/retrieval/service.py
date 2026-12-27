@@ -285,7 +285,7 @@ class RetrievalService:
         if reset_vectors:
             # Vectors are derived data and may come from a backend whose dimensions changed. Documents and keyword
             # search stay; vector search is off (incomplete coverage) until every document is embedded again.
-            with self.db.tx() as c:
+            with self.db.tx(relaxed=True) as c:
                 c.execute("DELETE FROM embeddings WHERE project_id = ?", (project_id,))
                 c.execute("UPDATE documents SET embedding_key = '' WHERE project_id = ?", (project_id,))
             self.cache.invalidate(project_id)
@@ -411,7 +411,7 @@ class RetrievalService:
                redactions: int, vectors: list[list[float]] | None, model_key: str, embedding_key: str) -> None:
         """Replace a document's chunks and vectors in one transaction (called in a worker thread)."""
         lines_ok = parsed.has_source_lines
-        with self.db.tx() as c:
+        with self.db.tx(relaxed=True) as c:
             doc_id = self._upsert_doc(project_id, src, old, "indexed", None, sha, len(chunks), parsed.language,
                                       mime=parsed.mime, title=parsed.title, redactions=redactions,
                                       embedding_key=embedding_key)
@@ -434,7 +434,7 @@ class RetrievalService:
                     n_chunks: int, language: str, *, mime: str = "", title: str = "", redactions: int = 0,
                     embedding_key: str = "") -> str:
         t = now()
-        with self.db.tx() as c:
+        with self.db.tx(relaxed=True) as c:
             if old is not None:
                 doc_id = old["id"]
                 c.execute(

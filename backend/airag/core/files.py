@@ -93,6 +93,13 @@ class FileStore:
                         head += chunk[: 8192 - len(head)]
                     h.update(chunk)
                     out.write(chunk)
+                out.flush()
+                os.fsync(out.fileno())  # the record that follows is flushed too: it must not outlive its file
+            fd = os.open(self.dir, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
         except BaseException:
             dest.unlink(missing_ok=True)
             raise

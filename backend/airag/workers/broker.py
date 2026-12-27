@@ -24,6 +24,7 @@ import asyncio
 import contextlib
 import logging
 import secrets
+import sqlite3
 from collections import defaultdict
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
@@ -391,7 +392,10 @@ class JobBroker:
         async def loop() -> None:
             while True:
                 try:
-                    self.reap()
+                    with self.db.impatient():
+                        self.reap()
+                except sqlite3.OperationalError as exc:  # busy or full: the next round is soon
+                    log.warning("the state of the workers could not be updated: %s", exc)
                 except Exception:
                     log.exception("reaper error")
                 await asyncio.sleep(interval_s)

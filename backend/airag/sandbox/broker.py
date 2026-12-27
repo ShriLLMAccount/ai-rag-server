@@ -24,6 +24,7 @@ import json
 import logging
 import os
 import secrets
+import signal
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -126,6 +127,10 @@ def run_broker(settings: Settings, host: str, port: int) -> int:
         if removed:
             log.warning("removed %d orphaned sandbox container(s)", removed)
         server = Server(uvicorn.Config(app, host=host, port=port, log_config=None, server_header=False, timeout_graceful_shutdown=10))
+        # When it has stopped, the web server sends itself the signal once more, which would end the process before the last
+        # containers are removed.
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            signal.signal(sig, lambda *_: None)
         await server.serve()
         await sandbox.aclose()
 

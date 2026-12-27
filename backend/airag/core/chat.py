@@ -53,6 +53,7 @@ from ..retrieval.parsers import ParseError, ParseSkip, parse_bytes
 from ..retrieval.search import Hit
 from ..retrieval.service import RetrievalService
 from .generation import Generation, GenerationRegistry
+from .later import Later
 from .prompt import Attachment, Prompt, build_prompt
 from .redaction import redact_start
 
@@ -173,7 +174,7 @@ class ChatService:
         self.log_prompts = log_prompts
         self.max_output_chars = max_output_chars
         self._attachment_texts = _TextCache()
-        self._unsaved: dict[str, asyncio.Task[None]] = {}
+        self._later = Later()
 
     # -- recovery -------------------------------------------------------------------
     def mark_interrupted(self) -> int:
@@ -478,36 +479,17 @@ class ChatService:
             report = turn.report or {"mode": turn.grounding, "outcome": "not_checked"}
             row = (gen.text, status, error, dumps(turn.usage), dumps(routing), dumps(report), now(), gen.message_id)
             try:
-                self._store_answer(row)
-            except sqlite3.Error as exc:
-                log.error("answer %s could not be stored (%s); trying again until it is", gen.message_id, exc)
-                task = asyncio.get_running_loop().create_task(self._store_later(row))
-                self._unsaved[gen.message_id] = task
-                task.add_done_callback(lambda _: self._unsaved.pop(gen.message_id, None))
+                self._later.write(f"answer {gen.message_id}", lambda: self.db.execute(
+                    "UPDATE messages SET content = ?, status = ?, error = ?, usage_json = ?, routing_json = ?,"
+                    " grounding_json = ?, updated_at = ? WHERE id = ?", row))
             finally:  # subscribers must always see an end, even if the row could not be written
                 await gen.finish({"status": status, "error": error, "usage": turn.usage, "grounding": report,
                                   "finish_reason": routing.get("finish_reason"),
                                   "provider_id": routing.get("provider_id"), "model": routing.get("model")})
                 self.generations.forget_later(gen.message_id)
 
-    def _store_answer(self, row: tuple[Any, ...]) -> None:
-        self.db.execute("UPDATE messages SET content = ?, status = ?, error = ?, usage_json = ?, routing_json = ?,"
-                        " grounding_json = ?, updated_at = ? WHERE id = ?", row)
-
-    async def _store_later(self, row: tuple[Any, ...]) -> None:
-        """A full disk or a busy database is a matter of minutes; until then the answer is only in memory."""
-        delay = 2.0
-        while True:
-            await asyncio.sleep(delay)
-            delay = min(delay * 1.5, 30.0)
-            with contextlib.suppress(sqlite3.Error):
-                self._store_answer(row)
-                log.warning("answer %s is stored now", row[-1])
-                return
-
     async def aclose(self) -> None:
-        for t in list(self._unsaved.values()):
-            t.cancel()
+        await self._later.aclose()
 
     async def _answer(self, gen: Generation, turn: Turn, prompt: Prompt) -> tuple[str, str | None]:
         """Try the routed candidates in order. Returns the message status and error."""
@@ -632,7 +614,7 @@ class ChatService:
                         raise
 
     def _flush(self, gen: Generation) -> None:
-        with contextlib.suppress(sqlite3.Error):  # only for the case of a crash; the whole answer is stored at its end
+        with contextlib.suppress(sqlite3.Error), self.db.impatient():  # only for a crash; the whole answer is stored at its end
             self.db.execute("UPDATE messages SET content = ?, updated_at = ? WHERE id = ?",
                             (gen.text, now(), gen.message_id))
 

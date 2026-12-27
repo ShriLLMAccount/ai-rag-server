@@ -64,13 +64,16 @@ const EXPECTED = [/HTTP 401 GET .*\/api\/auth\/me$/, /Failed to load resource/, 
     await page.waitForSelector('.card:has-text("Now"):has-text("1 command asks for approval")');
   });
   await step('a backup is made, checked, and the notice goes away', page, async () => {
-    await page.click('button:has-text("Make a backup now")');
+    await page.focus('button:has-text("Make a backup now")');
+    await page.keyboard.press('Enter');
     await page.waitForSelector('#backups td:has-text("airag-backup-")');
+    await page.waitForSelector('[role=status]:has-text("The backup is finished.")', { state: 'attached' });
+    if (await page.evaluate(() => document.activeElement.getAttribute('data-key')) !== 'backup') throw new Error('the button lost the focus');
     await page.waitForSelector('#backups .badge:has-text("good, just now")');
     await page.waitForSelector('#backups :text("and passed its check")');
     await page.waitForSelector('.attention li:has-text("there is no backup yet")', { state: 'detached' });
     await page.click('#backups button:has-text("Check")');
-    await page.waitForSelector('#backups button:has-text("Check"):not([disabled])');
+    await page.waitForSelector('#backups button:has-text("Check"):not([aria-disabled])');
   });
   await step('no restore and no delete on this page', page, async () => {
     if (await page.$('.page button:has-text("Restore"), .page button:has-text("Delete")')) throw new Error('found one');
@@ -85,11 +88,14 @@ const EXPECTED = [/HTTP 401 GET .*\/api\/auth\/me$/, /Failed to load resource/, 
   await step('desktop, light: fits and is readable', page, async () => { await inside(page); await contrast(page); await page.screenshot({ path: `${OUT}/admin-desktop-light.png`, fullPage: true }); });
   await step('a server that does not answer is told, and it goes on by itself', page, async () => {
     await page.route('**/api/admin/operations', (r) => r.abort());
-    await page.waitForSelector('.warn-box:has-text("does not answer")', { timeout: 20000 });
+    await page.waitForSelector('.overall:has-text("does not answer")', { timeout: 20000 });
     await page.waitForSelector('.overall');
     await page.unroute('**/api/admin/operations');
-    await page.waitForSelector('.warn-box:has-text("does not answer")', { state: 'detached', timeout: 10000 });
+    await page.waitForSelector('.overall:has-text("does not answer")', { state: 'detached', timeout: 10000 });
   });
+  const small = await open({ viewport: { width: 320, height: 640 }, colorScheme: 'light', isMobile: true, hasTouch: true });
+  await step('the smallest phone: nothing is cut off', small, async () => { await inside(small); });
+  await small.close();
   const phone = await open({ viewport: { width: 375, height: 740 }, colorScheme: 'dark', isMobile: true, hasTouch: true });
   await step('phone, dark: fits and is readable', phone, async () => { await inside(phone); await contrast(phone); await phone.screenshot({ path: `${OUT}/admin-phone-dark.png`, fullPage: true }); });
   const unexpected = problems.filter((p) => !EXPECTED.some((re) => re.test(p)));

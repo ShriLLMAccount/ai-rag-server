@@ -20,6 +20,7 @@ import difflib
 import json
 import re
 import shutil
+import threading
 from collections.abc import Container, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -568,6 +569,8 @@ class PatchService:
         self.db = db
         self.ws = ws
         self.backups_dir = backups_dir
+        self._at_work: set[str] = set()  # patches that are being applied by this process
+        self._at_work_lock = threading.Lock()
 
     # -- creation ----------------------------------------------------------------------------
     def _current_text(self, project_id: str, rel: str) -> tuple[str | None, str | None]:
@@ -680,6 +683,21 @@ class PatchService:
         return self.get(project_id, patch_id)
 
     def apply(self, project_id: str, patch_id: str, user_id: str) -> dict[str, Any]:
+        with self._at_work_lock:
+            busy = patch_id in self._at_work
+            if not busy:
+                self._at_work.add(patch_id)
+        if busy:
+            raise PatchError("patch is applying, not proposed", 409)
+        try:
+            if self.db.scalar("SELECT status FROM patches WHERE id=? AND project_id=?", (patch_id, project_id)) == "applying":
+                self.recover(patch_id)  # nobody is at work on it: the end of an earlier attempt could not be written down
+            return self._apply(project_id, patch_id, user_id)
+        finally:
+            with self._at_work_lock:
+                self._at_work.discard(patch_id)
+
+    def _apply(self, project_id: str, patch_id: str, user_id: str) -> dict[str, Any]:
         # Claim the patch atomically so concurrent approvals cannot double-apply.
         with self.db.tx() as c:
             r = c.execute("SELECT * FROM patches WHERE id=? AND project_id=?", (patch_id, project_id)).fetchone()
@@ -737,6 +755,11 @@ class PatchService:
                     safefs.write_file(root, f["path"], f["new_content"].encode("utf-8"),
                                       overwrite=f["op"] != "create")
                 done.append({"i": i, **f})
+            with self.db.tx():  # if this cannot be written, the files go back too: both or nothing
+                self.db.execute("UPDATE patches SET status='applied', applied_at=?, backup_ref=? WHERE id=?",
+                                (now(), patch_id, patch_id))
+                audit(self.db, user_id, "patch_applied", "patch", patch_id, project_id=project_id,
+                      files=[f["path"] for f in files])
         except Exception as exc:
             unrestored = self._rollback(root, bdir, done)
             if unrestored:
@@ -747,10 +770,6 @@ class PatchService:
             self.db.execute("UPDATE patches SET status='failed', error=? WHERE id=?", (msg, patch_id))
             audit(self.db, user_id, "patch_failed", "patch", patch_id, error=type(exc).__name__)
             raise PatchError(msg if unrestored else "failed to apply patch; changes were rolled back", 500) from exc
-        self.db.execute("UPDATE patches SET status='applied', applied_at=?, backup_ref=? WHERE id=?",
-                        (now(), patch_id, patch_id))
-        audit(self.db, user_id, "patch_applied", "patch", patch_id, project_id=project_id,
-              files=[f["path"] for f in files])
         return self.get(project_id, patch_id)
 
     def recover_on_startup(self) -> int:

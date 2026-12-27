@@ -130,7 +130,12 @@ class DockerSandbox(SandboxBackend):
         next_quota_check = 0.0
         scan_started = 0.0
         try:
+            if self._stopping:  # while the container was being made: stop_all() did not see it
+                yield {"type": "exit", "status": "interrupted", "exit_code": None, "error": "the sandbox was stopped"}
+                return
             await self.engine.start(cid)
+            if self._stopping:
+                await self.engine.kill(cid)
             yield {"type": "started", "container": cid[:12]}
             pump_task = asyncio.create_task(pump())
             wait_task = asyncio.create_task(self.engine.wait(cid))

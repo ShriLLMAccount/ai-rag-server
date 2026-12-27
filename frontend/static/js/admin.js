@@ -30,8 +30,9 @@ function kv(obj) {
 }
 
 async function viewStatus(body) {
-  const box = h("div", {});
-  body.append(box);
+  // The page is drawn again all the time: a screen reader hears one line about what was started, not the page.
+  const box = h("div", { "aria-live": "off" }), news = h("p", { class: "sr-only", role: "status" });
+  body.append(news, box);
   const wanted = drawing(body);
   let failures = 0;
   const show = async () => {
@@ -41,18 +42,35 @@ async function viewStatus(body) {
       if (!wanted()) return;
       failures = 0;
       const focused = document.activeElement && box.contains(document.activeElement) ? document.activeElement.getAttribute("data-key") : null;
+      const scrolled = [...box.querySelectorAll(".table-wrap")].map((t) => t.scrollLeft);
       fill(box, ...operationsPart(o, show), ...statusPart(s));
+      box.querySelectorAll(".table-wrap").forEach((t, i) => { t.scrollLeft = scrolled[i] || 0; });
+      const said = tidings(o.backups);
+      if (news.textContent !== said) news.textContent = said;
       if (focused) { const el = box.querySelector(`[data-key="${CSS.escape(focused)}"]`); if (el) el.focus(); }
       timer = setTimeout(show, o.backups.running ? 1500 : 15000);
     } catch (e) {
       if (!wanted()) return;
       if (!box.firstChild) throw e;
       // What is shown is old now, and says so. A server that restarts comes back.
-      if (!failures++) box.prepend(h("div", { class: "warn-box", role: "status" }, `The server does not answer (${e.message}). The values below are from before; trying again.`));
+      if (!failures++) {
+        news.textContent = "The server does not answer.";
+        const old = box.querySelector(".overall");
+        const now = h("div", { class: "overall error" }, h("strong", {}, "The server does not answer"), h("span", { class: "muted" }, ` ${e.message}. The values below are from before; trying again.`));
+        if (old) old.replaceWith(now); else box.prepend(now);
+      }
       timer = setTimeout(show, 5000);
     }
   };
   await show();
+}
+
+/** What a person who started a backup or a check wants to be told. */
+function tidings(b) {
+  const what = (x) => (x.what === "backup" ? "The backup" : `The check of ${x.name}`);
+  if (b.running) return `${what(b.running)} is running.`;
+  const r = b.last_result;
+  return r ? `${what(r)} ${r.ok ? "is finished." : `failed: ${r.error}`}` : "";
 }
 
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many || `${one}s`}`;
@@ -120,19 +138,22 @@ function operationsPart(o, show) {
 }
 
 function backupsPart(b, show) {
-  const act = async (path) => { try { await post(path); await show(); } catch (e) { errorToast(e); } };
-  const r = b.last_result;
-  const running = b.running ? h("span", { role: "status" }, badge(b.running.what === "backup" ? "making a backup…" : "checking…", "info")) : null;
+  // Not "disabled" while one is at work: the button would lose the focus of the keyboard.
+  const act = async (path) => { if (b.running) return; try { await post(path); await show(); } catch (e) { errorToast(e); } };
+  const r = b.last_result, off = b.running ? "true" : null;
+  const running = b.running ? badge(b.running.what === "backup" ? "making a backup…" : "checking…", "info") : null;
+  const last = !b.last || !b.last.created_at ? "No backup was made here yet."
+    : `The last backup was made ${ago(b.last.created_at)} (${fmtBytes(b.last.bytes)}, ${b.last.seconds} s)${b.last.verified ? " and passed its check then." : "; it was not checked."}${b.last.there ? "" : " Its file is not here any more."}`;
   return h("section", { class: "card", id: "backups" },
     h("div", { class: "row wrap" }, h("h3", {}, "Backups"), h("span", { class: "spacer" }), running,
-      h("button", { class: "primary", "data-key": "backup", disabled: Boolean(b.running), onclick: () => act("/api/admin/backups") }, "Make a backup now")),
-    h("p", {}, b.last && b.last.created_at ? `The last backup was made ${ago(b.last.created_at)} (${fmtBytes(b.last.bytes)}, ${b.last.seconds} s)${b.last.verified ? " and passed its check." : "; it was not checked."}` : "No backup was made here yet."),
-    r && !r.ok ? h("div", { class: "warn-box" }, `${r.what === "backup" ? "The backup" : "The check"} failed: ${r.error}`) : null,
-    r && r.ok && r.problems ? h("p", { class: "warn small" }, `${r.name}: ${plural(r.problems, "remark")}; airag backup verify shows them.`) : null,
+      h("button", { class: "primary", "data-key": "backup", "aria-disabled": off, onclick: () => act("/api/admin/backups") }, "Make a backup now")),
+    h("p", {}, last),
+    r && !r.ok ? h("div", { class: "warn-box" }, tidings({ last_result: r })) : null,
+    r && r.ok && r.problems ? h("p", { class: "warn small" }, `${r.name}: ${plural(r.problems, "remark")}; ./airagctl verify shows them.`) : null,
     b.files.length ? h("div", { class: "table-wrap" }, h("table", { class: "grid" }, h("thead", {}, h("tr", {}, ...["Backup", "Made", "Size", "Last check", ""].map((x) => h("th", {}, x)))),
-      h("tbody", {}, ...b.files.map((f) => h("tr", {}, h("td", { class: "wrap-any" }, f.name, f.kind === "before-upgrade" ? h("span", {}, " ", badge("before an upgrade", "muted")) : null), h("td", {}, fmtTime(f.mtime)), h("td", {}, fmtBytes(f.bytes)),
-        h("td", {}, f.checked_at ? badge(`good, ${ago(f.checked_at)}`, "ok") : h("span", { class: "muted" }, "not recorded")),
-        h("td", {}, h("button", { "data-key": `check-${f.name}`, "aria-label": `Check ${f.name}`, disabled: Boolean(b.running), onclick: () => act(`/api/admin/backups/${encodeURIComponent(f.name)}/verify`) }, "Check"))))))) : null,
+      h("tbody", {}, ...b.files.map((f) => h("tr", {}, h("td", { class: "wrap-any" }, f.name, f.kind === "backup" ? null : h("span", {}, " ", f.kind === "before-upgrade" ? badge("before an upgrade", "muted") : badge("without the files of projects", "warn"))), h("td", {}, fmtTime(f.created_at)), h("td", {}, fmtBytes(f.bytes)),
+        h("td", {}, f.check ? badge(`${f.check.ok ? "good" : "damaged"}, ${ago(f.check.at)}`, f.check.ok ? "ok" : "error") : h("span", { class: "muted" }, "not recorded")),
+        h("td", {}, h("button", { "data-key": `check-${f.name}`, "aria-label": `Check ${f.name}`, "aria-disabled": off, onclick: () => act(`/api/admin/backups/${encodeURIComponent(f.name)}/verify`) }, "Check"))))))) : null,
     b.count > b.files.length ? h("p", { class: "small muted" }, `${b.count - b.files.length} older ones are not shown.`) : null,
     h("p", { class: "small muted" }, "These files are on the same disk as the data. Copy them to another machine: ./airagctl export-backup. Restoring and deleting are done on the machine with ./airagctl restore and prune."));
 }

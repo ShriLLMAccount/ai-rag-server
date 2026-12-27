@@ -241,32 +241,45 @@ def strangers(data_dir: Path) -> list[str]:
 
 
 # -- a restore that was interrupted ------------------------------------------------------------------------------------
-def write_journal(target: Path, *, staging: Path, aside: Path, incoming: list[str], archive: str) -> None:
-    write_json(target / JOURNAL, {"staging": staging.name, "aside": aside.name, "incoming": incoming, "archive": archive,
+def new_aside(target: Path) -> Path:
+    aside = target / f"{ASIDE}{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}"
+    while aside.exists():
+        aside = aside.with_name(aside.name + "-2")
+    return aside
+
+
+def write_journal(target: Path, *, source: str, aside: Path, incoming: list[str], replaced: tuple[str, ...], archive: str) -> None:
+    """``source``: the directory with the new entries, below ``target``."""
+    write_json(target / JOURNAL, {"source": source, "aside": aside.name, "incoming": incoming, "replaced": list(replaced), "archive": archive,
                                   "started_at": time.time()})
 
 
 def put_in_place(target: Path) -> dict[str, Any] | None:
     """Carry out the journal of a restore: move the old data aside and the new data in. May be interrupted and repeated.
 
-    Everything new was checked and flushed before the journal was written, so the only way is forward.
+    Everything new was checked and flushed before the journal was written, so the only way is forward. The journal ends in the
+    directory with the old data and says there what was exchanged, for ``undo_restore``.
     """
     try:
         with open(target / JOURNAL, encoding="utf-8") as fh:
             j = json.load(fh)
-        staging, aside = target / j["staging"], target / j["aside"]
-        incoming = [str(n) for n in j["incoming"]]
-        ok = (re.fullmatch(r"\.restore-[A-Za-z0-9_]+", staging.name) and re.fullmatch(r"pre-restore-[A-Za-z0-9TZ-]+", aside.name)
-              and set(incoming) <= set(REPLACED))
+        source, aside = target / j["source"], target / j["aside"]
+        incoming, replaced = [str(n) for n in j["incoming"]], [str(n) for n in j["replaced"]]
+        ok = (re.fullmatch(r"\.restore-[A-Za-z0-9_]+/data|pre-restore-[A-Za-z0-9TZ-]+", str(j["source"]))
+              and re.fullmatch(r"pre-restore-[A-Za-z0-9TZ-]+", str(j["aside"])) and source != aside
+              and set(incoming) <= set(replaced) <= set(REPLACED))
     except FileNotFoundError:
         return None
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise DataDirError(f"{target / JOURNAL} cannot be read; see the section on interrupted restores in"
                            " docs/rc7/BACKUP_AND_RECOVERY.md") from exc
-    if not ok or staging.is_symlink() or aside.is_symlink():
+    if not ok or source.is_symlink() or source.parent.is_symlink() or aside.is_symlink():
         raise DataDirError(f"{target / JOURNAL} names unexpected files; nothing was changed")
-    for name in REPLACED:
-        cur, new, old = target / name, staging / "data" / name, aside / name
+    if gone := [n for n in incoming if not os.path.lexists(source / n) and not os.path.lexists(target / n)]:
+        raise DataDirError(f"a restore was interrupted, and {', '.join(gone)} is neither in {source} nor in its place. What was there before is"
+                           f" in {aside}; see the section on interrupted restores in docs/rc7/BACKUP_AND_RECOVERY.md")
+    for name in (n for n in REPLACED if n in replaced):
+        cur, new, old = target / name, source / name, aside / name
         if name in incoming and not os.path.lexists(new):
             continue  # already in its place
         if os.path.lexists(cur):
@@ -279,9 +292,17 @@ def put_in_place(target: Path) -> dict[str, Any] | None:
     for d in (target, aside):
         if d.is_dir():
             fsync_dir(d)
-    os.unlink(target / JOURNAL)
+    if aside.is_dir():
+        os.replace(target / JOURNAL, aside / JOURNAL)
+    else:
+        os.unlink(target / JOURNAL)
     fsync_dir(target)
-    shutil.rmtree(staging, ignore_errors=True)
+    if source.name == "data":
+        shutil.rmtree(source.parent, ignore_errors=True)
+    else:  # what a restore had moved aside, and is in its place again
+        with contextlib.suppress(OSError):
+            (source / JOURNAL).unlink(missing_ok=True)
+            source.rmdir()
     return {"archive": j.get("archive", ""), "previous_moved_to": str(aside) if aside.is_dir() else None}
 
 

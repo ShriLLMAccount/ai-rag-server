@@ -52,6 +52,44 @@ def prepare(db_file: Path, *, archive: str, created: str) -> None:
     remove_credentials(db_file, mark={"archive": archive, "created_at_utc": created, "at": time.time()})
 
 
+def revived(present: Path, coming: Path) -> list[str]:
+    """What a restore gives back although it was taken away after the backup. The names are for the person who restores."""
+    def read(db_file: Path) -> tuple[dict[str, tuple[Any, ...]], dict[str, tuple[Any, ...]]]:
+        conn = sqlite3.connect(f"{db_file.resolve().as_uri()}?mode=ro", uri=True, timeout=10)
+        try:
+            return ({r[0]: r[1:] for r in conn.execute("SELECT username, disabled, is_admin, password_hash FROM users")},
+                    {r[0]: r[1:] for r in conn.execute("SELECT id, enabled, approved_classifications_json, base_url FROM providers")})
+        finally:
+            conn.close()
+
+    try:
+        (users, providers), (old_users, old_providers) = read(present), read(coming)
+    except (sqlite3.Error, OSError):  # the present data may be damaged; that is why one restores
+        return []
+    found = []
+    for name, (disabled, admin, password) in sorted(old_users.items()):
+        now_ = users.get(name)
+        if disabled:
+            continue
+        if now_ is None or now_[0]:
+            found.append(f"{name} can sign in again: the account was {'deleted' if now_ is None else 'disabled'} after the backup")
+        elif now_[2] != password:
+            found.append(f"{name} has the earlier password again")
+        if admin and now_ is not None and not now_[1]:
+            found.append(f"{name} is an administrator again")
+    for pid, (enabled, approved, url) in sorted(old_providers.items()):
+        now_ = providers.get(pid)
+        if not enabled:
+            continue
+        if now_ is None or not now_[0]:
+            found.append(f"provider {pid} is enabled again: it was {'deleted' if now_ is None else 'disabled'} after the backup")
+        elif more := set(loads(approved, [])) - set(loads(now_[1], [])):
+            found.append(f"provider {pid} may receive {', '.join(sorted(more))} data again")
+        elif now_[2] != url:
+            found.append(f"provider {pid} has its earlier address again")
+    return found
+
+
 def hold(db: Database) -> dict[str, int] | None:
     """At the first start after a restore, when interrupted work has been brought in order and before anything runs."""
     row = db.one("SELECT value_json FROM settings WHERE key=?", (MARK,))

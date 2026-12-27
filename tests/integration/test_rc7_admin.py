@@ -47,7 +47,7 @@ def test_a_backup_from_the_page_is_made_checked_and_shown(app_ctx: Any) -> None:
     assert any(x["name"] == "backup" and x["status"] == "warn" for x in first["checks"])
     assert c.post("/api/admin/backups").status_code == 202
     b = wait(c)
-    assert b["last_result"]["ok"] and b["last"]["verified"] and len(b["files"]) == 1 and b["files"][0]["checked_at"]
+    assert b["last_result"]["ok"] and b["last"]["verified"] and len(b["files"]) == 1 and b["files"][0]["check"]["ok"]
     name = b["files"][0]["name"]
     assert backup.verify_backup(ctx.settings.backups_dir / name)["ok"]
     assert c.get("/api/admin/operations").json()["storage"]["backups_bytes"] >= b["files"][0]["bytes"], "measured again"

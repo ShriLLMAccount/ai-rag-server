@@ -37,8 +37,8 @@ h1 { font-size: 22px; } h2 { font-size: 18px; margin: 0 0 8px; } h3 { font-size:
 /* Controls */
 button, input, select, textarea { font: inherit; color: inherit; }
 button { background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--radius); padding: 5px 10px; cursor: pointer; white-space: nowrap; }
-button:hover:not(:disabled) { border-color: var(--accent); }
-button:disabled { opacity: .5; cursor: not-allowed; }
+button:hover:not(:disabled, [aria-disabled="true"]) { border-color: var(--accent); }
+button:disabled, button[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
 button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
 button.danger { color: var(--error); }
 button.primary.danger, .modal-actions button.danger { background: var(--error); border-color: var(--error); color: #fff; }
@@ -262,7 +262,7 @@ textarea.editor::selection { background: color-mix(in srgb, var(--accent) 35%, t
   .two { grid-template-columns: 1fr; } .timeline li { grid-template-columns: 1fr; gap: 0; }
   .layout { flex-direction: column; } .sidebar { width: auto; max-height: 30vh; border-right: none; border-bottom: 1px solid var(--border); }
   .code-layout { grid-template-columns: 1fr; } .explorer { max-height: 30vh; }
-  #topbar { flex-wrap: wrap; }
+  #topbar, #nav { flex-wrap: wrap; }
 }
 
 /* requirements of a run */

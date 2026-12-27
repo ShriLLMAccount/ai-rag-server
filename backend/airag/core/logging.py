@@ -8,6 +8,7 @@ import logging
 import logging.handlers
 import sys
 import time
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -16,8 +17,28 @@ from .redaction import redact
 _RESERVED = set(logging.LogRecord("", 0, "", 0, "", (), None).__dict__) | {"message", "asctime"}
 
 
+def _without_texts(record: logging.LogRecord) -> str:
+    """The message with its numbers and kinds of errors, but without the texts that were filled in: they may be names."""
+    def plain(value: Any) -> Any:
+        if value is None or isinstance(value, bool | int | float):
+            return value
+        if isinstance(value, BaseException):
+            return type(value).__name__ + (f" [Errno {value.errno}]" if isinstance(value, OSError) and value.errno else "")
+        return "<text>"
+
+    args = record.args
+    if not args:  # this application passes everything that varies as an argument (checked by ruff, G); libraries may not
+        return str(record.msg) if record.name.split(".")[0] == "airag" else "<text>"
+    try:
+        return str(record.msg) % ({k: plain(v) for k, v in args.items()} if isinstance(args, Mapping) else tuple(map(plain, args)))
+    except (TypeError, ValueError):
+        return "<text>"
+
+
 class RedactingFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
+        if record.levelno >= logging.WARNING and not hasattr(record, "_shape"):
+            record._shape = _without_texts(record)  # before the arguments are gone
         try:
             msg = record.getMessage()
         except Exception:
@@ -39,6 +60,8 @@ class JsonFormatter(logging.Formatter):
         for k, v in record.__dict__.items():
             if k not in _RESERVED and not k.startswith("_"):
                 out[k] = v if isinstance(v, str | int | float | bool | type(None)) else str(v)
+        if shape := getattr(record, "_shape", None):
+            out["shape"] = shape  # what a problem report may contain; see ops/checks.py
         if record.exc_info:
             out["exc"] = redact(self.formatException(record.exc_info))[0][-4000:]
         return json.dumps(out, ensure_ascii=False)

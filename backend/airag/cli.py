@@ -11,7 +11,6 @@ import asyncio
 import contextlib
 import getpass
 import json
-import logging
 import os
 import signal
 import sqlite3
@@ -130,11 +129,7 @@ def _tidy(ctx: Any) -> None:
     from .ops import datadir
 
     ctx.auth.purge_expired()
-    with contextlib.suppress(datadir.InUse), datadir.operation(ctx.settings.data_dir, "clean-up"):
-        known = {r["storage_name"] for r in ctx.db.query("SELECT storage_name FROM files")}
-        done = datadir.remove_leftovers(ctx.settings.data_dir, known)
-        if done["removed"]:
-            logging.getLogger("airag").warning("removed %d temporary file(s) of interrupted operations (%d bytes)", done["removed"], done["bytes"])
+    ctx.tidy()
     datadir.note_state(ctx.settings.data_dir, last_start={"at": time.time(), "app_version": __version__})
 
 
@@ -287,7 +282,7 @@ def cmd_provider_check(args: argparse.Namespace) -> int:
 
 
 def cmd_backup(args: argparse.Namespace) -> int:
-    from .ops import backup, datadir
+    from .ops import backup, checks, datadir
 
     s = load_settings(config_file=args.config)
     if args.backup_cmd == "create":
@@ -322,10 +317,21 @@ def cmd_backup(args: argparse.Namespace) -> int:
         archive = Path(args.archive)
         if not archive.is_file() and archive.name == args.archive and (s.backups_dir / archive).is_file():
             archive = s.backups_dir / archive
-        info = backup.verify_backup(archive, scratch=scratch)
-        if archive.resolve().parent == s.backups_dir.resolve():
-            datadir.note_state(s.data_dir, last_verify={"at": time.time(), "name": archive.name, "ok": True})
+        ours = archive.resolve().parent == s.backups_dir.resolve()
+        try:
+            info = backup.verify_backup(archive, scratch=scratch)
+        except backup.BackupError as exc:
+            if ours and archive.is_file():
+                backup.note_check(s, archive.name, False, str(exc))
+            raise
+        if ours:
+            backup.note_check(s, archive.name, True)
         _show(info)
+    elif args.backup_cmd == "import":
+        info = backup.import_backup(s, sys.stdin.buffer, args.name)
+        print(f"{'the same file is there already' if info['was_there'] else 'imported and verified'}: {info['name']}")
+        if info["name"] != args.name and not info["was_there"]:
+            print(f"  note: another backup has the name {args.name}", file=sys.stderr)
     elif args.backup_cmd == "restore":
         target = Path(args.target_dir).resolve() if args.target_dir else s.data_dir
         archive = Path(args.archive)
@@ -337,14 +343,29 @@ def cmd_backup(args: argparse.Namespace) -> int:
             return 0
         print(f"restored into {target}")
         if info["previous_moved_to"]:
-            print(f"  the data that was there is now in {info['previous_moved_to']}; delete it when you no longer need it")
+            print(f"  the data that was there is now in {info['previous_moved_to']};"
+                  f" {checks.command('undo-restore', 'backup undo-restore')} exchanges them again")
+        if info["includes_workspaces"] is False:
+            print("  this backup was made without workspaces: " + ("the present ones were left as they are" if info["kept"] else "the projects have no files"))
+        for r in info["revived"]:
+            print(f"  attention: {ascii(r)[1:-1]}")
         for p in info["problems"][:10]:
             print(f"  note: {ascii(p)[1:-1]}")
         if info["credentials_used"]:
             print("  set these credentials again; they are never in a backup: " + ", ".join(info["credentials_used"]))
         if info["settings"].get("changed") or info["settings"].get("set_again"):
-            print("  the configuration is not part of a backup. Settings that differed from the defaults: airag backup verify <archive>")
+            print("  the configuration is not part of a backup. Settings that differed from the defaults: "
+                  + checks.command("verify NAME", "backup verify ARCHIVE"))
+        print("  accounts, passwords and the permissions of providers are those of the backup too")
         print("  everybody has to sign in again, workers need new tokens, and unfinished runs wait until you continue them")
+    elif args.backup_cmd == "undo-restore":
+        info = backup.undo_restore(s.data_dir, args.name or "", dry_run=args.dry_run)
+        if args.dry_run:
+            _show(info)
+            return 0
+        print(f"the data of {info['bring_back']} is back in its place")
+        if info["previous_moved_to"]:
+            print(f"  the data that was there is now in {info['previous_moved_to']}")
     elif args.backup_cmd == "prune":
         _show(backup.prune_backups(s, args.keep, dry_run=args.dry_run))
     return 0
@@ -464,6 +485,11 @@ def build_parser() -> argparse.ArgumentParser:
     br.add_argument("--target-dir", help="default: the configured data directory")
     br.add_argument("--force", action="store_true", help="allow restoring into a non-empty directory; its data is moved aside")
     br.add_argument("--dry-run", action="store_true", help="check the archive and the target, change nothing")
+    bi = bs.add_parser("import", help="copy an archive from standard input to the other backups, and verify it")
+    bi.add_argument("name")
+    bu = bs.add_parser("undo-restore", help="exchange the data with what the last restore has moved aside")
+    bu.add_argument("name", nargs="?", help="pre-restore-...; default: the newest")
+    bu.add_argument("--dry-run", action="store_true")
     bk = bs.add_parser("prune", help="delete all but the newest backups")
     bk.add_argument("--keep", type=int, required=True)
     bk.add_argument("--dry-run", action="store_true")

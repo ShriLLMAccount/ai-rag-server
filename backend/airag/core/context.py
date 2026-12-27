@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import shutil
 import time
@@ -14,7 +15,7 @@ from ..auth.service import AuthService
 from ..config import Settings
 from ..db import Database
 from ..db.migrate import migrate
-from ..ops import restored
+from ..ops import datadir, restored
 from ..providers.base import ProviderConfig
 from ..providers.registry import ProviderRegistry
 from ..providers.worker_pool import WorkerPoolProvider
@@ -92,7 +93,6 @@ class AppContext:
 
     async def _housekeeping(self, every_s: float = 3600.0) -> None:
         """For a server that runs for months."""
-        from ..ops import datadir
         from ..ops.checks import LOW_FREE
 
         try:
@@ -104,11 +104,20 @@ class AppContext:
             await asyncio.sleep(every_s)
             try:
                 self.auth.purge_expired()
+                await asyncio.to_thread(self.tidy)
                 free = shutil.disk_usage(self.settings.data_dir).free
                 if free < LOW_FREE:
                     log.warning("only %d MB are free for the data", free >> 20)
             except Exception:
                 log.exception("housekeeping failed; next attempt in %d s", every_s)
+
+    def tidy(self) -> None:
+        """Remove what interrupted operations left behind, unless one is at work."""
+        with contextlib.suppress(datadir.InUse), datadir.operation(self.settings.data_dir, "clean-up"):
+            known = {r["storage_name"] for r in self.db.query("SELECT storage_name FROM files")}
+            done = datadir.remove_leftovers(self.settings.data_dir, known)
+            if done["removed"]:
+                log.warning("removed %d temporary file(s) of interrupted operations (%d bytes)", done["removed"], done["bytes"])
 
     async def shutdown(self) -> None:
         if self._housekeeper is not None:

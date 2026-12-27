@@ -41,11 +41,11 @@ class Operations:
         self.last: dict[str, Any] | None = None
         self._storage: tuple[float, dict[str, Any]] = (0.0, {})
 
-    def start(self, what: str, work: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+    def start(self, what: str, work: Callable[[], dict[str, Any]], **about: Any) -> dict[str, Any]:
         with self._lock:
             if self.running is not None:
                 raise Busy(f"{self.running['what']} is still running")
-            self.running = job = {"what": what, "since": time.time()}
+            self.running = job = {"what": what, "since": time.time(), **about}
 
         def run() -> None:
             try:
@@ -75,10 +75,14 @@ class Operations:
             raise KeyError(name)
 
         def work() -> dict[str, Any]:
-            info = backup.verify_backup(s.backups_dir / name, scratch=s.tmp_dir)
-            datadir.note_state(s.data_dir, last_verify={"at": time.time(), "name": name, "ok": True})
+            try:
+                info = backup.verify_backup(s.backups_dir / name, scratch=s.tmp_dir)
+            except backup.BackupError as exc:
+                backup.note_check(s, name, False, str(exc))
+                raise
+            backup.note_check(s, name, True)
             return {"name": name, "restorable_here": info["restorable_here"], "problems": len(info["problems"])}
-        return self.start("check", work)
+        return self.start("check", work, name=name)
 
     def storage(self) -> dict[str, Any]:
         at, known = self._storage
@@ -94,13 +98,11 @@ class Operations:
 def _backups(ctx: AppContext) -> dict[str, Any]:
     s, state = ctx.settings, datadir.read_state(ctx.settings.data_dir)
     found = backup.list_backups(s.backups_dir)
-    last, verified = state.get("last_backup") or {}, state.get("last_verify") or {}
-    checked = {Path(last["path"]).name: last.get("created_at")} if last.get("verified") and last.get("path") else {}
-    if verified.get("ok"):
-        checked[verified.get("name", "")] = verified.get("at")
+    last, checked = state.get("last_backup") or {}, state.get("checks") or {}
     ops = ctx.operations
-    return {"files": [{**b, "checked_at": checked.get(b["name"])} for b in found[:20]], "count": len(found), "bytes": sum(b["bytes"] for b in found),
-            "last": {k: last.get(k) for k in ("created_at", "seconds", "bytes", "files", "point_in_time", "verified")} if last else None,
+    return {"files": [{**b, "check": checked.get(b["name"])} for b in found[:20]], "count": len(found), "bytes": sum(b["bytes"] for b in found),
+            "last": {k: last.get(k) for k in ("created_at", "seconds", "bytes", "files", "point_in_time", "verified", "missing")}
+            | {"there": Path(str(last.get("path"))).is_file()} if last else None,
             "running": ops.running, "last_result": ops.last}
 
 
