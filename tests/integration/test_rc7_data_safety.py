@@ -172,6 +172,34 @@ def test_a_server_does_not_begin_anew_beside_files_without_a_database(tmp_path: 
 
 # -- complete backups --------------------------------------------------------------------------------------------------
 @requires_git
+def test_a_git_repository_in_a_backup_of_an_older_version(tmp_path: Path) -> None:
+    """0.1.0rc6 left empty directories out: after "git gc" the restored repository was none. Its archives still exist."""
+    data = tmp_path / "data"
+    pid = fill(data)["project"]
+
+    def git(*args: str, cwd: Path = data / "workspaces" / pid) -> str:
+        return subprocess.run(["git", "-c", "user.name=x", "-c", "user.email=x@example.invalid", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout
+
+    for args in (["init"], ["add", "-A"], ["commit", "-m", "first"], ["gc"]):
+        git(*args)
+    new = create_backup(make_settings(tmp_path, data_dir=data), tmp_path / "new.tar.gz")
+    with tarfile.open(new) as src, tarfile.open(tmp_path / "old.tar.gz", "w:gz") as dst:
+        for m in src:
+            content = src.extractfile(m).read() if m.isfile() else b""  # type: ignore[union-attr]
+            if m.name == "manifest.json":
+                manifest = json.loads(content)
+                del manifest["dirs"], manifest["links"]
+                content = json.dumps(manifest).encode()
+                m.size = len(content)
+            if not m.isdir():
+                dst.addfile(m, io.BytesIO(content))
+    restore_backup(tmp_path / "old.tar.gz", tmp_path / "back")
+    there = tmp_path / "back" / "workspaces" / pid
+    assert git("status", "--porcelain", cwd=there) == "" and "first" in git("log", cwd=there)
+    git("fsck", cwd=there)
+
+
+@requires_git
 def test_defect_a_packed_repository_survives_a_restore(tmp_path: Path) -> None:
     data = tmp_path / "data"
     root = data / "workspaces" / fill(data)["project"]

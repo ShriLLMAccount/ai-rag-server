@@ -716,6 +716,18 @@ def _finish_tree(staging: Path, manifest: dict[str, Any]) -> list[str]:
     """Empty directories, links and times: what tar members do not carry."""
     skipped: list[str] = []
     made: list[tuple[str, Path]] = []
+    if "dirs" not in manifest:  # Before 0.1.0rc7 empty directories were left out, and without these two Git does not recognise a repository.
+        names = {f["path"] for f in manifest["files"]}
+        for git in (n.removesuffix("/HEAD") for n in names if n.endswith("/HEAD") and "/.git/" in n):
+            if f"{git}/config" in names:
+                for d in ("objects", "refs"):
+                    (staging / git / d).mkdir(parents=True, exist_ok=True)
+    if "dirs" not in manifest:  # Before 0.1.0rc7 empty directories were left out, and without these two Git does not recognise a repository.
+        names = {f["path"] for f in manifest["files"]}
+        for git in (n.removesuffix("/HEAD") for n in names if n.endswith("/HEAD") and "/.git/" in n):
+            if f"{git}/config" in names:
+                for d in ("objects", "refs"):
+                    (staging / git / d).mkdir(parents=True, exist_ok=True)
     for d in manifest.get("dirs", []):
         rel = _safe_member_name(d)
         with contextlib.suppress(FileExistsError):

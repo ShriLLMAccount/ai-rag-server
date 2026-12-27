@@ -38,3 +38,39 @@
 * Expired sessions are removed every hour, and little free space is logged. The write-ahead log no longer keeps its largest size.
 
 The drill from data that RC6 itself wrote passes (91 of 91 checks).
+
+## 2026-12-27: administration page, upgrades
+
+* Admin → Status: what needs attention, backups and their checks, storage, memory and processor of the container beside those of the whole machine, waiting work, what speaks against an upgrade. Browser test with a phone, light and dark.
+* `scripts/upgrade_drill.py`: an upgrade that is refused (setting, full disk), that does not start, that is killed at six moments, and the way back.
+* CI: installation, move and upgrades from RC5 and RC6 on x86-64 and on native ARM64.
+
+## 2026-12-27: six reviews
+
+Six reviewers with a fresh context each looked at commit `1b06872`: backup and recovery, security and privacy, deployment, reliability, performance, page and documents. They ran their own experiments. None of the findings lost
+data for good; several could have misled the owner in an emergency. All were corrected, except where the table says otherwise. `test_rc7_reviews.py` and the new tests in `test_rc7_airagctl.py` hold them; 26 tests fail on the reviewed
+version, and the 11 that begin with `test_defect_` fail on RC6 too.
+
+| Finding | Now |
+|---|---|
+| `restore FILE` took an older backup with the same name, and said that all was well | The file is always imported, checked first, and gets another name if necessary |
+| A workspace that was missing, or a `workspaces` directory that is a link to another disk, was left out without a word, and `prune` then deleted the last complete backup | Said, marked in the archive, on the page; the last complete backup is kept; links to other disks are followed |
+| The documented way back from a wrong restore mixed old and new data | `undo-restore`, with the same journal; killed at every step in a test |
+| A restore of a backup without workspaces moved the present ones away | They stay |
+| Restored accounts, passwords and approvals of providers were not mentioned | The restore names them |
+| A second `rollback`, an upgrade that was made twice, or `build` before `upgrade`: the "previous version" was the wrong one | The version of the running container is recorded, and that one is started |
+| A dropped SSH connection stopped `upgrade` between stopping and starting | It goes on, and writes a log |
+| A second checkout took over the containers of the first | Refused |
+| Newer `airagctl` with RC6's image: errors without a reason | It says so, and does what is possible |
+| `preflight` accepted a Docker that cannot build; a wrong `.env` line was printed, possibly with a key | Checked; only the number of the line |
+| The report for problems contained names of files and providers from log messages | Only the fixed part of a message is used, never what was filled in |
+| An archive of 300 KB could fill the memory (also in RC6) | Refused after 1 MB |
+| Connections of ended threads stayed open: the process ran out of files after days (also in RC6) | Closed; there is a test and a measurement in the long run |
+| A command or a patch that ended while the disk was full stayed "in progress" (also in RC6) | Written later, or undone at once |
+| A power cut could take back what had been confirmed (also in RC6) | Database and uploads are flushed first. A write takes 0.16 ms instead of 0.01 ms here |
+| Twenty browsers at once were ten times slower than one (also in RC6) | Two threads read at a time: 150 instead of 27 answers per second for a list of 200 conversations, and no change for one |
+| The timer kept 14 complete backups; the page measured all files again and again | Seven, and room is made first; measured every few minutes |
+| The page: a screen reader was offered everything again every 15 seconds; the focus was lost; a damaged backup was "in order" | One status line; the focus stays; it says so |
+| The sandbox broker gets all variables of `.env` | Not changed: [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md), 22 |
+
+Found while the corrections were tested: Git repositories in archives that **RC6** made can be unusable after a restore, because these archives lack empty directories. RC7 makes the ones that Git needs when it restores such an archive.

@@ -47,7 +47,7 @@ Not practical: a language model for coding in the memory of a 4 GB machine, the 
 
 * ext4, XFS, Btrfs: used through Docker's bind mounts here on ext4, and tmpfs in tests. XFS and Btrfs are not tested.
 * NFS, SMB, FAT, exFAT are refused by `preflight`: SQLite's locks and Linux permissions do not work reliably there.
-* An SSD is advised. Room: the data three times (data, a backup, a restore or upgrade), plus about 3 GB for images with the sandbox.
+* An SSD is advised. Room: 10 GB for images and their build, and four times the data ([how to calculate](BACKUP_AND_RECOVERY.md#how-a-backup-is-made)).
 * Writes: see the measurements; the database is written only when something happens, plus one small write for each worker that reports.
 
 ## Differences between machines that do not matter

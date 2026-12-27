@@ -56,7 +56,7 @@ docker compose up -d
 | RC6 (schema 7) | tested with data that RC6 wrote, in containers, with rollback |
 | RC5 (schema 6) | tested the same way |
 | RC2, RC3, RC4 | the migrations are tested with databases of these versions; a complete move was not |
-| An archive made by RC5 or RC6 | can be restored by RC7; it is migrated at the next start |
+| An archive made by RC5 or RC6 | can be restored by RC7; it is migrated at the next start. These archives lack empty directories and links, so a Git repository could be unusable; RC7 makes the directories that Git needs. Links do not come back |
 
 The first upgrade **to** RC7 uses the `airagctl` of the new checkout. If the installation was started with `docker compose` before, `.env`, the data directory and the project name stay the same.
 Three things to look at in an old `.env`: lines have to be written as `NAME=value` with the value itself (`airagctl` names the line otherwise), the user is 1000 unless `AIRAG_UID` says something else, and the processor limit, formerly 3, is now "none" unless `AIRAG_CPUS` is set. If the installation came from another directory that still exists, use that one: `git fetch && git checkout <new version>` there.
