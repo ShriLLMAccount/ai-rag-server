@@ -203,9 +203,12 @@ WORDS = "harbor lantern copper meadow signal orbit velvet cedar granite tunnel c
 
 
 def new_run(c: httpx.Client, pid: str, request: str) -> dict[str, Any]:
-    return good(c.post(f"/api/projects/{pid}/agent/runs", json={
-        "request": request, "kind": "bugfix", "test_command": "python -m pytest -q", "roles": {"default": {"provider_id": "drill", "model": "scripted"}},
-        "add_tests": False, "edit_format": "blocks", "strategy": "standard", "plan": "always", "acceptance_tests": "never"}))
+    body = {"request": request, "kind": "bugfix", "test_command": "python -m pytest -q", "roles": {"default": {"provider_id": "drill", "model": "scripted"}},
+            "add_tests": False, "edit_format": "blocks", "strategy": "standard", "plan": "always", "acceptance_tests": "never"}
+    r = c.post(f"/api/projects/{pid}/agent/runs", json=body)
+    if r.status_code == 422:  # before 0.1.0rc6 there was one strategy, and a plan always waited
+        r = c.post(f"/api/projects/{pid}/agent/runs", json={k: v for k, v in body.items() if k not in ("strategy", "plan", "acceptance_tests")})
+    return good(r)
 
 
 def run_until(c: httpx.Client, rid: str, *states: str) -> dict[str, Any]:
@@ -316,7 +319,7 @@ CHANGED_BY_THE_FIRST_START = {"agent_runs", "agent_events", "agent_steps", "agen
 def compare(name: str, before: dict[str, Any], after: dict[str, Any], *, started: bool, going_on: bool = False) -> None:
     differ = [t for t in before["tables"] if before["tables"][t] != after["tables"].get(t)]
     # After a restore interrupted work waits. After an upgrade in place it goes on, and looks at the project's memory again.
-    allowed = (CHANGED_BY_THE_FIRST_START if started else set()) | ({"project_memory"} if going_on else set())
+    allowed = (CHANGED_BY_THE_FIRST_START if started else set()) | ({"project_memory", "schema_migrations"} if going_on else set())
     lost = [t for t in before["tables"] if after["tables"].get(t, [0])[0] < before["tables"][t][0]]
     check(f"{name}: every table has the same rows" + (", except the states of interrupted work" if started else ""), not (set(differ) - allowed) and not lost,
           [differ, lost])
@@ -413,7 +416,9 @@ def arrive(h: Host, archive: Path, reference: dict[str, Any], ids: dict[str, Any
     # Work that was going on
     states = dict(h.sql("SELECT id, state FROM agent_runs"))
     check(f"{n}: the completed run is still completed", states[ids["completed_run"]] == "COMPLETED", states)
-    check(f"{n}: the run that was in the middle of a question is paused", states[ids["busy_run"]] == "PAUSED", states)
+    # Data of 0.1.0rc5: the newer version makes the plan without a model, so this run had stopped to ask a person before the move.
+    expected = ids["busy_state"] if ids["busy_state"].startswith("AWAITING") else "PAUSED"
+    check(f"{n}: the run that was in the middle of a question is {expected}", states[ids["busy_run"]] == expected, states)
     check(f"{n}: the run that waited for a decision still waits", states[ids["waiting_run"]] == "AWAITING_PLAN_APPROVAL", states)
     report = al.get(f"/api/agent/runs/{ids['completed_run']}/report")
     check(f"{n}: the history of the completed run is readable", report.status_code == 200 and len(report.text) > 200)
@@ -515,6 +520,7 @@ def main() -> int:
             ids["cookie"] = dict(a.login("alice").cookies)
         al = a.clients["alice"]
         ids["ran"] = good(al.get(f"/api/projects/{ids['code']}/files/content", params={"path": "ran.txt"}))["content"].split()
+        ids["busy_state"] = dict(a.sql("SELECT id, state FROM agent_runs"))[ids["busy_run"]]
         reference = fingerprint(a)
         archive, info = back_up(a, work, "A")
         check("A: nothing changed while the backup was made", reference["tables"].keys() == fingerprint(a)["tables"].keys()

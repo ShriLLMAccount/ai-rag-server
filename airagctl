@@ -91,11 +91,13 @@ healthy() (
     [[ $line == *" 200 "* ]]
 )
 wait_healthy() {
-    local limit=${1:-120} begin=$SECONDS id
+    local limit=${1:-120} begin=$SECONDS id first="" n
     while ! healthy; do
         id=$(container)
-        # A container that Docker starts again and again does not become healthy.
-        if [[ -n $id ]] && (( $(docker inspect -f '{{.RestartCount}}' "$id") > 2 )); then
+        # A container that Docker starts again and again does not become healthy. Older restarts do not count.
+        n=$([[ -z $id ]] || docker inspect -f '{{.RestartCount}}' "$id" 2>/dev/null) || n=0
+        first=${first:-$n}
+        if (( ${n:-0} - ${first:-0} > 2 )); then
             note "the application stops again right after it starts:"
             compose logs --no-log-prefix --tail 5 app >&2 || true
             return 1
