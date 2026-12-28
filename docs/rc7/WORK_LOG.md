@@ -135,6 +135,7 @@ levelled off when the run ended. That was not good enough:
   much work per minute. It showed the growth.
 * What Python and SQLite hold is constant after some hours of work. The rest was again free memory in the C library. By default it raises the size from which a block is kept apart whenever such a block is given back, and from then on large blocks are
   put into the pools too, where they leave gaps. A fixed limit (`MALLOC_MMAP_THRESHOLD_=131072`, the value it starts with) stops that.
+* Both settings ran side by side for 95 minutes. After 35 minutes both seemed to have levelled off, at 155 and 141 MB. That was too early to say so: the old setting went on to 182 MB. The new one ended at 150 MB, with full caches and no further growth.
 * On the way: **caches that count entries and not bytes.** The check of answers remembered up to 16,384 texts, whole passages among them; full of those, one cache is 645 MB. The search remembered words of any length: one of 2,000 letters took 180 KB.
   This is as old as RC4 and has nothing to do with the growth above, because nobody asked documents in the long run. `core/memo.py` limits them by length. The 2,306 checks of the evaluation questions with recorded answers give the same results as
   before, need half the memory (21 instead of 41 MB) and 3 to 7 % more time, 1 to 2 ms for an answer.

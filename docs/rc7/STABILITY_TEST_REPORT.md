@@ -81,6 +81,23 @@ Again nothing was lost, nothing ran twice, no answer hung, the database was soun
 **One unexpected event, and it was the script's.** An agent run was refused because its provider was "temporarily unavailable after repeated failures". The script had asked whether the model server is there, was told to wait by the rate limit, and began six
 seconds after an outage had begun. The application was right to refuse. The script knows this case now.
 
-@@THIRD@@
+**Memory still grew, more slowly, and two more causes were found.** The same work was repeated in the same image without most of the waiting, so that it could be watched to the end:
 
-Raw data: [results/stability-2.json](results/stability-2.json).
+| | Cause | Corrected |
+|---|---|---|
+| Caches counted entries, not bytes | A cache of 4,096 texts holds little if they are sentences and a lot if they are pages. With very long texts one of them could have reached several hundred MB | Long texts get few places, very long ones almost none. The answers stay the same: 2,306 checks of answers gave the same result with old and new caches |
+| Large blocks in the memory pools | After some time the C library puts large blocks into the pools too, where they leave gaps | `MALLOC_MMAP_THRESHOLD_=131072` in the image and the systemd unit: they stay outside and go back at once |
+
+Then both settings ran side by side for 95 minutes, each with 1.6 times the work of the five hours:
+
+| Minute | 5 | 15 | 30 | 45 | 60 | 75 | 90 | 95 |
+|---|---|---|---|---|---|---|---|---|
+| only `MALLOC_ARENA_MAX=2`, MB | 122 | 147 | 156 | 164 | 172 | 178 | 180 | 182 |
+| with the new setting, MB | 119 | 137 | 141 | 142 | 144 | 148 | 150 | 150 |
+
+With the new setting memory **stops at 150 MB**: from about minute 65 on the number of Python's objects no longer grew, and the two caches that hold the most were full. Processor time was 1 % higher and the times of the requests the same.
+With the old setting the unused memory in the pools still grew at the end. This comparison shows where memory ends; it is no stability run, because it had no hours and no restarts.
+
+Raw data: [results/stability-2.json](results/stability-2.json), [results/memory-settings.json](results/memory-settings.json).
+
+@@THIRD@@

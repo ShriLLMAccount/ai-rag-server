@@ -49,12 +49,12 @@ database without a backup. They are corrected, each with a test that fails on RC
 
 | Where | Passed | Skipped | Expected failures | Failed |
 |---|---|---|---|---|
-| Development container, x86-64, Python 3.13, without containers and browser | 2,490 | 9 | 2 | 0 |
+| Development container, x86-64, Python 3.13, without containers and browser | 2,511 | 9 | 2 | 0 |
 | the same, tests that start containers | 21 | 0 | 0 | 0 |
 | the same, browser (Chromium) | 6 | 0 | 0 | 0 |
-| GitHub, x86-64, Python 3.12, with the Docker sandbox | 2,511 | 9 | 2 | 0 |
-| GitHub, **ARM64 native**, Python 3.12, with the Docker sandbox | 2,511 | 9 | 2 | 0 |
-| GitHub, x86-64, Python 3.11 in a container without Git and Docker | 2,443 | 60 | 2 | 0 |
+| GitHub, x86-64, Python 3.12, with the Docker sandbox | 2,532 | 9 | 2 | 0 |
+| GitHub, **ARM64 native**, Python 3.12, with the Docker sandbox | 2,532 | 9 | 2 | 0 |
+| GitHub, x86-64, Python 3.11 in a container without Git and Docker | 2,464 | 60 | 2 | 0 |
 | GitHub, browser | 6 | 0 | 0 | 0 |
 
 RC6 had 2,313 passing tests at the same place as the first line. Beside the tests:
@@ -72,7 +72,8 @@ Skipped everywhere: eight tests against a running model or provider, and one tha
 
 ## 5. Defects
 
-Corrected in RC7: defects that RC6 already had ([CHANGELOG](../../CHANGELOG.md), "Fixed"; the tests named `test_defect_*` fail on RC6), those that seven reviews found in the new code ([WORK_LOG.md](WORK_LOG.md)), and three that only the hours of the long run made visible
+Corrected in RC7: defects that RC6 already had ([CHANGELOG](../../CHANGELOG.md), "Fixed"; the tests named `test_defect_*` fail on RC6), those that seven reviews found in the new code ([WORK_LOG.md](WORK_LOG.md)), and five that only the long runs made visible: three kinds of growing
+memory, backups that grew with deleted projects, and caches without a limit in bytes
 ([STABILITY_TEST_REPORT.md](STABILITY_TEST_REPORT.md)).
 
 Known and left: [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md). The ones that matter most:

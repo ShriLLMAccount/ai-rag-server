@@ -39,3 +39,5 @@ Limits of deployment, backup and operation. Limits of search, models and the cod
     use them, and does not pass them to commands.
 23. The file system has to support locks: a data directory on NFS, SMB or a FAT disk is refused by `preflight`.
 24. The audit log is never shortened. An entry takes about 200 bytes: 100 MB are half a million actions, which one person hardly reaches in years.
+25. Memory of the server reaches 150 MB in long use, and more with many documents. That holds in the image and with the systemd unit, which give two settings to the C library (`MALLOC_ARENA_MAX=2 MALLOC_MMAP_THRESHOLD_=131072`). If you start
+    `airag serve` yourself, set both too: without the first one, 118 MB became 167 MB in 80 minutes of work. A restart gives the memory back.
