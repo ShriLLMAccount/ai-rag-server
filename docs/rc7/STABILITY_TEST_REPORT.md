@@ -53,6 +53,34 @@ The 20 MB that are still added are mostly caches with a fixed number of entries:
 
 Raw data: [results/stability-1.json](results/stability-1.json), [results/memory-growth.json](results/memory-growth.json).
 
-## Second run, with the corrections
+## Second run, with the corrections: 5.0 hours
 
-@@NUMBERS@@
+Again nothing was lost, nothing ran twice, no answer hung, the database was sound at every check, and the log held no error. Both runs did the same work: 144,000 files written, 27,000 answers, 15,500 commands, 2,260 runs of the coding agent.
+
+| | First run | Second run |
+|---|---|---|
+| Restarts, of these killed | 6, 3 | 5, 2; one stretch of 200 minutes without a restart |
+| Outages of the model server, pauses with 20 browsers | 17, 11 | 17, 11 |
+| Memory, first and last value of a stretch | 98 to 167 MB in 80 minutes | 95 to 157 MB in 200 minutes |
+| **Memory added per hour**, from the tenth minute on | 33 to 36 MB | **14 MB** |
+| Open files, most; threads, most | 77; 32 | 81; 33. Neither grew |
+| Data at the end; without the database | 292 MB; 242 MB | 86 MB; 35 MB |
+| Time of a backup, first and longest | 2.5 s; 22 s | 1.5 s; 4.9 s |
+| Processor, share of one | 13 to 19 % | 12 to 14 % |
+| Answers again after an orderly restart; after a kill | 4.8 to 5.8 s; 2.3 s | 4.8 to 6.4 s; 2.2 s |
+
+| Median, ms | After an hour | At the end |
+|---|---|---|
+| search | 5.0 | 5.6 |
+| write a file | 3.9 | 4.2 |
+| new conversation | 5.0 | 5.3 |
+| commit with Git | 17.6 | 18.6 |
+| index of 40 documents | 133 | 146 |
+| delete a project | 13.3 | 14.6 |
+
+**One unexpected event, and it was the script's.** An agent run was refused because its provider was "temporarily unavailable after repeated failures". The script had asked whether the model server is there, was told to wait by the rate limit, and began six
+seconds after an outage had begun. The application was right to refuse. The script knows this case now.
+
+@@THIRD@@
+
+Raw data: [results/stability-2.json](results/stability-2.json).
