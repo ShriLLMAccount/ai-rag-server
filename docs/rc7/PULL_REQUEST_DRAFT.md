@@ -20,6 +20,13 @@ are unchanged.
 * **Admin → Status** says what needs attention: backups, space, memory, waiting work, whether an upgrade is possible.
 * **Two architectures**: x86-64 and ARM64 are built, installed and tested natively in CI.
 
+**Defects of RC6 that are corrected**, each with a test (all of them: `CHANGELOG.md`, "Fixed"):
+
+* A Git repository could be unusable after a restore; a restore could run over a working server; a newer version changed the database without a backup.
+* After a restore, unfinished work asked providers again by itself, and old sessions were valid again.
+* The server grew until it was restarted, and ran out of open files after days.
+* Many sign-ins at the same moment could stop a small server without an account, and more wrong passwords were checked than the limit allows.
+
 The defaults stay: loopback only, no default account, no sandbox, no Docker socket in the application, no telemetry, no paid service.
 
 ## Results
