@@ -116,4 +116,4 @@ A small synthetic archive from x86-64 and one from ARM64 are in `tests/fixtures/
   The rest was **memory that had been given back to the C library but not to the system**: glibc keeps separate pools for the threads, up to eight per processor core, and they fill up with gaps.
 * Two suspicions were wrong: finished answers that stay for five minutes (on purpose, so that a browser can connect again), and the vectors of deleted projects (they are removed).
 * Corrected: `MALLOC_ARENA_MAX=2` in the image and in the systemd unit. Also corrected: one small object for every project that had ever been indexed stayed for ever (about 200 bytes). Both have a test that failed before.
-* RC6 behaves in the same way; this is not new in RC7.
+* RC6 is worse: with the same work it grew evenly from 112 to 200 MB and did not level off. It also never closed the database connections of ended threads (corrected in RC7 earlier).
