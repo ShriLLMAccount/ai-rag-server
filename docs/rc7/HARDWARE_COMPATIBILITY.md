@@ -12,7 +12,7 @@ How something was tested is part of the result:
 | Image is built from the locked packages | native (here and on GitHub) | native (GitHub) |
 | Installation with `airagctl`, start, backup, restart, removal | native (here and on GitHub) | native (GitHub) |
 | Move over three machines with sandbox and coding agent | native (here and on GitHub) | native (GitHub): 91 of 91 checks, and 34 of 34 of the upgrade drill |
-| Test suite | native: Python 3.11, 3.12, 3.13 | native (GitHub), Python 3.12, with the Docker sandbox: 2,535 passed, 9 skipped, 2 expected failures |
+| Test suite | native: Python 3.11, 3.12, 3.13 | native (GitHub), Python 3.12, with the Docker sandbox: 2,536 passed, 9 skipped, 2 expected failures |
 | Browser tests | native | not tested; the browser runs on another machine anyway |
 | Move between the architectures | an archive made on native ARM64 is restored completely | an archive made on x86-64 is restored completely (native) |
 | 32-bit ARM, RISC-V, macOS or Windows without a Linux VM | not supported | |

@@ -18,10 +18,10 @@ In a development container (4 vCPU, 16 GB, Docker started inside it) and on GitH
 
 | Run | Kind | Result |
 |---|---|---|
-| Python 3.13 without containers and browser | unit, integration, security, performance limits; development container | **2,513** passed, 2 expected failures, 9 skipped |
-| Python 3.12 with the Docker sandbox | the same and containers; GitHub, x86-64 | 2,535 passed, 2 expected failures, 9 skipped |
-| Python 3.12 with the Docker sandbox | the same; GitHub, **ARM64, native** | 2,535 passed, 2 expected failures, 9 skipped |
-| Python 3.11 in a container without Git and Docker | GitHub | 2,467 passed, 2 expected failures, 60 skipped (they need Git, Docker, name spaces or `shellcheck`) |
+| Python 3.13 without containers and browser | unit, integration, security, performance limits; development container | **2,515** passed, 2 expected failures, 9 skipped |
+| Python 3.12 with the Docker sandbox | the same and containers; GitHub, x86-64 | 2,536 passed, 2 expected failures, 9 skipped |
+| Python 3.12 with the Docker sandbox | the same; GitHub, **ARM64, native** | 2,536 passed, 2 expected failures, 9 skipped |
+| Python 3.11 in a container without Git and Docker | GitHub | 2,468 passed, 2 expected failures, 60 skipped (they need Git, Docker, name spaces or `shellcheck`) |
 | Tests that start containers | development container | 21 passed |
 | Headless Chromium | browser: six walks, one of them the administration page on a desktop and a phone | 6 passed, here and on GitHub |
 | `scripts/migration_drill.py` from RC7, RC6 and RC5 | three machines as containers, scripted model | 86 of 86, 91 of 91, 91 of 91 checks; from RC6 also on GitHub, x86-64 and ARM64: 91 of 91 each |

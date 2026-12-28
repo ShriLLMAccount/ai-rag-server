@@ -144,7 +144,7 @@ are internal to the AI-assisted process; no independent external review has been
   whose workspace grows beyond the quota (status `quota`). The compose broker mounts the workspaces and `configuration/`, both read-only. It gets
   all variables of `.env`, so also provider keys; it does not use them, and commands in the sandbox do not see them.
 * **Login:** failures are throttled per (username, client address) with a high ceiling per username; a successful
-  login clears only that client's per-username counter; password changes share the budget. Set
+  login clears only that client's per-username counter; password changes share the budget. Two passwords are checked at a time, because each check takes 32 MB, and the limit is asked again before each. Set
   `AIRAG_TRUSTED_PROXIES` behind a tunnel/proxy (a start-up warning appears when `AIRAG_PUBLIC_BASE_URL` is set without it).
 * **Backups** are hashed in the same pass that archives them, verified after creation, restored only into the known
   layout, and keep the owner-executable bit. The manifest is still unsigned.

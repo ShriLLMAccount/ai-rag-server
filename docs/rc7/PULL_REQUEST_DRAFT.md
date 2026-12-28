@@ -26,7 +26,7 @@ The defaults stay: loopback only, no default account, no sandbox, no Docker sock
 
 | | |
 |---|---|
-| Tests on GitHub | Python 3.12 with Docker sandbox: 2,535 passed on x86-64 and 2,535 on **native ARM64**; Python 3.11: 2,467 passed; browser: 6 passed; none failed |
+| Tests on GitHub | Python 3.12 with Docker sandbox: 2,536 passed on x86-64 and 2,536 on **native ARM64**; Python 3.11: 2,468 passed; browser: 6 passed; none failed |
 | Move over three machines (containers) | from RC7, RC6 and RC5: 86 of 86, 91 of 91, 91 of 91 checks |
 | Upgrades that fail, are killed or lose the connection | from RC6 and RC5: 42 of 42 and 43 of 43 checks |
 | Against RC6 | same memory and start; backup in a third to a quarter of the time; 20 browsers at once four times faster; storing 0.5 to 1.6 ms slower, because it is flushed to the disk first |

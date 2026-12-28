@@ -50,12 +50,12 @@ database without a backup. They are corrected, each with a test that fails on RC
 
 | Where | Passed | Skipped | Expected failures | Failed |
 |---|---|---|---|---|
-| Development container, x86-64, Python 3.13, without containers and browser | 2,513 | 9 | 2 | 0 |
+| Development container, x86-64, Python 3.13, without containers and browser | 2,515 | 9 | 2 | 0 |
 | the same, tests that start containers | 21 | 0 | 0 | 0 |
 | the same, browser (Chromium) | 6 | 0 | 0 | 0 |
-| GitHub, x86-64, Python 3.12, with the Docker sandbox | 2,535 | 9 | 2 | 0 |
-| GitHub, **ARM64 native**, Python 3.12, with the Docker sandbox | 2,535 | 9 | 2 | 0 |
-| GitHub, x86-64, Python 3.11 in a container without Git and Docker | 2,467 | 60 | 2 | 0 |
+| GitHub, x86-64, Python 3.12, with the Docker sandbox | 2,536 | 9 | 2 | 0 |
+| GitHub, **ARM64 native**, Python 3.12, with the Docker sandbox | 2,536 | 9 | 2 | 0 |
+| GitHub, x86-64, Python 3.11 in a container without Git and Docker | 2,468 | 60 | 2 | 0 |
 | GitHub, browser | 6 | 0 | 0 | 0 |
 
 RC6 had 2,313 passing tests at the same place as the first line. Beside the tests:
