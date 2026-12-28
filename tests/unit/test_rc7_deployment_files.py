@@ -72,5 +72,5 @@ def test_the_unit_keeps_the_service_in_its_place() -> None:
 def test_defect_memory_that_was_given_back_is_used_again() -> None:
     """By default the C library keeps separate pools for up to eight threads per processor core. They filled up with gaps: the
     application grew by 40 MB per hour under load, and only a restart gave the memory back (docs/rc7/STABILITY_TEST_REPORT.md)."""
-    assert re.search(r"^\s+MALLOC_ARENA_MAX=2( |$)", (ROOT / "Dockerfile").read_text(), re.M)
-    assert "\nEnvironment=MALLOC_ARENA_MAX=2\n" in (ROOT / "deploy/systemd/airag.service").read_text()
+    assert re.search(r"^\s+MALLOC_ARENA_MAX=2 MALLOC_MMAP_THRESHOLD_=131072 ", (ROOT / "Dockerfile").read_text(), re.M)
+    assert "\nEnvironment=MALLOC_ARENA_MAX=2 MALLOC_MMAP_THRESHOLD_=131072\n" in (ROOT / "deploy/systemd/airag.service").read_text()

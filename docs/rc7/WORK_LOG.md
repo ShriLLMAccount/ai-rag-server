@@ -127,3 +127,14 @@ A small synthetic archive from x86-64 and one from ARM64 are in `tests/fixtures/
 **The upgrade drill failed once on GitHub** (x86-64, commit `d3e3540`, which changed documents only): after a kill at 0.5 seconds the next `upgrade` said "another ./airagctl is at work". The drill was at fault. It made a list of all processes
 and killed them one after another; a Docker command started in between lived on for a moment and rightly held the lock. A small script showed the same in 48 of 150 tries, and the lock was free each time that process had ended. The drill now
 stops all processes before it kills them: no survivor in 300 tries. `airagctl` did not change.
+
+**The second long run** (5.0 hours, 200 minutes of them without a restart) had one unexpected event, an error of the script ([STABILITY_TEST_REPORT.md](STABILITY_TEST_REPORT.md)). The memory grew by 14 MB per hour instead of 35, but it had not
+levelled off when the run ended. That was not good enough:
+
+* The first repetition of the work outside of the container was not faithful: it had no Git and no open browser tabs, and showed a flat curve. The second one is the long run itself, in the real image, without most of its waiting: six times as
+  much work per minute. It showed the growth.
+* What Python and SQLite hold is constant after some hours of work. The rest was again free memory in the C library. By default it raises the size from which a block is kept apart whenever such a block is given back, and from then on large blocks are
+  put into the pools too, where they leave gaps. A fixed limit (`MALLOC_MMAP_THRESHOLD_=131072`, the value it starts with) stops that.
+* On the way: **caches that count entries and not bytes.** The check of answers remembered up to 16,384 texts, whole passages among them; full of those, one cache is 645 MB. The search remembered words of any length: one of 2,000 letters took 180 KB.
+  This is as old as RC4 and has nothing to do with the growth above, because nobody asked documents in the long run. `core/memo.py` limits them by length. The 2,306 checks of the evaluation questions with recorded answers give the same results as
+  before, need half the memory (21 instead of 41 MB) and 3 to 7 % more time, 1 to 2 ms for an answer.
