@@ -13,7 +13,7 @@ models are unchanged, and so is the database schema (7). Evidence and limits: `d
   without data loss. Bash and Docker are enough; `--dry-run` shows what would happen. It installs nothing, opens nothing and never uses sudo.
 - **Backups of one point in time**, checked when they are made, with links, empty directories, times and Git repositories. `airag backup list`, `prune`, `airag cleanup`.
 - **A restore that survives a kill at any moment** and can be undone (`undo-restore`). The present data is moved aside, never deleted. Single files can be taken out of a backup (`unpack`). Nothing continues by itself afterwards: unfinished work is paused, approved commands are asked for again.
-- **Upgrades on a copy** after a verified backup, exchanged by one rename. A version that does not start is replaced by the previous one. A lost connection does not interrupt an upgrade.
+- **Upgrades on a copy** after a verified backup, exchanged by one rename. A version that does not start is replaced by the previous one. A lost connection does not interrupt an upgrade once it has begun; before that, during the build, nothing has changed yet.
 - **Locks**: one server and one maintenance operation for each data directory.
 - **Admin → Status** shows memory, disk, backups, what needs attention, what waits for you, and whether an upgrade is possible. A backup can be made and checked there.
 - User, memory and processor limits come from `.env`; ARM64 is built and tested. Python packages are locked with hashes.

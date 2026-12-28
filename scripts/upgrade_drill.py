@@ -85,13 +85,15 @@ def cut_off(p: subprocess.Popen[str]) -> str:
     return p.communicate()[0]
 
 
-def hung_up(h: Host, after_s: float) -> int:
-    """The upgrade, with the signal that a dropped connection sends to everything that was started from it."""
+def hung_up(h: Host, after_s: float) -> tuple[int, bool]:
+    """The upgrade, with the signal that a dropped connection sends to everything that was started from it. Its result, and whether
+    it had begun: while the machine is still being looked at, the upgrade ends with the connection, and nothing has changed."""
     p = subprocess.Popen(["./airagctl", "--yes", "upgrade", "--no-build"], cwd=h.dir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True, text=True)
     time.sleep(after_s)
     os.killpg(p.pid, signal.SIGHUP)
-    print("\n".join("      | " + x for x in p.communicate()[0].splitlines() if x.startswith(("==", "Upgraded", "error"))))
-    return p.returncode
+    said = [x for x in p.communicate()[0].splitlines() if x.startswith(("==", "Upgraded", "error"))]
+    print("\n".join("      | " + x for x in said))
+    return p.returncode, bool(said)
 
 
 def main() -> int:
@@ -202,9 +204,12 @@ def main() -> int:
         for n in range(args.kills // 2):
             old_again()
             wait = length * (n + 0.5) / (args.kills // 2)
-            r = hung_up(h, wait)
+            r, begun = hung_up(h, wait)
             now = look(h)
-            check(f"connection lost after {wait:.1f} s: the upgrade is finished all the same", r == 0 and version(h) not in ("", old) and content(now) == content(before), r)
+            if begun:
+                check(f"connection lost after {wait:.1f} s: the upgrade is finished all the same", r == 0 and version(h) not in ("", old) and content(now) == content(before), r)
+            else:
+                check(f"connection lost after {wait:.1f} s, before the first step: the old version runs, nothing has changed", r == -signal.SIGHUP and version(h) == old and now == before, r)
         MEASURED["killed at"] = moments
         MEASURED["interrupted upgrades that were continued"] = continued
 
@@ -229,7 +234,7 @@ def main() -> int:
         h.ctl("backup")
         sh("docker", "tag", args.new, h.image)  # as ./airagctl build does; the container is still the old one
         fresh()
-        r = timed("upgrade while the connection drops (s)", lambda: hung_up(h, 3.0))
+        r, _ = timed("upgrade while the connection drops (s)", lambda: hung_up(h, 3.0))
         check("connection lost during the upgrade: it is finished all the same", r == 0 and version(h) not in ("", old), r)
         fresh()
         r = h.ctl("upgrade", "--no-build")
