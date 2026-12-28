@@ -167,7 +167,7 @@ class RetrievalService:
             HashEmbedder(settings.hash_dim) if settings.embedder == "hash" else None)
         self.embedder_classifications: list[str] = list(privacy.CLASSIFICATIONS)
         self.cache = VectorCache(max_bytes=max(16, settings.vector_cache_mb) * 1024 * 1024)
-        self._locks: dict[str, asyncio.Lock] = {}
+        self._indexing: set[str] = set()  # projects that are being indexed or wait for their turn
         self._sem = asyncio.Semaphore(max(1, settings.max_index_concurrency))
 
     def chunking_key(self) -> str:
@@ -260,12 +260,15 @@ class RetrievalService:
     # -- indexing -------------------------------------------------------------------
     async def index_project(self, project_id: str, *, include_workspace: bool = True,
                             force: bool = False, reset_vectors: bool = False) -> dict[str, Any]:
-        lock = self._locks.setdefault(project_id, asyncio.Lock())
-        if lock.locked():
+        if project_id in self._indexing:
             return {"status": "already_running"}
-        async with lock, self._sem:
-            return await self._index(project_id, include_workspace=include_workspace, force=force,
-                                     reset_vectors=reset_vectors)
+        self._indexing.add(project_id)
+        try:
+            async with self._sem:
+                return await self._index(project_id, include_workspace=include_workspace, force=force,
+                                         reset_vectors=reset_vectors)
+        finally:
+            self._indexing.discard(project_id)
 
     async def _index(self, project_id: str, *, include_workspace: bool, force: bool,
                      reset_vectors: bool = False) -> dict[str, Any]:

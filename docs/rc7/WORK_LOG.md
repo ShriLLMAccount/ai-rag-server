@@ -108,3 +108,12 @@ A small synthetic archive from x86-64 and one from ARM64 are in `tests/fixtures/
   old one that had them. With equal conditions the difference was gone. The scripts now compile both first, and everything was measured again. The Docker image contains the compiled files.
 * **The first start of the long run was ended after 8 minutes**, because the script took "rate limit exceeded" for an error: the application allows 600 requests a minute for one person, and a simulated person with three jobs asked more
   often. The people wait now, and the report counts how often. A trial beside the old run was refused by `airagctl`, because both had the same project name, which is what this protection is for.
+
+## 2026-12-28: what the long run found
+
+* **The application grew by 40 MB per hour under load**, evenly, in both long stretches between restarts (118 to 165 MB and 118 to 167 MB in 70 minutes). Nothing failed, and a restart gave the memory back. It was looked into while the run went on.
+* Every kind of work was repeated alone against a server outside of containers, then all together. The mix grew in the same way; no kind of work alone did. Objects of Python: about 1 MB more, in caches with a limit. SQLite: always about 10 MB.
+  The rest was **memory that had been given back to the C library but not to the system**: glibc keeps separate pools for the threads, up to eight per processor core, and they fill up with gaps.
+* Two suspicions were wrong: finished answers that stay for five minutes (on purpose, so that a browser can connect again), and the vectors of deleted projects (they are removed).
+* Corrected: `MALLOC_ARENA_MAX=2` in the image and in the systemd unit. Also corrected: one small object for every project that had ever been indexed stayed for ever (about 200 bytes). Both have a test that failed before.
+* RC6 behaves in the same way; this is not new in RC7.

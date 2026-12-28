@@ -7,9 +7,12 @@
 Three people chat, load documents, search, write files, commit, run commands in the sandbox and let the coding agent work, with
 models that are scripts. The operator makes and checks a backup every 12 minutes. The model server disappears for 45 seconds
 every 17 minutes; the application is restarted in an orderly way or killed at the times in RESTARTS. Whatever the application
-confirmed is asked for again later. Every 25 minutes everybody rests for three minutes, except for bursts of 20 browsers. The amount of data stays bounded: old projects and conversations are deleted, so that memory
-that keeps growing means a leak. Everything is written to DIR as it happens: samples.jsonl (every 30 s), events.jsonl, segments.json.
-A run that was stopped and went on is reported as several segments, never as one.
+confirmed is asked for again later. Every 25 minutes everybody rests for three minutes, except for bursts of 20 browsers. The
+amount of data stays bounded: old projects and conversations are deleted, so that memory that keeps growing means a leak. That
+shows only in a long time without a restart: --restart-every 200.
+
+Everything is written to DIR as it happens: samples.jsonl (every 30 s), events.jsonl, segments.json. A run that was stopped and
+went on is reported as several segments, never as one.
 """
 
 from __future__ import annotations
@@ -35,7 +38,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import migration_drill as drill
 from migration_drill import CALC, PASSWORDS, WORDS, Host, complete_run, sh
 
-RESTARTS = [("orderly", 15), ("kill", 30), ("orderly", 45), ("kill", 60)]  # minutes; afterwards every 80 minutes, by turns
+RESTARTS = [("orderly", 15), ("kill", 30), ("orderly", 45), ("kill", 60)]  # minutes; afterwards --restart-every, by turns
+RESTART_EVERY = 80
 BACKUP_EVERY, OUTAGE_EVERY, OUTAGE_S, SAMPLE_EVERY = 12 * 60, 17 * 60, 45, 30
 REST_EVERY, REST_S = 25 * 60, 180  # nobody works for a while, except bursts of 20 browsers at once
 
@@ -332,10 +336,10 @@ def operate(run: Run, until: float, minutes: float) -> None:
     h = run.h
     last_backup = last_outage = last_rest = time.time()
     plan = [(k, m) for k, m in RESTARTS if m > minutes]
-    m = max(RESTARTS[-1][1], minutes) + 80
+    m = max(RESTARTS[-1][1], minutes) + RESTART_EVERY
     while len(plan) < 40:
         plan.append((("orderly", "kill")[len(plan) % 2], m))
-        m += 80
+        m += RESTART_EVERY
     while time.time() < until:
         t = time.time()
         with run.lock:
@@ -441,6 +445,7 @@ def main() -> int:
     ap.add_argument("--hours", type=float, default=5.0)
     ap.add_argument("--port", type=int, default=18600)
     ap.add_argument("--faster", type=float, default=1.0, help="to try the script itself: all intervals are shorter by this factor")
+    ap.add_argument("--restart-every", type=float, default=80, help="minutes between two restarts after the first hour")
     ap.add_argument("--report", action="store_true")
     ap.add_argument("--remove", action="store_true", help="remove containers and data at the end; the records stay")
     args = ap.parse_args()
@@ -450,10 +455,10 @@ def main() -> int:
         return 0
     work.mkdir(parents=True, exist_ok=True)
     drill.RUN = "stability"
-    global RESTARTS, BACKUP_EVERY, OUTAGE_EVERY, OUTAGE_S, SAMPLE_EVERY, REST_EVERY, REST_S
+    global RESTARTS, RESTART_EVERY, BACKUP_EVERY, OUTAGE_EVERY, OUTAGE_S, SAMPLE_EVERY, REST_EVERY, REST_S
     BACKUP_EVERY, OUTAGE_EVERY, OUTAGE_S, SAMPLE_EVERY, REST_EVERY, REST_S = (
         x / args.faster for x in (BACKUP_EVERY, OUTAGE_EVERY, OUTAGE_S, SAMPLE_EVERY, REST_EVERY, REST_S))
-    RESTARTS = [(k, m / args.faster) for k, m in RESTARTS]
+    RESTARTS, RESTART_EVERY = [(k, m / args.faster) for k, m in RESTARTS], args.restart_every / args.faster
     seg_file = work / "segments.json"
     segments = json.loads(seg_file.read_text()) if seg_file.exists() else []
     commit = sh("git", "rev-parse", "HEAD", cwd=drill.ROOT).stdout.strip()[:12] + ("+" if sh("git", "status", "--porcelain", cwd=drill.ROOT).stdout else "")

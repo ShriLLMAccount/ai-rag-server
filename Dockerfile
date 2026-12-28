@@ -44,8 +44,11 @@ RUN if [ -n "${APT_PACKAGES}" ]; then \
     && mkdir -p /data && chown 1000:1000 /data && chmod 700 /data
 COPY --from=build /opt/airag /opt/airag
 COPY frontend/static /app/frontend/static
+# MALLOC_ARENA_MAX: by default the C library keeps separate memory pools for the threads, up to eight per processor core. They fill
+# up with gaps, and the application grew by the hour (docs/rc7/STABILITY_TEST_REPORT.md).
 ENV PATH=/opt/airag/bin:$PATH \
     PYTHONDONTWRITEBYTECODE=1 \
+    MALLOC_ARENA_MAX=2 \
     PYTHONUNBUFFERED=1 \
     AIRAG_DATA_DIR=/data \
     AIRAG_STATIC_DIR=/app/frontend/static \

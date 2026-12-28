@@ -12,6 +12,8 @@ User=airag
 Group=airag
 Environment=AIRAG_DATA_DIR=/srv/airag/data
 Environment=AIRAG_STATIC_DIR=/srv/airag/app/frontend/static
+# Fewer separate memory pools for the threads: with the default of the C library the application grows by the hour.
+Environment=MALLOC_ARENA_MAX=2
 # Settings and keys of providers, readable only for root and this service (chmod 640, root:airag). May be missing.
 EnvironmentFile=-/etc/airag/airag.env
 ExecStart=/srv/airag/venv/bin/airag serve
