@@ -1,14 +1,13 @@
 # RC7 at a glance
 
-**Now:** three long runs of five hours have ended ([STABILITY_TEST_REPORT.md](STABILITY_TEST_REPORT.md)). After the last one only the sign-in was changed (`ac433a6`). All tests and drills passed again with that code. A short mixed run with the final image is under way.
+**Now:** finished. Nothing is running. The pull request is prepared and waits for the owner.
 
 | | |
 |---|---|
 | Branch | `claude/relaxed-allen-nysc12`, started from RC6 `8ec0a6cbb4e996b3515aec220041eafabee4740a` |
-| Done | [audit](BASELINE_AUDIT.md), [plan](IMPLEMENTATION_PLAN.md); data safety; `airagctl`; migration and upgrade drills from RC5, RC6 and RC7 data; faults; administration page; systemd units; CI with installation, move and upgrades on x86-64 and ARM64; seven reviews with their corrections |
-| Last commit with a complete green CI run | `a7f02ac` (seven jobs, both architectures), with the final application code |
-| Next | results of the repetition into [TEST_RESULTS.md](../TEST_RESULTS.md), [MIGRATION_TEST_REPORT.md](MIGRATION_TEST_REPORT.md) and [results/](results/); a short mixed run with the final image; CI of the last commit; clean up |
-| Running measurements | none that takes hours |
+| Done | everything that was planned: [audit](BASELINE_AUDIT.md), [plan](IMPLEMENTATION_PLAN.md); data safety; `airagctl`; migration and upgrade drills from RC5, RC6 and RC7 data; faults; administration page; systemd units; CI with installation, move and upgrades on x86-64 and ARM64; seven reviews with their corrections |
+| Last commit with a complete green CI run | `5f5b064` (seven jobs, both architectures), with the final application code of `ac433a6`. Later commits change documents and results only |
+| Next | the owner's decisions in [RC7_READINESS_REPORT.md](RC7_READINESS_REPORT.md), section 8; then the trial on the laptop |
 | Blockers | none |
 
 ## How to resume

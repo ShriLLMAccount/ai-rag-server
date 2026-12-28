@@ -43,7 +43,7 @@ database without a backup. They are corrected, each with a test that fails on RC
 | Failures: kills, full or read-only disk, busy database, lost provider | done, integration tested, on a small file system that is really full | [OPERATIONAL_RUNBOOK.md](OPERATIONAL_RUNBOOK.md), `test_rc7_faults.py` |
 | Administration page | done, browser tested: desktop and phone, light and dark | `tests/e2e/admin_walk.cjs` |
 | Measurements against RC6 | done | [RESOURCE_BENCHMARKS.md](RESOURCE_BENCHMARKS.md) |
-| Hours of mixed work | done: three separate runs of 5.0 hours; no unexpected event in the last one, after which only the sign-in was changed. Weeks of use are not shown | [STABILITY_TEST_REPORT.md](STABILITY_TEST_REPORT.md) |
+| Hours of mixed work | done: three separate runs of 5.0 hours; no unexpected event in the last one. After it only the sign-in was changed, and 46 minutes with that code were in order too. Weeks of use are not shown | [STABILITY_TEST_REPORT.md](STABILITY_TEST_REPORT.md) |
 | Security review | done by AI reviewers, not by an independent person | [SECURITY_REVIEW.md](SECURITY_REVIEW.md) |
 
 ## 4. Tests

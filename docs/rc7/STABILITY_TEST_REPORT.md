@@ -134,6 +134,13 @@ The first half hour was a little disturbed: small experiments with other contain
 
 Raw data: [results/stability-3.json](results/stability-3.json).
 
+## Short run with the final application: 46 minutes
+
+After the third run the sign-in was changed. The same work ran once more with that code (`ac433a6`): 22,382 files written, 4,267 answers, 360 runs of the coding agent, 3 backups, an orderly restart and a kill, two outages of the model server. Nothing unexpected; the
+database was sound at the end. Memory was the same as in the first 45 minutes of the third run: 107 to 109 MB at the end of each stretch. This run is much too short to show slow growth.
+
+Raw data: [results/stability-final-short.json](results/stability-final-short.json).
+
 ## What these runs do not show
 
 Weeks of use, a real model, large amounts of data, a laptop that gets warm or goes to sleep, a slow disk, a power cut. Everything was synthetic and on a cloud machine.

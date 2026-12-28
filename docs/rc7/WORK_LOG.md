@@ -168,3 +168,6 @@ what sixty do:
 
 Now two passwords are checked at a time, and the limit is asked again when it is the turn of a request: 142 MB, six wrong passwords checked, and sixty correct sign-ins take as long as before, because the processor was the limit already.
 `test_defect_many_who_sign_in_at_once_neither_fill_the_memory_nor_guess_more_often` fails with the old code. This is the only change of the application after the third long run.
+
+**At the end** everything ran once more with the final code (`ac433a6`), one after the other: 2,515 tests without containers, 21 with containers, 6 in the browser, three moves (86 of 86, 91 of 91, 91 of 91), two upgrade drills (42 of 42, 43 of 43), a mixed run of 46 minutes.
+CI passed on both architectures. The images, containers, worktrees and copies of these tests were removed.
