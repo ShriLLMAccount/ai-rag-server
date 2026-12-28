@@ -3,7 +3,8 @@
 Hours of mixed work with failures on purpose: does memory grow, does something get lost, does something run twice, does it get slower? `scripts/stability.py` answers that with the real application in containers.
 
 **Result:** three runs of five hours each, 15 hours in all. In none of them was anything lost, done twice or left hanging, and the database was sound at every check. The first two showed defects that no shorter test had shown: memory that kept growing, and
-backups that grew with deleted projects. They were corrected. **The third run, with the final application, had no unexpected event at all**, and its memory rose by 4 MB per hour instead of 35. These are three separate runs with three versions, not one of 15 hours;
+backups that grew with deleted projects. They were corrected. **The third run had no unexpected event at all**, and its memory rose by 4 MB per hour instead of 35. After it only the sign-in was changed
+(two passwords are checked at a time), which these runs hardly use. These are three separate runs with three versions, not one of 15 hours;
 each of them is one piece without a gap.
 
 ## What happened in these hours
@@ -27,7 +28,7 @@ Every 30 seconds memory, open files, threads, processor time, the size of the da
 |---|---|
 | Machine | cloud development container, x86-64, 4 processors, 16 GB. Not the laptop, not ARM64 |
 | Installation | made with `airagctl`: profile `standard` with sandbox, limited to 2 processors and 2 GB |
-| Versions | first run: application code of `01e6b0d`; second: of `0da021f`, with the corrections that the first one led to; third: of `bded2bb`, with those of the second. This is the final application |
+| Versions | first run: application code of `01e6b0d`; second: of `0da021f`, with the corrections that the first one led to; third: of `bded2bb`, with those of the second. The final application differs from it only in the sign-in (`ac433a6`) |
 
 ## First run: 5.0 hours, three defects
 
@@ -102,7 +103,7 @@ With the old setting the unused memory in the pools still grew at the end. This 
 
 Raw data: [results/stability-2.json](results/stability-2.json), [results/memory-settings.json](results/memory-settings.json).
 
-## Third run, with the final application: 5.0 hours, nothing unexpected
+## Third run: 5.0 hours, nothing unexpected
 
 The same plan as the second run and almost exactly as much work: 144,331 files written, 26,590 answers, 15,472 commands, 2,255 runs of the coding agent; 24 backups made and checked, 5 restarts (2 of them kills), 17 outages of the model server, 11 pauses
 with 20 browsers.

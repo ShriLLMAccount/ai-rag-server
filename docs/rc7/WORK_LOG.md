@@ -156,3 +156,15 @@ correction. This was a defect of RC7, not of RC6, which never closed these conne
 without a word. `airagctl` asks Docker for the container of the application and hides Docker's own message. While Docker still removes another container of the project, here that of the killed command, it can answer "No such container" to this question:
 7 of 150 times in a small experiment, 0 of 150 now. No data was in danger, and the same command a second later would have worked; but nobody could have known that. The question is asked up to four times now, and an upgrade, a rollback or a restore that
 ends with an error always says so. `test_defect_docker_is_asked_again_while_it_removes_a_container` lets each of the questions of an upgrade and a rollback fail once. `airagctl` is not part of the image, so the application did not change.
+
+**The third long run** (application code of `bded2bb`, five hours, 200 minutes of them without a restart) had no unexpected event, and memory rose from 95 to 122 MB. The upgrade drills with the corrected `airagctl` then passed: 42 of 42 from RC6, 43 of 43 from RC5.
+
+**One more defect, found by a number that did not fit.** The smallest profile was measured again, because its table was from earlier code: 242 MB at most instead of 166. Neither the image nor the upload was the reason. The script had looked at the memory once
+per second and usually missed a short peak; read a hundred times per second, it was there in every run and with the older image too. It was five people who signed in at the same moment: each check of a password takes 32 MB on purpose. That led to the question
+what sixty do:
+
+* 1.1 GB with correct passwords, 1.28 GB with wrong ones, which is all that the smallest profile has. The kernel killed RC6 there, and RC7 in one of two tries. Anybody who reaches the sign-in page can do it.
+* 44 of 60 wrong passwords were checked, where the limit allows five: failures were counted only after the check.
+
+Now two passwords are checked at a time, and the limit is asked again when it is the turn of a request: 142 MB, six wrong passwords checked, and sixty correct sign-ins take as long as before, because the processor was the limit already.
+`test_defect_many_who_sign_in_at_once_neither_fill_the_memory_nor_guess_more_often` fails with the old code. This is the only change of the application after the third long run.

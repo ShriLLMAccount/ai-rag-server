@@ -1,6 +1,6 @@
 # Resource benchmarks
 
-How much processor, memory, disk and time RC7 needs, and what changed since RC6 (`8ec0a6c`). RC7 is commit `bded2bb`, with the two settings for the C library that its image has.
+How much processor, memory, disk and time RC7 needs, and what changed since RC6 (`8ec0a6c`). RC7 is commit `bded2bb` (later only the sign-in was changed), with the two settings for the C library that its image has.
 
 **Result:** RC7 needs as much memory as RC6 and starts as fast. A backup takes a third to a quarter of the time, and twenty browsers at once get four times as many answers. Three things cost more: whatever is confirmed is now flushed to
 the disk first (0.5 to 1.6 ms), backups of very many small files need more memory, and eight searches at once in 10,000 documents are 11 % slower.
@@ -109,13 +109,17 @@ A container with 2 processors and 1.25 GB, which is what `init` gives on a machi
 
 | | |
 |---|---|
-| start | 3.3 s until `airagctl` says that it is healthy |
+| start | 3.0 s until `airagctl` says that it is healthy |
 | memory when idle, without file cache | 56 MB |
-| index of 5,000 documents | 15.6 s, at most 75 MB |
-| hybrid search in them | 71 ms |
-| 25 answers for 5 people at once | 9.4 s, provider simulated |
-| backup, restore with `airagctl` | 3.0 s, 6.9 s |
-| most memory in all this, with an upload of 20 MB | 166 MB of 1,280 MB; no process was killed for memory |
+| index of 5,000 documents | 12.5 s, at most 75 MB |
+| hybrid search in them | 47 ms |
+| 25 answers for 5 people who sign in at the same moment | 9.2 s, provider simulated; at most 161 MB |
+| backup, restore with `airagctl` | 3.0 s, at most 128 MB; 6.9 s, at most 95 MB |
+| most memory in all this, with an upload of 20 MB | 161 MB of 1,280 MB; no process was killed for memory |
+| 60 sign-ins at the same moment | at most 142 MB, the slowest took 3.0 s. **RC6: 1,124 MB, and with wrong passwords the server was killed** |
+
+Measured with commit `ac433a6`; memory without file cache, read about 100 times per second. An earlier table said 166 MB: it had looked only once per second and missed peaks of 260 MB. They were the check of passwords, which takes 32 MB
+each time on purpose; two run at a time now. Raw data: [results/minimal-profile.json](results/minimal-profile.json).
 
 ## What costs more than in RC6
 

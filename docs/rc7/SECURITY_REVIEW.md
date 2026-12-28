@@ -51,7 +51,7 @@ token is not in the environment of any build.
 | Memory filled by a header of 300 MB in an archive of 300 KB | medium | corrected, test. Also in RC6 |
 | Two links that together lead out of a workspace | low: the application refuses links anyway | corrected, test |
 | Files as they were before a patch stayed on the disk, and in every backup, after their project had been deleted. Found by the first long run | medium: deleted content was not deleted | corrected, test: they go with the project; what earlier versions left is removed at the start. Also in RC6. **Old backups still contain it** |
-| Sixty sign-ins at the same moment took 1.3 GB, without an account: each check of a password takes 32 MB on purpose, and as many ran as the server has threads. With the smallest profile RC6 was killed by it. Found by a measurement | medium: whoever reaches the sign-in page could stop the server | corrected, test: two checks at a time. Also in RC6 |
+| Sixty sign-ins at the same moment took 1.3 GB, without an account: each check of a password takes 32 MB on purpose, and as many ran as the server has threads. In the smallest profile the kernel killed RC6, and RC7 before the correction in one of two tries. Found by a measurement | medium: whoever reaches the sign-in page could stop the server | corrected, test: two checks at a time. Also in RC6 |
 | Of sixty wrong passwords at the same moment 44 were checked, although five are allowed in five minutes. Failures were counted after the check | medium | corrected, test: the limit is asked again when it is the turn of a request; at most six. The same for a change of password. Also in RC6 |
 | The broker of the sandbox receives all variables of `.env` | low: it holds the Docker socket, which is more | open, documented |
 

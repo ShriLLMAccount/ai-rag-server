@@ -1,15 +1,75 @@
 {
  "where": "container with 2 processors and 1280 MB on the development container",
- "start_s": 3.3,
+ "revision": "ac433a6",
+ "how": "memory without file cache, read from the control group about 100 times per second",
+ "start_s": 3.0,
  "idle_mb": 56,
- "index_5000_docs_s": 15.6,
- "peak_index_mb": 75,
- "search_ms_median": 71,
- "25_answers_5_people_s": 9.4,
+ "index_5000_docs_s": 12.5,
+ "search_ms_median": 47,
+ "25_answers_5_people_s": 9.2,
  "backup_s": 3.0,
  "restore_s": 6.9,
- "peak_work_mb": 166,
+ "most_memory_mb": {
+  "index": 75,
+  "30 searches": 94,
+  "25 answers for 5 people who sign in at the same moment": 161,
+  "upload of 20 MB": 95,
+  "backup": 128,
+  "restore": 95
+ },
  "oom_kills": 0,
  "limit": "1342177280",
- "db_mb": 23
+ "db_mb": 23,
+ "60 sign-ins at the same moment": {
+  "RC6": {
+   "correct passwords": {
+    "answers": {
+     "200": 60
+    },
+    "most_memory_mb": 1124,
+    "slowest_s": 2.96
+   },
+   "wrong passwords": {
+    "answers": {
+     "connection lost": 60
+    },
+    "note": "killed by the kernel for memory"
+   }
+  },
+  "bded2bb": {
+   "correct passwords": {
+    "answers": {
+     "200": 60
+    },
+    "most_memory_mb": 1109,
+    "slowest_s": 3.38
+   },
+   "wrong passwords": {
+    "answers": {
+     "401": 44,
+     "429": 16
+    },
+    "most_memory_mb": 1278,
+    "slowest_s": 2.59
+   },
+   "note": "the second of two tries; in the first one the kernel killed the server for memory"
+  },
+  "ac433a6": {
+   "correct passwords": {
+    "answers": {
+     "200": 60
+    },
+    "most_memory_mb": 142,
+    "slowest_s": 2.97
+   },
+   "wrong passwords": {
+    "answers": {
+     "401": 6,
+     "429": 54
+    },
+    "most_memory_mb": 136,
+    "slowest_s": 0.42
+   }
+  }
+ }
 }

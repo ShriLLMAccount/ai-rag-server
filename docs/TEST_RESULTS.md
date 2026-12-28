@@ -29,7 +29,7 @@ In a development container (4 vCPU, 16 GB, Docker started inside it) and on GitH
 | `scripts/stability.py` | hours of mixed work in containers | [rc7/STABILITY_TEST_REPORT.md](rc7/STABILITY_TEST_REPORT.md) |
 | RC6 against RC7 | performance in the development container, no model | [rc7/RESOURCE_BENCHMARKS.md](rc7/RESOURCE_BENCHMARKS.md) |
 | Application on a processor without AVX | **emulated** (QEMU, Nehalem) | preflight, index, search, backup work |
-| Smallest profile | container with 2 processors and 1.25 GB | 5,000 documents, 5 people, backup and restore: no process was killed, at most 166 MB used |
+| Smallest profile | container with 2 processors and 1.25 GB | 5,000 documents, 5 people, backup and restore: no process was killed, at most 161 MB used; 60 sign-ins at the same moment: 142 MB (RC6: killed) |
 | Defects of RC6: `test_defect_*` run on RC6; findings of the reviews run on the reviewed version | regression | all fail there, all pass now |
 | `ruff`, `shellcheck`, `secret_scan.py`, `build_notebooks.py --check`, `pip-audit` of the lock files, `systemd-analyze verify` | static | clean |
 
