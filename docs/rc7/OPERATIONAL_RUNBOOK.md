@@ -20,7 +20,7 @@ For monitoring, `./airagctl health` ends with 0 or 1, and `GET /healthz` answers
 | Is it running? | `./airagctl status` |
 | What happened? | `./airagctl logs`, `./airagctl logs -f`; one JSON object for each line, without texts of conversations |
 | Start, stop, restart | `./airagctl start`, `stop`, `restart`. A stop ends running answers and commands in order; it takes up to 30 seconds |
-| Make room | `./airagctl prune N`, `./airagctl prune 1 --before-upgrade`, `./airagctl cleanup --previous-data` (data from before restores), `docker image prune` |
+| Make room | `./airagctl prune N`, `./airagctl prune 1 --before-upgrade`, `./airagctl cleanup --previous-data` (data from before restores), `docker image prune`. What interrupted work and deleted projects have left is removed by itself, at the start and every hour; `./airagctl cleanup --dry-run` shows it |
 | Report a problem | `./airagctl diagnostics report.json` |
 | Remove everything but the data | `./airagctl uninstall` |
 

@@ -50,6 +50,7 @@ token is not in the environment of any build.
 | `preflight` printed the line of `.env` that Compose did not understand | medium | corrected, test |
 | Memory filled by a header of 300 MB in an archive of 300 KB | medium | corrected, test. Also in RC6 |
 | Two links that together lead out of a workspace | low: the application refuses links anyway | corrected, test |
+| Files as they were before a patch stayed on the disk, and in every backup, after their project had been deleted. Found by the first long run | medium: deleted content was not deleted | corrected, test: they go with the project; what earlier versions left is removed at the start. Also in RC6. **Old backups still contain it** |
 | The broker of the sandbox receives all variables of `.env` | low: it holds the Docker socket, which is more | open, documented |
 
 ## Left as it is

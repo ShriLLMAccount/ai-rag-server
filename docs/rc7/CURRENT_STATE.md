@@ -6,7 +6,7 @@
 |---|---|
 | Branch | `claude/relaxed-allen-nysc12`, started from RC6 `8ec0a6cbb4e996b3515aec220041eafabee4740a` |
 | Done | [audit](BASELINE_AUDIT.md), [plan](IMPLEMENTATION_PLAN.md); data safety; `airagctl`; migration and upgrade drills from RC5, RC6 and RC7 data; faults; administration page; systemd units; CI with installation, move and upgrades on x86-64 and ARM64; seven reviews with their corrections |
-| Last commit with a complete green CI run | `60f83f6` (seven jobs, both architectures) |
+| Last commit with a complete green CI run | `08ad0fd` (seven jobs, both architectures) |
 | Next | when the second long run has ended: [STABILITY_TEST_REPORT.md](STABILITY_TEST_REPORT.md), its places in [RC7_READINESS_REPORT.md](RC7_READINESS_REPORT.md) and [PULL_REQUEST_DRAFT.md](PULL_REQUEST_DRAFT.md); CI of the last commit; clean up |
 | Running measurements | `scripts/stability.py --hours 5 --restart-every 200`, application code of `0da021f`. If it was interrupted, the same command goes on with a new segment |
 | Blockers | none |

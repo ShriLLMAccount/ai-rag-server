@@ -52,9 +52,9 @@ database without a backup. They are corrected, each with a test that fails on RC
 | Development container, x86-64, Python 3.13, without containers and browser | 2,490 | 9 | 2 | 0 |
 | the same, tests that start containers | 21 | 0 | 0 | 0 |
 | the same, browser (Chromium) | 6 | 0 | 0 | 0 |
-| GitHub, x86-64, Python 3.12, with the Docker sandbox | @@CI12@@ | 9 | 2 | 0 |
-| GitHub, **ARM64 native**, Python 3.12, with the Docker sandbox | @@CIARM@@ | 9 | 2 | 0 |
-| GitHub, x86-64, Python 3.11 in a container without Git and Docker | @@CI11@@ | 60 | 2 | 0 |
+| GitHub, x86-64, Python 3.12, with the Docker sandbox | 2,511 | 9 | 2 | 0 |
+| GitHub, **ARM64 native**, Python 3.12, with the Docker sandbox | 2,511 | 9 | 2 | 0 |
+| GitHub, x86-64, Python 3.11 in a container without Git and Docker | 2,443 | 60 | 2 | 0 |
 | GitHub, browser | 6 | 0 | 0 | 0 |
 
 RC6 had 2,313 passing tests at the same place as the first line. Beside the tests:
