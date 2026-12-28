@@ -88,8 +88,9 @@ class Database:
             with self._lock:
                 # The web framework ends idle threads and starts new ones. The connections of ended ones are of use to nobody,
                 # and each holds open files.
-                ended = [old for t, old in self._all if not t.is_alive()]
-                self._all = [(t, old) for t, old in self._all if t.is_alive()] + [(threading.current_thread(), c)]
+                known = [(t, old, t.is_alive()) for t, old in self._all]  # asked once: a thread can end between two questions
+                ended = [old for _, old, alive in known if not alive]
+                self._all = [(t, old) for t, old, alive in known if alive] + [(threading.current_thread(), c)]
             for old in ended:
                 with contextlib.suppress(sqlite3.Error):
                     old.close()

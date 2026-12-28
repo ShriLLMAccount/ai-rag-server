@@ -668,12 +668,12 @@ def _read_archive(archive: Path, unpack: _Unpacker | _Nowhere, everything: bool)
             h, n = hashlib.sha256(), 0
             keep = everything or name == DB_MEMBER
             with unpack.file(name, m.size, bool(m.mode & stat.S_IXUSR)) if keep else open(os.devnull, "wb") as dest:
-                while chunk := fh.read(1 << 20):
+                while chunk := fh.read(1 << 16):
                     h.update(chunk)
                     n += len(chunk)
                     dest.write(chunk)
             seen[name] = n, h.hexdigest()
-        while gz.read(1 << 20):
+        while gz.read(1 << 16):
             pass
     if manifest is None:
         raise BackupError("archive has no manifest.json: it is incomplete or not a backup of this application")

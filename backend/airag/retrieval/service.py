@@ -143,7 +143,7 @@ def _read_regular_file(path: Path, max_bytes: int) -> bytes:
         chunks = []
         remaining = max_bytes + 1
         while remaining > 0:
-            b = os.read(fd, min(1 << 20, remaining))
+            b = os.read(fd, min(1 << 16, remaining))
             if not b:
                 break
             chunks.append(b)

@@ -241,7 +241,7 @@ def import_archive(root: str, archive_path: Path, *, prefix: str = "", overwrite
                 buf = io.BytesIO()
                 with _open_member(container, e) as fh:
                     while True:
-                        chunk = fh.read(1 << 20)
+                        chunk = fh.read(1 << 16)
                         if not chunk:
                             break
                         total += len(chunk)

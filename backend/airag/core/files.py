@@ -83,7 +83,7 @@ class FileStore:
         try:
             with os.fdopen(fd, "wb") as out:
                 while True:
-                    chunk = stream.read(1 << 20)
+                    chunk = stream.read(1 << 16)
                     if not chunk:
                         break
                     size += len(chunk)

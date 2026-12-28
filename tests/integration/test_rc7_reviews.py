@@ -388,6 +388,24 @@ def test_defect_ended_threads_leave_no_open_files(tmp_path: Path) -> None:
     assert files() == 0
 
 
+def test_defect_a_thread_that_ends_while_it_is_looked_at_keeps_no_connection(tmp_path: Path) -> None:
+    """Whether a thread is alive was asked twice: once to close its connection, once to keep it. Between the two it can end."""
+    class Ending(threading.Thread):
+        asked = 0
+
+        def is_alive(self) -> bool:
+            self.asked += 1
+            return self.asked == 1
+
+    db = Database(tmp_path / "x.db")
+    old = db._connect()
+    db._all.append((Ending(), old))
+    assert db.scalar("SELECT 1") == 1
+    db.close()
+    with pytest.raises(sqlite3.ProgrammingError):
+        old.execute("SELECT 1")
+
+
 def test_defect_what_was_confirmed_is_on_the_disk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     ctx = build_context(make_settings(tmp_path))
     assert ctx.db.scalar("PRAGMA synchronous") == 2

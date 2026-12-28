@@ -4,12 +4,21 @@ from __future__ import annotations
 
 import asyncio
 import gc
+import io
 import os
 import time
+import tracemalloc
+import zipfile
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from airag.core.files import FileStore
 from airag.ops import datadir
+from airag.ops.backup import create_backup, verify_backup
+from airag.retrieval.service import _read_regular_file
+from airag.workspace import safefs
+from airag.workspace.archives import import_archive
 
 
 def keyed_by(what: str) -> list[str]:
@@ -100,3 +109,31 @@ def test_defect_saved_files_that_belong_to_no_patch_are_removed(app_ctx: Any, tm
     ctx.tidy()
     assert sorted(p.name for p in saved.iterdir()) == sorted([needed, new, "notes", "pt_short", link.name])
     assert (elsewhere / "keep.txt").exists()
+
+
+def test_small_files_are_read_with_small_buffers(app_ctx: Any, tmp_path: Path) -> None:
+    """1 MB was reserved for every file, however small. Memory that comes from the system each time made the check of a backup of 20,000 files a third slower."""
+    _, ctx = app_ctx
+    small, text, into = tmp_path / "small.txt", b"a small file\n", tmp_path / "into"
+    small.write_bytes(text)
+    into.mkdir()
+    with zipfile.ZipFile(tmp_path / "small.zip", "w") as z:
+        z.writestr("a.txt", text)
+    store, owner = FileStore(ctx.db, ctx.settings.uploads_dir, 10_000_000), ctx.db.scalar("SELECT id FROM users LIMIT 1")
+    backup = create_backup(ctx.settings, tmp_path / "backup.tar.gz")
+    readers: dict[str, Callable[[], Any]] = {
+        "search index": lambda: _read_regular_file(small, 10_000_000),
+        "workspace": lambda: safefs.read_file(str(tmp_path), "small.txt", 10_000_000),
+        "archive": lambda: import_archive(str(into), tmp_path / "small.zip", overwrite=True),
+        "upload": lambda: store.save(owner, io.BytesIO(text), "a.txt", project_id=None, conversation_id=None, classification="internal", kind="attachment"),
+        "backup": lambda: verify_backup(backup, scratch=tmp_path)}
+    most = {}
+    for name, read in readers.items():
+        read()
+        tracemalloc.start()
+        try:
+            read()
+            most[name] = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+    assert {k: v for k, v in most.items() if v > 700_000} == {}, most

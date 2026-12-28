@@ -139,3 +139,15 @@ levelled off when the run ended. That was not good enough:
 * On the way: **caches that count entries and not bytes.** The check of answers remembered up to 16,384 texts, whole passages among them; full of those, one cache is 645 MB. The search remembered words of any length: one of 2,000 letters took 180 KB.
   This is as old as RC4 and has nothing to do with the growth above, because nobody asked documents in the long run. `core/memo.py` limits them by length. The 2,306 checks of the evaluation questions with recorded answers give the same results as
   before, need half the memory (21 instead of 41 MB) and 3 to 7 % more time, 1 to 2 ms for an answer.
+
+**The price of these corrections was measured before the last long run, and two parts of it were too high:**
+
+* With the setting for large blocks the check of a backup of 20,000 files took 35 % longer, a restore 16 % and a backup 9 %. The cause was older than the setting: 1 MB was reserved for every file that is read, however small it is. That memory now came
+  from the system each time. Files are read in pieces of 64 KB instead, and the setting costs nothing (backup -3 %, check -1 %, restore -2 %; five rounds). `test_small_files_are_read_with_small_buffers` fails with the old code.
+* The new limit for remembered words was asked through a function of its own, for every word of every document: word vectors took 52 instead of 29 ms, indexing 7 % more processor time than in RC6. The question now stands in the loop: 33 ms, and
+  indexing is within 2 % of RC6. The vectors are the same, bit for bit.
+* The first measurement had also shown 10 % for small requests. It was wrong: the versions had been measured one after the other. With fresh servers by turns, ten times each, the difference is 0 to 2 %, less than between two starts of the same server.
+
+**A test that failed once was right.** In the complete run after these changes `test_defect_ended_threads_leave_no_open_files` failed; alone it failed in one of five runs, although it had passed in every run before. The clean-up of database connections asked
+twice whether a thread is alive, once to close its connection and once to keep it. A thread that ended in between lost its connection without closing it, and SQLite then holds back the files of the others too: 36 of 150 tries, 0 of 300 after the
+correction. This was a defect of RC7, not of RC6, which never closed these connections. The new test fails without the correction.

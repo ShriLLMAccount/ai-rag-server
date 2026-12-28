@@ -123,7 +123,7 @@ def read_file(root: str, rel: str, max_bytes: int) -> bytes:
                 raise PathError(f"file too large ({st.st_size} bytes)")
             out = bytearray()
             while len(out) <= max_bytes:
-                b = os.read(fd, 1 << 20)
+                b = os.read(fd, 1 << 16)
                 if not b:
                     break
                 out += b
