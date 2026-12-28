@@ -324,6 +324,7 @@ _LEFT_IN_BACKUPS = re.compile(r"(\.airag-verify-.+|.+\.partial)")
 _LEFT_IN_TMP = re.compile(r"(airag-backup-|import-|\.airag-verify-).+")
 _HALF_WRITTEN = re.compile(r"\.airag-tmp-[0-9a-f]{12}")  # see workspace/safefs.py
 _UPLOAD = re.compile(r"f_[0-9a-f]{32}\.bin")
+_PATCH = re.compile(r"pt_[0-9a-f]{32}")
 
 
 def _remove(p: Path) -> int:
@@ -341,11 +342,12 @@ def _remove(p: Path) -> int:
         return 0
 
 
-def leftovers(data_dir: Path, known_uploads: set[str] | None = None) -> list[Path]:
+def leftovers(data_dir: Path, known_uploads: set[str] | None = None, known_patches: set[str] | None = None) -> list[Path]:
     """Temporary files of operations that were killed. Only with the operations lock held: otherwise they may be in use.
 
     ``known_uploads``: the names that the database knows. An upload that is not among them and older than an hour was stored,
-    but its record never written (or already deleted).
+    but its record never written (or already deleted). ``known_patches``: the same for the files as they were before a patch;
+    before RC7 they stayed when their project was deleted.
     """
     now = time.time()
     found = [] if (data_dir / JOURNAL).exists() else [p for p in data_dir.glob(STAGING + "*") if p.is_dir()]
@@ -359,6 +361,9 @@ def leftovers(data_dir: Path, known_uploads: set[str] | None = None) -> list[Pat
     if known_uploads is not None and (data_dir / "uploads").is_dir():
         found += [p for p in (data_dir / "uploads").iterdir()
                   if _UPLOAD.fullmatch(p.name) and p.name not in known_uploads and p.lstat().st_mtime < now - 3600]
+    if known_patches is not None and (data_dir / "patch-backups").is_dir():
+        found += [p for p in (data_dir / "patch-backups").iterdir() if _PATCH.fullmatch(p.name) and p.name not in known_patches
+                  and p.is_dir() and not p.is_symlink() and p.lstat().st_mtime < now - 3600]
     return sorted(found)
 
 
@@ -378,8 +383,8 @@ def remove_half_written(data_dir: Path, before: float) -> int:
     return n
 
 
-def remove_leftovers(data_dir: Path, known_uploads: set[str] | None = None) -> dict[str, int]:
-    found = leftovers(data_dir, known_uploads)
+def remove_leftovers(data_dir: Path, known_uploads: set[str] | None = None, known_patches: set[str] | None = None) -> dict[str, int]:
+    found = leftovers(data_dir, known_uploads, known_patches)
     return {"removed": len(found), "bytes": sum(_remove(p) for p in found)}
 
 

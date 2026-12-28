@@ -38,3 +38,4 @@ Limits of deployment, backup and operation. Limits of search, models and the cod
 22. The sandbox broker needs the Docker socket and is as powerful as root. This is a property of the design; without the sandbox nothing has the socket. The broker also gets all variables of `.env`, provider keys included; it does not
     use them, and does not pass them to commands.
 23. The file system has to support locks: a data directory on NFS, SMB or a FAT disk is refused by `preflight`.
+24. The audit log is never shortened. An entry takes about 200 bytes: 100 MB are half a million actions, which one person hardly reaches in years.

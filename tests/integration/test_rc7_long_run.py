@@ -4,7 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import gc
+import os
+import time
+from pathlib import Path
 from typing import Any
+
+from airag.ops import datadir
 
 
 def keyed_by(what: str) -> list[str]:
@@ -49,3 +54,49 @@ def test_a_project_is_indexed_by_one_at_a_time_also_after_a_failure(app_ctx: Any
     ready, busy = {"status": "ready"}, {"status": "already_running"}
     assert asyncio.run(scenario()) == [ready, busy, ready, "synthetic", ready]
     assert calls == [pid, "p_other", pid, pid]
+
+
+def with_patch(c: Any, name: str) -> tuple[str, str]:
+    """A project with a file that a patch has changed."""
+    pid = c.post("/api/projects", json={"name": name}).json()["id"]
+    c.put(f"/api/projects/{pid}/files/content", json={"path": "a.txt", "content": "secret plan\n"}).raise_for_status()
+    patch = c.post(f"/api/projects/{pid}/patches", json={"title": "x", "edits": {"a.txt": "changed\n"}}).json()["id"]
+    c.post(f"/api/projects/{pid}/patches/{patch}/decision", json={"approve": True}).raise_for_status()
+    return pid, patch
+
+
+def test_defect_the_saved_files_of_patches_go_with_their_project(app_ctx: Any) -> None:
+    """They stayed, with the old content, and went into every backup: 17,500 directories after five hours."""
+    c, ctx = app_ctx
+    saved = ctx.settings.patch_backups_dir
+    gone, _ = with_patch(c, "gone")
+    stays, patch = with_patch(c, "stays")
+    assert len(list(saved.iterdir())) == 2 and (saved / patch / "0.orig").read_text() == "secret plan\n"
+    c.delete(f"/api/projects/{gone}").raise_for_status()
+    assert [p.name for p in saved.iterdir()] == [patch]
+    c.post(f"/api/projects/{stays}/patches/{patch}/revert").raise_for_status()
+    assert c.get(f"/api/projects/{stays}/files/content", params={"path": "a.txt"}).json()["content"] == "secret plan\n"
+
+
+def test_defect_saved_files_that_belong_to_no_patch_are_removed(app_ctx: Any, tmp_path: Path) -> None:
+    """Earlier versions left them behind. What a patch still needs, what is new and what is something else stays."""
+    c, ctx = app_ctx
+    saved = ctx.settings.patch_backups_dir
+    _, needed = with_patch(c, "stays")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "keep.txt").write_text("x")
+    old, new = "pt_" + "a" * 32, "pt_" + "b" * 32
+    for name in (old, new, "notes", "pt_short"):
+        (saved / name).mkdir()
+        (saved / name / "0.orig").write_text("x")
+    link = saved / ("pt_" + "c" * 32)
+    link.symlink_to(elsewhere)
+    before = time.time() - 7200
+    for name in (old, needed, "notes", "pt_short"):
+        os.utime(saved / name, (before, before))
+    os.utime(link, (before, before), follow_symlinks=False)
+    assert datadir.leftovers(ctx.settings.data_dir) == [], "without the database nobody knows what is needed"
+    ctx.tidy()
+    assert sorted(p.name for p in saved.iterdir()) == sorted([needed, new, "notes", "pt_short", link.name])
+    assert (elsewhere / "keep.txt").exists()

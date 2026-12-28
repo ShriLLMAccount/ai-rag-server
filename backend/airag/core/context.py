@@ -114,10 +114,13 @@ class AppContext:
     def tidy(self) -> None:
         """Remove what interrupted operations left behind, unless one is at work."""
         with contextlib.suppress(datadir.InUse), datadir.operation(self.settings.data_dir, "clean-up"):
-            known = {r["storage_name"] for r in self.db.query("SELECT storage_name FROM files")}
-            done = datadir.remove_leftovers(self.settings.data_dir, known)
+            done = datadir.remove_leftovers(self.settings.data_dir, *self.known_files())
             if done["removed"]:
-                log.warning("removed %d temporary file(s) of interrupted operations (%d bytes)", done["removed"], done["bytes"])
+                log.warning("removed %d leftover(s) of interrupted operations and deleted projects (%d bytes)", done["removed"], done["bytes"])
+
+    def known_files(self) -> tuple[set[str], set[str]]:
+        """Names of the uploads and patches that the database knows."""
+        return {r["storage_name"] for r in self.db.query("SELECT storage_name FROM files")}, {r["id"] for r in self.db.query("SELECT id FROM patches")}
 
     async def shutdown(self) -> None:
         if self._housekeeper is not None:

@@ -33,6 +33,7 @@ models are unchanged, and so is the database schema (7). Evidence and limits: `d
 - Files of interrupted uploads, writes and imports, and expired sessions stayed for ever.
 - Connections of ended threads stayed open, so the server could run out of files after days.
 - Under load the server grew by about 40 MB per hour until it was restarted: memory that was free again was kept in separate pools of the C library. The image and the systemd unit limit these now.
+- When a project was deleted, the files as they were before its patches stayed on the disk and went into every backup. They go with the project now, and what earlier versions left behind is removed at the start (older than an hour, and unknown to the database).
 - What was confirmed in the last seconds before a power cut could be lost; the database and uploads are flushed first now.
 - Twenty browsers at the same time were much slower than one after the other.
 - A backup said nothing about a workspace or an upload that was missing on the disk, and a small crafted archive could fill the memory.

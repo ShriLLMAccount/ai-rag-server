@@ -365,9 +365,9 @@ def operate(run: Run, until: float, minutes: float) -> None:
             sh("docker", "start", f"{h.project}-model")
             run.log("events.jsonl", kind="outage", what="model server away", seconds=OUTAGE_S)
         if t - last_backup > BACKUP_EVERY:
-            last_backup = t
+            last_backup = begin = time.time()
             b = h.ctl("backup", ok=False)
-            seconds = round(time.time() - t, 1)
+            seconds = round(time.time() - begin, 1)
             names = sorted((h.data / "backups").glob("airag-backup-*.tar.gz"))
             v = h.ctl("verify", names[-1].name, ok=False) if names else b
             check = h.sql("PRAGMA integrity_check")

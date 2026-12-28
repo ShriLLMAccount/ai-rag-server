@@ -379,14 +379,14 @@ def cmd_cleanup(args: argparse.Namespace) -> int:
 
     with _ctx(args) as ctx, datadir.operation(ctx.settings.data_dir, "clean-up"):
         data = ctx.settings.data_dir
-        known = {r["storage_name"] for r in ctx.db.query("SELECT storage_name FROM files")}
-        found = datadir.leftovers(data, known)
+        known = ctx.known_files()
+        found = datadir.leftovers(data, *known)
         before = sorted(p for p in data.glob(datadir.ASIDE + "*") if p.is_dir() and not p.is_symlink())
         out: dict[str, Any] = {"temporary": [str(p.relative_to(data)) for p in found],
                                "data_before_restores": {p.name: dir_size(p) for p in before}, "removed": []}
         if not args.dry_run:
             out["removed"] = [str(p.relative_to(data)) for p in found]
-            datadir.remove_leftovers(data, known)
+            datadir.remove_leftovers(data, *known)
             if args.previous_data:
                 for p in before:
                     shutil.rmtree(p)

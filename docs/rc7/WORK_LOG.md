@@ -117,3 +117,9 @@ A small synthetic archive from x86-64 and one from ARM64 are in `tests/fixtures/
 * Two suspicions were wrong: finished answers that stay for five minutes (on purpose, so that a browser can connect again), and the vectors of deleted projects (they are removed).
 * Corrected: `MALLOC_ARENA_MAX=2` in the image and in the systemd unit. Also corrected: one small object for every project that had ever been indexed stayed for ever (about 200 bytes). Both have a test that failed before.
 * RC6 is worse: with the same work it grew evenly from 112 to 200 MB and did not level off. It also never closed the database connections of ended threads (corrected in RC7 earlier).
+* **The first long run ended in order** after 5.0 hours: 24 backups, 6 restarts, 17 outages, nothing lost, nothing run twice, nothing in the log. Two numbers did not fit all the same, and both were followed:
+  * The data had grown to 292 MB, although old projects are deleted. 201 MB of it were **files as they were before a patch, of projects that no longer exist**: 17,524 directories. They also went into every backup, which took 2.5 seconds
+    at first and 19 at the end. This is as old as patches are. They are deleted with the project now, and `cleanup`, the start of the server and the hourly clean-up remove what earlier versions left behind. On a copy of this data 14,106
+    directories went (the others were less than an hour old), and nothing that a patch still needs.
+  * One backup took 62 seconds. That was the script: it had counted an outage of 45 seconds in the same step. It does not any more.
+* What also grows, on purpose: the audit log, about 200 bytes for each action. See [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md).

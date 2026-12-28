@@ -143,10 +143,13 @@ def delete_project(project_id: str, request: Request, user: User = Depends(curre
     ctx = get_ctx(request)
     owned_project(ctx, user.id, project_id)
     files = ctx.db.query("SELECT storage_name FROM files WHERE project_id = ?", (project_id,))
+    patches = ctx.db.query("SELECT id FROM patches WHERE project_id = ?", (project_id,))
     ctx.agent.remove_project_runs(project_id)
     ctx.db.execute("DELETE FROM projects WHERE id = ?", (project_id,))
     for f in files:
         (ctx.settings.uploads_dir / f["storage_name"]).unlink(missing_ok=True)
+    for p in patches:
+        shutil.rmtree(ctx.settings.patch_backups_dir / p["id"], ignore_errors=True)
     ws = ctx.settings.workspaces_dir / project_id
     if ws.is_dir() and not ws.is_symlink():
         shutil.rmtree(ws, ignore_errors=True)
