@@ -151,3 +151,8 @@ levelled off when the run ended. That was not good enough:
 **A test that failed once was right.** In the complete run after these changes `test_defect_ended_threads_leave_no_open_files` failed; alone it failed in one of five runs, although it had passed in every run before. The clean-up of database connections asked
 twice whether a thread is alive, once to close its connection and once to keep it. A thread that ended in between lost its connection without closing it, and SQLite then holds back the files of the others too: 36 of 150 tries, 0 of 300 after the
 correction. This was a defect of RC7, not of RC6, which never closed these connections. The new test fails without the correction.
+
+**The drills with the final image** (application code of `bded2bb`): the three moves passed, the upgrades from RC5 too. The one from RC6 found something new. An upgrade was killed while it made its backup, and the next `./airagctl upgrade` ended with an error and
+without a word. `airagctl` asks Docker for the container of the application and hides Docker's own message. While Docker still removes another container of the project, here that of the killed command, it can answer "No such container" to this question:
+7 of 150 times in a small experiment, 0 of 150 now. No data was in danger, and the same command a second later would have worked; but nobody could have known that. The question is asked up to four times now, and an upgrade, a rollback or a restore that
+ends with an error always says so. `test_defect_docker_is_asked_again_while_it_removes_a_container` lets each of the questions of an upgrade and a rollback fail once. `airagctl` is not part of the image, so the application did not change.

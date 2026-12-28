@@ -115,7 +115,16 @@ need_docker() {
         die "the containers of the project \"$(project)\" belong to the installation in $at. For a second installation set COMPOSE_PROJECT_NAME, AIRAG_IMAGE and other ports in $HERE/.env"
     fi
 }
-container() { compose ps --all --quiet app 2>/dev/null | sed -n 1p; }
+# While Docker removes one container of the project, such as that of a command that was killed a moment ago, it may answer
+# "No such container" to this question about all of them. So it is asked again.
+container() {
+    local ids wait
+    for wait in 0.2 0.5 1 ''; do
+        if ids=$(compose ps --all --quiet app 2>/dev/null); then printf '%s' "${ids%%$'\n'*}"; return; fi
+        [[ -z $wait ]] || sleep "$wait"
+    done
+    return 1
+}
 running() { local id; id=$(container) && [[ -n $id && $(docker inspect -f '{{.State.Running}}' "$id" 2>/dev/null) == true ]]; }
 have_image() { docker image inspect "$1" >/dev/null 2>&1; }
 need_image() { have_image "$(image)" || die "the image $(image) is not there yet. Run: ./airagctl build"; }
@@ -146,7 +155,7 @@ healthy() (
 wait_healthy() {
     local limit=${1:-120} begin=$SECONDS id first="" n
     while ! healthy; do
-        id=$(container)
+        id=$(container) || id=''
         # A container that Docker starts again and again does not become healthy. Older restarts do not count.
         n=$([[ -z $id ]] || docker inspect -f '{{.RestartCount}}' "$id" 2>/dev/null) || n=0
         first=${first:-$n}
@@ -412,7 +421,7 @@ cmd_build() {
     [[ -n ${AIRAG_BUILD_ARGS-} ]] && read -r -a more <<<"$AIRAG_BUILD_ARGS" && extra+=("${more[@]}")
     run docker build "${extra[@]}" -t "$app" .
     if sandbox_on; then run docker build "${extra[@]}" -t "$sandbox" sandbox; fi
-    id=$(container)
+    id=$(container) || id=''
     if (($# == 0 && !DRY)) && [[ -n $id && $(docker inspect -f '{{.Image}}' "$id") != "$(image_id "$app")" ]]; then
         say "The application still runs the version before. Go on with ./airagctl upgrade, which makes a backup and can be undone."
     fi
@@ -634,7 +643,7 @@ cmd_upgrade() {
     check_machine >"$TMPDIR_OWN/check"; check_configuration >>"$TMPDIR_OWN/check"
     if ((FAILED)); then grep '^fail' "$TMPDIR_OWN/check" >&2; die "nothing was changed"; fi
     # The version in use is the one of the container. The name of the image may already mean another one, after a build.
-    old=$(container)
+    old=$(container) || die "docker compose ps does not work. Try it yourself in $HERE. Nothing was changed"
     [[ -z $old ]] || old=$(docker inspect -f '{{.Image}}' "$old")
     [[ -n $old ]] && have_image "$old" || old=$(image_id "$img") || true
     [[ -n $old ]] || die "there is no image of a present version. For a first installation: ./airagctl build"
@@ -842,7 +851,7 @@ set -- "${rest[@]}"
 TMPDIR_OWN=$(mktemp -d)
 at_exit() {
     local code=$?
-    if ((code && !SAID)) && [[ -n $LOGGER ]]; then
+    if ((code && !SAID)) && [[ -n $LOGGER || $command == @(upgrade|rollback|restore|undo-restore) ]]; then
         note ""
         note "A command failed (code $code)${STEP:+ while $STEP. The application may be stopped now}."
     fi

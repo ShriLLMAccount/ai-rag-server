@@ -37,7 +37,10 @@ case "$*" in
     "compose version --short") echo 2.30.0 ;;
     "buildx version") [[ ! -e $STATE/no-buildx ]] ;;
     *"config -q") if [[ -e $STATE/config-error ]]; then cat "$STATE/config-error" >&2; exit 15; fi ;;
-    *"ps --all --quiet app"*) [[ ! -e $STATE/config-error ]] || { cat "$STATE/config-error" >&2; exit 15; }; [[ -e $STATE/running ]] && echo c1; exit 0 ;;
+    *"ps --all --quiet app"*)
+        n=$(($(cat "$STATE/asked" 2>/dev/null || echo 0) + 1)); echo $n >"$STATE/asked"
+        if ((n >= ${BUSY_FROM:-999} && n < ${BUSY_UNTIL:-999})); then echo "Error response from daemon: No such container: 4f1c" >&2; exit 1; fi
+        [[ ! -e $STATE/config-error ]] || { cat "$STATE/config-error" >&2; exit 15; }; [[ -e $STATE/running ]] && echo c1; exit 0 ;;
     "inspect -f {{.State.Running}}"*) echo true ;;
     "inspect -f {{.RestartCount}}"*) echo 0 ;;
     "inspect -f {{.Image}}"*) cat "$STATE/running" ;;
@@ -436,6 +439,40 @@ def test_an_upgrade_never_ends_without_a_word(ctl: Machine, tmp_path: Path) -> N
     r = ctl("--yes", "upgrade", "--no-build")
     said = r.stdout + r.stderr
     assert r.returncode == 9 and "may be stopped" in said and "To go on: ./airagctl upgrade" in said, said
+
+
+def test_defect_docker_is_asked_again_while_it_removes_a_container(ctl: Machine, tmp_path: Path) -> None:
+    """A repeated upgrade could end without a word right after the first one had been killed: Docker was still removing its container."""
+    ctl.ready(tmp_path)
+    srv = ctl.answer()
+
+    def attempt(command: str, **busy: str) -> tuple[subprocess.CompletedProcess[str], int]:
+        (ctl.state / "asked").unlink(missing_ok=True)
+        r = ctl("--yes", *command.split(), **busy)
+        return r, int((ctl.state / "asked").read_text())
+
+    def before() -> None:
+        (ctl.state / "running").write_text("sha:one\n")
+        ctl.set_image("airag:local", "sha:one")
+        ctl.set_image("airag-new:airag", "sha:two")
+        shutil.rmtree(ctl.dir / ".airagctl", ignore_errors=True)
+
+    try:
+        before()
+        questions = attempt("upgrade --no-build")[1]
+        assert questions >= 3
+        for n in range(1, questions + 1):
+            before()
+            r, asked = attempt("upgrade --no-build", BUSY_FROM=str(n), BUSY_UNTIL=str(n + 1))
+            assert r.returncode == 0 and asked == questions + 1 and (ctl.state / "running").read_text() == "sha:two\n", (n, r.stdout + r.stderr)
+            r, _ = attempt("rollback", BUSY_FROM=str(n), BUSY_UNTIL=str(n + 1))
+            assert r.returncode == 0 and (ctl.state / "running").read_text() == "sha:one\n", (n, r.stdout + r.stderr)
+        for n in range(1, questions + 1):  # it does not answer any more: that is said, and nothing is changed
+            before()
+            r, _ = attempt("upgrade --no-build", BUSY_FROM=str(n))
+            assert r.returncode == 1 and "error: " in r.stderr and (ctl.state / "running").read_text() == "sha:one\n", (n, r.stdout + r.stderr)
+    finally:
+        srv.shutdown()
 
 
 def test_an_upgrade_goes_on_when_nobody_reads_what_it_says(ctl: Machine, tmp_path: Path) -> None:
