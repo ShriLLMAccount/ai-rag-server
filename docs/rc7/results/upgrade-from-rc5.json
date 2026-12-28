@@ -41,7 +41,7 @@
    "ok": true
   },
   {
-   "check": "killed after 0.5 s (before the first step), then upgrade: it runs, with all data",
+   "check": "killed after 0.3 s (before the first step), then upgrade: it runs, with all data",
    "ok": true
   },
   {
@@ -49,23 +49,11 @@
    "ok": true
   },
   {
-   "check": "killed after 1.5 s (trying the upgrade on a copy), then start: it runs, with all data",
+   "check": "killed after 1.0 s (trying the upgrade on a copy), then start: it runs, with all data",
    "ok": true
   },
   {
-   "check": "killed after 2.5 s (trying the upgrade on a copy), then upgrade: it runs, with all data",
-   "ok": true
-  },
-  {
-   "check": "      and the way back leads to the old version with all data",
-   "ok": true
-  },
-  {
-   "check": "killed after 3.5 s (stopping the present version), then start: it runs, with all data",
-   "ok": true
-  },
-  {
-   "check": "killed after 4.5 s (backup and upgrade), then upgrade: it runs, with all data",
+   "check": "killed after 1.7 s (trying the upgrade on a copy), then upgrade: it runs, with all data",
    "ok": true
   },
   {
@@ -73,7 +61,11 @@
    "ok": true
   },
   {
-   "check": "killed after 5.6 s (backup and upgrade), then start: it runs, with all data",
+   "check": "killed after 2.4 s (stopping the present version), then start: it runs, with all data",
+   "ok": true
+  },
+  {
+   "check": "killed after 3.0 s (stopping the present version), then upgrade: it runs, with all data",
    "ok": true
   },
   {
@@ -81,7 +73,7 @@
    "ok": true
   },
   {
-   "check": "killed after 6.6 s (starting the new version), then upgrade: it runs, with all data",
+   "check": "killed after 3.7 s (backup and upgrade), then start: it runs, with all data",
    "ok": true
   },
   {
@@ -89,7 +81,7 @@
    "ok": true
   },
   {
-   "check": "killed after 7.6 s (starting the new version), then start: it runs, with all data",
+   "check": "killed after 4.4 s (backup and upgrade), then upgrade: it runs, with all data",
    "ok": true
   },
   {
@@ -97,7 +89,7 @@
    "ok": true
   },
   {
-   "check": "killed after 8.6 s (starting the new version), then upgrade: it runs, with all data",
+   "check": "killed after 5.0 s (starting the new version), then start: it runs, with all data",
    "ok": true
   },
   {
@@ -105,7 +97,7 @@
    "ok": true
   },
   {
-   "check": "killed after 9.6 s (starting the new version), then start: it runs, with all data",
+   "check": "killed after 5.7 s (starting the new version), then upgrade: it runs, with all data",
    "ok": true
   },
   {
@@ -113,23 +105,31 @@
    "ok": true
   },
   {
-   "check": "connection lost after 1.0 s: the upgrade is finished all the same",
+   "check": "killed after 6.4 s (starting the new version), then start: it runs, with all data",
    "ok": true
   },
   {
-   "check": "connection lost after 3.0 s: the upgrade is finished all the same",
+   "check": "      and the way back leads to the old version with all data",
    "ok": true
   },
   {
-   "check": "connection lost after 5.1 s: the upgrade is finished all the same",
+   "check": "connection lost after 0.7 s, before the first step: the old version runs, nothing has changed",
    "ok": true
   },
   {
-   "check": "connection lost after 7.1 s: the upgrade is finished all the same",
+   "check": "connection lost after 2.0 s: the upgrade is finished all the same",
    "ok": true
   },
   {
-   "check": "connection lost after 9.1 s: the upgrade is finished all the same",
+   "check": "connection lost after 3.4 s: the upgrade is finished all the same",
+   "ok": true
+  },
+  {
+   "check": "connection lost after 4.7 s: the upgrade is finished all the same",
+   "ok": true
+  },
+  {
+   "check": "connection lost after 6.1 s: the upgrade is finished all the same",
    "ok": true
   },
   {
@@ -174,26 +174,26 @@
   }
  ],
  "measured": {
-  "a version that does not start: upgrade and return (s)": 13.87,
-  "upgrade without an interruption (s)": 10.11,
+  "a version that does not start: upgrade and return (s)": 12.95,
+  "upgrade without an interruption (s)": 6.73,
   "killed at": [
-   "0.5 s: before the first step",
-   "1.5 s: trying the upgrade on a copy",
-   "2.5 s: trying the upgrade on a copy",
-   "3.5 s: stopping the present version",
-   "4.5 s: backup and upgrade",
-   "5.6 s: backup and upgrade",
-   "6.6 s: starting the new version",
-   "7.6 s: starting the new version",
-   "8.6 s: starting the new version",
-   "9.6 s: starting the new version"
+   "0.3 s: before the first step",
+   "1.0 s: trying the upgrade on a copy",
+   "1.7 s: trying the upgrade on a copy",
+   "2.4 s: stopping the present version",
+   "3.0 s: stopping the present version",
+   "3.7 s: backup and upgrade",
+   "4.4 s: backup and upgrade",
+   "5.0 s: starting the new version",
+   "5.7 s: starting the new version",
+   "6.4 s: starting the new version"
   ],
-  "interrupted upgrades that were continued": 3,
-  "rollback (s)": 6.66,
-  "upgrade while the connection drops (s)": 8.62
+  "interrupted upgrades that were continued": 2,
+  "rollback (s)": 6.19,
+  "upgrade while the connection drops (s)": 7.26
  },
  "old": "airag:rc5",
- "new": "airag:rc7-git",
+ "new": "airag:rc7-final",
  "where": "development container, x86-64, 4 processors; several drills ran at the same time",
- "revision": "01e6b0d"
+ "revision": "0da021f"
 }

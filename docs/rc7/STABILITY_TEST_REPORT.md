@@ -15,7 +15,8 @@ Five simulated people work at the same time under three accounts, with synthetic
 | one who codes | a repository with six commits, patches, commands in the Docker sandbox, a complete run of the coding agent. Each command adds a line to a file, so a command that ran twice would be seen |
 | one with many open tabs | lists, administration page, state of the login |
 
-The operator makes and checks a backup every 12 minutes and looks at the integrity of the database. The model server disappears for 45 seconds every 17 minutes. The application is restarted in an orderly way and **killed with SIGKILL**, by turns.
+The operator makes and checks a backup every 12 minutes and looks at the integrity of the database. The model server disappears for 45 seconds every 17 minutes. The application is restarted in an orderly way and **killed with SIGKILL**, by turns: after 15, 30, 45 and 60 minutes, then every 80 minutes in
+the first run and after 200 minutes in the second.
 Every 25 minutes everybody rests for three minutes while 20 browsers at a time ask for pages. Old projects and conversations are deleted, so that the amount of data stays bounded and memory that keeps growing would be a leak.
 
 Every 30 seconds memory, open files, threads, processor time, the size of the database, temporary files and sandbox containers are written down, read from outside the container.
@@ -24,6 +25,34 @@ Every 30 seconds memory, open files, threads, processor time, the size of the da
 |---|---|
 | Machine | cloud development container, x86-64, 4 processors, 16 GB. Not the laptop, not ARM64 |
 | Installation | made with `airagctl`: profile `standard` with sandbox, limited to 2 processors and 2 GB |
-| Version | commit `c748d21`; application code as in `01e6b0d` |
+| Versions | first run: application code of `01e6b0d`; second run: of `0da021f`, with the corrections that the first one led to |
+
+## First run: 5.0 hours, three defects
+
+Nothing was lost, nothing ran twice, no answer hung, the database was sound at every check, and the log held no error. 24 backups were made and checked; the application answered 5 to 6 seconds after the beginning of an orderly restart, and 2.3 seconds after a kill.
+The work got no slower: a search took 5.9 ms after an hour and 5.5 ms at the end. **But two curves went up that should not:**
+
+| | First | Last | Cause | Corrected |
+|---|---|---|---|---|
+| Memory of the server, 10 and 80 minutes after a restart | 118 MB | 165 to 167 MB, in each of the three long stretches | The C library keeps separate memory pools for the threads, up to eight for each processor core. What was given back stayed in them, with gaps | `MALLOC_ARENA_MAX=2` in the image and the systemd unit |
+| Time of a backup | 2.5 s | 19 s | The files as they were before each patch stayed when their project was deleted: 17,524 directories, 201 MB, also in every backup | They go with the project; what is left from earlier versions is removed at the start |
+
+While looking for the first cause a third one was found: a small object stayed in memory for every project that had ever been indexed, about 200 bytes each.
+
+**How the cause was found.** Each kind of work was repeated alone, then all of it together, against a server outside of containers that reported its own memory. Python's objects grew by 1 MB, SQLite stayed at 10 MB; the rest was free memory
+that the C library did not return. The same work with and without the correction (24 rounds, about as many files as in 75 minutes of the long run):
+
+| Round | 1 | 4 | 8 | 12 | 16 | 20 | 24 |
+|---|---|---|---|---|---|---|---|
+| before, MB | 112 | 132 | 142 | 144 | 147 | 149 | 151 |
+| `MALLOC_ARENA_MAX=2`, MB | 102 | 110 | 114 | 117 | 118 | 120 | 122 |
+
+The 20 MB that are still added are mostly caches with a fixed number of entries: after they had been emptied, there were fewer objects than after the first round.
+
+**RC6** has the first two defects as well, and one that weighs more: it never closed the database connections of threads that had ended. In a comparison of 32 rounds it grew evenly from 112 to 200 MB, where RC7 stayed under 135.
+
+Raw data: [results/stability-1.json](results/stability-1.json), [results/memory-growth.json](results/memory-growth.json).
+
+## Second run, with the corrections
 
 @@NUMBERS@@

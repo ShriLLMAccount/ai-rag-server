@@ -49,7 +49,7 @@ database without a backup. They are corrected, each with a test that fails on RC
 
 | Where | Passed | Skipped | Expected failures | Failed |
 |---|---|---|---|---|
-| Development container, x86-64, Python 3.13, without containers and browser | 2,485 | 9 | 2 | 0 |
+| Development container, x86-64, Python 3.13, without containers and browser | 2,490 | 9 | 2 | 0 |
 | the same, tests that start containers | 21 | 0 | 0 | 0 |
 | the same, browser (Chromium) | 6 | 0 | 0 | 0 |
 | GitHub, x86-64, Python 3.12, with the Docker sandbox | @@CI12@@ | 9 | 2 | 0 |
@@ -63,7 +63,7 @@ RC6 had 2,313 passing tests at the same place as the first line. Beside the test
 |---|---|---|
 | Move over three machines, from RC7 / RC6 / RC5 | development container | 86 of 86 / 91 of 91 / 91 of 91 checks |
 | The same from RC6 | GitHub, x86-64 and ARM64 | 91 of 91 each |
-| Upgrades that fail, are killed or lose the connection, from RC6 / RC5 | development container | 43 of 43 each |
+| Upgrades that fail, are killed or lose the connection, from RC6 / RC5 | development container | 42 of 42 / 43 of 43 |
 | The same from RC5 | GitHub, x86-64 and ARM64 | 34 of 34 each |
 
 Skipped everywhere: eight tests against a running model or provider, and one that needs a model file of RC3. The two expected failures are known gaps of RC5 in the check of answers. On Python 3.11 the tests that need Docker, Git or
@@ -72,7 +72,8 @@ Skipped everywhere: eight tests against a running model or provider, and one tha
 
 ## 5. Defects
 
-Corrected in RC7: defects that RC6 already had ([CHANGELOG](../../CHANGELOG.md), "Fixed"; the tests named `test_defect_*` fail on RC6), and those that seven reviews found in the new code ([WORK_LOG.md](WORK_LOG.md)).
+Corrected in RC7: defects that RC6 already had ([CHANGELOG](../../CHANGELOG.md), "Fixed"; the tests named `test_defect_*` fail on RC6), those that seven reviews found in the new code ([WORK_LOG.md](WORK_LOG.md)), and three that only the hours of the long run made visible
+([STABILITY_TEST_REPORT.md](STABILITY_TEST_REPORT.md)).
 
 Known and left: [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md). The ones that matter most:
 

@@ -12,20 +12,20 @@ target laptop, a GPU, a TPU, or against a live inference provider.
 | Py3.11 container | `python:3.11-slim` (digest-pinned) inside the dev container and in CI; no git, no Docker inside. |
 | GitHub runner | `ubuntu-24.04` hosted runner, Python 3.12.3, Docker, non-root user `runner`. |
 
-## RC7 results (2026-12-27, branch `claude/relaxed-allen-nysc12`)
+## RC7 results (2026-12-27 and 28, branch `claude/relaxed-allen-nysc12`)
 
 In a development container (4 vCPU, 16 GB, Docker started inside it) and on GitHub's x86-64 and ARM64 runners. **Not run:** anything on the target laptop, any external provider, GPU or TPU, a notebook platform.
 
 | Run | Kind | Result |
 |---|---|---|
-| Python 3.13 without containers and browser | unit, integration, security, performance limits; development container | **2,485** passed, 2 expected failures, 9 skipped |
+| Python 3.13 without containers and browser | unit, integration, security, performance limits; development container | **2,490** passed, 2 expected failures, 9 skipped |
 | Python 3.12 with the Docker sandbox | the same and containers; GitHub, x86-64 | 2,506 passed, 2 expected failures, 9 skipped |
 | Python 3.12 with the Docker sandbox | the same; GitHub, **ARM64, native** | 2,506 passed, 2 expected failures, 9 skipped |
 | Python 3.11 in a container without Git and Docker | GitHub | 2,438 passed, 2 expected failures, 60 skipped (they need Git, Docker, name spaces or `shellcheck`) |
 | Tests that start containers | development container | 21 passed |
 | Headless Chromium | browser: six walks, one of them the administration page on a desktop and a phone | 6 passed, here and on GitHub |
 | `scripts/migration_drill.py` from RC7, RC6 and RC5 | three machines as containers, scripted model | 86 of 86, 91 of 91, 91 of 91 checks; from RC6 also on GitHub, x86-64 and ARM64: 91 of 91 each |
-| `scripts/upgrade_drill.py` from RC6 and RC5 | upgrades that fail, are killed or lose their connection | 43 of 43 checks each: ten kills, five lost connections, a full disk, a wrong setting, a version that does not start, the way back; from RC5 also on GitHub, both architectures: 34 of 34 (six kills, three lost connections) |
+| `scripts/upgrade_drill.py` from RC6 and RC5 | upgrades that fail, are killed or lose their connection | 42 of 42 and 43 of 43 checks: ten kills, five lost connections, a full disk, a wrong setting, a version that does not start, the way back; from RC5 also on GitHub, both architectures: 34 of 34 (six kills, three lost connections) |
 | `scripts/stability.py` | hours of mixed work in containers | [rc7/STABILITY_TEST_REPORT.md](rc7/STABILITY_TEST_REPORT.md) |
 | RC6 against RC7 | performance in the development container, no model | [rc7/RESOURCE_BENCHMARKS.md](rc7/RESOURCE_BENCHMARKS.md) |
 | Application on a processor without AVX | **emulated** (QEMU, Nehalem) | preflight, index, search, backup work |
