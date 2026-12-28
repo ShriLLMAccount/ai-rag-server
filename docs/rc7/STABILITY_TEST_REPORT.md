@@ -63,11 +63,11 @@ Again nothing was lost, nothing ran twice, no answer hung, the database was soun
 | Outages of the model server, pauses with 20 browsers | 17, 11 | 17, 11 |
 | Memory, first and last value of a stretch | 98 to 167 MB in 80 minutes | 95 to 157 MB in 200 minutes |
 | **Memory added per hour**, from the tenth minute on | 33 to 36 MB | **14 MB** |
-| Open files, most; threads, most | 77; 32 | 81; 33. Neither grew |
+| Open files, most; threads, most | 78; 32 | 81; 33. Neither grew |
 | Data at the end; without the database | 292 MB; 242 MB | 86 MB; 35 MB |
 | Time of a backup, first and longest | 2.5 s; 22 s | 1.5 s; 4.9 s |
 | Processor, share of one | 13 to 19 % | 12 to 14 % |
-| Answers again after an orderly restart; after a kill | 4.8 to 5.8 s; 2.3 s | 4.8 to 6.4 s; 2.2 s |
+| Answers again after an orderly restart; after a kill | 4.8 to 5.8 s; 2.2 to 2.3 s | 4.8 to 6.4 s; 2.2 s |
 
 | Median, ms | After an hour | At the end |
 |---|---|---|
