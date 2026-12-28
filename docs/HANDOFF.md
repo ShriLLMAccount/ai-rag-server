@@ -8,7 +8,7 @@ For the next person or agent picking this up. Last updated 2026-12-28 (RC7).
   [rc7/CURRENT_STATE.md](rc7/CURRENT_STATE.md), [rc7/HANDOFF.md](rc7/HANDOFF.md) and [rc7/RC7_READINESS_REPORT.md](rc7/RC7_READINESS_REPORT.md). Its pull request is prepared, not opened.
 * **RC6 (branch `claude/practical-einstein-e6w4x2`, version `0.1.0rc6`)** makes the coding agent prove what it did, point by point, and is built on the exact RC5
   commit `fc962ef`. Start with [rc6/CURRENT_STATE.md](rc6/CURRENT_STATE.md), [rc6/HANDOFF.md](rc6/HANDOFF.md) and [rc6/RC6_READINESS_REPORT.md](rc6/RC6_READINESS_REPORT.md).
-  Its pull request is prepared, not opened.
+  Its pull request is #6, a draft on top of RC5 (#5, draft).
 * Earlier candidates, untouched: RC1 `claude/sharp-hypatia-8a9to6` (PR #1), RC2 `claude/adoring-bardeen-cjsdo1` (PR #2), RC3
   `claude/zen-volta-w0iqkz` (PR #3), RC4 `claude/elegant-davinci-6vs6b0` (PR #4, draft; [rc4/HANDOFF.md](rc4/HANDOFF.md)), RC5 `claude/stoic-lamport-7bolsc` ([rc5/HANDOFF.md](rc5/HANDOFF.md)). Nothing has been merged, released or deployed.
 * Status: **experimental release candidate.** Small real local models ran through the whole application and were measured;
