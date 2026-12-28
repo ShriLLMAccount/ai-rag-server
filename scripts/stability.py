@@ -255,8 +255,13 @@ def coding(p: Person) -> None:
     if len(ran) != len(set(ran)):
         raise Unexpected(f"DOUBLE EXECUTION: {ran}")
     if p.run_.no_model_until < time.time() - 5:
-        complete_run(Patient(p), pid)  # type: ignore[arg-type]
-        p.run_.done["agent runs completed"] += 1
+        try:
+            complete_run(Patient(p), pid)  # type: ignore[arg-type]
+            p.run_.done["agent runs completed"] += 1
+        except (Unexpected, SystemExit):
+            if p.run_.no_model_until < time.time() - 5:
+                raise
+            p.run_.done["agent runs that an outage met"] += 1  # it began after the question above
     log = p("GET", f"/api/projects/{pid}/git/log", "git")
     if len(log if isinstance(log, list) else log.get("commits", [])) < 6:
         raise Unexpected(f"git: {log}")
