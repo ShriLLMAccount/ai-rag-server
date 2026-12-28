@@ -36,13 +36,13 @@ Also: archives that are cut off, changed, or no archives are refused while the a
 
 | First version on machine A | Where | Checks | Time |
 |---|---|---|---|
-| RC7 | development machine, x86-64 | 86 of 86 | 82 s |
-| RC6, upgraded before the move | the same | 91 of 91 | 94 s |
-| RC5, upgraded with a change of the schema | the same | 91 of 91 | 93 s |
+| RC7 | development machine, x86-64 | 86 of 86 | 79 s |
+| RC6, upgraded before the move | the same | 91 of 91 | 93 s |
+| RC5, upgraded with a change of the schema | the same | 91 of 91 | 96 s |
 | RC6 | GitHub runner, x86-64, native | 91 of 91 | 79 s |
 | RC6 | GitHub runner, ARM64, native | 91 of 91 | 78 s |
 
-Kind of test: container integration with a scripted model. The runs on the development machine are for the application code of `0da021f`; those of the table on GitHub for `01e6b0d`, and they are repeated for every push.
+Kind of test: container integration with a scripted model. The runs on the development machine are for the application code of `bded2bb`; those of the table on GitHub for `01e6b0d`, and they are repeated for every push.
 
 "Native" and the kind of machine: [HARDWARE_COMPATIBILITY.md](HARDWARE_COMPATIBILITY.md). The complete lists of checks and measurements are in [results/](results/) (`migration-*.json`).
 
@@ -52,15 +52,15 @@ Kind of test: container integration with a scripted model. The runs on the devel
 | archive | 0.30 MB | 0.12 MB |
 | rows in the database | 1,049 | 513 |
 | files and directories | 206 | 118 |
-| upgrade from RC6 with its backup | 10.86 s | 7.18 s |
-| backup, with its check | 1.29 s | 0.85 s |
-| export with comparison of the checksum | 1.35 s | 0.73 s |
-| B: import and restore | 3.27 s | 2.72 s |
-| B: start until healthy | 2.95 s | 2.81 s |
+| upgrade from RC6 with its backup | 9.29 s | 7.18 s |
+| backup, with its check | 1.08 s | 0.85 s |
+| export with comparison of the checksum | 1.16 s | 0.73 s |
+| B: import and restore | 3.54 s | 2.72 s |
+| B: start until healthy | 3.08 s | 2.81 s |
 | B: index of all projects again, nothing changed | 0.01 s | 0 s |
-| B: index of one project from nothing | 0.06 s | 0.02 s |
-| C: import and restore | 3.07 s | 2.73 s |
-| C: start until healthy | 3.72 s | 3.15 s |
+| B: index of one project from nothing | 0.05 s | 0.02 s |
+| C: import and restore | 3.43 s | 2.73 s |
+| C: start until healthy | 3.78 s | 3.15 s |
 | most memory of a container, file cache included | 95 MB | 95 MB |
 
 **The columns cannot be compared with each other:** the run on GitHub uses fewer documents (`--files 18` instead of 90), and on the development machine three drills ran at the same time.
