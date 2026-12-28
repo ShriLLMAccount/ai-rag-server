@@ -18,7 +18,6 @@ only compares vectors stored under the key of the embedder currently in use.
 from __future__ import annotations
 
 import asyncio
-import functools
 import hashlib
 import json
 import math
@@ -29,6 +28,7 @@ from typing import TYPE_CHECKING, Protocol
 import numpy as np
 
 from .. import privacy
+from ..core.memo import remembered
 from ..providers.base import ErrorCode, ProviderError
 
 if TYPE_CHECKING:
@@ -42,7 +42,7 @@ def _split_identifier(tok: str) -> list[str]:
     return parts
 
 
-@functools.lru_cache(maxsize=8192)
+@remembered((40, 8192))  # a longer one is encoded data or a checksum, and does not come again
 def _token_slots(tok: str, dim: int) -> tuple[tuple[int, float], ...]:
     """(vector index, signed weight) contributions of one token, in the order they are accumulated.
 
