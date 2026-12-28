@@ -2,7 +2,9 @@
 
 Hours of mixed work with failures on purpose: does memory grow, does something get lost, does something run twice, does it get slower? `scripts/stability.py` answers that with the real application in containers.
 
-@@RESULT@@
+**Result:** three runs of five hours each, 15 hours in all. In none of them was anything lost, done twice or left hanging, and the database was sound at every check. The first two showed defects that no shorter test had shown: memory that kept growing, and
+backups that grew with deleted projects. They were corrected. **The third run, with the final application, had no unexpected event at all**, and its memory rose by 4 MB per hour instead of 35. These are three separate runs with three versions, not one of 15 hours;
+each of them is one piece without a gap.
 
 ## What happened in these hours
 
@@ -16,7 +18,7 @@ Five simulated people work at the same time under three accounts, with synthetic
 | one with many open tabs | lists, administration page, state of the login |
 
 The operator makes and checks a backup every 12 minutes and looks at the integrity of the database. The model server disappears for 45 seconds every 17 minutes. The application is restarted in an orderly way and **killed with SIGKILL**, by turns: after 15, 30, 45 and 60 minutes, then every 80 minutes in
-the first run and after 200 minutes in the second.
+the first run and after 200 minutes in the others.
 Every 25 minutes everybody rests for three minutes while 20 browsers at a time ask for pages. Old projects and conversations are deleted, so that the amount of data stays bounded and memory that keeps growing would be a leak.
 
 Every 30 seconds memory, open files, threads, processor time, the size of the database, temporary files and sandbox containers are written down, read from outside the container.
@@ -25,7 +27,7 @@ Every 30 seconds memory, open files, threads, processor time, the size of the da
 |---|---|
 | Machine | cloud development container, x86-64, 4 processors, 16 GB. Not the laptop, not ARM64 |
 | Installation | made with `airagctl`: profile `standard` with sandbox, limited to 2 processors and 2 GB |
-| Versions | first run: application code of `01e6b0d`; second run: of `0da021f`, with the corrections that the first one led to |
+| Versions | first run: application code of `01e6b0d`; second: of `0da021f`, with the corrections that the first one led to; third: of `bded2bb`, with those of the second. This is the final application |
 
 ## First run: 5.0 hours, three defects
 
@@ -100,4 +102,37 @@ With the old setting the unused memory in the pools still grew at the end. This 
 
 Raw data: [results/stability-2.json](results/stability-2.json), [results/memory-settings.json](results/memory-settings.json).
 
-@@THIRD@@
+## Third run, with the final application: 5.0 hours, nothing unexpected
+
+The same plan as the second run and almost exactly as much work: 144,331 files written, 26,590 answers, 15,472 commands, 2,255 runs of the coding agent; 24 backups made and checked, 5 restarts (2 of them kills), 17 outages of the model server, 11 pauses
+with 20 browsers.
+
+* **No unexpected event.** Nothing was lost, nothing ran twice, no answer hung, the log held no error. At the end the database was sound, with no broken reference and no unfinished answer.
+* **Memory**, in the stretch of 200 minutes without a restart:
+
+| Minute after the restart | 0 | 20 | 40 | 60 | 80 | 100 | 120 | 140 | 160 | 180 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| second run, MB | 95 | 111 | 119 | 125 | 131 | 135 | 138 | 141 | 148 | 153 |
+| **third run, MB** | 95 | 109 | 113 | 115 | 116 | 117 | 118 | 121 | 120 | 121 |
+
+* It still rises a little: 3.9 MB per hour from the tenth minute on (2.9 in the last 80 minutes), against 14 in the second run and 33 to 36 in the first. The caches are still filling at this pace of work; the comparison above shows where that ends, at about 150 MB.
+* **Nothing else grew**: open files at most 87, threads at most 33, no temporary file left. The data ended at 84 MB, as in the second run. A backup took 1.5 s at the beginning and 4.8 s at most.
+* **It did not get slower** (table). Processor: 14 to 17 % of one.
+* Answers came again 5.6 to 6.4 s after the beginning of an orderly restart, and 2.2 to 2.3 s after a kill.
+
+| Median, ms | After an hour | At the end |
+|---|---|---|
+| search | 6.2 | 5.3 |
+| write a file | 5.3 | 4.2 |
+| new conversation | 5.9 | 5.4 |
+| commit with Git | 21.2 | 18.8 |
+| index of 40 documents | 162 | 153 |
+| delete a project | 16.0 | 16.0 |
+
+The first half hour was a little disturbed: small experiments with other containers ran on the same machine. The first hour is therefore no good measure of speed.
+
+Raw data: [results/stability-3.json](results/stability-3.json).
+
+## What these runs do not show
+
+Weeks of use, a real model, large amounts of data, a laptop that gets warm or goes to sleep, a slow disk, a power cut. Everything was synthetic and on a cloud machine.

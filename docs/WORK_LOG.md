@@ -572,7 +572,7 @@ Branch `claude/relaxed-allen-nysc12`, from RC6 commit `8ec0a6c`. The detailed lo
 Admin → Status; locked dependencies; x86-64 and ARM64 in CI. Search, models, coding agent and database schema did not change.
 
 **Validation:** drills with containers as machines from data that RC5, RC6 and RC7 wrote, faults on a small file system that is really full, kills and lost connections at every step, seven reviews with fresh contexts, a comparison
-with RC6 and @@RUNS@@ of five hours each, whose curves showed growing memory and growing backups although every check passed. Results: [TEST_RESULTS.md](TEST_RESULTS.md) and [rc7/RC7_READINESS_REPORT.md](rc7/RC7_READINESS_REPORT.md).
+with RC6 and three long runs of five hours each. The curves of the first two showed growing memory and growing backups although every check passed; the third, with the final application, had no unexpected event. Results: [TEST_RESULTS.md](TEST_RESULTS.md) and [rc7/RC7_READINESS_REPORT.md](rc7/RC7_READINESS_REPORT.md).
 
 **Limits:** no physical machine, no real power cut, no outside provider, no real data: [rc7/KNOWN_LIMITATIONS.md](rc7/KNOWN_LIMITATIONS.md).
 

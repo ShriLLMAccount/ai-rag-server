@@ -12,7 +12,8 @@ Upgrades that failed, were killed or lost their connection ended either in the n
 
 **It costs little.** Memory and start are as in RC6, a backup takes a third to a quarter of the time, and twenty browsers get four times as many answers. Storing something takes 0.5 to 1.6 ms more, because it is on the disk before it is confirmed.
 
-**@@STAB_SUMMARY@@**
+**It keeps running under mixed work, for five hours at a time.** Three such runs lost nothing and did nothing twice. The first two showed growing memory and growing backups, which were corrected; the third, with the final application, had no unexpected
+event, and memory rose from 95 to 122 MB in 200 minutes.
 
 **RC6 had serious defects here**, and they are the reason for RC7: a Git repository could be lost in a backup, a restore could run over a working server or leave an empty installation behind, and any command of a newer version changed the
 database without a backup. They are corrected, each with a test that fails on RC6.
@@ -42,7 +43,7 @@ database without a backup. They are corrected, each with a test that fails on RC
 | Failures: kills, full or read-only disk, busy database, lost provider | done, integration tested, on a small file system that is really full | [OPERATIONAL_RUNBOOK.md](OPERATIONAL_RUNBOOK.md), `test_rc7_faults.py` |
 | Administration page | done, browser tested: desktop and phone, light and dark | `tests/e2e/admin_walk.cjs` |
 | Measurements against RC6 | done | [RESOURCE_BENCHMARKS.md](RESOURCE_BENCHMARKS.md) |
-| Hours of mixed work | @@STAB_ROW@@ | [STABILITY_TEST_REPORT.md](STABILITY_TEST_REPORT.md) |
+| Hours of mixed work | done: three runs of 5.0 hours, the last one with the final application and without an unexpected event. Weeks of use are not shown | [STABILITY_TEST_REPORT.md](STABILITY_TEST_REPORT.md) |
 | Security review | done by AI reviewers, not by an independent person | [SECURITY_REVIEW.md](SECURITY_REVIEW.md) |
 
 ## 4. Tests

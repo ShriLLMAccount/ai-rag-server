@@ -30,7 +30,7 @@ The defaults stay: loopback only, no default account, no sandbox, no Docker sock
 | Move over three machines (containers) | from RC7, RC6 and RC5: 86 of 86, 91 of 91, 91 of 91 checks |
 | Upgrades that fail, are killed or lose the connection | from RC6 and RC5: 42 of 42 and 43 of 43 checks |
 | Against RC6 | same memory and start; backup in a third to a quarter of the time; 20 browsers at once four times faster; storing 0.5 to 1.6 ms slower, because it is flushed to the disk first |
-| Hours of mixed work | @@STAB_ROW@@ |
+| Hours of mixed work | three runs of five hours in containers. The first two led to corrections (growing memory, growing backups). The third, with the final application: 24 backups, 5 restarts (2 kills), 17 outages, nothing lost, nothing done twice, no unexpected event; memory 95 to 122 MB in 200 minutes |
 | Reviews | seven, by AI reviewers with fresh contexts; findings corrected with tests, or listed as limits in `docs/rc7/KNOWN_LIMITATIONS.md` |
 
 Details: `docs/rc7/RC7_READINESS_REPORT.md`.

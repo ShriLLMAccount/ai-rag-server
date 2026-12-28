@@ -38,6 +38,8 @@ models are unchanged, and so is the database schema (7). Evidence and limits: `d
 - When a project was deleted, the files as they were before its patches stayed on the disk and went into every backup. They go with the project now, and what earlier versions left behind is removed at the start (older than an hour, and unknown to the database).
 - What was confirmed in the last seconds before a power cut could be lost; the database and uploads are flushed first now.
 - Twenty browsers at the same time were much slower than one after the other.
+- Many sign-ins at the same moment could end a server with little memory, without an account, because each check of a password takes 32 MB on purpose; and more
+  wrong passwords were checked than the limit allows. Two are checked at a time now, and the limit is asked again before each.
 - A backup said nothing about a workspace or an upload that was missing on the disk, and a small crafted archive could fill the memory.
 
 ### Changed

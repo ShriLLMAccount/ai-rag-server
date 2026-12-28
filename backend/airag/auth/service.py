@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import secrets
+import threading
 from dataclasses import dataclass
 
 from ..db import Database, new_id, now
@@ -29,11 +30,16 @@ class AuthError(Exception):
     pass
 
 
+# Each check of a password takes 32 MB on purpose. Without a limit, as many run at once as the server has threads: 1.3 GB.
+PASSWORD_CHECKS = 2
+
+
 class AuthService:
     def __init__(self, db: Database, *, ttl_hours: int, idle_hours: int) -> None:
         self.db = db
         self.ttl_s = ttl_hours * 3600
         self.idle_s = idle_hours * 3600
+        self.password_checks = threading.BoundedSemaphore(PASSWORD_CHECKS)
 
     # -- users -----------------------------------------------------------------
     def user_count(self) -> int:

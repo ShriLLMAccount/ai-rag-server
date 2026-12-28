@@ -24,6 +24,7 @@ import pytest
 from test_rc7_admin import wait
 from test_rc7_data_safety import Killed, airag, env_for, fill, one
 
+from airag.auth import passwords
 from airag.config import SandboxSettings
 from airag.core.context import build_context
 from airag.core.files import FileStore
@@ -33,7 +34,7 @@ from airag.ops import backup, checks, datadir
 from airag.ops.backup import BackupError, create_backup, restore_backup, verify_backup
 from airag.sandbox.backends import DockerSandbox
 from airag.sandbox.spec import build_spec
-from conftest import TEST_PASSWORD, make_settings
+from conftest import TEST_PASSWORD, login, make_settings
 from fixtures.agent_harness import Harness, until
 
 
@@ -586,3 +587,52 @@ sys.exit(broker.run_broker(load_settings(), "127.0.0.1", 0))
 """
     r = subprocess.run([sys.executable, "-c", code], env=env_for(tmp_path, AIRAG_SANDBOX_BROKER_TOKEN="t" * 40), capture_output=True, text=True, timeout=30, check=False)
     assert r.returncode == 0 and r.stdout.split() == ["stop", "closed"], (r.returncode, r.stdout, r.stderr[-800:])
+
+
+def test_defect_many_who_sign_in_at_once_neither_fill_the_memory_nor_guess_more_often(
+        app_ctx: tuple[Any, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each check of a password takes 32 MB. 40 at once killed a server with 1.25 GB, and 44 of 60 guesses were checked where 5 are allowed."""
+    client, ctx = app_ctx
+    lock, running, most, checks_made = threading.Lock(), [0], [0], [0]
+    real = passwords.hashlib.scrypt
+
+    def scrypt(*a: Any, **k: Any) -> bytes:
+        with lock:
+            running[0] += 1
+            checks_made[0] += 1
+            most[0] = max(most[0], running[0])
+        try:
+            time.sleep(0.02)
+            return real(*a, **k)
+        finally:
+            with lock:
+                running[0] -= 1
+
+    monkeypatch.setattr(passwords.hashlib, "scrypt", scrypt)
+    passwords.dummy_verify("x")  # it makes something once
+
+    def together(path: str, bodies: list[dict[str, str]]) -> list[int]:
+        checks_made[0] = most[0] = 0
+        gate, codes = threading.Barrier(len(bodies)), []
+
+        def ask(body: dict[str, str]) -> None:
+            gate.wait()
+            codes.append(client.post(path, json=body).status_code)
+
+        threads = [threading.Thread(target=ask, args=(b,)) for b in bodies]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        return codes
+
+    limit = ctx.settings.login_max_failures
+    assert together("/api/auth/login", [{"username": "alice", "password": TEST_PASSWORD}] * 30) == [200] * 30 and most[0] == 2
+    for path, wrong, code in (
+            ("/api/auth/password", [{"current_password": f"wrong-password-{i}", "new_password": "another-password-1"} for i in range(30)], 403),
+            ("/api/auth/login", [{"username": f"nobody{i}", "password": "wrong-password"} for i in range(30)], 401)):
+        if code == 403:
+            login(client)
+        codes = together(path, wrong)
+        assert most[0] == 2 and set(codes) == {code, 429}, codes
+        assert limit <= codes.count(code) == checks_made[0] <= limit + 1, codes  # two are checked at a time
