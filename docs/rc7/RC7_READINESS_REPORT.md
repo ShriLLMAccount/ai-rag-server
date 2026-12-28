@@ -10,7 +10,7 @@ Upgrades that failed, were killed or lost their connection ended either in the n
 
 **It runs on x86-64 and ARM64.** Both are built, installed and tested natively at every push, and an archive of one can be restored on the other.
 
-**It costs little.** Memory and start are as in RC6, a backup takes about a third of the time, and twenty browsers get four times as many answers. Storing something takes 1 to 2 ms more, because it is on the disk before it is confirmed.
+**It costs little.** Memory and start are as in RC6, a backup takes a third to a quarter of the time, and twenty browsers get four times as many answers. Storing something takes 0.5 to 1.6 ms more, because it is on the disk before it is confirmed.
 
 **@@STAB_SUMMARY@@**
 
@@ -49,12 +49,12 @@ database without a backup. They are corrected, each with a test that fails on RC
 
 | Where | Passed | Skipped | Expected failures | Failed |
 |---|---|---|---|---|
-| Development container, x86-64, Python 3.13, without containers and browser | 2,511 | 9 | 2 | 0 |
+| Development container, x86-64, Python 3.13, without containers and browser | 2,513 | 9 | 2 | 0 |
 | the same, tests that start containers | 21 | 0 | 0 | 0 |
 | the same, browser (Chromium) | 6 | 0 | 0 | 0 |
-| GitHub, x86-64, Python 3.12, with the Docker sandbox | 2,532 | 9 | 2 | 0 |
-| GitHub, **ARM64 native**, Python 3.12, with the Docker sandbox | 2,532 | 9 | 2 | 0 |
-| GitHub, x86-64, Python 3.11 in a container without Git and Docker | 2,464 | 60 | 2 | 0 |
+| GitHub, x86-64, Python 3.12, with the Docker sandbox | 2,534 | 9 | 2 | 0 |
+| GitHub, **ARM64 native**, Python 3.12, with the Docker sandbox | 2,534 | 9 | 2 | 0 |
+| GitHub, x86-64, Python 3.11 in a container without Git and Docker | 2,466 | 60 | 2 | 0 |
 | GitHub, browser | 6 | 0 | 0 | 0 |
 
 RC6 had 2,313 passing tests at the same place as the first line. Beside the tests:
