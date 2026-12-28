@@ -123,3 +123,7 @@ A small synthetic archive from x86-64 and one from ARM64 are in `tests/fixtures/
     directories went (the others were less than an hour old), and nothing that a patch still needs.
   * One backup took 62 seconds. That was the script: it had counted an outage of 45 seconds in the same step. It does not any more.
 * What also grows, on purpose: the audit log, about 200 bytes for each action. See [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md).
+
+**The upgrade drill failed once on GitHub** (x86-64, commit `d3e3540`, which changed documents only): after a kill at 0.5 seconds the next `upgrade` said "another ./airagctl is at work". The drill was at fault. It made a list of all processes
+and killed them one after another; a Docker command started in between lived on for a moment and rightly held the lock. A small script showed the same in 48 of 150 tries, and the lock was free each time that process had ended. The drill now
+stops all processes before it kills them: no survivor in 300 tries. `airagctl` did not change.

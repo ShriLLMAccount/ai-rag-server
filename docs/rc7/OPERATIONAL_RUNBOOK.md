@@ -52,6 +52,7 @@ A browser that loses its connection does not stop an answer; it is there when th
 | What you see | Meaning and way |
 |---|---|
 | "another airag server already uses …", "the application or a command is using …" | A second server, or a restore while the server runs. Stop the other one. The lock ends with its process; there is no file to delete |
+| "another ./airagctl is at work in …" | A command is still running, perhaps one that went on when the connection dropped, or what a killed one had started. Wait until it has finished; there is no file to delete |
 | "disk: N MB free" at a start | A warning. The application starts all the same, so that you can look at what takes the space. An upgrade and a backup need room |
 | 507 "the server's storage is full" | The disk is full. Reading works, nothing is damaged, answers under way are kept in memory and stored when there is room. Make room; a restart is not necessary |
 | 503 "the database is busy" | Another program holds the database, for example a copy tool. It is tried for 10 seconds first |

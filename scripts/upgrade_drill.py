@@ -70,19 +70,37 @@ def fill(h: Host) -> None:
             r.read()
 
 
-def cut_off(p: subprocess.Popen[str]) -> str:
-    """SIGKILL for the script and for everything that it started, also for what has a session of its own."""
-    parent = {}
+def processes() -> dict[int, tuple[str, int]]:
+    """State and parent of every process."""
+    found = {}
     for stat in Path("/proc").glob("[0-9]*/stat"):
         with contextlib.suppress(OSError):
-            parent[int(stat.parent.name)] = int(stat.read_text().rpartition(")")[2].split()[1])
-    doomed = {p.pid}
-    while more := {pid for pid, of in parent.items() if of in doomed} - doomed:
+            state, parent = stat.read_text().rpartition(")")[2].split()[:2]
+            found[int(stat.parent.name)] = state, int(parent)
+    return found
+
+
+def cut_off(p: subprocess.Popen[str]) -> str:
+    """SIGKILL for the script and for everything that it started, also for what has a session of its own. All are stopped first:
+    what is started while the others are being killed would live on, and hold the lock of airagctl until it has finished."""
+    doomed: set[int] = set()
+    more = {p.pid}
+    while more:
+        for pid in more:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGSTOP)
         doomed |= more
-    for pid in sorted(doomed):
+        more = {pid for pid, (_, parent) in processes().items() if parent in doomed} - doomed
+    for pid in doomed:
         with contextlib.suppress(ProcessLookupError):
             os.kill(pid, signal.SIGKILL)
-    return p.communicate()[0]
+    said = p.communicate()[0]
+    until = time.monotonic() + 30
+    while any(state not in "ZX" for pid, (state, _) in processes().items() if pid in doomed):
+        if time.monotonic() > until:
+            raise SystemExit("processes of the killed upgrade are still there after 30 seconds")
+        time.sleep(0.01)
+    return said
 
 
 def hung_up(h: Host, after_s: float) -> tuple[int, bool]:
