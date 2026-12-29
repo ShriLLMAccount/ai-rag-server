@@ -321,13 +321,14 @@ class _ToolCalls:
             f = d.get("function") if isinstance(d, dict) else None
             if not isinstance(f, dict):
                 continue
-            # Not every server numbers the calls, and some give all of them the same number. A new id with a name begins a new call
-            # (some servers put a new id on every piece); a piece without a usable number belongs to the call before it.
+            # Not every server numbers the calls, and some give all of them the same number. A new id begins a new call if a name comes
+            # with it or the call before is complete (some servers put a new id on every piece); a piece without a usable number
+            # belongs to the call before it.
             index, new = d.get("index"), d.get("id")
             index = index if isinstance(index, int) and not isinstance(index, bool) else None
             i = self.at.get(index, -1) if index is not None else self.last
             other = new and self.parts[i]["id"] and new != self.parts[i]["id"] if i >= 0 else False
-            if i < 0 or (other and (f.get("name") or index is None)) or index is None and not new and f.get("name") and self.parts[i]["name"]:
+            if i < 0 or (other and (f.get("name") or index is None or self._complete(i))) or index is None and not new and f.get("name") and self.parts[i]["name"]:
                 if len(self.parts) >= self.MAX_CALLS:
                     continue
                 i = len(self.parts)
@@ -344,6 +345,12 @@ class _ToolCalls:
             if isinstance(args, str) and self.chars + len(args) <= self.MAX_CHARS:
                 p["arguments"].append(args)
                 self.chars += len(args)
+
+    def _complete(self, i: int) -> bool:
+        try:
+            return isinstance(load_json("".join(self.parts[i]["arguments"])), dict)
+        except ValueError:
+            return False
 
     def text(self) -> str:
         out = []

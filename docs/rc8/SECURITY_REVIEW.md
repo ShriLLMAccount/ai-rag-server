@@ -2,7 +2,7 @@
 
 Internal review of the code of this branch, 2026-12-29. It is no audit by an outside party. Six separate review contexts looked at commit
 `fb3c3c5`: costs, security, provider interfaces, search, notebooks, interface. Two more looked at the corrected commit `06f17d5`: one at the
-server, one at the differences from RC7. Everything ran with
+server, one at the differences from RC7. A ninth looked only at what these last corrections had changed (`e340919`). Everything ran with
 invented data on one development machine; no provider account was used.
 
 ## What is protected, and how
@@ -13,9 +13,9 @@ invented data on one development machine; no provider account was used.
 | Key and address belong together | No redirect is followed. An address with a name or password in it is refused. A new address in the form asks whether the key is meant for it | `test_rc8_provider_protocols.py`, `provider_walk.cjs` |
 | TLS | A cloud provider needs `https`. Certificates are always checked; there is no switch to turn that off | `test_rc8_review_providers.py` |
 | "On this computer" | Only for addresses of this computer (loopback, its own addresses, from a container the host and the services of its own Compose project). Any other address is refused as `local`; an old entry is treated as another computer and loses `local_only` | `test_rc8_review_providers.py` |
-| Classification | Checked for the chosen provider, for every fallback, for every document before it is embedded, and again before every part of a long one. Asked once more directly before a question, a repetition or a step of a review or the agent is sent | `test_rc8_embeddings.py`, `test_rc8_review_retrieval.py`, `test_rc8_final_review.py` |
+| Classification | Checked for the chosen provider, for every fallback, for every document before it is embedded, and again before every part of a long one. Asked once more when each single request leaves, whoever sends it | `test_rc8_embeddings.py`, `test_rc8_review_retrieval.py`, `test_rc8_final_review.py`, `test_rc8_late_review.py` |
 | Text of documents to an embedding model elsewhere | Only after the owner of the project agreed to this model at this place and address. Ends with any change, can be taken back | the same |
-| Costs | `free_only` checks the provider's own price list, at most ten minutes old, before every request of any kind, embeddings and tests included. No list, no request. A reported cost stops the provider until somebody has looked. A paid provider never steps in for a free one | `test_rc8_review_costs.py` |
+| Costs | `free_only` checks the provider's own price list, at most ten minutes old, before every request of any kind, embeddings and tests included. No list, no request. A reported cost stops the provider until somebody has looked, also while the database cannot be written. A paid provider never steps in for a free one | `test_rc8_review_costs.py` |
 | Repeating | A request that a cloud provider may already have processed is not repeated. An agent or review run that was interrupted in a cloud step waits for a decision | `test_rc8_review_costs.py` |
 | Jobs for notebooks | The file contains the question, the passages and nothing else about the user. It is shown before the download, refused if the classification or approval has changed since, and expires | `test_rc8_batch.py`, `test_rc8_review_costs.py` |
 | Results from notebooks | Read as text with limits on size and depth, bound to one job by a digest, imported once. Nothing in them is executed. A result of another model is marked | `test_rc8_batch.py`, `test_rc8_review_notebooks.py` |
@@ -27,8 +27,8 @@ invented data on one development machine; no provider account was used.
 
 ## Findings and what became of them
 
-About ninety findings in the first round, some of them the same thing seen from two sides, and 34 in the second (none severe). All of them are
-corrected; where a test is possible there is one, and the new tests were run against the reviewed commit to see them fail. The ones that mattered most:
+About ninety findings in the first round, some of them the same thing seen from two sides, 34 in the second and 8 in the third (none severe
+in either; five of the last eight came with the corrections before). All of them are corrected; where a test is possible there is one, and the new tests were run against the reviewed commit to see them fail. The ones that mattered most:
 
 | Severity | What was wrong | Since when |
 |---|---|---|
@@ -48,12 +48,14 @@ corrected; where a test is possible there is one, and the new tests were run aga
 | medium | A line without end, or deep nesting, could occupy the server | before RC8 |
 | medium | An approval that was withdrawn while a question waited for its turn, or before a repetition, did not count for this question | before RC8 |
 | medium | A cost that was reported while the entry was being saved, beside an error, or to `airag try`, did not stop the provider | this branch |
+| low | An approval that was withdrawn while the list of models was being fetched (up to 10 seconds) did not count for the request that waited for it | before RC8 |
+| low | The stop after a reported cost was lost if the database could not be written at that moment | this branch |
 | medium | In a container on the network of the host, the router of the network counted as this computer | this branch |
 | medium | On a system that lets programs use foreign addresses (`ip_nonlocal_bind`), every address counted as this computer | this branch |
 | medium | A question went to an embedding model elsewhere although no provider was allowed to answer it, and the page said "Nothing was sent" | before RC8; the words are new |
 
 "Before RC8" means that the code of RC7 behaves the same way. The complete list is in the commits "Internal reviews, part 1" to "part 3"
-and "Final reviews", and in the names of the tests.
+"Final reviews" and "Third review", and in the names of the tests.
 
 ## What remains
 

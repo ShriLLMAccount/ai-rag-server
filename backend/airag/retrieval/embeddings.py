@@ -32,7 +32,7 @@ import numpy as np
 
 from .. import privacy
 from ..aio import wait_for
-from ..providers.base import ErrorCode, ProviderConfig, ProviderError
+from ..providers.base import ErrorCode, ProviderConfig, ProviderError, Withdrawn
 
 if TYPE_CHECKING:
     from ..providers.registry import ProviderRegistry
@@ -262,6 +262,8 @@ class ProviderEmbedder:
                 if len(batch) != len(part):
                     raise ProviderError(ErrorCode.INTERNAL, "embedding count mismatch", provider_id=self.provider_id)
                 dim = validate_vectors(batch, self._base.expected_dim, dim, self.provider_id)
+            except Withdrawn:
+                raise  # says nothing about the provider
             except ProviderError as exc:
                 self._note(t0, exc)
                 raise

@@ -590,27 +590,27 @@ class ChatService:
             while True:
                 finish_reason = "stop"
                 try:
-                    self.providers.recheck(cand, turn.classification, local_only=turn.local_only)
-                    async for ev in stream_until_cancelled(cand.provider.stream_chat(req, gen.cancel), gen.cancel):
-                        if ev.type == "delta" and ev.text:
-                            room = self.max_output_chars - len(draft.text)
-                            if len(ev.text) > room:
-                                if room > 0:
-                                    await draft.add(ev.text[:room])
-                                raise ProviderError(
-                                    ErrorCode.POLICY,
-                                    f"output limit of {self.max_output_chars} characters reached",
-                                    provider_id=cand.provider.id, retryable=False, started_output=True)
-                            await draft.add(ev.text)
-                            if not draft.hidden and time.monotonic() - last_flush > 1.0:
-                                self._flush(gen)
-                                last_flush = time.monotonic()
-                        elif ev.type == "usage" and ev.usage:
-                            turn.usage = clean_usage(ev.usage)
-                        elif ev.type == "done":
-                            finish_reason = str(ev.finish_reason or finish_reason).lower()[:40]
-                            if ev.model and not same_model(cand.model, ev.model):
-                                turn.routing["served_model"] = ev.model  # as the provider says; an alias looks the same as another model
+                    with self.providers.approved(cand, turn.classification, local_only=turn.local_only):
+                        async for ev in stream_until_cancelled(cand.provider.stream_chat(req, gen.cancel), gen.cancel):
+                            if ev.type == "delta" and ev.text:
+                                room = self.max_output_chars - len(draft.text)
+                                if len(ev.text) > room:
+                                    if room > 0:
+                                        await draft.add(ev.text[:room])
+                                    raise ProviderError(
+                                        ErrorCode.POLICY,
+                                        f"output limit of {self.max_output_chars} characters reached",
+                                        provider_id=cand.provider.id, retryable=False, started_output=True)
+                                await draft.add(ev.text)
+                                if not draft.hidden and time.monotonic() - last_flush > 1.0:
+                                    self._flush(gen)
+                                    last_flush = time.monotonic()
+                            elif ev.type == "usage" and ev.usage:
+                                turn.usage = clean_usage(ev.usage)
+                            elif ev.type == "done":
+                                finish_reason = str(ev.finish_reason or finish_reason).lower()[:40]
+                                if ev.model and not same_model(cand.model, ev.model):
+                                    turn.routing["served_model"] = ev.model  # as the provider says; an alias looks the same as another model
                     if not draft.text.strip():
                         why = " (the output limit was used up before any answer text)" if finish_reason == "length" \
                             else ""

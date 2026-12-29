@@ -18,7 +18,7 @@ State: [CURRENT_STATE.md](CURRENT_STATE.md). Result: [RC8_READINESS_REPORT.md](R
 | `workers/common/airag_runtime.py`, `airag_batch.py` | What the notebooks do: hardware, memory, models, download, jobs |
 | `scripts/build_notebooks.py` | Writes the notebooks. Never edit those by hand |
 | `frontend/static/js/providers.js`, `batch.js`, `indexing.js` | Providers, jobs, embeddings in the browser |
-| `tests/integration/test_rc8_*.py`, `tests/unit/test_rc8_*.py` | One file per subject; those with `review` in the name fail on commit `fb3c3c5` |
+| `tests/integration/test_rc8_*.py`, `tests/unit/test_rc8_*.py` | One file per subject; those with `review` in the name fail on the commit that they name |
 | `tests/e2e/provider_walk.cjs` | The way of a user in a browser |
 | `tests/live/` | Real servers; each test says which variables it needs |
 
@@ -30,7 +30,8 @@ State: [CURRENT_STATE.md](CURRENT_STATE.md). Result: [RC8_READINESS_REPORT.md](R
 4. What was proven belongs to a setup: address, model, key, relevant settings. If one changes, `setup_of` changes, and the proof is gone.
 5. Consent to an embedding model belongs to model, place and address. Whoever changes one of the three ends it.
 6. Classification and approval are checked immediately before each part is sent, not only at the start. For requests to a model that is
-   `ProviderRegistry.recheck`; whoever sends text calls it directly before, also before a repetition.
+   `with ProviderRegistry.approved(…)`, for vectors `with last_check(…)`. Both are asked again by `_count`, when a request really leaves: an
+   adapter can spend seconds with the list of models before that.
 7. An incomplete vector index is not searched. Vectors of two models are never compared.
 8. Text from outside (errors, model names, results of jobs) is limited, searched for the key and shown as text.
 9. An error is said in words. `in_words` adds what somebody can do.

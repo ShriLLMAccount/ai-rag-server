@@ -16,6 +16,9 @@ function providerOptions(classification) {
 
 const nameOf = (id) => (state.providers.find((p) => p.id === id) || { display_name: id }).display_name;
 /** The job for a notebook whose result a message waits for. */
+// Has the server stored this message although it was not heard of? ``before``: the messages that were there when it was sent.
+const isStored = (conv, { content, before }) => conv.messages.some((m) => m.role === "user" && m.content === content && !before.some((b) => b.id === m.id));
+
 const waiting = (m) => ((m.grounding || {}).outcome === "pending" && m.status === "complete" && m.grounding.job_id) || null;
 
 export class ChatPanel {
@@ -115,8 +118,8 @@ export class ChatPanel {
     for (const m of c.messages) this.list.append(this.messageEl(m));
     this.sources = h("aside", { class: "sources", hidden: true });
     const last = c.messages.at(-1), no = this.refused && this.refused.id === c.id ? this.refused : null;
-    // A message that the server did not store is in the field below, and is not the one that is shown last.
-    const stored = no && (no.content === undefined || (last && last.role === "user" && last.content === no.content));
+    // A message that the server did not store is in the field below. One that it did store may even have an answer by now.
+    const stored = no && (no.content === undefined || isStored(c, no));
     if (last && last.role === "user") {
       this.list.append(h("div", { class: "msg warn-box small wrap-any" }, stored ? `Not answered: ${no.why}` : "This message has no answer.", " ",
         h("button", { class: "link", onclick: () => this.regenerate() }, "Try again")));
@@ -309,8 +312,7 @@ export class ChatPanel {
     const files = userMsg.attachments;
     if (await this.runStream("POST", `/api/conversations/${c.id}/messages`, body)) return;
     // Refused, or the server did not answer. What it has not stored goes back into the field.
-    const now = this.conv && this.conv.id === c.id ? this.conv.messages.at(-1) : null;
-    if (!now || (now.role === "user" && now.content === content)) return;
+    if (!this.conv || this.conv.id !== c.id || isStored(this.conv, { content, before: c.messages })) return;
     // Whoever has begun the next message meanwhile keeps both.
     this.input.value = this.input.value.trim() ? `${content}\n\n${this.input.value}` : content;
     this.pendingAttachments = [...files, ...this.pendingAttachments];
@@ -339,7 +341,7 @@ export class ChatPanel {
 
   /** True if the server took the request. */
   async runStream(method, path, body) {
-    const id = this.conv.id;
+    const id = this.conv.id, before = this.conv.messages;
     let taken = false;
     this.refused = null;
     const assistant = { id: "pending", role: "assistant", content: "", status: "streaming", created_at: Date.now() / 1000, citations: [] };
@@ -386,7 +388,7 @@ export class ChatPanel {
       }, this.abort.signal);
     } catch (e) {
       if (e.name === "AbortError") taken = true;
-      else { errorToast(e); if (!taken) this.refused = { id, why: e.message.replace(/\.$/, ""), content: body && body.content }; }
+      else { errorToast(e); if (!taken) this.refused = { id, why: e.message.replace(/\.$/, ""), content: body && body.content, before }; }
     } finally {
       this.abort = null;
       this.streamingId = null;

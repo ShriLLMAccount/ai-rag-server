@@ -56,10 +56,19 @@ def is_this_computer(host: str) -> bool:
         return True
     if ip.is_unspecified or ip.is_multicast:
         return False
+    family = socket.AF_INET6 if ip.version == 6 else socket.AF_INET
     try:  # Nothing is sent by this. The system chooses the sender for a destination, and an address of its own is its own sender.
-        with socket.socket(socket.AF_INET6 if ip.version == 6 else socket.AF_INET, socket.SOCK_DGRAM) as s:
+        with socket.socket(family, socket.SOCK_DGRAM) as s:
             s.connect((str(ip), 9))
-            return ipaddress.ip_address(s.getsockname()[0]) == ip
+            if ipaddress.ip_address(s.getsockname()[0]) == ip:
+                return True
+        # A second address of the same card: the first one is the sender for it. Only an own address can be listened at, unless
+        # the system is set to allow every address.
+        if Path(f"/proc/sys/net/ipv{ip.version}/ip_nonlocal_bind").read_text().strip() != "0":
+            return False
+        with socket.socket(family, socket.SOCK_DGRAM) as s:
+            s.bind((str(ip), 0))
+            return True
     except (OSError, ValueError):
         return False
 

@@ -472,6 +472,7 @@ def cmd_cleanup(args: argparse.Namespace) -> int:
 
 def cmd_reindex(args: argparse.Namespace) -> int:
     async def run(ctx: Any) -> None:
+        ctx.retrieval.settle_consent(end=False)  # after an upgrade from RC7 the server may not have been started yet
         if args.project:
             rows = ctx.db.query("SELECT id FROM projects WHERE id = ? AND kind = 'user'", (args.project,))
         else:

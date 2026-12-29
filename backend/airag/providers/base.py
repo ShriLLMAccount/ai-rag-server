@@ -14,7 +14,8 @@ import abc
 import asyncio
 import contextlib
 import enum
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
@@ -71,6 +72,25 @@ class ProviderError(Exception):
         if self.maybe_processed:
             d["maybe_processed"] = True
         return d
+
+
+class Withdrawn(ProviderError):
+    """The provider was chosen, but may no longer get this text. Says nothing about the provider."""
+
+
+#: What is asked at the last moment before a request that makes a model work leaves. It raises ``Withdrawn`` if the text may not go
+#: there any more: an adapter can spend seconds with the list of models before that.
+LAST_CHECK: ContextVar[Callable[[], None] | None] = ContextVar("last_check", default=None)
+
+
+@contextlib.contextmanager
+def last_check(check: Callable[[], None]) -> Iterator[None]:
+    """For every request that is sent inside."""
+    token = LAST_CHECK.set(check)
+    try:
+        yield
+    finally:
+        LAST_CHECK.reset(token)
 
 
 def may_repeat(exc: ProviderError, locality: str) -> bool:

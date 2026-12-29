@@ -22,6 +22,7 @@ from ..config import ConfigError, is_valid_secret_ref
 from ..core.netpolicy import is_this_computer
 from ..db import Database, dumps, loads, now
 from .base import (
+    LAST_CHECK,
     NOT_SENT,
     ChatRequest,
     ErrorCode,
@@ -30,8 +31,10 @@ from .base import (
     ProviderConfig,
     ProviderError,
     StreamEvent,
+    Withdrawn,
     clean_usage,
     in_words,
+    last_check,
     or_cancelled,
     stream_until_cancelled,
 )
@@ -136,10 +139,6 @@ class RoutingPolicy:
             require=[str(x) for x in d.get("require", [])],
             allow_auto=bool(d.get("allow_auto", False)),
         )
-
-
-class Withdrawn(ProviderError):
-    """The provider was chosen, but may no longer get this text."""
 
 
 @dataclass
@@ -259,7 +258,7 @@ def file_entries(path: str) -> Iterator[tuple[dict[str, Any], ProviderConfig | N
     for p in entries:
         try:
             yield p, *_from_file(p, Path(path).name)
-        except (ValueError, TypeError, AttributeError) as exc:
+        except (ValueError, TypeError, AttributeError, OverflowError) as exc:
             yield p, None, f"{exc} (in {Path(path).name}). The provider stays off until this is corrected"[:500]
 
 
@@ -273,7 +272,7 @@ def _from_file(p: dict[str, Any], file: str) -> tuple[ProviderConfig, str]:
         locality=str(p.get("locality", "cloud")),
         base_url=str(p.get("base_url", "")),
         approved_classifications=list(p.get("approved_classifications", ["public"])),
-        enabled=bool(p.get("enabled", True)),
+        enabled=str(p.get("enabled", True)).strip().lower() in ("true", "1", "yes", "on"),
         priority=int(p.get("priority", 100)),
         config=dict(p.get("config", {})),
         managed_by="config",
@@ -318,6 +317,8 @@ def validate_provider_config(cfg: ProviderConfig) -> ProviderConfig:
         raise ValueError("provider id must be 1-64 chars of letters, digits, '-' or '_'")
     if cfg.kind not in PROVIDER_KINDS:
         raise ValueError(f"unknown provider kind {cfg.kind!r}")
+    if abs(cfg.priority) >= 2**31:
+        raise ValueError("priority must be a number like 100")
     cfg.config = _tidy(cfg.config)
     _check_types(cfg.config)
     if cfg.kind in ("worker_pool", "batch_export"):
@@ -367,6 +368,7 @@ class ProviderRegistry:
         self._semaphores: dict[str, asyncio.Semaphore] = {}
         self.availability: dict[str, Availability] = {}
         self.unusable: dict[str, str] = {}  # providers whose settings cannot be used, and why
+        self._unsaved_charges: dict[str, str] = {}  # why a free provider was stopped, while the database could not be written
         self.circuit_threshold = circuit_threshold
         self.circuit_cooldown_s = circuit_cooldown_s
         self._health_task: asyncio.Task[None] | None = None
@@ -500,7 +502,7 @@ class ProviderRegistry:
         if isinstance(p, OpenAICompatibleProvider):  # and those that are built on it: all that send requests themselves
             p.on_request = lambda: self._count(cfg)
             # Whatever has become of the entry meanwhile, and whichever process it was: a cost stops the provider everywhere.
-            p.on_charge = lambda why: self.checks.note_charge(self.get_config(provider_id) or cfg, why)
+            p.on_charge = lambda why: self._charged(self.get_config(provider_id) or cfg, why)
             p.is_stopped = lambda: self.stopped(self.get_config(provider_id) or cfg)
         self._providers[provider_id] = p
         self._sigs[provider_id] = sig
@@ -513,6 +515,8 @@ class ProviderRegistry:
         if limit is not None and self.usage_today(cfg.id)["requests"] >= int(limit):
             raise ProviderError(ErrorCode.POLICY, f"your limit of {int(limit)} requests a day for this provider is reached. The request was not sent."
                                 " The count begins again at 00:00 UTC", provider_id=cfg.id, retryable=False)
+        if (check := LAST_CHECK.get()) is not None:
+            check()
         self.add_requests(cfg.id, 1)
 
     def add_requests(self, provider_id: str, n: int) -> None:
@@ -520,10 +524,20 @@ class ProviderRegistry:
 
     def forgive(self, provider_id: str) -> None:
         """The owner has saved the provider again, knowing that it reported a cost."""
+        self._unsaved_charges.pop(provider_id, None)
         self.checks.forgive(provider_id)
+
+    def _charged(self, cfg: ProviderConfig, why: str) -> None:
+        self._unsaved_charges[cfg.id] = why
+        with contextlib.suppress(sqlite3.Error):  # a full disk must not make the stop forgotten
+            self.checks.note_charge(cfg, why)
+            del self._unsaved_charges[cfg.id]
 
     def stopped(self, cfg: ProviderConfig) -> str:
         """Why a provider that may only be used for free gets nothing more, '' if nothing is in the way."""
+        if (why := self._unsaved_charges.get(cfg.id)) and cfg.config.get("free_only"):
+            self._charged(cfg, why)
+            return why
         return self.checks.charged(cfg)
 
     def moved(self, provider_id: str) -> str:
@@ -769,6 +783,18 @@ class ProviderRegistry:
             )
         return candidates
 
+    def approved(self, cand: Candidate, classification: str, *, local_only: bool = False) -> contextlib.AbstractContextManager[None]:
+        """Around everything that sends text to a chosen provider: asks ``recheck`` now, and again when each request leaves."""
+        self.recheck(cand, classification, local_only=local_only)
+        asked = cand.provider
+
+        def check() -> None:
+            self.recheck(cand, classification, local_only=local_only)
+            if cand.provider is not asked:
+                raise Withdrawn(ErrorCode.POLICY, f"its settings were changed meanwhile. {NOT_SENT}", provider_id=asked.id, retryable=False)
+
+        return last_check(check)
+
     def recheck(self, cand: Candidate, classification: str, *, local_only: bool = False) -> None:
         """Directly before text leaves: may it still go there? Minutes can have passed since the provider was chosen.
 
@@ -817,16 +843,16 @@ class ProviderRegistry:
         req.model = req.model or candidate.model
         try:
             async with self.slot(candidate.provider.id, cancel=cancel):
-                self.recheck(candidate, req.classification)
-                async for ev in stream_until_cancelled(candidate.provider.stream_chat(req, cancel), cancel):
-                    if ev.type == "delta":
-                        parts.append(ev.text)
-                        if on_delta:
-                            on_delta(ev.text)
-                    elif ev.type == "usage" and ev.usage:
-                        usage = ev.usage
-                    elif ev.type == "done" and info is not None:
-                        info["finish_reason"] = ev.finish_reason or ""
+                with self.approved(candidate, req.classification):
+                    async for ev in stream_until_cancelled(candidate.provider.stream_chat(req, cancel), cancel):
+                        if ev.type == "delta":
+                            parts.append(ev.text)
+                            if on_delta:
+                                on_delta(ev.text)
+                        elif ev.type == "usage" and ev.usage:
+                            usage = ev.usage
+                        elif ev.type == "done" and info is not None:
+                            info["finish_reason"] = ev.finish_reason or ""
         except Withdrawn:
             raise  # says nothing about the provider
         except ProviderError as exc:

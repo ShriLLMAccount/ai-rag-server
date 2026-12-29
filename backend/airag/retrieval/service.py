@@ -30,7 +30,7 @@ from ..config import RetrievalSettings
 from ..core.redaction import REDACTED, is_secret_path, redact, redact_key_parts
 from ..db import Database, dumps, loads, new_id, now
 from ..grounding.evidence import document_title, outdated_reason
-from ..providers.base import ErrorCode, ProviderError, in_words
+from ..providers.base import NOT_SENT, ErrorCode, ProviderError, Withdrawn, in_words, last_check
 from ..workspace import safefs
 from .chunking import Chunk, chunk_document, estimate_tokens
 from .embeddings import INDEX_FORMAT, Embedder, EmbeddingConsistencyError, HashEmbedder, to_blob
@@ -233,13 +233,13 @@ class RetrievalService:
         """Has the owner of the project agreed that its text goes there? Text that stays on this computer needs no consent."""
         return not target or target == self.db.scalar("SELECT embedding_consent FROM index_state WHERE project_id = ?", (project_id,), "")
 
-    def settle_consent(self) -> None:
+    def settle_consent(self, *, end: bool = True) -> None:
         """Consent is for one model at one address, and ends when another one is chosen, also if the first comes back later.
 
         Called when the server starts and after every change of the embedder or of a provider. Not by the commands: they can run
         without the settings of the server and would then see another embedder. A project that was embedded by a version
         which did not ask ('earlier') stays agreed for the place where its text already is: the one that is set at the first
-        start of this version."""
+        start of this version. ``end=False``: only that. It is safe for a command, too."""
         if not self.db.scalar("SELECT COUNT(*) FROM index_state", (), 0):
             return
         target = self._target()
@@ -248,7 +248,8 @@ class RetrievalService:
                 key = getattr(self.embedder, "key", "")
                 c.execute("UPDATE index_state SET embedding_consent = ? WHERE embedding_consent = 'earlier' AND embedding_model_key IN (?, ?)",
                           (target, key, getattr(self.embedder, "key_before", key)))
-            c.execute("UPDATE index_state SET embedding_consent = '' WHERE embedding_consent NOT IN ('', ?)", (target,))
+            if end:
+                c.execute("UPDATE index_state SET embedding_consent = '' WHERE embedding_consent NOT IN ('', ?)", (target,))
 
     def withdraw(self, project_id: str) -> None:
         """No more text of this project, and no question about it, goes to the embedder. Its vectors stay here, unused."""
@@ -505,18 +506,22 @@ class RetrievalService:
         """Vectors for one document, or None; what to store as its ``embedding_key``; and why it has no vectors, if that is about
         the document. A failure ends the embedding of this run, not the run."""
         assert v.embedder is not None
+
+        def may_be_sent() -> None:
+            if not self._may_go_on(project_id, v) or not self.embedder_allows(self._classification(project_id, src)):
+                raise Withdrawn(ErrorCode.POLICY, NOT_SENT)
+
         vectors: list[list[float]] = []
         size = getattr(v.embedder, "batch", 0) or len(texts)
         try:
             for i in range(0, len(texts), size):
-                # A document can be long, and an approval can be withdrawn while it is being sent.
-                if not self._may_go_on(project_id, v):
-                    return None, "", ""
-                if not self.embedder_allows(self._classification(project_id, src)):
-                    return None, "skip:" + v.key, ""  # not approved for this classification: not sent
-                vectors += await v.embedder.embed(texts[i:i + size])
+                may_be_sent()  # a document can be long, and an approval can be withdrawn while it is being sent
+                with last_check(may_be_sent):
+                    vectors += await v.embedder.embed(texts[i:i + size])
             if len(vectors) != len(texts) or len({len(x) for x in vectors}) != 1:
                 raise EmbeddingConsistencyError("the embedder returned a different number of vectors than chunks, or vectors of several sizes")
+        except Withdrawn:
+            return None, "" if v.stopped else "skip:" + v.key, ""  # skip: not approved for this classification
         except ProviderError as exc:
             if exc.code in REFUSED and await self._works(v):
                 return None, "fail:" + v.key, f"not searchable by meaning, the embedding model did not take it: {exc.message[:200]}"
@@ -687,25 +692,45 @@ class RetrievalService:
         embedder = self.embedder  # another one can be chosen while the question is on its way
         if mode in ("hybrid", "vector") and embedder is not None and st.hybrid:
             notes: list[str] = []
-            if local_only and not self.embedder_allows("local_only"):
-                info["vector_skipped"] = "the embedding provider is not local, and this conversation uses local providers only"
-            elif why := self._unusable():
+
+            def forbidden() -> str:
+                """Why the question may not go to the embedder ('' if it may)."""
+                if local_only and not self.embedder_allows("local_only"):
+                    return "the embedding provider is not local, and this conversation uses local providers only"
+                return self._unusable() or ("" if self.embedder_allows(classification)
+                                            else f"embedding provider not approved for {classification} data")
+
+            def changed() -> str:
+                if embedder is self.embedder and any(self._agreed(p, self._target(embedder)) for p in project_ids):
+                    return forbidden()
+                return "the embedding model or the agreement to it changed while the question was on its way"
+
+            left = False
+
+            def leaves() -> None:
+                nonlocal left
+                if why := changed():
+                    raise Withdrawn(ErrorCode.POLICY, f"{why}. {NOT_SENT}")
+                left = True
+
+            if why := forbidden():
                 info["vector_skipped"] = why
-            elif not self.embedder_allows(classification):
-                info["vector_skipped"] = f"embedding provider not approved for {classification} data"
             elif not await asyncio.to_thread(self._comparable, project_ids, notes):
                 # There is nothing to compare the question with, so it is not sent anywhere either.
                 info["vector_skipped"] = "; ".join(sorted(set(notes))) or "no document has a vector"
-            elif embedder is not self.embedder or not any(self._agreed(p, self._target(embedder)) for p in project_ids):
-                info["vector_skipped"] = "the embedding model or the agreement to it changed while the question was on its way"
+            elif why := changed():
+                info["vector_skipped"] = why
             else:
                 key, to = embedder.key, embedder.destination() if hasattr(embedder, "destination") else {}
-                if to.get("address"):
-                    info["sent_to"] = to.get("name") or to["address"]
+                error: ProviderError | None = None
                 try:
-                    embed_query = getattr(embedder, "embed_query", None)
-                    qv = await embed_query(query) if callable(embed_query) else (await embedder.embed([query]))[0]
+                    with last_check(leaves):
+                        embed_query = getattr(embedder, "embed_query", None)
+                        qv = await embed_query(query) if callable(embed_query) else (await embedder.embed([query]))[0]
+                except Withdrawn as exc:
+                    info["vector_skipped"] = exc.message
                 except ProviderError as exc:
+                    error = exc
                     # Never fall back to another provider; keyword search is local and still works.
                     info["vector_skipped"] = f"embedding provider unavailable: {in_words(exc.code, exc.message[:160])}"
                 else:
@@ -716,6 +741,9 @@ class RetrievalService:
                         info["vector_skipped"] = "; ".join(sorted(set(notes)))
                     if missing := await asyncio.to_thread(without_vectors, self.db, project_ids, key):
                         info["keyword_only_documents"] = missing
+                # It began to leave, and nothing says that it did not arrive.
+                if left and to.get("address") and (error is None or error.answered or error.maybe_processed or error.code == ErrorCode.TIMEOUT):
+                    info["sent_to"] = to.get("name") or to["address"]
         semantic = bool(getattr(embedder, "semantic", False))
         if keyword and vector:
             hits = rrf_fuse([keyword, vector], limit=top_k * 2 if st.path_boost > 0 else top_k,

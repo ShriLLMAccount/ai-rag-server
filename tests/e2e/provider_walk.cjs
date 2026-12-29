@@ -414,6 +414,19 @@ const EXPECTED = [/ApiError: no approved provider is available/, /TypeError: Fai
     await page.unroute('**/messages');
     await page.fill('.composer textarea', '');
   });
+  await step('a message that arrived although its answer got lost is not asked for again', async () => {
+    const n = await page.locator('.msg.assistant').count();
+    await page.route('**/messages', async (r) => { await r.fetch().catch(() => {}); await r.abort(); });
+    await page.fill('.composer textarea', 'Did this one arrive?');
+    await page.press('.composer textarea', 'Enter');
+    // Only the reloaded conversation knows the number of the answer.
+    await page.waitForSelector(`.msg.assistant[data-id]:not([data-id=pending]) >> nth=${n}`);
+    await answered(n + 1);
+    await page.unroute('**/messages');
+    must(await page.inputValue('.composer textarea') === '', 'the text is back in its field');
+    must(!(await page.$('.messages .warn-box:has-text("was not taken")')), 'it is said to be lost');
+    must(await page.locator('.msg.user:has-text("Did this one arrive?")').count() === 1, 'it was stored twice');
+  });
   await step('nor is it lost if the next one is being typed already', async () => {
     await page.route('**/messages', async (r) => { await new Promise((ok) => setTimeout(ok, 600)); await r.abort(); });
     await page.fill('.composer textarea', 'The first one');
