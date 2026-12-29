@@ -5,7 +5,8 @@ Use this to find out whether a provider *really works* before you register it, a
 could not close itself (no live Gemini/OpenRouter/Ollama/Kaggle request has ever been made by the project).
 
 It reports separate verdicts for network reachability, authentication, model discovery, model availability, actual
-generation, streaming, usage reporting and embeddings. "The server answered" is never reported as "inference works".
+generation, streaming, usage reporting, embeddings and, with ``--extended``, structured output, tool calls, image input and
+cancellation. "The server answered" is never reported as "inference works".
 
 Safe by default: without ``--generate`` only discovery-level GET requests are made. With ``--generate`` one tiny
 synthetic prompt (about 16 output tokens) is sent - on a cloud provider that may count against a quota. No user
@@ -76,7 +77,7 @@ async def _run(args: argparse.Namespace) -> int:
     registry = ProviderRegistry.__new__(ProviderRegistry)
     provider = ProviderRegistry._build(registry, cfg)
     try:
-        steps = await diagnose(provider, model=args.model, generate=args.generate, embed_model=args.embed_model,
+        steps = await diagnose(provider, model=args.model, generate=args.generate, extended=args.extended, embed_model=args.embed_model,
                                timeout_s=args.timeout)
     finally:
         await provider.aclose()
@@ -99,6 +100,8 @@ def main() -> int:
     ap.add_argument("--model", default="", help="model id to test")
     ap.add_argument("--embed-model", default="", help="embedding model id (needs --generate)")
     ap.add_argument("--generate", action="store_true", help="send one tiny synthetic prompt (may use quota)")
+    ap.add_argument("--extended", action="store_true", help="with --generate: also try structured output, tool calls, image input and"
+                    " cancellation (four more small requests)")
     ap.add_argument("--free-only", action="store_true", help="refuse any model not known to be free (OpenRouter)")
     ap.add_argument("--vision", action="store_true", help="declare image input (only affects capability reporting)")
     ap.add_argument("--timeout", type=float, default=60.0)

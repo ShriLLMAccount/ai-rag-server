@@ -11,11 +11,13 @@ import re
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
-from typing import Any
+from typing import Any, TypeVar
 
 import httpx
 
 from .base import ErrorCode, ProviderError, clean_retry_after
+
+T = TypeVar("T")
 
 MAX_LINE_BYTES = 4 * 1024 * 1024       # one SSE / NDJSON line
 MAX_ERROR_BYTES = 64 * 1024            # error bodies (only a snippet is ever used)
@@ -119,3 +121,111 @@ def looks_like_context_overflow(body: str) -> bool:
     """
     low = body.lower()
     return any(m in low for m in _CONTEXT_MARKERS)
+
+
+# httpx raises these before the request has left, so repeating it can never do anything twice.
+_NOT_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.ProxyError, httpx.UnsupportedProtocol)
+
+
+def transport_error(exc: httpx.HTTPError, provider_id: str, what: str = "") -> ProviderError:
+    """A failure below HTTP as a typed error that knows whether the request had been sent."""
+    sent = not isinstance(exc, _NOT_SENT)
+    if isinstance(exc, httpx.TimeoutException):
+        return ProviderError(ErrorCode.TIMEOUT, f"{what or 'request'} timed out", provider_id=provider_id, maybe_processed=sent)
+    return ProviderError(ErrorCode.UNAVAILABLE, f"{what + ' failed' if what else 'connection error'}: {type(exc).__name__}",
+                         provider_id=provider_id, maybe_processed=sent)
+
+
+def unreadable(provider_id: str, what: str = "an event of the stream") -> ProviderError:
+    """Skipping what cannot be read would store an answer with a gap as a complete one."""
+    return ProviderError(ErrorCode.INTERNAL, f"the provider sent {what} that cannot be read", provider_id=provider_id,
+                         retryable=False, maybe_processed=True)
+
+
+def ended_early(provider_id: str, started: bool) -> ProviderError:
+    """The connection ended without the provider saying that the answer is complete."""
+    if started:
+        return ProviderError(ErrorCode.UNAVAILABLE, "the stream ended before the provider finished the answer",
+                             provider_id=provider_id, retryable=False, started_output=True)
+    return ProviderError(ErrorCode.UNAVAILABLE, "the provider closed the stream without an answer", provider_id=provider_id,
+                         retryable=True, maybe_processed=True)
+
+
+def field(data: dict[str, Any], key: str, kind: type[T], provider_id: str) -> T | None:
+    """``data[key]`` if it is there; a value of another type than ``kind`` is a protocol error, not a crash."""
+    v = data.get(key)
+    if v is not None and not isinstance(v, kind):
+        raise unreadable(provider_id)
+    return v
+
+
+async def json_events(resp: httpx.Response, provider_id: str) -> AsyncIterator[dict[str, Any] | None]:
+    """The JSON objects of a server-sent event stream; ``None`` for ``[DONE]``. A server that does not stream although it was
+    asked to sends one JSON document instead: that is returned as the only object.
+
+    Most servers put one object on one ``data:`` line, and some leave out the empty line between events. The standard also
+    allows an event of several ``data:`` lines. What is no JSON object after all is an error (see ``unreadable``); an event
+    that is still incomplete when the stream ends is left to the caller, who knows whether the answer was finished.
+    """
+    pending, document, size = "", [], 0
+    async for line in bounded_lines(resp, provider_id):
+        if document or line.startswith("{"):  # no line of an event stream begins like this
+            document.append(line)
+            if (size := size + len(line)) > MAX_BODY_BYTES:
+                raise unreadable(provider_id, "an answer")
+            continue
+        if not line:
+            if pending:
+                raise unreadable(provider_id)
+            continue
+        if not line.startswith("data:"):
+            continue
+        data = line[5:].strip()
+        if data == "[DONE]" and not pending:
+            yield None
+            return
+        if not data:
+            continue
+        pending = f"{pending}\n{data}" if pending else data
+        try:
+            obj = json.loads(pending)
+        except ValueError:
+            if len(pending) > MAX_LINE_BYTES:
+                raise unreadable(provider_id) from None
+            continue
+        pending = ""
+        if not isinstance(obj, dict):
+            raise unreadable(provider_id)
+        yield obj
+    if document:
+        try:
+            yield json.loads("\n".join(document))
+        except ValueError:
+            raise unreadable(provider_id, "an answer") from None
+
+
+class TextJoiner:
+    """Makes streamed text storable. A character such as an emoji can arrive as two halves in two events (JSON writes it as
+    two ``\\uXXXX``); half a character can neither be stored nor sent on."""
+
+    def __init__(self) -> None:
+        self._half = ""
+
+    def add(self, text: str) -> str:
+        text, self._half = self._half + text, ""
+        if text and "\ud800" <= text[-1] <= "\udbff":
+            text, self._half = text[:-1], text[-1]
+        return whole_characters(text)
+
+    def rest(self) -> str:
+        half, self._half = self._half, ""
+        return "\ufffd" if half else ""
+
+
+def whole_characters(text: str) -> str:
+    """Join surrogate pairs; what has no partner becomes the replacement character."""
+    try:
+        text.encode()
+        return text
+    except UnicodeEncodeError:
+        return text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")

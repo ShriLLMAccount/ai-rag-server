@@ -20,7 +20,16 @@ from typing import Any
 from ..aio import wait_for
 from ..core.redaction import redact
 from ..db import Database, dumps, loads, new_id, now
-from ..providers.base import ChatRequest, ErrorCode, GenerationParams, Provider, ProviderError, retry_delay
+from ..providers.base import (
+    NOT_REPEATED,
+    ChatRequest,
+    ErrorCode,
+    GenerationParams,
+    Provider,
+    ProviderError,
+    may_repeat,
+    retry_delay,
+)
 from ..providers.registry import Candidate, ProviderRegistry, RoutingError, RoutingPolicy
 from ..retrieval.chunking import estimate_tokens
 from ..sandbox.service import ExecutionError, ExecutionService
@@ -555,10 +564,12 @@ class Engine:
                     continue
                 if exc.code == ErrorCode.CONTEXT_LENGTH:
                     raise ContextTooSmall(est, 0, refused=True) from exc
-                # An answer that broke off was already worked on (and perhaps charged). As after a restart, only a local model
-                # is asked again without a decision.
-                again = exc.retryable and not (exc.started_output and p.cfg.locality != "local")
+                # A request that may have been worked on (and perhaps charged) is not sent to a cloud provider again. As after a
+                # restart, only a local model is asked again without a decision once an answer has begun.
+                again = may_repeat(exc, p.cfg.locality)
                 wait = retry_delay(exc) if again else None
+                if exc.retryable and not again:
+                    exc.message += f" ({NOT_REPEATED})"
                 if wait is None or retries <= 0:
                     raise Stop(
                         "rate_limited" if exc.code == ErrorCode.RATE_LIMITED else "provider",

@@ -72,6 +72,7 @@ P0 = wrong, lost or leaked data, or cost. P1 = blocks or misleads the user. P2 =
 | P9 | 1 | The quick setup for llama.cpp suggests port 8080, which this application itself uses. |
 | P10 | 2 | Gemini: newer finish reasons are unknown to the adapter; a retired model gives a general "not found". |
 | P11 | 2 | Ollama shortens a text that is too long for the embedding model unless told otherwise; nobody learns of it. |
+| P12 | 0 | A provider for Ollama on the own computer is declared `local`, but Ollama forwards requests for models named `…:cloud` or `…-cloud`, and for own names of such models, to ollama.com. Data approved as `local_only` could leave the machine. Found later than the others, while reading the server's source for this release. |
 
 ### Embeddings and retrieval
 

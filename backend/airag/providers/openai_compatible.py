@@ -17,6 +17,7 @@ Live compatibility with each server is NOT verified in CI; see
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import re
@@ -45,17 +46,25 @@ from .http_common import (
     MAX_BODY_BYTES,
     MAX_ERROR_BYTES,
     MAX_LINE_BYTES,
+    TextJoiner,
     bounded_lines,
+    ended_early,
+    field,
     json_error_body,
+    json_events,
     looks_like_context_overflow,
     parse_retry_after,
     read_limited,
+    transport_error,
+    unreadable,
 )
 
 __all__ = ["MAX_BODY_BYTES", "MAX_ERROR_BYTES", "MAX_LINE_BYTES", "PRESETS", "OpenAICompatibleProvider",
            "validate_base_url", "validate_extra_headers"]
 
 log = logging.getLogger("airag.providers")
+
+MAX_MODELS = 5000  # of one list; OpenRouter's has several hundred entries
 
 PRESETS: dict[str, dict[str, Any]] = {
     "llama_cpp": {"base_url": "http://127.0.0.1:8080/v1", "locality": "local"},
@@ -168,22 +177,56 @@ def _map_status(status: int, body: str, provider_id: str, started: bool = False,
                              provider_id=provider_id)
     if status == 408:
         return ProviderError(ErrorCode.TIMEOUT, "provider reported a request timeout (408)", provider_id=provider_id,
-                             started_output=started, retry_after_s=hint)
+                             started_output=started, retry_after_s=hint, maybe_processed=True)
     if status in (400, 404, 413, 422):
         return ProviderError(ErrorCode.BAD_REQUEST, f"bad request ({status}): {snippet}", provider_id=provider_id)
     if status in (502, 503, 504, 529):
+        # 503 and 529 refuse the request; behind 502 and 504 is a gateway that lost sight of it.
         return ProviderError(ErrorCode.UNAVAILABLE, f"upstream unavailable ({status})", provider_id=provider_id,
-                             started_output=started, retry_after_s=hint)
+                             started_output=started, retry_after_s=hint, maybe_processed=status in (502, 504))
     return ProviderError(ErrorCode.INTERNAL, f"unexpected status {status}: {snippet}", provider_id=provider_id,
-                         retryable=status >= 500, started_output=started, retry_after_s=hint)
+                         retryable=status >= 500, started_output=started, retry_after_s=hint, maybe_processed=status >= 500)
 
 
-def _price_is_zero(v: Any) -> bool | None:
-    """OpenRouter prices are decimal strings per token; ``None`` when absent or unparsable."""
+def _all_zero(v: Any) -> bool:
+    """Is every price in ``v`` zero? OpenRouter writes prices as decimal strings, and nests some. What is no number is no zero."""
+    if isinstance(v, dict | list):
+        return all(_all_zero(x) for x in (v.values() if isinstance(v, dict) else v))
     try:
-        return float(v) == 0.0
+        return not isinstance(v, bool) and float(v) == 0.0
     except (TypeError, ValueError):
+        return False
+
+
+def _is_free(pricing: Any) -> bool | None:
+    """Free only if the prices for prompt and completion are given and every price is zero, whatever it is for.
+
+    ``None``: the server gives no prices. ``discount`` is a share, not a price."""
+    if not isinstance(pricing, dict) or pricing.get("prompt") is None or pricing.get("completion") is None:
         return None
+    return all(_all_zero(v) for k, v in pricing.items() if v is not None and k != "discount")
+
+
+def ollama_models(data: Any) -> list[ModelInfo]:
+    """The answer of Ollama's ``/api/tags``. ``remote_host`` marks a model that this server only passes on."""
+    out: list[ModelInfo] = []
+    models = data.get("models") if isinstance(data, dict) else None
+    for m in (models if isinstance(models, list) else [])[:MAX_MODELS]:
+        name = m.get("name") or m.get("model") if isinstance(m, dict) else None
+        if not isinstance(name, str) or not name:
+            continue
+        det = m.get("details") if isinstance(m.get("details"), dict) else {}
+        caps: dict[str, Any] = {k: det[k] for k in ("family", "parameter_size", "quantization_level") if isinstance(det.get(k), str)}
+        if isinstance(m.get("capabilities"), list):  # recent servers
+            caps |= ollama_capabilities(m["capabilities"])
+        if m.get("remote_host") or m.get("remote_model"):
+            caps["remote_host"] = str(m.get("remote_host") or "ollama.com")[:200]
+        out.append(ModelInfo(id=name, source="discovered", capabilities=caps))
+    return out
+
+
+def ollama_capabilities(names: list[Any]) -> dict[str, bool]:
+    return {"vision": "vision" in names, "embeddings": "embedding" in names, "server_reports_tools": "tools" in names}
 
 
 def _model_info_from_entry(m: dict[str, Any]) -> ModelInfo | None:
@@ -206,14 +249,29 @@ def _model_info_from_entry(m: dict[str, Any]) -> ModelInfo | None:
     if isinstance(params, list):  # reported by the server; the application does not use these yet
         caps["server_reports_tools"] = "tools" in params
         caps["server_reports_structured_output"] = bool({"response_format", "structured_outputs"} & set(params))
-    pricing = m.get("pricing") if isinstance(m.get("pricing"), dict) else None
-    free: bool | None = None
-    if pricing is not None:
-        zeros = [_price_is_zero(pricing.get(k)) for k in ("prompt", "completion")]
-        if all(z is not None for z in zeros):
-            free = all(zeros)
     return ModelInfo(id=mid, context_length=ctx, capabilities=caps, source="discovered",
-                     max_output_tokens=out_tokens, free=free)
+                     max_output_tokens=out_tokens, free=_is_free(m.get("pricing")))
+
+
+# With ``free_only``, of the settings an operator adds to a request only these are sent. Everything else could choose another
+# model or a paid extra (``models``, ``route``, ``plugins``, ``web_search_options``, …), and such fields are added by providers
+# at any time: so this is a list of what is known to be harmless.
+FREE_ONLY_SETTINGS = frozenset({
+    "top_k", "top_p", "min_p", "top_a", "typical_p", "temperature", "seed", "stop", "frequency_penalty", "presence_penalty",
+    "repetition_penalty", "repeat_penalty", "logit_bias", "reasoning", "reasoning_effort", "include_reasoning", "verbosity",
+    "max_completion_tokens"})
+FREE_LIST_MAX_AGE_S = 600.0  # prices change; an older list has to be fetched again before it can vouch for a model
+
+# What some servers and models refuse; ``omit_params`` of a model leaves them out.
+OMITTABLE = ("temperature", "top_p", "stop", "seed", "stream_options", "max_tokens")
+
+
+def ollama_cloud_name(model: str) -> bool:
+    """Does Ollama run a model of this name on ollama.com, although one asks the server on one's own computer?
+
+    The rule of its source (``internal/modelref``): the part after the last colon is ``cloud`` or ends with ``-cloud``."""
+    tag = model.strip().rpartition(":")[2].strip().lower() if ":" in model else ""
+    return tag == "cloud" or tag.endswith("-cloud") and "/" not in tag
 
 
 class _ToolCalls:
@@ -261,6 +319,7 @@ class OpenAICompatibleProvider(Provider):
     kind = "openai_compatible"
     SCHEMA_REQUESTS = True
     TOOL_REQUESTS = True
+    OLLAMA_SERVER = False
 
     def __init__(self, cfg: ProviderConfig, *, transport: httpx.AsyncBaseTransport | None = None) -> None:
         super().__init__(cfg)
@@ -268,6 +327,7 @@ class OpenAICompatibleProvider(Provider):
         self._transport = transport
         self._client: httpx.AsyncClient | None = None
         self._known: dict[str, ModelInfo] = {}  # last discovery result, by model id
+        self._known_at: float | None = None     # when that was (monotonic)
         ignored = [str(k) for k in (cfg.config.get("extra_headers") or {}) if is_credential_header(str(k))]
         if ignored:  # configurations written before credential headers were refused keep working, but visibly
             log.warning("provider %s: extra_headers %s look like credentials and are NOT sent; use api_key_ref"
@@ -332,19 +392,17 @@ class OpenAICompatibleProvider(Provider):
         return known.context_length if known else None
 
     def model_vision(self, model: str) -> bool:
-        """Image input: configured per model or per provider, else what the server reported for the model."""
+        """Image input: configured per model, else what the server reported for the model, else configured for all."""
         mc = self.cfg.model_settings(model)
-        if "vision" in mc or "vision" in (mc.get("capabilities") or {}):
-            return bool(mc.get("vision", (mc.get("capabilities") or {}).get("vision")))
         known = self._known.get(model)
-        if known and "vision" in known.capabilities:
+        if known and "vision" in known.capabilities and "vision" not in mc and "vision" not in (mc.get("capabilities") or {}):
             return bool(known.capabilities["vision"])
-        return bool(self.capabilities().vision)
+        return super().model_vision(model)
 
     async def list_models(self) -> list[ModelInfo]:
         configured = self.configured_models()
         try:
-            discovered = await self._discover()
+            discovered = await self.discover_models()
         except ProviderError:
             discovered = []
         known = {m.id for m in configured}
@@ -354,25 +412,54 @@ class OpenAICompatibleProvider(Provider):
     def free_only(self) -> bool:
         return bool(self.cfg.config.get("free_only"))
 
-    def _check_free_only(self, model: str) -> None:
-        """``free_only``: never send a request for a model that is not known to be free.
+    async def _check_model(self, model: str) -> None:
+        """May a request for ``model`` be sent at all? Called for every request of every adapter, before it is made."""
+        await self._check_stays_here(model)
+        if self.free_only:
+            await self._check_free(model)
 
-        Known-free means the provider reported zero prompt and completion prices for it at the last discovery, or
-        the id carries the ``:free`` suffix OpenRouter uses. An unknown or paid model is refused *before* any
-        request is made; there is no automatic substitution of another model.
-        """
-        if not self.free_only:
-            return
+    async def _check_free(self, model: str) -> None:
+        """``free_only``: the provider's own list, not older than ten minutes, must give no price but zero for ``model``.
+
+        A name that ends in ``:free`` proves nothing. Without such a list nothing is sent: no other model is taken instead."""
+        why = ""
+        if self._known_at is None or time.monotonic() - self._known_at > FREE_LIST_MAX_AGE_S:
+            try:
+                await self.discover_models()
+            except ProviderError as exc:
+                why = f"the list of models could not be fetched ({exc.message})"
         known = self._known.get(model)
-        if known is not None and known.free is True:
+        if not why:
+            if known is None:
+                why = "the provider's list does not contain it"
+            elif known.free is None:
+                why = "the provider reports no prices, so nothing can show that it is free"
+            elif not known.free:
+                why = "the provider reports a price for it"
+            else:
+                return
+        raise ProviderError(ErrorCode.POLICY, f"free_only is set and model {model!r} is not known to be free: {why}. The request"
+                            " was not sent", provider_id=self.id, retryable=False)
+
+    def _runs_elsewhere(self, model: str) -> str | None:
+        """The host a server on this computer or network passes requests for ``model`` on to, if it does (Ollama)."""
+        known = self._known.get(model)
+        if host := known.capabilities.get("remote_host") if known else None:
+            return str(host)
+        return "ollama.com" if ollama_cloud_name(model) else None
+
+    async def _check_stays_here(self, model: str) -> None:
+        """A server declared as local or private must not be a way out: its approvals were given for data that stays there."""
+        if self.cfg.locality == "cloud":
             return
-        if known is None and model.endswith(":free"):
-            return
-        raise ProviderError(
-            ErrorCode.POLICY,
-            f"free_only is set and model {model!r} is not known to be free (run a health check to refresh the"
-            " model list, or choose a ':free' model); the request was not sent",
-            provider_id=self.id, retryable=False)
+        if self.OLLAMA_SERVER or self.cfg.config.get("native_tags"):
+            if model not in self._known and not ollama_cloud_name(model):
+                await self.discover_models()  # an own name for a remote model shows only in this list
+        if host := self._runs_elsewhere(model):
+            raise ProviderError(
+                ErrorCode.POLICY, f"model {model!r} does not run on this server: Ollama passes the request on to {host}, but this"
+                f" provider is declared as {self.cfg.locality}. The request was not sent. Choose a model that runs there, or add a"
+                " second provider with locality 'cloud' and the approvals you want to give it", provider_id=self.id, retryable=False)
 
     async def _get_json(self, url: str) -> tuple[int, Any]:
         """GET with a bounded body. Returns (status, parsed JSON or error text)."""
@@ -383,7 +470,7 @@ class OpenAICompatibleProvider(Provider):
                 status = r.status_code
         except httpx.HTTPError as exc:
             raise ProviderError(ErrorCode.UNAVAILABLE, f"model discovery failed: {type(exc).__name__}",
-                                provider_id=self.id) from exc
+                                provider_id=self.id) from exc  # listing models may be repeated at any time
         if status != 200:
             return status, body.decode("utf-8", "replace")
         try:
@@ -396,30 +483,28 @@ class OpenAICompatibleProvider(Provider):
             root = self.base_url[:-3] if self.base_url.endswith("/v1") else self.base_url
             status, data = await self._get_json(f"{root}/api/tags")
             if status == 200 and isinstance(data, dict):
-                out = [ModelInfo(id=str(m["name"]), source="discovered")
-                       for m in data.get("models", []) if isinstance(m, dict) and m.get("name")]
-                self._known.update({m.id: m for m in out})
-                return out
+                return ollama_models(data)
         status, data = await self._get_json(f"{self.base_url}/models")
         if status != 200:
             raise _map_status(status, str(data), self.id)
         items = data.get("data", []) if isinstance(data, dict) else []
         out = []
-        for m in (items if isinstance(items, list) else [])[:500]:
+        for m in (items if isinstance(items, list) else [])[:MAX_MODELS]:
             info = _model_info_from_entry(m) if isinstance(m, dict) else None
             if info is not None:
                 out.append(info)
-        self._known = {m.id: m for m in out}
         return out
 
     async def discover_models(self) -> list[ModelInfo]:
-        """Public discovery entry point (raises ``ProviderError``); used by the staged diagnostics."""
-        return await self._discover()
+        """Ask the server for its models and remember the answer. Raises ``ProviderError``."""
+        models = await self._discover()
+        self._known, self._known_at = {m.id: m for m in models}, time.monotonic()
+        return models
 
     async def health(self) -> HealthStatus:
         t0 = time.monotonic()
         try:
-            models = await self._discover()
+            models = await self.discover_models()
         except ProviderError as exc:
             return HealthStatus(ok=False, detail=exc.message, latency_ms=(time.monotonic() - t0) * 1000)
         return HealthStatus(ok=True, detail="reachable", latency_ms=(time.monotonic() - t0) * 1000,
@@ -449,119 +534,129 @@ class OpenAICompatibleProvider(Provider):
             payload["tools"] = req.tools
         # Model-specific generation settings from configuration (non-secret).
         for k, v in (model_settings.get("generation") or {}).items():
-            if self.free_only and k in ("models", "route", "provider", "transforms"):
-                continue  # OpenRouter routing fields could substitute a different (paid) model
-            payload.setdefault(k, v)
+            if not self.free_only or k in FREE_ONLY_SETTINGS:
+                payload.setdefault(k, v)
+        for k in model_settings.get("omit_params") or []:
+            if k in OMITTABLE and (v := payload.pop(k, None)) is not None and k == "max_tokens":
+                payload.setdefault("max_completion_tokens", v)  # the newer name; an answer is never left without a limit
         return payload
 
     async def stream_chat(self, req: ChatRequest, cancel: asyncio.Event) -> AsyncIterator[StreamEvent]:
-        self._check_free_only(req.model)
+        """What every adapter of this family has in common; the protocol itself is in ``_chat``."""
+        started = finished = False
+        text = TextJoiner()
+        try:
+            await self._check_model(req.model)
+            async with contextlib.aclosing(self._chat(req, cancel)) as events:
+                async for ev in events:
+                    if cancel.is_set():
+                        raise ProviderError(ErrorCode.CANCELLED, "cancelled", provider_id=self.id)
+                    if ev.type == "delta":
+                        ev.text = text.add(ev.text)
+                        if not ev.text:
+                            continue
+                        started = True
+                    elif ev.type == "done":
+                        finished = True
+                        if rest := text.rest():
+                            yield StreamEvent(type="delta", text=rest)
+                    yield ev
+            if not finished:
+                raise ended_early(self.id, started)
+        except ProviderError as exc:
+            if started:
+                exc.started_output = exc.maybe_processed = True
+                exc.retryable = False
+            raise
+        except httpx.HTTPError as exc:
+            err = transport_error(exc, self.id)
+            err.started_output = started
+            raise err from exc
+
+    async def _chat(self, req: ChatRequest, cancel: asyncio.Event) -> AsyncIterator[StreamEvent]:
+        """One request. Yields ``done`` only if the server said that the answer is complete."""
         payload = self._payload(req, stream=True)
-        started = False
-        finished = False  # a finish_reason or [DONE] was seen: the server says the answer is complete
-        finish_reason = "stop"
+        finish_reason: str | None = None  # None: the server has not said yet that the answer is complete
         calls = _ToolCalls() if req.tools or req.described_tools else None
         timeout = req.timeout_s or self.cfg.timeout_s
-        try:
-            async with self.client.stream(
-                "POST", "/chat/completions", json=payload, headers=self._headers(),
-                timeout=httpx.Timeout(timeout, connect=self.cfg.connect_timeout_s),
-            ) as resp:
-                if resp.status_code != 200:
-                    body = (await _read_limited(resp, MAX_ERROR_BYTES, strict=False,
-                                                provider_id=self.id)).decode("utf-8", "replace")
-                    raise _map_status(resp.status_code, body, self.id, headers=resp.headers)
-                async for line in _bounded_lines(resp, self.id):
-                    if cancel.is_set():
-                        raise ProviderError(ErrorCode.CANCELLED, "cancelled", provider_id=self.id,
-                                            started_output=started)
-                    if not line or not line.startswith("data:"):
-                        continue
-                    data = line[5:].strip()
-                    if data == "[DONE]":
-                        finished = True
-                        break
-                    try:
-                        chunk = json.loads(data)
-                    except json.JSONDecodeError:
-                        continue
-                    if isinstance(chunk, dict) and "error" in chunk:
-                        raise self._stream_error(chunk["error"], started)
-                    if not isinstance(chunk, dict):
-                        continue
-                    if chunk.get("usage"):
-                        yield StreamEvent(type="usage", usage=chunk["usage"])
-                    for choice in chunk.get("choices", [])[:1]:
-                        delta = choice.get("delta") or {}
-                        text = delta.get("content")
-                        if text:
-                            started = True
-                            yield StreamEvent(type="delta", text=text)
-                        if calls is not None:
-                            calls.add(delta.get("tool_calls"))
-                        if choice.get("finish_reason"):
-                            # keep reading: a trailing usage chunk may follow
-                            finish_reason = str(choice["finish_reason"])
-                            finished = True
-            if not finished:
-                # EOF with neither a finish_reason nor [DONE]: the connection ended early. Reporting this as a
-                # completed answer would store a silently truncated (or empty) message as "complete".
-                if started:
-                    raise ProviderError(ErrorCode.UNAVAILABLE, "the stream ended before the provider finished"
-                                        " the answer", provider_id=self.id, retryable=False, started_output=True)
-                raise ProviderError(ErrorCode.UNAVAILABLE, "the provider closed the stream without an answer",
-                                    provider_id=self.id, retryable=True, started_output=False)
-            if finish_reason == "error":  # OpenRouter: the model behind it failed; what arrived is not an answer
-                raise ProviderError(ErrorCode.INTERNAL, "the provider reported an error while answering",
-                                    provider_id=self.id, retryable=False, started_output=started)
-            if finish_reason == "content_filter":  # as for Gemini: a filtered answer is not a complete one
-                raise ProviderError(ErrorCode.POLICY, "the provider stopped the answer (content_filter)",
-                                    provider_id=self.id, retryable=False, started_output=started)
-            if calls is not None and (text := calls.text()):
-                yield StreamEvent(type="delta", text=text)
-            yield StreamEvent(type="done", finish_reason=finish_reason)
-        except ProviderError:
-            raise
-        except httpx.TimeoutException as exc:
-            raise ProviderError(ErrorCode.TIMEOUT, "request timed out", provider_id=self.id,
-                                started_output=started) from exc
-        except httpx.HTTPError as exc:
-            raise ProviderError(ErrorCode.UNAVAILABLE, f"connection error: {type(exc).__name__}",
-                                provider_id=self.id, started_output=started) from exc
+        async with self.client.stream(
+            "POST", "/chat/completions", json=payload, headers=self._headers(),
+            timeout=httpx.Timeout(timeout, connect=self.cfg.connect_timeout_s),
+        ) as resp:
+            if resp.status_code != 200:
+                body = (await _read_limited(resp, MAX_ERROR_BYTES, strict=False,
+                                            provider_id=self.id)).decode("utf-8", "replace")
+                raise _map_status(resp.status_code, body, self.id, headers=resp.headers)
+            async for chunk in json_events(resp, self.id):
+                if chunk is None:
+                    finish_reason = finish_reason or "stop"
+                    break
+                if chunk.get("error") is not None:
+                    raise self._stream_error(chunk["error"])
+                if isinstance(usage := chunk.get("usage"), dict) and usage:
+                    yield StreamEvent(type="usage", usage=usage)
+                for choice in (field(chunk, "choices", list, self.id) or [])[:1]:
+                    if not isinstance(choice, dict):
+                        raise unreadable(self.id)
+                    # A server that does not stream sends one document, and calls the part ``message``.
+                    delta = field(choice, "delta" if "delta" in choice else "message", dict, self.id) or {}
+                    if text := self._text_of(delta):
+                        yield StreamEvent(type="delta", text=text)
+                    if calls is not None:
+                        calls.add(delta.get("tool_calls"))
+                    if choice.get("finish_reason"):  # keep reading: a trailing usage chunk may follow
+                        finish_reason = str(choice["finish_reason"])
+        if finish_reason is None:
+            return
+        if finish_reason == "error":  # OpenRouter: the model behind it failed; what arrived is not an answer
+            raise ProviderError(ErrorCode.INTERNAL, "the provider reported an error while answering",
+                                provider_id=self.id, retryable=False, maybe_processed=True)
+        if finish_reason == "content_filter":  # as for Gemini: a filtered answer is not a complete one
+            raise ProviderError(ErrorCode.POLICY, "the provider stopped the answer (content_filter)",
+                                provider_id=self.id, retryable=False, maybe_processed=True)
+        if calls is not None and (text := calls.text()):
+            yield StreamEvent(type="delta", text=text)
+        yield StreamEvent(type="done", finish_reason=finish_reason)
 
-    def _stream_error(self, err: Any, started: bool) -> ProviderError:
+    def _text_of(self, delta: dict[str, Any]) -> str:
+        """The text of one piece. Some servers send a list of parts, and a model that declines may do so in ``refusal``."""
+        content = delta.get("content")
+        if isinstance(content, list):
+            content = "".join(str(x.get("text") or "") for x in content if isinstance(x, dict) and x.get("type") == "text")
+        elif content is not None and not isinstance(content, str):
+            raise unreadable(self.id)
+        return (content or "") + (field(delta, "refusal", str, self.id) or "")
+
+    def _stream_error(self, err: Any) -> ProviderError:
         """An error object delivered *inside* a stream (OpenRouter does this): classify it by its own code."""
         msg = err.get("message", str(err)) if isinstance(err, dict) else str(err)
         code = err.get("code") if isinstance(err, dict) else None
         if isinstance(code, int) and not isinstance(code, bool) and 400 <= code < 600:
-            mapped = _map_status(code, json.dumps({"error": err}, default=str)[:2000], self.id, started)
-            mapped.started_output = started
-            mapped.retryable = False if started else mapped.retryable
-            return mapped
+            return _map_status(code, json.dumps({"error": err}, default=str)[:2000], self.id)
         return ProviderError(ErrorCode.INTERNAL, f"provider error: {str(msg)[:300]}", provider_id=self.id,
-                             started_output=started, retryable=False)
+                             retryable=False, maybe_processed=True)
 
     async def embed(self, texts: list[str], model: str) -> list[list[float]]:
-        self._check_free_only(model)   # an embedding model can be paid too
+        """As for ``stream_chat``: the same checks for every adapter, an embedding model can be paid or remote too."""
+        await self._check_model(model)
         try:
-            async with self.client.stream("POST", "/embeddings", json={"model": model, "input": texts},
-                                          headers=self._headers()) as r:
-                body = await _read_limited(r, MAX_BODY_BYTES if r.status_code == 200 else MAX_ERROR_BYTES,
-                                           strict=r.status_code == 200, provider_id=self.id)
-                status = r.status_code
-                hdrs = r.headers
-        except httpx.HTTPError as exc:
-            raise ProviderError(ErrorCode.UNAVAILABLE, f"embedding request failed: {type(exc).__name__}",
-                                provider_id=self.id) from exc
-        if status != 200:
-            raise _map_status(status, body.decode("utf-8", "replace"), self.id, headers=hdrs)
-        try:
-            payload = json.loads(body)
-            data = sorted(payload.get("data", []), key=lambda d: d.get("index", 0))
-            if len(data) != len(texts):
+            vectors = await self._embed(texts, model)
+            if len(vectors) != len(texts):
                 raise ProviderError(ErrorCode.INTERNAL, "embedding count mismatch", provider_id=self.id)
-            return [[float(x) for x in d["embedding"]] for d in data]
-        except ProviderError:
-            raise
+            return [[float(x) for x in v] for v in vectors]
+        except httpx.HTTPError as exc:
+            raise transport_error(exc, self.id, "embedding request") from exc
         except (ValueError, KeyError, TypeError, AttributeError) as exc:
             raise ProviderError(ErrorCode.INTERNAL, "malformed embeddings response", provider_id=self.id) from exc
+
+    async def _embed(self, texts: list[str], model: str) -> list[list[float]]:
+        async with self.client.stream("POST", "/embeddings", json={"model": model, "input": texts},
+                                      headers=self._headers()) as r:
+            body = await _read_limited(r, MAX_BODY_BYTES if r.status_code == 200 else MAX_ERROR_BYTES,
+                                       strict=r.status_code == 200, provider_id=self.id)
+        if r.status_code != 200:
+            raise _map_status(r.status_code, body.decode("utf-8", "replace"), self.id, headers=r.headers)
+        payload = json.loads(body)
+        if payload.get("error"):  # OpenRouter answers 200 and puts the error of the model's host inside
+            raise self._stream_error(payload["error"])
+        return [d["embedding"] for d in sorted(payload.get("data", []), key=lambda d: d.get("index", 0))]

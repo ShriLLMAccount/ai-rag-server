@@ -40,11 +40,13 @@ from ..grounding.draft import SCHEMA as STRICT_SCHEMA
 from ..grounding.modes import GENERAL, STRICT, resolve_mode
 from ..grounding.text import is_follow_up
 from ..providers.base import (
+    NOT_REPEATED,
     ChatRequest,
     ErrorCode,
     GenerationParams,
     ProviderError,
     clean_usage,
+    may_repeat,
     retry_delay,
     stream_until_cancelled,
 )
@@ -454,7 +456,7 @@ class ChatService:
         return build_prompt(
             system=system, history=history, question=turn.content, attachments=turn.attachments, hits=turn.hits,
             window=cand.provider.context_window(cand.model), params=turn.params,
-            vision=cand.provider.capabilities().vision, context_budget=self.context_token_budget,
+            vision=cand.provider.model_vision(cand.model), context_budget=self.context_token_budget,
             load=self._read_attachments, max_prompt_tokens=max_prompt_tokens, grounding=turn.grounding, hint=turn.hint)
 
     async def _run(self, gen: Generation, turn: Turn, prompt: Prompt,
@@ -518,7 +520,7 @@ class ChatService:
             except ProviderError as exc:
                 attempt.update({"ok": False, "error": exc.to_dict()})
                 turn.routing["attempts"].append(attempt)
-                self.providers.record_result(cand.provider.id, False, error=exc,
+                self.providers.record_result(cand.provider.id, False, error=exc, model=cand.model,
                                              latency_ms=(time.monotonic() - t0) * 1000)
                 if exc.code == ErrorCode.CANCELLED or gen.cancel.is_set():
                     return "cancelled", None
@@ -529,7 +531,7 @@ class ChatService:
             attempt |= {"ok": True, "ms": round((time.monotonic() - t0) * 1000), "first_token_ms": draft.first_ms(t0)}
             turn.routing["attempts"].append(attempt)
             self.providers.record_result(cand.provider.id, True, latency_ms=(time.monotonic() - t0) * 1000,
-                                         usage=turn.usage)
+                                         usage=turn.usage, model=cand.model)
             if not await self._check(gen, turn, cand, prompt, draft):
                 return "cancelled", None
             return "complete", None
@@ -599,8 +601,12 @@ class ChatService:
                         cand.provider.schema_refused.add(cand.model)
                         req = replace(req, response_schema=None)
                         continue
-                    if not (exc.retryable and not exc.started_output and not draft.text and retries > 0
-                            and not gen.cancel.is_set()):
+                    if not exc.retryable or exc.started_output or draft.text or gen.cancel.is_set():
+                        raise
+                    if not may_repeat(exc, cand.provider.cfg.locality):
+                        exc.message += f" ({NOT_REPEATED})"
+                        raise
+                    if retries <= 0:
                         raise
                     delay = retry_delay(exc)
                     if delay is None:

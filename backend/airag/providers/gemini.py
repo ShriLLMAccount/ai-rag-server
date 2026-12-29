@@ -5,7 +5,7 @@ model discovery with token limits, usage metadata, structured safety/finish reas
 errors, none of which the compatibility layer reports faithfully.
 
 EVIDENCE LEVEL: field names, methods and finish reasons were compared with Google's published API description
-(discovery document of ``generativelanguage`` ``v1beta``, revision 20261221) and with the requests the official
+(discovery document of ``generativelanguage`` ``v1beta``, revision 20261223) and with the requests the official
 ``google-genai`` 3.12.0 package builds. No API key was available, so **no live Gemini request has ever been made**. Tests use fixtures of that shape (mocked / loopback);
 ``scripts/validate_provider.py`` lets an operator run the same checks against the real service. Model names,
 free-tier availability and quotas change: nothing here hard-codes a model as available.
@@ -32,12 +32,14 @@ from .base import Capabilities, ChatRequest, ErrorCode, ModelInfo, ProviderError
 from .http_common import (
     MAX_BODY_BYTES,
     MAX_ERROR_BYTES,
-    bounded_lines,
+    field,
     json_error_body,
+    json_events,
     looks_like_context_overflow,
     parse_duration_s,
     parse_retry_after,
     read_limited,
+    unreadable,
 )
 from .openai_compatible import OpenAICompatibleProvider
 
@@ -106,18 +108,20 @@ def map_gemini_error(status: int, body: str, provider_id: str, *, started: bool 
     if status == 400 and looks_like_context_overflow(message):
         return ProviderError(ErrorCode.CONTEXT_LENGTH, f"context length exceeded: {message}", provider_id=provider_id)
     if status == 404 or gstatus == "NOT_FOUND":
-        return ProviderError(ErrorCode.BAD_REQUEST, f"model not found or not supported for this method: {message}",
+        return ProviderError(ErrorCode.BAD_REQUEST, f"model not found or not supported for this method: {message} (models are"
+                             " retired from time to time: ask the provider for its list again and choose one from it)",
                              provider_id=provider_id)
     if status in (400, 422) or gstatus in ("INVALID_ARGUMENT", "FAILED_PRECONDITION"):
         return ProviderError(ErrorCode.BAD_REQUEST, f"bad request ({status}): {message}", provider_id=provider_id)
     if status == 504 or gstatus == "DEADLINE_EXCEEDED":
         return ProviderError(ErrorCode.TIMEOUT, "provider deadline exceeded (504)", provider_id=provider_id,
-                             started_output=started, retry_after_s=retry)
+                             started_output=started, retry_after_s=retry, maybe_processed=True)
     if status in (502, 503) or gstatus == "UNAVAILABLE":
         return ProviderError(ErrorCode.UNAVAILABLE, f"model overloaded or unavailable ({status}): {message[:120]}",
-                             provider_id=provider_id, started_output=started, retry_after_s=retry)
+                             provider_id=provider_id, started_output=started, retry_after_s=retry,
+                             maybe_processed=status == 502)
     return ProviderError(ErrorCode.INTERNAL, f"unexpected status {status}: {message[:200]}", provider_id=provider_id,
-                         retryable=status >= 500, started_output=started, retry_after_s=retry)
+                         retryable=status >= 500, started_output=started, retry_after_s=retry, maybe_processed=status >= 500)
 
 
 def to_gemini_contents(messages: list[dict[str, Any]], provider_id: str) -> tuple[dict[str, Any] | None,
@@ -221,7 +225,6 @@ class GeminiProvider(OpenAICompatibleProvider):
             token = str(data.get("nextPageToken") or "")
             if not token:
                 break
-        self._known = {m.id: m for m in out}
         return out
 
     def _supports(self, model: str, method: str) -> bool | None:
@@ -254,77 +257,55 @@ class GeminiProvider(OpenAICompatibleProvider):
             gen.setdefault(k, v)
         return payload
 
-    async def stream_chat(self, req: ChatRequest, cancel: asyncio.Event) -> AsyncIterator[StreamEvent]:
+    async def _chat(self, req: ChatRequest, cancel: asyncio.Event) -> AsyncIterator[StreamEvent]:
         url = self._model_url(req.model, "streamGenerateContent") + "?alt=sse"
         payload = self._payload(req)
-        started = finished = False
-        finish_reason = "stop"
+        started = False
+        finish_reason: str | None = None
         usage: dict[str, Any] = {}
         timeout = req.timeout_s or self.cfg.timeout_s
-        try:
-            async with self.client.stream(
-                "POST", url, json=payload, headers=self._headers(),
-                timeout=httpx.Timeout(timeout, connect=self.cfg.connect_timeout_s),
-            ) as resp:
-                if resp.status_code != 200:
-                    body = (await read_limited(resp, MAX_ERROR_BYTES, strict=False,
-                                               provider_id=self.id)).decode("utf-8", "replace")
-                    raise map_gemini_error(resp.status_code, body, self.id, headers=resp.headers)
-                async for line in bounded_lines(resp, self.id):
-                    if cancel.is_set():
-                        raise ProviderError(ErrorCode.CANCELLED, "cancelled", provider_id=self.id,
-                                            started_output=started)
-                    if not line.startswith("data:"):
-                        continue
-                    try:
-                        chunk = json.loads(line[5:].strip())
-                    except json.JSONDecodeError:
-                        continue
-                    if not isinstance(chunk, dict):
-                        continue
-                    if "error" in chunk:  # an error delivered inside the stream
-                        code = (chunk["error"] or {}).get("code") if isinstance(chunk["error"], dict) else 500
-                        raise map_gemini_error(code if isinstance(code, int) else 500, json.dumps(chunk), self.id,
-                                               started=started)
-                    block = (chunk.get("promptFeedback") or {}).get("blockReason")
-                    if block and not started:
-                        raise ProviderError(ErrorCode.POLICY, f"the prompt was blocked by the provider ({block})",
-                                            provider_id=self.id, retryable=False)
-                    um = chunk.get("usageMetadata")
-                    if isinstance(um, dict):
-                        usage = self._usage(um)
-                    for cand in (chunk.get("candidates") or [])[:1]:
-                        for part in ((cand.get("content") or {}).get("parts") or []):
-                            if isinstance(part, dict) and part.get("text") and not part.get("thought"):
-                                started = True
-                                yield StreamEvent(type="delta", text=str(part["text"]))
-                        fr = cand.get("finishReason")
-                        if fr:
-                            finished = True
-                            if fr in _FINISH_OK:
-                                finish_reason = _FINISH_OK[fr]
-                            else:
-                                raise ProviderError(
-                                    ErrorCode.INTERNAL if fr in _FINISH_FAILED else ErrorCode.POLICY,
-                                    f"the provider stopped the answer ({fr})", provider_id=self.id,
-                                    retryable=False, started_output=started)
-            if not finished:
-                if started:
-                    raise ProviderError(ErrorCode.UNAVAILABLE, "the stream ended before the provider finished"
-                                        " the answer", provider_id=self.id, retryable=False, started_output=True)
-                raise ProviderError(ErrorCode.UNAVAILABLE, "the provider closed the stream without an answer",
-                                    provider_id=self.id, retryable=True, started_output=False)
-            if usage:
-                yield StreamEvent(type="usage", usage=usage)
-            yield StreamEvent(type="done", finish_reason=finish_reason)
-        except ProviderError:
-            raise
-        except httpx.TimeoutException as exc:
-            raise ProviderError(ErrorCode.TIMEOUT, "request timed out", provider_id=self.id,
-                                started_output=started) from exc
-        except httpx.HTTPError as exc:
-            raise ProviderError(ErrorCode.UNAVAILABLE, f"connection error: {type(exc).__name__}",
-                                provider_id=self.id, started_output=started) from exc
+        async with self.client.stream(
+            "POST", url, json=payload, headers=self._headers(),
+            timeout=httpx.Timeout(timeout, connect=self.cfg.connect_timeout_s),
+        ) as resp:
+            if resp.status_code != 200:
+                body = (await read_limited(resp, MAX_ERROR_BYTES, strict=False,
+                                           provider_id=self.id)).decode("utf-8", "replace")
+                raise map_gemini_error(resp.status_code, body, self.id, headers=resp.headers)
+            async for chunk in json_events(resp, self.id):
+                if chunk is None:
+                    break
+                if "error" in chunk:  # an error delivered inside the stream
+                    code = (chunk["error"] or {}).get("code") if isinstance(chunk["error"], dict) else 500
+                    raise map_gemini_error(code if isinstance(code, int) else 500, json.dumps(chunk), self.id)
+                block = (field(chunk, "promptFeedback", dict, self.id) or {}).get("blockReason")
+                if block and not started:
+                    raise ProviderError(ErrorCode.POLICY, f"the prompt was blocked by the provider ({block})",
+                                        provider_id=self.id, retryable=False)
+                um = chunk.get("usageMetadata")
+                if isinstance(um, dict):
+                    usage = self._usage(um)
+                for cand in (field(chunk, "candidates", list, self.id) or [])[:1]:
+                    if not isinstance(cand, dict):
+                        raise unreadable(self.id)
+                    for part in field(field(cand, "content", dict, self.id) or {}, "parts", list, self.id) or []:
+                        if isinstance(part, dict) and part.get("text") and not part.get("thought"):
+                            started = True
+                            yield StreamEvent(type="delta", text=str(part["text"]))
+                    fr = cand.get("finishReason")
+                    if fr:
+                        if fr not in _FINISH_OK:
+                            why = f": {str(cand['finishMessage'])[:200]}" if cand.get("finishMessage") else ""
+                            raise ProviderError(
+                                ErrorCode.INTERNAL if fr in _FINISH_FAILED else ErrorCode.POLICY,
+                                f"the provider stopped the answer ({fr}){why}", provider_id=self.id, retryable=False,
+                                maybe_processed=True)
+                        finish_reason = _FINISH_OK[fr]
+        if finish_reason is None:
+            return
+        if usage:
+            yield StreamEvent(type="usage", usage=usage)
+        yield StreamEvent(type="done", finish_reason=finish_reason)
 
     @staticmethod
     def _usage(um: dict[str, Any]) -> dict[str, Any]:
@@ -338,7 +319,7 @@ class GeminiProvider(OpenAICompatibleProvider):
                 "total_tokens": n("totalTokenCount") or prompt + completion}
 
     # -- embeddings ---------------------------------------------------------------------
-    async def embed(self, texts: list[str], model: str) -> list[list[float]]:
+    async def _embed(self, texts: list[str], model: str) -> list[list[float]]:
         url = self._model_url(model, "batchEmbedContents")
         out: list[list[float]] = []
         task = self.cfg.config.get("embedding_task_type")
@@ -348,30 +329,22 @@ class GeminiProvider(OpenAICompatibleProvider):
             reqs = []
             for t in batch:
                 r: dict[str, Any] = {"model": f"models/{_bare_model(model)}", "content": {"parts": [{"text": t}]}}
+                # The API description prefers the same fields inside ``embedContentConfig``; Google's own package (3.12.0)
+                # still sends them here for this API, and so does this adapter.
                 if task:
                     r["taskType"] = str(task)
                 if isinstance(dims, int) and dims > 0:
                     r["outputDimensionality"] = dims
                 reqs.append(r)
-            try:
-                async with self.client.stream("POST", url, json={"requests": reqs}, headers=self._headers()) as r_:
-                    body = await read_limited(r_, MAX_BODY_BYTES if r_.status_code == 200 else MAX_ERROR_BYTES,
-                                              strict=r_.status_code == 200, provider_id=self.id)
-                    status, hdrs = r_.status_code, r_.headers
-            except httpx.HTTPError as exc:
-                raise ProviderError(ErrorCode.UNAVAILABLE, f"embedding request failed: {type(exc).__name__}",
-                                    provider_id=self.id) from exc
-            if status != 200:
-                raise map_gemini_error(status, body.decode("utf-8", "replace"), self.id, headers=hdrs)
-            try:
-                items = json.loads(body)["embeddings"]
-                if len(items) != len(batch):
-                    raise ProviderError(ErrorCode.INTERNAL, "embedding count mismatch", provider_id=self.id)
-                out += [[float(x) for x in it["values"]] for it in items]
-            except ProviderError:
-                raise
-            except (ValueError, KeyError, TypeError, AttributeError) as exc:
-                raise ProviderError(ErrorCode.INTERNAL, "malformed embeddings response", provider_id=self.id) from exc
+            async with self.client.stream("POST", url, json={"requests": reqs}, headers=self._headers()) as resp:
+                body = await read_limited(resp, MAX_BODY_BYTES if resp.status_code == 200 else MAX_ERROR_BYTES,
+                                          strict=resp.status_code == 200, provider_id=self.id)
+            if resp.status_code != 200:
+                raise map_gemini_error(resp.status_code, body.decode("utf-8", "replace"), self.id, headers=resp.headers)
+            items = json.loads(body)["embeddings"]
+            if len(items) != len(batch):
+                raise ProviderError(ErrorCode.INTERNAL, "embedding count mismatch", provider_id=self.id)
+            out += [it["values"] for it in items]
         return out
 
 

@@ -4,7 +4,10 @@ A successful HTTP health check is not proof of working inference, so each stage 
 stage never claims success because an earlier one passed:
 
 ``network`` -> ``authentication`` -> ``model_discovery`` -> ``model_availability`` -> ``generation`` ->
-``streaming`` -> ``usage_reporting`` -> ``embedding``
+``streaming`` -> ``usage_reporting`` -> ``structured_output`` / ``tools`` / ``vision`` / ``cancellation`` -> ``embedding``
+
+The four before the last are optional (``extended``) and cost one request each. They are about what a model does when it is
+asked, not about what its server claims; one good answer shows that something works, not how reliably.
 
 Stages that need data leaving the machine for a model to answer (``generation``/``streaming``/``embedding``) run only
 when the caller asks for them (a cloud provider may be metered) and send a fixed synthetic prompt, never user data.
@@ -14,18 +17,32 @@ Results contain no credentials: messages are assembled from typed error codes an
 from __future__ import annotations
 
 import asyncio
+import base64
+import json
 import math
+import struct
 import time
+import zlib
 from dataclasses import dataclass, field
 from typing import Any
 
 from ..aio import wait_for
-from .base import ChatRequest, ErrorCode, GenerationParams, ModelInfo, Provider, ProviderError
+from .base import (
+    ChatRequest,
+    ErrorCode,
+    GenerationParams,
+    ModelInfo,
+    Provider,
+    ProviderError,
+    stream_until_cancelled,
+)
+from .status import ProviderChecks
 
 DIAG_PROMPT = "Count from 1 to 5 using digits separated by spaces and write nothing else."
 EMBED_SAMPLES = ["diagnostic sentence one", "a second, different diagnostic sentence"]
+EXTENDED = ("structured_output", "tools", "vision", "cancellation")
 STAGES = ("network", "authentication", "model_discovery", "model_availability", "generation", "streaming",
-          "usage_reporting", "embedding")
+          "usage_reporting", *EXTENDED, "embedding")
 
 
 @dataclass
@@ -45,11 +62,26 @@ class Step:
         return d
 
 
+# What a request can fail with although the provider and the model are able to do what was asked.
+_PASSING = {ErrorCode.UNAVAILABLE.value, ErrorCode.TIMEOUT.value, ErrorCode.RATE_LIMITED.value, ErrorCode.CAPACITY.value,
+            ErrorCode.CANCELLED.value, ErrorCode.INTERNAL.value}
+
+
+def encode_png(width: int, height: int, rgb: tuple[int, int, int]) -> bytes:
+    """A picture of one colour."""
+    def part(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    rows = (b"\0" + bytes(rgb) * width) * height
+    return (b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+            + part(b"IDAT", zlib.compress(rows)) + part(b"IEND", b""))
+
+
 def _skip(name: str, why: str) -> Step:
     return Step(name, "skipped", why)
 
 
-async def diagnose(provider: Provider, *, model: str | None = None, generate: bool = False,
+async def diagnose(provider: Provider, *, model: str | None = None, generate: bool = False, extended: bool = False,
                    embed_model: str | None = None, timeout_s: float = 60.0) -> list[Step]:
     """Run the stages in order. Never raises; every failure becomes a ``fail`` step with a typed reason."""
     steps: list[Step] = []
@@ -126,6 +158,13 @@ async def diagnose(provider: Provider, *, model: str | None = None, generate: bo
             steps.append(_skip(name, "no model to test"))
     else:
         steps += await _generation_steps(provider, chosen, timeout_s)
+        steps[-3].data["model"] = chosen
+        if extended:
+            why = "a simulated provider has no model to test" if provider.kind == "simulated" else (
+                "" if any(s.name == "generation" and s.status == "ok" for s in steps) else "generation failed")
+            for name, test in (("structured_output", _schema_step), ("tools", _tools_step), ("vision", _vision_step),
+                               ("cancellation", _cancel_step)):
+                steps.append(await _attempt(name, test(provider, chosen), timeout_s) if not why else _skip(name, why))
 
     # -- embeddings ------------------------------------------------------------------------------------------------
     if not embed_model:
@@ -137,7 +176,7 @@ async def diagnose(provider: Provider, *, model: str | None = None, generate: bo
     if provider.kind == "simulated":
         # A simulated provider emits canned text: it exercises the application, not a model.
         for st in steps:
-            if st.name in ("generation", "streaming", "usage_reporting") and st.status == "ok":
+            if st.name in ("generation", "streaming", "usage_reporting", *EXTENDED) and st.status == "ok":
                 st.status = "info"
                 st.detail = "simulated provider (deterministic text, no model): " + st.detail
     return steps
@@ -194,6 +233,93 @@ async def _generation_steps(provider: Provider, model: str, timeout_s: float) ->
     return steps
 
 
+async def _attempt(name: str, work: Any, timeout_s: float) -> Step:
+    t0 = time.monotonic()
+    try:
+        step: Step = await wait_for(work, timeout=timeout_s)
+    except ProviderError as exc:
+        refused = exc.code in (ErrorCode.BAD_REQUEST, ErrorCode.POLICY)
+        step = Step(name, "fail" if refused else "info", f"{exc.code.value}: {exc.message}", data={"code": exc.code.value})
+    except TimeoutError:
+        step = Step(name, "info", f"no complete answer within {timeout_s:.0f}s")
+    step.ms = (time.monotonic() - t0) * 1000
+    return step
+
+
+async def _say(provider: Provider, model: str, content: Any, *, max_tokens: int = 200, **more: Any) -> str:
+    req = ChatRequest(messages=[{"role": "user", "content": content}], model=model, classification="public", request_id="diagnostic",
+                      params=GenerationParams(max_tokens=max_tokens, temperature=0.0), **more)
+    return "".join([ev.text async for ev in provider.stream_chat(req, asyncio.Event()) if ev.type == "delta"])
+
+
+def _json_objects(text: str) -> list[dict[str, Any]]:
+    out, i, dec = [], 0, json.JSONDecoder()
+    while (i := text.find("{", i)) >= 0:
+        try:
+            obj, i = dec.raw_decode(text, i)
+            out.append(obj)
+        except ValueError:
+            i += 1
+    return [o for o in out if isinstance(o, dict)]
+
+
+async def _schema_step(provider: Provider, model: str) -> Step:
+    """The question does not mention JSON: only a server that applies the schema answers with it."""
+    if not provider.capabilities().structured_output:
+        return _skip("structured_output", "this kind of provider cannot be asked for it")
+    schema = {"type": "object", "properties": {"city": {"type": "string"}, "letters": {"type": "integer"}},
+              "required": ["city", "letters"], "additionalProperties": False}
+    text = await _say(provider, model, "What is the capital of France, and how many letters does its name have?", response_schema=schema)
+    try:
+        obj = json.loads(text)
+    except ValueError:
+        obj = None
+    if isinstance(obj, dict) and set(obj) == {"city", "letters"} and isinstance(obj["city"], str) and isinstance(obj["letters"], int):
+        return Step("structured_output", "ok", "the answer followed the schema that was sent with the request")
+    return Step("structured_output", "fail", "the server accepted the schema, but the answer does not follow it")
+
+
+async def _tools_step(provider: Provider, model: str) -> Step:
+    if not provider.TOOL_REQUESTS:
+        return _skip("tools", "for this kind of provider the functions of the coding agent are described in the text")
+    tool = {"type": "function", "function": {"name": "get_temperature", "description": "The present temperature in a city.", "parameters": {
+        "type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}}}
+    text = await _say(provider, model, "What is the temperature in Oslo right now? Use the function.", tools=[tool])
+    for call in _json_objects(text):
+        if call.get("tool") == "get_temperature" and isinstance(call.get("arguments"), dict) and call["arguments"].get("city"):
+            return Step("tools", "ok", "the model called the function that was offered (nothing was executed)")
+    return Step("tools", "fail", "the model did not call the function that was offered")
+
+
+async def _vision_step(provider: Provider, model: str) -> Step:
+    """A plain red square. A server that ignores images answers as well, but does not know the colour."""
+    image = "data:image/png;base64," + base64.b64encode(encode_png(64, 64, (220, 20, 20))).decode()
+    text = await _say(provider, model, [{"type": "text", "text": "Which single colour fills this picture? Answer with one word."},
+                                        {"type": "image_url", "image_url": {"url": image}}], max_tokens=60)
+    if "red" in text.lower():
+        return Step("vision", "ok", "the model named the colour of a test picture")
+    return Step("vision", "fail", "the request was accepted, but the model did not recognize the test picture")
+
+
+async def _cancel_step(provider: Provider, model: str) -> Step:
+    cancel = asyncio.Event()
+    req = ChatRequest(messages=[{"role": "user", "content": "Count from 1 to 500 in words."}], model=model, classification="public",
+                      request_id="diagnostic", params=GenerationParams(max_tokens=600, temperature=0.0))
+    at = 0.0
+    try:
+        async for ev in stream_until_cancelled(provider.stream_chat(req, cancel), cancel):
+            if ev.type == "delta" and not at:
+                at = time.monotonic()
+                cancel.set()
+    except ProviderError as exc:
+        if exc.code != ErrorCode.CANCELLED or not at:
+            raise
+        ms = (time.monotonic() - at) * 1000
+        return Step("cancellation", "ok", f"the connection was closed {ms:.0f} ms after the request to stop; whether the provider stops"
+                    " computing or charging then cannot be seen from here")
+    return Step("cancellation", "info", "the answer was complete before it could be cancelled")
+
+
 async def _embedding_step(provider: Provider, model: str, timeout_s: float) -> Step:
     t0 = time.monotonic()
     try:
@@ -213,6 +339,25 @@ async def _embedding_step(provider: Provider, model: str, timeout_s: float) -> S
                 {"dimensions": len(vecs[0]), "l2_norm_first": round(norm, 4)})
 
 
+_SUBJECT = {"network": "connection", "model_discovery": "discovery", "generation": "chat", "embedding": "embeddings"}
+
+
+def remember(checks: ProviderChecks, provider: Provider, steps: list[Step], *, embed_model: str | None = None) -> None:
+    """Keep what was tried, so that the interface can say later what is verified. Statements of the server are not kept."""
+    model = next((s.data["model"] for s in steps if s.data.get("model")), "")
+    for s in steps:
+        if s.status not in ("ok", "fail", "info") or provider.kind in ("simulated", "batch_export") or s.name == "model_availability":
+            continue
+        if s.data.get("code") in _PASSING or s.name == "generation" and s.status == "info":
+            continue  # a full queue or a lost connection says nothing about an ability
+        subject = _SUBJECT.get(s.name, s.name)
+        # Streaming and usage are only observed, they do not fail; a single event proves neither the one nor the other.
+        outcome = {"ok": "ok", "fail": "failed"}.get(s.status, "unclear")
+        if s.name == "authentication" and "anonymous" in s.detail:
+            outcome = "unclear"
+        checks.note(provider.cfg, subject, outcome, model=embed_model or "" if s.name == "embedding" else model, detail=s.detail)
+
+
 def summarize(steps: list[Step]) -> dict[str, Any]:
     """``inference_verified`` is true only when a real generation succeeded - not merely when the server answered."""
     by = {s.name: s for s in steps}
@@ -222,7 +367,9 @@ def summarize(steps: list[Step]) -> dict[str, Any]:
         "inference_verified": by.get("generation", Step("generation", "skipped")).status == "ok",
         "streaming_verified": by.get("streaming", Step("streaming", "skipped")).status == "ok",
         "embeddings_verified": by.get("embedding", Step("embedding", "skipped")).status == "ok",
-        "failed": [s.name for s in steps if s.status == "fail"],
+        "extended": {n: by[n].status for n in EXTENDED if n in by},
+        # What a model cannot do is no fault of the connection, so it is only listed under ``extended``.
+        "failed": [s.name for s in steps if s.status == "fail" and s.name not in EXTENDED],
     }
 
 

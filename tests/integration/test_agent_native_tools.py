@@ -143,7 +143,7 @@ async def test_calls_that_nobody_offered_are_only_passed_on_for_the_agent(descri
     said = httpx.Response(200, text="".join(json.dumps(x) + "\n" for x in lines))
     ollama = OllamaProvider(
         ProviderConfig(id="o", kind="ollama", display_name="o", base_url="http://127.0.0.1:11434", locality="local", config={"trust_env_proxy": False}),
-        transport=httpx.MockTransport(lambda _: said),
+        transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"models": []}) if r.url.path == "/api/tags" else said),
     )
     other = OpenAICompatibleProvider(
         ProviderConfig(id="p", kind="openai_compatible", display_name="p", base_url="http://127.0.0.1:9", locality="local"),

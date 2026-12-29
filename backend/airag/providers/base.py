@@ -39,13 +39,15 @@ RETRYABLE = {ErrorCode.UNAVAILABLE, ErrorCode.TIMEOUT, ErrorCode.RATE_LIMITED, E
 
 class ProviderError(Exception):
     def __init__(self, code: ErrorCode, message: str, *, provider_id: str = "", retryable: bool | None = None,
-                 started_output: bool = False, retry_after_s: float | None = None) -> None:
+                 started_output: bool = False, retry_after_s: float | None = None, maybe_processed: bool = False) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
         self.provider_id = provider_id
         self.retryable = code in RETRYABLE if retryable is None else retryable
         self.started_output = started_output
+        # The request had left when the error came, so the provider may have done the work, and charged for it.
+        self.maybe_processed = maybe_processed or started_output
         # Seconds the provider asked us to wait (Retry-After header or a provider-specific retry hint).
         self.retry_after_s = clean_retry_after(retry_after_s)
 
@@ -58,7 +60,22 @@ class ProviderError(Exception):
         }
         if self.retry_after_s is not None:
             d["retry_after_s"] = self.retry_after_s
+        if self.maybe_processed:
+            d["maybe_processed"] = True
         return d
+
+
+def may_repeat(exc: ProviderError, locality: str) -> bool:
+    """Whether the application may send a failed request again without asking.
+
+    A cloud provider that may have processed the request may have charged for it as well: repeating it could cost twice, so
+    that is for the user to decide. A server on this computer costs nothing, and all that a request produces is text."""
+    if not exc.retryable or locality == "local":
+        return exc.retryable
+    return not exc.started_output and not (exc.maybe_processed and locality == "cloud")
+
+
+NOT_REPEATED = "the provider may already have processed the request, so it was not repeated automatically"
 
 
 # A provider can ask us to wait arbitrarily long; we never sleep longer than this inside one request.
@@ -312,7 +329,8 @@ class ProviderConfig:
         models = self.models
         return str(models[0]["id"]) if models else ""
 
-    MODEL_SETTINGS = ("id", "name", "context_length", "num_ctx", "max_output_tokens", "capabilities", "generation", "vision", "native_tools")
+    MODEL_SETTINGS = ("id", "name", "context_length", "num_ctx", "max_output_tokens", "capabilities", "generation", "vision", "native_tools",
+                      "omit_params")
 
     def model_settings(self, model: str) -> dict[str, Any]:
         for m in self.models:
@@ -367,6 +385,20 @@ class Provider(abc.ABC):
                 setattr(caps, k, c[k])
                 caps.sources[k] = "configured"
         return caps
+
+    def model_vision(self, model: str) -> bool:
+        """Does ``model`` accept images? Its own setting, else the provider's; adapters add what the server reports."""
+        mc = self.cfg.model_settings(model)
+        if "vision" in mc or "vision" in (mc.get("capabilities") or {}):
+            return bool(mc.get("vision", (mc.get("capabilities") or {}).get("vision")))
+        return bool(self.capabilities().vision)
+
+    def lacks(self, capability: str, model: str) -> str | None:
+        """Why ``model`` cannot be used for something that needs ``capability``; ``None`` if it can."""
+        if capability == "vision":
+            return None if self.model_vision(model) else (
+                f"model {model!r} is not known to accept images; choose another one, or set vision = true in its settings if it does")
+        return None if getattr(self.capabilities(), capability, False) else f"provider lacks capability {capability!r}"
 
     def context_window(self, model: str) -> int:
         """Tokens (prompt + answer) the application may use with ``model``: configured, else reported by the server,

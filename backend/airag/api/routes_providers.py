@@ -12,7 +12,7 @@ from ..auth.service import User
 from ..config import ConfigError, resolve_secret
 from ..core.audit import audit
 from ..providers.base import ProviderConfig
-from ..providers.diagnostics import diagnose, summarize
+from ..providers.diagnostics import diagnose, remember, summarize
 from ..providers.registry import NETWORK_KINDS
 from .deps import admin_user, current_user, get_ctx
 
@@ -27,19 +27,22 @@ _SAFE_CONFIG_KEYS = {
 }
 
 
-def _public_cfg(cfg: ProviderConfig) -> dict[str, Any]:
-    c = {k: v for k, v in cfg.config.items() if k in _SAFE_CONFIG_KEYS}
+def key_status(cfg: ProviderConfig) -> str:
+    """Whether the referenced variable or file has a value for the server process. The value itself is never returned."""
     ref = str(cfg.config.get("api_key_ref") or "")
     try:
-        key_status = "none" if not ref else ("set" if resolve_secret(ref) else "missing")
+        return "none" if not ref else ("set" if resolve_secret(ref) else "missing")
     except ConfigError:
-        key_status = "invalid"
+        return "invalid"
+
+
+def _public_cfg(cfg: ProviderConfig) -> dict[str, Any]:
+    c = {k: v for k, v in cfg.config.items() if k in _SAFE_CONFIG_KEYS}
     return {
         "id": cfg.id, "kind": cfg.kind, "display_name": cfg.display_name, "locality": cfg.locality,
         "base_url": cfg.base_url, "approved_classifications": cfg.approved_classifications, "enabled": cfg.enabled,
         "priority": cfg.priority, "managed_by": cfg.managed_by, "config": c,
-        # Whether the referenced variable/file resolves for the server process. The secret itself is never returned.
-        "key_status": key_status,
+        "key_status": key_status(cfg),
     }
 
 
@@ -53,7 +56,7 @@ async def list_providers(request: Request, user: User = Depends(current_user)) -
         d["availability"] = a.to_dict()
         p = ctx.providers.get(cfg.id) if cfg.enabled else None
         d["capabilities"] = p.capabilities().to_dict() if p else None
-        d["capability_report"] = p.capabilities().report() if p else None
+        d |= ctx.providers.describe(cfg, d["key_status"])
         d["models"] = [m.to_dict() for m in (await p.list_models())] if p and cfg.kind not in NETWORK_KINDS \
             else (a.models or [m for m in cfg.models])
         d["usage_today"] = ctx.providers.usage_today(cfg.id)
@@ -109,6 +112,7 @@ def delete_provider(provider_id: str, request: Request, user: User = Depends(adm
 
 class DiagnoseBody(BaseModel):
     generate: bool = False
+    extended: bool = False  # with ``generate``: structured output, tool calls, image input and cancellation as well
     model: str | None = Field(default=None, max_length=200)
     embed_model: str | None = Field(default=None, max_length=200)
 
@@ -131,10 +135,13 @@ async def diagnose_provider(provider_id: str, request: Request, body: DiagnoseBo
     provider = ctx.providers.get(provider_id)
     if provider is None:
         raise HTTPException(status_code=404, detail="provider not found")
-    steps = await diagnose(provider, model=body.model, generate=body.generate, embed_model=body.embed_model)
-    audit(ctx.db, user.id, "provider_diagnosed", "provider", provider_id, generate=body.generate)
+    if provider.deferred and body.generate:  # it would create a job file that nobody asked for
+        raise HTTPException(status_code=409, detail="this provider makes no requests: prepare a job in a conversation and import its result")
+    steps = await diagnose(provider, model=body.model, generate=body.generate, extended=body.extended, embed_model=body.embed_model)
+    remember(ctx.providers.checks, provider, steps, embed_model=body.embed_model)
+    audit(ctx.db, user.id, "provider_diagnosed", "provider", provider_id, generate=body.generate, extended=body.extended)
     return {"provider_id": provider_id, "steps": [s.to_dict() for s in steps], "summary": summarize(steps),
-            "capability_report": provider.capabilities().report()}
+            **ctx.providers.describe(cfg, key_status(cfg), body.model or "")}
 
 
 @router.post("/providers/{provider_id}/health")

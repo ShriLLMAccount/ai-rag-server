@@ -27,7 +27,15 @@ from .. import privacy
 from ..aio import wait_for
 from ..core.redaction import is_secret_path, redact
 from ..db import Database, dumps, loads, new_id, now
-from ..providers.base import ChatRequest, GenerationParams, ProviderError, clean_usage, retry_delay
+from ..providers.base import (
+    NOT_REPEATED,
+    ChatRequest,
+    GenerationParams,
+    ProviderError,
+    clean_usage,
+    may_repeat,
+    retry_delay,
+)
 from ..providers.registry import ProviderRegistry, RoutingError, RoutingPolicy
 from ..retrieval.chunking import estimate_tokens
 from .roles import FINDINGS_FORMAT, ROLE_PROMPTS, UNTRUSTED_NOTE
@@ -545,7 +553,10 @@ class Orchestrator:
                 self.db.execute("UPDATE workflow_steps SET status='skipped', error=?, finished_at=? WHERE id=?",
                                 (f"optional reviewer unavailable: {msg}"[:500], now(), step["id"]))
                 return "skipped"
-            if attempts < budget["max_attempts_per_step"] and isinstance(exc, ProviderError) and exc.retryable:
+            again = isinstance(exc, ProviderError) and may_repeat(exc, cand.provider.cfg.locality)
+            if isinstance(exc, ProviderError) and exc.retryable and not again:
+                msg += f" ({NOT_REPEATED})"
+            if attempts < budget["max_attempts_per_step"] and isinstance(exc, ProviderError) and again:
                 delay = retry_delay(exc)
                 if delay is not None:  # a provider that asked for a very long wait fails the step instead
                     self.db.execute("UPDATE workflow_steps SET status='pending', error=? WHERE id=?",

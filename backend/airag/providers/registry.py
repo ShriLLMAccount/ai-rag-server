@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import re
 import sqlite3
 import time
 import tomllib
@@ -36,17 +37,22 @@ from .gemini import GeminiProvider
 from .ollama import DEFAULT_BASE_URL as OLLAMA_BASE_URL
 from .ollama import OllamaProvider
 from .openai_compatible import (
+    OMITTABLE,
     PRESETS,
     OpenAICompatibleProvider,
     validate_base_url,
     validate_extra_headers,
 )
 from .simulated import SimulatedProvider
+from .status import ProviderChecks, capability_report, provider_status
 
 log = logging.getLogger("airag.providers")
 
 PROVIDER_KINDS = {"simulated", "openai_compatible", "gemini", "ollama", "worker_pool", "batch_export"}
 NETWORK_KINDS = {"openai_compatible", "gemini", "ollama"}
+MODELS_SHOWN = 1000
+LIMITED_FOR_S = 60.0  # shown as rate limited for so long if the provider does not say how long
+_QUOTA = re.compile(r"quota|payment|credits|billing", re.I)
 
 
 class RoutingError(Exception):
@@ -65,7 +71,11 @@ class Availability:
     consecutive_failures: int = 0
     circuit_open_until: float = 0.0
     models: list[dict[str, Any]] = field(default_factory=list)
-    last_error: str = ""
+    last_error: str = ""        # of the last request, until one succeeds
+    last_error_code: str = ""
+    last_error_at: float = 0.0
+    limited_until: float = 0.0  # the provider asked for fewer requests
+    quota: bool = False         # the last request was refused because of a quota or a payment
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -159,6 +169,9 @@ def validate_provider_config(cfg: ProviderConfig) -> ProviderConfig:
     for m in cfg.config.get("models", []) or []:
         if not ((isinstance(m, str) and m) or (isinstance(m, dict) and isinstance(m.get("id"), str) and m["id"])):
             raise ValueError("models entries must be a model id string or an object with a non-empty 'id'")
+        omit = m.get("omit_params") if isinstance(m, dict) else None
+        if omit is not None and not (isinstance(omit, list) and set(map(str, omit)) <= set(OMITTABLE)):
+            raise ValueError(f"omit_params must be a list of some of {', '.join(OMITTABLE)}")
     validate_extra_headers(cfg.config.get("extra_headers"))
     ref = str(cfg.config.get("api_key_ref", ""))
     if not is_valid_secret_ref(ref):
@@ -173,6 +186,7 @@ class ProviderRegistry:
     def __init__(self, db: Database, *, worker_pool_factory: Callable[[ProviderConfig], Provider] | None = None,
                  circuit_threshold: int = 3, circuit_cooldown_s: float = 30.0) -> None:
         self.db = db
+        self.checks = ProviderChecks(db)
         self.worker_pool_factory = worker_pool_factory
         self._providers: dict[str, Provider] = {}
         self._sigs: dict[str, str] = {}
@@ -309,7 +323,8 @@ class ProviderRegistry:
             hs = HealthStatus(ok=False, detail=f"health check failed: {type(exc).__name__}")
         a.healthy, a.detail, a.latency_ms, a.last_check = hs.ok, hs.detail, hs.latency_ms, time.time()
         if hs.models:
-            a.models = [m.to_dict() for m in hs.models][:200]
+            found = [m for m in hs.models if m.free] if p.cfg.config.get("free_only") else hs.models
+            a.models = [m.to_dict() for m in found][:MODELS_SHOWN]
         if hs.ok:
             a.consecutive_failures = 0
             a.circuit_open_until = 0.0
@@ -342,20 +357,30 @@ class ProviderRegistry:
                 await p.aclose()
         self._providers.clear()
 
-    def record_result(self, provider_id: str, ok: bool, *, error: ProviderError | None = None,
-                      latency_ms: float = 0.0, usage: dict[str, Any] | None = None) -> None:
+    def record_result(self, provider_id: str, ok: bool, *, error: ProviderError | None = None, latency_ms: float = 0.0,
+                      usage: dict[str, Any] | None = None, model: str = "", subject: str = "chat") -> None:
+        """``model``: which one was asked, if it is certain that a real one answered. ``subject``: chat or embeddings."""
         a = self.avail(provider_id)
         if ok:
             a.consecutive_failures = 0
-            a.circuit_open_until = 0.0
-            a.healthy = True
-        elif error is not None and error.code not in (ErrorCode.CANCELLED, ErrorCode.BAD_REQUEST,
-                                                      ErrorCode.CONTEXT_LENGTH, ErrorCode.POLICY):
-            a.consecutive_failures += 1
-            a.last_error = f"{error.code.value}: {error.message[:200]}"
-            if a.consecutive_failures >= self.circuit_threshold:
-                a.circuit_open_until = time.time() + self.circuit_cooldown_s
-                a.healthy = False
+            a.circuit_open_until = a.limited_until = 0.0
+            a.healthy, a.quota = True, False
+            a.last_error = a.last_error_code = ""
+        elif error is not None and error.code != ErrorCode.CANCELLED:
+            a.last_error, a.last_error_code, a.last_error_at = f"{error.code.value}: {error.message[:200]}", error.code.value, time.time()
+            a.quota = error.code == ErrorCode.POLICY and bool(_QUOTA.search(error.message))
+            if error.code == ErrorCode.RATE_LIMITED:
+                a.limited_until = time.time() + (error.retry_after_s if error.retry_after_s is not None else LIMITED_FOR_S)
+            if error.code not in (ErrorCode.BAD_REQUEST, ErrorCode.CONTEXT_LENGTH, ErrorCode.POLICY):
+                a.consecutive_failures += 1
+                if a.consecutive_failures >= self.circuit_threshold:
+                    a.circuit_open_until = time.time() + self.circuit_cooldown_s
+                    a.healthy = False
+        if model and (ok or error is not None) and (cfg := self.get_config(provider_id)):
+            try:
+                self.checks.note_use(cfg, model, subject, None if ok else error)
+            except sqlite3.Error as exc:
+                log.warning("the result of provider %s could not be noted: %s", provider_id, exc)
         day = datetime.now(UTC).strftime("%Y-%m-%d")
         usage = clean_usage(usage)
         try:
@@ -372,13 +397,24 @@ class ProviderRegistry:
         except sqlite3.Error as exc:  # statistics: no reason to lose the answer that they are about
             log.warning("the usage of provider %s could not be stored: %s", provider_id, exc)
 
+    def describe(self, cfg: ProviderConfig, key_status: str, model: str = "") -> dict[str, Any]:
+        """Status and capabilities of a provider for ``model`` (else its default one), with the source of every statement."""
+        a, p = self.avail(cfg.id), self.get(cfg.id) if cfg.enabled else None
+        model = model or cfg.default_model
+        listed = {m.get("id") for m in a.models}
+        known = getattr(p, "_known", {})
+        found = None if cfg.kind not in NETWORK_KINDS or not (known or listed) else model in known or model in listed
+        tested = self.checks.of(cfg, model)
+        return {"status": provider_status(cfg, a, key_status, tested, found, model), "tested_models": self.checks.models(cfg),
+                "capability_report": capability_report(p, model, tested) if p else None}
+
     def usage_today(self, provider_id: str) -> dict[str, Any]:
         day = datetime.now(UTC).strftime("%Y-%m-%d")
         r = self.db.one("SELECT * FROM provider_usage WHERE provider_id = ? AND day = ?", (provider_id, day))
         return dict(r) if r else {"requests": 0, "errors": 0, "prompt_tokens": 0, "completion_tokens": 0}
 
     # -- routing -------------------------------------------------------------------
-    def eligibility(self, cfg: ProviderConfig, classification: str, policy: RoutingPolicy) -> str | None:
+    def eligibility(self, cfg: ProviderConfig, classification: str, policy: RoutingPolicy, model: str = "") -> str | None:
         """Return None if eligible, else a human-readable reason."""
         if not cfg.enabled:
             return "provider is disabled"
@@ -389,10 +425,9 @@ class ProviderRegistry:
         p = self.get(cfg.id)
         if p is None:
             return "provider unavailable"
-        caps = p.capabilities()
-        for req in policy.require:
-            if not getattr(caps, req, False):
-                return f"provider lacks capability {req!r}"
+        for need in policy.require:
+            if why := p.lacks(need, model or cfg.default_model):
+                return why
         daily = cfg.config.get("daily_request_limit")
         if daily and self.usage_today(cfg.id)["requests"] >= int(daily):
             return "daily request limit reached"
@@ -428,13 +463,13 @@ class ProviderRegistry:
             if cfg is None:
                 reasons[pid] = "not configured"
                 continue
-            reason = self.eligibility(cfg, classification, policy)
+            model = (policy.model if why == "selected" and policy.model else None) or cfg.default_model
+            reason = self.eligibility(cfg, classification, policy, model)
             if reason:
                 reasons[pid] = reason
                 continue
             p = self.get(pid)
             assert p is not None
-            model = (policy.model if why == "selected" and policy.model else None) or cfg.default_model
             candidates.append(Candidate(p, model, why))
         if not candidates:
             raise RoutingError(
@@ -482,9 +517,10 @@ class ProviderRegistry:
                     elif ev.type == "done" and info is not None:
                         info["finish_reason"] = ev.finish_reason or ""
         except ProviderError as exc:
-            self.record_result(candidate.provider.id, False, error=exc, latency_ms=(time.monotonic() - t0) * 1000)
+            self.record_result(candidate.provider.id, False, error=exc, latency_ms=(time.monotonic() - t0) * 1000, model=req.model)
             raise
-        self.record_result(candidate.provider.id, True, latency_ms=(time.monotonic() - t0) * 1000, usage=usage)
+        self.record_result(candidate.provider.id, True, latency_ms=(time.monotonic() - t0) * 1000, usage=usage,
+                           model=req.model if "".join(parts).strip() else "")
         return "".join(parts), usage
 
 

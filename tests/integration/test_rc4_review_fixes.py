@@ -250,6 +250,8 @@ async def test_ollama_is_told_the_context_window_the_prompt_was_built_for(ctx) -
     def handler(r: httpx.Request) -> httpx.Response:
         import json
 
+        if r.method == "GET":  # the list of models, which is asked for before a request
+            return httpx.Response(200, json={"models": [{"name": "m:1b"}]})
         sent.append(json.loads(r.content))
         done = {"message": {"role": "assistant", "content": "ok"}, "done": True, "done_reason": "stop"}
         return httpx.Response(200, content=json.dumps(done) + "\n")
