@@ -137,3 +137,8 @@ Status: experimental release candidate. Ordered roughly by impact. "Security" it
 
 41. Limits of installation, backup, upgrade and operation: [rc7/KNOWN_LIMITATIONS.md](rc7/KNOWN_LIMITATIONS.md). The most important ones: nothing ran on a physical machine, no real power cut was tried, and a backup on the same
     disk does not help when that disk fails.
+
+## Added by RC8
+
+42. Limits of providers, models, notebooks and embeddings: [rc8/KNOWN_LIMITATIONS.md](rc8/KNOWN_LIMITATIONS.md). The most important ones: Gemini, OpenRouter, Kaggle and Colab were never
+    contacted, no GPU or TPU was ever used, and the small models that were tried show that the parts work together, not that the answers are good.

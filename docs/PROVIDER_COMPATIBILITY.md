@@ -1,5 +1,8 @@
 # Provider compatibility
 
+> **RC8:** the present state, with what was tried for real, is in [rc8/PROVIDER_COMPATIBILITY.md](rc8/PROVIDER_COMPATIBILITY.md), and the way from an empty
+> installation to the first answer in [rc8/PROVIDER_SETUP_GUIDE.md](rc8/PROVIDER_SETUP_GUIDE.md). This page keeps the general rules.
+
 **Nothing on this page has been verified against a live service or real hardware.** The development
 environment could not reach `kaggle.com`, `research.google.com` or `colab.research.google.com`, so the
 official Kaggle and Colab documentation and terms were **not** read. Statements about those platforms
@@ -56,35 +59,11 @@ secret store or a prompt, bind the inference server to `127.0.0.1` inside the no
 client only with a pinned SHA-256, and stop at a configured session length. They contain **no keepalive,
 anti-idle or quota-avoidance code**, and none may be added.
 
-### Kaggle GPU (2× T4) — UNVERIFIED
+### Kaggle and Colab
 
-| Option | Backend | Notes |
-|---|---|---|
-| Qwen2.5-Coder-32B-Instruct (AWQ 4-bit) | vLLM, tensor parallel 2, fp16 | Weights ≈ 19 GB across 2 × 16 GB; context must be limited to fit the KV cache |
-| Qwen3-Coder-30B-A3B-Instruct (Q4 GGUF) | llama.cpp, split across both GPUs | MoE (~3B active). Secondary sources list Q4_K_M at ~17 GB (one estimate says ~23 GB) |
-| DeepSeek-Coder-V2-Lite-Instruct (Q4/Q5 GGUF) | llama.cpp | 16B MoE (~2.4B active) |
-
-T4 (compute capability 7.5) has no bfloat16; use fp16, and check that the vLLM version you pin still
-supports it. No throughput figures were found or measured.
-
-Platform limits (secondary sources, **UNVERIFIED**): a weekly GPU quota commonly reported as about 30
-hours that floats with demand (your account page is authoritative); session limits reported as 9 or 12
-hours depending on source; exhausting the quota is not billed, access simply pauses until the window
-refreshes. The templates default to an 8-hour session cap; set it below whatever the current limit is.
-
-### Kaggle TPU (v5e-8) — UNVERIFIED
-
-Serves Qwen2.5-32B-Instruct with vLLM's TPU backend (tensor parallel across 8 chips). The TPU build of
-vLLM, its package name and version must be checked and pinned before use (the template refuses to run
-until you set them). Secondary sources disagree on whether the current Kaggle TPU generation is v3-8 or
-v5e-8. TPU session limits are reported differently from GPU limits.
-
-### Google Colab — UNVERIFIED, possibly not permitted
-
-Colab's terms restrict some uses of its compute, particularly on the free tier, and may not allow using
-a notebook as a backend for another application. The project could not read the current terms. The
-template (smaller GGUF model, one GPU, llama.cpp) is provided only for plans whose terms you have
-confirmed permit it. Prefer a machine you control.
+What the notebooks run, which models fit and what was never tried: [rc8/KAGGLE_GPU.md](rc8/KAGGLE_GPU.md),
+[rc8/KAGGLE_TPU.md](rc8/KAGGLE_TPU.md) (experimental), [rc8/COLAB.md](rc8/COLAB.md). The usual way is a job that you carry by hand
+([rc8/BATCH_WORKFLOW.md](rc8/BATCH_WORKFLOW.md)); worker mode is off until you have found a rule of the platform that permits it.
 
 ### Local inference box (future laptop)
 
@@ -98,5 +77,5 @@ there as a `worker_pool`. See `workers/local/README.md` and
 1. Read the provider's current terms, acceptable-use and data-use policies; note the date.
 2. Decide which classifications it may receive; approve only those.
 3. Store the key outside the repository (`env:` or `file:` reference); never commit it.
-4. Enable it, run **Admin → Providers → Check health**, and send a `public` test prompt.
+4. Enable it, press **Admin → Providers → Test**, which sends an invented text.
 5. Record the result in `docs/TEST_RESULTS.md` under a "live" heading with the date and versions.

@@ -2,7 +2,7 @@
 """Operator-run, staged validation of one inference provider (no application server or database needed).
 
 Use this to find out whether a provider *really works* before you register it, and to close the gaps the project
-could not close itself (no live Gemini/OpenRouter/Ollama/Kaggle request has ever been made by the project).
+could not close itself (no live Gemini, OpenRouter, Kaggle or Colab request has ever been made by the project).
 
 It reports separate verdicts for network reachability, authentication, model discovery, model availability, actual
 generation, streaming, usage reporting, embeddings and, with ``--extended``, structured output, tool calls, image input and

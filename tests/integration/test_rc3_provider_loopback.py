@@ -187,7 +187,7 @@ def test_rate_limit_with_a_very_long_retry_after_fails_fast_and_says_how_long(ap
         t0 = time.monotonic()
         body = _send(client, _conv(client, "g", "gemini-example-flash"))
         elapsed = time.monotonic() - t0
-    assert body["status"] == "error" and "rate_limited" in body["error"] and "3600" in body["error"]
+    assert body["status"] == "error" and "rate limited" in body["error"] and "3600" in body["error"]
     assert elapsed < 5 and len([r for r in obs.requests if "body" in r]) == 1
 
 

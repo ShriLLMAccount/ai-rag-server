@@ -1,9 +1,12 @@
 # Handoff
 
-For the next person or agent picking this up. Last updated 2026-12-28 (RC7).
+For the next person or agent picking this up. Last updated 2026-12-29 (RC8).
 
 ## Where things stand
 
+* **RC8 (branch `claude/funny-knuth-efkleq`, version `0.1.0rc8`)** is about providers: setting them up in the browser, honest statements about what works, costs, consent,
+  real local models, notebooks by hand. It is built on the exact RC7 commit `7f52600`. Start with [rc8/CURRENT_STATE.md](rc8/CURRENT_STATE.md),
+  [rc8/HANDOFF.md](rc8/HANDOFF.md) and [rc8/RC8_READINESS_REPORT.md](rc8/RC8_READINESS_REPORT.md). Its pull request is prepared, not opened.
 * **RC7 (branch `claude/relaxed-allen-nysc12`, version `0.1.0rc7`)** is about installing, moving, repairing and running the platform, and is built on the exact RC6 commit `8ec0a6c`. Start with
   [rc7/CURRENT_STATE.md](rc7/CURRENT_STATE.md), [rc7/HANDOFF.md](rc7/HANDOFF.md) and [rc7/RC7_READINESS_REPORT.md](rc7/RC7_READINESS_REPORT.md). Its pull request is prepared, not opened.
 * **RC6 (branch `claude/practical-einstein-e6w4x2`, version `0.1.0rc6`)** makes the coding agent prove what it did, point by point, and is built on the exact RC5
@@ -18,15 +21,15 @@ For the next person or agent picking this up. Last updated 2026-12-28 (RC7).
 ## Next actions, in order
 
 1. **Owner decisions**: see the readiness report, "Decisions for the owner".
-2. **Validate one external provider** with `scripts/validate_provider.py` (Gemini or Ollama first; OpenRouter with
-   `--free-only`), then the opt-in `tests/live` tests. Record results in TEST_RESULTS.md under "live".
+2. **The owner's checklist** ([rc8/OWNER_TEST_CHECKLIST.md](rc8/OWNER_TEST_CHECKLIST.md)): a local model first, then Gemini, OpenRouter (free only) and one notebook.
+   Record results in TEST_RESULTS.md under "live".
 3. **Hardware validation** on the target laptop: first the checklist in [rc7/DEPLOYMENT_GUIDE.md](rc7/DEPLOYMENT_GUIDE.md), then [HARDWARE_VALIDATION_REQUIRED.md](HARDWARE_VALIDATION_REQUIRED.md): rebuild
    llama.cpp without `-march=native`, repeat `scripts/real_inference_smoke.py` and `scripts/bench_scale.py` there.
 4. **The coding agent with a larger model and a real project** of your own ([rc6/USER_GUIDE.md](rc6/USER_GUIDE.md)); local models that fit into 16 GB were measured, larger ones never.
 5. **Strict mode with a larger model and real documents** of your own, in a private copy of the question format
    (`tests/fixtures/grounding_eval/README.md`).
-6. **First notebook run** only after the terms are read: smallest catalogue model, `MODE = "batch"`
-   ([rc3/BATCH_WORKFLOW.md](rc3/BATCH_WORKFLOW.md)); record hardware, estimate vs reality, timings.
+6. **First notebook run** only after the terms are read: smallest catalogue model, job by hand
+   ([rc8/BATCH_WORKFLOW.md](rc8/BATCH_WORKFLOW.md)); record hardware, estimate vs reality, timings.
 7. Engineering follow-ups: the last section of the RC6 report; sharded GGUF download in the notebooks; `retrieval.min_vector_score` per embedding model;
    keyword statistics per project; Monaco behind a flag.
 

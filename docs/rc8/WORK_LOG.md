@@ -134,3 +134,13 @@ the same kind of tool that wrote the code, not external ones. Every finding was 
 * Tests: `test_rc8_review_interface.py` (24) and 12 more steps in `provider_walk.cjs`.
 * Full run of the state after part 2 on Python 3.13: 2952 tests, 2933 passed, 18 skipped or expected to fail, 1 failed: a start with a database
   of version 3 looked for a column that only the migration adds. Corrected (nothing to settle in an empty index).
+* Full run of the state after part 3 on Python 3.13: 2952 tests, 2933 passed, 18 skipped or expected to fail, 1 failed: an older test
+  looked for the internal name `rate_limited` in an error text that now says "rate limited" in words. The test was brought up to date; what it
+  checks (it fails at once and says how long to wait) is unchanged.
+
+## 2026-12-29 — documents, version, real servers again
+
+* The tests with real servers were repeated on the corrected state: 10 passed, 3 skipped (two need an outside service, one a key at the local
+  server). Results: [INTEGRATION_TEST_REPORT.md](INTEGRATION_TEST_REPORT.md).
+* The new browser steps were run against the reviewed commit `fb3c3c5`: most fail there, some only because an earlier one had failed.
+* Written: security review, known limits, integration report, compatibility matrix. Version `0.1.0rc8`.
