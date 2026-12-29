@@ -346,6 +346,8 @@ class _ToolCalls:
         out = []
         for _, p in sorted(self.parts.items()):
             raw = "".join(p["arguments"])
+            if not p["name"] and not raw.strip():
+                continue   # an empty piece is no call
             try:
                 args = load_json(raw or "{}")
             except ValueError:

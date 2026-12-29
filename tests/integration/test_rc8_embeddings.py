@@ -257,6 +257,7 @@ def test_a_project_that_was_embedded_before_the_upgrade_stays_agreed_for_that_em
     for stmt in _split_statements(script):
         db.execute(stmt)
     assert db.scalar("SELECT embedding_consent FROM index_state") == "earlier"
+    world.ctx.retrieval.settle_consent()  # as at the first start of the new version
     write_docs(world.c, pid, {"d.md": "delta"})
     assert world.search(pid)["info"]["vector"] is True
     assert world.index(pid)["embedding"]["waiting"] == 0 and db.scalar("SELECT embedding_consent FROM index_state") != "earlier"

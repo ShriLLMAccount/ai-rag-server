@@ -161,6 +161,7 @@ def build_context(settings: Settings) -> AppContext:
 
     retrieval = RetrievalService(db, settings.retrieval, settings.uploads_dir, settings.workspaces_dir)
     retrieval.embedder = embedding.build(embedding.chosen(db) or embedding.configured(settings.retrieval), providers, settings.retrieval)
+    retrieval.settle_consent()
 
     generations = GenerationRegistry()
     chat = ChatService(db, providers, retrieval, generations, settings.uploads_dir,

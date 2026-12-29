@@ -533,10 +533,12 @@ class SearchBody(BaseModel):
 
 
 @router.post("/projects/{project_id}/index")
-async def index_project(project_id: str, request: Request, force: bool = False,
+async def index_project(project_id: str, request: Request, force: bool = False, retry_refused: bool = False,
                         agree: str = Query(default="", max_length=64), user: User = Depends(current_user)) -> dict:
     """``agree``: the value of ``embedding.consent`` that the caller has shown to the owner. It allows the text of this project to
     be sent to that embedding model at that address. Without it, documents are indexed for keyword search only.
+
+    ``force``: build everything again. ``retry_refused``: try the documents again that the embedding model did not take.
 
     A failing embedder does not fail the run: ``embedding.error`` says what happened, and the next run goes on from there."""
     ctx = get_ctx(request)
@@ -546,10 +548,20 @@ async def index_project(project_id: str, request: Request, force: bool = False,
             ctx.retrieval.agree(project_id, agree)
         except ConsentError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
-        st = ctx.retrieval.embedding_status(project_id)
+        st = ctx.retrieval.embedding_status(project_id, rebuild=force)
         audit(ctx.db, user.id, "embedding_agreed", "project", project_id, provider=st.get("provider"), host=st.get("host"),
               model=st.get("model"), documents=st["waiting"], characters=st["waiting_characters"])
-    return await (ctx.retrieval.reindex(project_id) if force else ctx.retrieval.index_project(project_id))
+    return await (ctx.retrieval.reindex(project_id) if force else ctx.retrieval.index_project(project_id, retry_refused=retry_refused))
+
+
+@router.delete("/projects/{project_id}/index/consent")
+def withdraw_consent(project_id: str, request: Request, user: User = Depends(current_user)) -> dict:
+    """From now on nothing of this project is sent to the embedding model. What was sent before cannot be called back."""
+    ctx = get_ctx(request)
+    owned_project(ctx, user.id, project_id)
+    ctx.retrieval.withdraw(project_id)
+    audit(ctx.db, user.id, "embedding_withdrawn", "project", project_id)
+    return ctx.retrieval.embedding_status(project_id)
 
 
 @router.get("/projects/{project_id}/index")

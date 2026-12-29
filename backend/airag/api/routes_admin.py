@@ -191,6 +191,7 @@ async def put_embedding(body: EmbeddingBody, request: Request, user: User = Depe
             raise HTTPException(status_code=409, detail=f"Nothing was changed, because the model could not be used: {test['error']}")
     embedding.store(ctx.db, choice)
     ctx.retrieval.embedder = new
+    ctx.retrieval.settle_consent()
     audit(ctx.db, user.id, "embedding_changed", "provider", choice.provider, kind=choice.kind, model=choice.model)
     return _embedding_view(ctx)
 
@@ -201,5 +202,6 @@ def reset_embedding(request: Request, user: User = Depends(admin_user)) -> dict[
     ctx = get_ctx(request)
     embedding.store(ctx.db, None)
     ctx.retrieval.embedder = embedding.build(embedding.configured(ctx.settings.retrieval), ctx.providers, ctx.settings.retrieval)
+    ctx.retrieval.settle_consent()
     audit(ctx.db, user.id, "embedding_changed", "provider", "", kind="configuration file", model="")
     return _embedding_view(ctx)

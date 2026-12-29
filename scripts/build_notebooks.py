@@ -165,11 +165,14 @@ PLACES = {   # a session is a machine of its own, so its /tmp is not shared with
 }
 
 UPLOAD = {
-    "kaggle": """    print("There is no job file. For a job of yours: 'Add Input', upload it as a PRIVATE dataset, and run this cell again.")
+    "kaggle": """    print("There is no job to run. For a job of yours: 'Add Input', upload it as a PRIVATE dataset, and run this cell again.")
 """,
-    "colab": """    print("There is no job file yet. Choose the one that you downloaded from AIRAG, or cancel for a first try without one.")
+    "colab": """    print("There is no job to run yet. Choose the file that you downloaded from AIRAG, or cancel for a first try without one.")
     from google.colab import files
-    files.upload()
+    names = files.upload()
+    jobs = open_jobs(JOB_FOLDERS, RESULTS_FOLDER)
+    if names and not jobs:
+        raise SystemExit("None of the files that you chose is a job that can be run. Download the job file from AIRAG again.")
 """,
 }
 
@@ -178,20 +181,12 @@ def check_cell(platform: str) -> str:
     folders, out, tmp = PLACES[platform]
     return f"""
 # Step 3 - CHECK: the job files, the hardware, and whether the model fits. Nothing is downloaded or started here.
-import os
 {NEEDS_HELPERS}SESSION = None
 stop_server(globals().get("SERVER"))               # an earlier one would occupy the memory that is measured now
 JOB_FOLDERS, RESULTS_FOLDER, WORK_FOLDER, URL = {folders}, "{out}", "{tmp}", "http://127.0.0.1:8000/v1"
-if SETTINGS["mode"] == "batch" and not find_jobs(*JOB_FOLDERS):
-{UPLOAD[platform]}found = []
-for p in find_jobs(*JOB_FOLDERS) if SETTINGS["mode"] == "batch" else []:
-    try:
-        job = load_job(p)                          # refuses an expired, edited or foreign file
-    except BatchJobError as exc:
-        print("NOT USABLE:", os.path.basename(p), "-", exc)
-        continue
-    print("job", describe(job))
-    found.append((requested_model(job), tokens_needed(job)))
+jobs = open_jobs(JOB_FOLDERS, RESULTS_FOLDER) if SETTINGS["mode"] == "batch" else []
+if SETTINGS["mode"] == "batch" and not jobs:
+{UPLOAD[platform]}found = [(requested_model(job), tokens_needed(job)) for job in jobs]
 print("jobs to run:", len(found) or "none; the model will be tried out with a short prompt")
 SESSION = plan(SETTINGS, detect_hardware(), found)
 print("checked. Go on with Step 4.")
@@ -229,37 +224,33 @@ SERVER = start_server(SESSION, PROGRAM, MODEL_PATH, WORK_FOLDER + "/server.log",
 
 
 def batch_cell(platform: str) -> str:
-    more = """if "RESULTS" in globals() and not [p for p in find_jobs(*JOB_FOLDERS) if not already(p)]:
+    more = """if "RESULTS" in globals() and not open_jobs(JOB_FOLDERS, RESULTS_FOLDER, log=lambda line: None):
     from google.colab import files
     print("No job is waiting. Choose the next job file, or cancel.")
     files.upload()
 """ if platform == "colab" else ""
-    get = """for r in RESULTS:
-    if r["state"] == "done":
+    get = """OFFERED = globals().get("OFFERED") or set()        # also what was done before this cell was interrupted
+for r in RESULTS:
+    if r["result"] and r["result"] not in OFFERED:
         from google.colab import files
         files.download(r["result"])
-print("Import each result file in AIRAG, where you downloaded its job file.")
-""" if platform == "colab" else """print("Download the .result.json files from the Output panel (/kaggle/working) and import each in AIRAG, where you downloaded its job file.")
+        OFFERED.add(r["result"])
+if RESULTS:
+    print("Import each result file in AIRAG, where you downloaded its job file.")
+""" if platform == "colab" else """if RESULTS:
+    print("Download the .result.json files from the Output panel (/kaggle/working) and import each in AIRAG, where you downloaded its job file.")
 """
     return """
 # Step 7 - RUN THE JOBS: one result file for each. Run this cell again for more jobs; what is done is not done twice.
-import os
 """ + needs("server") + """if SETTINGS["mode"] != "batch":
     raise SystemExit("MODE is not 'batch'. Go on with Step 8.")
 if SERVER.poll() is not None:
     raise SystemExit("The inference server has stopped. Run Step 6 again. The end of its log:\\n" + tail(WORK_FOLDER + "/server.log"))
 
-def already(path):
-    try:
-        job = load_job(path)
-        return has_result(f"{RESULTS_FOLDER}/{job['job_id']}.result.json", job)
-    except BatchJobError:
-        return True                                # nothing to run in it
-
-""" + more + """RESULTS = run_jobs(find_jobs(*JOB_FOLDERS), RESULTS_FOLDER, URL, model="airag-model", ran=SESSION.spec.key,
+""" + more + """RESULTS = run_jobs(find_jobs(*JOB_FOLDERS), RESULTS_FOLDER, URL, model="airag-model", ran=SESSION.ran,
                    time_left=SESSION.left_s, refuses=SESSION.refuses)
 if not RESULTS:
-    raise SystemExit("There is no job, so the first try ends here, and everything worked. With a job file, run this cell again.")
+    print("There is no job, so the first try ends here, and everything worked. With a job file, run this cell again. Then Step 9.")
 """ + get
 
 

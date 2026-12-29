@@ -332,10 +332,10 @@ def test_without_the_terms_nothing_else_runs(name: str, session: Any) -> None:
 def test_a_first_try_needs_no_job_and_no_setting(name: str, session: Any, capsys: Any) -> None:
     n = session(name)
     n.start()
-    refused("SystemExit", "first try ends here, and everything worked", n.run, "7")
+    n.run("7")
     n.run("9")
     out = capsys.readouterr().out
-    assert "it works: {'text': 'one two three'" in out and "there is no GPU" in out
+    assert "first try ends here, and everything worked" in out and "it works: {'text': 'one two three'" in out and "there is no GPU" in out
     assert n.ns["SERVER"] is None
     report = json.loads((n.out / "airag-notebook-report.json").read_text())
     assert report["facts"]["model"] == "smollm2-1.7b-q4" and report["jobs"] == []

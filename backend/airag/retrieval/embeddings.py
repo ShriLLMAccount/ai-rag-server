@@ -24,13 +24,14 @@ import json
 import math
 import re
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import TYPE_CHECKING, Protocol
 from urllib.parse import urlsplit
 
 import numpy as np
 
 from .. import privacy
+from ..aio import wait_for
 from ..providers.base import ErrorCode, ProviderConfig, ProviderError
 
 if TYPE_CHECKING:
@@ -106,14 +107,16 @@ class EmbeddingProfile:
     max_chars: int = 6000
     index_format: int = INDEX_FORMAT
     semantic: bool = True
+    settings: str = ""          # settings of the provider that change its vectors
 
     def fingerprint(self) -> str:
         raw = json.dumps([self.provider, self.model, self.revision, self.expected_dim, self.normalization,
-                          self.doc_prefix, self.query_prefix, self.max_chars, self.index_format], ensure_ascii=True)
+                          self.doc_prefix, self.query_prefix, self.max_chars, self.index_format,
+                          *([self.settings] if self.settings else [])], ensure_ascii=True)
         return hashlib.sha256(raw.encode()).hexdigest()[:12]
 
     def key(self) -> str:
-        return f"emb:{self.provider}:{self.model}:{self.fingerprint()}"[:200]
+        return f"{f'emb:{self.provider}:{self.model}'[:187]}:{self.fingerprint()}"
 
     def describe(self) -> dict[str, object]:
         d: dict[str, object] = dict(asdict(self))
@@ -159,8 +162,10 @@ def validate_vectors(vectors: list[list[float]], expected: int, dim_hint: int, p
                             provider_id=provider_id)
     dim = dims.pop()
     for v in vectors:
-        if not all(math.isfinite(x) for x in v):
+        if not all(abs(x) < 3e38 for x in v):  # they are stored with 32 bits; false for "not a number" as well
             raise ProviderError(ErrorCode.INTERNAL, "the embedder returned non-finite numbers", provider_id=provider_id)
+    if not any(any(v) for v in vectors):
+        raise ProviderError(ErrorCode.INTERNAL, "the embedder returned only zeros", provider_id=provider_id)
     if expected and dim != expected:
         raise ProviderError(ErrorCode.INTERNAL, f"the embedder returned {dim} dimensions but {expected} were"
                             " declared (retrieval.embedding_dim); refusing to store incompatible vectors",
@@ -171,12 +176,18 @@ def validate_vectors(vectors: list[list[float]], expected: int, dim_hint: int, p
     return dim
 
 
+# A question waits this long for its vector. Then keyword search answers alone: it is there at once.
+QUESTION_TIMEOUT_S = 10.0
+
+
 class ProviderEmbedder:
     """Embeddings via a registered provider, evaluated against the *current* provider configuration.
 
     The provider and its approvals are looked up in the registry on every use, so revoking an approval,
     disabling or deleting the provider stops text from being sent immediately (no restart needed).
     """
+
+    batch = 32  # texts per request; whoever embeds more asks before each batch whether they may still be sent
 
     def __init__(self, registry: ProviderRegistry, provider_id: str, model: str, dim: int = 0, *,
                  revision: str = "", doc_prefix: str = "", query_prefix: str = "", max_chars: int = 6000) -> None:
@@ -186,12 +197,17 @@ class ProviderEmbedder:
         self.dim = dim
         self._base = EmbeddingProfile(provider=provider_id, model=model, revision=revision, expected_dim=dim,
                                       doc_prefix=doc_prefix, query_prefix=query_prefix, max_chars=max_chars)
-        self.key = self._base.key()
         self.semantic = True
 
     @property
     def profile(self) -> EmbeddingProfile:
-        return EmbeddingProfile(**{**asdict(self._base), "dim": self.dim})
+        cfg = self.registry.get_config(self.provider_id)
+        more = {k: cfg.config[k] for k in ("embedding_dimensions", "embedding_task_type") if cfg.config.get(k)} if cfg else {}
+        return replace(self._base, dim=self.dim, settings=json.dumps(more, sort_keys=True) if more else "")
+
+    @property
+    def key(self) -> str:
+        return self.profile.key()
 
     def _config(self) -> ProviderConfig | None:
         cfg = self.registry.get_config(self.provider_id)
@@ -220,17 +236,17 @@ class ProviderEmbedder:
                                     latency_ms=(time.monotonic() - started) * 1000)
 
     async def _embed(self, texts: list[str], prefix: str) -> list[list[float]]:
-        cfg = self._config()
-        provider = self.registry.get(self.provider_id) if cfg else None
-        if cfg is None or provider is None:
-            raise ProviderError(ErrorCode.UNAVAILABLE, "embedding provider is missing or disabled",
-                                provider_id=self.provider_id)
         limit = self._base.max_chars
         prepared = [prefix + t[:limit] for t in texts]
         out: list[list[float]] = []
         dim = 0  # one answer, one size; whether it is the size of the stored vectors is checked where they are stored
-        for i in range(0, len(prepared), 32):
-            part = prepared[i:i + 32]
+        for i in range(0, len(prepared), self.batch):
+            part = prepared[i:i + self.batch]
+            cfg = self._config()
+            provider = self.registry.get(self.provider_id) if cfg else None
+            if cfg is None or provider is None:
+                raise ProviderError(ErrorCode.UNAVAILABLE, "embedding provider is missing or disabled",
+                                    provider_id=self.provider_id)
             daily = cfg.config.get("daily_request_limit")
             if daily and self.registry.usage_today(cfg.id)["requests"] >= int(daily):
                 raise ProviderError(ErrorCode.RATE_LIMITED, "the daily request limit set for this provider is reached",
@@ -257,10 +273,17 @@ class ProviderEmbedder:
         """Query-side embedding (the query prefix, if any, is applied).
 
         A question must not wait for a computer that has just failed several times: keyword search answers at once."""
-        if self.registry.avail(self.provider_id).circuit_open_until > time.time():
+        a = self.registry.avail(self.provider_id)
+        if max(a.circuit_open_until, a.embeddings_open_until) > time.time():
             raise ProviderError(ErrorCode.UNAVAILABLE, "it failed several times in a row and is tried again in a moment",
                                 provider_id=self.provider_id)
-        return (await self._embed([text], self._base.query_prefix))[0]
+        t0 = time.monotonic()
+        try:
+            return (await wait_for(self._embed([text], self._base.query_prefix), timeout=QUESTION_TIMEOUT_S))[0]
+        except TimeoutError:
+            slow = ProviderError(ErrorCode.TIMEOUT, f"no vector for the question within {QUESTION_TIMEOUT_S:.0f} s", provider_id=self.provider_id)
+            self._note(t0, slow)
+            raise slow from None
 
 
 def to_blob(vec: list[float]) -> bytes:

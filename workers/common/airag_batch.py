@@ -90,10 +90,39 @@ def load_job(path: str, *, now: float | None = None) -> dict[str, Any]:
     return job
 
 
+def _is_job(path: str) -> bool:
+    if re.search(r"\.job[^/]*\.json$", path):
+        return True
+    try:
+        with open(path, "rb") as fh:
+            return b'"' + JOB_FORMAT.encode() + b'"' in fh.read(1 << 16)
+    except OSError:
+        return False
+
+
 def find_jobs(*folders: str) -> list[str]:
-    """Paths of the job files in these folders (``folder/**``: and below), oldest first. Browsers may have renamed them."""
-    found = {os.path.realpath(p) for f in folders for p in glob.glob(os.path.join(f, "*.job*.json"), recursive=True)}
+    """Paths of the job files in these folders (``folder/**``: and below), oldest first. A file that a browser or a person has
+    renamed is known by what is in it."""
+    found = {os.path.realpath(p) for f in folders for p in glob.glob(os.path.join(f, "*.json"), recursive=True) if _is_job(p)}
     return sorted(found, key=os.path.getmtime)
+
+
+def open_jobs(folders: Iterable[str], results: str, log: Callable[[str], None] = print) -> list[dict[str, Any]]:
+    """The jobs that are still to be run. Says of every file why it is one, or not."""
+    found = []
+    for path in find_jobs(*folders):
+        try:
+            job = load_job(path)   # refuses an expired, edited or foreign file
+        except BatchJobError as exc:
+            log(f"NOT USABLE: {os.path.basename(path)} - {exc}")
+            continue
+        out = os.path.join(results, f"{job['job_id']}.result.json")
+        if has_result(out, job):
+            log(f"done: {job['job_id']}. To run it again, delete {out}")
+            continue
+        log(f"job {describe(job)}")
+        found.append(job)
+    return found
 
 
 def requested_model(job: dict[str, Any]) -> str:
@@ -105,8 +134,11 @@ def output_limit(job: dict[str, Any]) -> int:
 
 
 def tokens_needed(job: dict[str, Any]) -> int:
-    """A cautious guess of the context that the job needs: prompt (about 3 characters per token) and answer."""
-    return len(json.dumps(job["input"]["messages"], ensure_ascii=False)) // 3 + output_limit(job)
+    """A cautious guess of the context that the job needs: prompt (about 3 characters per token, but one for each character of
+    Chinese, Japanese or Korean) and answer."""
+    said = json.dumps(job["input"]["messages"], ensure_ascii=False)
+    single = sum(c > "\u2e7f" for c in said)
+    return single + (len(said) - single) // 3 + output_limit(job)
 
 
 def describe(job: dict[str, Any]) -> str:
@@ -125,7 +157,7 @@ def _whole(text: str) -> str:
 def read_answer(lines: Iterable[bytes], *, deadline: float = float("inf")) -> dict[str, Any]:
     """Read the event stream of an OpenAI-compatible server to its end. Raises ``BrokenOff`` if the end never comes and
     ``BatchJobError`` for anything that cannot be read, because a gap in an answer is not visible later."""
-    text, finish, usage, ended, thought = "", "", {}, False, False
+    text, finish, usage, ended, thought, model = "", "", {}, False, False, ""
     try:
         for raw in lines:
             if time.monotonic() > deadline:
@@ -148,6 +180,7 @@ def read_answer(lines: Iterable[bytes], *, deadline: float = float("inf")) -> di
                 if chunk.get("usage"):
                     usage = {k: int(v) for k, v in chunk["usage"].items()
                              if k in ("prompt_tokens", "completion_tokens", "total_tokens") and isinstance(v, int)}
+                model = model or str(chunk.get("model") or "")
                 for ch in (chunk.get("choices") or [])[:1]:
                     delta = ch.get("delta") or {}
                     text += delta.get("content") or ""
@@ -166,12 +199,13 @@ def read_answer(lines: Iterable[bytes], *, deadline: float = float("inf")) -> di
     if not text.strip():
         raise BatchJobError("the model used its whole output limit for thinking; export the job again with a higher limit"
                             if thought and finish == "length" else "the inference server returned no answer")
-    return {"text": _whole(text), "finish_reason": finish or "stop", "usage": usage}
+    return {"text": _whole(text), "finish_reason": finish or "stop", "usage": usage, "model": model}
 
 
 def run_job(job: dict[str, Any], inference_url: str, *, api_key: str = "", model: str | None = None,
             timeout_s: float = 3600.0, ran: str = "") -> dict[str, Any]:
-    """``model`` is the name that the inference server knows; ``ran`` says which model that is, if the name does not."""
+    """``model`` is the name that the inference server knows; ``ran`` says which model that is, if the name does not. Without it,
+    the result names what the server says: one that knows a single model answers whatever name it is asked for."""
     params = dict((job["model"] or {}).get("params") or {})
     body: dict[str, Any] = {"model": model or requested_model(job), "messages": job["input"]["messages"],
                             "stream": True, "stream_options": {"include_usage": True},
@@ -199,7 +233,7 @@ def run_job(job: dict[str, Any], inference_url: str, *, api_key: str = "", model
         raise BatchJobError(f"the inference server cannot be reached ({exc})") from exc
     usage = got.pop("usage")
     # Inside "output", so that the digest covers it: the answer and the model that wrote it belong together.
-    output = {**got, "model": (ran or body["model"])[:200]}
+    output = {**got, "model": (ran or got["model"] or body["model"])[:200]}
     return {"format": RESULT_FORMAT, "job_id": job["job_id"], "input_digest": job["input_digest"],
             "nonce": job["result_nonce"], "completed_at": time.time(), "output": output, "usage": usage,
             "worker": {"software": "airag_batch/2", "served_model": body["model"][:80],

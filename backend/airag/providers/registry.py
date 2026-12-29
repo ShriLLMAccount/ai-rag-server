@@ -65,6 +65,10 @@ class RoutingError(Exception):
         self.reasons = reasons or {}
 
 
+# The provider works; it did not take this request.
+NO_FAULT = (ErrorCode.BAD_REQUEST, ErrorCode.CONTEXT_LENGTH, ErrorCode.POLICY)
+
+
 @dataclass
 class Availability:
     healthy: bool | None = None
@@ -80,6 +84,11 @@ class Availability:
     limited_until: float = 0.0  # the provider asked for fewer requests
     quota: bool = False         # the last request was refused because of a quota or a payment
     refused: str = ""           # the last check found the key refused, or missing
+    # Embeddings fail for themselves: a search that finds no embedding model must not stop the chat with the same provider, and
+    # answers in the chat say nothing about the embedding model.
+    embeddings_failures: int = 0
+    embeddings_open_until: float = 0.0
+    error_of: str = ""          # chat | embeddings: what the last error was about
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -460,7 +469,8 @@ class ProviderRegistry:
             a = self.avail(provider_id)
             a.healthy, a.detail, a.last_check = network.status == "ok", network.detail, time.time()
             if a.healthy:
-                a.consecutive_failures, a.circuit_open_until = 0, 0.0
+                a.consecutive_failures = a.embeddings_failures = 0
+                a.circuit_open_until = a.embeddings_open_until = 0.0
         for s in steps:
             if s.name in ("generation", "embedding") and s.status == "fail" and s.data.get("code"):
                 self._failed(self.avail(provider_id), ErrorCode(s.data["code"]), s.detail.partition(": ")[2], s.data.get("retry_after_s"))
@@ -497,7 +507,8 @@ class ProviderRegistry:
         self._providers.clear()
 
     @staticmethod
-    def _failed(a: Availability, code: ErrorCode, message: str, retry_after_s: float | None = None) -> None:
+    def _failed(a: Availability, code: ErrorCode, message: str, retry_after_s: float | None = None, of: str = "chat") -> None:
+        a.error_of = of
         a.last_error, a.last_error_code, a.last_error_at = f"{code.value}: {message[:200]}", code.value, time.time()
         a.quota = code == ErrorCode.POLICY and bool(_QUOTA.search(message))
         if code == ErrorCode.RATE_LIMITED:
@@ -507,14 +518,16 @@ class ProviderRegistry:
                       usage: dict[str, Any] | None = None, model: str = "", subject: str = "chat") -> None:
         """``model``: which one was asked, if it is certain that a real one answered. ``subject``: chat or embeddings."""
         a = self.avail(provider_id)
-        if ok:
+        if subject == "embeddings":
+            self._embedded(a, None if ok else error)
+        elif ok:
             a.consecutive_failures = 0
             a.circuit_open_until = a.limited_until = 0.0
             a.healthy, a.quota = True, False
             a.last_error = a.last_error_code = a.refused = ""
         elif error is not None and error.code != ErrorCode.CANCELLED:
             self._failed(a, error.code, error.message, error.retry_after_s)
-            if error.code not in (ErrorCode.BAD_REQUEST, ErrorCode.CONTEXT_LENGTH, ErrorCode.POLICY):
+            if error.code not in NO_FAULT:
                 a.consecutive_failures += 1
                 if a.consecutive_failures >= self.circuit_threshold:
                     a.circuit_open_until = time.time() + self.circuit_cooldown_s
@@ -530,6 +543,19 @@ class ProviderRegistry:
         self._use(provider_id, requests=0 if p is not None and p.on_request is not None else 1,
                   errors=0 if ok or (error is not None and error.code == ErrorCode.CANCELLED) else 1,
                   prompt=usage.get("prompt_tokens", 0), completion=usage.get("completion_tokens", 0), ms=int(latency_ms))
+
+    def _embedded(self, a: Availability, error: ProviderError | None) -> None:
+        if error is None:
+            a.embeddings_failures, a.embeddings_open_until, a.healthy = 0, 0.0, True
+            if a.error_of == "embeddings":
+                a.last_error = a.last_error_code = a.error_of = ""
+                a.limited_until, a.quota = 0.0, False
+        elif error.code != ErrorCode.CANCELLED:
+            self._failed(a, error.code, error.message, error.retry_after_s, of="embeddings")
+            if error.code not in NO_FAULT:
+                a.embeddings_failures += 1
+                if a.embeddings_failures >= self.circuit_threshold:
+                    a.embeddings_open_until = time.time() + self.circuit_cooldown_s
 
     def _use(self, provider_id: str, *, requests: int = 0, errors: int = 0, prompt: int = 0, completion: int = 0, ms: int = 0) -> None:
         day = datetime.now(UTC).strftime("%Y-%m-%d")

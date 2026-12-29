@@ -100,6 +100,7 @@ def upsert_provider(provider_id: str, body: ProviderBody, request: Request, user
     except (ValueError, privacy.ClassificationError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     ctx.providers.forgive(cfg.id)
+    ctx.retrieval.settle_consent()  # another address is another place for the text of the projects
     audit(ctx.db, user.id, "provider_upserted", "provider", cfg.id, approved=cfg.approved_classifications,
           locality=cfg.locality, enabled=cfg.enabled)
     return _public_cfg(cfg)
@@ -110,6 +111,7 @@ def delete_provider(provider_id: str, request: Request, user: User = Depends(adm
     ctx = get_ctx(request)
     if not ctx.providers.delete(provider_id):
         raise HTTPException(status_code=404, detail="provider not found")
+    ctx.retrieval.settle_consent()
     audit(ctx.db, user.id, "provider_deleted", "provider", provider_id)
     return {"ok": True}
 

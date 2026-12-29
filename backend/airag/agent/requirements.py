@@ -124,7 +124,11 @@ _DOCS = re.compile(
     r"|\b(?:is|are|be) documented\b|\bdocs/|\.(?:md|rst)\b",
     re.I,
 )
-_A_DOCUMENT = r"(?:the |our |your )?[`\"“]?(?:readme(?:\.\w+)?|documentation|(?:docs/|[\w./-]+/)?[\w.-]+\.(?:md|rst)|docs/[\w./-]+)[`\"”]?"
+# A path is read once, from its beginning: tried from every letter of a long run, this took seconds.
+_A_DOCUMENT = (
+    r"(?:the |our |your )?[`\"“]?(?<![\w./-])(?:readme(?:\.\w{1,8})?|documentation|[\w./-]{1,200}(?:(?<=\.md)|(?<=\.rst))|docs/[\w./-]{1,200})"
+    r"[`\"”]?"
+)
 _DOCS_SAY = re.compile(
     rf"\b(?:according to|per|as (?:described|documented|stated|specified|written|defined) in|laut|gemäß|wie in) {_A_DOCUMENT}"
     rf"|{_A_DOCUMENT} (?:clearly |already )?(?:says?|states?|describes?|requires?|promises?|specif(?:y|ies)|defines?|claims?|sagt|verlangt|beschreibt)\b",

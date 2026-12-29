@@ -452,12 +452,13 @@ def cmd_reindex(args: argparse.Namespace) -> int:
         for r in rows:
             if args.send_outside and (token := ctx.retrieval.embedding_status(r["id"]).get("consent")):
                 ctx.retrieval.agree(r["id"], token)
-            res = await ctx.retrieval.index_project(r["id"], force=args.force)
+            res = await (ctx.retrieval.reindex(r["id"]) if args.force else ctx.retrieval.index_project(r["id"]))
             print(r["id"], json.dumps(res))
             if res.get("embedding", {}).get("consent"):
                 e = res["embedding"]
-                print(f"  {e['waiting']} documents ({e['waiting_characters']} characters) are found by keyword only. To embed them, their text"
-                      f" would go to {e['name']} ({e['place']}, {e['host']}). Run this again with --send-outside if that is wanted.")
+                print(f"  Documents are found by keyword only. To find them by meaning, the text of {e['waiting']} documents"
+                      f" ({e['waiting_characters']} characters) and every question would go to {e['name']} ({e['place']}, {e['host']})."
+                      " Run this again with --send-outside if that is wanted.")
 
     with _ctx(args) as ctx:
         asyncio.run(run(ctx))

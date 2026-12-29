@@ -103,3 +103,18 @@ the same kind of tool that wrote the code, not external ones. Every finding was 
 * **What is said about a provider.** A public list of models no longer proves a key; an old error ends with a successful test; nothing
   that was seen at an old address is said of a new one; models that think before they answer pass the test.
 * New: `test_rc8_review_costs.py` (36, of which 32 fail on `fb3c3c5`), `test_rc8_review_providers.py` (83, of which 74 fail there).
+
+## 2026-12-29 — internal reviews, second part: document search and notebooks
+
+* **Search and embeddings.** Consent to an embedding model outside the computer is bound to model, place and address, ends with every
+  change and can be withdrawn. A classification that is raised, an approval that is withdrawn, or a document that is deleted while an
+  index run is busy counts at once, also in the middle of a long document. A model that hangs holds a question up for 10 seconds at
+  most, and its failures do not stop the chat with the same provider. Refused documents can be tried again. `airag reindex --force`
+  no longer mixes vectors of two models.
+* **Notebooks.** A model file of one's own works, and the result names it. A job is recognised by its content, not by its file name; a
+  finished one no longer counts for the next plan, and results from before an interruption are offered. A download goes on after any
+  number of interruptions and says when the disk is full. The session limit counts from the start of the session. Another program at
+  the same port is not taken for the new server.
+* The full test run also found two defects of this version's own changes: an expression for cited documents that took seconds for hostile
+  text, and an empty piece of a tool call that was reported as a call. Both are corrected; their tests existed before.
+* New: `test_rc8_review_retrieval.py` (26, all fail on `fb3c3c5`), `test_rc8_review_notebooks.py` (18, all fail there).

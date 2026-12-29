@@ -17,13 +17,16 @@ anything is downloaded, and every number that was used is printed.
 from __future__ import annotations
 
 import contextlib
+import errno
 import glob
 import hashlib
+import http.client
 import json
 import os
 import platform
 import re
 import shutil
+import socket
 import struct
 import subprocess
 import sys
@@ -332,19 +335,20 @@ def choose_model(requested: str, hw: Hardware, ctx: int, *, devices: int | None 
             return spec, one, f"fits: {fit(one, [max(free)])[1]} (one GPU is enough)"
     if verdict != "no":
         return spec, est, f"{verdict}: {why}"
-    smaller = []
+    smaller, others = [], []   # what can be fetched without further settings, and what needs a source of one's own
     for cand in sorted(CATALOG.values(), key=lambda m: -m.weights_gib):
         if cand.key == requested or cand.weights_gib >= spec.weights_gib or cand.fmt != spec.fmt:
             continue
         if fit(estimate_memory(cand, ctx, devices=n, kv_type=kv_type, accelerator=acc), free)[0] != "no":
-            smaller.append(cand)
+            (smaller if cand.source else others).append(cand)
     if not allow_smaller or not smaller:
         best = largest_context_that_fits(spec, free, devices=n, kv_type=kv_type, accelerator=acc)
         hint = (f"or lower the context (about {best} tokens would fit), or quantise the KV cache" if best
                 else "no context length makes this model fit here: the weights alone are too large")
         raise InsufficientMemory(
             f"{spec.display} does not fit at context {ctx}: {why}. "
-            + (f"Smaller models that would fit: {', '.join(m.key for m in smaller)}; {hint}." if smaller
+            + (f"Smaller models that would fit: {', '.join(m.key for m in smaller)}"
+               + (f"; with a source of your own (HF_REPO ...): {', '.join(m.key for m in others)}" if others else "") + f"; {hint}." if smaller or others
                else f"No smaller catalogue model fits this runtime; {hint}."))
     sub = smaller[0]
     est2 = estimate_memory(sub, ctx, devices=n, kv_type=kv_type, accelerator=acc)
@@ -442,6 +446,7 @@ def choose_context(wanted: int, needs: list[int], spec: ModelSpec) -> int:
     return min(ctx, spec.max_context) if spec.max_context else ctx
 
 
+NO_INTERNET = "On Kaggle, internet access has to be switched on in the settings of the notebook"
 REGISTRY, AUTH = "https://registry-1.docker.io/v2", "https://auth.docker.io/token"
 _ACCEPT = "application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json"
 
@@ -479,8 +484,7 @@ class ModelDownload:
                     404: "it is no longer published; choose another model or give your own source (HF_REPO)"}.get(exc.code, "")
             raise RuntimeCheckError(f"the model registry answered HTTP {exc.code}{': ' + more if more else ''}") from exc
         except OSError as exc:
-            raise RuntimeCheckError(f"the model registry cannot be reached ({exc}). On Kaggle, internet access has to be switched on"
-                                    " in the settings of the notebook") from exc
+            raise RuntimeCheckError(f"the model registry cannot be reached ({exc}). {NO_INTERNET}") from exc
 
     def files(self) -> list[tuple[str, str, int]]:
         """``(name, sha256, size)`` of what the model needs."""
@@ -510,11 +514,11 @@ class ModelDownload:
         if os.path.exists(path):
             verify_file(path, digest)
             return path
-        t0, said = time.monotonic(), 0.0
-        for attempt in range(4):
-            done = os.path.getsize(part) if os.path.exists(part) else 0
-            if done >= size:
-                break
+        t0, said, attempt = time.monotonic(), 0.0, 0
+        while (done := os.path.getsize(part) if os.path.exists(part) else 0) < size:
+            if attempt >= 4:
+                raise RuntimeCheckError(f"the download broke off again and again at {done / GIB:.2f} of {size / GIB:.2f} GiB. Run this cell"
+                                        " again: it goes on from there")
             try:
                 with self._get(f"blobs/{digest}", **({"Range": f"bytes={done}-"} if done else {})) as r, \
                         open(part, "ab" if r.status == 206 else "wb") as fh:
@@ -523,9 +527,13 @@ class ModelDownload:
                         if time.monotonic() - said > 15:
                             said = time.monotonic()
                             self.log(f"  {os.path.basename(path)}: {fh.tell() / GIB:.1f} of {size / GIB:.1f} GiB")
-            except OSError as exc:
+            except (OSError, http.client.HTTPException) as exc:
+                if getattr(exc, "errno", None) in (errno.ENOSPC, errno.EDQUOT):
+                    raise RuntimeCheckError("the disk of this session is full. Delete files that you do not need, or choose a smaller"
+                                            " model; the part that has arrived is kept") from exc
                 self.log(f"  connection lost ({type(exc).__name__}); trying again")
                 time.sleep(2 ** attempt)
+            attempt = 0 if os.path.exists(part) and os.path.getsize(part) > done + size // 100 else attempt + 1
         verify_file(part, digest)
         os.replace(part, path)
         self.log(f"  {os.path.basename(path)}: {size / GIB:.2f} GiB in {time.monotonic() - t0:.0f} s, checksum right")
@@ -567,7 +575,17 @@ LLAMA_SOURCE = ("https://files.pythonhosted.org/packages/6c/50/e3eba8a25c3927659
 def build_llama_server(folder: str, hw: Hardware, *, reuse: str = "", log: Callable[[str], None] = print) -> str:
     """Compile llama.cpp's server from one pinned source package, with CUDA if there is a GPU. Returns the program's path."""
     if reuse:
-        subprocess.run([reuse, "--version"], check=True, capture_output=True, timeout=60)
+        if not os.path.isfile(reuse):
+            raise RuntimeCheckError(f"LLAMA_SERVER: there is no file {reuse}. Leave it empty to compile the program")
+        if not os.access(reuse, os.X_OK):   # attached data is read-only and has lost the permission to run
+            os.makedirs(folder, exist_ok=True)
+            reuse = shutil.copy(reuse, os.path.join(folder, "llama-server"))
+            os.chmod(reuse, 0o700)
+        try:
+            subprocess.run([reuse, "--version"], check=True, capture_output=True, timeout=60)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise RuntimeCheckError(f"LLAMA_SERVER: the program does not run here ({exc}). It may have been compiled for another kind of"
+                                    " session. Leave LLAMA_SERVER empty to compile it") from exc
         return reuse
     program = os.path.join(folder, "build", "bin", "llama-server")
     if os.path.exists(program):
@@ -578,8 +596,11 @@ def build_llama_server(folder: str, hw: Hardware, *, reuse: str = "", log: Calla
     url, digest = LLAMA_SOURCE
     archive = os.path.join(folder, "source.tar.gz")
     if not os.path.exists(archive):
-        with urllib.request.urlopen(url, timeout=120) as r, open(archive + ".part", "wb") as fh:
-            shutil.copyfileobj(r, fh)
+        try:
+            with urllib.request.urlopen(url, timeout=120) as r, open(archive + ".part", "wb") as fh:
+                shutil.copyfileobj(r, fh)
+        except OSError as exc:
+            raise RuntimeCheckError(f"the source of the inference server cannot be fetched ({exc}). {NO_INTERNET}") from exc
         os.replace(archive + ".part", archive)
     verify_file(archive, digest)
     with tarfile.open(archive) as tar:
@@ -703,6 +724,10 @@ def stop_server(proc: Any) -> None:
 # ---------------------------------------------------------------------------------------------------------------
 # What was done so far: cells can be skipped or run in any order
 # ---------------------------------------------------------------------------------------------------------------
+# When this session began. A second run of the cell in the same session keeps the time of the first.
+BEGAN: float = globals().get("BEGAN") or time.monotonic()
+
+
 class OutOfOrder(RuntimeError):
     """A cell was run before the ones it depends on. Nothing was done."""
 
@@ -735,7 +760,12 @@ class Session:
         self.facts |= facts
 
     def left_s(self) -> float:
-        return float(self.settings["max_session_hours"]) * 3600 - (time.monotonic() - self.started)
+        return float(self.settings["max_session_hours"]) * 3600 - (time.monotonic() - BEGAN)
+
+    @property
+    def ran(self) -> str:
+        """The model that a result names. A file of your own choice is named as such, whatever MODEL says."""
+        return f"{self.settings['hf_repo']}/{self.settings['hf_file']}" if self.settings["hf_repo"] else self.spec.key
 
     def refuses(self, asks_for: str, tokens: int) -> str:
         """Why a job cannot be run with the model that was started, or nothing."""
@@ -743,6 +773,9 @@ class Session:
         if known != self.spec.key and not self.settings["allow_other_model"]:
             return (f"it asks for the model {asks_for!r}, and this session runs {self.spec.key!r}. Set MODEL to the right one, or"
                     " ALLOW_OTHER_MODEL = True (the result then says which model it was)")
+        if self.spec.max_context and tokens > self.spec.max_context:
+            return (f"it needs about {tokens} tokens, and {self.spec.display} was made for at most {self.spec.max_context}. Choose another"
+                    " MODEL, or export the job again with fewer documents or a shorter answer")
         if tokens > self.ctx:
             return f"it needs about {tokens} tokens, and the server was started with {self.ctx}. Set CTX and run Step 3 again"
         return ""
@@ -786,7 +819,7 @@ def plan(settings: dict[str, Any], hw: Hardware, jobs: list[tuple[str, int]], lo
         raise RuntimeCheckError(f"there is no built-in source for {key}. Set HF_REPO, HF_FILE, HF_REVISION and HF_SHA256, or choose one"
                                 " of: " + ", ".join(m.key for m in CATALOG.values() if m.fmt == fmt and m.source))
     ctx = choose_context(settings["ctx"], [t for _, t in jobs], CATALOG[key])
-    spec, est, verdict = choose_model(key, hw, ctx, kv_type=settings["kv_type"], allow_smaller=settings["allow_smaller"],
+    spec, est, verdict = choose_model(key, hw, ctx, kv_type=settings["kv_type"], allow_smaller=settings["allow_smaller"] and not settings["hf_repo"],
                                       allow_cpu=settings["allow_cpu"])
     log(f"model: {spec.display} ({spec.quant}; {spec.total_params_b}B parameters in all"
         + (f", {spec.active_params_b}B work on one token" if spec.active_params_b else "") + f"; licence {spec.licence})")
@@ -814,6 +847,7 @@ def get_model(session: Session, folder: str, log: Callable[[str], None] = print)
     if st["hf_repo"]:
         if spec.fmt == "hf":
             raise RuntimeCheckError("a source of your own is possible for GGUF files only")
+        os.makedirs(folder, exist_ok=True)
         check_disk(folder, spec.weights_gib * GIB)
         files = [own_source(st["hf_repo"], st["hf_file"], st["hf_revision"], st["hf_sha256"], folder)]
     elif spec.source:
@@ -847,12 +881,17 @@ def start_server(session: Session, program: str, model: str, log_path: str, *, u
     cmd = server_command(program, model, session.spec, session.hw, session.ctx, devices=session.est.devices,
                          kv_type=session.settings["kv_type"], name=name, port=urllib.parse.urlsplit(url).port or 8000)
     t0 = time.monotonic()
+    with contextlib.suppress(OSError), socket.create_connection(("127.0.0.1", urllib.parse.urlsplit(url).port or 8000), timeout=2):
+        raise RuntimeCheckError(f"another program already answers at {url}. Restart the session, and begin with Step 1")
     with open(log_path, "w") as out:
         proc = subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT)
     try:
         log("starting the inference server" + (": compiling for the TPU can take many minutes" if session.spec.fmt == "hf" else ""))
         wait_ready(url, proc, log_path, timeout_s=min(3600, max(60, session.left_s())))
         res = smoke_test(url, name, timeout_s=min(1800, max(60, session.left_s())))
+        if proc.poll() is not None:
+            raise RuntimeCheckError(f"another program answers at {url}, and the new server ended. Restart the session; the end of its"
+                                    f" log:\n{tail(log_path, 25)}")
     except BaseException:
         stop_server(proc)   # nothing half-started stays behind and keeps the memory
         raise
