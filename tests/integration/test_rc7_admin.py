@@ -130,7 +130,7 @@ def test_reasons_against_an_upgrade(app_ctx: Any, monkeypatch: pytest.MonkeyPatc
 
 
 def test_a_check_that_ends_while_the_overview_is_made_is_not_shown_with_its_old_result(app_ctx: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The page stops asking as soon as nothing is running, so "nothing is running" has to come with the newest result."""
+    """As soon as nothing is running the page asks only every 15 seconds, so "nothing is running" has to come with the newest result."""
     c, ctx = app_ctx
     c.post("/api/admin/backups")
     name = wait(c)["files"][0]["name"]

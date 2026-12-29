@@ -205,3 +205,9 @@ in the original and compared with the adapters and notebooks. No key was used an
   for running requests as an empty balance. Two strange answers could crash the reading of an error. After a restart the reason of a refusal was not shown.
 * New: `test_rc8_official_pages.py` (51 tests; 34 fail on `8baed34` and 14 on `039f90e`, the others show that the rest already agreed), one browser step. Two older tests that fixed the former
   request to a made-up Gemini model were adjusted without taking a check away.
+* Full run on Python 3.13 with the Docker sandbox and the browser: on `6bc29ec` one failure (a test that reads the interface's source did not recognise
+  a rewritten line), corrected; on `e991a10` 3,105 tests, 3,087 passed, 18 skipped or expected to fail, none failed. Real llama.cpp and Ollama again: 10 passed, 3 skipped.
+* **GitHub Actions on `e991a10`: one test failed on x86-64** and passed everywhere else, a test of RC7 about a damaged backup. It was not repeated but looked into, and it was
+  right: the status page read the stored result of a check first and asked afterwards whether a check is running. If the check ended in between, the page got the
+  former result together with "nothing is running", and asked again only after 15 seconds. The order is turned round (`9b7726f`), with a test that fails on the former code. The message
+  of that commit says that the page stopped asking; that is not so.

@@ -41,6 +41,7 @@ from 7 to 9; an upgrade migrates it after its backup. Evidence and limits: `docs
 - A question went to an embedding model on another computer although no provider was allowed to answer it.
 - An approval that was withdrawn while a question waited, or before a request was repeated, did not count for this question.
 - A dialog stayed open after *Back* and could draw one page over another; a click beside it threw away what was typed.
+- *Admin → Status* could show the former result of a backup check as the present one for up to 15 seconds.
 
 ## 0.1.0rc7 (installation, recovery and operation)
 
