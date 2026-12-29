@@ -43,10 +43,13 @@
 
 | Feature | RC8 | RC9 | Evidence |
 |---|---|---|---|
-| Text, Markdown, source, configuration, CSV, PDF (text), DOCX, ZIP, Git | validated (DOCX without tables' structure) | see step 5 | `test_retrieval_units` |
-| XLSX, PPTX | absent | step 5 | |
-| Page with all documents, state, reasons, removal | partial | step 5 | |
-| OCR | absent | step 5 | |
+| Text, Markdown, source, configuration, CSV, PDF (text), DOCX, ZIP, Git | validated; DOCX without headings and tables, later passages of a table without the names of the columns | validated | `test_retrieval_units`, `test_rc9_documents` |
+| XLSX, PPTX, notebooks as cells | absent | validated with files made for the tests; not with files of real Office programs | `test_rc9_documents` |
+| Page with all documents, state, reasons, passages, removal, new versions, duplicates | absent (a list in the API) | validated | `documents_walk` |
+| Progress and stopping of a run | partial (numbers in the API) | validated | `test_rc9_documents` |
+| PDF and Office files are read in a limited process | absent | validated | same |
+| Photos without place and device | absent | validated | same |
+| Text recognition in pictures (OCR) | absent | deferred: a large program that reads untrusted pictures; the interface says what to do instead | – |
 
 ## Money and connections
 

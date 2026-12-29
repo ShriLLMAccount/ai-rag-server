@@ -13,6 +13,7 @@ import unicodedata
 from pathlib import Path
 from typing import Any, BinaryIO
 
+from .. import privacy
 from ..db import Database, new_id, now
 
 IMAGE_MAGIC = {
@@ -21,6 +22,10 @@ IMAGE_MAGIC = {
     b"GIF87a": "image/gif",
     b"GIF89a": "image/gif",
 }
+
+OFFICE = {".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+          ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".xlsm": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation"}
 
 _RESERVED_WIN = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
 
@@ -56,8 +61,9 @@ def sniff_mime(filename: str, head: bytes) -> str:
     lower = filename.lower()
     if lower.endswith(".zip"):
         return "application/zip"
-    if lower.endswith(".docx"):
-        return "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    for ext, mime in OFFICE.items():
+        if lower.endswith(ext):
+            return mime
     if b"\x00" in head[:4096]:
         return "application/octet-stream"
     if lower.endswith((".md", ".markdown")):
@@ -131,6 +137,21 @@ class FileStore:
         self.db.execute("DELETE FROM files WHERE id = ?", (file_id,))
         (self.dir / f["storage_name"]).unlink(missing_ok=True)
         return True
+
+    def same_as(self, project_id: str, file_id: str, sha256: str) -> dict[str, Any] | None:
+        """Another document of the project with exactly this content."""
+        r = self.db.one("SELECT id, filename FROM files WHERE project_id = ? AND kind = 'document' AND sha256 = ? AND id != ? ORDER BY created_at LIMIT 1",
+                        (project_id, sha256, file_id))
+        return dict(r) if r else None
+
+    def replace(self, owner_id: str, old: dict[str, Any], new: dict[str, Any]) -> None:
+        """``new`` takes the place of ``old`` in the index, and never with less protection."""
+        with self.db.tx() as c:
+            c.execute("UPDATE files SET classification = ? WHERE id = ?", (privacy.most_restrictive([old["classification"], new["classification"]]), new["id"]))
+            c.execute("DELETE FROM documents WHERE project_id = ? AND source = 'upload' AND source_ref = ?", (new["project_id"], new["id"]))
+            c.execute("UPDATE documents SET source_ref = ?, sha256 = '', mtime = 0 WHERE project_id = ? AND source = 'upload' AND source_ref = ?",
+                      (new["id"], new["project_id"], old["id"]))
+        self.delete(owner_id, old["id"])
 
     def path(self, f: dict[str, Any]) -> Path:
         return self.dir / f["storage_name"]

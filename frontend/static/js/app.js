@@ -4,6 +4,7 @@ import { clear, errorToast, h, modal, toast } from "./ui.js";
 
 const routes = {
   chat: () => import("./chat.js"),
+  documents: () => import("./documents.js"),
   code: () => import("./code.js"),
   agent: () => import("./agent.js"),
   reviews: () => import("./reviews.js"),

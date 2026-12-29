@@ -55,7 +55,7 @@ from ..providers.base import (
 )
 from ..providers.registry import Candidate, ProviderRegistry, RoutingError, RoutingPolicy, Withdrawn
 from ..retrieval.chunking import CODE_LANGS, estimate_tokens
-from ..retrieval.parsers import ParseError, ParseSkip, detect_language, parse_bytes
+from ..retrieval.parsers import ParseError, ParseSkip, detect_language, read_document
 from ..retrieval.search import Hit
 from ..retrieval.service import RetrievalService
 from ..workers.batch import same_model
@@ -64,6 +64,7 @@ from .basis import basis
 from .conversations import ConversationError, Conversations, conversation_out
 from .generation import Generation, GenerationRegistry
 from .later import Later
+from .pictures import without_metadata
 from .prompt import Attachment, Prompt, build_prompt
 from .redaction import is_secret_path, redact_start
 
@@ -274,9 +275,9 @@ class ChatService:
     def file_text(self, f: dict[str, Any], limit: int = 20_000) -> dict[str, Any]:
         """What the application can read in a file: the same text that a model would get, redacted in the same way."""
         if f["mime"] in IMAGE_MIMES:
-            return {"text": "", "total": 0, "note": "A picture. Only a model that accepts images can see what is in it; the application does not read text in pictures."}
+            return {"text": "", "total": 0, "note": "A picture. Only a model that accepts pictures can see what is in it; the application does not read text in pictures. Place, time and device that a phone writes into a photo are not sent to the model."}
         try:
-            parsed = parse_bytes(f["filename"], (self.uploads_dir / f["storage_name"]).read_bytes(), max_bytes=5_000_000)
+            parsed = read_document(f["filename"], (self.uploads_dir / f["storage_name"]).read_bytes(), max_bytes=5_000_000)
         except OSError:
             return {"text": "", "total": 0, "note": "The file is no longer there."}
         except (ParseSkip, ParseError) as exc:
@@ -305,14 +306,14 @@ class ChatService:
                 out.append(Attachment(name, note=f"attachment {name} is no longer available"))
             elif row["mime"] in IMAGE_MIMES:
                 if vision:
-                    b64 = base64.b64encode(data).decode()
+                    b64 = base64.b64encode(without_metadata(data, row["mime"])).decode()
                     out.append(Attachment(name, image=f"data:{row['mime']};base64,{b64}", is_image=True))
                 else:
                     out.append(Attachment(name, is_image=True,
                                           note=f"image {name} omitted: selected model does not accept images"))
             else:
                 try:
-                    parsed = parse_bytes(name, data, max_bytes=5_000_000)
+                    parsed = read_document(name, data, max_bytes=5_000_000)
                 except (ParseSkip, ParseError) as exc:
                     out.append(Attachment(name, note=f"attachment {name} not readable: {exc}"))
                     continue

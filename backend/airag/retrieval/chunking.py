@@ -84,6 +84,34 @@ def chunk_markdown(text: str, max_chars: int, overlap: int) -> list[Chunk]:
     return out
 
 
+def chunk_table(text: str, language: str, max_chars: int) -> list[Chunk]:
+    """Rows, each passage beginning with the first row of the table: a row without the names of its columns says little.
+    The lines of a passage are those of its rows, without the repeated first one."""
+    lines = text.split("\n")
+    if language == "xlsx":
+        starts = [i for i, ln in enumerate(lines) if ln.startswith("## Sheet: ")] or [0]
+    else:
+        starts = [0]
+    out: list[Chunk] = []
+    for a, b in zip(starts, [*starts[1:], len(lines)], strict=True):
+        name = lines[a][len("## Sheet: "):] if language == "xlsx" and lines[a].startswith("## Sheet: ") else ""
+        rows = [i for i in range(a + bool(name), b) if lines[i].strip()]
+        if not rows:
+            continue
+        head = lines[rows[0]]
+        head = head if len(head) <= max_chars // 3 else ""
+        room = max_chars - len(head) - len(name) - 20
+        for c in _window(lines, rows[0], rows[-1] + 1, room, 0, kind="table"):
+            of = [m[1] for ln in c.text.split("\n") if (m := re.match(r"row (\d+): ", ln))] if language == "xlsx" else []
+            c.symbol = f"{name[:80]}, rows {of[0]}-{of[-1]}" if of else name[:120]
+            if c.start_line - 1 != rows[0] and head:
+                c.text = f"{head}\n{c.text}"
+            if name:
+                c.text = f"Sheet {name}\n{c.text}"
+            out.append(c)
+    return out
+
+
 def _python_symbols(text: str) -> list[tuple[int, int, str, str]]:
     try:
         tree = ast.parse(text)
@@ -204,8 +232,10 @@ CODE_LANGS = set(_BOUNDARY) | {"python", "scala", "swift", "objc", "lua", "perl"
 def chunk_document(text: str, language: str, max_chars: int, overlap: int) -> list[Chunk]:
     if not text.strip():
         return []
-    if language == "markdown" or language == "rst":
+    if language in ("markdown", "rst", "docx", "pptx", "notebook"):
         return chunk_markdown(text, max_chars, overlap)
+    if language in ("csv", "xlsx"):
+        return chunk_table(text, language, max_chars)
     if language in CODE_LANGS:
         return chunk_code(text, language, max_chars, overlap)
     if language == "pdf":

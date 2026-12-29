@@ -215,3 +215,17 @@ def test_provider_walkthrough(tmp_path: Path) -> None:
                                             config={"models": ["some-larger-model"]}, **common))
         _walk(ctx, SCRIPT.with_name("provider_walk.cjs"), tmp_path / "screenshots", MODEL_SERVER=models.url, PYTHON=sys.executable,
               BATCH_RUNNER=str(SCRIPT.parents[2] / "workers" / "common" / "airag_batch.py"))
+
+
+def test_documents_walkthrough(tmp_path: Path) -> None:
+    from fixtures import office_files as made
+
+    ctx = build_context(make_settings(tmp_path))
+    ctx.auth.create_user("admin", TEST_PASSWORD, is_admin=True)
+    files = tmp_path / "files"
+    files.mkdir()
+    for name, data in {"tides.md": b"# Tide\n\nHigh tide is at noon.\n", "photo.png": made.png(b"x"), "half.pdf": made.pdf(["Words on the first page of this file.", ""]),
+                       "plan.docx": made.docx(made.para("Tours", "berschrift1") + made.table([["Boat", "Seats"], ["Heron", "12"]])),
+                       "prices.xlsx": made.xlsx({"Prices": [(1, {"A": "Article", "B": "Price", "C": "Since"}), (2, {"A": "Rope", "B": 12.5, "C": (45352, 1)}), (3, {"A": "Anchor", "B": 80})]})}.items():
+        (files / name).write_bytes(data)
+    _walk(ctx, SCRIPT.with_name("documents_walk.cjs"), tmp_path / "screenshots", FILES=str(files))

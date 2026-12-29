@@ -560,7 +560,8 @@ def fork_conversation(message_id: str, request: Request, user: User = Depends(cu
 @router.post("/files")
 def upload_file(request: Request, file: UploadFile = File(...), project_id: str | None = Form(None),
                 conversation_id: str | None = Form(None), classification: str | None = Form(None),
-                kind: str = Form("attachment"), user: User = Depends(current_user)) -> dict:
+                kind: str = Form("attachment"), once: bool = Form(False), user: User = Depends(current_user)) -> dict:
+    """``once``: a document whose content the project has already is not stored a second time; the answer names the one that is there."""
     ctx = get_ctx(request)
     if kind not in ("attachment", "document"):
         raise HTTPException(status_code=400, detail="kind must be attachment or document")
@@ -584,6 +585,9 @@ def upload_file(request: Request, file: UploadFile = File(...), project_id: str 
                          conversation_id=conversation_id, classification=cls, kind=kind)
     except UploadError as exc:
         raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+    if kind == "document" and project_id and once and (same := store.same_as(project_id, rec["id"], rec["sha256"])):
+        store.delete(user.id, rec["id"])
+        return {**rec, **same, "already_there": True}
     audit(ctx.db, user.id, "file_uploaded", "file", rec["id"], size=rec["size"], kind=kind)
     return rec
 

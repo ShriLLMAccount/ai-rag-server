@@ -338,3 +338,12 @@ mtable.math-aligned mtd:nth-child(odd), mtable.math-align mtd:nth-child(odd) { t
 .room-bar .p-answer { background: repeating-linear-gradient(45deg, var(--border) 0 4px, transparent 4px 8px); }
 .basis button { white-space: normal; text-align: left; padding: 0; } .conv-list li a { text-decoration: none; color: var(--text); font-weight: 500; } .conv-list li a:hover { text-decoration: underline; }
 .chat-header p { margin: 0; padding-top: 4px; padding-bottom: 4px; }
+
+/* Documents */
+.page select[aria-label=Source] { flex: none; width: auto; }
+.drop-zone { display: flex; align-items: center; gap: 12px; padding: 16px; border: 1px dashed var(--border); border-radius: var(--radius); flex-wrap: wrap; } .drop-zone.over { border-color: var(--accent); background: var(--panel-2); }
+.chips:not(:empty) { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.chip-button { border-radius: 14px; padding: 2px 11px; font-size: 12.5px; } .chip-button.active { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+ul.doc-list { list-style: none; margin: 8px 0 0; padding: 0; } ul.doc-list > li { position: relative; padding: 8px 34px 8px 0; border-top: 1px solid var(--border); } ul.doc-list p { margin: 2px 0 0; }
+.doc-name { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; } .doc-name .link { text-align: left; padding-left: 0; } ul.doc-list .menu-box { position: absolute; top: 6px; right: 0; }
+progress { accent-color: var(--accent); }

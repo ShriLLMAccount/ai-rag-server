@@ -860,6 +860,9 @@ export async function mount(view) {
   ctx = new CodeView(area, pid);
   ctx.branchEl = branch;
   await ctx.mount();
+  const wanted = sessionStorage.getItem("code.open"); // another page sent the user here for this file
+  sessionStorage.removeItem("code.open");
+  if (wanted && ctx) await ctx.openFile(wanted);
 }
 
 export function unmount() { if (ctx) ctx.destroy(); ctx = null; }

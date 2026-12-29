@@ -51,7 +51,7 @@ export async function sendFiles(files, fields, box, onDone = () => {}, path = "/
     try {
       const rec = await upload(path, form, (x) => { bar.value = x; if (x >= 1) what.textContent = "being read"; }, stop.signal);
       done.push(rec);
-      onDone(rec, f);
+      await onDone(rec, f);
       line.remove();
     } catch (e) {
       if (e.name === "AbortError") { line.remove(); continue; }

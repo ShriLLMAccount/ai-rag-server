@@ -102,6 +102,7 @@ def create_app(ctx: AppContext, *, manage_lifecycle: bool = True, background: bo
         routes_batch,
         routes_chat,
         routes_code,
+        routes_documents,
         routes_providers,
         routes_workflows,
     )
@@ -112,6 +113,7 @@ def create_app(ctx: AppContext, *, manage_lifecycle: bool = True, background: bo
     app.include_router(routes_batch.router)
     app.include_router(routes_admin.router)
     app.include_router(routes_code.router)
+    app.include_router(routes_documents.router)
     app.include_router(routes_workflows.router)
     app.include_router(routes_agent.router)
     if ctx.settings.worker_api_on_main:

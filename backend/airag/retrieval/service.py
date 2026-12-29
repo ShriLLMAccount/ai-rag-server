@@ -34,7 +34,7 @@ from ..providers.base import NOT_SENT, ErrorCode, ProviderError, Withdrawn, in_w
 from ..workspace import safefs
 from .chunking import Chunk, chunk_document, estimate_tokens
 from .embeddings import INDEX_FORMAT, Embedder, EmbeddingConsistencyError, HashEmbedder, to_blob
-from .parsers import ParsedDocument, ParseError, ParseSkip, detect_language, parse_bytes
+from .parsers import ParsedDocument, ParseError, ParseSkip, detect_language, read_document
 from .search import (
     Hit,
     VectorCache,
@@ -52,6 +52,7 @@ log = logging.getLogger("airag.retrieval")
 # Bump when parsing, redaction or chunking changes what is stored: the next index run then rebuilds every document
 # once. 2 (RC4): redaction before chunking, no line numbers for extracted text, PDF page attribution.
 CHUNK_FORMAT = "c2"
+STOPPED = "The last run was ended before all documents were read. The next one goes on from there."
 
 # The built-in hash vectors know only the words that keyword search knows, and rank worse (docs/rc4/EVALUATION_RESULTS.md).
 # This factor lets them fill up a short keyword result without changing its order.
@@ -200,6 +201,7 @@ class RetrievalService:
         self.embedder_classifications: list[str] = list(privacy.CLASSIFICATIONS)
         self.cache = VectorCache(max_bytes=max(16, settings.vector_cache_mb) * 1024 * 1024)
         self._indexing: set[str] = set()  # projects that are being indexed or wait for their turn
+        self._stop: set[str] = set()  # those whose run is to end after the present document
         self._sem = asyncio.Semaphore(max(1, settings.max_index_concurrency))
 
     def chunking_key(self) -> str:
@@ -401,6 +403,14 @@ class RetrievalService:
                                          reset_vectors=reset_vectors, retry_refused=retry_refused)
         finally:
             self._indexing.discard(project_id)
+            self._stop.discard(project_id)
+
+    def stop_indexing(self, project_id: str) -> bool:
+        """End the run after the document that it is busy with. What is done stays; the next run goes on from there."""
+        if project_id not in self._indexing:
+            return False
+        self._stop.add(project_id)
+        return True
 
     async def _index(self, project_id: str, *, include_workspace: bool, force: bool,
                      reset_vectors: bool = False, retry_refused: bool = False) -> dict[str, Any]:
@@ -427,17 +437,19 @@ class RetrievalService:
                 (r["source"], r["source_ref"]): r
                 for r in self.db.query("SELECT * FROM documents WHERE project_id = ?", (project_id,))
             }
-            seen_keys = set()
-            for i, src in enumerate(sources):
+            seen_keys = {(src.source, src.source_ref) for src in sources}
+            told, stopped = 0.0, False
+            for src in sources:
+                if stopped := project_id in self._stop:
+                    break
+                if time.monotonic() - told > 0.7:  # what the interface shows while it runs
+                    told = time.monotonic()
+                    self.db.execute("UPDATE index_state SET progress_json = ? WHERE project_id = ?",
+                                    (dumps({**stats, "total": len(sources), "current": src.path, "seconds": round(told - t0, 1)}), project_id))
                 stats["seen"] += 1
-                key = (src.source, src.source_ref)
-                seen_keys.add(key)
-                old = existing.get(key)
+                old = existing.get((src.source, src.source_ref))
                 result = await self._index_one(project_id, src, old, force, v)
                 stats[result] += 1
-                if i % 25 == 0:
-                    self.db.execute("UPDATE index_state SET progress_json = ? WHERE project_id = ?",
-                                    (dumps({**stats, "total": len(sources)}), project_id))
             stale = [r["id"] for k, r in existing.items() if k not in seen_keys]
             for doc_id in stale:
                 self.db.execute("DELETE FROM documents WHERE id = ?", (doc_id,))
@@ -447,13 +459,13 @@ class RetrievalService:
             # sees a different key and stays off (keyword search is unaffected).
             done, total = vector_coverage(self.db, project_id, v.key)
             built = {"embedding_model_key": v.key, "embedding_profile_json": dumps(
-                {"profile": self.embedding_profile(v.embedder), "chunking": chunking, "built_at": now()})} if done == total else {}
+                {"profile": self.embedding_profile(v.embedder), "chunking": chunking, "built_at": now()})} if done == total and not stopped else {}
             more = "".join(f", {k} = ?" for k in built)  # column names from above
             self.db.execute(
                 "UPDATE index_state SET status='idle', version = version + 1, last_indexed_at = ?, progress_json = ?,"  # noqa: S608
                 f" error = ?{more} WHERE project_id = ?",
                 (now(), dumps({**stats, "total": len(sources), "seconds": round(time.monotonic() - t0, 3)}),
-                 f"Indexed for keyword search only: {v.error[:300]}" if v.error else None, *built.values(), project_id),
+                 f"Indexed for keyword search only: {v.error[:300]}" if v.error else STOPPED if stopped else None, *built.values(), project_id),
             )
             self.cache.invalidate(project_id)
         except Exception as exc:
@@ -464,7 +476,7 @@ class RetrievalService:
             self.cache.invalidate(project_id)
             raise
         left = self.embedding_status(project_id, rebuild=reset_vectors and not self._agreed(project_id, v.target))
-        return {"status": "ok", **stats, "embedding": {**left, "stopped": v.stopped, "error": v.error}}
+        return {"status": "stopped" if stopped else "ok", **stats, "total": len(sources), "embedding": {**left, "stopped": v.stopped, "error": v.error}}
 
     def _vectors_for_run(self, project_id: str, replace: bool) -> _Vectors:
         v = _Vectors(self.embedder, getattr(self.embedder, "key", ""), self._target(), replace)
@@ -578,7 +590,7 @@ class RetrievalService:
                             (src.mtime, src.size, now(), old["id"]))
             return "unchanged"
         try:
-            parsed = parse_bytes(src.path, data, max_bytes=self.settings.max_file_bytes, max_pdf_pages=self.settings.max_pdf_pages)
+            parsed = read_document(src.path, data, max_bytes=self.settings.max_file_bytes, max_pdf_pages=self.settings.max_pdf_pages)
         except ParseSkip as exc:
             self._upsert_doc(project_id, src, old, "skipped", str(exc), sha, 0, detect_language(src.path))
             return "skipped"
@@ -625,7 +637,7 @@ class RetrievalService:
         """Replace a document's chunks and vectors in one transaction (called in a worker thread)."""
         lines_ok = parsed.has_source_lines
         with self.db.tx(relaxed=True) as c:
-            doc_id = self._upsert_doc(project_id, src, old, "indexed", note or None, sha, len(chunks), parsed.language,
+            doc_id = self._upsert_doc(project_id, src, old, "indexed", "; ".join(filter(None, (parsed.note, note))) or None, sha, len(chunks), parsed.language,
                                       mime=parsed.mime, title=parsed.title, redactions=redactions,
                                       embedding_key=embedding_key)
             c.execute("DELETE FROM chunks WHERE document_id = ?", (doc_id,))
@@ -649,8 +661,10 @@ class RetrievalService:
         t = now()
         with self.db.tx(relaxed=True) as c:
             src.classification = self._classification(project_id, src)
-            doc_id = old["id"] if old is not None else ""
-            if old is not None and c.execute(
+            # Looked up now: since the run began, the file may have taken the place of another one, whose document it continues.
+            there = c.execute("SELECT id FROM documents WHERE project_id = ? AND source = ? AND source_ref = ?", (project_id, src.source, src.source_ref)).fetchone()
+            doc_id = there[0] if there else ""
+            if there and c.execute(
                     "UPDATE documents SET path=?, size=?, mtime=?, sha256=?, status=?, error=?, chunk_count=?,"
                     " language=?, mime=?, title=?, classification=?, redactions=?, updated_at=?,"
                     " embedding_key=?, chunk_format=?, index_version = index_version + 1 WHERE id = ?",

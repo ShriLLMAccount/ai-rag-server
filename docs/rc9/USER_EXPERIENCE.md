@@ -34,6 +34,29 @@ Headings, lists, tables, quotes, links, code with colours and a copy button, and
 indices, sums and integrals, Greek letters, common operators, matrices and cases. What is not known is shown as it was written. They are drawn by the
 browser (MathML); large brackets and signs only grow with a font for formulas on the device of the reader.
 
+## Documents
+
+A page of its own (**Documents**) for everything that a project can be asked about: files added there and files of the workspace.
+
+| What | How |
+|---|---|
+| Add | Several files at once, chosen or dropped, each with its progress. One that is refused does not stop the others. The index is brought up to date afterwards; text only goes to an embedding model outside after your agreement, as before. |
+| Same content | Is not stored a second time; the name of the one that is there is shown. The list can show all documents with the same content. |
+| Same name, other content | You are asked: a new version, or both. A new version takes the place of the old one, never with less protection, and answers that used the old text say that it changed. |
+| What was read | Read, read in part (with what is missing, for example pages of a PDF without text), not read (with the reason and what can be done), waiting. |
+| Look inside | The file, and the passages as a search and a model see them: divided, with page, lines, sheet and rows, passwords and keys replaced. |
+| While it runs | Number, present document, **Stop**. What is done stays, the next run goes on from there. |
+
+**What can be read** is listed on the page with what is kept and what is lost. New in RC9: XLSX (sheets, row numbers, dates, results of formulas), PPTX (slides, notes), notebooks (cells),
+headings, tables and footnotes of DOCX, and the names of the columns in every passage of a table. ZIP archives and Git repositories are imported in **Code**.
+
+**Files are treated as hostile.** PDF and Office files are read in a process of their own that gets nothing of the server's environment, cannot write files, and has limits for time (60 s) and memory (1 GB).
+Unpacked sizes are limited, declarations of XML entities are refused, macros and formulas are not run.
+
+**Pictures.** The application never says that it has seen a picture: only a model that accepts pictures gets it, and otherwise the message says that it was left out. Text in pictures is not read
+(no text recognition is built in: it would need a large extra program that reads untrusted pictures; save a scan with a text layer instead). Place, time and device that a phone writes into a photo
+are removed before the picture is sent to a model; the orientation stays.
+
 ## Looked at in a browser
 
-`tests/e2e/chat_walk.cjs` goes through all of the above in Chromium, including a phone (390×844). See [ACCEPTANCE_TEST_REPORT.md](ACCEPTANCE_TEST_REPORT.md).
+`tests/e2e/documents_walk.cjs` goes through the documents, `tests/e2e/chat_walk.cjs` goes through all of the above in Chromium, including a phone (390×844). See [ACCEPTANCE_TEST_REPORT.md](ACCEPTANCE_TEST_REPORT.md).

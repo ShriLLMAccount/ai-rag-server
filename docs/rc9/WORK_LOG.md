@@ -51,3 +51,14 @@ The setup of 6 older test files now says that their cloud provider may cost mone
 * Found with the browser: a dialog that asks for a name ignored Enter; "null" was shown in a patch without a note; approving a patch with a single file was not possible for a moment (never committed);
   the Git status was asked for projects without a repository; on a phone the editor and the side panel lay over each other.
 
+**Whole suite of step 4** (commit `d526f84`, development container, Python 3.13): 3,184 passed, 16 skipped, 2 expected failures. Browser walks: 9 passed.
+
+## 2026-12-29 — step 5: files
+
+* `retrieval/office.py`: DOCX with structure, XLSX, PPTX, notebooks, with the standard library only. Tables name their columns in every passage.
+* PDF and Office files are read in a limited process of their own (about 70 ms for a small file).
+* A page for documents, new versions, duplicates, progress, stopping. Migration 12 marks only the documents that are read better now, so that an upgrade does not read (or embed) everything again.
+* Photos are sent to models without place, time and device.
+* The new browser walk found a race: a file that takes the place of another one while the index runs ended the run with an error of the database. The page did not wait for the
+  answer, and the server did not expect it. Both corrected, with a test for the server.
+
