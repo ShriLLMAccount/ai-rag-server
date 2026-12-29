@@ -27,3 +27,16 @@ OpenRouter's public documentation was read again for prices, limits in the reque
 
 **Whole suite** (development container, Python 3.13): 3,123 passed, 16 skipped, 2 expected failures. Browser walks: 7 passed; one first failed because the new part of the provider form was too wide for the smallest phone, which was corrected.
 The setup of 6 older test files now says that their cloud provider may cost money and needs no key; no assertion was changed.
+
+## 2026-12-29 — steps 2 and 3: conversations, project memory in conversations
+
+* Migration 11: pinned and copied conversations, messages that were replaced (kept, not deleted), summaries.
+* What an answer is based on is derived from what was stored with it (`core/basis.py`); changed questions, versions, copies, moves (`core/conversations.py`).
+* The project memory of the agent is used in conversations; no second store.
+* CI of the first checkpoint: 5 of 7 jobs passed. Both installation jobs failed at one of 92 checks of the migration drill: the new table `provider_lists`
+  is filled at the first start. It is a cache, so the drill now expects that. RC8 was added to the versions from which the drills upgrade.
+* Two findings of the full run: a class name in the new view of the model's room was also the name of the evidence panel (caught by the RC4 browser walk);
+  and `test_a_trial_that_is_ended_from_outside…[SIGINT]` waits forever if the test run itself was started with Ctrl+C ignored, as shells do for background jobs.
+  The test now sets the normal behaviour for the program that it starts.
+
+**Whole suite** (development container, Python 3.13): 3,172 passed, 1 failed (the second finding; passes now), 16 skipped, 2 expected failures. Browser walks: 8 passed after the first finding was corrected.

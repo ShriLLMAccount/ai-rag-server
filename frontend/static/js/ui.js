@@ -98,6 +98,37 @@ export function modal(title, body, actions = []) {
   });
 }
 
+/** A button that opens a list of further actions. ``items``: `{label, run, danger}`, or null for one that does not apply. */
+export function menu(label, items, { title = "More actions", align = "left" } = {}) {
+  let list = null;
+  const button = h("button", { class: "link menu-button", "aria-haspopup": "menu", "aria-expanded": "false", title, "aria-label": title, onclick: () => (list ? close(true) : open()) }, label);
+  const box = h("span", { class: "menu-box" }, button);
+  const outside = (e) => { if (!box.contains(e.target)) close(false); };
+  function close(back) {
+    if (!list) return;
+    list.remove();
+    list = null;
+    button.setAttribute("aria-expanded", "false");
+    document.removeEventListener("pointerdown", outside, true);
+    if (back && button.isConnected) button.focus();
+  }
+  function open() {
+    list = h("div", { class: `menu ${align}`, role: "menu", onkeydown: (e) => {
+      const all = [...list.children], at = all.indexOf(document.activeElement);
+      if (e.key === "Escape") { e.stopPropagation(); close(true); }
+      else if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); all[(at + (e.key === "ArrowDown" ? 1 : all.length - 1)) % all.length].focus(); }
+      else if (e.key === "Tab") close(false);
+    } }, items.filter(Boolean).map((i) => h("button", { class: i.danger ? "danger" : "", role: "menuitem", onclick: () => { close(true); i.run(); } }, i.label)));
+    box.append(list);
+    if (list.getBoundingClientRect().right > window.innerWidth - 4) list.classList.replace("left", "right");
+    if (list.getBoundingClientRect().bottom > window.innerHeight - 4) list.classList.add("up");
+    button.setAttribute("aria-expanded", "true");
+    document.addEventListener("pointerdown", outside, true);
+    list.firstElementChild.focus();
+  }
+  return box;
+}
+
 export async function confirmDialog(title, message, okLabel = "Confirm", danger = false) {
   const r = await modal(title, h("p", {}, message), [{ label: okLabel, value: true, class: danger ? "danger" : "primary" }]);
   return r === true;

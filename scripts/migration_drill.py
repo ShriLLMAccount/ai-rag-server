@@ -316,7 +316,8 @@ def fingerprint(h: Host, known: dict[str, list[str]] | None = None) -> dict[str,
     return h.python(f"KNOWN = {known or {}!r}\n" + FINGERPRINT)
 
 
-CHANGED_BY_THE_FIRST_START = {"agent_runs", "agent_events", "agent_steps", "agent_approvals", "executions", "audit_log", "messages", "workflow_runs", "agent_items", "inference_jobs"}
+# provider_lists: what a provider said it offers, stored so that it need not be asked at once after a restart; it is asked again anyway.
+CHANGED_BY_THE_FIRST_START = {"provider_lists", "agent_runs", "agent_events", "agent_steps", "agent_approvals", "executions", "audit_log", "messages", "workflow_runs", "agent_items", "inference_jobs"}
 
 
 def compare(name: str, before: dict[str, Any], after: dict[str, Any], *, started: bool, going_on: bool = False) -> None:

@@ -86,14 +86,31 @@ def _number(items: list[Attachment], citations: list[dict[str, Any]], first: int
     return first
 
 
+MEMORY_HEAD = "What the user has recorded about this project (facts and rules, confirmed by the user or checked by the application):"
+
+
+def _memory_block(entries: list[dict[str, Any]], budget: int) -> tuple[list[str], int]:
+    """As many entries as fit, the first ones first, and what they cost."""
+    out: list[str] = []
+    used = estimate_tokens(MEMORY_HEAD)
+    for e in entries:
+        line = f"- {e.get('label') or e['kind']}: {' '.join(str(e['text']).split())}"
+        if used + estimate_tokens(line) + 1 > budget:
+            break
+        out.append(line)
+        used += estimate_tokens(line) + 1
+    return out, used if out else 0
+
+
 def build_prompt(*, system: str, history: list[dict[str, Any]], question: str, attachments: list[dict[str, Any]],
                  hits: list[Hit], window: int, params: GenerationParams, vision: bool, context_budget: int,
                  load: Loader, max_prompt_tokens: int | None = None, grounding: str = GENERAL,
-                 hint: str = "") -> Prompt:
+                 hint: str = "", memory: list[dict[str, Any]] | None = None, summary: dict[str, Any] | None = None) -> Prompt:
     """``history`` holds the earlier turns, oldest first, without the current question.
     ``max_prompt_tokens`` rebuilds the prompt smaller after a provider reported that the estimate was too low.
     ``grounding`` adds the instructions of that mode; attachments then become numbered sources too. ``hint`` is a
-    note from the application about the question, e.g. a name that no document contains."""
+    note from the application about the question, e.g. a name that no document contains. ``memory``: confirmed entries of the project
+    memory, the most important first. ``summary`` stands in for messages that are not in ``history`` any more."""
     notes: list[str] = []
     grounded = grounding != GENERAL
     if grounded:
@@ -107,7 +124,20 @@ def build_prompt(*, system: str, history: list[dict[str, Any]], question: str, a
     free = window - min(params.max_tokens, window // 2) - 64 - window // 32
     if max_prompt_tokens is not None:
         free = min(free, max_prompt_tokens)
-    free -= estimate_tokens(system) + estimate_tokens(question) + 8
+    tokens = {"system": estimate_tokens(system), "question": estimate_tokens(question)}
+    free -= tokens["system"] + tokens["question"] + 8
+    recorded, tokens["memory"] = _memory_block(memory or [], free // 6)
+    if recorded:
+        system = f"{system}\n\n{MEMORY_HEAD}\n" + "\n".join(recorded)
+    before = ""
+    if summary:
+        # Not in the system message: a model wrote it, possibly from documents.
+        before = f"(Summary of the first part of this conversation, written by a model:\n{summary['text']}\nEnd of the summary.)"
+        tokens["summary"] = estimate_tokens(before)
+        if tokens["summary"] > free // 2:
+            before, tokens["summary"] = "", 0
+            notes.append("the summary of the earlier conversation was left out: no room in the model's context window")
+    free -= tokens["memory"] + tokens.get("summary", 0)
 
     # 1. This turn's attachments: the user pointed at them explicitly.
     current = load(attachments, vision, max(4000, free * 4)) if attachments else []
@@ -118,7 +148,8 @@ def build_prompt(*, system: str, history: list[dict[str, Any]], question: str, a
     if any(a.text for a in current):
         block = _attachments_text(current, max(0, int(free * (0.6 if hits else 0.85))), notes)
         parts.insert(0, {"type": "text", "text": block})
-        free -= estimate_tokens(block)
+        tokens["attachments"] = estimate_tokens(block)
+        free -= tokens["attachments"]
 
     # 2. Retrieved sources.
     budget = min(context_budget, int(free * CONTEXT_SHARE))
@@ -129,10 +160,12 @@ def build_prompt(*, system: str, history: list[dict[str, Any]], question: str, a
         # In front of the question, not in the system message: small models answer from what is close to the question,
         # and text from documents does not get the authority of the system message.
         question = f"{context}\n\nQuestion: {question}"
-        free -= estimate_tokens(context)
+        tokens["sources"] = estimate_tokens(context)
+        free -= tokens["sources"]
         next_n += len(citations)
 
     # 3. History, newest first.
+    room = free
     kept: list[dict[str, Any]] = []
     for m in reversed(history):
         # A marker in an old answer names a source of *that* turn; the numbers now mean different sources.
@@ -170,6 +203,12 @@ def build_prompt(*, system: str, history: list[dict[str, Any]], question: str, a
     kept.reverse()
     while kept and kept[0]["role"] == "assistant":  # several chat templates require the first turn to be the user's
         kept.pop(0)
+    if before:
+        if kept:
+            kept[0]["content"] = f"{before}\n\n{kept[0]['content']}"
+        else:
+            question = f"{before}\n\n{question}"
+    tokens["history"] = room - free
 
     if notes:
         question = f"{question}\n\n(Notes: {'; '.join(notes)})"
@@ -191,7 +230,12 @@ def build_prompt(*, system: str, history: list[dict[str, Any]], question: str, a
     info = {"window": window, "estimated_tokens": sum(
         estimate_tokens(m["content"] if isinstance(m["content"], str) else
                         "".join(p.get("text", "") for p in m["content"])) + 4 for m in merged),
-            "history_messages": len(kept), "history_omitted": omitted, "sources": len(citations)}
+            "history_messages": len(kept), "history_omitted": omitted, "sources": len(citations),
+            "answer_room": min(params.max_tokens, window // 2), "parts": {k: v for k, v in tokens.items() if v}}
+    if recorded:
+        info["memory"] = len(recorded)
+    if before:
+        info["summary"] = True
     if notes:
         info["notes"] = notes
     if max_prompt_tokens is not None:

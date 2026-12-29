@@ -59,6 +59,22 @@ export function summary(m, onOpen) {
     h("button", { class: "link", onclick: onOpen }, "Details"));
 }
 
+const SHOWN = { documents: ["passage from documents", "passages from documents"], source_code: ["passage from source code", "passages from source code"],
+  attachment: ["attached file", "attached files"], web: ["excerpt from the web", "excerpts from the web"],
+  memory: ["entry of the project memory", "entries of the project memory"], summary: ["summary of earlier messages", "summaries"] };
+
+/** What an answer is based on: what the model was shown is a fact, that it kept to it is not. */
+export function basisLine(m, onOpen) {
+  const b = m.basis;
+  if (!b || m.status === "streaming") return null;
+  if (b.by === "application") return h("div", { class: "basis small" }, badge("Application", "muted"), " No model was asked.");
+  const shown = Object.entries(b.shown).map(([k, n]) => `${n} ${SHOWN[k][n === 1 ? 0 : 1]}`);
+  const own = b.own_knowledge ? (shown.length ? " and the model's own knowledge" : "The model's own knowledge; none of your documents were shown to it") : "";
+  return h("div", { class: "basis small" }, b.simulated ? [badge("Simulated", "warn"), " No real model was asked. "] : null,
+    shown.length || own ? h("span", { class: "muted" }, "Based on: ") : null,
+    shown.length ? h("button", { class: "link", onclick: onOpen }, shown.join(", ")) : null, h("span", { class: "muted" }, own));
+}
+
 function where(c) {
   const at = c.start_line ? `lines ${c.start_line}-${c.end_line}` : (c.page ? `page ${c.page}` : "");
   return [h("code", {}, c.path), " ", h("span", { class: "muted small" }, at)];
@@ -109,6 +125,7 @@ function diagnostics(m) {
     ["Meaning-based search", s.mode ? (s.vector_skipped || (s.embedder_semantic ? "yes" : "no: the built-in embedder only compares words")) : null],
     ["Found by keyword only", s.keyword_only_documents ? `${s.keyword_only_documents} documents, because the embedding model has not seen them; the code view says why` : null],
     ["Index", s.outdated_documents ? `${s.outdated_documents} documents were indexed by an older version; update the index in the code view` : null],
+    ["Project memory given to the model", (r.memory || []).map((e) => e.text).join(" · ") || null],
     ["Passages given to the model", (r.prompt || {}).sources], ["Prompt size (estimate)", r.prompt && r.prompt.estimated_tokens ? `${r.prompt.estimated_tokens} of ${r.prompt.window} tokens` : null],
     ["Earlier messages left out", (r.prompt || {}).history_omitted || null], ["Notes", ((r.prompt || {}).notes || []).join("; ") || null],
     ["Search time", ms(s.ms)], ["First output after", ms(last.first_token_ms)], ["Model time", ms(last.ms)],
@@ -118,6 +135,22 @@ function diagnostics(m) {
 }
 
 /** Fill the side panel for message `m`; `n` is the source to highlight. */
+const PARTS = { system: "instructions", memory: "project memory", summary: "summary of earlier messages", history: "earlier messages", sources: "passages", attachments: "attachments", question: "your message" };
+
+/** How the room of a model was used. ``info``: from the server, all numbers are estimates. */
+export function roomView(info) {
+  if (!info || !info.window) return null;
+  const parts = Object.entries(PARTS).filter(([k]) => (info.parts || {})[k]).map(([k, label]) => [k, label, info.parts[k]]);
+  const total = Math.max(info.window, info.estimated_tokens + (info.answer_room || 0));
+  return h("div", { class: "room" },
+    h("div", { class: "room-bar", role: "img", "aria-label": `${info.estimated_tokens} of ${info.window} tokens` },
+      parts.map(([k, label, n]) => h("span", { class: `part p-${k}`, title: `${label}: about ${n} tokens`, style: `width:${(100 * n) / total}%` })),
+      info.answer_room ? h("span", { class: "part p-answer", title: `kept free for the answer: ${info.answer_room}`, style: `width:${(100 * info.answer_room) / total}%` }) : null),
+    h("div", { class: "small muted" }, `About ${info.estimated_tokens} of ${info.window} tokens: `, parts.map(([, label, n], i) => `${i ? ", " : ""}${label} ${n}`), info.answer_room ? `; ${info.answer_room} kept free for the answer` : ""),
+    info.history_omitted ? h("div", { class: "small" }, `${info.history_omitted} earlier messages did not fit and were left out.`) : null,
+    (info.notes || []).map((x) => h("div", { class: "small" }, x)));
+}
+
 export function renderEvidence(box, m, n) {
   clear(box);
   box.hidden = false;
@@ -152,7 +185,7 @@ export function renderEvidence(box, m, n) {
   }
   if (cites.length) box.append(section(`Retrieved passages (${cites.length})`, true, cites.map((c) => sourceEl(c, g, n === c.n))));
   else box.append(h("p", { class: "muted" }, "No passages were retrieved for this answer."));
-  box.append(section("How this answer was made", false, diagnostics(m)));
+  box.append(section("How this answer was made", false, roomView((m.routing || {}).prompt), diagnostics(m)));
   const hit = n !== null && box.querySelector(`.source[data-n="${n}"]`);
   setTimeout(() => {
     if (onPhone) box.scrollIntoView({ block: "start" });

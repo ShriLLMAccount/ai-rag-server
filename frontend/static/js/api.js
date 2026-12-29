@@ -70,6 +70,27 @@ export async function postText(path, text) {
   return parse(resp);
 }
 
+/** Send files with a report of how much has arrived. ``onProgress``: 0 to 1; at 1 the server still reads what it got. */
+export function upload(path, form, onProgress, signal) {
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open("POST", path);
+    x.setRequestHeader("X-CSRF-Token", csrfToken);
+    x.upload.onprogress = (e) => { if (e.lengthComputable && onProgress) onProgress(e.loaded / e.total); };
+    x.onload = () => {
+      let body = null;
+      try { body = JSON.parse(x.responseText); } catch { /* not JSON */ }
+      if (x.status >= 200 && x.status < 300) return resolve(body);
+      if (x.status === 401) window.dispatchEvent(new CustomEvent("airag:unauthorized"));
+      return reject(new ApiError(x.status, body && body.detail !== undefined ? body.detail : body));
+    };
+    x.onerror = () => reject(new TypeError("No connection to AIRAG"));
+    x.onabort = () => reject(new DOMException("cancelled", "AbortError"));
+    if (signal) signal.addEventListener("abort", () => x.abort());
+    x.send(form);
+  });
+}
+
 export const get = (p, o) => api("GET", p, undefined, o);
 export const post = (p, b, o) => api("POST", p, b === undefined ? {} : b, o);
 export const put = (p, b, o) => api("PUT", p, b, o);

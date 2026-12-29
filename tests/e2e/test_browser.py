@@ -85,6 +85,20 @@ def test_admin_walkthrough(tmp_path: Path) -> None:
     _walk(ctx, SCRIPT.with_name("admin_walk.cjs"), tmp_path / "screenshots")
 
 
+@pytest.mark.skipif(not _playwright_available(), reason="Node.js Playwright is not available")
+def test_conversation_walkthrough(tmp_path: Path) -> None:
+    ctx = build_context(make_settings(tmp_path))
+    user = ctx.auth.create_user("admin", TEST_PASSWORD, is_admin=True)
+    ctx.providers.upsert(ProviderConfig(id="slow", kind="simulated", display_name="slow", locality="local", approved_classifications=["public", "private"],
+                                        config={"token_delay_ms": 120}))
+    ctx.providers.upsert(ProviderConfig(id="blind", kind="openai_compatible", display_name="blind", locality="local", base_url="http://127.0.0.1:9/v1",
+                                        approved_classifications=["public", "private"], config={"model": "text-only", "vision": False}))
+    ctx.db.execute("INSERT INTO projects(id, owner_id, name, created_at, updated_at) VALUES ('p_1', ?, 'Kiln', 1, 1)", (user.id,))
+    ctx.agent.memory.add("p_1", "convention", "Temperatures are in Celsius.", "user")
+    ctx.db.execute("INSERT INTO conversations(id, owner_id, title, provider_id, created_at, updated_at) VALUES ('c_slow', ?, 'slow', 'slow', 1, 1)", (user.id,))
+    _walk(ctx, SCRIPT.with_name("chat_walk.cjs"), tmp_path / "screenshots", SLOW="c_slow", WITH_PROJECT="p_1")
+
+
 DOCS = {
     "boats.md": "# Boats\n\nThe Skerry 14 weighs 84 kg and takes five people.\n\nThe Skerry 11 weighs 58 kg.\n",
     "hours.md": "# Workshop hours\n\nThe workshop opens at 08:30 and closes at 17:00.\n",

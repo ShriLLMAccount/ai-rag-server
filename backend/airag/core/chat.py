@@ -28,11 +28,13 @@ import sqlite3
 import threading
 import time
 from collections import OrderedDict
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .. import privacy
+from ..agent.memory import KINDS as MEMORY_KINDS
 from ..aio import wait_for
 from ..db import Database, dumps, loads, new_id, now
 from ..grounding.answer import abstain, ground, question_words
@@ -56,10 +58,15 @@ from ..retrieval.parsers import ParseError, ParseSkip, parse_bytes
 from ..retrieval.search import Hit
 from ..retrieval.service import RetrievalService
 from ..workers.batch import same_model
+from .basis import basis
+from .conversations import ConversationError, Conversations, conversation_out
 from .generation import Generation, GenerationRegistry
 from .later import Later
 from .prompt import Attachment, Prompt, build_prompt
 from .redaction import redact_start
+
+if TYPE_CHECKING:
+    from ..agent.briefing import Briefing
 
 log = logging.getLogger("airag.chat")
 
@@ -109,6 +116,8 @@ class Turn:
     grounding: str = GENERAL
     earlier: str = ""   # the previous question, if this one only makes sense together with it
     hint: str = ""      # what the application knows about the question, for the model
+    memory: list[dict[str, Any]] = field(default_factory=list)  # entries of the project memory that go along
+    summary: dict[str, Any] | None = None                       # stands in for the first messages of a long conversation
     report: dict[str, Any] | None = None
     routing: dict[str, Any] = field(default_factory=dict)
     usage: dict[str, Any] = field(default_factory=dict)
@@ -180,6 +189,8 @@ class ChatService:
         self.max_output_chars = max_output_chars
         self._attachment_texts = _TextCache()
         self._later = Later()
+        self.conversations = Conversations(db)
+        self.notes: Briefing | None = None  # reads the project memory; set when the application is put together
 
     # -- recovery -------------------------------------------------------------------
     def mark_interrupted(self) -> int:
@@ -195,9 +206,7 @@ class ChatService:
         r = self.db.one("SELECT * FROM conversations WHERE id = ? AND owner_id = ?", (conversation_id, owner_id))
         if r is None:
             raise ChatError("conversation not found", 404)
-        d = dict(r)
-        d["settings"] = loads(d.pop("settings_json"), {})
-        return d
+        return conversation_out(r)
 
     def mode_of(self, conv: dict[str, Any], opts: SendOptions | None = None) -> str:
         """The grounding mode the next answer in this conversation will have."""
@@ -209,15 +218,41 @@ class ChatService:
                             has_project=project is not None, code=conv.get("mode") == "code")
 
     def history(self, conversation_id: str) -> list[dict[str, Any]]:
-        rows = self.db.query("SELECT * FROM messages WHERE conversation_id = ? ORDER BY created_at, rowid",
-                             (conversation_id,))
-        out = []
-        for r in rows:
-            d = dict(r)
-            for k in ("routing_json", "citations_json", "attachments_json", "usage_json", "grounding_json"):
-                d[k[:-5]] = loads(d.pop(k), None)
-            out.append(d)
-        return out
+        """The conversation as it stands now, without what was replaced."""
+        return self.conversations.messages(conversation_id)
+
+    def basis(self, message: dict[str, Any]) -> dict[str, Any] | None:
+        """What an answer is based on. (Answers from before 0.1.0rc9 do not say themselves whether they were simulated.)"""
+        cfg = self.providers.get_config(message["provider_id"]) if message.get("provider_id") else None
+        return basis(message, simulated=cfg is not None and cfg.kind == "simulated")
+
+    def uses_memory(self, conv: dict[str, Any]) -> bool:
+        return bool(conv["project_id"]) and conv["settings"].get("use_memory", True) is not False
+
+    def default_provider(self, owner_id: str, project_id: str | None, classification: str) -> tuple[str | None, str | None]:
+        """Where a new conversation begins: what the project names, else what was used last, else a local one, else the first that may.
+        A service that can cost money is only taken if the user has chosen it before. Whoever it is, it is shown and can be changed."""
+        project = loads(self.db.scalar("SELECT settings_json FROM projects WHERE id = ?", (project_id,)) or "{}", {}) if project_id else {}
+        configs = {c.id: c for c in self.providers.list_configs(include_disabled=False)
+                   if privacy.provider_allows(c.approved_classifications, c.locality, classification)}
+        if project.get("default_provider") in configs:
+            return project["default_provider"], project.get("default_model") or None
+        for r in self.db.query("SELECT provider_id, model FROM conversations WHERE owner_id = ? AND provider_id IS NOT NULL AND mode != 'agent'"
+                               " ORDER BY updated_at DESC LIMIT 20", (owner_id,)):
+            if r["provider_id"] in configs:
+                return r["provider_id"], r["model"]
+        harmless = [c for c in configs.values() if c.locality != "cloud"]
+        first = next((c for c in harmless if c.kind != "simulated"), next(iter(harmless), None))
+        return (first.id if first else None), None
+
+    def target(self, conv: dict[str, Any]) -> dict[str, Any] | None:
+        """What is known of the model that this conversation asks: before something is sent that it cannot take."""
+        cfg = self.providers.get_config(conv["provider_id"]) if conv.get("provider_id") else None
+        p = self.providers.get(cfg.id) if cfg is not None and cfg.enabled else None
+        if cfg is None or p is None:
+            return None
+        model = conv.get("model") or cfg.default_model
+        return {"model": model, "window": p.context_window(model), "vision": bool(p.model_vision(model)), "deferred": bool(p.deferred)}
 
     # -- attachments ------------------------------------------------------------------
     def _load_attachments(self, owner_id: str, conversation: dict[str, Any], ids: list[str]) -> list[dict[str, Any]]:
@@ -230,6 +265,20 @@ class ChatService:
                 raise ChatError("attachment belongs to a different project", 403)
             out.append(dict(r))
         return out
+
+    def file_text(self, f: dict[str, Any], limit: int = 20_000) -> dict[str, Any]:
+        """What the application can read in a file: the same text that a model would get, redacted in the same way."""
+        if f["mime"] in IMAGE_MIMES:
+            return {"text": "", "total": 0, "note": "A picture. Only a model that accepts images can see what is in it; the application does not read text in pictures."}
+        try:
+            parsed = parse_bytes(f["filename"], (self.uploads_dir / f["storage_name"]).read_bytes(), max_bytes=5_000_000)
+        except OSError:
+            return {"text": "", "total": 0, "note": "The file is no longer there."}
+        except (ParseSkip, ParseError) as exc:
+            return {"text": "", "total": 0, "note": f"No text can be read in it: {exc}"}
+        text, complete = redact_start(parsed.text, limit)
+        return {"text": text, "total": len(text) if complete else len(parsed.text), "pages": parsed.pages, "language": parsed.language,
+                "note": "" if parsed.has_source_lines else "The text was taken out of the file; its layout is lost."}
 
     def _read_attachments(self, files: list[dict[str, Any]], vision: bool, max_chars: int) -> list[Attachment]:
         """Load attachment contents for a prompt. Earlier messages keep only id and name, so rows are looked up.
@@ -291,27 +340,25 @@ class ChatService:
         return out
 
     # -- send -------------------------------------------------------------------------
-    async def send(self, owner_id: str, conversation_id: str, content: str, opts: SendOptions, *,
-                   replace_message_ids: list[str] | None = None) -> dict[str, Any]:
-        """Send a user turn. ``replace_message_ids`` (regenerate) are deleted atomically with the insertion of
-        the new turn, and only after routing succeeded, so a rejected request never loses anything."""
-        conv = self.get_conversation(owner_id, conversation_id)
+    async def _prepare(self, conv: dict[str, Any], content: str, opts: SendOptions, history: list[dict[str, Any]], *,
+                       refused: Callable[[list[dict[str, Any]]], None] | None = None) -> tuple[Turn, Prompt, tuple[str, dict[str, Any]] | None]:
+        """Everything up to the finished prompt: what the answer may be based on, how sensitive that is, and who may get it.
+
+        ``refused`` is called if nobody may."""
         if not content.strip() and not opts.attachment_ids:
             raise ChatError("message is empty")
         if len(content) > 200_000:
             raise ChatError("message is too long", 413)
-        attachments = self._load_attachments(owner_id, conv, opts.attachment_ids or [])
+        attachments = self._load_attachments(conv["owner_id"], conv, opts.attachment_ids or [])
         try:
             params = GenerationParams.from_dict({**conv["settings"].get("params", {}), **(opts.params or {})})
         except (TypeError, ValueError) as exc:
             raise ChatError(f"invalid generation parameters: {exc}") from exc
-        replaced = set(replace_message_ids or [])
-        history = [m for m in self.history(conversation_id) if m["id"] not in replaced]
 
         project = None
         if conv["project_id"]:
             project = self.db.one("SELECT * FROM projects WHERE id = ? AND owner_id = ? AND kind = 'user'",
-                                  (conv["project_id"], owner_id))
+                                  (conv["project_id"], conv["owner_id"]))
         inherited = self._history_classification(history)
         data_classes = [*inherited, *(a["classification"] for a in attachments)]
         classification = privacy.most_restrictive(
@@ -338,9 +385,8 @@ class ChatService:
             try:
                 return self.providers.route(classification, policy)
             except RoutingError as exc:
-                # Persist the user message so nothing typed is lost, then report clearly.
-                if not replace_message_ids:  # (a regenerated turn is still stored; nothing was deleted yet)
-                    self._insert_user_message(conversation_id, content, attachments)
+                if refused is not None:
+                    refused(attachments)
                 message = exc.message
                 if inherited and privacy.most_restrictive([conv["classification"], *inherited]) != conv["classification"]:
                     message += (" (earlier messages in this conversation are based on"
@@ -368,10 +414,14 @@ class ChatService:
         policy.local_only = local_only or classification == "local_only"  # the passages found can be stricter than the question
         candidates = route(str(retrieval_info.get("sent_to") or ""))
 
-        assistant_id = new_id("m_")
         first = candidates[0]
         turn = Turn(conv=conv, history=history, content=content, attachments=attachments, hits=hits, params=params,
                     classification=classification, candidates=candidates, grounding=mode, earlier=earlier, local_only=policy.local_only)
+        # Not for a strict answer: that one may only say what the documents confirm. The memory has the classification of its project, which
+        # counted above already.
+        if project is not None and mode != STRICT and self.uses_memory(conv):
+            turn.memory = await asyncio.to_thread(self._recall, project["id"], f"{content}\n{earlier}")
+        turn.summary = self.summary(conv["id"], history)
         refusal = self._precheck(turn, project["id"] if project else None)
         # Reading and redacting attachments takes time, so not on the event loop.
         prompt = await asyncio.to_thread(self._prompt, turn, first) if refusal is None else Prompt([], [], {})
@@ -387,17 +437,52 @@ class ChatService:
             "retrieval": retrieval_info,
             "prompt": prompt.info,
             "grounding": {"mode": mode, "earlier": earlier},
+            **self._shown(turn, first, prompt),
         }
         if refusal is not None:
             turn.routing |= {"provider_id": None, "model": None, "answered_by": "application", "passed_over": {}}
+        return turn, prompt, refusal
+
+    def _recall(self, project_id: str, about: str) -> list[dict[str, Any]]:
+        """Confirmed and current entries of the project memory that matter for this question, the most important first."""
+        if self.notes is None:
+            return []
+        self.notes.refresh_memory(project_id)
+        return [{**e, "label": MEMORY_KINDS[e["kind"]]} for e in self.notes.memory.select(project_id, about, MEMORY_TOKENS)]
+
+    @staticmethod
+    def _shown(turn: Turn, cand: Candidate, prompt: Prompt) -> dict[str, Any]:
+        """For ``basis``: what stood in the prompt for this candidate besides the conversation itself."""
+        return {"simulated": cand.provider.cfg.kind == "simulated",
+                "memory": [{k: e[k] for k in ("id", "kind", "text", "provenance")} for e in turn.memory[:prompt.info.get("memory", 0)]],
+                "summary": bool(prompt.info.get("summary"))}
+
+    async def send(self, owner_id: str, conversation_id: str, content: str, opts: SendOptions, *,
+                   replace_message_ids: list[str] | None = None) -> dict[str, Any]:
+        """Send a user turn. ``replace_message_ids`` (asking again, or a changed question) are set aside atomically with the insertion of
+        the new turn, and only after routing succeeded, so a rejected request never loses anything."""
+        conv = self.get_conversation(owner_id, conversation_id)
+        replaced = set(replace_message_ids or [])
+        history = [m for m in self.history(conversation_id) if m["id"] not in replaced]
+
+        def refused(attachments: list[dict[str, Any]]) -> None:
+            # Persist the user message so nothing typed is lost, then report clearly.
+            if not replaced:  # (what would have been replaced is still there)
+                self._insert_user_message(conversation_id, content, attachments)
+
+        turn, prompt, refusal = await self._prepare(conv, content, opts, history, refused=refused)
+        assistant_id = new_id("m_")
+        first, classification, mode = turn.candidates[0], turn.classification, turn.grounding
         provider_id, model = (first.provider.id, first.model) if refusal is None else (None, None)
         with self.db.tx():
-            for old_id in replace_message_ids or []:
-                # A notebook job for an answer that is replaced has nowhere to go any more.
-                self.db.execute("UPDATE batch_jobs SET status = 'cancelled' WHERE message_id = ? AND status = 'exported'", (old_id,))
-                self.db.execute("DELETE FROM messages WHERE id = ? AND conversation_id = ?", (old_id, conversation_id))
             t = now()  # taken inside the transaction: waiting for the write lock must not reorder the turn
-            user_msg_id = self._insert_user_message(conversation_id, content, attachments, t)
+            user_id = new_id("m_")
+            if replace_message_ids:
+                try:
+                    self.conversations.set_aside(conversation_id, replace_message_ids, user_id, t)
+                except ConversationError as exc:
+                    raise ChatError(exc.message, exc.status) from exc
+            self._insert_user_message(conversation_id, content, turn.attachments, t, user_id)
             self.db.execute(
                 "INSERT INTO messages(id, conversation_id, role, content, status, provider_id, model, routing_json,"
                 " citations_json, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
@@ -409,15 +494,30 @@ class ChatService:
             title_update = (content.strip().splitlines() or ["New conversation"])[0][:80] or "New conversation"
         self.db.execute("UPDATE conversations SET updated_at = ?, title = COALESCE(?, title) WHERE id = ?",
                         (t, title_update, conversation_id))
+        if turn.routing["memory"] and self.notes is not None:
+            self.notes.memory.given([e["id"] for e in turn.routing["memory"]])
 
         gen = self.generations.create(assistant_id, owner_id)
-        await gen.emit({"type": "meta", "message_id": assistant_id, "user_message_id": user_msg_id,
+        await gen.emit({"type": "meta", "message_id": assistant_id, "user_message_id": user_id,
                         "provider_id": provider_id, "model": model, "citations": _stored(prompt.citations),
                         "classification": classification, "grounding": mode, "passed_over": turn.routing["passed_over"]})
         gen.task = asyncio.get_running_loop().create_task(self._run(gen, turn, prompt, refusal))
-        return {"message_id": assistant_id, "user_message_id": user_msg_id, "provider_id": provider_id,
+        return {"message_id": assistant_id, "user_message_id": user_id, "provider_id": provider_id,
                 "model": model, "classification": classification, "grounding": mode,
                 "citations": _stored(prompt.citations)}
+
+    async def preview(self, owner_id: str, conversation_id: str, content: str, opts: SendOptions) -> dict[str, Any]:
+        """What a model would be given for this message, word for word. Nothing is sent for it and nothing is stored."""
+        conv = self.get_conversation(owner_id, conversation_id)
+        note = ""
+        if self.retrieval.embedder.semantic and opts.retrieval_mode != "keyword":
+            opts = replace(opts, retrieval_mode="keyword")  # the search itself would send the question to the embedding model
+            note = "The passages were found by keywords only: the embedding model is a service, and nothing is sent for a preview."
+        turn, prompt, refusal = await self._prepare(conv, content, opts, self.history(conversation_id))
+        c = turn.candidates[0]
+        return {"provider_id": None if refusal else c.provider.id, "model": None if refusal else c.model, "classification": turn.classification,
+                "grounding": turn.grounding, "messages": _without_images(prompt.messages), "info": prompt.info, "note": note,
+                "answer": refusal[0] if refusal else None, "memory": turn.routing["memory"], "fallbacks": [x.provider.id for x in turn.candidates[1:]]}
 
     def _precheck(self, turn: Turn, project_id: str | None) -> tuple[str, dict[str, Any]] | None:
         """Decide before asking a model whether the project can answer at all (strict mode only), and note names in the
@@ -449,8 +549,8 @@ class ChatService:
         return None
 
     def _insert_user_message(self, conversation_id: str, content: str, attachments: list[dict[str, Any]],
-                             t: float | None = None) -> str:
-        mid = new_id("m_")
+                             t: float | None = None, mid: str = "") -> str:
+        mid = mid or new_id("m_")
         t = t or now()
         att = [{"id": a["id"], "filename": a["filename"], "mime": a["mime"], "size": a["size"]} for a in attachments]
         self.db.execute(
@@ -468,14 +568,16 @@ class ChatService:
 
             system = f"{system}\n\n{CODE_MODE_INSTRUCTIONS}"
         # The notice of a notebook job is not an answer. It is left out until the result has replaced it.
-        history = [m for m in turn.history if m["role"] in ("user", "assistant")
+        covered = set(turn.summary["message_ids"]) if turn.summary else set()
+        history = [m for m in turn.history if m["role"] in ("user", "assistant") and m["id"] not in covered
                    and m["status"] in ("complete", "interrupted") and (m["content"] or m["role"] == "user")
                    and (m.get("grounding") or {}).get("outcome") != "pending"]
         return build_prompt(
             system=system, history=history, question=turn.content, attachments=turn.attachments, hits=turn.hits,
             window=cand.provider.context_window(cand.model), params=turn.params,
             vision=cand.provider.model_vision(cand.model), context_budget=self.context_token_budget,
-            load=self._read_attachments, max_prompt_tokens=max_prompt_tokens, grounding=turn.grounding, hint=turn.hint)
+            load=self._read_attachments, max_prompt_tokens=max_prompt_tokens, grounding=turn.grounding, hint=turn.hint,
+            memory=turn.memory, summary=turn.summary)
 
     async def _run(self, gen: Generation, turn: Turn, prompt: Prompt,
                    refusal: tuple[str, dict[str, Any]] | None = None) -> None:
@@ -576,7 +678,7 @@ class ChatService:
 
     async def _generate(self, gen: Generation, turn: Turn, cand: Candidate, prompt: Prompt, draft: _Draft) -> None:
         """Collect one candidate's answer in ``draft``, with the provider's bounded retries before any output."""
-        turn.routing.update({"provider_id": cand.provider.id, "model": cand.model, "prompt": prompt.info})
+        turn.routing.update({"provider_id": cand.provider.id, "model": cand.model, "prompt": prompt.info, **self._shown(turn, cand, prompt)})
         self.db.execute("UPDATE messages SET provider_id = ?, model = ?, citations_json = ?, routing_json = ?"
                         " WHERE id = ?", (cand.provider.id, cand.model, dumps(_stored(prompt.citations)), dumps(turn.routing),
                                           gen.message_id))
@@ -649,27 +751,116 @@ class ChatService:
                             (gen.text, now(), gen.message_id))
 
     async def regenerate(self, owner_id: str, conversation_id: str, opts: SendOptions) -> dict[str, Any]:
-        """Retry the last user turn. Nothing is deleted unless the new turn is accepted (see ``send``)."""
+        """Ask the last question again. Nothing is replaced unless the new turn is accepted (see ``send``)."""
         self.get_conversation(owner_id, conversation_id)
         hist = self.history(conversation_id)
         if not hist:
             raise ChatError("nothing to regenerate")
-        replace: list[str] = []
-        while hist and hist[-1]["role"] == "assistant":
-            if hist[-1]["status"] == "streaming":
-                raise ChatError("a response is still being generated", 409)
-            replace.append(hist[-1]["id"])
-            hist.pop()
-        if not hist or hist[-1]["role"] != "user":
+        last = next((m for m in reversed(hist) if m["role"] == "user"), None)
+        if last is None:
             raise ChatError("no user message to regenerate from")
-        last = hist[-1]
-        replace.append(last["id"])
-        opts.attachment_ids = [a["id"] for a in (last.get("attachments") or [])]
-        return await self.send(owner_id, conversation_id, last["content"], opts, replace_message_ids=replace)
+        return await self._replace(owner_id, hist, last, last["content"], opts)
+
+    async def edit(self, owner_id: str, message_id: str, content: str, opts: SendOptions) -> dict[str, Any]:
+        """Send a changed version of an earlier question. That question and everything after it are set aside: what followed was an answer to
+        something else. They can still be read, see ``Conversations.versions``."""
+        m = self.db.one("SELECT m.id, m.conversation_id, m.role, m.replaced_at FROM messages m JOIN conversations c ON c.id = m.conversation_id"
+                        " WHERE m.id = ? AND c.owner_id = ?", (message_id, owner_id))
+        if m is None:
+            raise ChatError("message not found", 404)
+        if m["role"] != "user" or m["replaced_at"] is not None:
+            raise ChatError("only a question that is part of the conversation can be changed")
+        hist = self.history(m["conversation_id"])
+        return await self._replace(owner_id, hist, next(x for x in hist if x["id"] == message_id), content, opts)
+
+    async def _replace(self, owner_id: str, hist: list[dict[str, Any]], question: dict[str, Any], content: str, opts: SendOptions) -> dict[str, Any]:
+        old = hist[next(i for i, m in enumerate(hist) if m["id"] == question["id"]):]
+        if any(m["status"] == "streaming" for m in old):
+            raise ChatError("a response is still being generated", 409)
+        if opts.attachment_ids is None:
+            opts.attachment_ids = [a["id"] for a in (question.get("attachments") or [])]
+        return await self.send(owner_id, question["conversation_id"], content, opts, replace_message_ids=[m["id"] for m in old])
+
+    # -- summaries --------------------------------------------------------------------
+    def summary(self, conversation_id: str, history: list[dict[str, Any]] | None = None) -> dict[str, Any] | None:
+        """The stored summary, if it still stands for the beginning of this conversation. ``history``: what of it is to be sent."""
+        r = self.db.one("SELECT * FROM conversation_summaries WHERE conversation_id = ?", (conversation_id,))
+        if r is None:
+            return None
+        ids = loads(r["message_ids_json"], [])
+        current = [m["id"] for m in (history if history is not None else self.history(conversation_id))]
+        if not ids or current[: len(ids)] != ids:
+            return None
+        return {**{k: r[k] for k in ("text", "provider_id", "model", "simulated", "edited", "created_at", "updated_at")}, "message_ids": ids}
+
+    async def summarize(self, owner_id: str, conversation_id: str, opts: SendOptions, *, keep: int = 4) -> dict[str, Any]:
+        """Ask the chosen model for a summary of everything but the last ``keep`` messages. It is sent instead of them from then on; the
+        messages themselves stay, and so does the classification that they brought along."""
+        conv = self.get_conversation(owner_id, conversation_id)
+        hist = self.history(conversation_id)
+        if any(m["status"] == "streaming" for m in hist):
+            raise ChatError("a response is still being generated", 409)
+        first = hist[: max(0, len(hist) - keep)]
+        while first and first[-1]["role"] == "user":  # a question stays together with its answer
+            first.pop()
+        if len(first) < 2:
+            raise ChatError("this conversation is too short for a summary")
+        whole = replace(opts, attachment_ids=[], grounding=GENERAL, use_retrieval=None, params={"max_tokens": 700, "temperature": 0.0})
+        turn, _, _ = await self._prepare({**conv, "system_prompt": SUMMARY_SYSTEM, "mode": "chat"}, SUMMARY_TASK, whole, first)
+        cand = turn.candidates[0]
+        if cand.provider.deferred:
+            raise ChatError("a summary needs a model that answers at once, not a notebook")
+        turn.memory, known = [], turn.summary
+        turn.summary = None
+        prompt = await asyncio.to_thread(self._prompt, turn, cand)
+        if known and prompt.info["history_omitted"]:  # the messages themselves are the better source, as long as they fit
+            turn.summary = known
+            prompt = await asyncio.to_thread(self._prompt, turn, cand)
+        left_out = prompt.info["history_omitted"]
+        req = ChatRequest(messages=prompt.messages, model=cand.model, params=turn.params, classification=turn.classification,
+                          request_id=f"summary-{conversation_id}", purpose="summary")
+        try:
+            text, _ = await self.providers.complete(cand, req, local_only=turn.local_only)
+        except ProviderError as exc:
+            raise ChatError(f"no summary: {in_words(exc.code, exc.message)}", 502) from exc
+        if not text.strip():
+            raise ChatError("the model returned nothing", 502)
+        t = now()
+        with self.db.tx():
+            if [m["id"] for m in self.history(conversation_id)][: len(first)] != [m["id"] for m in first]:
+                raise ChatError("this conversation was changed meanwhile", 409)
+            self.db.execute(
+                "INSERT OR REPLACE INTO conversation_summaries(conversation_id, message_ids_json, text, provider_id, model, simulated, edited, created_at,"
+                " updated_at) VALUES (?,?,?,?,?,?,0,?,?)", (conversation_id, dumps([m["id"] for m in first]), text.strip()[:SUMMARY_CHARS], cand.provider.id, cand.model,
+                                                            int(cand.provider.cfg.kind == "simulated"), t, t))
+        return {**(self.summary(conversation_id) or {}), "left_out": left_out}
+
+    def edit_summary(self, owner_id: str, conversation_id: str, text: str | None) -> dict[str, Any] | None:
+        """``None`` removes it: from then on the messages themselves are sent again, as many as fit."""
+        self.get_conversation(owner_id, conversation_id)
+        if text is None:
+            self.db.execute("DELETE FROM conversation_summaries WHERE conversation_id = ?", (conversation_id,))
+        elif self.db.execute("UPDATE conversation_summaries SET text = ?, edited = 1, updated_at = ? WHERE conversation_id = ?",
+                             (text.strip()[:SUMMARY_CHARS], now(), conversation_id)).rowcount == 0:
+            raise ChatError("this conversation has no summary", 404)
+        return self.summary(conversation_id)
 
 
+MEMORY_TOKENS = 500
+SUMMARY_CHARS = 6000
+SUMMARY_SYSTEM = ("You summarize a conversation so that it can go on without its first part. Keep facts, numbers, names, decisions, open questions"
+                  " and what the user asked for. Say who said what where it matters. Add nothing that was not said.")
+SUMMARY_TASK = "Summarize the conversation so far in at most 250 words. Write only the summary."
 _SCHEMA_REFUSED = re.compile(r"response_?format|json[ _]?schema|json[ _-]?mode|json_?validate|schema|structured|grammar|\bformat\b|mime_?type", re.IGNORECASE)
 MAX_STORED_EXCERPT = 20_000
+
+
+def _without_images(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """For people: a picture is named, not written out as a million letters."""
+    def text(content: Any) -> str:
+        return content if isinstance(content, str) else "\n".join(p.get("text") or f"[image, {len(p['image_url']['url']) * 3 // 4096} KB]" for p in content)
+
+    return [{"role": m["role"], "content": text(m["content"])} for m in messages]
 
 
 def _stored(citations: list[dict[str, Any]]) -> list[dict[str, Any]]:

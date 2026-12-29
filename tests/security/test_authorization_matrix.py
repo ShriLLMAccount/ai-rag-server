@@ -24,6 +24,7 @@ BODIES: dict[tuple[str, str], dict] = {
     ("PATCH", "/api/conversations/{conversation_id}"): {"title": "pwned"},
     ("POST", "/api/conversations/{conversation_id}/messages"): {"content": "hi", "stream": False},
     ("POST", "/api/conversations/{conversation_id}/regenerate"): {"stream": False},
+    ("PUT", "/api/conversations/{conversation_id}/summary"): {"text": "x"},
     ("POST", "/api/projects/{project_id}/search"): {"query": "falcon"},
     ("PUT", "/api/projects/{project_id}/files/content"): {"path": "a.txt", "content": "pwned"},
     ("POST", "/api/projects/{project_id}/files/mkdir"): {"path": "pwned"},

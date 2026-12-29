@@ -215,3 +215,4 @@ def _wire_optional(ctx: AppContext) -> None:
     ctx.orchestrator = Orchestrator(ctx.db, ctx.providers, ctx.workspace, ctx.retrieval)
     ctx.agent = AgentService(ctx.db, s.agent, providers=ctx.providers, workspace=ctx.workspace, patches=ctx.patches,
                              executions=ctx.executions, retrieval=ctx.retrieval, orchestrator=ctx.orchestrator)
+    ctx.chat.notes = ctx.agent.briefing
