@@ -658,7 +658,8 @@ def server_command(program: str, model: str, spec: ModelSpec, hw: Hardware, ctx:
     if spec.fmt == "hf":
         return [program, "-m", "vllm.entrypoints.openai.api_server", "--model", model, "--served-model-name", name, *here,
                 "--tensor-parallel-size", str(len(hw.memories)), "--max-model-len", str(ctx), "--max-num-seqs", "1"]
-    cmd = [program, "-m", model, "--alias", name, *here, "-c", str(ctx), "--parallel", "1", "--cache-type-k", kv_type, "--cache-type-v", kv_type]
+    cmd = [program, "-m", model, "--alias", name, *here, "-c", str(ctx), "--parallel", "1", "--cache-type-k", kv_type, "--cache-type-v", kv_type,
+           "--cache-ram", "512"]  # MiB of old prompts to keep; by default 8192, more than such a session can spare
     if hw.gpus:
         cmd += ["-ngl", "999"]
         cmd += ["--split-mode", "layer", "--tensor-split", ",".join(["1"] * devices)] if devices > 1 else [

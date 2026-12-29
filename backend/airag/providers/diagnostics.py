@@ -42,7 +42,7 @@ DIAG_PROMPT = "Count from 1 to 5 using digits separated by spaces and write noth
 EMBED_SAMPLES = ["diagnostic sentence one", "a second, different diagnostic sentence"]
 EXTENDED = ("structured_output", "tools", "vision", "cancellation")
 STAGES = ("network", "authentication", "model_discovery", "model_availability", "generation", "streaming",
-          "usage_reporting", *EXTENDED, "embedding")
+          "usage_reporting", "context", *EXTENDED, "embedding")
 
 
 @dataclass
@@ -131,9 +131,8 @@ async def diagnose(provider: Provider, *, model: str | None = None, generate: bo
     if not chosen:
         steps.append(_skip("model_availability", "no model id given and none configured"))
     elif discovered_ok:
-        listed = {m.id for m in models}
-        if chosen in listed:
-            info = next(m for m in models if m.id == chosen)
+        info = provider.listed(chosen) or next((m for m in models if m.id == chosen), None)
+        if info is not None:
             steps.append(Step("model_availability", "ok", f"{chosen!r} is listed by the server",
                               data={"context_length": info.context_length}))
         else:
@@ -150,15 +149,17 @@ async def diagnose(provider: Provider, *, model: str | None = None, generate: bo
 
     # -- generation + streaming + usage (one tiny real request) ------------------------------------------------------
     if not generate:
-        for name in ("generation", "streaming", "usage_reporting"):
+        for name in ("generation", "streaming", "usage_reporting", "context"):
             steps.append(_skip(name, "not requested (pass generate=true; this sends one tiny synthetic prompt and may"
                                      " count against a provider quota)"))
     elif not chosen:
-        for name in ("generation", "streaming", "usage_reporting"):
+        for name in ("generation", "streaming", "usage_reporting", "context"):
             steps.append(_skip(name, "no model to test"))
     else:
         steps += await _generation_steps(provider, chosen, timeout_s)
         steps[-3].data["model"] = chosen
+        steps.append(await _attempt("context", _context_step(provider, chosen), timeout_s) if steps[-3].status == "ok"
+                     else _skip("context", "generation failed"))
         if extended:
             why = "a simulated provider has no model to test" if provider.kind == "simulated" else (
                 "" if any(s.name == "generation" and s.status == "ok" for s in steps) else "generation failed")
@@ -180,6 +181,21 @@ async def diagnose(provider: Provider, *, model: str | None = None, generate: bo
                 st.status = "info"
                 st.detail = "simulated provider (deterministic text, no model): " + st.detail
     return steps
+
+
+async def _context_step(provider: Provider, model: str) -> Step:
+    """Prompts are built for the context that is configured. The server decides which one there is."""
+    assumed = provider.cfg.model_settings(model).get("context_length") or provider.capabilities().max_context
+    real = await provider.loaded_context(model)
+    if not real:
+        return Step("context", "info", f"the provider does not say how long a prompt may be; {assumed} tokens are assumed")
+    data = {"assumed": assumed, "real": real}
+    if real >= assumed:
+        return Step("context", "ok", f"the server runs the model with {real} tokens; prompts are built for {assumed}", data=data)
+    silent = provider.kind == "openai_compatible" and getattr(provider, "is_ollama", False)
+    return Step("context", "fail", f"prompts are built for {assumed} tokens, but the server runs the model with only {real}. "
+                + ("Through this interface Ollama drops what does not fit without saying so. Use the provider kind 'ollama', or set" if silent
+                   else "Longer prompts will be refused. Set") + f" context_length to {real} in the entry of this model", data=data)
 
 
 async def _generation_steps(provider: Provider, model: str, timeout_s: float) -> list[Step]:

@@ -34,6 +34,7 @@ def make_fake_embeddings() -> FastAPI:
     app = FastAPI()
     app.state.inputs = []
     app.state.dim = 8
+    app.state.special = None  # texts -> an answer instead of the usual one, or None
     app.state.fail = False
     app.state.fail_after_texts: int | None = None  # type: ignore[valid-type]
 
@@ -42,6 +43,8 @@ def make_fake_embeddings() -> FastAPI:
         body = await request.json()
         texts = body["input"]
         st = app.state
+        if st.special is not None and (special := st.special(texts)) is not None:
+            return special
         if st.fail or (st.fail_after_texts is not None and len(st.inputs) >= st.fail_after_texts):
             return JSONResponse({"error": {"message": "embedding backend exploded"}}, status_code=500)
         st.inputs.extend(texts)
@@ -190,14 +193,14 @@ def test_interrupted_reembedding_is_never_used_and_resumes_where_it_stopped(tmp_
             assert new_key != old_key
             app.state.fail_after_texts = len(app.state.inputs) + 1       # the backend dies after one more document
             r = c.post(f"/api/projects/{pid}/index")
-            assert r.status_code == 502 and r.json()["detail"]["resumable"] is True
+            assert r.status_code == 200 and "exploded" in r.json()["embedding"]["error"]      # since rc8 only the vectors are missing
             st = ctx.retrieval.state(pid)
-            assert st["status"] == "error" and st["embedding_model_key"] == old_key      # the state never claimed the new model
+            assert "keyword search only" in st["error"] and st["embedding_model_key"] == old_key  # the state never claimed the new model
             assert st["vector_coverage"]["complete"] is False
             done = ctx.db.scalar("SELECT COUNT(*) FROM documents WHERE project_id=? AND embedding_key=?", (pid, new_key), 0)
             assert 1 <= done < 3
             res = c.post(f"/api/projects/{pid}/search", json={"query": "turbines rotors", "mode": "hybrid"}).json()
-            assert res["info"]["vector"] is False and "unavailable" in res["info"]["vector_skipped"]   # backend down
+            assert res["info"]["vector"] is False and "have not been built" in res["info"]["vector_skipped"]   # so nothing is asked
             assert res["results"], "keyword search must keep working while the embedding backend is down"
             app.state.fail_after_texts = None                       # the backend recovers, the re-index has not run
             res = c.post(f"/api/projects/{pid}/search", json={"query": "turbines rotors", "mode": "hybrid"}).json()
@@ -246,7 +249,7 @@ def test_a_provider_that_changes_dimensions_mid_index_is_refused_not_stored(tmp_
         app.state.dim = 4                                          # the model behind the alias was swapped
         write_docs(c, pid, {"b.md": DOCS["b.md"]})
         c.post(f"/api/projects/{pid}/index")
-        assert ctx.retrieval.state(pid)["status"] == "error"
+        assert ctx.retrieval.state(pid)["status"] == "idle"
         assert "dimensions" in (ctx.retrieval.state(pid)["error"] or "")
         dims = {r["dim"] for r in ctx.db.query("SELECT DISTINCT dim FROM embeddings")}
         assert dims == {8}

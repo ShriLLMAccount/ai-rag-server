@@ -1,0 +1,6 @@
+[project]
+name = "ferrydesk"
+version = "2.4.0"
+description = "Booking desk of the Skerry Line (an invented company)"
+requires-python = ">=3.11"
+dependencies = []

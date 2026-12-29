@@ -75,6 +75,14 @@ class ProviderChecks:
                 out[r["subject"]] = {k: r[k] for k in ("outcome", "detail", "origin", "checked_at")}
         return out
 
+    def embeddings(self, cfg: ProviderConfig) -> dict[str, dict[str, Any]]:
+        """The newest valid result of any model: embeddings nearly always come from another model than answers do."""
+        for r in self.db.query("SELECT * FROM provider_checks WHERE provider_id = ? AND subject = 'embeddings'"
+                               " ORDER BY outcome = 'ok' DESC, checked_at DESC", (cfg.id,)):
+            if r["setup"] == setup_of(cfg, r["model"]):
+                return {"embeddings": {k: r[k] for k in ("outcome", "detail", "origin", "checked_at", "model")}}
+        return {}
+
     def models(self, cfg: ProviderConfig) -> dict[str, dict[str, str]]:
         """``{model: {subject: outcome}}`` of everything that was tried."""
         out: dict[str, dict[str, str]] = {}
@@ -97,7 +105,7 @@ def capability_report(provider: Provider, model: str, tested: dict[str, dict[str
     server) | configured (by the operator) | adapter (the application's own part works like this) | default | not_implemented |
     unknown. A successful test outweighs every statement, and so does a failed one."""
     caps, cfg = provider.capabilities(), provider.cfg
-    known = getattr(provider, "_known", {}).get(model)
+    known = provider.listed(model)
     reported: dict[str, Any] = known.capabilities if known else {}
     manual, simulated = cfg.kind == "batch_export", cfg.kind == "simulated"
     out: dict[str, dict[str, Any]] = {}
@@ -184,7 +192,7 @@ def provider_status(cfg: ProviderConfig, a: Availability, key_status: str, teste
         if t is None:
             return {"state": "unknown"}
         return {"state": {"ok": "yes", "failed": "no"}.get(t["outcome"], "unknown"), "checked_at": t["checked_at"], "origin": t["origin"],
-                "detail": t["detail"]}
+                "detail": t["detail"], **({"model": t["model"]} if "model" in t else {})}
 
     network = cfg.kind not in ("simulated", "batch_export")
     levels = {

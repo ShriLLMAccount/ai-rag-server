@@ -122,6 +122,9 @@ def test_a_provider_is_only_called_verified_after_an_answer_and_no_longer_after_
     transport = server({**CLEVER, "vision": "no idea"})
     register(ctx, transport)
     assert shown(client)["status"]["state"] == "unknown"
+    # A diagnosis has talked to the server, so nobody has to press another button to see that it can be reached.
+    assert client.post("/api/providers/srv/diagnose", json={}).json()["status"]["state"] == "reachable"
+    ctx.providers.avail("srv").healthy = None
     client.post("/api/providers/srv/health")
     s = shown(client)
     assert s["status"]["state"] == "reachable" and s["status"]["levels"]["generation"]["state"] == "unknown"

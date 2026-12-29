@@ -138,7 +138,7 @@ class OllamaProvider(OpenAICompatibleProvider):
             if isinstance(v, int) and not isinstance(v, bool) and v > 0:
                 return v
         default = self.capabilities().max_context
-        known = self._known.get(model)
+        known = self.listed(model)
         return min(default, known.context_length) if known and known.context_length else default
 
     # -- discovery ------------------------------------------------------------------
@@ -169,7 +169,7 @@ class OllamaProvider(OpenAICompatibleProvider):
         ctx = next((v for k, v in info.items() if k.endswith(".context_length") and isinstance(v, int)), None)
         caps = [c for c in (data.get("capabilities") or []) if isinstance(c, str)] if isinstance(data, dict) else []
         res = {"context_length": ctx, "capabilities": caps}
-        known = self._known.get(model)
+        known = self.listed(model)
         if known is not None:
             known.context_length = ctx if known.context_length is None else known.context_length
             if caps:
@@ -197,7 +197,10 @@ class OllamaProvider(OpenAICompatibleProvider):
 
     async def _chat(self, req: ChatRequest, cancel: asyncio.Event) -> AsyncIterator[StreamEvent]:
         payload: dict[str, Any] = {"model": req.model, "messages": to_ollama_messages(req.messages, self.id),
-                                   "stream": True, "options": self._options(req)}
+                                   "stream": True, "options": self._options(req),
+                                   # Otherwise a prompt that is too long loses its first messages or its sources, and an answer
+                                   # that is too long loses the prompt, both without a word. Older servers ignore the fields.
+                                   "truncate": False, "shift": False}
         if self.cfg.config.get("keep_alive") is not None:
             payload["keep_alive"] = self.cfg.config["keep_alive"]
         think = (self.cfg.model_settings(req.model).get("generation") or {}).get("think")
@@ -255,13 +258,10 @@ class OllamaProvider(OpenAICompatibleProvider):
 
     # -- embeddings ---------------------------------------------------------------------
     async def _embed(self, texts: list[str], model: str) -> list[list[float]]:
-        # Without ``truncate: false`` the server cuts what is too long for the model, and nobody learns that the end of a
-        # passage is not part of its vector.
-        async with self.client.stream("POST", f"{self.base_url}/api/embed",
-                                      json={"model": model, "input": texts, "truncate": False}, headers=self._headers()) as r:
-            body = await read_limited(r, MAX_BODY_BYTES if r.status_code == 200 else MAX_ERROR_BYTES,
-                                      strict=r.status_code == 200, provider_id=self.id)
-        if r.status_code != 200:
-            raise map_ollama_error(r.status_code, body.decode("utf-8", "replace"), self.id, headers=r.headers)
-        vectors: list[list[float]] = json.loads(body)["embeddings"]
+        vectors = await self._embed_whole(texts, model)
+        if vectors is None:
+            raise ProviderError(ErrorCode.BAD_REQUEST, "this server has no /api/embed: is it an Ollama server, and is it current?", provider_id=self.id)
         return vectors
+
+    def _ollama_error(self, status: int, body: str, headers: Any = None) -> ProviderError:
+        return map_ollama_error(status, body, self.id, headers=headers)

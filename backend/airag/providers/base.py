@@ -415,6 +415,14 @@ class Provider(abc.ABC):
             if m.get("id")
         ]
 
+    def listed(self, model: str) -> ModelInfo | None:
+        """What the provider's own list says about ``model``; None if it says nothing."""
+        return None
+
+    async def loaded_context(self, model: str) -> int | None:
+        """The context the provider really runs ``model`` with, if it can be found out."""
+        return None
+
     async def list_models(self) -> list[ModelInfo]:
         return self.configured_models()
 

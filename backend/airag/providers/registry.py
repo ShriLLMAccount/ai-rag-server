@@ -330,6 +330,15 @@ class ProviderRegistry:
             a.circuit_open_until = 0.0
         return a
 
+    def seen(self, provider_id: str, steps: list[Any]) -> None:
+        """A diagnosis has just talked to the provider: whether it can be reached is known without another request."""
+        network = next((s for s in steps if s.name == "network" and s.status in ("ok", "fail")), None)
+        if network is not None:
+            a = self.avail(provider_id)
+            a.healthy, a.detail, a.last_check = network.status == "ok", network.detail, time.time()
+            if a.healthy:
+                a.consecutive_failures, a.circuit_open_until = 0, 0.0
+
     async def check_all(self) -> None:
         for cfg in self.list_configs(include_disabled=False):
             await self.check_health(cfg.id)
@@ -401,11 +410,11 @@ class ProviderRegistry:
         """Status and capabilities of a provider for ``model`` (else its default one), with the source of every statement."""
         a, p = self.avail(cfg.id), self.get(cfg.id) if cfg.enabled else None
         model = model or cfg.default_model
-        listed = {m.get("id") for m in a.models}
+        names = {m.get("id") for m in a.models}
         known = getattr(p, "_known", {})
-        found = None if cfg.kind not in NETWORK_KINDS or not (known or listed) else model in known or model in listed
+        found = None if cfg.kind not in NETWORK_KINDS or not (known or names) else model in names or p is not None and p.listed(model) is not None
         tested = self.checks.of(cfg, model)
-        return {"status": provider_status(cfg, a, key_status, tested, found, model), "tested_models": self.checks.models(cfg),
+        return {"status": provider_status(cfg, a, key_status, tested | self.checks.embeddings(cfg), found, model), "tested_models": self.checks.models(cfg),
                 "capability_report": capability_report(p, model, tested) if p else None}
 
     def usage_today(self, provider_id: str) -> dict[str, Any]:

@@ -83,6 +83,23 @@ P0 = wrong, lost or leaked data, or cost. P1 = blocks or misleads the user. P2 =
 | R3 | 1 | The embedding provider can be chosen only in the configuration file. |
 | R4 | 1 | The interface does not say that documents without vectors are found by keyword only. |
 
+### Found later
+
+L1 to L7 were seen only when real programs answered (llama.cpp and Ollama 0.40.26 on the development computer), L8 and L9 while the
+interface was being written.
+
+| ID | P | Finding |
+|---|---|---|
+| L1 | 0 | Ollama leaves out the first messages of a prompt that is too long and answers anyway. The adapter did not ask it not to. |
+| L2 | 0 | An own name for a model that Ollama passes on to ollama.com got past the check of P12, which looked at the name only. |
+| L3 | 1 | Ollama lists `name:latest`; a provider configured with `name` was reported as "model not available". |
+| L4 | 1 | llama.cpp answers a text that is too long with HTTP 500 (not 400). It counted as an outage, was repeated, and stopped the indexing of all other documents. |
+| L5 | 1 | Ollama's imitation of OpenAI's interface cuts a text for embedding without a word. |
+| L6 | 1 | A provider stayed "not checked" after a successful diagnosis. |
+| L7 | 1 | `llama-server` keeps up to 8 GB of old prompts in memory by default. No instruction said so; the target computer has 16 GB. |
+| L8 | 1 | The form for a new provider suggested `AIRAG_GEMINI_API_KEY` as the reference of the key, and saving it failed: it lacked `env:`. |
+| L9 | 1 | In an installation with Docker, `127.0.0.1` in the address of a provider is the container. The error did not say so, and the compose file gave the computer no name. |
+
 ### What was found in order
 
 Routing takes no provider that was not selected or listed as a fallback. Keys are references, sent in headers only, never

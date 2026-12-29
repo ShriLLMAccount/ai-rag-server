@@ -255,17 +255,49 @@ def keyword_search(db: Database, project_ids: list[str], query: str, limit: int)
     return [_row_hit(rows[i], score, "keyword") for i, score in rank.items() if i in rows]
 
 
+def _accounted(model_key: str) -> tuple[str, str, str]:
+    """The values of ``documents.embedding_key`` that need no further work for an embedder.
+
+    Its own key: the vectors are there. ``skip:``: it was not approved for the document's classification, so nothing was sent.
+    ``fail:``: it refused this document (too long, for example) although it works; asking again would end the same way."""
+    return model_key, "skip:" + model_key, "fail:" + model_key
+
+
 def vector_coverage(db: Database, project_id: str, model_key: str) -> tuple[int, int]:
     """(documents accounted for under ``model_key``, documents that have chunks).
 
-    A document is accounted for when its vectors were built with this key, or it was deliberately not embedded
-    (``skip:<key>``: the embedder was not approved for its data classification). Anything less means an interrupted
-    or not-yet-run re-embedding, and the vectors must not be used as if they were the whole index.
+    Anything less than all means an interrupted or not-yet-run re-embedding, and the vectors must not be used as if they
+    were the whole index.
     """
-    r = db.one("SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN embedding_key IN (?, ?) THEN 1 ELSE 0 END), 0) AS ok"
+    r = db.one("SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN embedding_key IN (?, ?, ?) THEN 1 ELSE 0 END), 0) AS ok"
                " FROM documents WHERE project_id = ? AND status = 'indexed' AND chunk_count > 0",
-               (model_key, "skip:" + model_key, project_id))
+               (*_accounted(model_key), project_id))
     return int(r["ok"]), int(r["total"])
+
+
+def without_vectors(db: Database, project_ids: list[str], model_key: str) -> int:
+    """Documents that only keyword search can find."""
+    marks = ",".join("?" * len(project_ids))
+    sql = ("SELECT COUNT(*) FROM documents WHERE status = 'indexed' AND chunk_count > 0 AND embedding_key != ?"  # noqa: S608
+           f" AND project_id IN ({marks})")
+    return int(db.scalar(sql, (model_key, *project_ids), 0)) if project_ids else 0
+
+
+def vectors_ready(db: Database, project_id: str, model_key: str, notes: list[str]) -> bool:
+    """May the stored vectors of the project be compared with a question? If not, ``notes`` says why."""
+    st = db.one("SELECT embedding_model_key FROM index_state WHERE project_id = ?", (project_id,))
+    if st is None:
+        return False
+    if st["embedding_model_key"] != model_key:
+        notes.append("vectors for the current embedding model have not been built for this project yet"
+                     " (run a re-index; keyword search is unaffected)")
+        return False
+    ok, total = vector_coverage(db, project_id, model_key)
+    if ok < total:
+        notes.append(f"the vector index is incomplete ({ok} of {total} documents embedded with the current model;"
+                     " update the index)")
+        return False
+    return db.scalar("SELECT 1 FROM embeddings WHERE project_id = ? AND model_key = ? LIMIT 1", (project_id, model_key)) is not None
 
 
 def vector_search(db: Database, cache: VectorCache, project_ids: list[str], query_vec: list[float],
@@ -288,19 +320,10 @@ def vector_search(db: Database, cache: VectorCache, project_ids: list[str], quer
     qv = qv / qn
     scored: list[tuple[float, int]] = []
     for pid in project_ids:
-        st = db.one("SELECT version, embedding_model_key FROM index_state WHERE project_id = ?", (pid,))
-        if st is None:
+        if not vectors_ready(db, pid, model_key, notes):
             continue
-        if st["embedding_model_key"] != model_key:
-            notes.append("vectors for the current embedding model have not been built for this project yet"
-                         " (run a re-index; keyword search is unaffected)")
-            continue
-        ok, total = vector_coverage(db, pid, model_key)
-        if ok < total:
-            notes.append(f"the vector index is incomplete ({ok} of {total} documents embedded with the current model;"
-                         " a re-embedding was interrupted - run a re-index)")
-            continue
-        ids, mat = cache.get(db, pid, model_key, int(st["version"]))
+        version = db.scalar("SELECT version FROM index_state WHERE project_id = ?", (pid,), 0)
+        ids, mat = cache.get(db, pid, model_key, int(version))
         if len(ids) == 0:
             continue
         if mat.shape[1] != qv.shape[0]:

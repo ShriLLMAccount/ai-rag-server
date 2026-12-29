@@ -53,9 +53,10 @@ def gem(handler: Handler, **cfg: Any) -> GeminiProvider:
 
 
 def with_tags(handler: Handler, models: list[dict[str, Any]] | None = None) -> Handler:
-    """Every Ollama can list its models, and since RC8 the adapter asks before it sends anything to a model it does not know
-    (the server may pass requests on to ollama.com)."""
-    return lambda r: json_resp(200, {"models": models or []}) if r.url.path == "/api/tags" else handler(r)
+    """Every Ollama can list its models, and since RC8 the adapter asks before it sends anything, and only uses a model from this list
+    (the server may pass requests on to ollama.com). A real server always writes the tag."""
+    listed = models or [{"name": f"{n}:latest"} for n in ("m", "example-embed")] + [{"name": "example-chat:3b"}]
+    return lambda r: json_resp(200, {"models": listed}) if r.url.path == "/api/tags" else handler(r)
 
 
 def oll(handler: Handler, **cfg: Any) -> OllamaProvider:

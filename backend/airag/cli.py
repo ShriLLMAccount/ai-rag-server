@@ -281,6 +281,47 @@ def cmd_provider_check(args: argparse.Namespace) -> int:
         return asyncio.run(run(ctx))
 
 
+def cmd_try(args: argparse.Namespace) -> int:
+    from .ops import trial
+
+    with _ctx(args) as ctx:
+        get = ctx.providers.get_config
+        chat, embedder = get(args.provider_id), get(args.embed_provider or args.provider_id) if args.embed_model else None
+        for name, cfg in ((args.provider_id, chat), *(((args.embed_provider or args.provider_id, embedder),) if args.embed_model else ())):
+            if cfg is None:
+                print(f"error: no provider {name!r}. Add it first: Admin > Providers", file=sys.stderr)
+                return 2
+            if cfg.kind in ("batch_export", "worker_pool"):
+                print(f"error: {name} makes no direct requests. See docs/rc8/BATCH_WORKFLOW.md", file=sys.stderr)
+                return 2
+        outside = {c.display_name or c.id: c for c in (chat, embedder) if c is not None and c.locality != "local"}
+        if outside and not args.yes:
+            n = trial.amount(bool(args.embed_model), args.agent)
+            print(f"This would send up to {n['requests']} requests with up to {n['characters']} characters to "
+                  + " and ".join(f"{k} ({c.locality})" for k, c in outside.items())
+                  + ".\nThey contain only the invented sample project. They may count against a quota or cost money, depending on your account and"
+                    " the model.\nRun this again with --yes to do it.")
+            return 3
+        settings = ctx.settings
+        names = [x for c in ctx.providers.list_configs() for x in (c.id, c.display_name)]
+    report = asyncio.run(trial.run(settings, chat, args.model or "", embedder, args.embed_model or "", grounding=args.grounding, agent=args.agent,
+                                   prefixes=(args.doc_prefix, args.query_prefix), say=lambda s: print(s, flush=True)))
+    v = report["verdict"]
+    print(f"\nEverything works together: {'yes' if v['works'] else 'NO'}"
+          f"\nRight file among the sources: {v['sources']}\nRight answers: {v['answers']} (a matter of the model, not of the application)")
+    if report["simulated"]:
+        print("This was the simulated provider. No model was involved.")
+    if args.report:
+        clean = trial.private_free(report, names)
+        text = json.dumps(clean, indent=2) if args.report.endswith(".json") else trial.to_markdown(clean)
+        if args.report == "-":
+            print("\n" + text)
+        else:
+            Path(args.report).write_text(text + "\n", encoding="utf-8")
+            print(f"Report without names and addresses: {args.report}")
+    return 0 if v["works"] else 1
+
+
 def cmd_backup(args: argparse.Namespace) -> int:
     from .ops import backup, checks, datadir
 
@@ -402,8 +443,14 @@ def cmd_reindex(args: argparse.Namespace) -> int:
         else:
             rows = ctx.db.query("SELECT id FROM projects WHERE kind = 'user'")
         for r in rows:
+            if args.send_outside and (token := ctx.retrieval.embedding_status(r["id"]).get("consent")):
+                ctx.retrieval.agree(r["id"], token)
             res = await ctx.retrieval.index_project(r["id"], force=args.force)
             print(r["id"], json.dumps(res))
+            if res.get("embedding", {}).get("consent"):
+                e = res["embedding"]
+                print(f"  {e['waiting']} documents ({e['waiting_characters']} characters) are found by keyword only. To embed them, their text"
+                      f" would go to {e['name']} ({e['place']}, {e['host']}). Run this again with --send-outside if that is wanted.")
 
     with _ctx(args) as ctx:
         asyncio.run(run(ctx))
@@ -501,9 +548,24 @@ def build_parser() -> argparse.ArgumentParser:
     cl.add_argument("--previous-data", action="store_true", help="also delete the data that restores have moved aside")
     cl.set_defaults(func=cmd_cleanup)
 
+    tr = sub.add_parser("try", help="try a provider with an invented sample project, in a temporary installation")
+    tr.add_argument("provider_id")
+    tr.add_argument("--model")
+    tr.add_argument("--embed-model", help="also use this embedding model")
+    tr.add_argument("--embed-provider", help="provider of the embedding model, if it is another one")
+    tr.add_argument("--doc-prefix", default="", help="e.g. 'search_document: ' for nomic-embed-text")
+    tr.add_argument("--query-prefix", default="", help="e.g. 'search_query: '")
+    tr.add_argument("--grounding", choices=["general", "assisted", "strict"], default="assisted")
+    tr.add_argument("--agent", action="store_true", help="let the coding agent make a plan (nothing is changed or executed)")
+    tr.add_argument("--yes", action="store_true", help="send the sample project to a provider outside this computer")
+    tr.add_argument("--report", metavar="FILE", help="write a report without names and addresses (.md or .json; - for the screen)")
+    tr.set_defaults(func=cmd_try)
+
     rp = sub.add_parser("reindex", help="re-index project(s)")
     rp.add_argument("--project")
     rp.add_argument("--force", action="store_true")
+    rp.add_argument("--send-outside", action="store_true", help="agree that the text of these projects is sent to the chosen embedding"
+                                                                " provider, if that is not on this computer")
     rp.set_defaults(func=cmd_reindex)
 
     sbp = sub.add_parser("sandbox-broker", help="run the sandbox execution broker (needs Docker access)")

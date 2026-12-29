@@ -24,7 +24,7 @@ import re
 import time
 from collections.abc import AsyncIterator
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 
 import httpx
 
@@ -172,12 +172,16 @@ def _map_status(status: int, body: str, provider_id: str, started: bool = False,
                                  retryable=False)
         return ProviderError(ErrorCode.RATE_LIMITED, f"rate limited: {snippet}", provider_id=provider_id,
                              retry_after_s=hint)
-    if status in (400, 413) and looks_like_context_overflow(body):
+    if status in (400, 413, 500) and looks_like_context_overflow(body):
         return ProviderError(ErrorCode.CONTEXT_LENGTH, f"context length exceeded: {snippet}",
                              provider_id=provider_id)
     if status == 408:
         return ProviderError(ErrorCode.TIMEOUT, "provider reported a request timeout (408)", provider_id=provider_id,
                              started_output=started, retry_after_s=hint, maybe_processed=True)
+    if status == 501 or status == 500 and re.search(r"(?:is|does) not support", str(snippet), re.I):
+        # llama.cpp answers so if it was started without what the request needs: asking again would end the same way.
+        return ProviderError(ErrorCode.BAD_REQUEST, f"not supported by this server as it was started ({status}): {snippet}",
+                             provider_id=provider_id)
     if status in (400, 404, 413, 422):
         return ProviderError(ErrorCode.BAD_REQUEST, f"bad request ({status}): {snippet}", provider_id=provider_id)
     if status in (502, 503, 504, 529):
@@ -260,7 +264,7 @@ FREE_ONLY_SETTINGS = frozenset({
     "top_k", "top_p", "min_p", "top_a", "typical_p", "temperature", "seed", "stop", "frequency_penalty", "presence_penalty",
     "repetition_penalty", "repeat_penalty", "logit_bias", "reasoning", "reasoning_effort", "include_reasoning", "verbosity",
     "max_completion_tokens"})
-FREE_LIST_MAX_AGE_S = 600.0  # prices change; an older list has to be fetched again before it can vouch for a model
+LIST_MAX_AGE_S = 600.0  # prices and names change; an older list has to be fetched again before it can vouch for a model
 
 # What some servers and models refuse; ``omit_params`` of a model leaves them out.
 OMITTABLE = ("temperature", "top_p", "stop", "seed", "stream_options", "max_tokens")
@@ -272,6 +276,12 @@ def ollama_cloud_name(model: str) -> bool:
     The rule of its source (``internal/modelref``): the part after the last colon is ``cloud`` or ends with ``-cloud``."""
     tag = model.strip().rpartition(":")[2].strip().lower() if ":" in model else ""
     return tag == "cloud" or tag.endswith("-cloud") and "/" not in tag
+
+
+def ollama_name(model: str) -> str:
+    """The full name of a model at an Ollama server: ``x`` is ``x:latest`` there, and upper and lower case are the same."""
+    name = model.strip().lower().removeprefix("registry.ollama.ai/").removeprefix("library/")
+    return name if ":" in name.rpartition("/")[2] else f"{name}:latest"
 
 
 class _ToolCalls:
@@ -383,18 +393,46 @@ class OpenAICompatibleProvider(Provider):
             caps.sources["usage_reporting"] = "adapter"
         return caps
 
+    @property
+    def is_ollama(self) -> bool:
+        """An Ollama server, whichever of its two interfaces is used."""
+        tags = self.cfg.config.get("native_tags")
+        return self.OLLAMA_SERVER or bool(tags if tags is not None else urlsplit(self.base_url).port == 11434)
+
+    def listed(self, model: str) -> ModelInfo | None:
+        """The entry for ``model`` in the server's own list, as of the last discovery."""
+        known = self._known.get(model)
+        if known is None and self.is_ollama:
+            known = next((m for name, m in self._known.items() if ollama_name(name) == ollama_name(model)), None)
+        return known or self._known.get(f"{model}:latest")
+
+    async def loaded_context(self, model: str) -> int | None:
+        """The context that the server really runs ``model`` with, if it says so. Ask after a request: Ollama loads a model then."""
+        if not self.is_ollama:
+            known = self.listed(model)
+            return known.context_length if known else None
+        status, data = await self._get_json(f"{self._ollama_root()}/api/ps")
+        running = data.get("models") if status == 200 and isinstance(data, dict) else None
+        for m in running if isinstance(running, list) else []:
+            if isinstance(m, dict) and ollama_name(str(m.get("name"))) == ollama_name(model) and isinstance(m.get("context_length"), int):
+                return int(m["context_length"])
+        return None
+
+    def _ollama_root(self) -> str:
+        return self.base_url[:-3] if self.base_url.endswith("/v1") else self.base_url
+
     def context_length_for(self, model: str) -> int | None:
         """Configured context length, else the one the server reported at the last discovery."""
         configured = self.cfg.model_settings(model).get("context_length")
         if isinstance(configured, int) and configured > 0:
             return configured
-        known = self._known.get(model)
+        known = self.listed(model)
         return known.context_length if known else None
 
     def model_vision(self, model: str) -> bool:
         """Image input: configured per model, else what the server reported for the model, else configured for all."""
         mc = self.cfg.model_settings(model)
-        known = self._known.get(model)
+        known = self.listed(model)
         if known and "vision" in known.capabilities and "vision" not in mc and "vision" not in (mc.get("capabilities") or {}):
             return bool(known.capabilities["vision"])
         return super().model_vision(model)
@@ -405,8 +443,8 @@ class OpenAICompatibleProvider(Provider):
             discovered = await self.discover_models()
         except ProviderError:
             discovered = []
-        known = {m.id for m in configured}
-        return configured + [m for m in discovered if m.id not in known]
+        known = {ollama_name(m.id) if self.is_ollama else m.id for m in configured}
+        return configured + [m for m in discovered if (ollama_name(m.id) if self.is_ollama else m.id) not in known]
 
     @property
     def free_only(self) -> bool:
@@ -423,12 +461,12 @@ class OpenAICompatibleProvider(Provider):
 
         A name that ends in ``:free`` proves nothing. Without such a list nothing is sent: no other model is taken instead."""
         why = ""
-        if self._known_at is None or time.monotonic() - self._known_at > FREE_LIST_MAX_AGE_S:
+        if self._known_at is None or time.monotonic() - self._known_at > LIST_MAX_AGE_S:
             try:
                 await self.discover_models()
             except ProviderError as exc:
                 why = f"the list of models could not be fetched ({exc.message})"
-        known = self._known.get(model)
+        known = self.listed(model) if self.is_ollama else self._known.get(model)  # a price is that of exactly this name
         if not why:
             if known is None:
                 why = "the provider's list does not contain it"
@@ -443,7 +481,7 @@ class OpenAICompatibleProvider(Provider):
 
     def _runs_elsewhere(self, model: str) -> str | None:
         """The host a server on this computer or network passes requests for ``model`` on to, if it does (Ollama)."""
-        known = self._known.get(model)
+        known = self.listed(model)
         if host := known.capabilities.get("remote_host") if known else None:
             return str(host)
         return "ollama.com" if ollama_cloud_name(model) else None
@@ -452,9 +490,14 @@ class OpenAICompatibleProvider(Provider):
         """A server declared as local or private must not be a way out: its approvals were given for data that stays there."""
         if self.cfg.locality == "cloud":
             return
-        if self.OLLAMA_SERVER or self.cfg.config.get("native_tags"):
-            if model not in self._known and not ollama_cloud_name(model):
-                await self.discover_models()  # an own name for a remote model shows only in this list
+        if self.is_ollama and not ollama_cloud_name(model):
+            # An own name for a remote model shows only in the server's list, and what a name stands for can change.
+            if self.listed(model) is None or self._known_at is None or time.monotonic() - self._known_at > LIST_MAX_AGE_S:
+                await self.discover_models()
+            if self.listed(model) is None:
+                raise ProviderError(
+                    ErrorCode.BAD_REQUEST, f"this server does not list a model {model!r}, so nothing shows that it would run there and not at"
+                    f" ollama.com. The request was not sent. It lists: {', '.join(list(self._known)[:8])[:300] or 'none'}", provider_id=self.id)
         if host := self._runs_elsewhere(model):
             raise ProviderError(
                 ErrorCode.POLICY, f"model {model!r} does not run on this server: Ollama passes the request on to {host}, but this"
@@ -479,9 +522,8 @@ class OpenAICompatibleProvider(Provider):
             raise ProviderError(ErrorCode.INTERNAL, "provider returned malformed JSON", provider_id=self.id) from exc
 
     async def _discover(self) -> list[ModelInfo]:
-        if self.cfg.config.get("native_tags"):
-            root = self.base_url[:-3] if self.base_url.endswith("/v1") else self.base_url
-            status, data = await self._get_json(f"{root}/api/tags")
+        if self.is_ollama:
+            status, data = await self._get_json(f"{self._ollama_root()}/api/tags")
             if status == 200 and isinstance(data, dict):
                 return ollama_models(data)
         status, data = await self._get_json(f"{self.base_url}/models")
@@ -650,6 +692,8 @@ class OpenAICompatibleProvider(Provider):
             raise ProviderError(ErrorCode.INTERNAL, "malformed embeddings response", provider_id=self.id) from exc
 
     async def _embed(self, texts: list[str], model: str) -> list[list[float]]:
+        if self.is_ollama and (vectors := await self._embed_whole(texts, model)) is not None:
+            return vectors
         async with self.client.stream("POST", "/embeddings", json={"model": model, "input": texts},
                                       headers=self._headers()) as r:
             body = await _read_limited(r, MAX_BODY_BYTES if r.status_code == 200 else MAX_ERROR_BYTES,
@@ -660,3 +704,20 @@ class OpenAICompatibleProvider(Provider):
         if payload.get("error"):  # OpenRouter answers 200 and puts the error of the model's host inside
             raise self._stream_error(payload["error"])
         return [d["embedding"] for d in sorted(payload.get("data", []), key=lambda d: d.get("index", 0))]
+
+    async def _embed_whole(self, texts: list[str], model: str) -> list[list[float]] | None:
+        """Ollama's own interface refuses a text that is too long for the model. Its imitation of OpenAI's cuts it and says nothing,
+        so nobody would learn that the end of a passage is not part of its vector. None: this server has no such interface."""
+        async with self.client.stream("POST", f"{self._ollama_root()}/api/embed", json={"model": model, "input": texts, "truncate": False},
+                                      headers=self._headers()) as r:
+            body = await _read_limited(r, MAX_BODY_BYTES if r.status_code == 200 else MAX_ERROR_BYTES,
+                                       strict=r.status_code == 200, provider_id=self.id)
+        if r.status_code in (404, 405) and b"model" not in body.lower():
+            return None
+        if r.status_code != 200:
+            raise self._ollama_error(r.status_code, body.decode("utf-8", "replace"), headers=r.headers)
+        vectors: list[list[float]] = json.loads(body)["embeddings"]
+        return vectors
+
+    def _ollama_error(self, status: int, body: str, headers: Any = None) -> ProviderError:
+        return _map_status(status, body, self.id, headers=headers)

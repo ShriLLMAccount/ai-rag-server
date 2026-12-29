@@ -23,6 +23,7 @@ from airag.providers.base import (
     ProviderError,
     may_repeat,
 )
+from airag.providers.diagnostics import diagnose
 from airag.providers.gemini import GeminiProvider
 from airag.providers.ollama import OllamaProvider
 from airag.providers.openai_compatible import OpenAICompatibleProvider, ollama_cloud_name
@@ -39,6 +40,9 @@ CLASSES = {"openai_compatible": OpenAICompatibleProvider, "ollama": OllamaProvid
 
 def make(kind: str, handler: Handler, *, locality: str = "local", **cfg: Any) -> Any:
     url = "https://inference.example.invalid" if locality == "cloud" else URLS[kind]
+    if kind == "ollama":  # a real server can always list its models, and only those are used
+        handler = (lambda inner: lambda r: inner(r) if "tags" not in r.url.path or cfg.get("own_tags") else httpx.Response(
+            200, json={"models": [{"name": "m:latest"}]}))(handler)
     c = ProviderConfig(id="p", kind=kind, display_name="p", locality="cloud" if kind == "gemini" else locality, base_url=url,
                        config={"trust_env_proxy": False, **cfg})
     return CLASSES[kind](c, transport=httpx.MockTransport(handler))
@@ -316,28 +320,31 @@ def test_names_that_ollama_runs_on_its_own_servers(name: str, cloud: bool) -> No
 
 
 @pytest.mark.parametrize("kind", ["ollama", "openai_compatible"])
-@pytest.mark.parametrize("model", ["gemma4:cloud", "my-alias"])
+@pytest.mark.parametrize("model", ["gemma4:cloud", "my-alias", "My-Alias", "my-alias:latest", "library/my-alias",
+                                   "registry.ollama.ai/library/my-alias:latest"])
 async def test_a_local_ollama_is_no_way_to_the_cloud(kind: str, model: str) -> None:
     """A local Ollama that is signed in passes some models on to ollama.com. The provider was approved as a local one."""
     posts: list[str] = []
 
     def handler(r: httpx.Request) -> httpx.Response:
         if r.url.path == "/api/tags":
-            return httpx.Response(200, json={"models": [{"name": "my-alias", "remote_host": "https://ollama.com:443", "remote_model": "gemma4"},
+            return httpx.Response(200, json={"models": [{"name": "my-alias:latest", "remote_host": "https://ollama.com:443", "remote_model": "gemma4"},
                                                         {"name": "here:1b"}]})
         posts.append(r.url.path)
         return httpx.Response(200, content=fx.ndjson(fx.ollama_chunk("x"), fx.ollama_chunk("", done=True))) if kind == "ollama" else (
             stream(chunk("x", "stop"), DONE)(r))
 
-    p = make(kind, handler, native_tags=True)
+    p = make(kind, handler, native_tags=True, own_tags=True)
     for request in (run(p, model), p.embed(["secret"], model)):
         with pytest.raises(ProviderError) as ei:
             await request
         assert ei.value.code == ErrorCode.POLICY and "ollama.com" in ei.value.message and not ei.value.retryable
+    e = await fails(p, "never-heard-of")  # nothing shows where it would run
+    assert e.code == ErrorCode.BAD_REQUEST and "here:1b" in e.message and "was not sent" in e.message
     assert posts == []
     assert text(await run(p, "here:1b")) == "x"
     if kind == "ollama":   # declared as what it is, it may be used
-        cloud = make(kind, handler, locality="cloud")
+        cloud = make(kind, handler, locality="cloud", own_tags=True)
         assert text(await run(cloud, model)) == "x"
 
 
@@ -356,18 +363,66 @@ async def test_parameters_that_a_model_refuses_can_be_left_out() -> None:
                                                 config={"models": [{"id": "m", "omit_params": ["messages"]}]}))
 
 
-async def test_ollama_must_not_shorten_what_is_embedded() -> None:
-    sent: list[dict[str, Any]] = []
+@pytest.mark.parametrize("kind", ["ollama", "openai_compatible"])
+async def test_ollama_must_not_shorten_what_is_embedded(kind: str) -> None:
+    """A real server (0.40.26, 2026-12-29) cuts at the end of the context through its OpenAI interface and answers 200."""
+    sent: list[tuple[str, dict[str, Any]]] = []
 
     def handler(r: httpx.Request) -> httpx.Response:
         if r.method == "GET":
-            return httpx.Response(200, json={"models": [{"name": "m"}]})
-        sent.append(json.loads(r.content))
+            return httpx.Response(200, json={"models": [{"name": "m:latest"}]})
+        sent.append((r.url.path, json.loads(r.content)))
         return httpx.Response(400, json={"error": "the input length exceeds the context length"})
 
     with pytest.raises(ProviderError) as ei:
-        await make("ollama", handler).embed(["long"], "m")
-    assert sent[0]["truncate"] is False and ei.value.code == ErrorCode.CONTEXT_LENGTH
+        await make(kind, handler, native_tags=True).embed(["long"], "m")
+    assert ei.value.code == ErrorCode.CONTEXT_LENGTH and sent == [("/api/embed", {"model": "m", "input": ["long"], "truncate": False})]
+
+
+async def test_what_only_looks_like_ollama_is_asked_in_the_usual_way() -> None:
+    def handler(r: httpx.Request) -> httpx.Response:
+        if r.url.path == "/v1/models":
+            return httpx.Response(200, json={"data": [{"id": "m"}]})
+        if r.url.path == "/v1/embeddings":
+            return httpx.Response(200, json={"data": [{"index": 0, "embedding": [1, 2]}]})
+        return httpx.Response(404, json={"error": {"message": "File Not Found", "code": 404}})
+
+    assert await make("openai_compatible", handler, native_tags=True).embed(["a"], "m") == [[1.0, 2.0]]
+
+
+async def test_ollama_must_not_drop_what_does_not_fit() -> None:
+    """Without these fields the real server left out the first messages, and answered as if nothing had happened."""
+    sent: list[dict[str, Any]] = []
+
+    def handler(r: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(r.content))
+        return httpx.Response(400, json={"error": "request (3546 tokens) exceeds the available context size (1024 tokens), try increasing it"})
+
+    e = await fails(make("ollama", handler))
+    assert sent[0]["truncate"] is False and sent[0]["shift"] is False and e.code == ErrorCode.CONTEXT_LENGTH
+    handler2 = "the prompt is longer than the context length currently available to the model; shorten the prompt"
+    e = await fails(make("ollama", lambda r: httpx.Response(400, json={"error": handler2})))
+    assert e.code == ErrorCode.CONTEXT_LENGTH
+
+
+@pytest.mark.parametrize(("kind", "loaded", "status", "words"), [
+    ("ollama", 8192, "ok", ""), ("ollama", 2048, "fail", "will be refused"), ("openai_compatible", 4096, "fail", "without saying so"),
+    ("ollama", None, "info", "does not say"),
+])
+async def test_the_diagnosis_compares_the_configured_context_with_the_real_one(kind: str, loaded: int | None, status: str, words: str) -> None:
+    def handler(r: httpx.Request) -> httpx.Response:
+        if r.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": [{"name": "m:latest"}]})
+        if r.url.path == "/api/ps":
+            return httpx.Response(200, json={"models": [{"name": "m:latest", **({"context_length": loaded} if loaded else {})}]})
+        if kind == "ollama":
+            return httpx.Response(200, content=fx.ndjson(fx.ollama_chunk("1 2"), fx.ollama_chunk("", done=True)))
+        return stream(chunk("1 2", "stop"), DONE)(r)
+
+    steps = await diagnose(make(kind, handler, native_tags=True, own_tags=True, models=[{"id": "m", "context_length": 8192}]), model="m", generate=True)
+    by = {s.name: s for s in steps}
+    assert by["model_availability"].status == by["generation"].status == "ok"
+    assert by["context"].status == status and words in by["context"].detail
 
 
 async def test_an_error_inside_a_successful_embedding_answer_is_reported_as_what_it_is() -> None:
@@ -402,3 +457,28 @@ def test_whether_an_image_is_sent_depends_on_the_model(app_ctx: Any, models: lis
         assert "data:image/png;base64," in seen[-1].content.decode()
     else:
         assert "accept images" in json.dumps(r.json()) and seen == []
+
+
+# --- what a real llama-server answers ----------------------------------------------------------------------------------
+@pytest.mark.parametrize(("status", "message", "kind", "code"), [
+    # Copied from a server built from the sources in the notebooks (2026-12-29). It uses 500 for things that are no accident.
+    (500, "input (5158 tokens) is too large to process. increase the physical batch size (current batch size: 2048)", "server_error", "context_length"),
+    (400, "request (23922 tokens) exceeds the available context size (8192 tokens), try increasing it", "exceed_context_size_error", "context_length"),
+    (501, "This server does not support embeddings. Start it with `--embeddings`", "not_supported_error", "bad_request"),
+    (500, "the current context does not support logits computation. skipping", "server_error", "bad_request"),
+    (500, "image input is not supported - hint: if this is unexpected, you may need to provide the mmproj", "server_error", "bad_request"),
+    (500, "failed to allocate a buffer", "server_error", "internal"),
+])
+async def test_llama_cpp_refusals_are_told_from_accidents(status: int, message: str, kind: str, code: str) -> None:
+    calls: list[Any] = []
+
+    def answer(r: httpx.Request) -> httpx.Response:
+        calls.append(r)
+        return httpx.Response(status, json={"error": {"code": status, "message": message, "type": kind}})
+
+    p = make("openai_compatible", answer, max_retries=0)
+    exc = await fails(p)
+    assert exc.code.value == code and message[:60] in exc.message and exc.retryable == (code == "internal")
+    with pytest.raises(ProviderError) as ei:
+        await p.embed(["x"], "m")
+    assert ei.value.code.value == code

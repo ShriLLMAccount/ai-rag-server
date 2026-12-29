@@ -593,6 +593,8 @@ def test_the_server_command_for_one_and_two_gpus_and_for_a_tpu() -> None:
     two = rt.server_command("llama-server", "m.gguf", big, hw, 8192, devices=2)
     assert two[two.index("--tensor-split") + 1] == "1,1" and "--main-gpu" not in two
     assert "-ngl" not in rt.server_command("llama-server", "m.gguf", small, CPU, 4096)
+    # By default the server keeps up to 8 GiB of old prompts in main memory; Colab gives a session about 12.
+    assert one[one.index("--cache-ram") + 1] == two[two.index("--cache-ram") + 1] == "512"
     tpu = rt.server_command("python", "folder", rt.CATALOG["qwen3-4b-bf16"], rt.Hardware(tpu={"device_nodes": 8}), 8192)
     assert tpu[tpu.index("--tensor-parallel-size") + 1] == "8"
     for cmd in (one, two, tpu):

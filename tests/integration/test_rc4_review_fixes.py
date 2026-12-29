@@ -348,7 +348,7 @@ def test_a_failed_forced_reindex_keeps_the_existing_index(app_ctx) -> None:
     _doc(client, pid, "a.md", "# Alpha\n\nThe alpha marmot sleeps at noon.\n")
     assert client.post(f"/api/projects/{pid}/index").status_code == 200
     emb.fail_on = "marmot"
-    assert client.post(f"/api/projects/{pid}/index?force=true").status_code == 502
+    assert "is down" in client.post(f"/api/projects/{pid}/index?force=true").json()["embedding"]["error"]
     hits = client.post(f"/api/projects/{pid}/search", json={"query": "alpha marmot", "mode": "keyword"}).json()
     assert hits["results"], "keyword search must survive a failed re-index"
 
@@ -368,9 +368,16 @@ def test_vector_search_sees_documents_updated_before_an_indexing_run_failed(app_
     (ws / "a.md").write_text("# Alpha\n\nThe alpha marmot sleeps at midnight now.\n")
     (ws / "z.md").write_text("# Zeta\n\nThe zeta falcon is broken.\n")
     emb.fail_on = "broken"
-    assert client.post(f"/api/projects/{pid}/index").status_code == 502
-    paths = [r["path"] for r in client.post(f"/api/projects/{pid}/search", json=search).json()["results"]]
-    assert "a.md" in paths
+    assert "is down" in client.post(f"/api/projects/{pid}/index").json()["embedding"]["error"]
+    # Since rc8 both new texts are found by keyword at once, and vector search says that it is incomplete instead of leaving one out.
+    assert "incomplete (1 of 2" in client.post(f"/api/projects/{pid}/search", json=search).json()["info"]["vector_skipped"]
+    for word, path in (("midnight", "a.md"), ("broken", "z.md")):
+        found = client.post(f"/api/projects/{pid}/search", json={"query": word, "mode": "keyword"}).json()["results"]
+        assert [r["path"] for r in found] == [path]
+    emb.fail_on = ""
+    client.post(f"/api/projects/{pid}/index")
+    res = client.post(f"/api/projects/{pid}/search", json=search).json()["results"]
+    assert res[0]["path"] == "a.md" and "midnight" in res[0]["text"]
 
 
 def test_forced_reindex_keeps_document_identity(app_ctx) -> None:

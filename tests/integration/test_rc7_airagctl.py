@@ -54,6 +54,7 @@ case "$*" in
     *" up "*) id_of "$(used)" >"$STATE/running" ;;
     *"upgrade --dry-run") printf '{\n  "state": "current",\n  "schema": 7,\n  "newest": 7\n}\n' ;;
     *"backup import "*) cat >"$STATE/imported"; echo "imported and verified: ${IMPORTED_AS:-${*##* }}" ;;
+    *" try "*) printf 'Provider\n  ok      network\n\n# Trial with the sample project\n\n| a | b |\n'; exit "${TRY_CODE:-0}" ;;
     *"backup list"*) echo "airag-before-upgrade-20260101T000000Z.tar.gz 1 bytes" ;;
     *"exec sha256sum"*) echo "$(printf archive | sha256sum | cut -d' ' -f1)  x" ;;
     *"exec cat"*) printf archive ;;
@@ -496,6 +497,22 @@ def test_the_data_of_before_a_restore_is_not_deleted_without_a_question(ctl: Mac
     ctl.ready(tmp_path)
     r = ctl("cleanup", "--previous-data")
     assert r.returncode == 1 and "--yes" in r.stderr and not any("cleanup" in c for c in ctl.calls)
+
+
+def test_a_provider_is_tried_in_the_container_and_the_report_lands_with_the_person(ctl: Machine, tmp_path: Path) -> None:
+    ctl.ready(tmp_path)
+    (here := tmp_path / "here").mkdir()
+    assert ctl("try").returncode == 2 and ctl("try", "--agent").returncode == 2
+    r = ctl("try", "laptop", "--embed-model", "e", "--doc-prefix", "search_document: ", "--report", "r.md", cwd=here)
+    assert r.returncode == 0, r.stderr
+    assert (here / "r.md").read_text() == "# Trial with the sample project\n\n| a | b |\n"
+    assert any(c.endswith("airag try laptop --embed-model e --doc-prefix search_document:  --report -") or c.endswith(
+        "app try laptop --embed-model e --doc-prefix search_document:  --report -") for c in ctl.calls), ctl.calls
+    # 3: it wants --yes, because the provider is outside. That is no failure of the script, but not a success either.
+    r = ctl("try", "cloud", cwd=here, TRY_CODE="3")
+    assert r.returncode == 3 and not any(c.endswith("--yes") for c in ctl.calls)
+    ctl("try", "cloud", "--yes", cwd=here)
+    assert ctl.calls[-1].endswith("try cloud --yes")
 
 
 @pytest.mark.skipif(shutil.which("shellcheck") is None, reason="shellcheck is not installed; CI runs it in the lint job in any case")

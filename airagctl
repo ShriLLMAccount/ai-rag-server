@@ -480,6 +480,32 @@ cmd_check_config() {
     airag_alone check-config
 }
 
+cmd_try() {
+    [[ $# -gt 0 && $1 != -* ]] || usage_error "try PROVIDER [--model M] [--embed-model M] [--agent] [--report FILE]"
+    need_command
+    local args=() report=
+    while (($#)); do
+        case $1 in
+            --report) [[ -n ${2-} ]] || usage_error "--report needs a file"; report=$2; shift ;;
+            --report=*) report=${1#*=} ;;
+            *) args+=("$1") ;;
+        esac
+        shift
+    done
+    # The command runs in the container and could only write there.
+    [[ -z $report ]] || args+=(--report -)
+    ((!YES)) || args+=(--yes)
+    if ((DRY)); then say "would run in the container: airag try ${args[*]}"; return; fi
+    local code=0 out=$TMPDIR_OWN/try
+    airag try "${args[@]}" | tee "$out" || code=$?
+    if [[ -n $report && $report != - ]] && grep -q '^# Trial with the sample project' "$out"; then
+        report=$(from_caller "$report")
+        sed -n '/^# Trial with the sample project/,$p' "$out" >"$report"
+        say "The report is in $report"
+    fi
+    return "$code"
+}
+
 cmd_diagnostics() {
     need_command
     local out=${1-} report=$TMPDIR_OWN/diagnostics name others=0
@@ -802,6 +828,8 @@ Operation
   status | health             health: exit code 0 or 1, for monitoring
   logs [-f] [--tail N]
   check-config                check .env, compose.yaml and the configuration files
+  try PROVIDER [--embed-model M] [--agent] [--report FILE]
+                              try a provider with an invented sample project, apart from your data
   diagnostics [FILE]          facts for a problem report, without names, texts, addresses and credentials
   cleanup [--previous-data]   remove temporary files; --previous-data: also the data that restores have moved aside
 
@@ -870,7 +898,7 @@ case $command in
 esac
 
 case $command in
-    preflight | init | build | start | stop | restart | status | health | logs | diagnostics | backup | backups | verify | prune | restore \
+    preflight | init | build | start | stop | restart | status | health | logs | try | diagnostics | backup | backups | verify | prune | restore \
         | upgrade | rollback | cleanup | uninstall | unpack | help) "cmd_$command" "$@" ;;
     create-admin | check-config | export-backup | import-backup | undo-restore) "cmd_${command//-/_}" "$@" ;;
     *) usage_error "unknown command $command" ;;

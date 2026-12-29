@@ -15,6 +15,7 @@ from typing import Any, TypeVar
 
 import httpx
 
+from ..core.resources import in_container
 from .base import ErrorCode, ProviderError, clean_retry_after
 
 T = TypeVar("T")
@@ -109,6 +110,7 @@ _CONTEXT_MARKERS = (
     "exceed_context_size", "context_length_exceeded", "context size", "context length", "context window",
     "maximum context", "too many tokens", "prompt is too long", "input token count", "token limit",
     "exceeds the maximum number of tokens", "reduce the length", "num_ctx",
+    "too large to process", "physical batch size",  # llama.cpp for an embedding, with status 500
 )
 
 
@@ -127,12 +129,31 @@ def looks_like_context_overflow(body: str) -> bool:
 _NOT_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.ProxyError, httpx.UnsupportedProtocol)
 
 
+def _own_container(exc: httpx.HTTPError) -> str:
+    """The most frequent reason in an installation with Docker: a server on the computer, asked at the address of the container."""
+    try:
+        host = exc.request.url.host
+    except RuntimeError:  # no request is attached
+        return ""
+    if host not in ("localhost", "127.0.0.1", "::1") or not in_container():
+        return ""
+    return (f" AIRAG runs in a container, where {host} is the container itself. Use the host name host.docker.internal, and let the"
+            " model server listen at the address of Docker's bridge, usually 172.17.0.1")
+
+
 def transport_error(exc: httpx.HTTPError, provider_id: str, what: str = "") -> ProviderError:
     """A failure below HTTP as a typed error that knows whether the request had been sent."""
     sent = not isinstance(exc, _NOT_SENT)
+    if isinstance(exc, httpx.ConnectError | httpx.ConnectTimeout):
+        why = "nothing answers at the provider's address. Is the server running, and can this computer reach it?" + _own_container(exc)
+    elif isinstance(exc, httpx.ProxyError):
+        why = "the proxy that this server uses for outgoing connections refused or failed"
+    else:
+        why = "the connection broke off. The provider may have been stopped or restarted"
     if isinstance(exc, httpx.TimeoutException):
-        return ProviderError(ErrorCode.TIMEOUT, f"{what or 'request'} timed out", provider_id=provider_id, maybe_processed=sent)
-    return ProviderError(ErrorCode.UNAVAILABLE, f"{what + ' failed' if what else 'connection error'}: {type(exc).__name__}",
+        return ProviderError(ErrorCode.TIMEOUT, f"{what or 'request'} timed out" + ("" if sent else f": {why}"), provider_id=provider_id,
+                             maybe_processed=sent)
+    return ProviderError(ErrorCode.UNAVAILABLE, f"{what + ' failed' if what else 'connection error'}: {type(exc).__name__}: {why}",
                          provider_id=provider_id, maybe_processed=sent)
 
 

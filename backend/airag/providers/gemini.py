@@ -227,8 +227,11 @@ class GeminiProvider(OpenAICompatibleProvider):
                 break
         return out
 
+    def listed(self, model: str) -> ModelInfo | None:
+        return self._known.get(_bare_model(model))
+
     def _supports(self, model: str, method: str) -> bool | None:
-        known = self._known.get(_bare_model(model))
+        known = self.listed(model)
         return None if known is None else method in known.capabilities.get("methods", [])
 
     # -- generation -----------------------------------------------------------------
@@ -236,7 +239,7 @@ class GeminiProvider(OpenAICompatibleProvider):
         system, contents = to_gemini_contents(req.messages, self.id)
         if not contents:
             raise ProviderError(ErrorCode.BAD_REQUEST, "no user content to send", provider_id=self.id)
-        known = self._known.get(_bare_model(req.model))
+        known = self.listed(req.model)
         limit = (self.cfg.model_settings(req.model).get("max_output_tokens")
                  or (known.max_output_tokens if known else None) or 65536)
         gen: dict[str, Any] = {"maxOutputTokens": min(req.params.max_tokens, int(limit)),

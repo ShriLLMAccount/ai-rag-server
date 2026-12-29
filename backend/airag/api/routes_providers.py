@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from .. import privacy
 from ..auth.service import User
 from ..config import ConfigError, resolve_secret
+from ..core import resources
 from ..core.audit import audit
 from ..providers.base import ProviderConfig
 from ..providers.diagnostics import diagnose, remember, summarize
@@ -64,6 +65,12 @@ async def list_providers(request: Request, user: User = Depends(current_user)) -
             d["pool"] = ctx.broker.pool_status(cfg.id)
         out.append(d)
     return out
+
+
+@router.get("/providers/setup")
+def provider_setup(user: User = Depends(admin_user)) -> dict[str, Any]:
+    """What the form for a new provider has to know about this installation."""
+    return {"container": resources.in_container()}
 
 
 class ProviderBody(BaseModel):
@@ -139,6 +146,7 @@ async def diagnose_provider(provider_id: str, request: Request, body: DiagnoseBo
         raise HTTPException(status_code=409, detail="this provider makes no requests: prepare a job in a conversation and import its result")
     steps = await diagnose(provider, model=body.model, generate=body.generate, extended=body.extended, embed_model=body.embed_model)
     remember(ctx.providers.checks, provider, steps, embed_model=body.embed_model)
+    ctx.providers.seen(provider_id, steps)
     audit(ctx.db, user.id, "provider_diagnosed", "provider", provider_id, generate=body.generate, extended=body.extended)
     return {"provider_id": provider_id, "steps": [s.to_dict() for s in steps], "summary": summarize(steps),
             **ctx.providers.describe(cfg, key_status(cfg), body.model or "")}

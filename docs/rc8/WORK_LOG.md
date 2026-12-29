@@ -39,3 +39,28 @@ Newest last. Dates are UTC. Tests ran in the development container unless stated
 * New: `test_rc8_batch.py` (25 tests; 23 fail against the RC7 code), `test_rc3_notebooks.py` rewritten (41).
 * Whole suite on a snapshot: 2707 tests, 2693 passed, 1 failed, 13 skipped or expected. The failure was right: a test contained an
   address with a made-up password, and the secret scanner found it. It was replaced.
+* CI on `e16f3a6` (that state): all jobs passed.
+
+## 2026-12-29 — embeddings (milestone 4)
+
+* Every document is indexed for keywords first. Vectors follow, and a failure of the embedding model no longer ends the run (R1).
+  A text that the model refuses is remembered and does not stop the others.
+* Nothing is sent to an embedding model outside the computer before the owner has agreed, per project, to that model at that address
+  (migration `0009`). The answer to an index run says how many documents and characters wait, and with which classification (R2).
+* The embedding model can be chosen and tried while AIRAG runs, without the configuration file (R3; the interface follows in
+  milestone 6).
+* New: `test_rc8_embeddings.py` (27 test cases). Of the first 44 tests on embeddings, new and adapted, 27 fail against the RC7 code.
+* Whole suite on a snapshot: 2734 tests, 2721 passed, 0 failed, 13 skipped or expected.
+
+## 2026-12-29 — real local models (milestone 5)
+
+* A small invented project, "Ferry desk", with nine questions and a follow-up whose answers are known, and a task for the coding agent.
+  `airag try PROVIDER` (`./airagctl try` with Docker) runs it in a temporary installation and writes a report without names or addresses.
+* Run with llama.cpp and Ollama. Works together, right source and right answer are counted separately; the table is in
+  [LOCAL_INFERENCE.md](LOCAL_INFERENCE.md).
+* Real servers showed seven more defects (L1–L7 in [BASELINE_AUDIT.md](BASELINE_AUDIT.md)); all are corrected.
+* After L2 the check fails closed: an Ollama server declared as local that does not list a model is not asked. Eighteen older tests
+  used simulated servers that list no models; the simulations now list them, the check was not loosened.
+* New: `test_rc8_trial.py` (12), `test_live_rc8_real_servers.py` (5, run by hand with real servers, all passed).
+* Whole suite on exactly this commit: 2774 tests, 2756 passed, 0 failed, 18 skipped or expected (among them the tests that need real
+  servers).
