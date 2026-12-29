@@ -52,7 +52,8 @@ def map_ollama_error(status: int, body: str, provider_id: str, *, started: bool 
     low = message.lower()
     retry = parse_retry_after(headers.get("retry-after") if headers is not None else None)
     if status in (401, 403):
-        return ProviderError(ErrorCode.AUTH, f"authentication failed ({status})", provider_id=provider_id)
+        # 403 is also its answer if the functions of ollama.com are switched off; the text says so.
+        return ProviderError(ErrorCode.AUTH, f"authentication failed ({status}): {message[:150] or 'no error message'}", provider_id=provider_id)
     if status == 402:  # a model on ollama.com
         return ProviderError(ErrorCode.POLICY, f"the provider asks for payment (402): {message}", provider_id=provider_id,
                              retryable=False)

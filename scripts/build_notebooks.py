@@ -71,10 +71,26 @@ file for each.
 """
 
 
+# What the platforms' own pages said on 2026-12-29 (docs/rc8/COLAB.md and KAGGLE_GPU.md give the addresses).
+WORKER_RULE = {
+    "colab": """Google's FAQ (read on 2026-12-29) forbids
+# "running distributed computing workers" in sessions free of charge.""",
+    "kaggle": """No rule of Kaggle that permits
+# it was found (terms and acceptable use, read on 2026-12-29); "server farming" is forbidden.""",
+}
+KAGGLE_RULES = """
+**Kaggle's rules, read on 2026-12-29; they can change.** The terms allow your *own, personal, non-commercial* use, not use for the
+benefit of others, and one account per person. The acceptable use policy forbids "server farming", cryptomining and "activity unrelated to ML
+data science". Whether your jobs fit is for you to decide: read [the terms](https://www.kaggle.com/terms) and
+[the policy](https://www.kaggle.com/aup) first.
+"""
+
+
 def settings_cell(platform: str, terms: str, fmt: str, first_try: str, models: str, *, form: bool) -> str:
     """``form``: Colab shows ``#@param`` as input fields next to the cell."""
     f = (lambda kind: f"  #@param {kind}") if form else (lambda kind: "")
     tpu = fmt == "hf"
+    session = "at most 12 hours, less if Google decides so" if platform == "colab" else "9 hours with a TPU" if tpu else "12 hours"
     kv = "" if tpu else f"""KV_TYPE = "f16"{f('["f16", "q8_0"]')}
 # "q8_0" halves the memory of the context, at some loss of precision.
 """
@@ -109,11 +125,12 @@ ALLOW_SMALLER_FALLBACK = False{f('{type:"boolean"}')}
 CTX = 0{f('{type:"integer"}')}
 # The context length in tokens. 0 means: as much as the jobs need, at least 8192.
 {kv}{cpu}MAX_SESSION_HOURS = 8.0{f('{type:"number"}')}
-# Nothing new is started after this time. Keep it below the platform's own limit; look that up, it changes.
+# Nothing new is started after this time. Keep it below the platform's own limit, which can change. On 2026-12-29 it was
+# {session}.
 {own}
 # ---- Worker mode. Leave this alone for batch work ----
 MODE = "batch"{f('["batch", "worker"]')}
-# "worker" makes this notebook fetch work from your AIRAG server over HTTPS. Whether the platform permits that is UNVERIFIED.
+# "worker" makes this notebook fetch work from your AIRAG server over HTTPS. {WORKER_RULE[platform]}
 I_FOUND_A_RULE_THAT_PERMITS_A_WORKER = False{f('{type:"boolean"}')}
 SERVER_URL = "https://workers.example.invalid"{f('{type:"string"}')}
 # the https address of your AIRAG *worker API*
@@ -325,11 +342,11 @@ def kaggle_gpu() -> dict:
 
 Runs **one** model with llama.cpp inside this session and processes the **batch job files** that you carried here by hand.
 **The project has never run this notebook on Kaggle.** The same steps were run on an ordinary computer without a GPU
-(`docs/rc8/KAGGLE_GPU.md` says exactly what was and was not tested); the CUDA build, the speed, the quotas and the platform's
-rules for this use are **UNVERIFIED**.
-
+(`docs/rc8/KAGGLE_GPU.md` says exactly what was and was not tested); the CUDA build and the speed are **UNVERIFIED**.
+""" + KAGGLE_RULES + """
 **A cheap first try:** leave the accelerator off and run all cells. A small model then answers on the processor, which uses no GPU
-hours and shows that download, build and start work. Then choose "GPU T4 x2" and run your jobs. Internet access has to be on.
+hours and shows that download, build and start work. Then choose "GPU T4 x2" and run your jobs. Internet access has to be on. Kaggle gave
+30 GPU hours a week "or sometimes higher"; an open session uses them up, also when nothing happens.
 """, settings_cell("kaggle", "Kaggle Terms of Use and notebook/compute policies", "gguf", "smollm2-1.7b-q4", GPU_MODELS, form=False),
                           PROGRAM_CELL), accelerator="GPU (Kaggle: check the allocation you got)")
 
@@ -338,9 +355,12 @@ def colab() -> dict:
     return notebook(steps("colab", """
 # AIRAG notebook — Google Colab — EXPERIMENTAL TEMPLATE, UNVERIFIED on Colab, POSSIBLY NOT PERMITTED
 
-**Read this first.** Colab's terms restrict some uses of its compute, particularly on the free tier. The default **batch** mode
-involves no connection to your server, but it still uses Colab's compute for inference: confirm that your plan permits it. If in
-doubt, use a machine you control (`docs/rc8/LOCAL_INFERENCE.md`). There is no keepalive code, and there will not be.
+**Read this first.** Google's [FAQ](https://research.google.com/colaboratory/faq.html), read on 2026-12-29, forbids in *every* session web
+services that have nothing to do with interactive computing, remote proxies and several accounts to get around limits. In sessions *free of
+charge* it also forbids remote control, "bypassing the notebook UI to interact primarily via a web UI" and "running distributed computing
+workers", and such sessions may be ended without warning. This notebook, in its default **batch** mode, does none of that: you run its
+cells, and it connects to no server of yours. It still uses Colab's compute for inference, and the rules can change: decide for yourself.
+If in doubt, use a machine you control (`docs/rc8/LOCAL_INFERENCE.md`). There is no keepalive code, and there will not be.
 
 **The project has never run this notebook on Colab.** The same steps were run on an ordinary computer without a GPU
 (`docs/rc8/COLAB.md` says exactly what was and was not tested).
@@ -356,9 +376,12 @@ def kaggle_tpu() -> dict:
 # AIRAG notebook — Kaggle TPU — EXPERIMENTAL, UNVERIFIED
 
 **Experimental.** No TPU was available to the project, so *nothing* that touches a TPU has been run: the installation, the model's
-behaviour under XLA, the compilation time and the platform's TPU allocation and rules are all **UNVERIFIED**
-(`docs/rc8/KAGGLE_TPU.md`). TPUs are not CUDA devices and do not run GGUF/llama.cpp; this notebook uses unquantised weights with
-vLLM's TPU backend and tensor parallelism.
+behaviour under XLA, the compilation time and which TPU you get are all **UNVERIFIED** (`docs/rc8/KAGGLE_TPU.md`). TPUs are not CUDA
+devices and do not run GGUF/llama.cpp; this notebook uses unquantised weights with vLLM's TPU backend and tensor parallelism.
+
+**Which TPU?** Kaggle's page (read on 2026-12-29) names a "TPU v3-8", 20 hours a week and 9 hours at a time. Newer ones, v5e-8, were seen on one
+account. The server used here recommends v5e, v6e and v7x and calls v3 experimental: with a v3-8, prefer the GPU notebook.
+""" + KAGGLE_RULES + """
 
 **It starts with a 4B model on purpose.** A 32B model may fit eight chips of 16 GB, but 61 GiB of downloads and a long compilation are
 a bad way to find out that an installation does not work.

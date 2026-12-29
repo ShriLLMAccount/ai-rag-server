@@ -27,7 +27,7 @@ from urllib.parse import quote
 
 import httpx
 
-from .base import Capabilities, ChatRequest, ErrorCode, ModelInfo, ProviderError, StreamEvent
+from .base import NOT_SENT, Capabilities, ChatRequest, ErrorCode, ModelInfo, ProviderError, StreamEvent
 from .http_common import (
     MAX_BODY_BYTES,
     MAX_ERROR_BYTES,
@@ -48,6 +48,12 @@ DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 _MODEL_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _DATA_URL = re.compile(r"^data:(image/[a-z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)$", re.IGNORECASE)
 MAX_EMBED_BATCH = 100  # documented per-request limit of batchEmbedContents
+
+# Google, on 2026-12-29: these newer models ignore ``temperature`` and ``topP`` or work best without them, and later ones may refuse them.
+_OWN_SAMPLING = re.compile(r"^gemini-(?![12][.-])")
+_NEVER_THINKS = re.compile(r"^(?!gemini-)|^gemini-(?:1|2\.0)[.-]|embedding")
+# The limit of an answer counts the thoughts, too, and does not make them shorter: without room for them there is no answer.
+THINKING_ROOM = 8192
 
 # finishReason values that mean "the model stopped normally" / "ran out of tokens" (CONTINUATION: the limit of one
 # request); anything else is a refusal, a filter or a failure and must not be presented as a complete answer.
@@ -98,8 +104,12 @@ def map_gemini_error(status: int, body: str, provider_id: str, *, started: bool 
         # Gemini reports an invalid or expired key as HTTP 400, not 401.
         return ProviderError(ErrorCode.AUTH, "authentication failed: the API key is invalid or expired",
                              provider_id=provider_id)
+    if status == 402:  # with the status RESOURCE_EXHAUSTED, like a limit that passes; this one does not
+        return ProviderError(ErrorCode.POLICY, f"the provider asks for payment (402): {message}", provider_id=provider_id, retryable=False)
     if status in (401, 403) or gstatus in ("UNAUTHENTICATED", "PERMISSION_DENIED"):
-        return ProviderError(ErrorCode.AUTH, f"authentication failed ({status}): {message[:120]}",
+        # 403 is also the answer for a project that has to be verified or may not use the free tier; its reason says so.
+        why = next((r for r in sorted(reasons) if r and r not in message), "")
+        return ProviderError(ErrorCode.AUTH, f"authentication failed ({status}): {message[:150]}" + (f" [{why[:60]}]" if why else ""),
                              provider_id=provider_id)
     if status == 429 or gstatus == "RESOURCE_EXHAUSTED":
         if _quota_is_daily(details):
@@ -220,6 +230,8 @@ class GeminiProvider(OpenAICompatibleProvider):
                 caps: dict[str, Any] = {"methods": methods[:12]}
                 if {"embedContent", "batchEmbedContents"} & set(methods):
                     caps["embeddings"] = True
+                if isinstance(m.get("thinking"), bool):
+                    caps["thinking"] = m["thinking"]
                 out.append(ModelInfo(
                     id=_bare_model(m["name"]),
                     context_length=ctx if isinstance(ctx, int) and not isinstance(ctx, bool) and ctx > 0 else None,
@@ -245,9 +257,14 @@ class GeminiProvider(OpenAICompatibleProvider):
         known = self.listed(req.model)
         limit = (self.cfg.model_settings(req.model).get("max_output_tokens")
                  or (known.max_output_tokens if known else None) or 65536)
-        gen: dict[str, Any] = {"maxOutputTokens": min(req.params.max_tokens, int(limit)),
-                               "temperature": req.params.temperature}
-        if req.params.top_p is not None:
+        thinks = known.capabilities.get("thinking") if known else None
+        if thinks is None:
+            thinks = not _NEVER_THINKS.search(_bare_model(req.model))
+        gen: dict[str, Any] = {"maxOutputTokens": min(req.params.max_tokens + (THINKING_ROOM if thinks else 0), int(limit))}
+        own_sampling = bool(_OWN_SAMPLING.search(_bare_model(req.model)))
+        if not own_sampling:
+            gen["temperature"] = req.params.temperature
+        if req.params.top_p is not None and not own_sampling:
             gen["topP"] = req.params.top_p
         if req.params.stop:
             gen["stopSequences"] = req.params.stop[:5]  # the API accepts at most five
@@ -335,6 +352,9 @@ class GeminiProvider(OpenAICompatibleProvider):
         url = self._model_url(model, "batchEmbedContents")
         out: list[list[float]] = []
         task = self.cfg.config.get("embedding_task_type")
+        if task and _bare_model(model).startswith("gemini-embedding-2"):
+            raise ProviderError(ErrorCode.BAD_REQUEST, "embedding_task_type is only for gemini-embedding-001. For this model write the purpose"
+                                f" into the prefixes of the texts, and remove the setting. {NOT_SENT}", provider_id=self.id)
         dims = self.cfg.config.get("embedding_dimensions")
         for i in range(0, len(texts), MAX_EMBED_BATCH):
             batch = texts[i:i + MAX_EMBED_BATCH]

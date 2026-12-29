@@ -913,7 +913,8 @@ def check_worker_settings(settings: dict[str, Any]) -> None:
     if settings.get("mode") != "worker":
         raise RuntimeCheckError("MODE is not 'worker'")
     if settings.get("worker_is_permitted") is not True:
-        raise RuntimeCheckError("worker mode stays off until you have found a rule of this platform that permits it, and have set"
+        raise RuntimeCheckError("worker mode stays off until you have found a rule of this platform that permits it (Colab forbids it in"
+                                " sessions free of charge), and have set"
                                 " I_FOUND_A_RULE_THAT_PERMITS_A_WORKER = True")
     url = urllib.parse.urlsplit(str(settings.get("server_url") or ""))
     if url.scheme != "https" or not url.hostname or url.hostname.endswith(".invalid") or url.username or url.password:

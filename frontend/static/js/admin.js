@@ -193,7 +193,7 @@ function fmtCounts(o) { const e = Object.entries(o || {}); return e.length ? e.m
 async function viewWorkers(body) {
   const [pools, enrollments] = await Promise.all([get("/api/workers"), get("/api/workers/enrollments")]);
   const poolIds = pools.map((p) => p.pool_id);
-  body.append(h("p", { class: "muted" }, "Remote GPU/TPU notebooks connect outbound to the worker API with a single-use enrollment token. Launch notebooks manually and follow each provider's terms; nothing here keeps notebooks alive."));
+  body.append(h("p", { class: "muted" }, "Remote GPU/TPU notebooks connect outbound to the worker API with a single-use enrollment token. Launch notebooks manually and follow each provider's terms; nothing here keeps notebooks alive. Google forbids workers in Colab sessions that are free of charge, and no rule of Kaggle that permits them was found (read on 2026-12-29). Jobs that you carry by hand need no worker: provider \"Notebook, by hand\"."));
   if (!poolIds.length) body.append(h("p", { class: "warn-box" }, "No worker_pool providers are configured. Add one under Providers (kind worker_pool)."));
   else {
     const poolSel = select(poolIds.map((x) => ({ value: x, label: x })), poolIds[0]);

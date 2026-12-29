@@ -98,6 +98,17 @@ def parse_retry_after(value: str | None, *, now: datetime | None = None) -> floa
     return clean_retry_after(max(0.0, (when - (now or datetime.now(UTC))).total_seconds()))
 
 
+def parse_reset(value: str | None) -> float | None:
+    """``X-RateLimit-Reset`` as OpenRouter sends it: a moment, in milliseconds since 1970. It is all that its limit for free models says.
+
+    Others send seconds since 1970. A small number could be a pause or something else, so it is no hint."""
+    if not value or not re.fullmatch(r"\d{10,14}", value.strip()):
+        return None
+    at = float(value)
+    left = (at / 1000 if at > 1e11 else at) - time.time()
+    return clean_retry_after(left) if left > 0 else None
+
+
 _DURATION = re.compile(r"^(\d+(?:\.\d+)?)s$")
 
 

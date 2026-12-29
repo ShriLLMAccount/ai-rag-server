@@ -26,15 +26,17 @@ export function destination(p) {
   return p.locality === "private_remote" ? `Goes to another computer of yours: ${host(p)}` : `Leaves your network: ${host(p)}`;
 }
 
+const pause = (s) => (s < 120 ? `${s} seconds` : s < 7200 ? `${Math.round(s / 60)} minutes` : `${Math.round(s / 3600)} hours`);
+
 /** What a person can do about the state that a provider is in; empty if there is nothing to do. */
 export function nextStep(p) {
   const s = p.status || {}, ref = String((p.config || {}).api_key_ref || "");
   switch (s.state) {
     case "no_credential": return `The server has no value for ${ref.replace(/^env:/, "")}. Put it into the file .env of this installation (or the environment of the server) and restart AIRAG. It is never entered here.`;
-    case "auth_failed": return s.last_error && s.last_error.includes("may answer but not list") ? `The provider refused the key: ${s.last_error}.`
+    case "auth_failed": return s.last_error && /\(403\)|may answer but not list/.test(s.last_error) ? `The provider refused access: ${s.last_error.replace(/\.$/, "")}.`
       : "The provider refused the key. A changed key needs a restart of AIRAG before it is used.";
     case "offline": return `${((s.levels || {}).reachable || {}).detail || p.availability.last_error || "It does not answer."} Other providers are not affected.`;
-    case "rate_limited": return `The provider asked to wait${s.retry_in_s ? `: about ${s.retry_in_s} seconds` : ""}. Ask again after that; no other provider is used instead.`;
+    case "rate_limited": return `The provider asked to wait${s.retry_in_s ? `: about ${pause(s.retry_in_s)}` : ""}. Ask again after that; no other provider is used instead.`;
     case "quota": return `${p.availability.last_error || "The quota is used up."} No other provider is used instead.`;
     case "charged": return `${s.last_error || "It reported a cost, although only free models may be used."} Nothing more is sent to it. Look at your account there first; saving the provider again under Edit lets it go on.`;
     case "unusable": return `${s.last_error || "Its settings are wrong."} Correct them ${p.managed_by === "config" ? "in the configuration file" : "under Edit"}. Other providers are not affected.`;
@@ -222,7 +224,7 @@ const START = {
   "Google AI Studio (Gemini)": { kind: "gemini", locality: "cloud", approved: ["public"], key: "AIRAG_KEY_GEMINI",
     note: "In the free tier Google may use what you send to improve its products, and people may read it. Leave this at public data unless you have read the terms of your plan. A key can belong to a paid project: AIRAG cannot see that." },
   "OpenRouter, free models only": { kind: "openai_compatible", preset: "openrouter", locality: "cloud", base: "https://openrouter.ai/api/v1", approved: ["public"], key: "AIRAG_KEY_OPENROUTER", extra: { free_only: true },
-    note: "Every request is refused unless OpenRouter's own list, not older than ten minutes, gives a price of zero for the model. What happens to your text depends on the company that runs it." },
+    note: "Every request is refused unless OpenRouter's own list, not older than ten minutes, gives a price of zero for the model and its name ends in :free (or is openrouter/free). OpenRouter allows 20 such requests a minute and 50 a day, 1000 a day after buying credit once for 10 dollars (its pages, 2026-12-29). What happens to your text depends on the company that runs it." },
   "Notebook (Kaggle, Colab), by hand": { kind: "batch_export", locality: "cloud", approved: ["public"], extra: { export_ttl_hours: 24 }, model: "smollm2-1.7b-q4",
     note: "No connection to a notebook: you download a job, run it in a notebook that you start yourself, and import the result. The model is one from the list in the notebook; this small one is for a first try. The instructions are in docs/rc8/BATCH_WORKFLOW.md." },
 };
@@ -353,7 +355,7 @@ async function editProvider(p, again, providers = []) {
 const PREFIXES = [
   { label: "none", doc: "", query: "" },
   { label: "nomic-embed-text", match: /nomic/i, doc: "search_document: ", query: "search_query: " },
-  { label: "EmbeddingGemma", match: /embedding-?gemma/i, doc: "title: none | text: ", query: "task: search result | query: " },
+  { label: "EmbeddingGemma, Gemini Embedding 2", match: /embedding-?gemma|gemini-embedding-2/i, doc: "title: none | text: ", query: "task: search result | query: " },
   { label: "E5", match: /(^|[/-])(multilingual-)?e5/i, doc: "passage: ", query: "query: " },
   { label: "Qwen3-Embedding", match: /qwen3-embedding/i, doc: "", query: "Instruct: Given a question, retrieve passages that answer it\nQuery:" },
   { label: "own", own: true },

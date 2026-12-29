@@ -343,7 +343,7 @@ async def test_gemini_streaming_request_shape_and_text() -> None:
         return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=body)
 
     p = gem(handler)
-    r = ChatRequest(model="models/gemini-example-flash", params=GenerationParams(
+    r = ChatRequest(model="models/gemini-2.0-example-flash", params=GenerationParams(  # one that takes all of these settings and does not think
         max_tokens=100, temperature=0.3, top_p=0.9, stop=list("abcdefg"), seed=5), messages=[
         {"role": "system", "content": "Be brief."}, {"role": "user", "content": "one"},
         {"role": "assistant", "content": "two"}, {"role": "user", "content": "three"},
@@ -354,7 +354,7 @@ async def test_gemini_streaming_request_shape_and_text() -> None:
     assert usage == {"prompt_tokens": 11, "completion_tokens": 9, "total_tokens": 16}
     assert events[-1].type == "done" and events[-1].finish_reason == "stop"
     req_ = sent[0]
-    assert req_.method == "POST" and req_.url.path.endswith("/models/gemini-example-flash:streamGenerateContent")
+    assert req_.method == "POST" and req_.url.path.endswith("/models/gemini-2.0-example-flash:streamGenerateContent")
     assert req_.url.params["alt"] == "sse" and "key" not in req_.url.params
     assert req_.headers["x-goog-api-key"] == "synthetic-gemini-key-value" and "authorization" not in req_.headers
     payload = json.loads(req_.content)

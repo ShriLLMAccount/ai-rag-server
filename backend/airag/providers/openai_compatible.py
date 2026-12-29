@@ -58,6 +58,7 @@ from .http_common import (
     json_events,
     load_json,
     looks_like_context_overflow,
+    parse_reset,
     parse_retry_after,
     read_limited,
     transport_error,
@@ -173,6 +174,13 @@ def _map_status(status: int, body: str, provider_id: str, started: bool = False,
         " ".join(str(err[k]) for k in ("message", "code") if isinstance(err.get(k), str | int))[:300] or "no error message")
     low = body.lower()
     hint = _retry_hint(headers, body)
+    if status == 429 and hint is None and headers is not None:
+        hint = parse_reset(headers.get("x-ratelimit-reset"))
+    meta = err.get("metadata") if err else None
+    if status == 403 and isinstance(meta, dict) and re.search(r"budget|key_limit", str(meta.get("limit_source"))):
+        # OpenRouter: a limit that the owner of the account has set. The key is a good one.
+        return ProviderError(ErrorCode.POLICY, f"a spending limit of the account (quota) is reached (403): {snippet}", provider_id=provider_id,
+                             retryable=False)
     if status == 403 and _MODERATED.search(body):
         return ProviderError(ErrorCode.POLICY, f"the provider refused the content of the request (403): {snippet}", provider_id=provider_id,
                              retryable=False)
@@ -547,6 +555,11 @@ class OpenAICompatibleProvider(Provider):
     def free_only(self) -> bool:
         return bool(self.cfg.config.get("free_only"))
 
+    @property
+    def _is_openrouter(self) -> bool:
+        host = (urlsplit(self.base_url).hostname or "").rstrip(".")
+        return self.cfg.config.get("preset") == "openrouter" or host == "openrouter.ai" or host.endswith(".openrouter.ai")
+
     async def _check_model(self, model: str) -> None:
         """May a request for ``model`` be sent at all? Called for every request of every adapter, before it is made."""
         await self._check_stays_here(model)
@@ -556,7 +569,7 @@ class OpenAICompatibleProvider(Provider):
     async def _check_free(self, model: str) -> None:
         """``free_only``: the provider's own list, not older than ten minutes, must give no price but zero for ``model``.
 
-        A name that ends in ``:free`` proves nothing. Without such a list nothing is sent: no other model is taken instead."""
+        A name that ends in ``:free`` proves nothing alone. Without such a list nothing is sent: no other model is taken instead."""
         why = ""
         if self.charged:
             raise ProviderError(ErrorCode.POLICY, f"free_only is set, and {self.charged}. The request was not sent. Look at your account there;"
@@ -571,7 +584,8 @@ class OpenAICompatibleProvider(Provider):
             if known is None:
                 why = "the provider's list does not contain it"
             elif known.free is None:
-                why = "the provider reports no prices, so nothing can show that it is free"
+                why = "OpenRouter promises that only for names that end in ':free', and lists their price as zero" if self._is_openrouter \
+                    else "the provider reports no prices, so nothing can show that it is free"
             elif not known.free:
                 why = "the provider reports a price for it"
             else:
@@ -646,6 +660,8 @@ class OpenAICompatibleProvider(Provider):
             raise self._without_key(exc) from exc.__cause__
         known: dict[str, ModelInfo] = {}
         for m in models:  # of two entries for one name, the one with a price counts
+            if self._is_openrouter and m.free and not (m.id.endswith(":free") or m.id == "openrouter/free"):
+                m.free = None  # its list gives the price of one of the companies that serve the model; another one may cost money
             if m.id not in known or m.free is not True:
                 known[m.id] = m
         self._known, self._known_at = known, clock()
