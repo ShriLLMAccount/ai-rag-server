@@ -62,3 +62,8 @@ The setup of 6 older test files now says that their cloud provider may cost mone
 * The new browser walk found a race: a file that takes the place of another one while the index runs ended the run with an error of the database. The page did not wait for the
   answer, and the server did not expect it. Both corrected, with a test for the server.
 
+
+**Whole suite of step 5** (commit `4b458f4`, development container, Python 3.13): 3,219 passed, 16 skipped, 2 expected failures.
+
+CI of `d526f84`: both x86-64 jobs for the installation, the browser and the image passed. The Python 3.11 job failed in one test of step 4 that needs Git: that image has none, and the other
+tests that need it are marked. This one is marked now too. It runs in the Python 3.12 job, on ARM64 and here.

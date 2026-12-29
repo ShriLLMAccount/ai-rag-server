@@ -17,6 +17,7 @@ from test_rc9_conversations import conv, heard, new, say
 
 from airag.agent.service import AgentError
 from airag.core.context import build_context
+from conftest import requires_git
 from fixtures.agent_harness import CALC, FIX, PLAN, TEST_COMMAND, Harness
 
 
@@ -132,6 +133,7 @@ def test_a_project_that_is_read_only_is_not_changed_in_any_way(app_ctx: Any, mon
 
 
 # --- git ---------------------------------------------------------------------------------------------------------------------------
+@requires_git
 def test_a_commit_shows_what_it_changed_and_a_file_shows_its_commits(client: Any) -> None:
     pid = project(client, {"a.py": "a = 1\n", "b.py": "b = 1\n"})
     url = f"/api/projects/{pid}/git"
