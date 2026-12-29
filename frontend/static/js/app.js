@@ -196,7 +196,7 @@ function init() {
   document.getElementById("btn-logout").addEventListener("click", async () => {
     try { await post("/api/auth/logout"); } catch { /* ignore */ }
     state.user = null; state.providers = [];
-    for (const k of Object.keys(sessionStorage)) if (k.startsWith("draft:")) sessionStorage.removeItem(k); // what was typed belongs to this user
+    for (const k of Object.keys(sessionStorage)) if (/^(draft|unsaved):/.test(k)) sessionStorage.removeItem(k); // what was typed belongs to this user
     location.hash = "";
     enter();
   });

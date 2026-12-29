@@ -99,6 +99,17 @@ def test_conversation_walkthrough(tmp_path: Path) -> None:
     _walk(ctx, SCRIPT.with_name("chat_walk.cjs"), tmp_path / "screenshots", SLOW="c_slow", WITH_PROJECT="p_1")
 
 
+@pytest.mark.skipif(not _playwright_available(), reason="Node.js Playwright is not available")
+def test_workspace_walkthrough(tmp_path: Path) -> None:
+    ctx = build_context(make_settings(tmp_path))
+    user = ctx.auth.create_user("admin", TEST_PASSWORD, is_admin=True)
+    ctx.db.execute("INSERT INTO projects(id, owner_id, name, classification, created_at, updated_at) VALUES ('p_1', ?, 'Shop', 'public', 1, 1)", (user.id,))
+    ctx.workspace.write("p_1", "prices.py", "# price rules\ndef discounted(price, percent):\n    return price - percent\n\n\n")
+    ctx.workspace.write("p_1", "notes.md", "# Notes\n\nNothing yet.\n")
+    ctx.patches.propose("p_1", {"extra.py": "EXTRA = 1\n", "notes.md": "changed\n"}, title="Two changes", created_by=user.id)
+    _walk(ctx, SCRIPT.with_name("code_walk.cjs"), tmp_path / "screenshots", PROJECT="p_1")
+
+
 DOCS = {
     "boats.md": "# Boats\n\nThe Skerry 14 weighs 84 kg and takes five people.\n\nThe Skerry 11 weighs 58 kg.\n",
     "hours.md": "# Workshop hours\n\nThe workshop opens at 08:30 and closes at 17:00.\n",

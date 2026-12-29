@@ -3,7 +3,7 @@ import { ApiError, del, download, get, patch, post, put, stream } from "./api.js
 import { refreshProjects, refreshProviders, state } from "./app.js";
 import { jobActions } from "./batch.js";
 import { MODES, basisLine, citationStates, renderEvidence, roomView, summary } from "./evidence.js";
-import { fileChip, isImage, sendFiles } from "./files.js";
+import { along, fileChip, isImage, sendFiles } from "./files.js";
 import { renderMarkdown } from "./markdown.js";
 import { destination, modelIds, nextStep, providerBadge } from "./providers.js";
 import { CLASSIFICATIONS, badge, clear, confirmDialog, drawing, errorToast, fmtTime, h, menu, modal, prompt, select, statusBadge, toast } from "./ui.js";
@@ -35,11 +35,12 @@ const pause = (ms) => new Promise((done) => { const t = setTimeout(end, ms); fun
 const waiting = (m) => ((m.grounding || {}).outcome === "pending" && m.status === "complete" && m.grounding.job_id) || null;
 
 export class ChatPanel {
-  constructor(root, { mode = "chat", projectId = null, onPatchFromMessage = null, compact = false } = {}) {
+  constructor(root, { mode = "chat", projectId = null, onPatchFromMessage = null, onOpenFile = null, compact = false } = {}) {
     this.root = root;
     this.mode = mode;
     this.projectId = projectId;
     this.onPatchFromMessage = onPatchFromMessage;
+    this.onOpenFile = onOpenFile;
     this.compact = compact;
     this.conv = null;
     this.abort = null;
@@ -241,7 +242,7 @@ export class ChatPanel {
       ], { title: "More about this message" }));
     }
     const err = m.error ? h("div", { class: "error small" }, m.error) : null;
-    const attach = (m.attachments || []).length ? h("div", { class: "attachments" }, m.attachments.map((a) => fileChip(a))) : null;
+    const attach = (m.attachments || []).length ? h("div", { class: "attachments" }, m.attachments.map((a) => fileChip(a, null, this.onOpenFile))) : null;
     const cut = (m.routing || {}).finish_reason === "length"
       ? h("div", { class: "warn-box small" }, "This answer was cut off at the output limit. Raise \"Max output tokens\" in Settings to get all of it.") : null;
     const brought = (m.routing || {}).imported_batch;
@@ -269,7 +270,7 @@ export class ChatPanel {
     const field = h("textarea", { rows: Math.min(12, text.split("\n").length + 1), "aria-label": "Change the message", value: text });
     let files = [...(m.attachments || [])];
     const chips = h("div", { class: "attachments" });
-    const draw = () => clear(chips).append(...files.map((f) => fileChip(f, () => { files = files.filter((x) => x !== f); draw(); })));
+    const draw = () => clear(chips).append(...files.map((f) => fileChip(f, () => { files = files.filter((x) => x !== f); draw(); }, this.onOpenFile)));
     draw();
     const close = () => { this.changing = null; node.replaceWith(this.messageEl(m)); };
     const send = async () => {
@@ -280,7 +281,7 @@ export class ChatPanel {
       this.changing = { id: m.id, text: content };
       for (const x of [...this.list.children]) if (x === node || node.compareDocumentPosition(x) & Node.DOCUMENT_POSITION_FOLLOWING) x.remove();
       this.list.append(this.messageEl({ ...m, id: "pending-user", content, attachments: files }));
-      if (await this.runStream("POST", `/api/messages/${m.id}/edit`, { content, attachment_ids: files.map((f) => f.id), ...this.requestOptions() })) this.changing = null;
+      if (await this.runStream("POST", `/api/messages/${m.id}/edit`, { content, ...along(files), ...this.requestOptions() })) this.changing = null;
     };
     field.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) send(); });
     clear(node).append(chips, field,
@@ -348,7 +349,7 @@ export class ChatPanel {
     const text = this.input.value.trim();
     if (!text) { toast("Type a message first. Then you can look at what would be sent with it."); return; }
     try {
-      const p = await post(`/api/conversations/${this.conv.id}/preview`, { content: text, attachment_ids: this.pendingAttachments.map((a) => a.id), ...this.requestOptions() });
+      const p = await post(`/api/conversations/${this.conv.id}/preview`, { content: text, ...along(this.pendingAttachments), ...this.requestOptions() });
       await modal("What would be sent", h("div", {},
         p.answer !== null ? h("p", { class: "info-box small" }, `No model would be asked. The application would answer: ${p.answer}`)
           : h("p", { class: "small" }, "To ", h("strong", {}, `${nameOf(p.provider_id)} / ${p.model || "its default model"}`), ", as ", badge(p.classification), ". Nothing has been sent.",
@@ -448,13 +449,24 @@ export class ChatPanel {
 
   renderAttachments() {
     clear(this.attachList).append(...this.pendingAttachments.map((a) => fileChip(a, () => {
-      this.pendingAttachments = this.pendingAttachments.filter((x) => x.id !== a.id);
+      this.pendingAttachments = this.pendingAttachments.filter((x) => x !== a);
       this.renderAttachments();
       this.keep();
-    })));
+    }, this.onOpenFile)));
+    if (this.pendingAttachments.some((a) => a.workspace)) this.attachList.append(h("span", { class: "small muted" }, "goes along with every message until you remove it"));
     const t = this.conv.target, pictures = this.pendingAttachments.some(isImage);
     clear(this.fits);
     if (pictures && t && !t.vision) this.fits.append(h("p", { class: "warn-box" }, `${t.model || "The model of this provider"} is not known to accept pictures, so this message would be refused. Choose another model, or remove the picture. The application itself does not read what is in it.`));
+  }
+
+  /** Lines of a file of the project, or all of it, that the next questions are about. */
+  about(file) {
+    const same = (a) => a.workspace && a.filename === file.filename && a.start === file.start && a.end === file.end;
+    if (this.pendingAttachments.filter((a) => a.workspace).length >= 8) { toast("At most 8 files go along with a message. Remove one first.", "warn"); return; }
+    if (!this.pendingAttachments.some(same)) this.pendingAttachments.push({ workspace: true, id: "", ...file });
+    this.renderAttachments();
+    this.keep();
+    this.input.focus();
   }
 
   setBusy(busy) {
@@ -474,11 +486,11 @@ export class ChatPanel {
     const userMsg = { id: "pending-user", role: "user", content, created_at: Date.now() / 1000, status: "complete",
       attachments: this.pendingAttachments };
     this.list.append(this.messageEl(userMsg));
-    const body = { content, attachment_ids: this.pendingAttachments.map((a) => a.id), ...this.requestOptions() };
-    this.pendingAttachments = [];
+    const body = { content, ...along(this.pendingAttachments), ...this.requestOptions() };
+    this.pendingAttachments = this.pendingAttachments.filter((a) => a.workspace); // the next question is probably about the same lines
     this.renderAttachments();
     this.keep();
-    const files = userMsg.attachments;
+    const files = userMsg.attachments.filter((a) => !a.workspace);
     if (await this.runStream("POST", `/api/conversations/${c.id}/messages`, body)) return;
     // Refused, or the server did not answer. What it has not stored goes back into the field.
     if (!this.conv || this.conv.id !== c.id || isStored(this.conv, { content, before: c.messages })) return;

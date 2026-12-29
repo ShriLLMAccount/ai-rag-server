@@ -901,6 +901,8 @@ def assemble_context(hits: list[Hit], token_budget: int, first: int = 1) -> tupl
         c["n"] = n
         c["snippet"] = text[:240]
         c["text_sha256"] = text_sha256(h.text)
+        if shown is not text:
+            c["cut"] = True
         c["text"] = shown  # exactly what the model was given: the answer is checked against this, now and later
         citations.append(c)
     if not citations:

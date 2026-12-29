@@ -28,7 +28,7 @@ import sqlite3
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -54,16 +54,18 @@ from ..providers.base import (
     stream_until_cancelled,
 )
 from ..providers.registry import Candidate, ProviderRegistry, RoutingError, RoutingPolicy, Withdrawn
-from ..retrieval.parsers import ParseError, ParseSkip, parse_bytes
+from ..retrieval.chunking import CODE_LANGS, estimate_tokens
+from ..retrieval.parsers import ParseError, ParseSkip, detect_language, parse_bytes
 from ..retrieval.search import Hit
 from ..retrieval.service import RetrievalService
 from ..workers.batch import same_model
+from ..workspace.service import WorkspaceError, WorkspaceService
 from .basis import basis
 from .conversations import ConversationError, Conversations, conversation_out
 from .generation import Generation, GenerationRegistry
 from .later import Later
 from .prompt import Attachment, Prompt, build_prompt
-from .redaction import redact_start
+from .redaction import is_secret_path, redact_start
 
 if TYPE_CHECKING:
     from ..agent.briefing import Briefing
@@ -99,6 +101,7 @@ class SendOptions:
     params: dict[str, Any] | None = None
     local_only: bool = False
     attachment_ids: list[str] | None = None
+    files: list[dict[str, Any]] | None = None  # of the project's workspace: path, and start and end line if not all of it
 
 
 @dataclass
@@ -119,6 +122,7 @@ class Turn:
     memory: list[dict[str, Any]] = field(default_factory=list)  # entries of the project memory that go along
     summary: dict[str, Any] | None = None                       # stands in for the first messages of a long conversation
     report: dict[str, Any] | None = None
+    files: list[dict[str, Any]] = field(default_factory=list)  # files of the project that the user gave along (their text is in ``hits``)
     routing: dict[str, Any] = field(default_factory=dict)
     usage: dict[str, Any] = field(default_factory=dict)
     local_only: bool = False
@@ -191,6 +195,7 @@ class ChatService:
         self._later = Later()
         self.conversations = Conversations(db)
         self.notes: Briefing | None = None  # reads the project memory; set when the application is put together
+        self.workspace: WorkspaceService | None = None  # the same
 
     # -- recovery -------------------------------------------------------------------
     def mark_interrupted(self) -> int:
@@ -345,7 +350,7 @@ class ChatService:
         """Everything up to the finished prompt: what the answer may be based on, how sensitive that is, and who may get it.
 
         ``refused`` is called if nobody may."""
-        if not content.strip() and not opts.attachment_ids:
+        if not content.strip() and not opts.attachment_ids and not opts.files:
             raise ChatError("message is empty")
         if len(content) > 200_000:
             raise ChatError("message is too long", 413)
@@ -414,9 +419,13 @@ class ChatService:
         policy.local_only = local_only or classification == "local_only"  # the passages found can be stricter than the question
         candidates = route(str(retrieval_info.get("sent_to") or ""))
 
+        files: list[dict[str, Any]] = []
+        if opts.files:  # before what the search found, and without what of it is the same
+            files, given = await asyncio.to_thread(self._given, project, opts.files)
+            hits = given + [h for h in hits if not any(h.path == g.path and g.start_line <= (h.start_line or 0) and (h.end_line or 0) <= g.end_line for g in given)]
         first = candidates[0]
         turn = Turn(conv=conv, history=history, content=content, attachments=attachments, hits=hits, params=params,
-                    classification=classification, candidates=candidates, grounding=mode, earlier=earlier, local_only=policy.local_only)
+                    classification=classification, candidates=candidates, grounding=mode, earlier=earlier, local_only=policy.local_only, files=files)
         # Not for a strict answer: that one may only say what the documents confirm. The memory has the classification of its project, which
         # counted above already.
         if project is not None and mode != STRICT and self.uses_memory(conv):
@@ -442,6 +451,38 @@ class ChatService:
         if refusal is not None:
             turn.routing |= {"provider_id": None, "model": None, "answered_by": "application", "passed_over": {}}
         return turn, prompt, refusal
+
+    def _given(self, project: Any, files: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[Hit]]:
+        """The files of the project that the user names, as they are now, in pieces that can be cited by their lines."""
+        if project is None or self.workspace is None:
+            raise ChatError("files of a project can only go along in a conversation of that project")
+        out, pieces = [], []
+        for f in files:
+            if is_secret_path(f["path"]):
+                raise ChatError(f"{f['path']} looks like a file with secrets; it is not given to a model", 409)
+            try:
+                r = self.workspace.read(project["id"], f["path"])
+            except WorkspaceError as exc:
+                raise ChatError(f"{f['path']}: {exc.message}", exc.status) from exc
+            if r["binary"]:
+                raise ChatError(f"{f['path']} is not a text file")
+            lines = r["content"].split("\n")
+            if len(lines) > 1 and not lines[-1]:
+                lines.pop()
+            start = min(f.get("start") or 1, len(lines))
+            end = max(start, min(f.get("end") or len(lines), len(lines)))
+            kind = "code" if detect_language(r["path"]) in CODE_LANGS else "text"
+            out.append({"path": r["path"], "size": r["size"], "start": start if f.get("start") else None, "end": end if f.get("start") else None})
+            a = start
+            while a <= end and len(pieces) < 400:
+                b, size = a, len(lines[a - 1])
+                while b < end and b - a < 119 and size + len(lines[b]) < 6000:
+                    size += len(lines[b]) + 1
+                    b += 1
+                pieces.append(Hit(0, "", project["id"], r["path"], "\n".join(lines[a - 1:b]), a, b, "", kind, project["classification"], 1.0,
+                                  {"given": 1.0}, {"given": True}, r["path"], r["sha256"]))
+                a = b + 1
+        return out, pieces
 
     def _recall(self, project_id: str, about: str) -> list[dict[str, Any]]:
         """Confirmed and current entries of the project memory that matter for this question, the most important first."""
@@ -482,7 +523,7 @@ class ChatService:
                     self.conversations.set_aside(conversation_id, replace_message_ids, user_id, t)
                 except ConversationError as exc:
                     raise ChatError(exc.message, exc.status) from exc
-            self._insert_user_message(conversation_id, content, turn.attachments, t, user_id)
+            self._insert_user_message(conversation_id, content, turn.attachments, t, user_id, turn.files)
             self.db.execute(
                 "INSERT INTO messages(id, conversation_id, role, content, status, provider_id, model, routing_json,"
                 " citations_json, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
@@ -524,7 +565,7 @@ class ChatService:
         question that no document contains."""
         if turn.grounding == GENERAL or not turn.content.strip():
             return None
-        if any(a["mime"] not in IMAGE_MIMES for a in [*turn.attachments, *(
+        if turn.files or any(a["mime"] not in IMAGE_MIMES for a in [*turn.attachments, *(
                 f for m in turn.history for f in m.get("attachments") or [])]):
             return None  # attached documents are sources as well
         strict = turn.grounding == STRICT
@@ -549,10 +590,11 @@ class ChatService:
         return None
 
     def _insert_user_message(self, conversation_id: str, content: str, attachments: list[dict[str, Any]],
-                             t: float | None = None, mid: str = "") -> str:
+                             t: float | None = None, mid: str = "", files: Sequence[dict[str, Any]] = ()) -> str:
         mid = mid or new_id("m_")
         t = t or now()
-        att = [{"id": a["id"], "filename": a["filename"], "mime": a["mime"], "size": a["size"]} for a in attachments]
+        att: list[dict[str, Any]] = [{"id": a["id"], "filename": a["filename"], "mime": a["mime"], "size": a["size"]} for a in attachments]
+        att += [{"workspace": True, "id": "", "filename": f["path"], "mime": "text/plain", "size": f["size"], "start": f["start"], "end": f["end"]} for f in files]
         self.db.execute(
             "INSERT INTO messages(id, conversation_id, role, content, status, attachments_json, created_at, updated_at)"
             " VALUES (?,?,?,?,?,?,?,?)",
@@ -572,10 +614,14 @@ class ChatService:
         history = [m for m in turn.history if m["role"] in ("user", "assistant") and m["id"] not in covered
                    and m["status"] in ("complete", "interrupted") and (m["content"] or m["role"] == "user")
                    and (m.get("grounding") or {}).get("outcome") != "pending"]
+        history = [m if not any(a.get("workspace") for a in m.get("attachments") or []) else  # their text was of that moment
+                   {**m, "attachments": [a for a in m["attachments"] if not a.get("workspace")],
+                    "content": f"{m['content']}\n\n(Asked about {', '.join(_lines_of(a) for a in m['attachments'] if a.get('workspace'))})"} for m in history]
+        budget = self.context_token_budget + sum(estimate_tokens(h.text) + 40 for h in turn.hits if h.metadata.get("given"))
         return build_prompt(
             system=system, history=history, question=turn.content, attachments=turn.attachments, hits=turn.hits,
             window=cand.provider.context_window(cand.model), params=turn.params,
-            vision=cand.provider.model_vision(cand.model), context_budget=self.context_token_budget,
+            vision=cand.provider.model_vision(cand.model), context_budget=budget,
             load=self._read_attachments, max_prompt_tokens=max_prompt_tokens, grounding=turn.grounding, hint=turn.hint,
             memory=turn.memory, summary=turn.summary)
 
@@ -778,7 +824,9 @@ class ChatService:
         if any(m["status"] == "streaming" for m in old):
             raise ChatError("a response is still being generated", 409)
         if opts.attachment_ids is None:
-            opts.attachment_ids = [a["id"] for a in (question.get("attachments") or [])]
+            opts.attachment_ids = [a["id"] for a in (question.get("attachments") or []) if not a.get("workspace")]
+        if opts.files is None:
+            opts.files = [{"path": a["filename"], "start": a["start"], "end": a["end"]} for a in (question.get("attachments") or []) if a.get("workspace")]
         return await self.send(owner_id, question["conversation_id"], content, opts, replace_message_ids=[m["id"] for m in old])
 
     # -- summaries --------------------------------------------------------------------
@@ -861,6 +909,10 @@ def _without_images(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
         return content if isinstance(content, str) else "\n".join(p.get("text") or f"[image, {len(p['image_url']['url']) * 3 // 4096} KB]" for p in content)
 
     return [{"role": m["role"], "content": text(m["content"])} for m in messages]
+
+
+def _lines_of(a: dict[str, Any]) -> str:
+    return a["filename"] + (f" lines {a['start']}-{a['end']}" if a.get("start") else "")
 
 
 def _stored(citations: list[dict[str, Any]]) -> list[dict[str, Any]]:

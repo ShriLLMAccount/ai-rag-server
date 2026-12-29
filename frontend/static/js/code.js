@@ -1,12 +1,12 @@
 // Coding workspace: file tree, editor with several open files, agent, assistant, patches, sandboxed runs, git and search.
 import { RunPanel, newRunForm } from "./agent.js";
-import { ApiError, del, download, get, post, put, readSSE, api } from "./api.js";
+import { ApiError, del, download, get, post, put, readSSE, patch as change, api } from "./api.js";
 import { refreshProjects, refreshProviders, state } from "./app.js";
 import { ChatPanel } from "./chat.js";
 import { diffView } from "./diff.js";
-import { highlightInto } from "./highlight.js";
+import { Editor, textDiff } from "./editor.js";
 import { createSample, indexState, indexStatus, sampleAgain, showSample, updateIndex } from "./indexing.js";
-import { badge, clear, confirmDialog, drawing, errorToast, fmtBytes, fmtTime, h, modal, prompt, select, statusBadge, toast } from "./ui.js";
+import { badge, clear, confirmDialog, drawing, errorToast, fmtBytes, fmtTime, h, menu, modal, prompt, select, statusBadge, toast } from "./ui.js";
 
 let ctx = null;
 
@@ -19,8 +19,22 @@ function langOf(path) { return LANG_BY_EXT[(path.split(".").pop() || "").toLower
 // Open files of every project in this browser tab, with unsaved text: they are still there after a visit to another view.
 const OPEN = new Map();
 function openFiles(pid) {
-  if (!OPEN.has(pid)) OPEN.set(pid, { files: new Map(), active: "" });
+  if (!OPEN.has(pid)) {
+    const files = new Map();
+    for (const k of Object.keys(sessionStorage)) { // text that was not saved before the page was loaded again
+      if (!k.startsWith(`unsaved:${pid}:`)) continue;
+      try { const f = JSON.parse(sessionStorage.getItem(k)); files.set(f.path, { ...f, dirty: true, top: 0, left: 0 }); } catch { sessionStorage.removeItem(k); }
+    }
+    OPEN.set(pid, { files, active: [...files.keys()][0] || "" });
+  }
   return OPEN.get(pid);
+}
+/** Text that was not saved survives a reload of the page, in this tab only. */
+function keepText(pid, f) {
+  const key = `unsaved:${pid}:${f.path}`;
+  try {
+    if (f.dirty) sessionStorage.setItem(key, JSON.stringify({ path: f.path, sha256: f.sha256, saved: f.saved, text: f.text, size: f.size })); else sessionStorage.removeItem(key);
+  } catch { sessionStorage.removeItem(key); /* too long for the browser: the question before leaving the page remains */ }
 }
 window.addEventListener("beforeunload", (e) => {
   if ([...OPEN.values()].some((o) => [...o.files.values()].some((f) => f.dirty))) e.preventDefault();
@@ -35,6 +49,8 @@ class CodeView {
     this.tab = { index: "search" }[sessionStorage.getItem("code.tab")] || sessionStorage.getItem("code.tab") || "assistant";
     this.execAbort = null;
   }
+
+  get readOnly() { return !!((state.projects.find((p) => p.id === this.pid) || {}).settings || {}).read_only; }
 
   /** The file that is shown, or null (nothing open, or a difference is shown). */
   get file() { const f = this.open.files.get(this.open.active); return f && !f.title ? f : null; }
@@ -76,7 +92,7 @@ class CodeView {
       h("button", { class: "link", onclick: () => this.outputBox.classList.toggle("closed") }, "Show / hide")), this.outputEl);
     this.centerEl = h("div", { class: "editor-wrap" }, this.tabsEl = h("div", { class: "file-tabs", role: "tablist", "aria-label": "Open files" }), this.editorWrap, this.outputBox);
     this.editorWrap.style.flex = "1";
-    layout.append(explorer, this.centerEl, this.panelEl);
+    layout.append(explorer, this.divider("explorer", explorer, 1), this.centerEl, this.divider("panel", this.panelEl, -1), this.panelEl);
     r.append(layout);
     fold(sessionStorage.getItem("code.explorer") === "hidden");
     this.keys = (e) => {
@@ -85,15 +101,50 @@ class CodeView {
     document.addEventListener("keydown", this.keys);
     this.renderEditor();
     await this.loadTree();
+    this.showBranch();
     this.reloadFiles();
     this.renderPanel();
+  }
+
+  /** A line between two parts that can be moved with the mouse or with the arrow keys. */
+  divider(name, el, way) {
+    const key = `code.width.${name}`, line = h("div", { class: "divider", role: "separator", tabindex: 0, "aria-orientation": "vertical", "aria-label": name === "panel" ? "Width of the panel" : "Width of the file list", title: "Drag, or use the arrow keys. Double click: standard width" });
+    const most = () => Math.max(300, window.innerWidth - 500);
+    const set = (w) => { const px = Math.round(Math.min(most(), Math.max(name === "panel" ? 280 : 150, w))); el.style.setProperty("--w", `${px}px`); el.classList.add("sized"); localStorage.setItem(key, String(px)); };
+    const stored = Number(localStorage.getItem(key));
+    if (stored) set(stored);
+    line.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      line.setPointerCapture(e.pointerId);
+      const from = e.clientX, was = el.getBoundingClientRect().width;
+      line.onpointermove = (m) => set(was + way * (m.clientX - from));
+    });
+    line.addEventListener("pointerup", () => { line.onpointermove = null; });
+    line.addEventListener("dblclick", () => { el.classList.remove("sized"); localStorage.removeItem(key); });
+    line.addEventListener("keydown", (e) => {
+      const d = { ArrowLeft: -20, ArrowRight: 20 }[e.key];
+      if (d) { e.preventDefault(); set(el.getBoundingClientRect().width + way * d); }
+    });
+    return line;
+  }
+
+  /** Output with links to the places in files that it names. */
+  linked(text) {
+    const files = new Set((this.entries || []).filter((e) => e.type !== "dir").map((e) => e.path)), out = [];
+    let at = 0;
+    for (const m of text.matchAll(/(?:File ")?((?:\.\/|\/workspace\/)?([\w@+-][\w@+./-]*\.\w+))(?:", line |:)(\d+)/g)) {
+      if (!files.has(m[2]) || out.length > 1000) continue;
+      out.push(text.slice(at, m.index), h("a", { href: "#", onclick: (e) => { e.preventDefault(); this.openFile(m[2], Number(m[3])); } }, m[0]));
+      at = m.index + m[0].length;
+    }
+    return [...out, text.slice(at)];
   }
 
   showOutput(title, text, running = false) {
     if (running && this.shownRun !== title) this.outputBox.classList.remove("closed");
     this.shownRun = running ? title : "";
     this.outputTitle.textContent = `${title}${running ? " (running)" : ""}`;
-    this.outputEl.textContent = text;
+    if (running) this.outputEl.textContent = text; else this.outputEl.replaceChildren(...this.linked(text));
     this.outputEl.scrollTop = this.outputEl.scrollHeight;
   }
 
@@ -153,29 +204,37 @@ class CodeView {
   async nodeMenu(e) {
     const r = await modal(e.path, h("p", { class: "muted" }, e.type === "dir" ? "Folder" : `File · ${fmtBytes(e.size)}`),
       [{ label: "Rename / move", value: "rename" }, { label: "Delete", value: "delete", class: "danger" }]);
-    if (r === "rename") {
-      const dst = await prompt("Rename / move", "New path", e.path);
-      if (dst && dst !== e.path) {
-        try {
-          await post(this.base("/files/rename"), { src: e.path, dst });
-          for (const [key, f] of [...this.open.files]) { // open files move along, with their unsaved text
-            if (f.title || (key !== e.path && !key.startsWith(e.path + "/"))) continue;
-            this.open.files.delete(key);
-            f.path = dst + key.slice(e.path.length);
-            this.open.files.set(f.path, f);
-            if (this.open.active === key) this.open.active = f.path;
-          }
-          this.renderEditor();
-          await this.loadTree();
-        } catch (ex) { errorToast(ex); }
+    if (r === "rename") await this.move(e.path); else if (r === "delete") await this.deletePath(e.path);
+  }
+
+  async move(path) {
+    const dst = await prompt("Rename / move", "New path", path);
+    if (!dst || dst === path) return;
+    try {
+      await post(this.base("/files/rename"), { src: path, dst });
+      for (const [key, f] of [...this.open.files]) { // open files move along, with their unsaved text
+        if (f.title || (key !== path && !key.startsWith(path + "/"))) continue;
+        this.open.files.delete(key);
+        sessionStorage.removeItem(`unsaved:${this.pid}:${key}`);
+        f.path = dst + key.slice(path.length);
+        keepText(this.pid, f);
+        this.open.files.set(f.path, f);
+        if (this.open.active === key) this.open.active = f.path;
       }
-    } else if (r === "delete") this.deletePath(e.path);
+      this.renderEditor();
+      await this.loadTree();
+    } catch (ex) { errorToast(ex); }
   }
 
   async deletePath(path) {
-    if (!(await confirmDialog("Delete", `Delete ${path}? This cannot be undone.`, "Delete", true))) return;
+    const inside = this.entries.filter((e) => e.type !== "dir" && e.path.startsWith(`${path}/`)).length;
+    if (!(await confirmDialog("Delete", `Delete ${path}${inside ? ` with ${inside} file${inside > 1 ? "s" : ""}` : ""}? It can be brought back under Patches.`, "Delete", true))) return;
     try {
-      await post(this.base("/files/delete"), { path });
+      try { await post(this.base("/files/delete"), { path }); toast(`Deleted ${path}. Patches → Revert brings it back.`); } catch (e) {
+        if (e.status !== 422) throw e;
+        if (!(await confirmDialog("Delete for good?", `${path}: ${e.message}. Delete it for good?`, "Delete for good", true))) return;
+        await post(this.base("/files/delete"), { path, forever: true });
+      }
       for (const key of [...this.open.files.keys()]) if (key === path || key.startsWith(path + "/")) this.drop(key);
       this.renderEditor();
       await this.loadTree();
@@ -229,16 +288,10 @@ class CodeView {
     try {
       if (!this.open.files.has(path)) {
         const f = await get(this.base(`/files/content?path=${encodeURIComponent(path)}`));
-        this.open.files.set(path, { path: f.path, sha256: f.sha256, text: f.content, size: f.size, binary: f.binary, dirty: false, top: 0, left: 0 });
+        this.open.files.set(path, { path: f.path, sha256: f.sha256, saved: f.content, text: f.content, size: f.size, binary: f.binary, dirty: false, top: 0, left: 0 });
       }
       this.activate(path);
-      if (line && this.textarea) {
-        const before = this.textarea.value.split("\n").slice(0, line - 1).join("\n").length + (line > 1 ? 1 : 0);
-        const end = this.textarea.value.indexOf("\n", before);
-        this.textarea.focus();
-        this.textarea.setSelectionRange(before, end < 0 ? this.textarea.value.length : end);
-        this.textarea.scrollTop = Math.max(0, (line - 6) * 19.5);
-      }
+      if (line && this.editor) this.editor.goto(line);
     } catch (e) { errorToast(e); }
   }
 
@@ -254,6 +307,7 @@ class CodeView {
   }
 
   drop(key) {
+    sessionStorage.removeItem(`unsaved:${this.pid}:${key}`);
     const keys = [...this.open.files.keys()];
     const next = keys[keys.indexOf(key) + 1] || keys[keys.indexOf(key) - 1] || "";
     this.open.files.delete(key);
@@ -276,7 +330,7 @@ class CodeView {
       try {
         const now = await get(this.base(`/files/content?path=${encodeURIComponent(f.path)}`));
         if (now.sha256 === f.sha256 || f.dirty) continue;
-        Object.assign(f, { sha256: now.sha256, text: now.content, size: now.size, binary: now.binary });
+        Object.assign(f, { sha256: now.sha256, saved: now.content, text: now.content, size: now.size, binary: now.binary, history: null });
       } catch (e) { if (e.status !== 404) continue; this.drop(key); }
       shown = true;
     }
@@ -296,10 +350,11 @@ class CodeView {
   renderEditor() {
     this.renderFileTabs();
     const w = clear(this.editorWrap);
-    this.textarea = null;
+    this.editor = null;
     const shown = this.open.files.get(this.open.active);
     if (!shown) {
-      w.append(h("div", { class: "empty" }, h("p", {}, "Open a file from the explorer.")));
+      w.append(h("div", { class: "empty" }, h("p", {}, "Open a file from the explorer."),
+        h("p", { class: "muted small" }, "Ctrl+P finds a file. In a file: Ctrl+S saves, Ctrl+F finds, Ctrl+H replaces, Ctrl+G goes to a line, Ctrl+Z and Ctrl+Y undo and repeat, Ctrl+/ comments lines. Escape, then Tab leaves the editor.")));
       return;
     }
     if (shown.title) {
@@ -308,50 +363,91 @@ class CodeView {
     }
     const f = this.file;
     const status = this.statusEl = h("span", { class: "muted small" }, f.binary ? "binary" : `${fmtBytes(f.size)} · ${langOf(f.path) || "text"}`);
-    const saveBtn = h("button", { class: "primary", disabled: f.binary, onclick: () => this.save() }, "Save");
-    w.append(h("div", { class: "editor-bar" }, h("code", {}, f.path), this.dirtyEl = h("span", { class: "dirty" }, f.dirty ? "● unsaved" : ""), h("span", { class: "spacer" }), status, saveBtn));
+    this.saveBtn = h("button", { class: "primary", disabled: f.binary || this.readOnly, onclick: () => this.save() }, "Save");
+    const bar = h("div", { class: "editor-bar" }, h("code", { title: f.path }, f.path), this.dirtyEl = h("span", { class: "dirty" }, f.dirty ? "● unsaved" : ""), h("span", { class: "spacer" }));
+    w.append(bar);
     if (f.binary) {
+      bar.append(status);
       w.append(h("div", { class: "empty" }, h("p", {}, "Binary file — not editable in the browser."), h("p", { class: "muted small" }, `SHA-256 ${f.sha256}`)));
       return;
     }
-    const gutter = h("pre", { class: "gutter", "aria-hidden": "true" });
-    const hl = h("pre", { class: "highlight-layer", "aria-hidden": "true" }, h("code"));
-    const ta = h("textarea", { class: "editor", spellcheck: "false", wrap: "off", "aria-label": `Editor for ${f.path}`, value: f.text });
-    const lang = langOf(f.path);
-    const refresh = () => {
-      const n = ta.value.split("\n").length;
-      gutter.textContent = Array.from({ length: n }, (_, i) => i + 1).join("\n");
-      const code = clear(hl.firstChild);
-      if (ta.value.length < 200_000) highlightInto(code, ta.value + "\n", lang); else code.textContent = ta.value;
-    };
-    ta.addEventListener("input", () => {
-      f.text = ta.value;
-      if (!f.dirty) { f.dirty = true; this.dirtyEl.textContent = "● unsaved"; this.renderFileTabs(); }
-      refresh();
-    });
-    ta.addEventListener("scroll", () => { gutter.scrollTop = f.top = ta.scrollTop; hl.scrollTop = ta.scrollTop; hl.scrollLeft = f.left = ta.scrollLeft; });
-    ta.addEventListener("keydown", (e) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); this.save(); }
-      if (e.key === "Tab" && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        e.preventDefault();
-        const s = ta.selectionStart;
-        ta.setRangeText("    ", s, ta.selectionEnd, "end");
-        ta.dispatchEvent(new Event("input"));
-      }
-    });
-    this.textarea = ta;
-    w.append(h("div", { class: "editor-grid" }, gutter, h("div", { class: "editor-stack" }, hl, ta)));
-    refresh();
-    [ta.scrollTop, ta.scrollLeft] = [f.top, f.left];
+    let later = 0;
+    const ed = this.editor = new Editor(f, langOf(f.path), { readOnly: this.readOnly, onSave: () => this.save(), onChange: () => {
+      const dirty = f.text !== f.saved;
+      if (dirty !== f.dirty) { f.dirty = dirty; this.dirtyEl.textContent = dirty ? "● unsaved" : ""; this.renderFileTabs(); }
+      clearTimeout(later);
+      later = setTimeout(() => keepText(this.pid, f), 500);
+    } });
+    bar.append(ed.where, status, h("button", { class: "link", title: "Ask the assistant about the selected lines, or about the whole file", onclick: () => this.ask() }, "Ask"),
+      menu("⋯", [
+        { label: "Find", run: () => ed.openFind() }, { label: "Go to line", run: () => ed.askLine() },
+        { label: "Compare with the saved file", run: () => this.compare(f) },
+        { label: "Compare with the last commit", run: () => this.compareWithCommit(f) },
+        { label: "Commits of this file", run: () => this.fileHistory(f.path) },
+        { label: "Rename or move", run: () => this.move(f.path) },
+        { label: "Delete", danger: true, run: () => this.deletePath(f.path) },
+      ], { title: "More about this file" }), this.saveBtn);
+    if (this.readOnly) w.append(h("div", { class: "info-box small" }, "This project is set to read only. Nothing in it is changed until you switch that off above."));
+    w.append(ed.el);
+    ed.shown();
+  }
+
+  /** The next questions to the assistant are about these lines. */
+  async ask() {
+    const f = this.file, lines = this.editor && this.editor.selectedLines();
+    if (f.dirty) {
+      if (this.readOnly || !(await confirmDialog("Save first?", "The assistant gets the file as it is saved. Save your changes now?", "Save"))) return;
+      await this.save();
+      if (f.dirty) return;
+    }
+    this.tab = "assistant";
+    sessionStorage.setItem("code.tab", "assistant");
+    this.about = { filename: f.path, ...(lines ? { start: lines[0], end: lines[1] } : {}) };
+    this.renderPanel();
+  }
+
+  compare(f) {
+    if (!f.dirty) { toast("There are no changes that are not saved."); return; }
+    this.openDiff(`${f.path.split("/").pop()} (not saved)`, textDiff(f.path, f.saved, f.text));
+  }
+
+  async compareWithCommit(f) {
+    try {
+      const d = (await get(this.base(`/git/diff?path=${encodeURIComponent(f.path)}`))).diff;
+      if (d) this.openDiff(`${f.path.split("/").pop()} (since the last commit)`, d); else toast("The saved file is the same as in the last commit, or git does not know it yet.");
+    } catch (e) { errorToast(e); }
+  }
+
+  async showCommit(sha) {
+    try {
+      const c = await get(this.base(`/git/commits/${sha}`));
+      this.openDiff(`${sha.slice(0, 8)} ${c.message.split("\n")[0].slice(0, 40)}`, `${c.message}\n${c.author}, ${fmtTime(c.time)}\n\n${c.diff}`);
+      if (c.shortened) toast("This commit is very large. Only its beginning is shown.", "warn");
+    } catch (e) { errorToast(e); }
+  }
+
+  commitList(log) {
+    return h("ul", { class: "plain small commits" }, ...log.map((c) => h("li", {}, h("button", { class: "link", title: "Show what this commit changed", onclick: () => this.showCommit(c.sha) }, h("code", {}, c.sha.slice(0, 8)), " ", c.subject),
+      h("span", { class: "muted" }, ` — ${c.author}, ${fmtTime(c.time)}`))));
+  }
+
+  async fileHistory(path) {
+    try {
+      const log = await get(this.base(`/git/log?limit=100&path=${encodeURIComponent(path)}`));
+      const list = this.commitList(log);
+      list.addEventListener("click", (e) => { if (e.target.closest("button")) list.closest(".modal").querySelector(".modal-actions button:last-child").click(); });
+      await modal(`Commits of ${path}`, log.length ? list : h("p", {}, "No commit has changed this file."));
+    } catch (e) { errorToast(e); }
   }
 
   async save(force = false) {
     const f = this.file;
-    if (!f || f.binary) return;
+    if (!f || f.binary || this.readOnly) return;
     const content = f.text;
     try {
       const r = await put(this.base("/files/content"), { path: f.path, content, expected_sha256: force ? null : f.sha256 });
-      Object.assign(f, { sha256: r.sha256, size: r.size, dirty: f.text !== content }); // typed on while it was being saved
+      Object.assign(f, { sha256: r.sha256, saved: content, size: r.size, dirty: f.text !== content }); // typed on while it was being saved
+      keepText(this.pid, f);
       this.renderFileTabs();
       if (this.file === f) {
         this.dirtyEl.textContent = f.dirty ? "● unsaved" : "";
@@ -359,12 +455,15 @@ class CodeView {
       }
       toast("Saved", "ok", 1500);
       this.loadTree();
+      this.showBranch();
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) {
-        const choice = await modal("File changed on the server", h("p", {}, "This file changed since you opened it (another tab, an applied patch or a sandbox run)."),
-          [{ label: "Overwrite", value: "overwrite", class: "danger" }, { label: "Reload (discard mine)", value: "reload" }]);
+        const now = await get(this.base(`/files/content?path=${encodeURIComponent(f.path)}`)).catch(() => null);
+        const choice = await modal("File changed on the server", h("div", {}, h("p", {}, now ? "This file changed since you opened it (another tab, an applied patch or a sandbox run). This is what your text would change in it now:" : "This file is no longer there. Saving creates it again."),
+          now && !now.binary ? diffView(textDiff(f.path, now.content, content)) : null),
+        [{ label: "Save mine over it", value: "overwrite", class: "danger" }, { label: "Take the other one (discard mine)", value: "reload" }]);
         if (choice === "overwrite") return this.save(true);
-        if (choice === "reload") { this.open.files.delete(f.path); return this.openFile(f.path); }
+        if (choice === "reload") { this.drop(f.path); return this.openFile(f.path); }
       } else errorToast(e);
     }
   }
@@ -416,7 +515,7 @@ class CodeView {
       sessionStorage.getItem(`code.conv.${this.pid}`) || (convs[0] && convs[0].id) || "");
     const holder = h("div", { class: "assistant-pane" });
     body.append(h("div", { class: "row" }, sel), holder);
-    this.chat = new ChatPanel(holder, { mode: "code", projectId: this.pid, compact: true,
+    this.chat = new ChatPanel(holder, { mode: "code", projectId: this.pid, compact: true, onOpenFile: (a) => this.openFile(a.filename, a.start || 1),
       onPatchFromMessage: async (m) => {
         try {
           const patchRec = await post(this.base(`/patches/from-message/${m.id}`));
@@ -430,7 +529,8 @@ class CodeView {
       sessionStorage.setItem(`code.conv.${this.pid}`, sel.value);
       if (sel.value) await this.chat.open(sel.value); else await this.chat.newConversation();
     });
-    if (sel.value) await this.chat.open(sel.value); else this.chat.render();
+    if (sel.value) await this.chat.open(sel.value); else if (this.about) await this.chat.newConversation(); else this.chat.render();
+    if (this.about && this.chat.conv && this.chat.input) { this.chat.about(this.about); this.about = null; }
   }
 
   async tabPatches(body) {
@@ -455,14 +555,31 @@ class CodeView {
     if (p.description) box.append(h("p", { class: "muted" }, p.description));
     if (p.error) box.append(h("p", { class: "error" }, p.error));
     if (p.stale_files && p.stale_files.length) box.append(h("p", { class: "warn-box" }, `Stale: ${p.stale_files.join(", ")} changed since this patch was generated. It cannot be applied.`));
-    box.append(h("ul", { class: "plain small" }, ...p.files.map((f) => h("li", {}, badge(f.op), " ", h("code", {}, f.path)))));
-    const actions = h("div", { class: "row" });
+    const several = p.status === "proposed" && p.files.length > 1, ticks = new Map();
+    const count = () => { const n = several ? [...ticks.values()].filter((t) => t.checked).length : p.files.length; if (several) go.textContent = n === p.files.length ? "Approve & apply" : `Approve & apply ${n} of ${p.files.length}`; go.disabled = !n || !!(p.stale_files && p.stale_files.length) || this.readOnly; };
+    box.append(h("ul", { class: "plain small" }, ...p.files.map((f) => {
+      const tick = several ? h("input", { type: "checkbox", checked: true, "aria-label": `Take ${f.path}`, onchange: () => count() }) : null;
+      if (tick) ticks.set(f.path, tick);
+      return h("li", {}, tick, " ", badge(f.op), " ", h("code", {}, f.path));
+    })), several ? h("p", { class: "muted small" }, "Files that you do not take stay as a proposal of their own.") : "");
+    const actions = h("div", { class: "row wrap" });
+    const go = h("button", { class: "primary", onclick: async () => {
+      const take = several ? [...ticks].filter(([, t]) => t.checked).map(([path]) => path) : p.files.map((f) => f.path);
+      const unsaved = take.filter((path) => (this.open.files.get(path) || {}).dirty);
+      if (!(await confirmDialog("Apply patch", `Write ${take.length} file change(s) to the workspace? A backup is kept so it can be reverted.${unsaved.length ? ` You have text in ${unsaved.join(", ")} that is not saved: it stays in the editor, and saving it will ask you.` : ""}`, "Apply"))) return;
+      try {
+        if (take.length < p.files.length) await post(this.base(`/patches/${id}/split`), { paths: take });
+        await post(this.base(`/patches/${id}/decision`), { approve: true });
+        toast("Patch applied", "ok");
+        await this.loadTree();
+        this.reloadFiles();
+        this.showBranch();
+      } catch (e) { errorToast(e); }
+      this.renderPanel();
+    } }, "Approve & apply");
+    count();
     if (p.status === "proposed") {
-      actions.append(
-        h("button", { class: "primary", disabled: !!(p.stale_files && p.stale_files.length), onclick: async () => {
-          if (!(await confirmDialog("Apply patch", `Write ${p.files.length} file change(s) to the workspace? A backup is kept so it can be reverted.`, "Apply"))) return;
-          try { await post(this.base(`/patches/${id}/decision`), { approve: true }); toast("Patch applied", "ok"); await this.loadTree(); this.reloadFiles(); this.renderPanel(); } catch (e) { errorToast(e); this.renderPanel(); }
-        } }, "Approve & apply"),
+      actions.append(go,
         h("button", { class: "danger", onclick: async () => {
           try { await post(this.base(`/patches/${id}/decision`), { approve: false }); this.renderPanel(); } catch (e) { errorToast(e); }
         } }, "Reject"));
@@ -567,7 +684,12 @@ class CodeView {
       }
       throw e;
     }
-    const files = h("ul", { class: "plain small" }, ...st.files.map((f) => h("li", {}, h("code", {}, f.xy), " ", f.path)));
+    const ticks = new Map();
+    const files = h("ul", { class: "plain small" }, ...st.files.map((f) => {
+      const tick = h("input", { type: "checkbox", checked: true, "aria-label": `Commit ${f.path}` });
+      ticks.set(f.path, tick);
+      return h("li", {}, tick, " ", h("code", { title: "What git says about it" }, f.xy), " ", h("button", { class: "link", title: "Open", onclick: () => (f.path.endsWith("/") ? null : this.openFile(f.path)) }, f.path));
+    }));
     const msg = h("textarea", { rows: 3, placeholder: "Commit message" });
     const diffBox = h("div");
     const branches = await get(this.base("/git/branches")).catch(() => []);
@@ -583,11 +705,13 @@ class CodeView {
           try { await post(this.base("/git/branches"), { name, checkout: true }); this.renderPanel(); } catch (e) { errorToast(e); }
         } }, "New branch"),
         brSel, h("button", { onclick: async () => { try { await post(this.base("/git/checkout"), { name: brSel.value }); await this.loadTree(); this.reloadFiles(); this.renderPanel(); } catch (e) { errorToast(e); } } }, "Checkout")),
-      h("h4", {}, "Commit all changes"), msg,
+      h("h4", {}, "Commit the ticked files"), msg,
       h("div", { class: "row" },
         h("button", { class: "primary", onclick: async () => {
           if (!msg.value.trim()) return toast("Enter a commit message", "warn");
-          try { await post(this.base("/git/commit"), { message: msg.value }); toast("Committed", "ok"); this.renderPanel(); } catch (e) { errorToast(e); }
+          const take = [...ticks].filter(([, t]) => t.checked).map(([path]) => path);
+          if (!take.length) return toast("Tick the files that belong to the commit", "warn");
+          try { await post(this.base("/git/commit"), { message: msg.value, paths: take.length < ticks.size ? take : undefined }); toast("Committed", "ok"); this.showBranch(); this.renderPanel(); } catch (e) { errorToast(e); }
         } }, "Commit"),
         h("button", { onclick: async () => {
           const ok = await confirmDialog("Push branch", `Push "${st.branch}" to origin? Protected branches (e.g. main) are refused; nothing is merged.`, "Push");
@@ -603,8 +727,13 @@ class CodeView {
           } catch (e) { errorToast(e); }
         } }, "PR draft")),
       diffBox);
-    const log = await get(this.base("/git/log?limit=20")).catch(() => []);
-    body.append(h("h4", {}, "History"), h("ul", { class: "plain small" }, ...log.map((c) => h("li", {}, h("code", {}, c.sha.slice(0, 8)), " ", c.subject, h("span", { class: "muted" }, ` — ${c.author}, ${fmtTime(c.time)}`)))));
+    const holder = h("div"), more = async (n) => {
+      const log = await get(this.base(`/git/log?limit=${n}`)).catch(() => []);
+      clear(holder).append(this.commitList(log), log.length === n && n < 500 ? h("button", { class: "link", onclick: () => more(n * 5) }, "Older commits") : "");
+    };
+    body.append(h("h4", {}, "History"), holder);
+    await more(20);
+    this.showBranch(st);
   }
 
   async tabSearch(body) {
@@ -652,6 +781,25 @@ class CodeView {
       h("div", { class: "row" }, q, mode, h("button", { onclick: doSearch }, "Search")), results).childNodes);
   }
 
+  /** Branch and number of changed files, next to the name of the project. */
+  async showBranch(st = null) {
+    if (!this.branchEl) return;
+    if (!st && !(this.entries || []).some((e) => e.path === ".git")) { clear(this.branchEl); return; }
+    try { st = st || await get(this.base("/git/status")); } catch { clear(this.branchEl); return; }
+    clear(this.branchEl).append(h("button", { class: "link", title: "Open the Git tab", onclick: () => { this.tab = "git"; sessionStorage.setItem("code.tab", "git"); this.renderPanel(); } },
+      `⎇ ${st.branch || "(detached)"}${st.clean ? "" : ` · ${st.files.length} changed`}`));
+  }
+
+  async setReadOnly(on) {
+    try {
+      await change(`/api/projects/${this.pid}`, { settings: { read_only: on } });
+      await refreshProjects();
+      toast(on ? "Nothing in this project is changed now: not by you, not by a patch, not by a command or an agent run." : "The project can be changed again.", "ok");
+      this.renderEditor();
+      this.renderPanel();
+    } catch (e) { errorToast(e); }
+  }
+
   destroy() {
     if (this.chat) this.chat.destroy();
     if (this.execAbort) this.execAbort.abort();
@@ -695,6 +843,10 @@ export async function mount(view) {
       if (!(await confirmDialog("Delete project", `Delete project "${p.name}", its workspace, documents and conversations? This cannot be undone.`, "Delete project", true))) return;
       try { await del(`/api/projects/${p.id}`); sessionStorage.removeItem("code.project"); await mount(clear(view)); } catch (e) { errorToast(e); }
     } }, "Delete project") : null);
+  const branch = h("span", { class: "branch" }), lock = h("input", { type: "checkbox", checked: !!((state.projects.find((p) => p.id === pid) || {}).settings || {}).read_only });
+  lock.addEventListener("change", () => ctx && ctx.setReadOnly(lock.checked));
+  if (pid) sel.after(branch);
+  if (pid) top.append(h("span", { class: "spacer" }), h("label", { class: "inline small", title: "Protects the files of this project from every change until you switch it off" }, lock, " Read only"));
   view.append(top);
   if (!pid) {
     view.append(h("div", { class: "empty" }, h("p", {}, "Create a project to start, or take the sample project to try everything out first."),
@@ -706,6 +858,7 @@ export async function mount(view) {
   view.append(area);
   if (ctx) ctx.destroy();
   ctx = new CodeView(area, pid);
+  ctx.branchEl = branch;
   await ctx.mount();
 }
 

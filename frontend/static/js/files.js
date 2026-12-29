@@ -17,8 +17,19 @@ export async function lookAt(f) {
     h("p", { class: "small" }, h("a", { href: address(f), download: f.filename }, "Download"))));
 }
 
-/** One attached file: a small picture or its name; a click shows more. */
-export function fileChip(f, onRemove = null) {
+/** What a request says about attached files: uploaded ones by their id, files of the project by path and lines. */
+export function along(files) {
+  return { attachment_ids: files.filter((f) => !f.workspace).map((f) => f.id),
+    files: files.filter((f) => f.workspace).map((f) => ({ path: f.filename, start: f.start || null, end: f.end || null })) };
+}
+
+/** One attached file: a small picture or its name; a click shows more. ``onOpen`` opens files of the project. */
+export function fileChip(f, onRemove = null, onOpen = null) {
+  if (f.workspace) {
+    const name = `${f.filename.split("/").pop()}${f.start ? `:${f.start}-${f.end}` : ""}`;
+    return h("span", { class: "chip file" }, onOpen ? h("button", { class: "link", title: `${f.filename}: open it`, onclick: () => onOpen(f) }, name) : h("span", { title: f.filename }, name),
+      onRemove ? h("button", { class: "link", "aria-label": `Remove ${name}`, onclick: onRemove }, "×") : null);
+  }
   return h("span", { class: `chip ${isImage(f) ? "picture" : ""}` },
     h("button", { class: "link", title: `Look at ${f.filename}`, onclick: () => lookAt(f).catch((e) => modal(f.filename, h("p", {}, e.message))) },
       isImage(f) ? h("img", { src: address(f), alt: "", loading: "lazy" }) : null, f.filename),

@@ -1312,6 +1312,8 @@ class AgentService:
                 409,
             )
 
+        if changes and not opt.get("propose_only") and self.ws.read_only(run["project_id"]):
+            raise AgentError("this project is set to read only. Switch that off, or keep the result as a proposal", 409)
         if drift := self.copies.drift(run, [c["path"] for c in changes]):
             raise changed_by_you(drift)
         for cid in opt.get("criteria_met") or []:

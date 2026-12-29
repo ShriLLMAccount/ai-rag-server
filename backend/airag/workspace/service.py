@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from ..config import Settings
-from ..db import Database
+from ..db import Database, loads
 from . import safefs
 from .archives import ArchiveLimits, ImportReport, export_zip, import_archive
 from .safefs import PathError
@@ -53,6 +53,15 @@ class WorkspaceService:
 
     def quota_bytes(self) -> int:
         return self.settings.sandbox.workspace_quota_mb * 1024 * 1024
+
+    # -- a project that is only looked at -------------------------------------------------
+    def read_only(self, project_id: str) -> bool:
+        return bool(loads(self.db.scalar("SELECT settings_json FROM projects WHERE id = ?", (project_id,)), {}).get("read_only"))
+
+    def check_writable(self, project_id: str) -> None:
+        """Every way to change the files of a project asks here: the editor, uploads, patches, git, commands, the end of an agent run."""
+        if self.read_only(project_id):
+            raise WorkspaceError("this project is set to read only; its files are not changed until you switch that off", 423)
 
     # -- browsing ----------------------------------------------------------------------
     def tree(self, project_id: str, sub: str = "", max_entries: int = 5000) -> list[dict[str, Any]]:
@@ -119,6 +128,7 @@ class WorkspaceService:
         data = content.encode("utf-8") if isinstance(content, str) else content
         if len(data) > MAX_EDIT_BYTES:
             raise WorkspaceError("file too large for the editor", 413)
+        self.check_writable(project_id)
         try:
             rel = safefs.normalize_rel(path)
             if expected_sha256 is not None:
@@ -138,6 +148,7 @@ class WorkspaceService:
         root = self.ensure(project_id)
         if len(data) > max_bytes:
             raise WorkspaceError("file too large", 413)
+        self.check_writable(project_id)
         try:
             rel = safefs.normalize_rel(path)
             self._check_quota(root, len(data))
@@ -148,6 +159,7 @@ class WorkspaceService:
 
     def mkdir(self, project_id: str, path: str) -> None:
         root = self.ensure(project_id)
+        self.check_writable(project_id)
         try:
             safefs.mkdir(root, safefs.normalize_rel(path))
         except PathError as exc:
@@ -155,6 +167,7 @@ class WorkspaceService:
 
     def delete(self, project_id: str, path: str) -> None:
         root = self.ensure(project_id)
+        self.check_writable(project_id)
         try:
             safefs.delete(root, safefs.normalize_rel(path))
         except PathError as exc:
@@ -164,6 +177,7 @@ class WorkspaceService:
 
     def rename(self, project_id: str, src: str, dst: str) -> None:
         root = self.ensure(project_id)
+        self.check_writable(project_id)
         try:
             safefs.rename(root, safefs.normalize_rel(src), safefs.normalize_rel(dst))
         except PathError as exc:
@@ -177,6 +191,7 @@ class WorkspaceService:
     def import_archive(self, project_id: str, archive: Path, *, prefix: str = "", overwrite: bool = False
                        ) -> ImportReport:
         root = self.ensure(project_id)
+        self.check_writable(project_id)
         s = self.settings
         limits = ArchiveLimits(max_files=s.max_zip_files, max_total_bytes=s.max_zip_uncompressed_mb * 1024 * 1024,
                                max_file_bytes=min(100, s.max_zip_uncompressed_mb) * 1024 * 1024,

@@ -1,0 +1,97 @@
+# Features: what RC8 had, what RC9 has
+
+**Words used.** *Validated*: complete and tested through the interface or the real application. *Partly validated*: complete, but a part was only tested with simulations. *Partial*: works, something named is missing.
+*Backend only*, *interface only*: the other half is missing. *Absent*: did not exist, even if a document mentions it. *Unsupported on purpose*: a decision. *Deferred*: with a reason.
+"Partly validated" for providers means: against simulated servers that follow the public documentation, not against the real service.
+
+## Conversations
+
+| Feature | RC8 | RC9 | Evidence |
+|---|---|---|---|
+| New, rename, delete, export, streaming, stop | validated | validated | `chat_walk`, `ui_walk` |
+| Pin, search in the text, move to a project, copy from a place | absent | validated | `test_rc9_conversations`, `chat_walk` |
+| Change a question; earlier versions stay | absent | validated | same |
+| Ask again | partial (the old answer was deleted) | validated | same |
+| Drafts, answer after a lost connection | partial | validated | `chat_walk` |
+| Markdown, tables, code, copy | validated | validated | `ui_walk`, `chat_walk` |
+| Formulas | absent | partial: common notation, no `\newcommand` | `chat_walk` |
+| Citations, checks of statements | validated | validated | `grounding_walk` |
+| What an answer is based on | absent | validated | `test_rc9_conversations` |
+| Previews of attachments | absent | validated | `chat_walk` |
+| Summary of a long conversation, look at what the model gets | absent | validated with simulated models | `test_rc9_conversations` |
+
+## Workspace
+
+| Feature | RC8 | RC9 | Evidence |
+|---|---|---|---|
+| Tree, tabs, colours, line numbers, save with check for conflicts | validated | validated | `ui_walk`, `code_walk` |
+| Find and replace, go to a line, undo over buttons, unsaved text survives | absent | validated | `code_walk` |
+| Search in the project | validated | validated | `ui_walk` |
+| Compare (saved, commit, side by side) | partial | validated | `code_walk` |
+| Patches: propose, accept, revert | validated | validated | `test_patches` |
+| Accept some files of a patch | absent | validated | `test_rc9_workspace` |
+| Bring back a deleted file or folder | absent | validated | same |
+| Git: status, commit, branches | validated | validated | `test_git_hardening`, `test_patches` |
+| Git: history of a file, what a commit changed | absent | validated | `test_rc9_workspace` |
+| Commands in the sandbox after approval, output, history | validated | validated | `test_executions`, sandbox tests with Docker |
+| Questions about a file or lines | absent | validated | `test_rc9_workspace`, `code_walk` |
+| Read-only project | absent | validated | same |
+| Terminal of the host | unsupported on purpose | unsupported on purpose | – |
+| Folding, several cursors, language servers | absent | deferred: needs a large editor, see [DEVELOPMENT_WORKSPACE.md](DEVELOPMENT_WORKSPACE.md) | – |
+
+## Documents
+
+| Feature | RC8 | RC9 | Evidence |
+|---|---|---|---|
+| Text, Markdown, source, configuration, CSV, PDF (text), DOCX, ZIP, Git | validated (DOCX without tables' structure) | see step 5 | `test_retrieval_units` |
+| XLSX, PPTX | absent | step 5 | |
+| Page with all documents, state, reasons, removal | partial | step 5 | |
+| OCR | absent | step 5 | |
+
+## Money and connections
+
+| Feature | RC8 | RC9 | Evidence |
+|---|---|---|---|
+| `free_only` | partial, see [BASELINE_AUDIT.md](BASELINE_AUDIT.md) | partly validated, limits in [COST_CONTROLS.md](COST_CONTROLS.md) | `test_rc9_costs` |
+| Record per request, unknown costs, budgets | absent | partly validated | same |
+| Offline and local-network mode, one place that shows and stops connections | absent | validated | `test_rc9_connections` |
+| Tests cannot reach a real service | absent | validated | `test_rc9_connections` |
+
+## Agent, reviews, long tasks
+
+| Feature | RC8 | RC9 | Evidence |
+|---|---|---|---|
+| Coding agent: plan, patches, tests, approvals, recovery | validated with scripted models, measured with small real ones in RC6 | unchanged | `test_agent_*`, `docs/rc6` |
+| Specification with criteria | validated | step 7 | `test_rc6_flow`, `test_rc6_review_evidence` |
+| Project memory | agent only | agent and conversations | `test_rc9_conversations` |
+| Reviews by several models | partial | step 6 | `test_orchestration`, `test_rc7_reviews` |
+| One page with everything that runs or waits | absent | step 7 | |
+
+## Providers
+
+| Feature | RC8 | RC9 | Evidence |
+|---|---|---|---|
+| llama.cpp, Ollama | validated with real servers and small models in RC8 | unchanged | `docs/rc8/LOCAL_INFERENCE.md` |
+| OpenRouter, Gemini | partly validated | partly validated | provider contract tests |
+| Groq, Cloudflare | absent | step 9 | |
+| Notebook workers, batches | partly validated: run in a container, not at Kaggle or Colab | unchanged | `docs/rc8` |
+| Order of providers for a failure | partial: API only | step 9 | `test_privacy_and_routing` |
+| Usage per provider | partial: today's numbers | step 9 | |
+
+## Search, research, evaluation
+
+| Feature | RC8 | RC9 | Evidence |
+|---|---|---|---|
+| Keywords, meaning, both; consent before text leaves; no mixing of models | validated | unchanged | `test_rc8_embeddings`, `test_rc3_embedding_consistency` |
+| Reranking | absent | step 11 | |
+| Web research | absent (design only) | step 10 | |
+| Evaluation | partial: scripts, no interface | step 8 | |
+
+## Operation
+
+| Feature | RC8 | RC9 | Evidence |
+|---|---|---|---|
+| Installation, Compose, upgrade, backup, restore, move, trial | validated in containers and in CI on x86-64 and ARM64 | unchanged | installation jobs |
+| On the owner's computer | not done | not done: comes after RC9 | [HANDOFF.md](HANDOFF.md) |
+| Page that shows the state of the server | validated | validated | `test_rc7_admin`, `test_rc7_checks` |
+| Several users, roles beyond administrator | partial: users, no roles | unchanged, deferred: one person uses it | – |

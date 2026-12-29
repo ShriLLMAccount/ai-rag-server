@@ -40,3 +40,14 @@ The setup of 6 older test files now says that their cloud provider may cost mone
   The test now sets the normal behaviour for the program that it starts.
 
 **Whole suite** (development container, Python 3.13): 3,172 passed, 1 failed (the second finding; passes now), 16 skipped, 2 expected failures. Browser walks: 8 passed after the first finding was corrected.
+
+## 2026-12-29 — step 4: workspace
+
+* The present editor was improved instead of adding a large one; the reasons are in [DEVELOPMENT_WORKSPACE.md](DEVELOPMENT_WORKSPACE.md).
+* On the server: read-only projects, accepting some files of a patch, deletions that can be brought back, what a commit changed, questions about files and lines.
+* CI of the second checkpoint: both installation jobs failed again, now at the first request of the drill for RC8: since RC8 only this computer itself may be called "local", and the drill
+  registered its model server as local. The drill tries the older word first now. Run here with images built from the commit and from RC8: **92 of 92 checks passed**
+  (images on `python:3.12` instead of the slim image with `git`, because the Debian mirror cannot be reached from the development container).
+* Found with the browser: a dialog that asks for a name ignored Enter; "null" was shown in a patch without a note; approving a patch with a single file was not possible for a moment (never committed);
+  the Git status was asked for projects without a repository; on a phone the editor and the side panel lay over each other.
+

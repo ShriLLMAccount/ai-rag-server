@@ -38,7 +38,7 @@ from urllib.parse import urlparse
 from ..config import Settings
 from ..core import netpolicy
 from ..core.connections import OUTSIDE, Connections
-from ..workspace.service import WorkspaceService
+from ..workspace.service import WorkspaceError, WorkspaceService
 
 SAFE_OVERRIDES = [
     "core.hooksPath=/dev/null",
@@ -204,6 +204,12 @@ class GitService:
             raise GitError(f"git {args[0]} failed: {err.strip()}", 400)
         return out
 
+    def _writable(self, project_id: str) -> None:
+        try:
+            self.ws.check_writable(project_id)
+        except WorkspaceError as exc:
+            raise GitError(exc.message, exc.status) from exc
+
     def _repo(self, project_id: str) -> str:
         self._quiesce(project_id)
         root = self.ws.ensure(project_id)
@@ -240,6 +246,7 @@ class GitService:
 
     def sanitize(self, project_id: str) -> dict[str, Any]:
         """Rewrite .git/config to a minimal safe config and remove hooks/info/attributes."""
+        self._writable(project_id)
         self._quiesce(project_id)
         root = self.ws.ensure(project_id)
         gd = Path(root) / ".git"
@@ -334,6 +341,7 @@ class GitService:
 
     # -- operations ------------------------------------------------------------------------------
     def init(self, project_id: str) -> dict[str, Any]:
+        self._writable(project_id)
         self._quiesce(project_id)
         root = self.ws.ensure(project_id)
         if (Path(root) / ".git").exists():
@@ -344,6 +352,7 @@ class GitService:
         return self.status(project_id)
 
     def clone(self, project_id: str, url: str, branch: str | None = None) -> dict[str, Any]:
+        self._writable(project_id)
         self._quiesce(project_id)
         root = self.ws.ensure(project_id)
         if any(Path(root).iterdir()):
@@ -385,10 +394,16 @@ class GitService:
         return {"branch": branch, "head": head, "upstream": upstream, "ahead": ahead, "behind": behind,
                 "files": files[:2000], "clean": not files}
 
-    def log(self, project_id: str, limit: int = 50) -> list[dict[str, Any]]:
+    def log(self, project_id: str, limit: int = 50, path: str | None = None) -> list[dict[str, Any]]:
+        """``path``: only commits that changed this file, also under the names it had before."""
         root = self._repo(project_id)
+        only = []
+        if path:
+            from ..workspace.safefs import normalize_rel
+
+            only = ["--follow", "--", normalize_rel(path)]
         out = self._git(root, ["log", f"-n{max(1, min(limit, 500))}", "--no-show-signature",
-                               "--format=%H%x1f%an%x1f%ae%x1f%at%x1f%s%x1e"], check=False)
+                               "--format=%H%x1f%an%x1f%ae%x1f%at%x1f%s%x1e", *only], check=False)
         commits = []
         for rec in out.split("\x1e"):
             rec = rec.strip()
@@ -397,6 +412,17 @@ class GitService:
             h, an, ae, at, s = (rec.split("\x1f") + [""] * 5)[:5]
             commits.append({"sha": h, "author": an, "email": ae, "time": int(at or 0), "subject": s})
         return commits
+
+    def commit_diff(self, project_id: str, sha: str) -> dict[str, Any]:
+        """What one commit changed, compared with the one before it."""
+        if not re.fullmatch(r"[0-9a-f]{7,64}", sha):
+            raise GitError("invalid commit id")
+        root = self._repo(project_id)
+        head = self._git(root, ["show", "--no-show-signature", "--no-patch", "--format=%H%x1f%an%x1f%at%x1f%B", f"{sha}^{{commit}}"])
+        full, author, at, message = (head.split("\x1f", 3) + [""] * 4)[:4]
+        # -m --first-parent: a merge is shown as what it brought into the branch, not as nothing
+        out = self._git(root, ["show", "--no-show-signature", "--format=", "-m", "--first-parent", "--no-ext-diff", "--no-textconv", "--no-color", full])
+        return {"sha": full, "author": author, "time": int(at or 0), "message": message.strip(), "diff": out, "shortened": len(out) >= 2_000_000}
 
     def branches(self, project_id: str) -> list[dict[str, Any]]:
         root = self._repo(project_id)
@@ -430,6 +456,7 @@ class GitService:
         return name
 
     def create_branch(self, project_id: str, name: str, checkout: bool = True) -> dict[str, Any]:
+        self._writable(project_id)
         root = self._repo(project_id)
         name = self._valid_branch(name)
         if checkout:
@@ -439,6 +466,7 @@ class GitService:
         return self.status(project_id)
 
     def checkout(self, project_id: str, name: str) -> dict[str, Any]:
+        self._writable(project_id)
         root = self._repo(project_id)
         name = self._valid_branch(name)
         st = self.status(project_id)
@@ -449,6 +477,7 @@ class GitService:
 
     def commit(self, project_id: str, message: str, *, paths: list[str] | None = None, author_name: str = "",
                author_email: str = "") -> dict[str, Any]:
+        self._writable(project_id)
         root = self._repo(project_id)
         if not message.strip() or len(message) > 10000:
             raise GitError("commit message required (max 10000 chars)")

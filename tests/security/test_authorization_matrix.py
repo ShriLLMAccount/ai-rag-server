@@ -32,6 +32,7 @@ BODIES: dict[tuple[str, str], dict] = {
     ("POST", "/api/projects/{project_id}/files/rename"): {"src": "a.txt", "dst": "b.txt"},
     ("POST", "/api/projects/{project_id}/patches"): {"edits": {"a.txt": "pwned"}},
     ("POST", "/api/projects/{project_id}/patches/{patch_id}/decision"): {"approve": True},
+    ("POST", "/api/projects/{project_id}/patches/{patch_id}/split"): {"paths": ["a.py"]},
     ("POST", "/api/projects/{project_id}/executions"): {"argv": ["true"]},
     ("POST", "/api/projects/{project_id}/executions/{exec_id}/decision"): {"approve": True},
     ("POST", "/api/projects/{project_id}/git/branches"): {"name": "pwned"},
@@ -90,7 +91,7 @@ def world(app_ctx):
     ids = {
         "project_id": pid, "conversation_id": conv["id"], "message_id": msg["message_id"], "file_id": f["id"],
         "patch_id": patch["id"], "exec_id": "x_does_not_matter", "run_id": run["id"], "task_id": task["id"],
-        "provider_id": "simulated", "enrollment_id": "we_x", "worker_id": "w_x", "job_id": "j_x",
+        "provider_id": "simulated", "enrollment_id": "we_x", "worker_id": "w_x", "job_id": "j_x", "sha": "0" * 40,
     }
     agent = client_a.post(f"/api/projects/{pid}/agent/runs",
                           json={"request": "change a.txt", "roles": {"default": {"provider_id": "simulated"}}}).json()

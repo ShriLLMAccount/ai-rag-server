@@ -58,7 +58,7 @@ def _check_grounding(value: Any) -> str:
 
 
 _ALLOWED_PROJECT_SETTINGS = {"index_excludes", "default_provider", "default_model", "fallbacks", "test_command",
-                             "default_grounding"}
+                             "default_grounding", "read_only"}
 
 
 def _clean_project_settings(s: dict[str, Any]) -> dict[str, Any]:
@@ -69,6 +69,8 @@ def _clean_project_settings(s: dict[str, Any]) -> dict[str, Any]:
         out["default_grounding"] = _check_grounding(out["default_grounding"])
     if "fallbacks" in out:
         out["fallbacks"] = [str(x)[:64] for x in list(out["fallbacks"])[:8]]
+    if "read_only" in out:
+        out["read_only"] = bool(out["read_only"])
     if "test_command" in out:
         out["test_command"] = [str(x)[:500] for x in list(out["test_command"])[:64]]
     return out
@@ -364,6 +366,14 @@ def export_conversation(conversation_id: str, request: Request, format: str = "m
 # ---------------------------------------------------------------------------
 # Messages / streaming
 # ---------------------------------------------------------------------------
+class GivenFile(BaseModel):
+    """A file of the project that the model is to see, or some of its lines."""
+
+    path: str = Field(min_length=1, max_length=1024)
+    start: int | None = Field(default=None, ge=1)
+    end: int | None = Field(default=None, ge=1)
+
+
 class SendBody(BaseModel):
     content: str = Field(default="", max_length=200_000)
     provider_id: str | None = None
@@ -376,6 +386,7 @@ class SendBody(BaseModel):
     params: dict[str, Any] | None = None
     local_only: bool = False
     attachment_ids: list[str] = Field(default_factory=list, max_length=10)  # for a changed question: left out means the ones it had
+    files: list[GivenFile] = Field(default_factory=list, max_length=8)  # of the project; the same holds for them
     stream: bool = True
 
 
@@ -401,7 +412,8 @@ def _opts(body: SendBody, *, keep_files: bool = False) -> SendOptions:
     return SendOptions(provider_id=body.provider_id, model=body.model, fallbacks=body.fallbacks,
                        grounding=body.grounding, use_retrieval=body.use_retrieval, retrieval_mode=body.retrieval_mode, top_k=body.top_k,
                        params=body.params, local_only=body.local_only,
-                       attachment_ids=None if keep_files and "attachment_ids" not in body.model_fields_set else body.attachment_ids)
+                       attachment_ids=None if keep_files and "attachment_ids" not in body.model_fields_set else body.attachment_ids,
+                       files=None if keep_files and "files" not in body.model_fields_set else [f.model_dump() for f in body.files])
 
 
 @router.post("/conversations/{conversation_id}/messages")

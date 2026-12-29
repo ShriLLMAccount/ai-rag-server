@@ -20,6 +20,7 @@ import difflib
 import json
 import re
 import shutil
+import stat
 import threading
 from collections.abc import Container, Iterator, Sequence
 from dataclasses import dataclass, field
@@ -642,6 +643,87 @@ class PatchService:
               files=[f["path"] for f in files])
         return self.get(project_id, pid)
 
+    def split(self, project_id: str, patch_id: str, paths: Sequence[str], user_id: str) -> dict[str, Any]:
+        """Keep only these files in the patch; the others become a proposal of their own, which can still be applied or refused.
+        Returns the narrowed patch, with ``rest``: the id of the other one."""
+        r = self.db.one("SELECT * FROM patches WHERE id=? AND project_id=?", (patch_id, project_id))
+        if r is None:
+            raise PatchError("patch not found", 404)
+        files, want = loads(r["files_json"], []), set(paths)
+        if unknown := want - {f["path"] for f in files}:
+            raise PatchError(f"not part of this patch: {', '.join(sorted(unknown))[:300]}")
+        chosen, rest = [f for f in files if f["path"] in want], [f for f in files if f["path"] not in want]
+        if not chosen or not rest:
+            raise PatchError("choose some of the files, not all or none")
+        if stale := self.check_stale(project_id, patch_id):
+            raise PatchError(f"patch is stale: {', '.join(stale)[:300]} changed since it was generated", 409)
+
+        def diff(part: list[dict[str, Any]]) -> str:
+            return "".join(unified_diff(f["path"], self._current_text(project_id, f["path"])[0], f["new_content"]) for f in part)
+
+        first, second, other = diff(chosen), diff(rest), new_id("pt_")
+        with self.db.tx() as c:
+            cur = c.execute("UPDATE patches SET files_json=?, diff_text=? WHERE id=? AND status='proposed' AND files_json=?",
+                            (dumps(chosen), first, patch_id, r["files_json"]))
+            if cur.rowcount != 1:
+                raise PatchError("patch is not awaiting a decision", 409)
+            c.execute("INSERT INTO patches(id, project_id, conversation_id, title, description, status, files_json, diff_text, origin, created_by,"
+                      " created_at) VALUES (?,?,?,?,?,'proposed',?,?,?,?,?)",
+                      (other, project_id, r["conversation_id"], f"Rest of: {r['title']}"[:200], r["description"], dumps(rest), second, r["origin"],
+                       r["created_by"], now()))
+        audit(self.db, user_id, "patch_split", "patch", patch_id, project_id=project_id, rest=other, files=[f["path"] for f in chosen])
+        return {**self.get(project_id, patch_id), "rest": other}
+
+    def delete_path(self, project_id: str, path: str, user_id: str) -> dict[str, Any]:
+        """Delete a file or a folder so that it can be brought back: it is recorded and backed up like an applied patch."""
+        root = self.ws.ensure(project_id)
+        self._writable(project_id)
+        try:
+            rel = safefs.normalize_rel(path)
+            files, total = [], 0
+            mode = safefs.lstat(root, rel).st_mode
+            entries = list(safefs.walk(root, rel, max_entries=5000)) if stat.S_ISDIR(mode) else [(rel, "file" if stat.S_ISREG(mode) else "other", None)]
+            for p, typ, _ in entries:
+                if typ == "dir":
+                    continue
+                if typ != "file" or len(files) >= MAX_PATCH_FILES:
+                    raise PatchError("this is too much, or not only files, so it could not be brought back", 422)
+                data = self.ws.read_bytes(project_id, p, MAX_EDIT_BYTES)
+                total += len(data)
+                if total > 4 * MAX_EDIT_BYTES:
+                    raise PatchError("this is too large to be kept, so it could not be brought back", 422)
+                files.append((p, data))
+        except WorkspaceError as exc:  # one file that is too large for a backup
+            raise PatchError(f"{exc.message}, so it could not be brought back", 422 if exc.status != 404 else 404) from exc
+        except PathError as exc:
+            raise PatchError(str(exc), 422 if "large" in str(exc) else 400) from exc
+        except FileNotFoundError as exc:
+            raise PatchError("not found", 404) from exc
+        pid = ""
+        if files:
+            def shown(p: str, data: bytes) -> str:
+                try:
+                    return unified_diff(p, data.decode("utf-8"), None) if b"\x00" not in data else f"--- a/{p}\n+++ /dev/null\n(binary file)\n"
+                except UnicodeDecodeError:
+                    return f"--- a/{p}\n+++ /dev/null\n(not UTF-8 text)\n"
+
+            pid = new_id("pt_")
+            self.db.execute(
+                "INSERT INTO patches(id, project_id, title, description, status, files_json, diff_text, origin, created_by, created_at)"
+                " VALUES (?,?,?,'','proposed',?,?,'user',?,?)",
+                (pid, project_id, f"Deleted {rel}"[:200], dumps([{"path": p, "op": "delete", "base_sha256": sha256(d), "new_content": None} for p, d in files]),
+                 "".join(shown(p, d) for p, d in files), user_id, now()))
+            self.apply(project_id, pid, user_id)
+        if safefs.exists(root, rel):  # the folder itself
+            self.ws.delete(project_id, rel)
+        return {"path": rel, "files": len(files), "patch_id": pid}
+
+    def _writable(self, project_id: str) -> None:
+        try:
+            self.ws.check_writable(project_id)
+        except WorkspaceError as exc:
+            raise PatchError(exc.message, exc.status) from exc
+
     def get(self, project_id: str, patch_id: str) -> dict[str, Any]:
         r = self.db.one("SELECT * FROM patches WHERE id = ? AND project_id = ?", (patch_id, project_id))
         if r is None:
@@ -683,6 +765,7 @@ class PatchService:
         return self.get(project_id, patch_id)
 
     def apply(self, project_id: str, patch_id: str, user_id: str) -> dict[str, Any]:
+        self._writable(project_id)
         with self._at_work_lock:
             busy = patch_id in self._at_work
             if not busy:
@@ -847,6 +930,7 @@ class PatchService:
             raise PatchError("patch not found", 404)
         if r["status"] != "applied":
             raise PatchError("only applied patches can be reverted", 409)
+        self._writable(project_id)
         files = loads(r["files_json"], [])
         back = set()
         for f in files:

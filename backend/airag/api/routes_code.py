@@ -81,6 +81,10 @@ class PathBody(BaseModel):
     path: str = Field(min_length=1, max_length=1024)
 
 
+class DeleteBody(PathBody):
+    forever: bool = False
+
+
 class RenameBody(BaseModel):
     src: str = Field(min_length=1, max_length=1024)
     dst: str = Field(min_length=1, max_length=1024)
@@ -97,14 +101,20 @@ def mkdir(project_id: str, body: PathBody, request: Request, user: User = Depend
 
 
 @router.post("/files/delete")
-def delete(project_id: str, body: PathBody, request: Request, user: User = Depends(current_user)) -> dict:
+def delete(project_id: str, body: DeleteBody, request: Request, user: User = Depends(current_user)) -> dict:
+    """What is deleted is kept like the backup of a patch, and ``patch_id`` brings it back (revert). Status 422: it cannot be kept; whoever
+    wants to delete it all the same says ``forever``."""
     ctx = _proj(request, user, project_id)
+    kept = {"files": 0, "patch_id": ""}
     try:
-        ctx.workspace.delete(project_id, body.path)
-    except WorkspaceError as exc:
+        if body.forever:
+            ctx.workspace.delete(project_id, body.path)
+        else:
+            kept = ctx.patches.delete_path(project_id, body.path, user.id)
+    except (WorkspaceError, PatchError) as exc:
         raise _err(exc) from exc
-    audit(ctx.db, user.id, "file_deleted", "project", project_id, path=body.path)
-    return {"ok": True}
+    audit(ctx.db, user.id, "file_deleted", "project", project_id, path=body.path, forever=body.forever)
+    return {"ok": True, "files": kept["files"], "patch_id": kept["patch_id"]}
 
 
 @router.post("/files/rename")
@@ -243,6 +253,20 @@ def get_patch(project_id: str, patch_id: str, request: Request, user: User = Dep
         raise _err(exc) from exc
 
 
+class SplitBody(BaseModel):
+    paths: list[str] = Field(min_length=1, max_length=200)
+
+
+@router.post("/patches/{patch_id}/split")
+def split_patch(project_id: str, patch_id: str, body: SplitBody, request: Request, user: User = Depends(current_user)) -> dict:
+    """Keep only some files in a proposal. The others become a second proposal; nothing is applied or thrown away."""
+    ctx = _proj(request, user, project_id)
+    try:
+        return ctx.patches.split(project_id, patch_id, body.paths, user.id)
+    except PatchError as exc:
+        raise _err(exc) from exc
+
+
 class DecisionBody(BaseModel):
     approve: bool
 
@@ -362,9 +386,15 @@ def git_status(project_id: str, request: Request, user: User = Depends(current_u
 
 
 @router.get("/git/log")
-def git_log(project_id: str, request: Request, limit: int = 50, user: User = Depends(current_user)) -> list:
+def git_log(project_id: str, request: Request, limit: int = 50, path: str | None = None, user: User = Depends(current_user)) -> list:
     ctx = _proj(request, user, project_id)
-    return _git_call(ctx.git.log, project_id, limit)
+    return _git_call(ctx.git.log, project_id, limit, path)
+
+
+@router.get("/git/commits/{sha}")
+def git_commit_diff(project_id: str, sha: str, request: Request, user: User = Depends(current_user)) -> dict:
+    ctx = _proj(request, user, project_id)
+    return _git_call(ctx.git.commit_diff, project_id, sha)
 
 
 @router.get("/git/branches")

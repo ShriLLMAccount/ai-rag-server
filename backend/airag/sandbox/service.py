@@ -15,7 +15,7 @@ from ..core.audit import audit
 from ..core.connections import OUTSIDE, Connections
 from ..core.later import Later
 from ..db import Database, dumps, loads, new_id, now
-from ..workspace.service import WorkspaceService
+from ..workspace.service import WorkspaceError, WorkspaceService
 from .backends import BrokerSandbox, DisabledSandbox, DockerSandbox, SandboxBackend, SandboxUnavailable
 from .spec import SpecError, build_spec
 
@@ -125,6 +125,7 @@ class ExecutionService:
         assert argv is not None
         self._offline(network)
         self.ws.ensure(project_id)
+        self._writable(project_id)
         if self.git_busy(project_id):
             raise ExecutionError("a git init/clone is running for this project; retry in a moment", 409)
         eid = new_id("x_")
@@ -147,6 +148,12 @@ class ExecutionService:
             self._start(project_id, eid, spec)
         return self.get(project_id, eid)
 
+    def _writable(self, project_id: str) -> None:
+        try:
+            self.ws.check_writable(project_id)  # a command can change files
+        except WorkspaceError as exc:
+            raise ExecutionError(exc.message, exc.status) from exc
+
     def _offline(self, network: bool) -> None:
         if network and self.connections is not None and (why := self.connections.blocks(OUTSIDE)):
             raise ExecutionError(f"{why}, so no command gets network access", 409)
@@ -157,6 +164,7 @@ class ExecutionService:
             if r is None:
                 raise ExecutionError("execution not found", 404)
             self._offline(loads(r["limits_json"], {}).get("network") == "bridge")
+            self._writable(project_id)
             if r["status"] != "pending_approval":
                 raise ExecutionError(f"execution is {r['status']}", 409)
             c.execute("UPDATE executions SET status='queued', approved_by=? WHERE id=?", (user_id, exec_id))

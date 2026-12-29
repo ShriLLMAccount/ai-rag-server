@@ -136,6 +136,7 @@ export async function confirmDialog(title, message, okLabel = "Confirm", danger 
 
 export async function prompt(title, label, initial = "", { multiline = false, type = "text" } = {}) {
   const input = multiline ? h("textarea", { rows: 6, value: initial }) : h("input", { type, value: initial });
+  if (!multiline) input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); input.closest(".modal").querySelector(".modal-actions button").click(); } });
   const r = await modal(title, h("label", {}, label, input), [{ label: "OK", value: "ok", class: "primary" }]);
   return r === "ok" ? input.value : null;
 }

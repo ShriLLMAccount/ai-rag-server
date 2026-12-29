@@ -156,6 +156,13 @@ def build_prompt(*, system: str, history: list[dict[str, Any]], question: str, a
     context, citations = assemble_context(hits, budget, next_n) if hits and budget >= MIN_CONTEXT_TOKENS else ("", [])
     if hits and not citations:
         notes.append("retrieved sources were left out: no room in the model's context window")
+    if given := [h for h in hits if h.metadata.get("given")]:
+        there = {(c["path"], c["start_line"]) for c in citations if not c.get("cut")}
+        for path in dict.fromkeys(h.path for h in given):
+            mine = [h for h in given if h.path == path]
+            if missing := [h for h in mine if (h.path, h.start_line) not in there]:
+                notes.append(f"{path} did not fit completely: missing are lines {', '.join(f'{h.start_line}-{h.end_line}' for h in missing[:6])}"
+                             + (f" and {len(missing) - 6} more parts" if len(missing) > 6 else ""))
     if context:
         # In front of the question, not in the system message: small models answer from what is close to the question,
         # and text from documents does not get the authority of the system message.
