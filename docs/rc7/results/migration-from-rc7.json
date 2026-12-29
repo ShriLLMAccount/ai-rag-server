@@ -1,0 +1,377 @@
+{
+ "checks": [
+  {
+   "check": "A: the archive is private and passes its check",
+   "ok": true
+  },
+  {
+   "check": "A: nothing changed while the backup was made",
+   "ok": true
+  },
+  {
+   "check": "A: the archive names the credentials to set again, not their values",
+   "ok": true
+  },
+  {
+   "check": "A: an archive that is cut off is refused",
+   "ok": true
+  },
+  {
+   "check": "A: an archive that is changed is refused",
+   "ok": true
+  },
+  {
+   "check": "A: an archive that is no archive is refused",
+   "ok": true
+  },
+  {
+   "check": "A: the application still runs after that",
+   "ok": true
+  },
+  {
+   "check": "A: the archive does not contain the token of the sandbox",
+   "ok": true
+  },
+  {
+   "check": "A is gone",
+   "ok": true
+  },
+  {
+   "check": "B: a dry run changes nothing",
+   "ok": true
+  },
+  {
+   "check": "B after its first start: every table has the same rows, except the states of interrupted work",
+   "ok": true
+  },
+  {
+   "check": "B after its first start: 206 files and directories are the same (content, executable, time, links)",
+   "ok": true
+  },
+  {
+   "check": "B after its first start: password hashes are the same",
+   "ok": true
+  },
+  {
+   "check": "B after its first start: Git histories are the same and pass fsck",
+   "ok": true
+  },
+  {
+   "check": "B after its first start: database integrity and references",
+   "ok": true
+  },
+  {
+   "check": "B: everything belongs to user 1234, nothing to root",
+   "ok": true
+  },
+  {
+   "check": "B: the data directory is private",
+   "ok": true
+  },
+  {
+   "check": "B: a session of the old machine is not valid",
+   "ok": true
+  },
+  {
+   "check": "B: a wrong password is refused",
+   "ok": true
+  },
+  {
+   "check": "B: everybody signs in with the old password",
+   "ok": true
+  },
+  {
+   "check": "B: alice has exactly the own projects and conversations",
+   "ok": true
+  },
+  {
+   "check": "B: alice finds documents and uploads by search",
+   "ok": true
+  },
+  {
+   "check": "B: alice's uploads, memory and conversations are readable",
+   "ok": true
+  },
+  {
+   "check": "B: bob has exactly the own projects and conversations",
+   "ok": true
+  },
+  {
+   "check": "B: bob finds documents and uploads by search",
+   "ok": true
+  },
+  {
+   "check": "B: bob's uploads, memory and conversations are readable",
+   "ok": true
+  },
+  {
+   "check": "B: carol has exactly the own projects and conversations",
+   "ok": true
+  },
+  {
+   "check": "B: carol finds documents and uploads by search",
+   "ok": true
+  },
+  {
+   "check": "B: carol's uploads, memory and conversations are readable",
+   "ok": true
+  },
+  {
+   "check": "B: another user sees and decides nothing of it",
+   "ok": true
+  },
+  {
+   "check": "B: administration is for administrators",
+   "ok": true
+  },
+  {
+   "check": "B: the completed run is still completed",
+   "ok": true
+  },
+  {
+   "check": "B: the run that was in the middle of a question is PAUSED",
+   "ok": true
+  },
+  {
+   "check": "B: the run that waited for a decision still waits",
+   "ok": true
+  },
+  {
+   "check": "B: the history of the completed run is readable",
+   "ok": true
+  },
+  {
+   "check": "B: the command that was running is over, and the one that waited still waits",
+   "ok": true
+  },
+  {
+   "check": "B: no command ran by itself",
+   "ok": true
+  },
+  {
+   "check": "B: a decision about something else than what is shown is refused",
+   "ok": true
+  },
+  {
+   "check": "B: a patch from before does not overwrite a file that changed since",
+   "ok": true
+  },
+  {
+   "check": "B: the waiting patch can still be read",
+   "ok": true
+  },
+  {
+   "check": "B: without the model server a question ends with an error, not a wait",
+   "ok": true
+  },
+  {
+   "check": "B: a new conversation gets an answer when the model server is back",
+   "ok": true
+  },
+  {
+   "check": "B: a new project can be made, indexed and searched",
+   "ok": true
+  },
+  {
+   "check": "B: the index came along: an unchanged project is not indexed again",
+   "ok": true
+  },
+  {
+   "check": "B: where the sandbox is off, commands are refused",
+   "ok": true
+  },
+  {
+   "check": "B: the archive is private and passes its check",
+   "ok": true
+  },
+  {
+   "check": "C: a dry run changes nothing",
+   "ok": true
+  },
+  {
+   "check": "C after its first start: every table has the same rows, except the states of interrupted work",
+   "ok": true
+  },
+  {
+   "check": "C after its first start: 209 files and directories are the same (content, executable, time, links)",
+   "ok": true
+  },
+  {
+   "check": "C after its first start: password hashes are the same",
+   "ok": true
+  },
+  {
+   "check": "C after its first start: Git histories are the same and pass fsck",
+   "ok": true
+  },
+  {
+   "check": "C after its first start: database integrity and references",
+   "ok": true
+  },
+  {
+   "check": "C: everything belongs to user 20007, nothing to root",
+   "ok": true
+  },
+  {
+   "check": "C: the data directory is private",
+   "ok": true
+  },
+  {
+   "check": "C: a session of the old machine is not valid",
+   "ok": true
+  },
+  {
+   "check": "C: a wrong password is refused",
+   "ok": true
+  },
+  {
+   "check": "C: everybody signs in with the old password",
+   "ok": true
+  },
+  {
+   "check": "C: alice has exactly the own projects and conversations",
+   "ok": true
+  },
+  {
+   "check": "C: alice finds documents and uploads by search",
+   "ok": true
+  },
+  {
+   "check": "C: alice's uploads, memory and conversations are readable",
+   "ok": true
+  },
+  {
+   "check": "C: bob has exactly the own projects and conversations",
+   "ok": true
+  },
+  {
+   "check": "C: bob finds documents and uploads by search",
+   "ok": true
+  },
+  {
+   "check": "C: bob's uploads, memory and conversations are readable",
+   "ok": true
+  },
+  {
+   "check": "C: carol has exactly the own projects and conversations",
+   "ok": true
+  },
+  {
+   "check": "C: carol finds documents and uploads by search",
+   "ok": true
+  },
+  {
+   "check": "C: carol's uploads, memory and conversations are readable",
+   "ok": true
+  },
+  {
+   "check": "C: another user sees and decides nothing of it",
+   "ok": true
+  },
+  {
+   "check": "C: administration is for administrators",
+   "ok": true
+  },
+  {
+   "check": "C: the completed run is still completed",
+   "ok": true
+  },
+  {
+   "check": "C: the run that was in the middle of a question is PAUSED",
+   "ok": true
+  },
+  {
+   "check": "C: the run that waited for a decision still waits",
+   "ok": true
+  },
+  {
+   "check": "C: the history of the completed run is readable",
+   "ok": true
+  },
+  {
+   "check": "C: the command that was running is over, and the one that waited still waits",
+   "ok": true
+  },
+  {
+   "check": "C: no command ran by itself",
+   "ok": true
+  },
+  {
+   "check": "C: a decision about something else than what is shown is refused",
+   "ok": true
+  },
+  {
+   "check": "C: a patch from before does not overwrite a file that changed since",
+   "ok": true
+  },
+  {
+   "check": "C: the waiting patch can still be read",
+   "ok": true
+  },
+  {
+   "check": "C: without the model server a question ends with an error, not a wait",
+   "ok": true
+  },
+  {
+   "check": "C: a new conversation gets an answer when the model server is back",
+   "ok": true
+  },
+  {
+   "check": "C: a new project can be made, indexed and searched",
+   "ok": true
+  },
+  {
+   "check": "C: the index came along: an unchanged project is not indexed again",
+   "ok": true
+  },
+  {
+   "check": "C: the decision that waited can be made",
+   "ok": true
+  },
+  {
+   "check": "C: and the run goes on from there",
+   "ok": true
+  },
+  {
+   "check": "C: an approved command runs once, as user 20007",
+   "ok": true
+  },
+  {
+   "check": "C: the sandbox works with this machine's user",
+   "ok": true
+  },
+  {
+   "check": "C: and a further backup works",
+   "ok": true
+  }
+ ],
+ "measured": {
+  "A: filling with synthetic data (s)": 7.88,
+  "A: airagctl backup (s)": 1.07,
+  "A: export (s)": 1.08,
+  "A: archive (bytes)": 299279,
+  "A: data in it (bytes)": 2091018,
+  "A: rows": 1046,
+  "A: files": 206,
+  "A: peak memory of the container with file cache (MB)": 130.8,
+  "B: import and restore (s)": 3.34,
+  "B: start until healthy (s)": 2.99,
+  "B: index again, nothing changed (s)": 0.01,
+  "B: index one project from nothing (s)": 0.05,
+  "B: peak memory of the container with file cache (MB)": 93.9,
+  "B: airagctl backup (s)": 0.98,
+  "B: export (s)": 1.08,
+  "B: archive (bytes)": 308790,
+  "B: data in it (bytes)": 2104947,
+  "C: import and restore (s)": 3.37,
+  "C: start until healthy (s)": 3.55,
+  "C: index again, nothing changed (s)": 0.01,
+  "C: index one project from nothing (s)": 0.04,
+  "C: peak memory of the container with file cache (MB)": 94.3
+ },
+ "image": "airag:rc7-final3",
+ "source_image": null,
+ "cpus": 4,
+ "where": "development container, x86-64, 4 processors; nothing else was running",
+ "revision": "ac433a6"
+}

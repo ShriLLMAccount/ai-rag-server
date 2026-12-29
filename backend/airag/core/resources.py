@@ -42,6 +42,56 @@ def system_memory() -> dict[str, int]:
     return out
 
 
+def _number(*names: str) -> int | None:
+    """The first readable number; None for "max", which is no limit."""
+    for name in names:
+        try:
+            with open(name, encoding="ascii") as fh:
+                first = fh.read().split()[0]
+            return int(first) if first.lstrip("-").isdigit() else None
+        except (OSError, IndexError):
+            continue
+    return None
+
+
+def in_container() -> bool:
+    return os.path.exists("/.dockerenv") or os.path.exists("/run/.containerenv")
+
+
+def limits() -> dict[str, Any]:
+    """What this process may use: the limits of its control group (a container has its own), else the whole machine.
+
+    /proc/meminfo and the load average describe the machine even inside a container.
+    """
+    cg = "/sys/fs/cgroup/"
+    memory = _number(cg + "memory.max", cg + "memory/memory.limit_in_bytes")
+    machine = system_memory().get("memtotal_kb", 0) * 1024
+    if memory is not None and (memory <= 0 or (machine and memory >= machine)):
+        memory = None
+    cpus: float | None = None
+    try:
+        with open(cg + "cpu.max", encoding="ascii") as fh:
+            quota, period = fh.read().split()
+        cpus = None if quota == "max" else int(quota) / int(period)
+    except (OSError, ValueError):
+        q, period_us = _number(cg + "cpu/cpu.cfs_quota_us"), _number(cg + "cpu/cpu.cfs_period_us")
+        cpus = q / period_us if q and period_us and q > 0 else None
+    out: dict[str, Any] = {"container": in_container(), "memory_limit_bytes": memory, "cpu_limit": round(cpus, 2) if cpus else None,
+                           "machine_memory_bytes": machine or None, "machine_cpus": len(os.sched_getaffinity(0))}
+    if memory is not None or out["container"]:
+        used = _number(cg + "memory.current", cg + "memory/memory.usage_in_bytes")
+        cache = 0
+        for name in (cg + "memory.stat", cg + "memory/memory.stat"):
+            try:
+                with open(name, encoding="ascii") as fh:
+                    cache = next((int(ln.split()[1]) for ln in fh if ln.startswith(("inactive_file ", "total_inactive_file "))), 0)
+                break
+            except OSError:
+                continue
+        out["memory_used_bytes"] = max(0, used - cache) if used is not None else None  # as `docker stats` counts: without file cache
+    return out
+
+
 def load_average() -> list[float]:
     try:
         return [round(x, 2) for x in os.getloadavg()]
@@ -49,14 +99,11 @@ def load_average() -> list[float]:
         return []
 
 
-def dir_size(path: Path, max_entries: int = 200_000) -> int:
+def dir_size(path: Path) -> int:
+    """Looks at every file: a second or more for hundreds of thousands of them, so answers to a browser use a value that is kept."""
     total = 0
-    n = 0
     for root, _dirs, files in os.walk(path, followlinks=False):
         for f in files:
-            n += 1
-            if n > max_entries:
-                return total
             try:
                 st = os.lstat(os.path.join(root, f))
                 total += st.st_size

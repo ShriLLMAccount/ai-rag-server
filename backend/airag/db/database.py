@@ -13,8 +13,10 @@ Design notes:
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
+import os
 import sqlite3
 import threading
 import time
@@ -42,14 +44,21 @@ def loads(value: str | None, default: Any = None) -> Any:
     return json.loads(value)
 
 
+# Python gives its global lock away and takes it back at every row. With more threads than this doing so at once, they spend their
+# time waiting for each other: 20 clients got 30 answers per second where one got 280.
+READERS = 2
+
+
 class Database:
     def __init__(self, path: Path | str, *, timeout_s: float = 10.0) -> None:
         self.path = str(path)
         self.timeout_s = timeout_s
         self._local = threading.local()
-        self._all: list[sqlite3.Connection] = []
+        self._all: list[tuple[threading.Thread, sqlite3.Connection]] = []
         self._lock = threading.Lock()
         self._closed = False
+        self._readers = threading.BoundedSemaphore(READERS)
+        self._file: tuple[int, int] | None = None
 
     # -- connection management -------------------------------------------
     def _connect(self) -> sqlite3.Connection:
@@ -61,10 +70,11 @@ class Database:
         )
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA synchronous=NORMAL")
+        conn.execute("PRAGMA synchronous=FULL")  # what was confirmed, above all an approval that was used, survives a power cut
         conn.execute("PRAGMA foreign_keys=ON")
         conn.execute(f"PRAGMA busy_timeout={int(self.timeout_s * 1000)}")
         conn.execute("PRAGMA temp_store=MEMORY")
+        conn.execute("PRAGMA journal_size_limit=67108864")  # a large import leaves no large write-ahead log for ever
         return conn
 
     @property
@@ -76,13 +86,30 @@ class Database:
             c = self._connect()
             self._local.conn = c
             with self._lock:
-                self._all.append(c)
+                # The web framework ends idle threads and starts new ones. The connections of ended ones are of use to nobody,
+                # and each holds open files.
+                known = [(t, old, t.is_alive()) for t, old in self._all]  # asked once: a thread can end between two questions
+                ended = [old for _, old, alive in known if not alive]
+                self._all = [(t, old) for t, old, alive in known if alive] + [(threading.current_thread(), c)]
+            for old in ended:
+                with contextlib.suppress(sqlite3.Error):
+                    old.close()
         return c
+
+    def readable(self) -> bool:
+        """Reads from the file, and makes sure that it is still the one that was opened (a volume can go away)."""
+        self.conn.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()
+        try:
+            st = os.stat(self.path)
+        except OSError:
+            return False
+        self._file = self._file or (st.st_dev, st.st_ino)
+        return self._file == (st.st_dev, st.st_ino)
 
     def close(self) -> None:
         self._closed = True
         with self._lock:
-            for c in self._all:
+            for _, c in self._all:
                 with contextlib.suppress(Exception):
                     c.close()
             self._all.clear()
@@ -90,8 +117,21 @@ class Database:
 
     # -- transactions ------------------------------------------------------
     @contextlib.contextmanager
-    def tx(self) -> Iterator[sqlite3.Connection]:
-        """Write transaction (BEGIN IMMEDIATE). Nested use joins the outer one."""
+    def impatient(self, wait_s: float = 0.25) -> Iterator[None]:
+        """For writes on the event loop that can be left out this time: they do not wait long for another writer."""
+        c = self.conn
+        c.execute(f"PRAGMA busy_timeout={int(wait_s * 1000)}")
+        try:
+            yield
+        finally:
+            c.execute(f"PRAGMA busy_timeout={int(self.timeout_s * 1000)}")
+
+    @contextlib.contextmanager
+    def tx(self, *, relaxed: bool = False) -> Iterator[sqlite3.Connection]:
+        """Write transaction (BEGIN IMMEDIATE). Nested use joins the outer one.
+
+        ``relaxed``: for many small transactions with data that can be computed again. A power cut may undo the last ones.
+        """
         c = self.conn
         depth = getattr(self._local, "depth", 0)
         if depth > 0:
@@ -101,18 +141,28 @@ class Database:
             finally:
                 self._local.depth -= 1
             return
-        c.execute("BEGIN IMMEDIATE")
-        self._local.depth = 1
+        if relaxed:
+            c.execute("PRAGMA synchronous=NORMAL")
         try:
-            yield c
-        except BaseException:
+            c.execute("BEGIN IMMEDIATE")
+            self._local.depth = 1
+            try:
+                yield c
+            except BaseException:
+                self._local.depth = 0
+                with contextlib.suppress(Exception):
+                    c.execute("ROLLBACK")
+                raise
             self._local.depth = 0
-            with contextlib.suppress(Exception):
-                c.execute("ROLLBACK")
-            raise
-        else:
-            self._local.depth = 0
-            c.execute("COMMIT")
+            try:
+                c.execute("COMMIT")
+            except BaseException:
+                with contextlib.suppress(Exception):  # otherwise the next transaction of this thread could not begin
+                    c.execute("ROLLBACK")
+                raise
+        finally:
+            if relaxed:
+                c.execute("PRAGMA synchronous=FULL")
 
     # -- helpers -----------------------------------------------------------
     def execute(self, sql: str, params: Any = ()) -> sqlite3.Cursor:
@@ -122,7 +172,14 @@ class Database:
             return c.execute(sql, params)
 
     def query(self, sql: str, params: Any = ()) -> list[sqlite3.Row]:
-        return self.conn.execute(sql, params).fetchall()
+        conn = self.conn
+        # The event loop does not wait for a long search of somebody else, and nobody waits for ever.
+        turn = self._readers.acquire(timeout=0.01 if asyncio._get_running_loop() else 1.0)
+        try:
+            return conn.execute(sql, params).fetchall()
+        finally:
+            if turn:
+                self._readers.release()
 
     def one(self, sql: str, params: Any = ()) -> sqlite3.Row | None:
         return self.conn.execute(sql, params).fetchone()

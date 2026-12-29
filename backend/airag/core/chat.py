@@ -24,6 +24,7 @@ import base64
 import contextlib
 import logging
 import re
+import sqlite3
 import threading
 import time
 from collections import OrderedDict
@@ -52,6 +53,7 @@ from ..retrieval.parsers import ParseError, ParseSkip, parse_bytes
 from ..retrieval.search import Hit
 from ..retrieval.service import RetrievalService
 from .generation import Generation, GenerationRegistry
+from .later import Later
 from .prompt import Attachment, Prompt, build_prompt
 from .redaction import redact_start
 
@@ -172,6 +174,7 @@ class ChatService:
         self.log_prompts = log_prompts
         self.max_output_chars = max_output_chars
         self._attachment_texts = _TextCache()
+        self._later = Later()
 
     # -- recovery -------------------------------------------------------------------
     def mark_interrupted(self) -> int:
@@ -474,18 +477,19 @@ class ChatService:
             routing = turn.routing
             # An answer that ended early was not checked, and says so.
             report = turn.report or {"mode": turn.grounding, "outcome": "not_checked"}
+            row = (gen.text, status, error, dumps(turn.usage), dumps(routing), dumps(report), now(), gen.message_id)
             try:
-                self.db.execute(
+                self._later.write(f"answer {gen.message_id}", lambda: self.db.execute(
                     "UPDATE messages SET content = ?, status = ?, error = ?, usage_json = ?, routing_json = ?,"
-                    " grounding_json = ?, updated_at = ? WHERE id = ?",
-                    (gen.text, status, error, dumps(turn.usage), dumps(routing), dumps(report), now(),
-                     gen.message_id),
-                )
+                    " grounding_json = ?, updated_at = ? WHERE id = ?", row))
             finally:  # subscribers must always see an end, even if the row could not be written
                 await gen.finish({"status": status, "error": error, "usage": turn.usage, "grounding": report,
                                   "finish_reason": routing.get("finish_reason"),
                                   "provider_id": routing.get("provider_id"), "model": routing.get("model")})
                 self.generations.forget_later(gen.message_id)
+
+    async def aclose(self) -> None:
+        await self._later.aclose()
 
     async def _answer(self, gen: Generation, turn: Turn, prompt: Prompt) -> tuple[str, str | None]:
         """Try the routed candidates in order. Returns the message status and error."""
@@ -610,8 +614,9 @@ class ChatService:
                         raise
 
     def _flush(self, gen: Generation) -> None:
-        self.db.execute("UPDATE messages SET content = ?, updated_at = ? WHERE id = ?",
-                        (gen.text, now(), gen.message_id))
+        with contextlib.suppress(sqlite3.Error), self.db.impatient():  # only for a crash; the whole answer is stored at its end
+            self.db.execute("UPDATE messages SET content = ?, updated_at = ? WHERE id = ?",
+                            (gen.text, now(), gen.message_id))
 
     async def regenerate(self, owner_id: str, conversation_id: str, opts: SendOptions) -> dict[str, Any]:
         """Retry the last user turn. Nothing is deleted unless the new turn is accepted (see ``send``)."""

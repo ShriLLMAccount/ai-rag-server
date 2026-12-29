@@ -73,6 +73,16 @@ def test_ui_walkthrough(tmp_path: Path) -> None:
     _walk(ctx, SCRIPT, tmp_path / "screenshots")
 
 
+@pytest.mark.skipif(not _playwright_available(), reason="Node.js Playwright is not available")
+def test_admin_walkthrough(tmp_path: Path) -> None:
+    ctx = build_context(make_settings(tmp_path))
+    user = ctx.auth.create_user("admin", TEST_PASSWORD, is_admin=True)
+    ctx.db.execute("INSERT INTO projects(id, owner_id, name, created_at, updated_at) VALUES ('p_1', ?, 'demo', 1, 1)", (user.id,))
+    ctx.db.execute("INSERT INTO executions(id, project_id, command_json, status, origin, limits_json, created_at)"
+                   " VALUES ('x_1', 'p_1', '{}', 'pending_approval', 'model', '{}', 1)")
+    _walk(ctx, SCRIPT.with_name("admin_walk.cjs"), tmp_path / "screenshots")
+
+
 DOCS = {
     "boats.md": "# Boats\n\nThe Skerry 14 weighs 84 kg and takes five people.\n\nThe Skerry 11 weighs 58 kg.\n",
     "hours.md": "# Workshop hours\n\nThe workshop opens at 08:30 and closes at 17:00.\n",

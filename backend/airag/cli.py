@@ -8,16 +8,21 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import getpass
 import json
 import os
 import signal
+import sqlite3
 import sys
+import time
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 from . import __version__
-from .config import ConfigError, load_settings, validate_settings
+from .config import ConfigError, load_settings, unknown_variables, validate_settings
+from .db.migrate import MigrationError
 
 
 def _read_password(args: argparse.Namespace) -> str:
@@ -29,10 +34,34 @@ def _read_password(args: argparse.Namespace) -> str:
     return pw
 
 
-def _ctx(args: argparse.Namespace) -> Any:
-    from .core.context import build_context
+def _show(value: Any) -> None:
+    print(json.dumps(value, indent=2, default=str))
 
-    return build_context(load_settings(config_file=args.config))
+
+@contextlib.contextmanager
+def _ctx(args: argparse.Namespace, *, create: bool = False) -> Iterator[Any]:
+    """The application for one command. Only ``serve``, ``upgrade`` and (with ``create``) the first user make or change a database."""
+    from .core.context import build_context
+    from .ops import datadir, upgrade
+
+    s = load_settings(config_file=args.config)
+    if not create and not s.db_path.is_file() and not (s.data_dir / datadir.JOURNAL).exists():
+        raise datadir.DataDirError(f"there is no installation in {s.data_dir}. Check AIRAG_DATA_DIR and --config; a new installation begins"
+                                   " with: airag user create --admin <name>")
+    s.ensure_dirs()
+    datadir.finish_interrupted_restore(s.data_dir)
+    st = upgrade.inspect(s)
+    if st["state"] == "pending":
+        raise datadir.DataDirError(f"the data is from an older version (database schema {st['schema']}, needed: {st['newest']})."
+                                   " Run airag upgrade, or start the server, which does the same")
+    if st["state"] != "current":
+        upgrade.bring_up_to_date(s)
+    with datadir.use(s.data_dir):
+        ctx = build_context(s)
+        try:
+            yield ctx
+        finally:
+            ctx.db.close()
 
 
 def cmd_serve(args: argparse.Namespace) -> int:
@@ -41,13 +70,25 @@ def cmd_serve(args: argparse.Namespace) -> int:
     from .api.app import create_app, create_worker_app
     from .core.context import build_context
     from .core.logging import setup_logging
+    from .ops import datadir, upgrade
 
     settings = load_settings(config_file=args.config)
     setup_logging(settings.log_level, settings.log_json,
                   settings.log_file or "", settings.log_retention_days)
     for w in validate_settings(settings):
         print(f"WARNING: {w}", file=sys.stderr)
+    for name in unknown_variables():
+        print(f"WARNING: unknown setting {name} is ignored", file=sys.stderr)
+    if reason := datadir.not_writable(settings.data_dir):
+        raise datadir.DataDirError(reason)
+    settings.ensure_dirs()
+    # Held until the process ends. First of all: a second server would mark the work of the first one as interrupted.
+    held = [datadir.server(settings.data_dir, wait_s=5.0)]
+    datadir.finish_interrupted_restore(settings.data_dir)
+    upgrade.bring_up_to_date(settings)
+    held.append(datadir.use(settings.data_dir))
     ctx = build_context(settings)
+    _tidy(ctx)
     if ctx.auth.user_count() == 0:
         print("WARNING: no users exist yet. Create one with: airag user create --admin <name>", file=sys.stderr)
     app = create_app(ctx, manage_lifecycle=False)
@@ -78,54 +119,61 @@ def cmd_serve(args: argparse.Namespace) -> int:
             await ctx.shutdown()
 
     asyncio.run(main())
+    for lock in held:
+        lock.release()
     return 0
+
+
+def _tidy(ctx: Any) -> None:
+    """At the start of the server: remove what interrupted operations left behind."""
+    from .ops import datadir
+
+    ctx.auth.purge_expired()
+    ctx.tidy()
+    datadir.note_state(ctx.settings.data_dir, last_start={"at": time.time(), "app_version": __version__})
 
 
 def cmd_user(args: argparse.Namespace) -> int:
     from .auth.passwords import PasswordPolicyError
     from .auth.service import AuthError
 
-    ctx = _ctx(args)
     try:
-        if args.user_cmd == "create":
-            u = ctx.auth.create_user(args.username, _read_password(args), is_admin=args.admin)
-            print(f"created user {u.username} (admin={u.is_admin})")
-        elif args.user_cmd == "set-password":
-            ctx.auth.set_password(args.username, _read_password(args))
-            print("password updated; existing sessions revoked")
-        elif args.user_cmd in ("disable", "enable"):
-            ctx.auth.set_disabled(args.username, args.user_cmd == "disable")
-            print(f"user {args.username} {args.user_cmd}d")
-        elif args.user_cmd == "list":
-            for r in ctx.db.query("SELECT username, is_admin, disabled, created_at FROM users ORDER BY created_at"):
-                print(f"{r['username']}\tadmin={bool(r['is_admin'])}\tdisabled={bool(r['disabled'])}")
+        with _ctx(args, create=args.user_cmd == "create") as ctx:
+            if args.user_cmd == "create":
+                u = ctx.auth.create_user(args.username, _read_password(args), is_admin=args.admin)
+                print(f"created user {u.username} (admin={u.is_admin})")
+            elif args.user_cmd == "set-password":
+                ctx.auth.set_password(args.username, _read_password(args))
+                print("password updated; existing sessions revoked")
+            elif args.user_cmd in ("disable", "enable"):
+                ctx.auth.set_disabled(args.username, args.user_cmd == "disable")
+                print(f"user {args.username} {args.user_cmd}d")
+            elif args.user_cmd == "list":
+                for r in ctx.db.query("SELECT username, is_admin, disabled, created_at FROM users ORDER BY created_at"):
+                    print(f"{r['username']}\tadmin={bool(r['is_admin'])}\tdisabled={bool(r['disabled'])}")
     except (AuthError, PasswordPolicyError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
-    finally:
-        ctx.db.close()
     return 0
 
 
 def cmd_worker_token(args: argparse.Namespace) -> int:
-    ctx = _ctx(args)
     try:
-        if args.wt_cmd == "create":
-            token, info = ctx.broker.create_enrollment(args.pool, label=args.label, ttl_hours=args.ttl_hours,
-                                                       max_uses=args.max_uses, created_by="cli")
-            print(json.dumps({**info, "token": token}, indent=2))
-            print("Store the token as a notebook secret. It is shown only once.", file=sys.stderr)
-        elif args.wt_cmd == "revoke":
-            print("revoked" if ctx.broker.revoke_enrollment(args.enrollment_id) else "not found / already revoked")
-        elif args.wt_cmd == "list":
-            for r in ctx.db.query("SELECT id, pool_id, label, expires_at, uses, max_uses, revoked_at"
-                                  " FROM worker_enrollments ORDER BY created_at DESC"):
-                print(json.dumps(dict(r)))
+        with _ctx(args) as ctx:
+            if args.wt_cmd == "create":
+                token, info = ctx.broker.create_enrollment(args.pool, label=args.label, ttl_hours=args.ttl_hours,
+                                                           max_uses=args.max_uses, created_by="cli")
+                print(json.dumps({**info, "token": token}, indent=2))
+                print("Store the token as a notebook secret. It is shown only once.", file=sys.stderr)
+            elif args.wt_cmd == "revoke":
+                print("revoked" if ctx.broker.revoke_enrollment(args.enrollment_id) else "not found / already revoked")
+            elif args.wt_cmd == "list":
+                for r in ctx.db.query("SELECT id, pool_id, label, expires_at, uses, max_uses, revoked_at"
+                                      " FROM worker_enrollments ORDER BY created_at DESC"):
+                    print(json.dumps(dict(r)))
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
-    finally:
-        ctx.db.close()
     return 0
 
 
@@ -136,33 +184,64 @@ def cmd_check_config(args: argparse.Namespace) -> int:
     except ConfigError as exc:
         print(f"configuration error: {exc}", file=sys.stderr)
         return 2
-    for w in warnings:
+    for w in [*warnings, *(f"unknown setting {n} is ignored" for n in unknown_variables())]:
         print(f"WARNING: {w}")
     print(f"ok: data_dir={s.data_dir} ui={s.host}:{s.port} worker_api={s.worker_host}:{s.worker_port}"
           f" sandbox={s.sandbox.backend} embedder={s.retrieval.embedder}")
     return 0
 
 
-def cmd_migrate(args: argparse.Namespace) -> int:
-    from .db import Database
-    from .db.migrate import current_version, migrate
+def cmd_upgrade(args: argparse.Namespace) -> int:
+    from .ops import datadir, upgrade
 
     s = load_settings(config_file=args.config)
-    s.ensure_dirs()
-    db = Database(s.db_path)
-    applied = migrate(db)
-    print(f"applied: {applied or 'none'}; schema version {current_version(db)}")
-    db.close()
+    if not s.db_path.is_file() and not (s.data_dir / datadir.JOURNAL).exists():
+        if args.cmd == "upgrade":
+            raise datadir.DataDirError(f"there is no installation in {s.data_dir}; nothing to upgrade")
+        s.ensure_dirs()  # ``migrate`` has always created a new database
+    if getattr(args, "dry_run", False):
+        _show(upgrade.rehearse(s))
+        return 0
+    datadir.finish_interrupted_restore(s.data_dir)
+    st = upgrade.bring_up_to_date(s)
+    print(f"applied: {st['applied'] or 'none'}; schema version {st['schema']}")
+    if st.get("backup"):
+        print(f"the state before the upgrade is in {st['backup']}")
+    return 0
+
+
+def cmd_preflight(args: argparse.Namespace) -> int:
+    from .ops import checks
+
+    found = checks.preflight(load_settings(config_file=args.config))
+    if args.json:
+        _show(found)
+    else:
+        for c in found:
+            print(f"{c['status']:4}  {c['name']}: {c['message']}")
+    return 1 if any(c["status"] == checks.FAIL for c in found) else 0
+
+
+def cmd_diagnostics(args: argparse.Namespace) -> int:
+    from .ops import checks
+
+    lines: Any = sys.stdin if args.log == "-" else ()
+    if args.log and args.log != "-":
+        with open(args.log, encoding="utf-8", errors="replace") as fh:
+            lines = fh.readlines()
+    _show(checks.diagnostics(load_settings(config_file=args.config), lines))
     return 0
 
 
 def cmd_status(args: argparse.Namespace) -> int:
     from .core import resources
+    from .ops import datadir
 
-    ctx = _ctx(args)
-    try:
+    with _ctx(args) as ctx:
+        state = datadir.read_state(ctx.settings.data_dir)
         out = {
             "version": __version__,
+            "server_running": datadir.server_runs(ctx.settings.data_dir),
             "integrity": ctx.db.integrity_check(),
             "storage": resources.storage_usage(ctx.settings.data_dir),
             "providers": [{"id": c.id, "kind": c.kind, "enabled": c.enabled, "approved": c.approved_classifications}
@@ -171,19 +250,16 @@ def cmd_status(args: argparse.Namespace) -> int:
                 "SELECT status, COUNT(*) AS n FROM workers GROUP BY status")},
             "jobs": {r["status"]: r["n"] for r in ctx.db.query(
                 "SELECT status, COUNT(*) AS n FROM inference_jobs GROUP BY status")},
+            **{k: state.get(k) for k in ("last_backup", "last_restore", "last_upgrade")},
         }
-        print(json.dumps(out, indent=2))
-    finally:
-        ctx.db.close()
+        _show(out)
     return 0
 
 
 def cmd_provider_check(args: argparse.Namespace) -> int:
     from .providers.diagnostics import diagnose, format_report, summarize
 
-    ctx = _ctx(args)
-
-    async def run() -> int:
+    async def run(ctx: Any) -> int:
         cfg = ctx.providers.get_config(args.provider_id)
         provider = ctx.providers.get(args.provider_id) if cfg is not None else None
         if cfg is None or provider is None:
@@ -201,34 +277,126 @@ def cmd_provider_check(args: argparse.Namespace) -> int:
         sm = summarize(steps)
         return 1 if sm["failed"] or (args.generate and not sm["inference_verified"]) else 0
 
-    try:
-        return asyncio.run(run())
-    finally:
-        ctx.db.close()
+    with _ctx(args) as ctx:
+        return asyncio.run(run(ctx))
 
 
 def cmd_backup(args: argparse.Namespace) -> int:
-    from .ops.backup import create_backup, restore_backup, verify_backup
+    from .ops import backup, checks, datadir
 
     s = load_settings(config_file=args.config)
     if args.backup_cmd == "create":
-        out = Path(args.output) if args.output else None
-        path = create_backup(s, out, include_workspaces=not args.no_workspaces)
-        print(f"backup written: {path}")
+        datadir.finish_interrupted_restore(s.data_dir)
+        info = backup.run_backup(s, Path(args.output) if args.output else None, include_workspaces=not args.no_workspaces,
+                                 name="airag-before-upgrade" if args.before_upgrade else "airag-backup")
+        if args.json:
+            _show(info)
+            return 0
+        print(f"backup written: {info['path']}")
+        print(f"  {info['files']} files, {info['data_bytes']} bytes, compressed to {info['bytes']} bytes in {info['seconds']} s; verified in"
+              f" {info['verify_seconds']} s\n  sha256 {info['sha256']}")
+        if not info["point_in_time"]:
+            print(f"  note: {info['changed_count']} file(s) were changed while the backup ran, so files and database may be some seconds"
+                  " apart. For an exact state, make the backup while the application is stopped or idle", file=sys.stderr)
+        for p in info["problems"][:10]:
+            print(f"  note: {ascii(p)[1:-1]}", file=sys.stderr)
+        if info["credential_like_files"]:
+            print(f"  note: {info['credential_like_files']} file(s) in workspaces look like credentials (.env, keys); they are in the backup",
+                  file=sys.stderr)
+    elif args.backup_cmd == "list":
+        found = backup.list_backups(s.backups_dir)
+        if args.json:
+            _show(found)
+        else:
+            for b in found:
+                print(f"{b['name']}\t{b['bytes']} bytes")
+            if not found:
+                print(f"no backups in {s.backups_dir}")
     elif args.backup_cmd == "verify":
-        info = verify_backup(Path(args.archive))
-        print(json.dumps(info, indent=2))
+        scratch = s.tmp_dir if s.tmp_dir.is_dir() else None
+        archive = Path(args.archive)
+        if not archive.is_file() and archive.name == args.archive and (s.backups_dir / archive).is_file():
+            archive = s.backups_dir / archive
+        ours = archive.resolve().parent == s.backups_dir.resolve()
+        try:
+            info = backup.verify_backup(archive, scratch=scratch)
+        except backup.BackupError as exc:
+            if ours and archive.is_file():
+                backup.note_failed_check(s, archive.name, exc)
+            raise
+        if ours:
+            backup.note_check(s, archive.name, True)
+        _show(info)
+    elif args.backup_cmd == "import":
+        info = backup.import_backup(s, sys.stdin.buffer, args.name)
+        print(f"{'the same file is there already' if info['was_there'] else 'imported and verified'}: {info['name']}")
+        if info["name"] != args.name and not info["was_there"]:
+            print(f"  note: another backup has the name {args.name}", file=sys.stderr)
     elif args.backup_cmd == "restore":
-        target = Path(args.target_dir).resolve()
-        restore_backup(Path(args.archive), target, force=args.force)
+        target = Path(args.target_dir).resolve() if args.target_dir else s.data_dir
+        archive = Path(args.archive)
+        if not archive.is_file() and archive.name == args.archive and (target / "backups" / archive).is_file():
+            archive = target / "backups" / archive
+        info = backup.restore_backup(archive, target, force=args.force, dry_run=args.dry_run)
+        if args.dry_run:
+            _show(info)
+            return 0
         print(f"restored into {target}")
+        if info["previous_moved_to"]:
+            print(f"  the data that was there is now in {info['previous_moved_to']};"
+                  f" {checks.command('undo-restore', 'backup undo-restore')} exchanges them again")
+        if info["includes_workspaces"] is False:
+            print("  this backup was made without workspaces: " + ("the present ones were left as they are" if info["kept"] else "the projects have no files"))
+        for r in info["revived"]:
+            print(f"  attention: {ascii(r)[1:-1]}")
+        for p in info["problems"][:10]:
+            print(f"  note: {ascii(p)[1:-1]}")
+        if info["credentials_used"]:
+            print("  set these credentials again; they are never in a backup: " + ", ".join(info["credentials_used"]))
+        if info["settings"].get("changed") or info["settings"].get("set_again"):
+            print("  the configuration is not part of a backup. Settings that differed from the defaults: "
+                  + checks.command("verify NAME", "backup verify ARCHIVE"))
+        print("  accounts, passwords and the permissions of providers are those of the backup too")
+        print("  everybody has to sign in again, workers need new tokens, and unfinished runs wait until you continue them (in 0.1.0rc7 or newer)")
+    elif args.backup_cmd == "undo-restore":
+        info = backup.undo_restore(s.data_dir, args.name or "", dry_run=args.dry_run)
+        if args.dry_run:
+            _show(info)
+            return 0
+        print(f"the data of {info['bring_back']} is back in its place")
+        if info["previous_moved_to"]:
+            print(f"  the data that was there is now in {info['previous_moved_to']}")
+    elif args.backup_cmd == "prune":
+        _show(backup.prune_backups(s, args.keep, before_upgrade=args.before_upgrade, dry_run=args.dry_run))
+    return 0
+
+
+def cmd_cleanup(args: argparse.Namespace) -> int:
+    import shutil
+
+    from .core.resources import dir_size
+    from .ops import datadir
+
+    with _ctx(args) as ctx, datadir.operation(ctx.settings.data_dir, "clean-up"):
+        data = ctx.settings.data_dir
+        known = ctx.known_files()
+        found = datadir.leftovers(data, *known)
+        before = sorted(p for p in data.glob(datadir.ASIDE + "*") if p.is_dir() and not p.is_symlink())
+        out: dict[str, Any] = {"temporary": [str(p.relative_to(data)) for p in found],
+                               "data_before_restores": {p.name: dir_size(p) for p in before}, "removed": []}
+        if not args.dry_run:
+            out["removed"] = [str(p.relative_to(data)) for p in found]
+            datadir.remove_leftovers(data, *known)
+            if args.previous_data:
+                for p in before:
+                    shutil.rmtree(p)
+                    out["removed"].append(p.name)
+        _show(out)
     return 0
 
 
 def cmd_reindex(args: argparse.Namespace) -> int:
-    ctx = _ctx(args)
-
-    async def run() -> None:
+    async def run(ctx: Any) -> None:
         if args.project:
             rows = ctx.db.query("SELECT id FROM projects WHERE id = ? AND kind = 'user'", (args.project,))
         else:
@@ -237,10 +405,8 @@ def cmd_reindex(args: argparse.Namespace) -> int:
             res = await ctx.retrieval.index_project(r["id"], force=args.force)
             print(r["id"], json.dumps(res))
 
-    try:
-        asyncio.run(run())
-    finally:
-        ctx.db.close()
+    with _ctx(args) as ctx:
+        asyncio.run(run(ctx))
     return 0
 
 
@@ -292,21 +458,48 @@ def build_parser() -> argparse.ArgumentParser:
     pc.add_argument("--json", action="store_true")
     pc.set_defaults(func=cmd_provider_check)
     sub.add_parser("check-config", help="validate configuration").set_defaults(func=cmd_check_config)
-    sub.add_parser("migrate", help="apply database migrations").set_defaults(func=cmd_migrate)
+    ug = sub.add_parser("upgrade", help="bring the data of an older version up to date, after a verified backup")
+    ug.add_argument("--dry-run", action="store_true", help="try it on a copy and change nothing")
+    ug.set_defaults(func=cmd_upgrade)
+    sub.add_parser("migrate", help="the same as upgrade; also creates a new database").set_defaults(func=cmd_upgrade)
     sub.add_parser("status", help="print status summary").set_defaults(func=cmd_status)
+    pf = sub.add_parser("preflight", help="check the machine, the data directory and the configuration; changes nothing")
+    pf.add_argument("--json", action="store_true")
+    pf.set_defaults(func=cmd_preflight)
+    dg = sub.add_parser("diagnostics", help="facts for a problem report, without names, texts, addresses and credentials")
+    dg.add_argument("--log", help="also summarise the warnings of this log file; - reads standard input")
+    dg.set_defaults(func=cmd_diagnostics)
 
-    bp = sub.add_parser("backup", help="create, verify or restore backups")
+    bp = sub.add_parser("backup", help="create, list, verify, restore or prune backups")
     bs = bp.add_subparsers(dest="backup_cmd", required=True)
     bc = bs.add_parser("create")
     bc.add_argument("--output")
     bc.add_argument("--no-workspaces", action="store_true")
+    bc.add_argument("--json", action="store_true")
+    bc.add_argument("--before-upgrade", action="store_true", help="give it the name of a backup that prune deletes only when it is asked to (prune --before-upgrade)")
+    bs.add_parser("list").add_argument("--json", action="store_true")
     bv = bs.add_parser("verify")
     bv.add_argument("archive")
     br = bs.add_parser("restore")
     br.add_argument("archive")
-    br.add_argument("--target-dir", required=True)
-    br.add_argument("--force", action="store_true", help="allow restoring into a non-empty directory")
+    br.add_argument("--target-dir", help="default: the configured data directory")
+    br.add_argument("--force", action="store_true", help="allow restoring into a non-empty directory; its data is moved aside")
+    br.add_argument("--dry-run", action="store_true", help="check the archive and the target, change nothing")
+    bi = bs.add_parser("import", help="copy an archive from standard input to the other backups, and verify it")
+    bi.add_argument("name")
+    bu = bs.add_parser("undo-restore", help="exchange the data with what the last restore has moved aside")
+    bu.add_argument("name", nargs="?", help="pre-restore-...; default: the newest")
+    bu.add_argument("--dry-run", action="store_true")
+    bk = bs.add_parser("prune", help="delete all but the newest backups")
+    bk.add_argument("--keep", type=int, required=True)
+    bk.add_argument("--before-upgrade", action="store_true", help="those that were made before upgrades, instead of the others")
+    bk.add_argument("--dry-run", action="store_true")
     bp.set_defaults(func=cmd_backup)
+
+    cl = sub.add_parser("cleanup", help="remove temporary files of interrupted operations")
+    cl.add_argument("--dry-run", action="store_true")
+    cl.add_argument("--previous-data", action="store_true", help="also delete the data that restores have moved aside")
+    cl.set_defaults(func=cmd_cleanup)
 
     rp = sub.add_parser("reindex", help="re-index project(s)")
     rp.add_argument("--project")
@@ -327,6 +520,9 @@ def cmd_sandbox_broker(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Exit codes: 1 the operation failed, 2 wrong configuration or usage, 3 the data directory is in use."""
+    from .ops.datadir import DataDirError, InUse
+
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
@@ -334,6 +530,16 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as exc:
         print(f"configuration error: {exc}", file=sys.stderr)
         return 2
+    except InUse as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 3
+    except DataDirError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    except (OSError, sqlite3.Error, MigrationError) as exc:
+        # A full or read-only disk, missing permissions, a damaged database: the message is the useful part.
+        print(f"error: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

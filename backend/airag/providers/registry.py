@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import sqlite3
 import time
 import tomllib
 from collections.abc import AsyncIterator, Callable
@@ -357,16 +358,19 @@ class ProviderRegistry:
                 a.healthy = False
         day = datetime.now(UTC).strftime("%Y-%m-%d")
         usage = clean_usage(usage)
-        self.db.execute(
-            "INSERT INTO provider_usage(provider_id, day, requests, errors, prompt_tokens, completion_tokens,"
-            " total_latency_ms) VALUES (?,?,1,?,?,?,?) ON CONFLICT(provider_id, day) DO UPDATE SET"
-            " requests = requests + 1, errors = errors + excluded.errors,"
-            " prompt_tokens = prompt_tokens + excluded.prompt_tokens,"
-            " completion_tokens = completion_tokens + excluded.completion_tokens,"
-            " total_latency_ms = total_latency_ms + excluded.total_latency_ms",
-            (provider_id, day, 0 if ok or (error is not None and error.code == ErrorCode.CANCELLED) else 1, usage.get("prompt_tokens", 0),
-             usage.get("completion_tokens", 0), int(latency_ms)),
-        )
+        try:
+            self.db.execute(
+                "INSERT INTO provider_usage(provider_id, day, requests, errors, prompt_tokens, completion_tokens,"
+                " total_latency_ms) VALUES (?,?,1,?,?,?,?) ON CONFLICT(provider_id, day) DO UPDATE SET"
+                " requests = requests + 1, errors = errors + excluded.errors,"
+                " prompt_tokens = prompt_tokens + excluded.prompt_tokens,"
+                " completion_tokens = completion_tokens + excluded.completion_tokens,"
+                " total_latency_ms = total_latency_ms + excluded.total_latency_ms",
+                (provider_id, day, 0 if ok or (error is not None and error.code == ErrorCode.CANCELLED) else 1,
+                 usage.get("prompt_tokens", 0), usage.get("completion_tokens", 0), int(latency_ms)),
+            )
+        except sqlite3.Error as exc:  # statistics: no reason to lose the answer that they are about
+            log.warning("the usage of provider %s could not be stored: %s", provider_id, exc)
 
     def usage_today(self, provider_id: str) -> dict[str, Any]:
         day = datetime.now(UTC).strftime("%Y-%m-%d")

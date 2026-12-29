@@ -79,6 +79,8 @@ def migrate(db: Database) -> list[str]:
                 )
             continue
         with db.tx() as c:
+            if c.execute("SELECT 1 FROM schema_migrations WHERE version=?", (version,)).fetchone():
+                continue  # another process was faster
             for stmt in _split_statements(sql):
                 c.execute(stmt)
             c.execute(

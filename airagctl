@@ -1,0 +1,877 @@
+#!/usr/bin/env bash
+# airagctl: install, operate, back up, move and upgrade ai-rag-server with Docker Compose.
+#
+#   ./airagctl help
+#
+# It needs bash, coreutils and Docker with Compose, nothing else. It never installs packages, never changes the firewall,
+# never opens a port to other machines, never uses sudo and never deletes data. Where one of these would be needed it says
+# what to do. With --dry-run it prints what it would do instead of doing it.
+set -Eeuo pipefail
+export LC_ALL=C
+
+readonly CALLER=$PWD
+cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+readonly HERE=$PWD ENV_FILE=.env RECORD=.airagctl
+readonly DEFAULT_IMAGE=airag:local SANDBOX_IMAGE=airag-sandbox:latest
+DRY=0 YES=0 SAID=0 UNFINISHED='' STEP='' LOGGER='' OWN_SESSION=()
+
+say() { printf '%s\n' "$*"; }
+note() { printf '%s\n' "$*" >&2; }
+die() { SAID=1; printf 'error: %s\n' "$*" >&2; exit 1; }
+usage_error() { printf 'error: %s\nSee ./airagctl help\n' "$*" >&2; exit 2; }
+
+# Runs a command, or prints it with --dry-run. Values of secrets are never passed as arguments.
+run() {
+    if ((DRY)); then printf 'would run:'; printf ' %q' "$@"; printf '\n'; else "$@"; fi
+}
+
+# A file that is named on the command line lies where the person is, not where this script is.
+from_caller() { if [[ $1 == /* ]]; then printf '%s' "$1"; else printf '%s/%s' "${CALLER%/}" "$1"; fi; }
+
+# For what must not stop half way when the connection to the machine drops: the signal is ignored, also by the commands that are
+# started from here, and everything that is said is in a file as well, because the terminal, or the pipe of ssh, may be gone.
+# "docker compose run" does not ignore it: it hands every signal on to the container. So it gets a session of its own, which no
+# terminal can reach. For Ctrl-C that means: the present step is finished first.
+keep_going() {
+    mkdir -p "$RECORD"
+    trap '' HUP
+    ! setsid --wait true 2>/dev/null || OWN_SESSION=(setsid --wait)
+    exec > >(trap '' INT TERM PIPE; exec tee "$RECORD/last.log") 2>&1  # PIPE: tee goes on writing the file when nobody reads
+    LOGGER=$!
+    trap 'interrupted' INT TERM
+}
+interrupted() {
+    trap '' INT TERM
+    SAID=1
+    note ""
+    note "Interrupted${STEP:+ while $STEP. The application may be stopped now}."
+    exit 130
+}
+
+confirm() {
+    ((YES || DRY)) && return 0
+    [[ -t 0 ]] || die "$1 Run it again with --yes to confirm."
+    local answer
+    read -r -p "$1 [y/N] " answer
+    [[ $answer == [yY] || $answer == [yY][eE][sS] ]] || die "nothing was changed"
+}
+
+# -- configuration ---------------------------------------------------------------------------------------------------
+# A value as Docker Compose sees it: the environment first, then the last assignment in .env. The file is read, never executed.
+setting() {
+    local name=$1 default=${2-} line value
+    if [[ -n ${!name+x} ]]; then printf '%s' "${!name:-$default}"; return; fi
+    if [[ -r $ENV_FILE ]] && line=$(grep -E "^[[:space:]]*(export[[:space:]]+)?${name}[[:space:]]*=" "$ENV_FILE" | tail -n 1) && [[ -n $line ]]; then
+        value=${line#*=}
+        value=${value#"${value%%[![:space:]]*}"}
+        case $value in
+            \"*) value=${value#\"}; value=${value%%\"*} ;;
+            \'*) value=${value#\'}; value=${value%%\'*} ;;
+            '#'*) value= ;;
+            *) value=${value%%[[:space:]]#*}; value=${value%"${value##*[![:space:]]}"} ;;
+        esac
+        printf '%s' "${value:-$default}"
+        return
+    fi
+    printf '%s' "$default"
+}
+# What this script reads differently from Docker Compose is refused instead of being misunderstood. Values are never shown.
+check_env_file() {
+    local n
+    [[ -r $ENV_FILE ]] || die "$HERE/.env belongs to user $(stat -c %U "$ENV_FILE") and cannot be read by $(id -un). If it is yours: sudo chown $(id -un) $HERE/.env"
+    n=$(grep -nE '^[[:space:]]*(export[[:space:]]+)?(AIRAG_[A-Za-z0-9_]+|DOCKER_GID|COMPOSE_[A-Z_]+)[[:space:]]*:' "$ENV_FILE" | head -n 1 | cut -d: -f1) || true
+    [[ -z $n ]] || die ".env, line $n: write it as NAME=VALUE"
+    n=$(grep -nE '^[[:space:]]*(export[[:space:]]+)?(AIRAG_(HOST_DATA_DIR|UID|GID|IMAGE|UI_PORT|WORKER_PORT|MEM_LIMIT|CPUS|SANDBOX_BACKEND|BUILD_CA)|DOCKER_GID|COMPOSE_PROJECT_NAME)[[:space:]]*=[^'"'"'#]*[$]' "$ENV_FILE" | head -n 1 | cut -d: -f1) || true
+    [[ -z $n ]] || die ".env, line $n: write the value itself instead of a variable (\$...)"
+}
+data_dir() { setting AIRAG_HOST_DATA_DIR; }
+app_uid() { setting AIRAG_UID 1000; }
+app_gid() { setting AIRAG_GID 1000; }
+image() { setting AIRAG_IMAGE "$DEFAULT_IMAGE"; }
+project() { setting COMPOSE_PROJECT_NAME airag; }
+# Names of this installation: a second one on the same machine has others.
+previous_image() { printf 'airag-previous:%s' "$(project)"; }
+new_image() { printf 'airag-new:%s' "$(project)"; }
+sandbox_on() { [[ $(setting AIRAG_SANDBOX_BACKEND disabled) == broker ]]; }
+
+compose() {
+    local extra=()
+    sandbox_on && extra=(--profile sandbox)
+    "${OWN_SESSION[@]}" docker compose "${extra[@]}" "$@"
+}
+need_env() {
+    [[ -e $ENV_FILE ]] || die "there is no $HERE/.env yet. Run: ./airagctl init"
+    check_env_file
+}
+need_docker() {
+    command -v docker >/dev/null || die "docker is not installed. On Debian: https://docs.docker.com/engine/install/debian/"
+    docker info >/dev/null 2>&1 || die "the Docker daemon does not answer. Is it running (systemctl status docker), and may this user use it (group docker)?"
+    # Compose finds containers by the name of the project. In a second checkout with the same name it would replace those of the first.
+    local id at
+    id=$(container) || die "compose.yaml and .env: $(compose_problem && printf 'docker compose ps does not work. Try it yourself in %s' "$HERE")"
+    [[ -n $id ]] || return 0
+    at=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$id" 2>/dev/null) || return 0
+    if [[ -n $at && ! $at -ef $HERE && -e $at/compose.yaml ]]; then  # -ef: the same directory, perhaps through a link
+        die "the containers of the project \"$(project)\" belong to the installation in $at. For a second installation set COMPOSE_PROJECT_NAME, AIRAG_IMAGE and other ports in $HERE/.env"
+    fi
+}
+# While Docker removes one container of the project, such as that of a command that was killed a moment ago, it may answer
+# "No such container" to this question about all of them. So it is asked again.
+container() {
+    local ids wait
+    for wait in 0.2 0.5 1 ''; do
+        if ids=$(compose ps --all --quiet app 2>/dev/null); then printf '%s' "${ids%%$'\n'*}"; return; fi
+        [[ -z $wait ]] || sleep "$wait"
+    done
+    return 1
+}
+running() { local id; id=$(container) && [[ -n $id && $(docker inspect -f '{{.State.Running}}' "$id" 2>/dev/null) == true ]]; }
+have_image() { docker image inspect "$1" >/dev/null 2>&1; }
+need_image() { have_image "$(image)" || die "the image $(image) is not there yet. Run: ./airagctl build"; }
+# Versions before 0.1.0rc7 have fewer commands. The way out of them is an upgrade; what one needs before that is possible.
+of_old_version() { [[ $(docker image inspect -f '{{index .Config.Labels "airag.airagctl"}}' "$(image)" 2>/dev/null) != 1 ]]; }
+need_command() {
+    need_env; need_docker; need_image
+    ! of_old_version || die "the version in use (image $(image)) is older than this script and cannot do this. It can after: ./airagctl upgrade. Until then: backup, verify, restore NAME, start, stop, status, logs"
+}
+
+# One command of the application, on the data of this installation: in the running container, or in a new one.
+airag() {
+    if running; then compose exec -T app airag "$@"; else airag_alone "$@"; fi
+}
+# The same in a new container even while the server runs, for another image than the running one.
+airag_alone() { compose --progress quiet run --rm --no-deps -T app "$@"; }
+
+port() { setting AIRAG_UI_PORT 8080; }
+healthy() (
+    # Without curl, which a minimal system does not have. In a subshell: Docker accepts a connection before the application
+    # listens and then drops it, and writing to it would end this script with SIGPIPE.
+    trap '' PIPE
+    { exec 9<>"/dev/tcp/127.0.0.1/$(port)"; } 2>/dev/null || exit 1
+    printf 'GET /healthz HTTP/1.0\r\nHost: localhost\r\n\r\n' 2>/dev/null >&9 || exit 1
+    { IFS= read -r -t 5 line <&9; } 2>/dev/null || exit 1
+    [[ $line == *" 200 "* ]]
+)
+wait_healthy() {
+    local limit=${1:-120} begin=$SECONDS id first="" n
+    while ! healthy; do
+        id=$(container) || id=''
+        # A container that Docker starts again and again does not become healthy. Older restarts do not count.
+        n=$([[ -z $id ]] || docker inspect -f '{{.RestartCount}}' "$id" 2>/dev/null) || n=0
+        first=${first:-$n}
+        if (( ${n:-0} - ${first:-0} > 2 )); then
+            note "the application stops again right after it starts:"
+            compose logs --no-log-prefix --tail 5 app >&2 || true
+            return 1
+        fi
+        if ((SECONDS - begin >= limit)); then
+            note "no answer on 127.0.0.1:$(port) after $limit seconds. The last lines of the log:"
+            compose logs --no-log-prefix --tail 5 app >&2 || true
+            return 1
+        fi
+        sleep 1
+    done
+    say "healthy after $((SECONDS - begin)) s: http://127.0.0.1:$(port)"
+}
+
+# -- preflight -------------------------------------------------------------------------------------------------------
+FAILED=0
+ok() { say "ok    $*"; }
+warn() { say "warn  $*"; }
+fail() { say "fail  $*"; FAILED=1; }
+kb_total() { awk '/^MemTotal:/ {print $2}' /proc/meminfo; }
+version_at_least() { [[ $(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n 1) == "$2" ]]; }
+port_free() { ! { exec 8<>"/dev/tcp/127.0.0.1/$1"; } 2>/dev/null || { exec 8>&-; return 1; }; }
+to_mb() {
+    # "6g", "512m", "2048k" or bytes, as Docker reads them
+    local v=${1,,}; v=${v%b}
+    case $v in
+        *g) awk -v n="${v%g}" 'BEGIN {printf "%d", n * 1024}' ;;
+        *m) awk -v n="${v%m}" 'BEGIN {printf "%d", n}' ;;
+        *k) awk -v n="${v%k}" 'BEGIN {printf "%d", n / 1024}' ;;
+        *) awk -v n="${v:-0}" 'BEGIN {printf "%d", n / 1048576}' ;;
+    esac
+}
+
+check_machine() {
+    local arch cores mb
+    arch=$(uname -m) cores=$(nproc) mb=$(($(kb_total) / 1024))
+    case $arch in
+        x86_64)
+            if grep -qw sse4_2 /proc/cpuinfo && grep -qw popcnt /proc/cpuinfo; then
+                ok "processor: $arch, $cores core(s)$(grep -qw avx2 /proc/cpuinfo || printf ', without AVX2 (not needed)')"
+            else
+                fail "processor: $arch without SSE4.2. NumPy needs x86-64-v2, which processors have since about 2009"
+            fi ;;
+        aarch64 | arm64) ok "processor: $arch, $cores core(s)" ;;
+        *) fail "processor: $arch is not supported; the images exist for x86-64 and 64-bit ARM" ;;
+    esac
+    if ((mb < 1700)); then fail "memory: $mb MB; at least 2 GB are needed"
+    elif ((mb < 3500)); then warn "memory: $mb MB: use the minimal profile without the sandbox"
+    else ok "memory: $mb MB"; fi
+    # A laptop used as a server
+    local b lid
+    for b in /sys/class/power_supply/BAT*; do
+        [[ -e $b ]] || break
+        lid=$(cat /etc/systemd/logind.conf /etc/systemd/logind.conf.d/*.conf 2>/dev/null | grep -E '^HandleLidSwitch(ExternalPower)?=ignore' || true)
+        [[ -n $lid ]] || warn "laptop: closing the lid suspends it. To prevent that, set HandleLidSwitch=ignore in /etc/systemd/logind.conf"
+        break
+    done
+    if command -v timedatectl >/dev/null && [[ $(timedatectl show -p NTPSynchronized --value 2>/dev/null) == no ]]; then
+        warn "clock: it is not synchronised (timedatectl)"
+    fi
+}
+
+check_docker() {
+    if ! command -v docker >/dev/null; then
+        fail "docker: not installed. On Debian: https://docs.docker.com/engine/install/debian/"
+        return 1
+    fi
+    local server
+    if ! server=$(docker version -f '{{.Server.Version}}' 2>/dev/null) || [[ -z $server ]]; then
+        if [[ -S /var/run/docker.sock && ! -w /var/run/docker.sock ]]; then
+            fail "docker: this user may not use it. Add the user to the group docker (this gives rights like root's) and sign in again"
+        else
+            fail "docker: the daemon does not answer (systemctl status docker)"
+        fi
+        return 1
+    fi
+    if version_at_least "$server" 24.0; then ok "docker: $server"; else fail "docker: $server is too old; 24.0 or newer is needed"; fi
+    local plugin
+    if plugin=$(docker compose version --short 2>/dev/null); then
+        if version_at_least "${plugin#v}" 2.24.0; then ok "docker compose: $plugin"
+        else fail "docker compose: $plugin is too old; 2.24 or newer is needed"; fi
+    else
+        fail "docker compose: the plugin is missing (package docker-compose-plugin, in Debian's own repository docker-compose)"
+    fi
+    if docker buildx version >/dev/null 2>&1; then ok "docker buildx: present"
+    else fail "docker buildx: the plugin is missing, and the image cannot be built without it (package docker-buildx-plugin, in Debian's own repository docker-buildx)"; fi
+    if command -v systemctl >/dev/null && [[ -d /run/systemd/system ]] && ! systemctl is-enabled --quiet docker 2>/dev/null; then
+        warn "docker: it does not start with the machine, so the application does not either (systemctl enable docker)"
+    fi
+}
+
+check_configuration() {
+    if [[ ! -f $ENV_FILE ]]; then warn "configuration: no .env yet; ./airagctl init makes one"; return; fi
+    check_env_file
+    local mode data owner fs free cpus limit p name
+    mode=$(stat -c %a "$ENV_FILE")
+    if (( 8#$mode & 8#077 )); then warn "configuration: .env can be read by other users (mode $mode). chmod 600 .env"; else ok "configuration: .env is private"; fi
+    data=$(data_dir)
+    if [[ -z $data ]]; then fail "data directory: AIRAG_HOST_DATA_DIR is not set in .env"
+    elif [[ $data != /* ]]; then fail "data directory: AIRAG_HOST_DATA_DIR has to be an absolute path: $data"
+    elif [[ ! -d $data ]]; then fail "data directory: $data does not exist. $(how_to_make "$data")"
+    else
+        owner=$(stat -c %u "$data")
+        if [[ $owner != "$(app_uid)" ]]; then
+            fail "data directory: $data belongs to user $owner, but the application runs as $(app_uid). Set AIRAG_UID and AIRAG_GID in .env, or: sudo chown -R $(app_uid):$(app_gid) $data"
+        else ok "data directory: $data, user $owner"; fi
+        fs=$(stat -f -c %T "$data")
+        case $fs in
+            nfs* | smb* | cifs | fuseblk | msdos | v9fs) fail "data directory: $data is on $fs; use a local ext4, xfs or btrfs file system" ;;
+        esac
+        free=$(($(df -Pk "$data" | awk 'NR==2 {print $4}') / 1024))
+        if ((free < 1024)); then fail "disk: $free MB free for data; at least 1 GB is needed"
+        elif ((free < 5120)); then warn "disk: $free MB free for data; backups and upgrades need about twice the size of the data"
+        else ok "disk: $((free / 1024)) GB free for data"; fi
+    fi
+    [[ $(app_uid) =~ ^[1-9][0-9]*$ && $(app_gid) =~ ^[1-9][0-9]*$ ]] || fail "user: AIRAG_UID and AIRAG_GID have to be numbers other than 0"
+    limit=$(to_mb "$(setting AIRAG_MEM_LIMIT 6g)")
+    if ((limit * 1024 > $(kb_total))); then warn "memory limit: $limit MB is more than this machine has"
+    elif ((limit > 0 && limit < 1024)); then warn "memory limit: $limit MB is little; 1 GB or more is advised"
+    else ok "memory limit: $limit MB (0 = none)"; fi
+    cpus=$(setting AIRAG_CPUS 0)
+    if awk -v c="$cpus" -v n="$(nproc)" 'BEGIN {exit !(c + 0 > n + 0)}'; then
+        fail "processor limit: AIRAG_CPUS=$cpus, but there are only $(nproc). Docker would refuse to start the application"
+    fi
+    if ! running; then
+        for name in AIRAG_UI_PORT:8080 AIRAG_WORKER_PORT:8081; do
+            p=$(setting "${name%:*}" "${name#*:}")
+            port_free "$p" || fail "port: $p is in use by another program; choose another ${name%:*} in .env"
+        done
+    fi
+    if sandbox_on; then
+        [[ $(setting AIRAG_SANDBOX_BROKER_TOKEN | wc -c) -ge 32 ]] || fail "sandbox: AIRAG_SANDBOX_BROKER_TOKEN is missing or shorter than 32 characters"
+        [[ $(setting DOCKER_GID 65534) == "$(stat -c %g /var/run/docker.sock 2>/dev/null)" ]] \
+            || fail "sandbox: DOCKER_GID in .env is not the group of /var/run/docker.sock ($(stat -c %g /var/run/docker.sock 2>/dev/null || printf 'no such file'))"
+    fi
+    if name=$(compose_problem); then ok "compose.yaml fits .env"; else fail "compose.yaml and .env: $name"; fi
+}
+# Compose quotes the line that it does not understand, and that may be the one with a key.
+compose_problem() {
+    local text
+    text=$(compose config -q 2>&1) && return 0
+    if [[ $text == *"required variable"* ]]; then printf '%s' "${text:0:300}"
+    else printf 'they do not fit together (%s). To see the reason, which may show secrets of .env: docker compose config -q' "$(grep -oE 'line [0-9]+' <<<"$text" | head -n 1 || printf 'no line is given')"; fi
+    return 1
+}
+
+cmd_preflight() {
+    check_machine
+    local docker=1
+    check_docker || docker=0
+    if ((docker)); then
+        check_configuration
+        if [[ -f $ENV_FILE ]] && have_image "$(image)" && ((!FAILED)); then
+            if of_old_version; then ok "image: an older version, which has no checks of its own; ./airagctl upgrade replaces it"
+            else
+                say "-- inside the container"
+                airag preflight || FAILED=1
+            fi
+        fi
+    fi
+    if ((FAILED)); then note "Not ready: see the lines with \"fail\"."; return 1; fi
+    if [[ -f $ENV_FILE ]]; then say "Ready."; else say "This machine is suitable. Next: ./airagctl init"; fi
+}
+
+# -- installation ----------------------------------------------------------------------------------------------------
+how_to_make() { printf 'Create it with: sudo install -d -o %s -g %s -m 700 %q' "$(app_uid)" "$(app_gid)" "$1"; }
+
+cmd_init() {
+    local profile=standard data='' uid='' gid='' sandbox=0 ui='' worker='' mem='' cpus=''
+    while (($#)); do
+        case $1 in
+            --profile) profile=${2-}; shift ;;
+            --data-dir) data=${2-}; shift ;;
+            --uid) uid=${2-}; shift ;;
+            --gid) gid=${2-}; shift ;;
+            --ui-port) ui=${2-}; shift ;;
+            --worker-port) worker=${2-}; shift ;;
+            --memory) mem=${2-}; shift ;;
+            --cpus) cpus=${2-}; shift ;;
+            --sandbox) sandbox=1 ;;
+            *) usage_error "init: unknown option $1" ;;
+        esac
+        shift || usage_error "init: a value is missing"
+    done
+    if [[ -e $ENV_FILE ]]; then
+        say ".env exists and stays as it is; edit it to change a setting."
+        make_data_dir "$(data_dir)"
+        return
+    fi
+    # The person who runs this, also through sudo; never root.
+    [[ -n $uid ]] || { uid=${SUDO_UID:-$(id -u)}; gid=${gid:-${SUDO_GID:-$(id -g)}}; }
+    [[ $uid != 0 ]] || { uid=1000; gid=1000; }
+    gid=${gid:-$uid}
+    [[ $uid =~ ^[1-9][0-9]*$ && $gid =~ ^[1-9][0-9]*$ ]] || usage_error "init: --uid and --gid have to be numbers other than 0"
+    local mb=$(($(kb_total) / 1024)) cores cache
+    cores=$(nproc)
+    case $profile in
+        minimal) mem=${mem:-$((mb - 768 < 2048 ? mb - 768 : 2048))m} cpus=${cpus:-$((cores < 2 ? cores : 2))} cache=64 ;;
+        standard) mem=${mem:-$((mb * 3 / 5 < 6144 ? mb * 3 / 5 : 6144))m} cpus=${cpus:-$((cores < 2 ? 1 : cores < 5 ? cores - 1 : 4))} cache=256 ;;
+        expanded) mem=${mem:-$((mb * 3 / 4))m} cpus=${cpus:-0} cache=1024 ;;
+        *) usage_error "init: --profile is minimal, standard or expanded" ;;
+    esac
+    if ((sandbox)) && [[ $profile == minimal ]]; then
+        usage_error "init: the minimal profile has no sandbox: a command in it may use 2 GB in addition to the application. Use --profile standard"
+    fi
+    data=${data:-/srv/airag-data}
+    data=$(from_caller "$data")
+    [[ $data != *[[:space:]\"\'\$\\#]* ]] || usage_error "init: the data directory may not contain spaces, quotes, \$, # or backslashes"
+    ((DRY)) && { say "would write $HERE/.env: profile $profile, data in $data, user $uid:$gid, memory $mem, processors $cpus"; make_data_dir "$data" "$uid" "$gid"; return; }
+    local tmp
+    tmp=$(mktemp .env.XXXXXX)  # mode 600; in this directory, so that it can take its place in one step
+    UNFINISHED=$HERE/$tmp
+    {
+        printf '# Made by ./airagctl init, profile %s. Keep it private. Every setting: .env.example and docs/rc7/DEPLOYMENT_GUIDE.md\n' "$profile"
+        printf '\n# Data on this machine, and the user that owns it and runs the application\n'
+        printf 'AIRAG_HOST_DATA_DIR=%s\nAIRAG_UID=%s\nAIRAG_GID=%s\n' "$data" "$uid" "$gid"
+        printf '\n# Ports on 127.0.0.1 of this machine\nAIRAG_UI_PORT=%s\nAIRAG_WORKER_PORT=%s\n' "${ui:-8080}" "${worker:-8081}"
+        printf '\n# Limits of the application; 0 = none\nAIRAG_MEM_LIMIT=%s\nAIRAG_CPUS=%s\n' "$mem" "$cpus"
+        printf 'AIRAG_RETRIEVAL__VECTOR_CACHE_MB=%s\n' "$cache"
+        if ((sandbox)); then
+            printf '\n# Sandbox for generated code: read docs/SECURITY_MODEL.md. The broker has rights like root on this machine.\n'
+            printf 'AIRAG_SANDBOX_BACKEND=broker\nAIRAG_SANDBOX_BROKER_TOKEN=%s\n' "$(head -c 36 /dev/urandom | base64 -w0 | tr '+/' '-_')"
+            printf 'DOCKER_GID=%s\n' "$(stat -c %g /var/run/docker.sock 2>/dev/null || printf 65534)"
+            printf 'AIRAG_SANDBOX__MAX_MEMORY_MB=%s\n' "$((mb / 4 > 2048 ? mb / 4 : 2048))"
+        fi
+        printf '\nAIRAG_LOG_LEVEL=INFO\n'
+    } >"$tmp"
+    ((EUID != 0)) || chown "$uid:$gid" "$tmp"  # whoever ran this through sudo has to be able to read it
+    ln "$tmp" "$ENV_FILE" 2>/dev/null || { [[ -e $ENV_FILE ]] && die ".env was made by someone else meanwhile"; mv -n "$tmp" "$ENV_FILE"; }
+    rm -f "$tmp"
+    say "wrote $HERE/.env: profile $profile, user $uid:$gid, memory $mem, processors $cpus$( ((sandbox)) && printf ', with sandbox')"
+    make_data_dir "$data" "$uid" "$gid"
+    say "Next: ./airagctl build, ./airagctl create-admin NAME, ./airagctl start"
+}
+
+make_data_dir() {
+    local dir=$1 uid=${2:-$(app_uid)} gid=${3:-$(app_gid)}
+    [[ -n $dir ]] || die "AIRAG_HOST_DATA_DIR is not set in .env"
+    if [[ -d $dir ]]; then
+        if [[ $(stat -c %u "$dir") == "$uid" ]]; then say "the data directory $dir exists"
+        else note "the data directory $dir belongs to user $(stat -c %u "$dir"), not to $uid. If it is the right one: sudo chown -R $uid:$gid $dir"; fi
+        return
+    fi
+    if ((DRY)); then say "would create $dir for user $uid:$gid"; return; fi
+    local parent
+    parent=$(dirname "$dir")
+    if ((EUID == 0)); then install -d -o "$uid" -g "$gid" -m 700 "$dir" && say "created $dir"
+    elif [[ $(id -u) == "$uid" && -w $parent ]]; then install -d -m 700 "$dir" && say "created $dir"
+    else note "The data directory is missing and this user cannot create it. Run: sudo install -d -o $uid -g $gid -m 700 $dir"; fi
+}
+
+cmd_build() {
+    need_env; need_docker
+    local extra=()
+    # A network that inspects TLS needs its own certificate; see Dockerfile.
+    local ca app=${1:-$(image)} sandbox=${2:-$SANDBOX_IMAGE} id
+    ca=$(setting AIRAG_BUILD_CA)
+    [[ -z $ca ]] || extra+=(--secret "id=extra_ca,src=$ca")
+    [[ -n ${AIRAG_BUILD_ARGS-} ]] && read -r -a more <<<"$AIRAG_BUILD_ARGS" && extra+=("${more[@]}")
+    run docker build "${extra[@]}" -t "$app" .
+    if sandbox_on; then run docker build "${extra[@]}" -t "$sandbox" sandbox; fi
+    id=$(container) || id=''
+    if (($# == 0 && !DRY)) && [[ -n $id && $(docker inspect -f '{{.Image}}' "$id") != "$(image_id "$app")" ]]; then
+        say "The application still runs the version before. Go on with ./airagctl upgrade, which makes a backup and can be undone."
+    fi
+}
+
+cmd_create_admin() {
+    [[ $# == 1 && -n $1 ]] || usage_error "create-admin NAME"
+    need_env; need_docker; need_image
+    if ((DRY)); then say "would ask for a password and create the administrator $1"; return; fi
+    local first second
+    if [[ -t 0 ]]; then
+        read -r -s -p "Password for $1: " first; echo
+        read -r -s -p "Again: " second; echo
+        [[ $first == "$second" ]] || die "the passwords differ"
+    else
+        IFS= read -r first || [[ -n $first ]] || die "no password on standard input"
+    fi
+    airag user create --admin "$1" --password-stdin <<<"$first"
+}
+
+# -- operation -------------------------------------------------------------------------------------------------------
+# Little space is no reason to stay away: what takes it may be something to look at in the application before it is deleted.
+must_fit() {
+    FAILED=0
+    check_configuration >"$TMPDIR_OWN/check" || true
+    sed -n 's/^fail  disk:/warn  disk:/p' "$TMPDIR_OWN/check" >&2
+    if grep '^fail' "$TMPDIR_OWN/check" | grep -v '^fail  disk:' >&2; then die "$1"; fi
+}
+cmd_start() {
+    need_env; need_docker; need_image
+    must_fit "not started"
+    if sandbox_on; then
+        have_image "$SANDBOX_IMAGE" || die "the sandbox is on, but the image $SANDBOX_IMAGE is missing. Run: ./airagctl build"
+        run in_container 'mkdir -p -m 700 /data/workspaces'  # the broker mounts it, so it has to exist before the first start
+    fi
+    run compose up --detach --no-build --remove-orphans
+    ((DRY)) && return
+    wait_healthy 180
+    ! half_done || printf 'done=%s\n' "$(date -u +%FT%TZ)" >>"$RECORD/upgrade"  # the start has finished an interrupted upgrade
+}
+cmd_stop() { need_env; need_docker; run compose stop; }
+cmd_restart() { need_env; need_docker; need_image; must_fit "nothing was changed"; cmd_stop; cmd_start; }
+cmd_status() {
+    need_env; need_docker
+    compose ps --all --format 'table {{.Service}}\t{{.Status}}\t{{.Ports}}'
+    if healthy; then say "health: ok"; else say "health: no answer on 127.0.0.1:$(port)"; fi
+    need_image
+    airag status
+}
+cmd_health() { if healthy; then say "ok"; else say "no answer on 127.0.0.1:$(port)"; return 1; fi; }
+cmd_logs() { need_env; need_docker; compose logs --no-log-prefix "${@:---tail=100}" app; }
+cmd_check_config() {
+    need_env; need_docker; need_image
+    local problem
+    problem=$(compose_problem) || die "$problem"
+    airag_alone check-config
+}
+
+cmd_diagnostics() {
+    need_command
+    local out=${1-} report=$TMPDIR_OWN/diagnostics name others=0
+    [[ -z $out ]] || out=$(from_caller "$out")
+    local system=unknown
+    # shellcheck source=/dev/null
+    [[ -r /etc/os-release ]] && system=$(. /etc/os-release && printf '%s' "${PRETTY_NAME-}")
+    {
+        printf '{"machine": {"system": "%s", "kernel": "%s", "arch": "%s", "cores": %s, "memory_mb": %s, "docker": "%s", "compose": "%s", "revision": "%s"},\n' \
+            "${system//[\"\\]/}" "$(uname -r)" "$(uname -m)" "$(nproc)" "$(($(kb_total) / 1024))" \
+            "$(docker version -f '{{.Server.Version}}')" "$(docker compose version --short)" "$(git rev-parse --short HEAD 2>/dev/null || printf unknown)"
+        printf '"containers": ['
+        name=
+        while read -r line; do printf '%s"%s"' "$name" "${line//\"/}"; name=', '; done < <(compose ps --all --format '{{.Service}} {{.State}} {{.Health}}')
+        printf '],\n"settings_in_env_file": ['
+        name=
+        # A name that the example does not have was chosen here, for a key for instance, and may say whose it is.
+        while read -r line; do
+            if grep -qw -- "$line" .env.example 2>/dev/null; then printf '%s"%s"' "$name" "$line"; name=', '; else others=$((others + 1)); fi
+        done < <(sed -nE 's/^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*=.*/\2/p' "$ENV_FILE" | sort -u)
+        printf '],\n"other_settings_in_env_file": %s,\n"application": ' "$others"
+        compose logs --no-log-prefix --tail 2000 app 2>/dev/null | airag diagnostics --log -
+        printf '}\n'
+    } >"$report"
+    if [[ -n $out ]] && ((!DRY)); then
+        [[ ! -e $out ]] || die "$out exists already"
+        (umask 077 && cat "$report" >"$out")
+        say "wrote $out. It has no names, texts, addresses or credentials in it; read it before you pass it on all the same."
+    else cat "$report"; fi
+}
+
+# -- backups ---------------------------------------------------------------------------------------------------------
+cmd_backup() {
+    need_env; need_docker; need_image
+    # With low priority: a person who waits for an answer comes first.
+    if ((!DRY)) && running; then compose exec -T app nice -n 10 airag backup create "$@"; else run airag backup create "$@"; fi
+}
+cmd_backups() { need_command; airag backup list; }
+cmd_verify() {
+    [[ $# == 1 && $1 != */* ]] || usage_error "verify NAME, a name from ./airagctl backups"
+    need_env; need_docker; need_image
+    airag backup verify "/data/backups/$1"
+}
+cmd_prune() {
+    local what="backup(s)" more=()
+    [[ ${2-} != --before-upgrade ]] || { more=(--before-upgrade); what="backup(s) from before upgrades"; set -- "$1"; }
+    [[ $# == 1 && $1 =~ ^[1-9][0-9]*$ ]] || usage_error "prune N [--before-upgrade], the number of backups to keep"
+    need_command
+    ((DRY)) && more+=(--dry-run)
+    ((DRY)) || confirm "Delete all but the newest $1 $what?"
+    airag backup prune --keep "$1" "${more[@]}"
+}
+# Files of the application belong to its user, so archives go in and out through the container.
+in_container() { compose --progress quiet run --rm --no-deps -T --entrypoint sh app -euc "$@"; }
+cmd_export_backup() {
+    [[ $# == 2 ]] || usage_error "export-backup NAME FILE"
+    [[ $1 != */* ]] || usage_error "export-backup takes a name from ./airagctl backups"
+    need_env; need_docker; need_image
+    local to want have
+    to=$(from_caller "$2")
+    [[ -d $to ]] && to=${to%/}/$1
+    [[ ! -e $to ]] || die "$to exists already"
+    if ((DRY)); then say "would copy backup $1 to $to"; return; fi
+    # shellcheck disable=SC2016  # the shell in the container reads $1
+    want=$(in_container 'cd /data/backups && exec sha256sum "./$1"' sh "$1") || die "there is no backup $1"
+    # shellcheck disable=SC2016
+    (umask 077 && in_container 'exec cat "/data/backups/$1"' sh "$1" >"$to.part") || { rm -f "$to.part"; die "it was not copied"; }
+    sync "$to.part"  # it may be on a disk that is pulled out next
+    have=$(sha256sum <"$to.part")
+    [[ ${have%% *} == "${want%% *}" ]] || { rm -f "$to.part"; die "the copy differs from the backup; is $(dirname "$to") damaged or full?"; }
+    mv -n "$to.part" "$to"
+    say "copied to $to"
+    say "sha256 ${want%% *}"
+}
+IMPORTED=
+cmd_import_backup() {
+    [[ $# == 1 ]] || usage_error "import-backup FILE"
+    local file name said
+    file=$(from_caller "$1") name=$(basename "$1")
+    [[ -f $file && -r $file ]] || die "$file is not a file that this user can read"
+    need_command
+    if ((DRY)); then say "would copy $file to $(data_dir)/backups and verify it"; return; fi
+    said=$(airag_alone backup import "$name" <"$file") || die "it was not imported"
+    say "$said"
+    IMPORTED=${said##*: }  # another name, if there is another backup with this one
+}
+cmd_unpack() {
+    [[ $# == 2 && $1 != */* ]] || usage_error "unpack NAME DIR, an empty directory on this machine"
+    local dir
+    dir=$(from_caller "$2")
+    need_env; need_docker; need_image
+    [[ -d $dir && -z $(ls -A "$dir") ]] || die "$dir has to be an empty directory. $(how_to_make "$dir")"
+    [[ $(stat -c %u "$dir") == "$(app_uid)" ]] || die "$dir belongs to user $(stat -c %u "$dir"), but the application runs as $(app_uid)"
+    run compose --progress quiet run --rm --no-deps -T --volume "$dir:/restore" app backup restore "/data/backups/$1" --target-dir /restore
+    ((DRY)) || say "The files of a project are in $dir/workspaces/<its id, as in the address of the page>; uploads are in $dir/uploads. Delete $dir when you have what you need."
+}
+cmd_restore() {
+    [[ $# == 1 ]] || usage_error "restore NAME|FILE"
+    local name=$1 file checked files="" args=(--force)
+    file=$(from_caller "$1")
+    need_env; need_docker; need_image
+    if [[ $1 == */* || -f $file ]]; then
+        cmd_import_backup "$1"  # also if there is one with this name: it may be another one
+        if ((DRY)); then say "would then replace the data by it. To check it without touching the data: ./airagctl import-backup $1"; return; fi
+        name=$IMPORTED
+    fi
+    ! of_old_version || args+=(--target-dir /data)
+    if ((DRY)); then airag_alone backup restore "/data/backups/$name" "${args[@]}" --dry-run; return; fi
+    # Everything that can be checked while the application still runs
+    if of_old_version; then airag_alone backup verify "/data/backups/$name" >/dev/null
+    else
+        checked=$(airag_alone backup restore "/data/backups/$name" "${args[@]}" --dry-run)
+        [[ $checked != *'"includes_workspaces": false'* ]] || files=" This backup has no files of projects; the present ones stay as they are."
+    fi
+    confirm "Replace the data in $(data_dir) by $name? What is there now is moved aside, not deleted. Accounts, passwords and permissions of providers become those of the backup too.$files"
+    exchange_data "the restore" "/data/backups/$name" "${args[@]}"
+}
+cmd_undo_restore() {
+    [[ $# -le 1 ]] || usage_error "undo-restore [pre-restore-...]"
+    need_command
+    if ((DRY)); then airag_alone backup undo-restore "$@" --dry-run; return; fi
+    airag_alone backup undo-restore "$@" --dry-run
+    confirm "Exchange the data in $(data_dir) with this? What is there now is moved aside, not deleted."
+    exchange_data "undoing a restore" "$@"
+}
+exchange_data() {
+    local what=$1 was=0 verb=restore
+    shift
+    [[ $what == "the restore" ]] || verb=undo-restore
+    running && was=1
+    keep_going
+    STEP="$what was under way; ./airagctl start completes it, or starts with the data as it was"
+    ((was)) && compose stop
+    if ! airag_alone backup "$verb" "$@"; then
+        ((was)) && { note "It failed, and the data is as it was; starting the application again."; compose up --detach --no-build; }
+        return 1
+    fi
+    if ((was)); then compose up --detach --no-build; wait_healthy 180; else say "Start the application with ./airagctl start"; fi
+}
+
+# -- upgrades --------------------------------------------------------------------------------------------------------
+json_number() { sed -nE "s/^ *\"$1\": ([0-9]+),?$/\1/p" | head -n 1; }
+record() { sed -nE "s/^$1=(.*)$/\1/p" "$RECORD/upgrade" 2>/dev/null | tail -n 1; }
+image_id() { docker image inspect -f '{{.Id}}' "$1" 2>/dev/null; }
+# An upgrade that was killed after the images had been exchanged: the image under the usual name is the new one already.
+half_done() { [[ -n $(record new) && -z $(record "done") && -z $(record undone) && $(image_id "$(image)") == "$(record new)" ]]; }
+
+cmd_upgrade() {
+    local build=1 back=1 img before='' after='' now='' old='' point='' report
+    while (($#)); do
+        case $1 in
+            --no-build) build=0 ;;
+            --no-rollback) back=0 ;;
+            *) usage_error "upgrade: unknown option $1" ;;
+        esac
+        shift
+    done
+    need_env; need_docker
+    img=$(image)
+    FAILED=0
+    check_machine >"$TMPDIR_OWN/check"; check_configuration >>"$TMPDIR_OWN/check"
+    if ((FAILED)); then grep '^fail' "$TMPDIR_OWN/check" >&2; die "nothing was changed"; fi
+    # The version in use is the one of the container. The name of the image may already mean another one, after a build.
+    old=$(container) || die "docker compose ps does not work. Try it yourself in $HERE. Nothing was changed"
+    [[ -z $old ]] || old=$(docker inspect -f '{{.Image}}' "$old")
+    [[ -n $old ]] && have_image "$old" || old=$(image_id "$img") || true
+    [[ -n $old ]] || die "there is no image of a present version. For a first installation: ./airagctl build"
+    if ((DRY)); then
+        say "would keep the present image as $(previous_image)"
+        ((build)) && say "would build the new image from $HERE"
+        say "would try the upgrade on a copy of the database, stop the application, make a verified backup, upgrade, start, and check its health"
+        ((back)) && say "would return to the present version if the new one does not become healthy"
+        if of_old_version; then say "the present version has no check of its own; the new one tries the upgrade on a copy"
+        else say "the present version finds:"; airag upgrade --dry-run || true; fi
+        return
+    fi
+    mkdir -p "$RECORD"
+    local new=${AIRAG_NEW_IMAGE:-$(new_image)}
+    ((build)) || have_image "$new" || die "--no-build needs the new image under the name $(new_image), or its name in AIRAG_NEW_IMAGE"
+    if ((build)); then
+        say "== building the new version"
+        cmd_build "$new" "airag-sandbox-new:$(project)"
+    fi
+    if [[ $old == "$(image_id "$new")" ]] && ! half_done; then
+        say "The version in use is this one already. Nothing was changed."
+        return
+    fi
+    keep_going
+    say "== trying the upgrade on a copy"
+    report=$(AIRAG_IMAGE=$new airag_alone upgrade --dry-run) || die "the new version cannot use this data; nothing was changed"
+    AIRAG_IMAGE=$new airag_alone check-config || die "the new version does not accept the configuration; nothing was changed"
+    now=$(json_number schema <<<"$report") after=$(json_number newest <<<"$report")
+    say "   database schema: $now, needed: $after"
+    if half_done; then
+        say "== an upgrade was interrupted on $(record at); going on with it"
+        old=$(record old) before=$(record schema_before)
+    else before=$now; fi
+    STEP="the version was being exchanged. To go on: ./airagctl upgrade; to return: ./airagctl rollback; what was said is in $HERE/$RECORD/last.log"
+    say "== stopping the present version"
+    compose stop
+    # Written down first, so that the way back is known if this script is killed at the next line.
+    printf 'at=%s\nimage=%s\nold=%s\nnew=%s\nschema_before=%s\nschema_after=%s\n' \
+        "$(date -u +%FT%TZ)" "$img" "$old" "$(image_id "$new")" "$before" "$after" >"$RECORD/upgrade.tmp"
+    mv "$RECORD/upgrade.tmp" "$RECORD/upgrade"
+    # Two names for two images: the old one stays available whatever happens next.
+    docker tag "$old" "$(previous_image)"
+    docker tag "$new" "$img"
+    if ((build)) && sandbox_on; then
+        ! have_image "$SANDBOX_IMAGE" || docker tag "$SANDBOX_IMAGE" "airag-sandbox-previous:$(project)"
+        docker tag "airag-sandbox-new:$(project)" "$SANDBOX_IMAGE"
+        docker image rm "airag-sandbox-new:$(project)" >/dev/null 2>&1 || true
+    fi
+    say "== backup and upgrade"
+    local good=1
+    # Always a backup, also when the database stays as it is: the way back must exist before the new version writes. If the schema
+    # changes, `airag upgrade` makes it; if that has happened already, before an interruption, one of now would not be a way back.
+    if [[ $before == "$after" ]]; then
+        airag_alone backup create --before-upgrade || good=0
+    fi
+    ((good)) && { airag_alone upgrade || good=0; }
+    if ((good)); then
+        # Only for the message and as a short cut: a rollback finds the backup itself.
+        point=$(airag_alone backup list | sed -nE 's/^(airag-before-upgrade-[^[:space:]]+).*/\1/p' | sed -n 1p) || true
+        printf 'backup=%s\n' "$point" >>"$RECORD/upgrade"
+        say "== starting the new version"
+        compose up --detach --no-build --remove-orphans && wait_healthy 180 || good=0
+    fi
+    if ((!good)); then
+        if ((back)); then
+            note "The new version did not come up. Returning to the previous one."
+            YES=1 rollback_now
+            die "the upgrade was undone; the previous version runs again. Its log and the one above say why"
+        fi
+        die "the new version did not come up. To return to the previous one: ./airagctl rollback"
+    fi
+    printf 'done=%s\n' "$(date -u +%FT%TZ)" >>"$RECORD/upgrade"
+    [[ $new != "$(new_image)" ]] || docker image rm "$new" >/dev/null 2>&1 || true
+    say "Upgraded. The state before it is in the backup $point; to return: ./airagctl rollback"
+}
+
+rollback_now() {
+    local img before now point old new
+    img=$(record image)
+    before=$(record schema_before) point=$(record backup) old=$(record old) new=$(record new)
+    [[ $img == "$(image)" ]] || die "the upgrade was made with AIRAG_IMAGE=$img, and .env has $(image) now. Set it back first; nothing was changed"
+    have_image "$old" || die "the image of the version before is not there any more ($old). See docs/rc7/UPGRADE_AND_ROLLBACK.md; nothing was changed"
+    have_image "$new" || die "the image of the version after the upgrade is not there any more, and only it can read the state of the database. Nothing was changed"
+    docker tag "$old" "$(previous_image)"
+    # The newer version knows both schemas. It is asked by its own name: after an interrupted attempt the usual one means the older one.
+    docker tag "$new" "airag-undone:$(project)"
+    compose stop
+    now=$(AIRAG_IMAGE=airag-undone:$(project) airag_alone upgrade --dry-run | json_number schema) || true
+    [[ -n $now ]] || die "the state of the database cannot be read, so it is not known what the previous version needs. ./airagctl start starts the present version again"
+    if [[ $now != "$before" ]]; then
+        [[ -n $point ]] || point=$(airag_alone backup list | sed -nE 's/^(airag-before-upgrade-[^[:space:]]+).*/\1/p' | head -n 1)
+        [[ -n $point ]] || die "the database was upgraded and there is no backup from before; the previous version cannot use it"
+        say "the database has schema $now, the previous version needs $before: restoring $point"
+        AIRAG_IMAGE=airag-undone:$(project) airag_alone backup restore "/data/backups/$point" --force
+    else
+        say "the previous version can use the database as it is"
+    fi
+    docker tag "$old" "$img"
+    ! sandbox_on || ! have_image "airag-sandbox-previous:$(project)" || docker tag "airag-sandbox-previous:$(project)" "$SANDBOX_IMAGE"
+    compose up --detach --no-build
+    wait_healthy 180
+    [[ $(docker inspect -f '{{.Image}}' "$(container)") == "$old" ]] || die "the application runs, but not with the image of the previous version"
+    printf 'undone=%s\n' "$(date -u +%FT%TZ)" >>"$RECORD/upgrade"
+    docker image rm "airag-undone:$(project)" >/dev/null 2>&1 || true
+}
+
+cmd_rollback() {
+    need_env; need_docker
+    [[ -f $RECORD/upgrade ]] || die "there is no record of an upgrade in $HERE/$RECORD"
+    [[ -z $(record undone) ]] || die "the upgrade of $(record at) was undone already"
+    if ((DRY)); then
+        say "would stop the application and start $(previous_image) as $(record image)"
+        if [[ $(record schema_before) == "$(record schema_after)" ]]; then say "the database can stay as it is"
+        else say "would restore the backup $(record backup): work done since the upgrade is moved aside and not in the restored data"; fi
+        return
+    fi
+    if [[ $(record schema_before) == "$(record schema_after)" ]]; then confirm "Return to the version before the upgrade of $(record at)?"
+    else confirm "Return to the version before the upgrade of $(record at)? Its backup is restored, so work done since then is moved aside."; fi
+    keep_going
+    STEP="the version was being exchanged. To go on: ./airagctl rollback; what was said is in $HERE/$RECORD/last.log"
+    rollback_now
+}
+
+cmd_cleanup() {
+    need_command
+    if ((DRY)); then airag cleanup --dry-run; return; fi
+    [[ ${1-} != --previous-data ]] || confirm "Delete the data that restores have moved aside? After that no restore can be undone."
+    airag cleanup "$@"
+}
+
+cmd_uninstall() {
+    need_env; need_docker
+    confirm "Remove the containers, the network and the images of ai-rag-server? Data and .env stay."
+    run compose --profile sandbox down --remove-orphans
+    local i images
+    images=("$(image)" "$(previous_image)" "$(new_image)" "airag-undone:$(project)" "airag-sandbox-previous:$(project)" "airag-sandbox-new:$(project)")
+    sandbox_on && images+=("$SANDBOX_IMAGE")
+    for i in "${images[@]}"; do if have_image "$i"; then run docker image rm "$i"; fi; done
+    say "Kept: the data in $(data_dir), and $HERE/.env. To delete them for good, remove them yourself."
+}
+
+cmd_help() {
+    cat <<'EOF'
+Usage: ./airagctl [--dry-run] [--yes] COMMAND
+
+First installation
+  preflight                   what this machine lacks; changes nothing
+  init [--profile minimal|standard|expanded] [--data-dir DIR] [--uid N] [--gid N] [--sandbox]
+       [--ui-port N] [--worker-port N] [--memory 4g] [--cpus 2]
+                              write .env with limits for this machine; an existing one is never changed
+  build                       build the image(s)
+  create-admin NAME           the first administrator; asks for the password, or reads it from standard input
+
+Operation
+  start | stop | restart      start waits until the application is healthy
+  status | health             health: exit code 0 or 1, for monitoring
+  logs [-f] [--tail N]
+  check-config                check .env, compose.yaml and the configuration files
+  diagnostics [FILE]          facts for a problem report, without names, texts, addresses and credentials
+  cleanup [--previous-data]   remove temporary files; --previous-data: also the data that restores have moved aside
+
+Backups
+  backup [--no-workspaces]    make and verify a backup, while the application runs
+  backups                     list them
+  verify NAME
+  prune N [--before-upgrade]  delete all but the newest N; those from before upgrades only with --before-upgrade
+  export-backup NAME FILE     copy one out, for another disk or machine
+  import-backup FILE          copy one in, and verify it
+  restore NAME|FILE           replace the data; what was there is moved aside
+  undo-restore                exchange the data with what the last restore has moved aside
+  unpack NAME DIR             into an empty directory, to take out single files
+
+New versions
+  upgrade [--no-build] [--no-rollback]
+                              after git pull: build, try on a copy, back up, upgrade, start, check; undone if that fails
+  rollback                    return to the version before the last upgrade
+  uninstall                   remove containers and images; data and .env stay
+EOF
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+while (($#)); do
+    case $1 in
+        -n | --dry-run) DRY=1 ;;
+        -y | --yes) YES=1 ;;
+        -h | --help) cmd_help; exit 0 ;;
+        -*) usage_error "unknown option $1" ;;
+        *) break ;;
+    esac
+    shift
+done
+[[ $# -gt 0 ]] || { cmd_help >&2; exit 2; }
+command=$1
+shift
+rest=()
+for a in "$@"; do
+    case $a in
+        --dry-run) DRY=1 ;;
+        --yes) YES=1 ;;
+        *) rest+=("$a") ;;
+    esac
+done
+set -- "${rest[@]}"
+
+TMPDIR_OWN=$(mktemp -d)
+at_exit() {
+    local code=$?
+    if ((code && !SAID)) && [[ -n $LOGGER || $command == @(upgrade|rollback|restore|undo-restore) ]]; then
+        note ""
+        note "A command failed (code $code)${STEP:+ while $STEP. The application may be stopped now}."
+    fi
+    rm -rf "$TMPDIR_OWN" ${UNFINISHED:+"$UNFINISHED"}
+    if [[ -n $LOGGER ]]; then exec >&- 2>&-; wait "$LOGGER" 2>/dev/null || true; fi
+}
+trap at_exit EXIT
+
+# Two of these at the same time would work against each other.
+case $command in
+    init | build | start | stop | restart | restore | undo-restore | upgrade | rollback | uninstall)
+        if ((!DRY)) && command -v flock >/dev/null; then
+            exec 7<"$HERE/airagctl"
+            flock -n 7 || die "another ./airagctl is at work in $HERE"
+        fi ;;
+esac
+
+case $command in
+    preflight | init | build | start | stop | restart | status | health | logs | diagnostics | backup | backups | verify | prune | restore \
+        | upgrade | rollback | cleanup | uninstall | unpack | help) "cmd_$command" "$@" ;;
+    create-admin | check-config | export-backup | import-backup | undo-restore) "cmd_${command//-/_}" "$@" ;;
+    *) usage_error "unknown command $command" ;;
+esac

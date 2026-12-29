@@ -68,7 +68,8 @@ def _token_slots(tok: str, dim: int) -> tuple[tuple[int, float], ...]:
 def hash_embed(text: str, dim: int = 256) -> list[float]:
     vec = [0.0] * dim
     for t in _TOKEN.findall(text[:20000]):
-        for idx, w in _token_slots(t, dim):
+        # Longer than 40 is encoded data or a checksum: it does not come again, and remembering it would cost up to 180 KB each.
+        for idx, w in (_token_slots(t, dim) if len(t) <= 40 else _token_slots.__wrapped__(t, dim)):
             vec[idx] += w
     a = np.asarray(vec)
     norm = math.sqrt(float(a @ a))  # exact: every value is a multiple of 0.5

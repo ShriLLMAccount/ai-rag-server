@@ -11,6 +11,7 @@ classified below fails this test until someone decides how it must be protected.
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -59,7 +60,7 @@ QUERY: dict[tuple[str, str], dict] = {
     ("GET", "/api/projects/{project_id}/find"): {"q": "original"},
     ("GET", "/api/agent/runs/{run_id}/proposed-file"): {"path": "a.txt"},
 }
-ADMIN_ONLY = re.compile(r"^/api/(providers|workers)/")
+ADMIN_ONLY = re.compile(r"^/api/(providers|workers|admin)/")
 WORKER_API = re.compile(r"^/worker-api/")
 # Multipart endpoints: send a small valid file.
 MULTIPART = {
@@ -95,6 +96,9 @@ def world(app_ctx):
     ids["agent_run_id"], ids["step_id"], ids["key"] = agent["id"], "as_x", "R1"
     ids["entry_id"] = client_a.post(f"/api/projects/{pid}/memory",
                                     json={"kind": "decision", "text": "use sqlite"}).json()["id"]
+    from airag.ops.backup import run_backup
+
+    ids["name"] = Path(run_backup(ctx.settings)["path"]).name  # a backup that exists: the answer must not depend on that
     ctx.auth.create_user("bob", TEST_PASSWORD, is_admin=False)
     return client_a, ctx, ids
 

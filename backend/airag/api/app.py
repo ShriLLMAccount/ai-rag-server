@@ -6,6 +6,7 @@ import contextlib
 import errno
 import logging
 import os
+import sqlite3
 from collections.abc import AsyncIterator
 from pathlib import Path
 
@@ -24,6 +25,14 @@ from .middleware import (
 )
 
 log = logging.getLogger("airag.app")
+
+_FULL = "the server's storage is full; free disk space and retry (nothing was partially saved)"
+_NOT_WRITABLE = "the server's storage cannot be written; the administrator must look at it"
+_BUSY = "the database is busy; try again in a moment"
+_DAMAGED = "the database cannot be read; the administrator must look at it"
+# By SQLite's primary result code: status, message, seconds until a repetition makes sense.
+_DATABASE = {5: (503, _BUSY, 2), 6: (503, _BUSY, 2), 8: (503, _NOT_WRITABLE, 0), 10: (503, _NOT_WRITABLE, 0), 11: (503, _DAMAGED, 0),
+             13: (507, _FULL, 0), 14: (503, _DAMAGED, 0), 26: (503, _DAMAGED, 0)}
 
 
 def static_dir() -> Path | None:
@@ -49,10 +58,21 @@ def _common(app: FastAPI) -> None:
         if exc.errno in (errno.ENOSPC, errno.EDQUOT):
             # Disk full / quota: a clear, retryable condition for the operator, not an anonymous crash.
             log.error("storage full on %s %s", request.method, request.url.path)
-            return JSONResponse(status_code=507, content={"detail": "the server's storage is full; free disk space"
-                                                                    " and retry (nothing was partially saved)"})
+            return JSONResponse(status_code=507, content={"detail": _FULL})
+        if exc.errno in (errno.EROFS, errno.EIO):
+            log.error("storage error (%s) on %s %s", exc.strerror, request.method, request.url.path)
+            return JSONResponse(status_code=503, content={"detail": _NOT_WRITABLE})
         log.exception("unhandled OS error on %s %s", request.method, request.url.path)
         return JSONResponse(status_code=500, content={"detail": "internal server error"})
+
+    @app.exception_handler(sqlite3.Error)
+    async def _database_error(request: Request, exc: sqlite3.Error) -> JSONResponse:
+        status, detail, retry = _DATABASE.get(getattr(exc, "sqlite_errorcode", 0) & 0xFF, (500, "internal server error", 0))
+        if status == 500:
+            log.exception("unhandled database error on %s %s", request.method, request.url.path)
+        else:
+            log.error("database: %s on %s %s", exc, request.method, request.url.path)
+        return JSONResponse(status_code=status, content={"detail": detail}, headers={"Retry-After": str(retry)} if retry else None)
 
     @app.exception_handler(Exception)
     async def _unhandled(request: Request, exc: Exception) -> JSONResponse:

@@ -86,6 +86,8 @@ const SECRET = 'ghp_' + 'aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3zA5'; // synthetic, ha
   });
   await step('running tests can be stopped (C-12)', async () => {
     await page.click('button:has-text("Accept and run this command")');
+    // Not before the tests run: a run that is asked to pause between two steps pauses there, and there is nothing to stop.
+    await page.waitForSelector('.run-head .badge:has-text("Running tests")');
     await page.click('.run-head button:has-text("Pause")'); // after the tests; the button then offers to stop them
     await page.click('button:has-text("Stop the tests now"):not([disabled])');
     await until('Paused');

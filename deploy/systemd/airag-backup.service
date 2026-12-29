@@ -1,0 +1,18 @@
+# Keeps the newest six backups and makes a verified new one, so there are seven, and room is made before it is needed.
+# The "-" means: make the backup even if old ones could not be deleted. The reason is then in: journalctl -u airag-backup
+# Set User= and the directory of the checkout. Every backup holds everything: docs/rc7/BACKUP_AND_RECOVERY.md says how much space that is.
+# Without Docker replace the two lines by:
+#   Environment=AIRAG_DATA_DIR=/srv/airag/data
+#   ExecStart=-/srv/airag/venv/bin/airag backup prune --keep 6
+#   ExecStart=/srv/airag/venv/bin/airag backup create
+#   Nice=10
+[Unit]
+Description=Backup of ai-rag-server
+After=docker.service
+
+[Service]
+Type=oneshot
+User=airag-admin
+WorkingDirectory=/opt/ai-rag-server
+ExecStart=-/opt/ai-rag-server/airagctl --yes prune 6
+ExecStart=/opt/ai-rag-server/airagctl backup

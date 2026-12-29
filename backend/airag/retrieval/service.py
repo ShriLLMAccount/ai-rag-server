@@ -143,7 +143,7 @@ def _read_regular_file(path: Path, max_bytes: int) -> bytes:
         chunks = []
         remaining = max_bytes + 1
         while remaining > 0:
-            b = os.read(fd, min(1 << 20, remaining))
+            b = os.read(fd, min(1 << 16, remaining))
             if not b:
                 break
             chunks.append(b)
@@ -167,7 +167,7 @@ class RetrievalService:
             HashEmbedder(settings.hash_dim) if settings.embedder == "hash" else None)
         self.embedder_classifications: list[str] = list(privacy.CLASSIFICATIONS)
         self.cache = VectorCache(max_bytes=max(16, settings.vector_cache_mb) * 1024 * 1024)
-        self._locks: dict[str, asyncio.Lock] = {}
+        self._indexing: set[str] = set()  # projects that are being indexed or wait for their turn
         self._sem = asyncio.Semaphore(max(1, settings.max_index_concurrency))
 
     def chunking_key(self) -> str:
@@ -260,12 +260,15 @@ class RetrievalService:
     # -- indexing -------------------------------------------------------------------
     async def index_project(self, project_id: str, *, include_workspace: bool = True,
                             force: bool = False, reset_vectors: bool = False) -> dict[str, Any]:
-        lock = self._locks.setdefault(project_id, asyncio.Lock())
-        if lock.locked():
+        if project_id in self._indexing:
             return {"status": "already_running"}
-        async with lock, self._sem:
-            return await self._index(project_id, include_workspace=include_workspace, force=force,
-                                     reset_vectors=reset_vectors)
+        self._indexing.add(project_id)
+        try:
+            async with self._sem:
+                return await self._index(project_id, include_workspace=include_workspace, force=force,
+                                         reset_vectors=reset_vectors)
+        finally:
+            self._indexing.discard(project_id)
 
     async def _index(self, project_id: str, *, include_workspace: bool, force: bool,
                      reset_vectors: bool = False) -> dict[str, Any]:
@@ -285,7 +288,7 @@ class RetrievalService:
         if reset_vectors:
             # Vectors are derived data and may come from a backend whose dimensions changed. Documents and keyword
             # search stay; vector search is off (incomplete coverage) until every document is embedded again.
-            with self.db.tx() as c:
+            with self.db.tx(relaxed=True) as c:
                 c.execute("DELETE FROM embeddings WHERE project_id = ?", (project_id,))
                 c.execute("UPDATE documents SET embedding_key = '' WHERE project_id = ?", (project_id,))
             self.cache.invalidate(project_id)
@@ -411,7 +414,7 @@ class RetrievalService:
                redactions: int, vectors: list[list[float]] | None, model_key: str, embedding_key: str) -> None:
         """Replace a document's chunks and vectors in one transaction (called in a worker thread)."""
         lines_ok = parsed.has_source_lines
-        with self.db.tx() as c:
+        with self.db.tx(relaxed=True) as c:
             doc_id = self._upsert_doc(project_id, src, old, "indexed", None, sha, len(chunks), parsed.language,
                                       mime=parsed.mime, title=parsed.title, redactions=redactions,
                                       embedding_key=embedding_key)
@@ -434,7 +437,7 @@ class RetrievalService:
                     n_chunks: int, language: str, *, mime: str = "", title: str = "", redactions: int = 0,
                     embedding_key: str = "") -> str:
         t = now()
-        with self.db.tx() as c:
+        with self.db.tx(relaxed=True) as c:
             if old is not None:
                 doc_id = old["id"]
                 c.execute(

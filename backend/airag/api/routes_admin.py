@@ -5,28 +5,31 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
 from .. import __version__
 from ..auth.service import User
 from ..core import resources
+from ..core.audit import audit
 from ..core.logging import RECENT_ERRORS
 from ..db import loads
 from ..db.migrate import current_version
+from ..ops import overview
 from .deps import admin_user, get_ctx
 
 router = APIRouter(tags=["admin"])
 
 
 @router.get("/healthz")
-def healthz(request: Request) -> dict:
-    """Unauthenticated liveness probe: reveals no data beyond ok/version."""
+def healthz(request: Request, response: Response) -> dict:
+    """Unauthenticated liveness probe: reveals no data beyond ok/version. 503 when the database cannot be read."""
     ctx = get_ctx(request)
     try:
-        ctx.db.scalar("SELECT 1")
-        ok = True
+        ok = ctx.db.readable()
     except Exception:
         ok = False
+    if not ok:
+        response.status_code = 503
     return {"ok": ok, "version": __version__}
 
 
@@ -51,7 +54,7 @@ async def status(request: Request, user: User = Depends(admin_user)) -> dict[str
         " FROM index_state i JOIN projects p ON p.id = i.project_id ORDER BY i.last_indexed_at DESC LIMIT 50")]
     for i in indexing:
         i["progress"] = loads(i.pop("progress_json"), {})
-    storage = await asyncio.to_thread(resources.storage_usage, ctx.settings.data_dir)
+    storage = await asyncio.to_thread(ctx.operations.storage)
     return {
         "version": __version__,
         "schema_version": current_version(db),
@@ -77,6 +80,34 @@ async def status(request: Request, user: User = Depends(admin_user)) -> dict[str
             "chunks": db.scalar("SELECT COUNT(*) FROM chunks"),
         },
     }
+
+
+@router.get("/api/admin/operations")
+def operations(request: Request, user: User = Depends(admin_user)) -> dict[str, Any]:
+    """State of the installation: resources, storage, backups, checks, what waits for a person."""
+    return overview.overview(get_ctx(request))
+
+
+@router.post("/api/admin/backups", status_code=202)
+def make_backup(request: Request, user: User = Depends(admin_user)) -> dict[str, Any]:
+    ctx = get_ctx(request)
+    try:
+        job = ctx.operations.make_backup()
+    except overview.Busy as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    audit(ctx.db, user.id, "backup_started", "backup")
+    return job
+
+
+@router.post("/api/admin/backups/{name}/verify", status_code=202)
+def check_backup(name: str, request: Request, user: User = Depends(admin_user)) -> dict[str, Any]:
+    ctx = get_ctx(request)
+    try:
+        return ctx.operations.check_backup(name)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="there is no backup with this name") from None
+    except overview.Busy as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @router.get("/api/admin/audit")

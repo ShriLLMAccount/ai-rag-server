@@ -14,6 +14,7 @@ secrets); see :func:`resolve_secret`.
 from __future__ import annotations
 
 import dataclasses
+import difflib
 import ipaddress
 import os
 import tomllib
@@ -42,6 +43,7 @@ class SandboxSettings:
     # Host path that corresponds to <data_dir>/workspaces, used for bind mounts
     # when the broker talks to a Docker daemon whose filesystem view differs.
     host_workspace_root: str = ""
+    uid: int = 1000  # user of sandboxed code; must be the owner of the workspaces, i.e. the user that runs the application
     runtime: str = ""  # e.g. "runsc" for gVisor when installed
     default_timeout_s: int = 120
     max_timeout_s: int = 1800
@@ -274,6 +276,32 @@ def _env_overrides(obj: Any, env: dict[str, str], prefix: str) -> None:
             setattr(obj, f.name, _coerce(env[key], f.type, key))
 
 
+def unknown_variables(env: dict[str, str] | None = None) -> list[str]:
+    """``AIRAG_*`` variables that no setting reads, with the most similar name: a misspelt setting is ignored silently otherwise."""
+    env = dict(os.environ) if env is None else env
+    known = {"AIRAG_CONFIG", "AIRAG_STATIC_DIR", "AIRAG_BROKER_HOST", "AIRAG_BROKER_PORT",
+             "AIRAG_HOST_DATA_DIR", "AIRAG_UI_PORT", "AIRAG_SANDBOX_BACKEND", "AIRAG_UID", "AIRAG_GID", "AIRAG_MEM_LIMIT",
+             "AIRAG_CPUS", "AIRAG_IMAGE", "AIRAG_BUILD_CA"}  # from AIRAG_HOST_DATA_DIR on: compose.yaml and airagctl
+
+    def walk(obj: Any, prefix: str) -> None:
+        for f in dataclasses.fields(obj):
+            value = getattr(obj, f.name)
+            if dataclasses.is_dataclass(value):
+                walk(value, f"{prefix}{f.name.upper()}__")
+            else:
+                known.add(prefix + f.name.upper())
+
+    walk(Settings(), "AIRAG_")
+    out = []
+    for name in sorted(env):
+        # Names of credentials are chosen by the owner and referred to from the configuration.
+        if name.startswith("AIRAG_") and name not in known and not name.endswith(("_KEY", "_TOKEN", "_SECRET", "_PASSWORD")) \
+                and not name.startswith(("AIRAG_KEY_", "AIRAG_LIVE_")):
+            close = difflib.get_close_matches(name, known, 1)
+            out.append(name + (f" (did you mean {close[0]}?)" if close else ""))
+    return out
+
+
 def load_settings(env: dict[str, str] | None = None, config_file: str | None = None) -> Settings:
     """Load settings from defaults, optional TOML file and environment."""
     env = dict(os.environ) if env is None else env
@@ -283,8 +311,13 @@ def load_settings(env: dict[str, str] | None = None, config_file: str | None = N
         p = Path(path)
         if not p.is_file():
             raise ConfigError(f"configuration file not found: {path}")
-        with p.open("rb") as fh:
-            data = tomllib.load(fh)
+        try:
+            with p.open("rb") as fh:
+                data = tomllib.load(fh)
+        except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
+            raise ConfigError(f"{path} is not valid TOML: {exc}") from exc
+        except OSError as exc:
+            raise ConfigError(f"{path} cannot be read: {exc.strerror}") from exc
         _apply(settings, data, prefix="")
     _env_overrides(settings, env, prefix="AIRAG_")
     settings.data_dir = settings.data_dir.expanduser().resolve()
@@ -319,6 +352,8 @@ def validate_settings(s: Settings) -> list[str]:
         errors.append("sandbox.network must be 'none' or 'bridge'")
     if s.sandbox.network != "none" and not s.sandbox.allow_network:
         errors.append("sandbox.network != 'none' requires sandbox.allow_network = true")
+    if s.sandbox.uid < 1:
+        errors.append("sandbox.uid must not be 0: sandboxed code never runs as root")
     if s.sandbox.memory_mb > s.sandbox.max_memory_mb:
         errors.append("sandbox.memory_mb exceeds sandbox.max_memory_mb")
     if s.sandbox.cpus > s.sandbox.max_cpus:

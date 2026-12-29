@@ -7,8 +7,9 @@ The word lists are English; for other languages facts still work and only the te
 
 from __future__ import annotations
 
-import functools
 import re
+
+from ..core.memo import TEXTS, WORDS, remembered
 
 STOP = frozenset("""
 a about above after again all also although am an and any are as at be because been before being below between both but by
@@ -62,7 +63,7 @@ def _trim(x: float | str) -> str:
 _TWICE = re.compile(r"\b(?:two|2) times(?=\s+(?:an?|per|every|each)\b)", re.IGNORECASE)
 
 
-@functools.lru_cache(maxsize=8192)
+@remembered(*TEXTS)
 def plain_numbers(text: str) -> str:
     """``text`` with numbers in one notation: ``2,314`` -> ``2314``, ``4,27`` -> ``4.27``, ``twenty-five`` -> ``25``."""
     def word(m: re.Match[str]) -> str:
@@ -81,7 +82,7 @@ def _clock(raw: str) -> str:
     return raw[1:] if re.fullmatch(r"0\d:\d\d(?::\d\d)?", raw) else raw
 
 
-@functools.lru_cache(maxsize=4096)
+@remembered(*TEXTS)
 def numbers(text: str) -> frozenset[str]:
     """Canonical numbers, versions, dates and times in ``text``."""
     t = plain_numbers(text)
@@ -107,7 +108,7 @@ def numbers(text: str) -> frozenset[str]:
     return frozenset(out)
 
 
-@functools.lru_cache(maxsize=4096)
+@remembered(*TEXTS)
 def identifiers(text: str) -> frozenset[str]:
     """Code-like tokens, lower-cased: ``drain_interval``, ``HL-4120``, ``Spool.compact()``, ``--set``."""
     out: set[str] = set()
@@ -122,7 +123,7 @@ def identifiers(text: str) -> frozenset[str]:
     return frozenset(out)
 
 
-@functools.lru_cache(maxsize=4096)
+@remembered(*TEXTS)
 def names(text: str) -> frozenset[str]:
     """Capitalised words that are not merely the start of a sentence, lower-cased."""
     out: set[str] = set()
@@ -146,7 +147,7 @@ _SAME = {"heavy": "weigh", "weight": "weigh", "weighs": "weigh", "length": "long
          "taken": "take", "fell": "fall", "fallen": "fall", "rose": "rise", "risen": "rise", "grew": "grow", "grown": "grow"}
 
 
-@functools.lru_cache(maxsize=16384)
+@remembered(*WORDS)
 def stem(w: str) -> str:
     """A small suffix stripper: enough to match ``waits``/``waiting``/``waited`` without a dictionary."""
     w = w.lower()
@@ -168,7 +169,7 @@ def stem(w: str) -> str:
     return w.removesuffix("e") if len(w) > 3 else w
 
 
-@functools.lru_cache(maxsize=16384)
+@remembered(*TEXTS)
 def terms(text: str) -> frozenset[str]:
     """Stemmed content words, with snake_case and camelCase split."""
     spaced = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", text).replace("_", " ")
@@ -221,7 +222,7 @@ def sentences(text: str) -> list[tuple[int, int]]:
 _BREAK = re.compile(r"[,;:](?=\s)|[.!?](?=\s+[A-Z])|\n|\s[–-]\s|\b(?:and|but|while|whereas|although|because|unless)\b", re.IGNORECASE)
 
 
-@functools.lru_cache(maxsize=16384)
+@remembered(*TEXTS)
 def clauses(text: str) -> tuple[tuple[int, int], ...]:
     """Spans between commas, "and", "but" ...: roughly, the parts of a sentence that each say one thing."""
     out, pos = [], 0

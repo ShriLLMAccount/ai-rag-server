@@ -7,10 +7,10 @@ kind (length of time, mass, a currency ...) and a value in the base unit of that
 
 from __future__ import annotations
 
-import functools
 import re
 from dataclasses import dataclass, replace
 
+from ..core.memo import TEXTS, remembered
 from .text import STOP, plain_numbers, stem
 
 _UNITS: dict[str, tuple[str, float]] = {}
@@ -252,7 +252,7 @@ def _dates(text: str) -> tuple[list[Quantity], str]:
     return out, _DATE.sub(take, text)
 
 
-@functools.lru_cache(maxsize=16384)
+@remembered(*TEXTS)
 def weekdays(text: str) -> frozenset[int]:
     """0..6; "Monday to Friday" and "Mon-Fri" name every day between them."""
     found = [(m.start(), m.end(), next(i for i, d in enumerate(_DAYS) if d.startswith(m.group(1).lower()[:3])))
@@ -271,7 +271,7 @@ _OLD = re.compile(r"[\s-]+(?:old\b|of age\b)")
 _LABEL_BEFORE = re.compile(r"([A-Za-z]+)[\s\"'`]*(?:[:=]\s*[\"']?|\s)$")
 
 
-@functools.lru_cache(maxsize=16384)
+@remembered(*TEXTS)
 def quantities(text: str, hint: str = "") -> tuple[Quantity, ...]:
     """Every number and date in ``text``. ``hint``: a column header that can name the unit ("Length (m)")."""
     full = plain_numbers(text)

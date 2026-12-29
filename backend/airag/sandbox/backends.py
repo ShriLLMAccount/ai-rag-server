@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import json
 import logging
 import os
@@ -26,7 +27,7 @@ from ..aio import wait_for
 from ..config import SandboxSettings
 from ..workspace import safefs
 from .docker_engine import DockerEngine, DockerError
-from .spec import SANDBOX_UID, RunSpec, SpecError, container_body, validate_spec
+from .spec import RunSpec, SpecError, container_body, validate_spec
 
 log = logging.getLogger("airag.sandbox")
 
@@ -65,12 +66,16 @@ class DisabledSandbox(SandboxBackend):
 class DockerSandbox(SandboxBackend):
     name = "docker"
 
-    def __init__(self, settings: SandboxSettings, workspaces_dir: str, *, uid: int = SANDBOX_UID) -> None:
+    def __init__(self, settings: SandboxSettings, workspaces_dir: str, *, uid: int = 0) -> None:
         self.settings = settings
         self.engine = DockerEngine(settings.docker_socket)
         self.workspaces_dir = workspaces_dir
-        self.uid = uid
+        self.uid = uid or settings.uid
         self._running: dict[str, str] = {}
+        self._ending: set[asyncio.Task[None]] = set()
+        self._stopping = False
+        self._cpus: int | None = None
+        self._mine = os.path.normpath(settings.host_workspace_root or workspaces_dir) + "/"
 
     async def available(self) -> bool:
         if not await self.engine.ping():
@@ -91,6 +96,10 @@ class DockerSandbox(SandboxBackend):
 
     async def run(self, spec: RunSpec) -> AsyncIterator[dict[str, Any]]:  # type: ignore[override]
         validate_spec(spec, self.settings)
+        if self._cpus is None:
+            self._cpus = await self.engine.cpus()
+        if self._cpus:
+            spec = dataclasses.replace(spec, cpus=min(spec.cpus, self._cpus))  # a machine with fewer processors than the limit
         host_ws, git_exists = self._host_path(spec.project_id)
         local_ws = os.path.join(self.workspaces_dir, spec.project_id)
         quota_bytes = max(0, self.settings.workspace_quota_mb) * 1024 * 1024
@@ -121,7 +130,12 @@ class DockerSandbox(SandboxBackend):
         next_quota_check = 0.0
         scan_started = 0.0
         try:
+            if self._stopping:  # while the container was being made: stop_all() did not see it
+                yield {"type": "exit", "status": "interrupted", "exit_code": None, "error": "the sandbox was stopped"}
+                return
             await self.engine.start(cid)
+            if self._stopping:
+                await self.engine.kill(cid)
             yield {"type": "started", "container": cid[:12]}
             pump_task = asyncio.create_task(pump())
             wait_task = asyncio.create_task(self.engine.wait(cid))
@@ -188,7 +202,9 @@ class DockerSandbox(SandboxBackend):
                 exit_code = st.get("ExitCode", exit_code)
             result: dict[str, Any] = {"type": "exit", "status": status, "exit_code": exit_code,
                                       "truncated": truncated, "seconds": round(time.monotonic() - t0, 3)}
-            if status == "quota":
+            if self._stopping:
+                result.update(status="interrupted", exit_code=None, error="the sandbox was stopped")
+            elif status == "quota":
                 result["error"] = f"workspace quota exceeded ({self.settings.workspace_quota_mb} MB); execution stopped"
             yield result
         finally:
@@ -196,11 +212,26 @@ class DockerSandbox(SandboxBackend):
                 quota_task.cancel()
             if pump_task is not None:
                 pump_task.cancel()
+            # In a task of its own: when the application goes away, the web server cancels everything that is awaited here,
+            # and the container would go on without anybody who knows it.
+            end = asyncio.create_task(self._end(spec.execution_id, cid))
+            self._ending.add(end)
+            end.add_done_callback(self._ending.discard)
+            await asyncio.shield(end)
+
+    async def _end(self, execution_id: str, cid: str) -> None:
+        with contextlib.suppress(Exception):
+            await self.engine.kill(cid)
+        with contextlib.suppress(Exception):
+            await self.engine.remove(cid)
+        self._running.pop(execution_id, None)
+
+    async def stop_all(self) -> None:
+        """No command outlives the process that watches it."""
+        self._stopping = True
+        for cid in list(self._running.values()):
             with contextlib.suppress(Exception):
                 await self.engine.kill(cid)
-            with contextlib.suppress(Exception):
-                await self.engine.remove(cid)
-            self._running.pop(spec.execution_id, None)
 
     async def kill(self, execution_id: str) -> None:
         cid = self._running.get(execution_id)
@@ -211,11 +242,12 @@ class DockerSandbox(SandboxBackend):
             await self.engine.kill(c["Id"])
 
     async def cleanup_orphans(self) -> int:
+        """Containers of this installation that nobody waits for. Another installation on the same engine has other workspaces."""
         n = 0
         try:
             for c in await self.engine.list_labeled("airag.execution"):
                 exec_id = c.get("Labels", {}).get("airag.execution")
-                if exec_id in self._running:
+                if exec_id in self._running or not any(str(m.get("Source", "")).startswith(self._mine) for m in c.get("Mounts") or []):
                     continue
                 await self.engine.remove(c["Id"])
                 n += 1
@@ -224,6 +256,11 @@ class DockerSandbox(SandboxBackend):
         return n
 
     async def aclose(self) -> None:
+        await self.stop_all()
+        if self._ending:
+            await asyncio.wait(self._ending, timeout=8)
+        for execution_id, cid in list(self._running.items()):
+            await self._end(execution_id, cid)
         await self.engine.aclose()
 
 

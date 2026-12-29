@@ -1,0 +1,249 @@
+{
+ "note": "Short run of 46 minutes with the final application (version 5b7f771c43f0, code of ac433a6), after the change of the sign-in. It is a run of its own and does not continue the long ones.",
+ "where": "development container, x86-64, 4 processors; installation with airagctl, profile standard with sandbox, 2 processors, 2 GB",
+ "segments": [
+  {
+   "hours": 0.76,
+   "commit": "ac433a68804d",
+   "image": "sha256:5b7f771c43f0"
+  }
+ ],
+ "events": {
+  "backup": 3,
+  "interrupted": 5,
+  "restart": 2,
+  "outage": 2,
+  "rest": 1
+ },
+ "unexpected": [],
+ "operations": {
+  "write file": 22382,
+  "read conversation": 11195,
+  "pages": 5076,
+  "command state": 4830,
+  "patch": 4828,
+  "agent run": 4359,
+  "answers complete": 4267,
+  "git": 3221,
+  "search": 2753,
+  "command": 2412,
+  "new conversation": 2224,
+  "delete conversation": 2103,
+  "read file": 1720,
+  "told to wait (429)": 1336,
+  "read upload": 1318,
+  "cancel": 1030,
+  "answers cancelled": 1030,
+  "new project": 935,
+  "delete project": 820,
+  "parallel pages": 500,
+  "upload": 440,
+  "index": 440,
+  "agent runs completed": 360,
+  "provider set aside after failures": 219,
+  "answers interrupted": 107,
+  "answers error": 9
+ },
+ "processes": [
+  {
+   "minutes": 15,
+   "rss_mb_first_last_max": [
+    81.1,
+    108.7,
+    108.7
+   ],
+   "rss_mb_per_hour_after_10_min": 6.3,
+   "cpu_percent_mean": 16.6,
+   "fds_first_last_max": [
+    32,
+    45,
+    48
+   ],
+   "fds_per_hour_after_10_min": 18.9,
+   "threads_max": 16
+  },
+  {
+   "minutes": 15,
+   "rss_mb_first_last_max": [
+    93.7,
+    108.2,
+    108.8
+   ],
+   "rss_mb_per_hour_after_10_min": -2.0,
+   "cpu_percent_mean": 12.8,
+   "fds_first_last_max": [
+    43,
+    59,
+    72
+   ],
+   "fds_per_hour_after_10_min": 6.5,
+   "threads_max": 15
+  },
+  {
+   "minutes": 14,
+   "rss_mb_first_last_max": [
+    92.5,
+    107.2,
+    107.2
+   ],
+   "rss_mb_per_hour_after_10_min": NaN,
+   "cpu_percent_mean": 15.5,
+   "fds_first_last_max": [
+    42,
+    44,
+    49
+   ],
+   "fds_per_hour_after_10_min": NaN,
+   "threads_max": 15
+  }
+ ],
+ "storage": {
+  "db_mb": [
+   0.54,
+   9.89,
+   13.03,
+   13.03
+  ],
+  "wal_mb": [
+   1.13,
+   4.68,
+   5.52,
+   5.52
+  ],
+  "data_mb": [
+   2.0,
+   20.2,
+   28.8,
+   28.9
+  ],
+  "tmp_files": [
+   0,
+   0,
+   0,
+   0
+  ],
+  "sandbox_containers": [
+   1,
+   0,
+   0,
+   1
+  ]
+ },
+ "backups": [
+  {
+   "minute": 12,
+   "seconds": 2.1,
+   "mb": 1.71
+  },
+  {
+   "minute": 24,
+   "seconds": 1.5,
+   "mb": 2.1
+  },
+  {
+   "minute": 37,
+   "seconds": 1.9,
+   "mb": 2.35
+  }
+ ],
+ "restarts": [
+  {
+   "minute": 15,
+   "kind": "orderly",
+   "healthy_after_s": 5.6
+  },
+  {
+   "minute": 30,
+   "kind": "kill",
+   "healthy_after_s": 2.2
+  }
+ ],
+ "median_ms": {
+  "new conversation": 6.0,
+  "new project": 6.4,
+  "pages": 4.7,
+  "write file": 4.7,
+  "read conversation": 4.5,
+  "git": 21.4,
+  "patch": 6.4,
+  "command": 4.5,
+  "command state": 5.0,
+  "cancel": 4.6,
+  "upload": 5.4,
+  "index": 155.3,
+  "search": 6.4,
+  "read file": 3.8,
+  "read upload": 3.8,
+  "agent run": 8.9,
+  "delete project": 15.9,
+  "delete conversation": 4.5,
+  "parallel pages": 3.3
+ },
+ "p95_ms": {
+  "new conversation": 10.3,
+  "new project": 9.2,
+  "pages": 41.2,
+  "write file": 7.5,
+  "read conversation": 7.6,
+  "git": 29.1,
+  "patch": 10.6,
+  "command": 6.6,
+  "command state": 7.3,
+  "cancel": 7.2,
+  "upload": 9.3,
+  "index": 208.6,
+  "search": 9.7,
+  "read file": 5.5,
+  "read upload": 6.5,
+  "agent run": 22.4,
+  "delete project": 31.2,
+  "delete conversation": 7.6,
+  "parallel pages": 9.7
+ },
+ "median_ms_after_an_hour": {
+  "new conversation": 6.0,
+  "new project": 6.4,
+  "pages": 4.7,
+  "write file": 4.7,
+  "read conversation": 4.5,
+  "git": 21.4,
+  "patch": 6.4,
+  "command": 4.5,
+  "command state": 5.0,
+  "cancel": 4.6,
+  "upload": 5.4,
+  "index": 155.3,
+  "search": 6.4,
+  "read file": 3.8,
+  "read upload": 3.8,
+  "agent run": 8.9,
+  "delete project": 15.9,
+  "delete conversation": 4.5,
+  "parallel pages": 3.3
+ },
+ "final": {
+  "integrity": [
+   [
+    "ok"
+   ]
+  ],
+  "foreign_keys": 0,
+  "streaming_left": [
+   [
+    0
+   ]
+  ],
+  "log_errors": []
+ },
+ "course: minute, memory of the process (MB), of the container with file cache (MB), open files, threads, processor (s), database, write-ahead log, data directory (MB)": [
+  [0, 81.1, 64.7, 32, 10, 3, 0.54, 1.13, 2.0],
+  [5, 106.7, 106.0, 44, 14, 51, 6.88, 4.71, 15.9],
+  [10, 108.2, 108.8, 44, 14, 101, 8.12, 4.71, 17.1],
+  [15, 108.7, 112.8, 45, 14, 152, 9.1, 4.81, 19.8],
+  [20, 103.7, 96.6, 42, 14, 47, 9.71, 4.68, 20.5],
+  [25, 108.0, 104.2, 44, 14, 93, 10.45, 4.71, 23.1],
+  [30, 108.2, 104.6, 59, 14, 123, 10.94, 4.71, 23.3],
+  [36, 104.8, 98.9, 44, 15, 47, 11.53, 5.52, 25.1],
+  [41, 106.0, 103.8, 42, 14, 94, 12.47, 5.52, 28.3]
+ ]
+}

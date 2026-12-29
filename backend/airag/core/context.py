@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import logging
+import shutil
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -11,6 +15,7 @@ from ..auth.service import AuthService
 from ..config import Settings
 from ..db import Database
 from ..db.migrate import migrate
+from ..ops import datadir, restored
 from ..providers.base import ProviderConfig
 from ..providers.registry import ProviderRegistry
 from ..providers.worker_pool import WorkerPoolProvider
@@ -53,6 +58,9 @@ class AppContext:
     git: Any = None
     orchestrator: Any = None
     agent: Any = None
+    operations: Any = None
+    started_at: float = field(default_factory=time.time)
+    _housekeeper: asyncio.Task[None] | None = None
 
     async def startup(self, *, background: bool = True) -> None:
         if self.started:
@@ -73,6 +81,7 @@ class AppContext:
             self.orchestrator.recover_on_startup()
         if self.agent is not None:
             self.agent.recover_on_startup()      # after patches and executions: it reads what became of them
+        restored.hold(self.db)  # after a restore nothing continues without a person
         if background:
             self.broker.start_reaper()
             self.providers.start_background_health()
@@ -80,13 +89,50 @@ class AppContext:
                 self.orchestrator.start()
             if self.agent is not None:
                 self.agent.start()
+            self._housekeeper = asyncio.get_running_loop().create_task(self._housekeeping())
+
+    async def _housekeeping(self, every_s: float = 3600.0) -> None:
+        """For a server that runs for months."""
+        from ..ops.checks import LOW_FREE
+
+        try:
+            if n := await asyncio.to_thread(datadir.remove_half_written, self.settings.data_dir, self.started_at):
+                log.warning("removed %d half-written file(s) of an earlier run from workspaces", n)
+        except Exception:
+            log.exception("looking for half-written files failed")
+        while True:
+            await asyncio.sleep(every_s)
+            try:
+                self.auth.purge_expired()
+                await asyncio.to_thread(self.tidy)
+                free = shutil.disk_usage(self.settings.data_dir).free
+                if free < LOW_FREE:
+                    log.warning("only %d MB are free for the data", free >> 20)
+            except Exception:
+                log.exception("housekeeping failed; next attempt in %d s", every_s)
+
+    def tidy(self) -> None:
+        """Remove what interrupted operations left behind, unless one is at work."""
+        with contextlib.suppress(datadir.InUse), datadir.operation(self.settings.data_dir, "clean-up"):
+            done = datadir.remove_leftovers(self.settings.data_dir, *self.known_files())
+            if done["removed"]:
+                log.warning("removed %d leftover(s) of interrupted operations and deleted projects (%d bytes)", done["removed"], done["bytes"])
+
+    def known_files(self) -> tuple[set[str], set[str]]:
+        """Names of the uploads and patches that the database knows."""
+        return {r["storage_name"] for r in self.db.query("SELECT storage_name FROM files")}, {r["id"] for r in self.db.query("SELECT id FROM patches")}
 
     async def shutdown(self) -> None:
+        if self._housekeeper is not None:
+            self._housekeeper.cancel()
         await self.generations.shutdown()
+        await self.chat.aclose()
         if self.agent is not None:
             await self.agent.aclose()
         if self.orchestrator is not None:
             await self.orchestrator.aclose()
+        if self.executions is not None:
+            await self.executions.aclose()
         await self.broker.aclose()
         await self.providers.aclose()
         if self.sandbox is not None and hasattr(self.sandbox, "aclose"):
@@ -154,6 +200,9 @@ def build_context(settings: Settings) -> AppContext:
 
 def _wire_optional(ctx: AppContext) -> None:
     """Attach workspace/sandbox/git/orchestration services."""
+    from ..ops.overview import Operations
+
+    ctx.operations = Operations(ctx)
     from ..agent.service import AgentService
     from ..gitops.service import GitService
     from ..orchestration.runner import Orchestrator

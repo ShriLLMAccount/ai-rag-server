@@ -1,0 +1,471 @@
+{
+ "note": "Third run, version 27df06a79dcf (application code of bded2bb, the final one), one continuous run. In its first half hour a few small experiments with other containers ran on the same machine.",
+ "where": "development container, x86-64, 4 processors; installation with airagctl, profile standard with sandbox, 2 processors, 2 GB",
+ "segments": [
+  {
+   "hours": 5.01,
+   "commit": "bded2bb367c2",
+   "image": "sha256:27df06a79dcf"
+  }
+ ],
+ "events": {
+  "backup": 24,
+  "interrupted": 14,
+  "restart": 5,
+  "outage": 17,
+  "rest": 11
+ },
+ "unexpected": [],
+ "operations": {
+  "write file": 144331,
+  "read conversation": 71024,
+  "pages": 32394,
+  "patch": 30974,
+  "command state": 30931,
+  "agent run": 27293,
+  "answers complete": 26590,
+  "git": 20626,
+  "search": 17859,
+  "command": 15472,
+  "new conversation": 14264,
+  "delete conversation": 14140,
+  "read file": 11078,
+  "told to wait (429)": 8625,
+  "read upload": 8528,
+  "cancel": 6753,
+  "answers cancelled": 6753,
+  "new project": 5929,
+  "parallel pages": 5500,
+  "delete project": 5402,
+  "upload": 2847,
+  "index": 2846,
+  "agent runs completed": 2255,
+  "provider set aside after failures": 1424,
+  "answers interrupted": 678,
+  "answers error": 68
+ },
+ "processes": [
+  {
+   "minutes": 15,
+   "rss_mb_first_last_max": [
+    80.6,
+    108.7,
+    108.7
+   ],
+   "rss_mb_per_hour_after_10_min": 23.2,
+   "cpu_percent_mean": 17.2,
+   "fds_first_last_max": [
+    30,
+    45,
+    47
+   ],
+   "fds_per_hour_after_10_min": 5.8,
+   "threads_max": 15
+  },
+  {
+   "minutes": 15,
+   "rss_mb_first_last_max": [
+    93.8,
+    108.6,
+    108.8
+   ],
+   "rss_mb_per_hour_after_10_min": 12.5,
+   "cpu_percent_mean": 14.9,
+   "fds_first_last_max": [
+    41,
+    62,
+    74
+   ],
+   "fds_per_hour_after_10_min": 69.9,
+   "threads_max": 15
+  },
+  {
+   "minutes": 14,
+   "rss_mb_first_last_max": [
+    95.1,
+    108.3,
+    108.3
+   ],
+   "rss_mb_per_hour_after_10_min": NaN,
+   "cpu_percent_mean": 15.8,
+   "fds_first_last_max": [
+    41,
+    43,
+    44
+   ],
+   "fds_per_hour_after_10_min": NaN,
+   "threads_max": 15
+  },
+  {
+   "minutes": 15,
+   "rss_mb_first_last_max": [
+    93.6,
+    107.5,
+    107.6
+   ],
+   "rss_mb_per_hour_after_10_min": 16.8,
+   "cpu_percent_mean": 14.2,
+   "fds_first_last_max": [
+    42,
+    62,
+    75
+   ],
+   "fds_per_hour_after_10_min": 13.1,
+   "threads_max": 31
+  },
+  {
+   "minutes": 199,
+   "rss_mb_first_last_max": [
+    94.5,
+    122.0,
+    123.7
+   ],
+   "rss_mb_per_hour_after_10_min": 3.9,
+   "cpu_percent_mean": 14.6,
+   "fds_first_last_max": [
+    42,
+    73,
+    87
+   ],
+   "fds_per_hour_after_10_min": 2.5,
+   "threads_max": 33
+  },
+  {
+   "minutes": 39,
+   "rss_mb_first_last_max": [
+    92.5,
+    112.3,
+    112.3
+   ],
+   "rss_mb_per_hour_after_10_min": 11.5,
+   "cpu_percent_mean": 14.8,
+   "fds_first_last_max": [
+    44,
+    62,
+    73
+   ],
+   "fds_per_hour_after_10_min": 33.5,
+   "threads_max": 16
+  }
+ ],
+ "storage": {
+  "db_mb": [
+   0.54,
+   28.49,
+   50.36,
+   50.36
+  ],
+  "wal_mb": [
+   1.1,
+   5.72,
+   5.48,
+   5.78
+  ],
+  "data_mb": [
+   2.0,
+   52.6,
+   84.3,
+   84.3
+  ],
+  "tmp_files": [
+   0,
+   0,
+   0,
+   0
+  ],
+  "sandbox_containers": [
+   1,
+   0,
+   0,
+   1
+  ]
+ },
+ "backups": [
+  {
+   "minute": 12,
+   "seconds": 1.9,
+   "mb": 1.71
+  },
+  {
+   "minute": 24,
+   "seconds": 1.5,
+   "mb": 2.12
+  },
+  {
+   "minute": 37,
+   "seconds": 2.4,
+   "mb": 2.35
+  },
+  {
+   "minute": 49,
+   "seconds": 2.5,
+   "mb": 2.67
+  },
+  {
+   "minute": 61,
+   "seconds": 2.6,
+   "mb": 2.98
+  },
+  {
+   "minute": 73,
+   "seconds": 2.9,
+   "mb": 3.15
+  },
+  {
+   "minute": 86,
+   "seconds": 1.8,
+   "mb": 3.35
+  },
+  {
+   "minute": 98,
+   "seconds": 3.4,
+   "mb": 4.0
+  },
+  {
+   "minute": 110,
+   "seconds": 1.8,
+   "mb": 4.24
+  },
+  {
+   "minute": 123,
+   "seconds": 3.3,
+   "mb": 4.45
+  },
+  {
+   "minute": 135,
+   "seconds": 2.0,
+   "mb": 4.67
+  },
+  {
+   "minute": 147,
+   "seconds": 3.6,
+   "mb": 5.39
+  },
+  {
+   "minute": 160,
+   "seconds": 4.0,
+   "mb": 5.13
+  },
+  {
+   "minute": 172,
+   "seconds": 4.5,
+   "mb": 5.8
+  },
+  {
+   "minute": 184,
+   "seconds": 2.1,
+   "mb": 6.13
+  },
+  {
+   "minute": 197,
+   "seconds": 2.3,
+   "mb": 6.31
+  },
+  {
+   "minute": 209,
+   "seconds": 4.3,
+   "mb": 6.53
+  },
+  {
+   "minute": 221,
+   "seconds": 4.2,
+   "mb": 6.8
+  },
+  {
+   "minute": 234,
+   "seconds": 4.1,
+   "mb": 7.05
+  },
+  {
+   "minute": 246,
+   "seconds": 4.6,
+   "mb": 7.67
+  },
+  {
+   "minute": 259,
+   "seconds": 4.8,
+   "mb": 8.14
+  },
+  {
+   "minute": 271,
+   "seconds": 4.6,
+   "mb": 8.17
+  },
+  {
+   "minute": 283,
+   "seconds": 4.7,
+   "mb": 8.42
+  },
+  {
+   "minute": 295,
+   "seconds": 4.6,
+   "mb": 8.58
+  }
+ ],
+ "restarts": [
+  {
+   "minute": 15,
+   "kind": "orderly",
+   "healthy_after_s": 5.7
+  },
+  {
+   "minute": 30,
+   "kind": "kill",
+   "healthy_after_s": 2.3
+  },
+  {
+   "minute": 45,
+   "kind": "orderly",
+   "healthy_after_s": 6.4
+  },
+  {
+   "minute": 60,
+   "kind": "kill",
+   "healthy_after_s": 2.2
+  },
+  {
+   "minute": 260,
+   "kind": "orderly",
+   "healthy_after_s": 5.6
+  }
+ ],
+ "median_ms": {
+  "new conversation": 5.4,
+  "new project": 6.6,
+  "pages": 3.7,
+  "write file": 4.2,
+  "read conversation": 3.9,
+  "git": 18.8,
+  "patch": 5.1,
+  "command": 3.8,
+  "command state": 4.2,
+  "cancel": 4.7,
+  "upload": 5.3,
+  "index": 152.7,
+  "search": 5.3,
+  "read file": 3.6,
+  "read upload": 3.8,
+  "agent run": 7.9,
+  "delete project": 16.0,
+  "delete conversation": 3.7,
+  "parallel pages": 15.2
+ },
+ "p95_ms": {
+  "new conversation": 7.9,
+  "new project": 10.3,
+  "pages": 33.1,
+  "write file": 6.5,
+  "read conversation": 5.7,
+  "git": 23.0,
+  "patch": 8.1,
+  "command": 6.0,
+  "command state": 6.2,
+  "cancel": 7.2,
+  "upload": 8.7,
+  "index": 202.2,
+  "search": 9.1,
+  "read file": 5.9,
+  "read upload": 6.6,
+  "agent run": 18.2,
+  "delete project": 37.8,
+  "delete conversation": 6.7,
+  "parallel pages": 76.8
+ },
+ "median_ms_after_an_hour": {
+  "new conversation": 5.9,
+  "new project": 6.6,
+  "pages": 4.3,
+  "write file": 5.3,
+  "read conversation": 4.5,
+  "git": 21.2,
+  "patch": 6.1,
+  "command": 4.3,
+  "command state": 4.9,
+  "cancel": 4.6,
+  "upload": 5.8,
+  "index": 161.7,
+  "search": 6.2,
+  "read file": 3.9,
+  "read upload": 3.8,
+  "agent run": 8.7,
+  "delete project": 16.0,
+  "delete conversation": 4.2,
+  "parallel pages": 16.4
+ },
+ "final": {
+  "integrity": [
+   [
+    "ok"
+   ]
+  ],
+  "foreign_keys": 0,
+  "streaming_left": [
+   [
+    0
+   ]
+  ],
+  "log_errors": []
+ },
+ "course: minute, memory of the process (MB), of the container with file cache (MB), open files, threads, processor (s), database, write-ahead log, data directory (MB)": [
+  [0, 80.6, 64.2, 30, 10, 3, 0.54, 1.1, 2.0],
+  [5, 105.5, 105.4, 44, 14, 53, 6.84, 4.67, 15.8],
+  [10, 106.9, 110.3, 46, 14, 104, 8.13, 5.09, 17.7],
+  [15, 108.7, 115.3, 45, 15, 157, 9.1, 5.09, 20.0],
+  [20, 103.4, 96.4, 45, 15, 52, 9.69, 4.76, 20.3],
+  [25, 106.6, 103.4, 44, 14, 105, 10.47, 4.76, 23.6],
+  [30, 108.6, 105.8, 62, 14, 141, 10.91, 4.76, 23.7],
+  [36, 104.8, 98.8, 42, 15, 53, 11.78, 5.78, 25.5],
+  [41, 106.6, 104.1, 42, 14, 101, 12.33, 5.78, 28.8],
+  [46, 93.6, 84.4, 42, 14, 8, 13.39, 4.3, 28.9],
+  [51, 105.6, 102.0, 44, 15, 53, 14.05, 4.71, 30.8],
+  [56, 106.4, 103.0, 61, 14, 85, 14.62, 4.71, 30.9],
+  [61, 94.5, 85.7, 42, 14, 8, 15.33, 4.63, 31.6],
+  [66, 105.2, 101.8, 43, 15, 51, 16.16, 4.63, 33.4],
+  [71, 106.7, 105.3, 44, 15, 98, 16.93, 5.5, 35.3],
+  [76, 107.7, 110.2, 38, 13, 143, 17.72, 5.72, 36.5],
+  [81, 109.3, 113.1, 65, 14, 179, 18.6, 5.72, 37.4],
+  [86, 110.3, 118.9, 64, 15, 229, 19.12, 5.72, 38.7],
+  [91, 111.2, 120.6, 64, 15, 275, 19.84, 5.72, 39.3],
+  [96, 112.2, 122.8, 65, 14, 322, 20.62, 5.72, 40.5],
+  [101, 112.7, 125.4, 58, 13, 366, 21.64, 5.72, 42.0],
+  [107, 113.3, 126.9, 66, 15, 406, 22.07, 5.72, 42.6],
+  [112, 114.1, 130.5, 67, 15, 453, 22.88, 5.72, 44.5],
+  [117, 114.8, 131.9, 67, 14, 502, 23.84, 5.72, 45.6],
+  [122, 115.0, 133.0, 68, 14, 549, 24.38, 5.72, 46.0],
+  [127, 115.8, 135.5, 80, 13, 589, 25.14, 5.72, 47.5],
+  [132, 115.4, 136.0, 65, 14, 625, 25.39, 5.72, 48.1],
+  [137, 116.0, 138.5, 67, 14, 671, 26.31, 5.72, 49.7],
+  [142, 116.1, 140.0, 67, 15, 715, 27.23, 5.72, 50.7],
+  [147, 116.4, 141.2, 66, 14, 763, 28.18, 5.72, 51.5],
+  [152, 117.9, 144.7, 78, 32, 804, 28.67, 5.72, 52.7],
+  [158, 116.8, 144.6, 67, 15, 845, 29.32, 5.72, 54.0],
+  [163, 117.0, 146.1, 67, 14, 894, 29.85, 5.72, 54.9],
+  [168, 117.3, 147.6, 69, 14, 946, 30.8, 5.72, 56.1],
+  [173, 118.1, 150.3, 66, 14, 999, 31.72, 5.72, 57.5],
+  [178, 119.2, 152.1, 80, 13, 1038, 32.16, 5.72, 57.9],
+  [183, 117.8, 152.8, 66, 15, 1082, 33.06, 5.72, 59.4],
+  [188, 118.9, 155.2, 66, 15, 1130, 33.71, 5.72, 60.6],
+  [193, 119.1, 156.4, 66, 15, 1179, 34.52, 5.72, 61.2],
+  [198, 119.0, 158.3, 68, 15, 1229, 35.29, 5.72, 63.0],
+  [203, 120.5, 160.7, 79, 32, 1266, 36.0, 5.72, 63.5],
+  [208, 119.7, 161.4, 66, 14, 1308, 36.63, 5.72, 64.3],
+  [213, 119.0, 162.0, 67, 14, 1355, 37.5, 5.72, 65.8],
+  [218, 119.3, 163.4, 66, 15, 1401, 38.23, 5.72, 66.7],
+  [223, 119.8, 165.8, 66, 15, 1447, 39.11, 5.72, 68.5],
+  [229, 121.1, 167.7, 79, 32, 1482, 39.53, 5.72, 68.4],
+  [234, 120.2, 168.1, 66, 13, 1523, 40.57, 5.72, 69.6],
+  [239, 121.0, 170.8, 67, 15, 1569, 41.56, 5.72, 71.4],
+  [244, 120.9, 171.1, 66, 14, 1614, 42.0, 5.72, 71.7],
+  [249, 121.3, 174.0, 68, 15, 1663, 42.89, 5.72, 73.8],
+  [254, 123.4, 179.0, 86, 32, 1698, 43.48, 5.72, 74.1],
+  [259, 121.8, 177.7, 74, 14, 1742, 44.07, 5.72, 76.2],
+  [264, 103.8, 96.9, 43, 14, 37, 45.2, 4.63, 76.4],
+  [269, 107.0, 101.9, 43, 14, 81, 45.9, 4.65, 77.2],
+  [274, 107.6, 111.9, 45, 15, 127, 46.73, 5.13, 79.1],
+  [280, 109.3, 113.7, 73, 13, 160, 46.82, 5.13, 79.1],
+  [285, 108.4, 123.8, 60, 15, 207, 47.67, 5.48, 81.6],
+  [290, 110.5, 126.6, 61, 14, 260, 48.56, 5.48, 82.2],
+  [295, 111.8, 129.5, 61, 15, 310, 49.5, 5.48, 83.2],
+  [300, 112.3, 139.5, 62, 14, 353, 50.36, 5.48, 84.3]
+ ]
+}

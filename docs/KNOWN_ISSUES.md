@@ -80,7 +80,7 @@ Status: experimental release candidate. Ordered roughly by impact. "Security" it
 23. **Git is unavailable for a project while a sandbox execution that started without a read-only `.git` runs**
     (409 with an explanation). Initialise the repository before running code to avoid it. This closes a real
     command-execution race (AUD-006); the cost is availability during such runs.
-24. **Backups are consistent per file, not a point-in-time snapshot of the workspace** (a file can change between two
+24. **(RC7: such files are named in the archive.) Backups are consistent per file, not a point-in-time snapshot of the workspace** (a file can change between two
     files being archived); a file that shrinks mid-copy is retried, then fails the backup. The manifest is unsigned.
 25. **Durability:** SQLite runs WAL with `synchronous=NORMAL`. A process kill loses nothing committed (tested); an OS
     crash or power loss can lose the last transactions (never corrupt the database).
@@ -126,9 +126,14 @@ Status: experimental release candidate. Ordered roughly by impact. "Security" it
 
 38. Limits of the coding agent, its evidence and its evaluation: [rc5/KNOWN_LIMITATIONS.md](rc5/KNOWN_LIMITATIONS.md). The most important one: "tests passed" means that the tests of the
     project passed on exactly this content. It does not mean that the change is right.
-39. Two installations on one Docker engine remove each other's sandbox containers when they start. This was so before RC5; the agent makes it more likely to be noticed.
+39. **(Fixed in RC7.)** Two installations on one Docker engine remove each other's sandbox containers when they start. This was so before RC5; the agent makes it more likely to be noticed.
 
 ## Added by RC6
 
 40. Limits of the list of requirements, of the tests written from a task, and of "verified": [rc6/KNOWN_LIMITATIONS.md](rc6/KNOWN_LIMITATIONS.md). The most important one: "verified" is as
     good as the tests that you approved.
+
+## Added by RC7
+
+41. Limits of installation, backup, upgrade and operation: [rc7/KNOWN_LIMITATIONS.md](rc7/KNOWN_LIMITATIONS.md). The most important ones: nothing ran on a physical machine, no real power cut was tried, and a backup on the same
+    disk does not help when that disk fails.

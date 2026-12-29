@@ -1,11 +1,11 @@
 # ai-rag-server
 
-> **Experimental release candidate (0.1.0rc6, coding agent with requirements and evidence) — development-environment
+> **Experimental release candidate (0.1.0rc7, installation, recovery and operation) — development-environment
 > validated; small real local models (llama.cpp) have worked through the whole application,
 > but no external provider, no GPU/TPU/Kaggle/Colab session and no physical deployment has been
 > validated, and no independent review has taken place.** This is an AI-assisted development effort.
 > Do not expose it to the public internet or trust it with data you cannot afford to lose or leak.
-> Status and evidence: [docs/rc6/RC6_READINESS_REPORT.md](docs/rc6/RC6_READINESS_REPORT.md).
+> Status and evidence: [docs/rc7/RC7_READINESS_REPORT.md](docs/rc7/RC7_READINESS_REPORT.md).
 
 A lightweight, self-hosted AI development platform that combines:
 
@@ -55,7 +55,8 @@ not been verified.
 | OpenAI-compatible adapter | Implemented; real local llama.cpp server; every other server only mocked |
 | Gemini and Ollama adapters | Implemented; **mocked only** |
 | Coding sandbox (Docker via broker) | Experimental, **disabled by default**; isolation tests pass in containers |
-| CI | Lint, tests (Python 3.11/3.12), Docker, browser, image, secret + dependency scans |
+| Backup, restore, move to another machine, upgrade and return | Implemented; tested with containers as machines, on x86-64 and ARM64 runners ([report](docs/rc7/MIGRATION_TEST_REPORT.md)) |
+| CI | Lint, tests (Python 3.11/3.12), Docker, browser, image, installation and move on x86-64 and ARM64, secret + dependency scans |
 | Physical MacBook deployment | **Not validated** |
 
 The authoritative and current detail lives in
@@ -65,18 +66,19 @@ The authoritative and current detail lives in
 ## Quick start (Docker Compose)
 
 ```bash
-cp .env.example .env          # set AIRAG_HOST_DATA_DIR; keep .env private
-sudo install -d -o 1000 -g 1000 -m 700 /srv/airag-data
-docker compose build
-docker compose run --rm app user create --admin admin
-docker compose up -d          # UI on http://127.0.0.1:8080
+./airagctl preflight          # what this machine lacks; changes nothing
+./airagctl init               # writes .env for this machine; if it prints a "sudo install -d ..." line, run that: it makes the data directory
+./airagctl build
+./airagctl create-admin <name>
+./airagctl start              # UI on http://127.0.0.1:8080, reachable from this machine only
 ```
 
-Full guide, including the optional sandbox and backups: [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
+The same script makes and restores backups, upgrades and returns: [deployment guide](docs/rc7/DEPLOYMENT_GUIDE.md),
+[backup and recovery](docs/rc7/BACKUP_AND_RECOVERY.md), [runbook](docs/rc7/OPERATIONAL_RUNBOOK.md).
 
 ## Quick start (development)
 
-Requirements: Linux x86-64, Python 3.11+ (3.12/3.13 tested), Git.
+Requirements: Linux on x86-64 or ARM64 ([what was tested](docs/rc7/HARDWARE_COMPATIBILITY.md)), Python 3.11+ (3.12/3.13 tested), Git.
 
 ```bash
 python3 -m venv .venv
@@ -96,9 +98,10 @@ see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Documentation
 
-- [Readiness report](docs/rc6/RC6_READINESS_REPORT.md) — what is implemented, tested, simulated and unverified
+- [Readiness report](docs/rc7/RC7_READINESS_REPORT.md) — what is implemented, tested, simulated and unverified
+- [Installation](docs/rc7/DEPLOYMENT_GUIDE.md) · [Backup and recovery](docs/rc7/BACKUP_AND_RECOVERY.md) · [Upgrade and rollback](docs/rc7/UPGRADE_AND_ROLLBACK.md) · [Runbook](docs/rc7/OPERATIONAL_RUNBOOK.md) · [Hardware](docs/rc7/HARDWARE_COMPATIBILITY.md)
 - [Working with the coding agent](docs/rc6/USER_GUIDE.md) · [from a task to evidence](docs/rc6/ARCHITECTURE.md) · [the agent itself](docs/rc5/ARCHITECTURE.md) · [approvals and limits](docs/rc5/APPROVAL_MODEL.md)
-- [Deployment](docs/DEPLOYMENT.md)
+- [Remote access and exposure](docs/DEPLOYMENT.md)
 - [Architecture decisions](docs/ARCHITECTURE_DECISIONS.md)
 - [Security model](docs/SECURITY_MODEL.md) and [SECURITY.md](SECURITY.md)
 - [Provider compatibility](docs/PROVIDER_COMPATIBILITY.md)

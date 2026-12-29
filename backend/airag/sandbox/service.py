@@ -12,6 +12,7 @@ from typing import Any
 from ..aio import wait_for
 from ..config import SandboxSettings, Settings
 from ..core.audit import audit
+from ..core.later import Later
 from ..db import Database, dumps, loads, new_id, now
 from ..workspace.service import WorkspaceService
 from .backends import BrokerSandbox, DisabledSandbox, DockerSandbox, SandboxBackend, SandboxUnavailable
@@ -66,6 +67,8 @@ class ExecutionService:
         self._live: dict[str, _Live] = {}
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._cancelled: set[str] = set()  # cancel was asked for while the command ran
+        self._later = Later()
+        self._stopping = False
 
     @property
     def enabled(self) -> bool:
@@ -216,22 +219,23 @@ class ExecutionService:
         except SandboxUnavailable as exc:
             status, error = "failed", str(exc)
         except asyncio.CancelledError:
-            status, error = "cancelled", "cancelled"
+            status, error = ("interrupted", "application stopped") if self._stopping else ("cancelled", "cancelled")
             with contextlib.suppress(Exception):
                 await self.backend.kill(exec_id)
         except Exception as exc:
             log.exception("execution failed")
             status, error = "failed", f"{type(exc).__name__}: {str(exc)[:300]}"
         finally:
-            self.db.execute(
-                "UPDATE executions SET status=?, exit_code=?, output=?, output_truncated=?, error=?, finished_at=?"
-                " WHERE id=?",
-                (status, exit_code, "".join(output), int(truncated), error, now(), exec_id),
-            )
-            await live.push({"type": "end", "status": status, "exit_code": exit_code, "error": error,
-                             "truncated": truncated})
-            self._tasks.pop(exec_id, None)
-            self._cancelled.discard(exec_id)
+            row = (status, exit_code, "".join(output), int(truncated), error, now(), exec_id)
+            try:  # the command may have filled the disk itself
+                self._later.write(f"command {exec_id}", lambda: self.db.execute(
+                    "UPDATE executions SET status=?, exit_code=?, output=?, output_truncated=?, error=?, finished_at=?"
+                    " WHERE id=?", row))
+            finally:
+                self._tasks.pop(exec_id, None)
+                self._cancelled.discard(exec_id)
+                await live.push({"type": "end", "status": status, "exit_code": exit_code, "error": error,
+                                 "truncated": truncated})
 
             async def _forget() -> None:
                 await asyncio.sleep(300)
@@ -250,6 +254,16 @@ class ExecutionService:
             task.cancel()
         audit(self.db, user_id, "execution_cancelled", "execution", exec_id)
         return self.get(project_id, exec_id)
+
+    async def aclose(self) -> None:
+        """Before the database closes: a command does not outlive the application, and its end is written down."""
+        self._stopping = True
+        tasks = list(self._tasks.values())
+        for t in tasks:
+            t.cancel()
+        if tasks:
+            await asyncio.wait(tasks, timeout=8)
+        await self._later.aclose()
 
     def live_output(self, exec_id: str) -> str | None:
         """What a command has printed so far; None when it is over (the output is then in the database)."""
