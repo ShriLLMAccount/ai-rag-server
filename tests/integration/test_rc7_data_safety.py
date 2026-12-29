@@ -37,7 +37,7 @@ CLI = [sys.executable, "-c", "from airag.cli import main; import sys; sys.exit(m
 def env_for(data: Path, **more: str) -> dict[str, str]:
     env = {k: v for k, v in os.environ.items() if k.lower() not in ("http_proxy", "https_proxy", "all_proxy") and not k.startswith("AIRAG_")}
     return env | {"AIRAG_DATA_DIR": str(data), "AIRAG_LOG_LEVEL": "WARNING", "AIRAG_LOG_JSON": "false",
-                  "AIRAG_STATIC_DIR": str(ROOT / "frontend" / "static"), "PYTHONPATH": str(ROOT / "backend"), **more}
+                  "AIRAG_STATIC_DIR": str(ROOT / "frontend" / "static"), "PYTHONPATH": f"{ROOT / 'backend'}{os.pathsep}{os.environ['PYTHONPATH']}", **more}
 
 
 def airag(data: Path, *args: str, stdin: str = "", **more: str) -> subprocess.CompletedProcess[str]:

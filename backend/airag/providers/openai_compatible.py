@@ -23,8 +23,9 @@ import logging
 import re
 import time
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from typing import Any
-from urllib.parse import urlparse, urlsplit
+from urllib.parse import quote, urlparse, urlsplit
 
 import httpx
 
@@ -45,6 +46,7 @@ from .base import (
     clean_retry_after,
     reported_cost,
 )
+from .costs import PURPOSE, TICKET, UNDECIDED, Price, Ticket, cost_of, owner_price, rule_of, size_of
 from .http_common import (
     MAX_BODY_BYTES,
     MAX_ERROR_BYTES,
@@ -242,6 +244,15 @@ def _is_free(pricing: Any) -> bool | None:
     return all(_all_zero(v) for k, v in pricing.items() if v is not None and k != "discount")
 
 
+def _price_of(pricing: Any) -> Price | None:
+    """The three prices that an estimate needs, in dollars per token and per request, as OpenRouter lists them."""
+    try:
+        p = Price(float(pricing["prompt"]), float(pricing["completion"]), float(pricing.get("request") or 0))
+    except (TypeError, KeyError, ValueError, AttributeError):
+        return None
+    return p if all(0 <= x < 1e6 for x in (p.prompt, p.completion, p.request)) else None  # -1 stands for "it depends"
+
+
 def ollama_models(data: Any) -> list[ModelInfo]:
     """The answer of Ollama's ``/api/tags``. ``remote_host`` marks a model that this server only passes on."""
     out: list[ModelInfo] = []
@@ -286,7 +297,7 @@ def _model_info_from_entry(m: dict[str, Any]) -> ModelInfo | None:
         caps["server_reports_tools"] = "tools" in params
         caps["server_reports_structured_output"] = bool({"response_format", "structured_outputs"} & set(params))
     return ModelInfo(id=mid, context_length=ctx, capabilities=caps, source="discovered",
-                     max_output_tokens=out_tokens, free=_is_free(m.get("pricing")))
+                     max_output_tokens=out_tokens, free=_is_free(m.get("pricing")), price=_price_of(m.get("pricing")))
 
 
 # With ``free_only``, of the settings an operator adds to a request only these are sent. Everything else could choose another
@@ -296,7 +307,8 @@ FREE_ONLY_SETTINGS = frozenset({
     "top_k", "top_p", "min_p", "top_a", "typical_p", "temperature", "seed", "stop", "frequency_penalty", "presence_penalty",
     "repetition_penalty", "repeat_penalty", "logit_bias", "reasoning", "reasoning_effort", "include_reasoning", "verbosity",
     "max_completion_tokens"})
-LIST_MAX_AGE_S = 600.0  # prices and names change; an older list has to be fetched again before it can vouch for a model
+LIST_MAX_AGE_S = 600.0  # names change; an older list has to be fetched again before it can vouch for where a model runs
+PRICE_MAX_AGE_S = 60.0  # and prices. Between the list and the request there is always a moment in which a price can change
 
 # What some servers and models refuse; ``omit_params`` of a model leaves them out.
 OMITTABLE = ("temperature", "top_p", "stop", "seed", "stream_options", "max_tokens")
@@ -455,9 +467,76 @@ class OpenAICompatibleProvider(Provider):
         return self._client
 
     async def _count(self, request: httpx.Request) -> None:
-        """Every request that makes a model work counts, whatever it is for: also a repeated one, and one of a test."""
-        if self.on_request is not None and request.method == "POST" and not request.url.path.endswith("/api/show"):
+        """Every request passes here directly before it leaves. Those that make a model work count, whatever they are for: also a repeated
+        one, and one of a test. Without a record of what it may cost, none of them leaves for a provider that may charge."""
+        if self.on_connect is not None:
+            await self.on_connect(request.url.host)
+        if request.method != "POST" or request.url.path.endswith("/api/show"):
+            return
+        ticket = TICKET.get()
+        if self.ledger is not None and rule_of(self.cfg) != "none" and (ticket is None or ticket.ended):
+            raise ProviderError(ErrorCode.INTERNAL, f"a request without a record of its cost was held back. {NOT_SENT}", provider_id=self.id, retryable=False)
+        if self.on_request is not None:
             self.on_request()
+        if ticket is not None:
+            ticket.sent += 1
+
+    async def _reserve(self, model: str, purpose: str, prompt_tokens: int, max_tokens: int, cancel: asyncio.Event | None = None,
+                       timeout_s: float | None = None) -> Ticket | None:
+        """The record of a request that is about to be made, with its rules (see ``costs``). None: nothing about it can cost money."""
+        if self.ledger is None or rule_of(self.cfg) == "none":
+            return None
+        if self.free_only:
+            await self._look_up_costs()
+        price = Price(0, 0) if self.free_only else owner_price(self.cfg, model) or await self._list_price(model)
+        ticket: Ticket = await self.ledger.reserve(self.cfg, model, purpose, price=price, prompt_tokens=prompt_tokens, max_tokens=max_tokens, cancel=cancel,
+                                                   timeout_s=timeout_s or self.cfg.timeout_s)
+        return ticket
+
+    async def _list_price(self, model: str) -> Price | None:
+        """Asks for the list only if a budget depends on it."""
+        budget = any(self.cfg.config.get(k) is not None for k in ("daily_budget_usd", "monthly_budget_usd"))
+        if budget and (self._known_at is None or clock() - self._known_at > PRICE_MAX_AGE_S):
+            with contextlib.suppress(ProviderError):  # without a price the budget refuses the request
+                await self.discover_models()
+        known = self.listed(model)
+        return known.price if known else None
+
+    async def _look_up_costs(self) -> None:
+        """An answer that was cut off brought no cost with it. OpenRouter tells it afterwards, if one asks with the name of the answer."""
+        if not self._is_openrouter:
+            return
+        for row, name, model in self.ledger.to_look_up(self.cfg):
+            try:
+                status, data = await self._get_json(f"{self.base_url}/generation?id={quote(name, safe='')}")
+            except ProviderError:
+                return  # it stays unknown
+            found = data.get("data") if status == 200 and isinstance(data, dict) else None
+            if not isinstance(found, dict) or (cost := cost_of({"cost": found.get("total_cost")})) is None:
+                continue
+            tokens = [v if isinstance(v := found.get(k), int) and not isinstance(v, bool) else None for k in ("native_tokens_prompt", "native_tokens_completion")]
+            self.ledger.settle(row, "reported" if cost > 0 else "confirmed_zero", cost, tuple(tokens), "asked for afterwards")
+            self._charge({"cost": cost}, model)
+
+    def _answer_room(self, req: ChatRequest) -> int:
+        """The longest answer that will be paid for."""
+        settings, length = self.cfg.model_settings(req.model), req.params.max_tokens
+        if self.cfg.config.get("preset") == "gemini":
+            from .gemini import thinking_room
+            length += thinking_room(req.model, settings.get("generation") or {})
+        return min(length, int(settings.get("max_output_tokens", 32768)))
+
+    @staticmethod
+    def _end(ticket: Ticket | None, exc: ProviderError | None = None, *, before_sending: bool = False) -> None:
+        """What a failure says about the cost."""
+        if ticket is None:
+            return
+        if not ticket.sent or before_sending and ticket.sent == 1:
+            ticket.end("not_sent")
+        elif exc is not None and exc.answered and not exc.maybe_processed and ticket.sent == 1:
+            ticket.end("refused", exc.code.value)
+        else:
+            ticket.end("broken", "cancelled" if exc is None or exc.code == ErrorCode.CANCELLED else exc.code.value)
 
     def _charge(self, usage: Any, model: str) -> None:
         """The list said that the model is free, and the provider says that it charged for it. Then the list is not to be trusted."""
@@ -566,20 +645,21 @@ class OpenAICompatibleProvider(Provider):
         return self.cfg.config.get("preset") == "openrouter" or host == "openrouter.ai" or host.endswith(".openrouter.ai")
 
     async def _check_model(self, model: str) -> None:
-        """May a request for ``model`` be sent at all? Called for every request of every adapter, before it is made."""
+        """May a request for ``model`` be sent at all? Called for every request of every adapter, before it is made. ``_check_free`` comes
+        later, when it is the turn of this request: waiting for the one before can take longer than a price may be old."""
+        if self.ledger is not None and rule_of(self.cfg) == "undecided":
+            raise ProviderError(ErrorCode.POLICY, f"{UNDECIDED}. {NOT_SENT}", provider_id=self.id, retryable=False)
         await self._check_stays_here(model)
-        if self.free_only:
-            await self._check_free(model)
 
     async def _check_free(self, model: str) -> None:
-        """``free_only``: the provider's own list, not older than ten minutes, must give no price but zero for ``model``.
+        """``free_only``: the provider's own list, not older than a minute, must give no price but zero for ``model``.
 
         A name that ends in ``:free`` proves nothing alone. Without such a list nothing is sent: no other model is taken instead."""
         why = ""
         if self.charged:
             raise ProviderError(ErrorCode.POLICY, f"free_only is set, and {self.charged}. The request was not sent. Look at your account there;"
                                 " after that, save the provider again to go on using it", provider_id=self.id, retryable=False)
-        if self._known_at is None or clock() - self._known_at > LIST_MAX_AGE_S:
+        if self._known_at is None or clock() - self._known_at > PRICE_MAX_AGE_S:
             try:
                 await self.discover_models()
             except ProviderError as exc:
@@ -718,6 +798,10 @@ class OpenAICompatibleProvider(Provider):
         for k, v in (model_settings.get("generation") or {}).items():
             if not self.free_only or k in FREE_ONLY_SETTINGS:
                 payload.setdefault(k, v)
+        if self.free_only and self._is_openrouter:
+            # Its documentation: this "prevents your request from running when no endpoint is within your price limits". So the last check of
+            # the price is made there, at the moment that counts, and not only by the list that was read here a moment ago.
+            payload["provider"] = {"max_price": {"prompt": 0, "completion": 0, "request": 0, "image": 0}}
         for k in model_settings.get("omit_params") or []:
             if k in OMITTABLE and (v := payload.pop(k, None)) is not None and k == "max_tokens":
                 payload.setdefault("max_completion_tokens", v)  # the newer name; an answer is never left without a limit
@@ -732,8 +816,14 @@ class OpenAICompatibleProvider(Provider):
         """What every adapter of this family has in common; the protocol itself is in ``_chat``."""
         started = finished = False
         text = TextJoiner()
+        ticket: Ticket | None = None
         try:
             await self._check_model(req.model)
+            ticket = await self._reserve(req.model, req.purpose, size_of(req), self._answer_room(req), cancel, req.timeout_s)
+            if self.free_only:
+                await self._check_free(req.model)
+            req = replace(req, ticket=ticket)
+            TICKET.set(ticket)  # seen by the HTTP client, which is asked in the same step
             async with self._busy(), contextlib.aclosing(self._chat(req, cancel)) as events:
                 async for ev in events:
                     if cancel.is_set():
@@ -744,11 +834,16 @@ class OpenAICompatibleProvider(Provider):
                             continue
                         started = True
                     elif ev.type == "usage":
+                        if ticket is not None:
+                            ticket.saw(ev.usage)
                         self._charge(ev.usage, req.model)
                     elif ev.type == "done":
                         finished = True
                         if rest := text.rest():
                             yield StreamEvent(type="delta", text=rest)
+                        # What comes after the last piece changes nothing, and the reader may not ask for more.
+                        if ticket is not None:
+                            ticket.end("complete")
                     yield ev
             if not finished:
                 raise ended_early(self.id, started)
@@ -757,11 +852,16 @@ class OpenAICompatibleProvider(Provider):
                 exc.started_output = exc.maybe_processed = True
                 exc.retryable = False
             self._without_key(exc)
+            self._end(ticket, exc)
             raise
         except httpx.HTTPError as exc:
             err = transport_error(exc, self.id)
             err.started_output = started
+            self._end(ticket, err, before_sending=not err.maybe_processed and not started)
             raise err from exc
+        finally:
+            TICKET.set(None)
+            self._end(ticket)  # nobody wants the rest of the answer any more
 
     async def _chat(self, req: ChatRequest, cancel: asyncio.Event) -> AsyncIterator[StreamEvent]:
         """One request. Yields ``done`` only if the server said that the answer is complete."""
@@ -778,10 +878,14 @@ class OpenAICompatibleProvider(Provider):
                 body = (await _read_limited(resp, MAX_ERROR_BYTES, strict=False,
                                             provider_id=self.id)).decode("utf-8", "replace")
                 raise self._map_error(resp.status_code, body, headers=resp.headers)
+            if req.ticket is not None and self._is_openrouter:
+                req.ticket.named(resp.headers.get("x-generation-id"))
             async for chunk in json_events(resp, self.id, timeout_s=timeout):
                 if chunk is None:
                     finish_reason = finish_reason or "stop"
                     break
+                if req.ticket is not None and self._is_openrouter:
+                    req.ticket.named(chunk.get("id"))
                 if isinstance(usage := chunk.get("usage"), dict) and usage:  # first: what failed can have cost something too
                     yield StreamEvent(type="usage", usage=usage)
                 if chunk.get("error") is not None:
@@ -835,20 +939,34 @@ class OpenAICompatibleProvider(Provider):
 
     async def embed(self, texts: list[str], model: str) -> list[list[float]]:
         """As for ``stream_chat``: the same checks for every adapter, an embedding model can be paid or remote too."""
-        await self._check_model(model)
+        ticket, token = None, None
         try:
+            await self._check_model(model)
+            ticket = await self._reserve(model, PURPOSE.get(), sum(map(len, texts)) // 2 + len(texts), 0)
+            if self.free_only:
+                await self._check_free(model)
+            token = TICKET.set(ticket)
             async with self._busy():
                 vectors = await self._embed(texts, model)
+            if ticket is not None:
+                ticket.end("complete")
             if len(vectors) != len(texts):
                 raise ProviderError(ErrorCode.INTERNAL, "embedding count mismatch", provider_id=self.id)
             return [[float(x) for x in v] for v in vectors]
         except httpx.HTTPError as exc:
-            raise transport_error(exc, self.id, "embedding request") from exc
+            err = transport_error(exc, self.id, "embedding request")
+            self._end(ticket, err, before_sending=not err.maybe_processed)
+            raise err from exc
         except ProviderError as exc:
             self._without_key(exc)
+            self._end(ticket, exc)
             raise
         except (ValueError, KeyError, TypeError, AttributeError) as exc:
             raise ProviderError(ErrorCode.INTERNAL, "malformed embeddings response", provider_id=self.id) from exc
+        finally:
+            if token is not None:
+                TICKET.reset(token)
+            self._end(ticket)
 
     async def _embed(self, texts: list[str], model: str) -> list[list[float]]:
         if self.is_ollama and (vectors := await self._embed_whole(texts, model)) is not None:
@@ -860,6 +978,8 @@ class OpenAICompatibleProvider(Provider):
         if r.status_code != 200:
             raise self._map_error(r.status_code, body.decode("utf-8", "replace"), headers=r.headers)
         payload = load_json(body)
+        if (ticket := TICKET.get()) is not None:
+            ticket.add(payload.get("usage"))
         self._charge(payload.get("usage"), model)
         if payload.get("error"):  # OpenRouter answers 200 and puts the error of the model's host inside
             raise self._stream_error(payload["error"])
@@ -876,7 +996,10 @@ class OpenAICompatibleProvider(Provider):
             return None
         if r.status_code != 200:
             raise self._ollama_error(r.status_code, body.decode("utf-8", "replace"), headers=r.headers)
-        vectors: list[list[float]] = load_json(body)["embeddings"]
+        answer = load_json(body)
+        if (ticket := TICKET.get()) is not None:
+            ticket.add({"prompt_tokens": answer["prompt_eval_count"]} if "prompt_eval_count" in answer else None)
+        vectors: list[list[float]] = answer["embeddings"]
         return vectors
 
     def _ollama_error(self, status: int, body: str, headers: Any = None) -> ProviderError:

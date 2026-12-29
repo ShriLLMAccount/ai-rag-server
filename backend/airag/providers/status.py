@@ -25,6 +25,7 @@ NOTE_AGAIN_S = 600.0  # a success in daily use is written down at most this ofte
 
 _MATTERS = ("preset", "api_key_ref", "extra_headers", "trust_env_proxy", "free_only", "capabilities", "stream_usage", "native_tags", "native_tools",
             "num_ctx", "embedding_dimensions", "embedding_task_type")
+# Not among them: ``may_cost``, budgets, prices, ``keyless`` and ``background_checks`` decide whether something is sent, not what comes back.
 
 
 def setup_of(cfg: ProviderConfig, model: str = "") -> str:
@@ -204,11 +205,11 @@ def capability_report(provider: Provider, model: str, tested: dict[str, dict[str
 STATES = {
     "disabled": "Disabled", "simulated": "Simulated", "no_credential": "Credential missing", "manual": "Carried by hand",
     "unknown": "Not checked yet", "offline": "Offline", "auth_failed": "Authentication failed", "rate_limited": "Rate limited",
-    "quota": "Quota or payment problem", "charged": "Stopped: it reported a cost", "unusable": "Settings cannot be used", "reachable": "Reachable, answers not verified", "verified": "Generation verified"}
+    "blocked": "Not connected", "undecided": "Decide about costs", "quota": "Quota or payment problem", "charged": "Stopped: it reported a cost", "unusable": "Settings cannot be used", "reachable": "Reachable, answers not verified", "verified": "Generation verified"}
 
 
 def provider_status(cfg: ProviderConfig, a: Availability, key_status: str, tested: dict[str, dict[str, Any]],
-                    model_known: bool | None, model: str, *, unusable: str = "", charged: str = "") -> dict[str, Any]:
+                    model_known: bool | None, model: str, *, unusable: str = "", charged: str = "", blocked: str = "", undecided: bool = False, watched: bool = True) -> dict[str, Any]:
     """One state for the head line, and every level by itself. ``state`` of a level: yes | no | unknown | none (does not apply)."""
     def level(subject: str, *, applies: bool = True) -> dict[str, Any]:
         t = tested.get(subject)
@@ -243,6 +244,10 @@ def provider_status(cfg: ProviderConfig, a: Availability, key_status: str, teste
         state = "no_credential"
     elif cfg.kind == "batch_export":
         state = "manual"
+    elif blocked:
+        state = "blocked"
+    elif undecided:
+        state = "undecided"
     elif charged:
         state = "charged"
     elif levels["authenticated"]["state"] == "no":
@@ -257,5 +262,5 @@ def provider_status(cfg: ProviderConfig, a: Availability, key_status: str, teste
         state = "verified" if a.healthy else "unknown"
     else:
         state = "reachable" if a.healthy else "unknown"
-    return {"state": state, "label": STATES[state], "model": model, "levels": levels, "last_error": unusable or charged or a.refused or a.last_error,
+    return {"state": state, "label": STATES[state], "model": model, "levels": levels, "last_error": unusable or blocked or charged or a.refused or a.last_error, "watched": watched,
             "last_error_at": a.last_error_at or None, "retry_in_s": round(limited) or None}

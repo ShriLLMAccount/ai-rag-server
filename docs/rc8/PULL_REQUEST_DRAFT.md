@@ -1,5 +1,8 @@
 # Text of the pull request
 
+> **Corrected by RC9:** where this text says or suggests that nothing can cost money by accident, or that at most one request can, it promises too much. Requests that ran at the
+> same time could all cost something, and the cost of a stopped answer was not seen. The description of pull request 8 is right. What applies since RC9: [../rc9/COST_CONTROLS.md](../rc9/COST_CONTROLS.md).
+
 **Not opened. It waits for the owner's approval.**
 
 **Title:** RC8: connect a model, know what is proven about it, and know what leaves the computer

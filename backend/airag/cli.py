@@ -17,11 +17,12 @@ import sqlite3
 import sys
 import time
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from . import __version__
-from .config import ConfigError, load_settings, unknown_variables, validate_settings
+from .config import CONNECTIONS, ConfigError, load_settings, unknown_variables, validate_settings
 from .db.migrate import MigrationError
 
 
@@ -58,6 +59,7 @@ def _ctx(args: argparse.Namespace, *, create: bool = False) -> Iterator[Any]:
         upgrade.bring_up_to_date(s)
     with datadir.use(s.data_dir):
         ctx = build_context(s)
+        ctx.providers.costs.holder = f"cli:{os.getpid()}"  # a restart of the server does not end what this command has sent
         try:
             yield ctx
         finally:
@@ -249,6 +251,7 @@ def cmd_status(args: argparse.Namespace) -> int:
         out = {
             "version": __version__,
             "server_running": datadir.server_runs(ctx.settings.data_dir),
+            "connections": ctx.connections.mode(),
             "integrity": ctx.db.integrity_check(),
             "storage": resources.storage_usage(ctx.settings.data_dir),
             "providers": [{"id": c.id, "kind": c.kind, "enabled": c.enabled, "approved": c.approved_classifications}
@@ -288,8 +291,25 @@ def cmd_provider_check(args: argparse.Namespace) -> int:
         return asyncio.run(run(ctx))
 
 
+def cmd_connections(args: argparse.Namespace) -> int:
+    """Show or choose where the application may connect to. A running server follows at once."""
+    from .core.audit import audit
+
+    with _ctx(args) as ctx:
+        if args.mode:
+            ctx.connections.choose(args.mode)
+            audit(ctx.db, "cli", "connections_changed", "settings", "connections", mode=args.mode, in_force=ctx.connections.mode())
+        c = ctx.connections.to_dict()
+        print(f"{c['mode']}: {c['label']}")
+        if c["mode"] != c["chosen"]:
+            print(f"  chosen: {c['chosen']}; the configuration (connections, AIRAG_CONNECTIONS) demands {c['configured']}")
+    return 0
+
+
 def cmd_try(args: argparse.Namespace) -> int:
+    from .db import Database
     from .ops import trial
+    from .providers import costs
 
     with _ctx(args) as ctx:
         get = ctx.providers.get_config
@@ -304,6 +324,9 @@ def cmd_try(args: argparse.Namespace) -> int:
             if why := ctx.providers.stopped(cfg):
                 print(f"error: nothing is sent to {name}: {why}. Look at your account there, then save the provider again", file=sys.stderr)
                 return 2
+            if why := ctx.providers.no_connection(cfg) or (costs.UNDECIDED if costs.rule_of(cfg) == "undecided" else ""):
+                print(f"error: nothing is sent to {name}: {why}", file=sys.stderr)
+                return 2
         outside = {c.display_name or c.id: c for c in (chat, embedder) if c is not None and c.locality != "local"}
         if outside and not args.yes:
             n = trial.amount(bool(args.embed_model), args.agent)
@@ -312,10 +335,12 @@ def cmd_try(args: argparse.Namespace) -> int:
                   + ".\nThey contain only the invented sample project. They may count against a quota or cost money, depending on your account and"
                     " the model.\nRun this again with --yes to do it.")
             return 3
-        settings = ctx.settings
+        settings = replace(ctx.settings, connections=ctx.connections.mode())
         used, made = {c.id: int(ctx.providers.usage_today(c.id)["requests"]) for c in (chat, embedder) if c is not None}, dict[str, int]()
         charged: dict[str, str] = {}
         names = [x for c in ctx.providers.list_configs() for x in (c.id, c.display_name)]
+
+    ledger = costs.CostLedger(Database(settings.db_path), holder=f"cli:{os.getpid()}", purpose="trial")
 
     async def run() -> dict[str, Any]:
         # Ended from outside (kill, a closed terminal), it cleans up and counts its requests as after Ctrl+C.
@@ -324,7 +349,7 @@ def cmd_try(args: argparse.Namespace) -> int:
             with contextlib.suppress(NotImplementedError, RuntimeError, ValueError):  # only the main thread can do this
                 loop.add_signal_handler(sig, task.cancel)  # type: ignore[union-attr]
         return await trial.run(settings, chat, args.model or "", embedder, args.embed_model or "", grounding=args.grounding, agent=args.agent,
-                               prefixes=(args.doc_prefix, args.query_prefix), used=used, made=made, charged=charged,
+                               prefixes=(args.doc_prefix, args.query_prefix), used=used, made=made, charged=charged, ledger=ledger,
                                say=lambda s: print(s, flush=True))
 
     try:
@@ -333,6 +358,8 @@ def cmd_try(args: argparse.Namespace) -> int:
         print("\nStopped. Nothing of the trial is left; what it had sent is counted", file=sys.stderr)
         return 1
     finally:
+        ledger.recover_on_startup()  # what was on its way when it ended
+        ledger.db.close()
         with _ctx(args) as ctx:  # they went to the same account as those of the installation
             for pid, n in made.items():
                 if (cfg := ctx.providers.get_config(pid)) is not None and cfg.kind != "simulated":
@@ -540,6 +567,9 @@ def build_parser() -> argparse.ArgumentParser:
     pc.add_argument("--timeout", type=float, default=60.0)
     pc.add_argument("--json", action="store_true")
     pc.set_defaults(func=cmd_provider_check)
+    cn = sub.add_parser("connections", help="show or choose where the application may connect to (offline mode)")
+    cn.add_argument("mode", nargs="?", choices=CONNECTIONS)
+    cn.set_defaults(func=cmd_connections)
     sub.add_parser("check-config", help="validate configuration").set_defaults(func=cmd_check_config)
     ug = sub.add_parser("upgrade", help="bring the data of an older version up to date, after a verified backup")
     ug.add_argument("--dry-run", action="store_true", help="try it on a copy and change nothing")

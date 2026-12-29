@@ -159,7 +159,9 @@ are internal to the AI-assisted process; no independent external review has been
   contain request headers.
 * **Cost and fallback safety:** HTTP 402, `insufficient_quota` and daily-quota errors are not retried; `Retry-After` waits
   are capped and cancellable; `free_only` refuses unknown/paid OpenRouter models before sending and drops routing fields;
-  fallback remains explicit, ordered and per-classification.
+  fallback remains explicit, ordered and per-classification. **Since RC9** every cloud provider needs a decision about costs, a record is
+  written before each request, and nothing outside is contacted by itself; there is an offline mode. None of this can guarantee that nothing is
+  charged: [rc9/COST_CONTROLS.md](rc9/COST_CONTROLS.md).
 * **Embeddings:** the vector key covers the full embedder profile; dimension/finite-value checks refuse incompatible
   vectors; a partial index is never searched; embedding is skipped (and recorded as skipped) for classifications the embedder
   is not approved for, evaluated live before every request, also in the middle of a long document. Text of a project goes to an

@@ -63,7 +63,7 @@ TWO_ADDRESSES = textwrap.dedent("""
 
 @pytest.mark.skipif(not NETWORK, reason="needs unshare with a network of its own")
 def test_a_second_address_of_the_same_card_is_this_computer_too() -> None:
-    env = {**os.environ, "PYTHONPATH": str(Path(cli.__file__).parents[1])}
+    env = {**os.environ, "PYTHONPATH": f"{Path(cli.__file__).parents[1]}{os.pathsep}{os.environ['PYTHONPATH']}"}
     r = subprocess.run(["unshare", "-rn", sys.executable, "-c", TWO_ADDRESSES], env=env, capture_output=True, text=True, check=False)
     if r.returncode == 77:
         pytest.skip("no card can be added here")

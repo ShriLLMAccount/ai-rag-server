@@ -32,6 +32,7 @@ from typing import Any
 
 from ..aio import wait_for
 from ..auth.tokens import generate_token, hash_token
+from ..core.connections import Connections
 from ..db import Database, dumps, loads, new_id, now
 from ..providers.base import clean_usage
 
@@ -57,8 +58,9 @@ class WorkerIdentity:
 
 class JobBroker:
     def __init__(self, db: Database, *, token_ttl_hours: int = 12, heartbeat_timeout_s: int = 90,
-                 lease_s: int = 60, max_output_chars: int = 400_000) -> None:
+                 lease_s: int = 60, max_output_chars: int = 400_000, connections: Connections | None = None) -> None:
         self.db = db
+        self.connections = connections
         self.token_ttl_s = token_ttl_hours * 3600
         self.heartbeat_timeout_s = heartbeat_timeout_s
         self.lease_s = lease_s
@@ -203,6 +205,8 @@ class JobBroker:
         return jid
 
     def _try_claim(self, w: WorkerIdentity) -> dict[str, Any] | None:
+        if self.connections is not None and self.connections.blocks("worker_pool"):
+            return None  # offline mode: no text leaves for a notebook, also not one that has been waiting
         t = now()
         with self.db.tx() as c:
             rows = c.execute(

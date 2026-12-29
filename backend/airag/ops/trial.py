@@ -32,6 +32,7 @@ import uvicorn
 from .. import __version__, sample
 from ..config import RetrievalSettings, SandboxSettings, Settings
 from ..providers.base import ProviderConfig
+from ..providers.costs import CostLedger
 from ..providers.diagnostics import diagnose
 from .checks import without_private_things
 
@@ -60,11 +61,13 @@ def _loopback() -> socket.socket:
 
 @contextlib.asynccontextmanager
 async def _application(settings: Settings, configs: list[ProviderConfig], used: dict[str, int],
-                       made: dict[str, int], charged: dict[str, str]) -> AsyncIterator[tuple[Any, httpx.AsyncClient]]:
+                       made: dict[str, int], charged: dict[str, str], ledger: CostLedger | None = None) -> AsyncIterator[tuple[Any, httpx.AsyncClient]]:
     from ..api.app import create_app
     from ..core.context import build_context
 
     ctx = build_context(settings)
+    if ledger is not None:
+        ctx.providers.costs = ledger  # the records of the installation: it is the same account, and the trial may be killed
     sock = _loopback()
     for cfg in configs:
         # It is a test with invented text, so the classification of that text is approved here whatever the installation says.
@@ -138,9 +141,10 @@ def judge(q: dict[str, Any], m: dict[str, Any]) -> dict[str, Any]:
 
 async def run(installed: Settings, chat: ProviderConfig, model: str, embedder: ProviderConfig | None = None, embed_model: str = "",
               *, prefixes: tuple[str, str] = ("", ""), grounding: str = "assisted", agent: bool = False, used: dict[str, int] | None = None,
-              made: dict[str, int] | None = None, charged: dict[str, str] | None = None, say: Callable[[str], None] = print) -> dict[str, Any]:
+              made: dict[str, int] | None = None, charged: dict[str, str] | None = None, ledger: CostLedger | None = None,
+              say: Callable[[str], None] = print) -> dict[str, Any]:
     """``used``: requests of today, by provider. ``made`` receives those of the trial, also when it ends with an error;
-    ``charged`` the reason why a provider that may only be used for free was stopped."""
+    ``charged`` the reason why a provider that may only be used for free was stopped. ``ledger``: where the cost of requests is recorded."""
     q = sample.questions()
     model = model or chat.default_model or ""
     report: dict[str, Any] = {"format": "airag-trial/1", "version": __version__, "made_at": time.strftime("%Y-%m-%d", time.gmtime()),
@@ -158,7 +162,7 @@ async def run(installed: Settings, chat: ProviderConfig, model: str, embedder: P
                            retrieval=RetrievalSettings(vector_cache_mb=64))
         configs = [c for c in (chat, embedder) if c is not None and (c is chat or c.id != chat.id)]
         async with _application(settings, configs, used or {}, made if made is not None else {},
-                                charged if charged is not None else {}) as (ctx, http):
+                                charged if charged is not None else {}, ledger) as (ctx, http):
             say("Provider")
             for s in await diagnose(ctx.providers.get(chat.id), model=model, generate=True):
                 if s.status != "skipped":

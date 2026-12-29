@@ -535,6 +535,7 @@ class Engine:
                 model=cand.model,
                 classification=cls,
                 request_id=step,
+                purpose="agent",
                 response_schema=use_schema,
                 tools=use_tools,
                 described_tools=True,

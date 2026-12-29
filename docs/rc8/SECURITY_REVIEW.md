@@ -1,5 +1,8 @@
 # RC8 security review
 
+> **Corrected by RC9:** where this text says or suggests that nothing can cost money by accident, or that at most one request can, it promises too much. Requests that ran at the
+> same time could all cost something, and the cost of a stopped answer was not seen. The description of pull request 8 is right. What applies since RC9: [../rc9/COST_CONTROLS.md](../rc9/COST_CONTROLS.md).
+
 Internal review of the code of this branch, 2026-12-29. It is no audit by an outside party. Six separate review contexts looked at commit
 `fb3c3c5`: costs, security, provider interfaces, search, notebooks, interface. Two more looked at the corrected commit `06f17d5`: one at the
 server, one at the differences from RC7. A ninth looked only at what these last corrections had changed (`e340919`), a tenth at the changes after

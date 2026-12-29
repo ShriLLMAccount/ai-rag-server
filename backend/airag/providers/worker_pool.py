@@ -60,6 +60,8 @@ class WorkerPoolProvider(Provider):
         return HealthStatus(ok=True, detail=f"{n} active worker(s)", models=models)
 
     async def stream_chat(self, req: ChatRequest, cancel: asyncio.Event) -> AsyncIterator[StreamEvent]:
+        if self.on_connect is not None:
+            await self.on_connect()
         deadline = float(self.cfg.config.get("job_deadline_s", max(self.cfg.timeout_s, 60) + self.queue_timeout_s))
         model = req.model or self.cfg.default_model
         job_id = await self.broker.submit(

@@ -42,7 +42,7 @@ def used(ctx: Any, pid: str = "srv") -> int:
 
 def paid(ctx: Any, seen: list[Any], pid: str = "paid", **cfg: Any) -> None:
     ctx.providers.upsert(ProviderConfig(id=pid, kind="openai_compatible", display_name=pid, locality="cloud", base_url=f"https://{pid}.example.invalid/v1",
-                                        approved_classifications=["public", "private"], config={"models": ["expensive"], "max_retries": 0, **cfg}))
+                                        approved_classifications=["public", "private"], config={"models": ["expensive"], "max_retries": 0, "keyless": True, "may_cost": True, **cfg}))
 
     def handler(r: httpx.Request) -> httpx.Response:
         seen.append(r)
@@ -228,7 +228,7 @@ async def test_a_review_that_was_interrupted_asks_a_cloud_provider_again_only_wh
     ctx.auth.create_user("bob", "correct-horse-battery-staple")
     uid = ctx.db.scalar("SELECT id FROM users WHERE username='bob'")
     cfg = ProviderConfig(id="r", kind="openai_compatible", display_name="r", locality=locality, base_url="https://r.example.invalid/v1" if locality == "cloud" else "http://127.0.0.1:9/v1",
-                         approved_classifications=["public"], config={"models": ["m"]})
+                         approved_classifications=["public"], config={"models": ["m"], "keyless": True, "may_cost": True})
     ctx.providers.upsert(cfg)
     orch = ctx.orchestrator
     definition = {"stages": [{"name": "independent", "type": "independent", "reviewers": [{"key": "a", "role": "code_reviewer", "provider_id": "r", "model": "m"}]}],
@@ -251,7 +251,7 @@ async def test_the_agent_asks_before_it_repeats_a_request_that_was_worked_on(ctx
 
     h, seen = Harness(ctx), []
     cfg = ProviderConfig(id="srv", kind="openai_compatible", display_name="srv", base_url="https://srv.example.invalid/v1", locality="cloud",
-                         approved_classifications=["public", "private"], config={"models": [{"id": "m", "context_length": 32000}], "max_retries": 0})
+                         approved_classifications=["public", "private"], config={"models": [{"id": "m", "context_length": 32000}], "max_retries": 0, "keyless": True, "may_cost": True})
     ctx.providers.upsert(cfg)
     ctx.providers.get("srv")
     ctx.providers._providers["srv"] = OpenAICompatibleProvider(cfg, transport=server([PLAN, swallowed(3000), call("propose_changes", CHANGE)], seen))

@@ -23,6 +23,7 @@ from ..retrieval.service import RetrievalService
 from ..workers.broker import JobBroker
 from . import embedding
 from .chat import ChatService
+from .connections import Connections
 from .generation import GenerationRegistry
 
 log = logging.getLogger("airag")
@@ -34,6 +35,7 @@ class AppContext:
     db: Database
     auth: AuthService
     providers: ProviderRegistry
+    connections: Connections
     broker: JobBroker
     retrieval: RetrievalService
     generations: GenerationRegistry
@@ -72,6 +74,8 @@ class AppContext:
         self.retrieval.mark_interrupted()
         self.retrieval.settle_consent()
         self.broker.recover_on_startup()
+        if n := self.providers.costs.recover_on_startup():
+            log.warning("%d request(s) were on their way to a provider when the application stopped: what they cost is unknown", n)
         if self.patches is not None:
             n = self.patches.recover_on_startup()
             if n:
@@ -105,6 +109,7 @@ class AppContext:
             await asyncio.sleep(every_s)
             try:
                 self.auth.purge_expired()
+                await asyncio.to_thread(self.providers.costs.prune)
                 await asyncio.to_thread(self.tidy)
                 free = shutil.disk_usage(self.settings.data_dir).free
                 if free < LOW_FREE:
@@ -148,14 +153,15 @@ def build_context(settings: Settings) -> AppContext:
     db = Database(settings.db_path)
     migrate(db)
     auth = AuthService(db, ttl_hours=settings.session_ttl_hours, idle_hours=settings.session_idle_hours)
-    broker = JobBroker(db, token_ttl_hours=settings.worker_token_ttl_hours,
+    connections = Connections(db, settings.connections)
+    broker = JobBroker(db, connections=connections, token_ttl_hours=settings.worker_token_ttl_hours,
                        heartbeat_timeout_s=settings.worker_heartbeat_timeout_s, lease_s=settings.worker_lease_s,
                        max_output_chars=settings.worker_job_max_output_chars)
 
     def pool_factory(cfg: ProviderConfig) -> WorkerPoolProvider:
         return WorkerPoolProvider(cfg, broker, queue_timeout_s=settings.job_queue_timeout_s)
 
-    providers = ProviderRegistry(db, worker_pool_factory=pool_factory)
+    providers = ProviderRegistry(db, worker_pool_factory=pool_factory, connections=connections)
     providers.seed_defaults(simulated=settings.seed_simulated_provider)
     if settings.providers_file:
         providers.load_file(settings.providers_file)
@@ -172,6 +178,7 @@ def build_context(settings: Settings) -> AppContext:
         db=db,
         auth=auth,
         providers=providers,
+        connections=connections,
         broker=broker,
         retrieval=retrieval,
         generations=generations,
@@ -202,8 +209,8 @@ def _wire_optional(ctx: AppContext) -> None:
     ctx.workspace = WorkspaceService(ctx.db, s)
     ctx.patches = PatchService(ctx.db, ctx.workspace, s.patch_backups_dir)
     ctx.sandbox = make_sandbox_backend(s)
-    ctx.git = GitService(s, ctx.workspace)
-    ctx.executions = ExecutionService(ctx.db, ctx.workspace, ctx.sandbox, s.sandbox, git_busy=ctx.git.is_busy)
+    ctx.git = GitService(s, ctx.workspace, connections=ctx.connections)
+    ctx.executions = ExecutionService(ctx.db, ctx.workspace, ctx.sandbox, s.sandbox, git_busy=ctx.git.is_busy, connections=ctx.connections)
     ctx.git.exec_active = ctx.executions.unprotected_running
     ctx.orchestrator = Orchestrator(ctx.db, ctx.providers, ctx.workspace, ctx.retrieval)
     ctx.agent = AgentService(ctx.db, s.agent, providers=ctx.providers, workspace=ctx.workspace, patches=ctx.patches,

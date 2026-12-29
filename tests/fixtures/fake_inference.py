@@ -11,7 +11,8 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 
 def make_fake_inference(model: str = "fake-coder", *, delay_s: float = 0.0, fail: bool = False,
-                        tokens: int = 12) -> FastAPI:
+                        tokens: int = 12, hold_after: int | None = None) -> FastAPI:
+    """``hold_after``: later answers begin and do not end, so that a test can interrupt one at a known point."""
     app = FastAPI()
     app.state.requests = []
 
@@ -30,6 +31,8 @@ def make_fake_inference(model: str = "fake-coder", *, delay_s: float = 0.0, fail
 
         async def gen():
             for w in words:
+                if hold_after is not None and len(app.state.requests) > hold_after:
+                    await asyncio.Event().wait()
                 if delay_s:
                     await asyncio.sleep(delay_s)
                 chunk = {"choices": [{"index": 0, "delta": {"content": w}, "finish_reason": None}]}

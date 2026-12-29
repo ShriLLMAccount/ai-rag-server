@@ -186,6 +186,7 @@ class ModelInfo:
     source: str = "config"  # config | discovered | worker
     max_output_tokens: int | None = None
     free: bool | None = None  # None = unknown; set only from provider-reported pricing (e.g. OpenRouter)
+    price: Any = None         # ``costs.Price`` from the same list, if it can be read
 
     def to_dict(self) -> dict[str, Any]:
         d = {"id": self.id, "context_length": self.context_length, "capabilities": self.capabilities,
@@ -249,6 +250,8 @@ class ChatRequest:
     # The messages describe functions in words. Some servers still take a call out of the model's text and deliver it separately;
     # the adapter then returns it as text in the same way, otherwise the answer would be empty.
     described_tools: bool = False
+    purpose: str = "chat"  # chat | review | agent | test | evaluation: for the record of what it cost
+    ticket: Any = None     # that record (``costs.Ticket``); set by the adapter
 
 
 @dataclass
@@ -395,6 +398,8 @@ class Provider(abc.ABC):
         self.on_charge: Callable[[str], None] | None = None
         self.is_stopped: Callable[[], str] | None = None  # why nothing more is sent, after such a cost
         self._charged = ""
+        self.on_connect: Callable[..., Awaitable[None]] | None = None  # called before every request, also one that costs nothing: may it leave at all?
+        self.ledger: Any = None  # ``costs.CostLedger``: the record of what may cost money
 
     @property
     def charged(self) -> str:

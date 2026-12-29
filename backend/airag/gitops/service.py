@@ -37,6 +37,7 @@ from urllib.parse import urlparse
 
 from ..config import Settings
 from ..core import netpolicy
+from ..core.connections import OUTSIDE, Connections
 from ..workspace.service import WorkspaceService
 
 SAFE_OVERRIDES = [
@@ -105,8 +106,9 @@ def _matches(key: str, patterns: list[str]) -> bool:
 
 
 class GitService:
-    def __init__(self, settings: Settings, ws: WorkspaceService) -> None:
+    def __init__(self, settings: Settings, ws: WorkspaceService, connections: Connections | None = None) -> None:
         self.settings = settings
+        self.connections = connections
         self.ws = ws
         self._home = tempfile.mkdtemp(prefix="airag-git-home-")
         self._template = tempfile.mkdtemp(prefix="airag-git-template-")
@@ -319,6 +321,9 @@ class GitService:
         the check and the connection. ``http.curloptResolve`` (git >= 2.37) makes libcurl use exactly the
         addresses that were validated; TLS still verifies the certificate for the original host name.
         """
+        # Before the name is looked up: that is a question to somebody else as well.
+        if self.connections is not None and not url.startswith(("/", "file:")) and (why := self.connections.blocks(OUTSIDE)):
+            raise GitError(f"{why}. Nothing was sent", 409)
         addrs = self._validated_addresses(url)
         if not addrs:
             return []

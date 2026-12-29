@@ -546,7 +546,7 @@ class Orchestrator:
                 return "budget"
             req = ChatRequest(messages=messages, model=step["model"] or cand.model,
                               params=GenerationParams(max_tokens=2048, temperature=0.1),
-                              classification=classification, request_id=step["id"])
+                              classification=classification, request_id=step["id"], purpose="review")
             remaining = max(30.0, budget["max_runtime_s"] - (now() - started))
             text, use = await wait_for(self.providers.complete(cand, req, cancel), timeout=remaining)
             self._bump_usage(run_id, use)

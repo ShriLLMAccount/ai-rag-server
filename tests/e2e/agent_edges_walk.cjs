@@ -7,7 +7,7 @@ const EXPECTED = [/HTTP 401 GET .*\/api\/auth\/me$/, /HTTP 409 POST .*\/decision
 const SECRET = 'ghp_' + 'aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3zA5'; // synthetic, has the shape of a real one
 (async () => {
   let failures = 0;
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ args: ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1'] }); // no outside service
   const page = await browser.newPage({ viewport: { width: 1400, height: 950 } });
   page.setDefaultTimeout(12000);
   const problems = [];

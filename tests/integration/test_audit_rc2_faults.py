@@ -452,7 +452,7 @@ def _start_server(data: Path) -> tuple[subprocess.Popen, str]:
     env = {k: v for k, v in os.environ.items() if k.lower() not in ("http_proxy", "https_proxy", "all_proxy")}
     env.update({"AIRAG_DATA_DIR": str(data), "AIRAG_PORT": str(port), "AIRAG_WORKER_PORT": str(wport),
                 "AIRAG_LOG_LEVEL": "WARNING", "AIRAG_STATIC_DIR": str(root / "frontend" / "static"),
-                "PYTHONPATH": str(root / "backend")})
+                "PYTHONPATH": f"{root / 'backend'}{os.pathsep}{os.environ['PYTHONPATH']}"})
     cli = [sys.executable, "-c", "from airag.cli import main; import sys; sys.exit(main())"]
     p = subprocess.Popen([*cli, "serve"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     base = f"http://127.0.0.1:{port}"
@@ -473,7 +473,7 @@ def test_sigkill_during_streaming_then_restart_recovers_the_conversation(tmp_pat
 
     data = tmp_path / "data"
     root = Path(__file__).resolve().parents[2]
-    env = {**os.environ, "AIRAG_DATA_DIR": str(data), "PYTHONPATH": str(root / "backend")}
+    env = {**os.environ, "AIRAG_DATA_DIR": str(data), "PYTHONPATH": f"{root / 'backend'}{os.pathsep}{os.environ['PYTHONPATH']}"}
     cli = [sys.executable, "-c", "from airag.cli import main; import sys; sys.exit(main())"]
     subprocess.run([*cli, "user", "create", "--admin", "alice", "--password-stdin"], input=TEST_PASSWORD + "\n",
                    text=True, env=env, check=True, capture_output=True)

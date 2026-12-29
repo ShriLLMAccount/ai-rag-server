@@ -64,7 +64,7 @@ function loginView(configured) {
 }
 
 const DOTS = { verified: "up", reachable: "reachable", rate_limited: "wait", quota: "wait", offline: "down", auth_failed: "down", no_credential: "down",
-  charged: "down", unusable: "down" };
+  charged: "down", unusable: "down", undecided: "wait" };
 const MOST_DOTS = 12;
 
 export async function refreshProviders() {
@@ -81,6 +81,14 @@ export async function refreshProviders() {
   }
   if (more > 0) ind.append(h("span", { class: "muted small" }, `+${more}`));
   return state.providers;
+}
+
+/** Offline mode is shown on every page: it explains why an answer from outside does not come. */
+export async function refreshConnections() {
+  try { state.connections = await get("/api/connections"); } catch { return; }
+  const el = document.getElementById("offline");
+  el.hidden = !state.connections.offline;
+  el.title = state.connections.label;
 }
 
 export async function refreshProjects() {
@@ -159,6 +167,7 @@ function start() {
   document.getElementById("whoami").textContent = state.user.username + (state.user.is_admin ? " (admin)" : "");
   for (const a of document.querySelectorAll("[data-admin-only]")) a.hidden = !state.user.is_admin;
   refreshProviders();
+  refreshConnections();
   refreshAgentBadge();
   route();
 }
@@ -192,7 +201,7 @@ function init() {
   });
   document.getElementById("btn-password").addEventListener("click", changePassword);
   themeButton();
-  setInterval(() => { if (state.user) refreshProviders(); }, 60_000);
+  setInterval(() => { if (state.user) { refreshProviders(); refreshConnections(); } }, 60_000);
   setInterval(() => { if (state.user && !document.hidden) refreshAgentBadge(); }, 20_000);
   enter();
 }

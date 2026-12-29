@@ -6,7 +6,7 @@ const { BASE, OUT } = process.env;
 const EXPECTED = [/HTTP 401 GET .*\/api\/auth\/me$/, /Failed to load resource/, /ERR_/];
 (async () => {
   let failures = 0;
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ args: ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1'] }); // no outside service
   const problems = [];
   const open = async (options) => {
     const page = await (await browser.newContext(options)).newPage();

@@ -53,6 +53,7 @@ markers = [
   "browser: drives headless Chromium via Node.js Playwright (skipped otherwise)",
   "slow: slower tests",
   "perf: performance measurements (informational)",
+  "tries_outside: checks what stops a connection to a real service; the attempt is refused by tests/netguard",
   "live: needs a real inference server or external credentials; skipped unless the AIRAG_LIVE_* variables are set",
 ]
 filterwarnings = ["error::pytest.PytestUnraisableExceptionWarning"]

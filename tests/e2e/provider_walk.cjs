@@ -8,7 +8,7 @@ const { BASE, OUT, MODEL_SERVER } = process.env;
 const EXPECTED = [/ApiError: no approved provider is available/, /TypeError: Failed to fetch/, /net::ERR_FAILED/, /HTTP 409 POST .*\/messages$/, /HTTP (409|410) GET .*\/batch\/jobs\/\w+\/file$/, /ApiError: (the data of this job is|job is cancelled)/, /Failed to load resource: .* (400|409|410)/, /HTTP 401 GET .*\/api\/auth\/me$/, /HTTP 404 GET .*\/git\/status$/, /Failed to load resource: .* (401|404)/];
 (async () => {
   let failures = 0;
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ args: ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1'] }); // no outside service
   const problems = [];
   const open = async (options) => {
     const page = await (await browser.newContext({ acceptDownloads: true, ...options })).newPage();

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -12,6 +13,7 @@ from ..auth.service import User
 from ..config import ConfigError, resolve_secret
 from ..core import resources
 from ..core.audit import audit
+from ..providers import costs
 from ..providers.base import ProviderConfig
 from ..providers.diagnostics import diagnose, remember, summarize
 from ..providers.registry import CONFIG_KEYS, NETWORK_KINDS
@@ -138,6 +140,10 @@ async def diagnose_provider(provider_id: str, request: Request, body: DiagnoseBo
         raise HTTPException(status_code=404, detail="provider not found")
     if not cfg.enabled:
         raise HTTPException(status_code=409, detail="provider is disabled")
+    if why := ctx.providers.no_connection(cfg):
+        raise HTTPException(status_code=409, detail=f"nothing is sent: {why}")
+    if costs.rule_of(cfg) == "undecided" and (body.generate or body.embed_model):
+        raise HTTPException(status_code=409, detail=f"nothing is sent: {costs.UNDECIDED}")
     provider = ctx.providers.get(provider_id)
     if provider is None:
         raise HTTPException(status_code=409, detail=f"the settings of this provider cannot be used: {ctx.providers.unusable.get(provider_id, 'unknown reason')}")
@@ -163,6 +169,59 @@ async def check_provider(provider_id: str, request: Request, user: User = Depend
     a = await ctx.providers.check_health(provider_id)
     audit(ctx.db, user.id, "provider_health_checked", "provider", provider_id)
     return a.to_dict()
+
+
+# ---------------------------------------------------------------------------
+# What requests cost, and where the application may connect to
+# ---------------------------------------------------------------------------
+@router.get("/costs")
+def costs_overview(request: Request, days: int = 30, user: User = Depends(admin_user)) -> dict[str, Any]:
+    """What is known about the cost of requests to providers that may charge. Not a bill: only the provider can say what it charges."""
+    ctx = get_ctx(request)
+    ledger, now_ = ctx.providers.costs, datetime.now(UTC)
+    month = now_.replace(day=1, hour=0, minute=0, second=0, microsecond=0).timestamp()
+    out = []
+    for cfg in ctx.providers.list_configs():
+        if cfg.locality == "cloud":
+            out.append({"id": cfg.id, "display_name": cfg.display_name, "enabled": cfg.enabled, "rule": costs.rule_of(cfg),
+                        "stopped": ctx.providers.stopped(cfg), "today": ledger.summary(cfg.id), "month": ledger.summary(cfg.id, since=month),
+                        **{k: cfg.config.get(k) for k in ("daily_budget_usd", "monthly_budget_usd", "daily_request_limit")}})
+    return {"providers": out, "today": ledger.summary(), "month": ledger.summary(since=month), "open": ledger.recent(open_only=True),
+            "recent": ledger.recent(limit=100), "days": costs.days(ctx.db, max(1, min(days, 366)))}
+
+
+@router.post("/providers/{provider_id}/costs/acknowledge")
+def acknowledge_costs(provider_id: str, request: Request, user: User = Depends(admin_user)) -> dict[str, Any]:
+    """The administrator has looked at the account at the provider. What was reported or unknown so far stops nothing any more."""
+    ctx = get_ctx(request)
+    cfg = ctx.providers.get_config(provider_id)
+    if cfg is None:
+        raise HTTPException(status_code=404, detail="provider not found")
+    n = ctx.providers.forgive(provider_id)
+    audit(ctx.db, user.id, "provider_costs_acknowledged", "provider", provider_id, requests=n)
+    return {"ok": True, "acknowledged": n, **ctx.providers.describe(cfg, key_status(cfg))}
+
+
+@router.get("/connections")
+def get_connections(request: Request, user: User = Depends(current_user)) -> dict[str, Any]:
+    return get_ctx(request).connections.to_dict()
+
+
+class ConnectionsBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    mode: str
+
+
+@router.put("/connections")
+def put_connections(body: ConnectionsBody, request: Request, user: User = Depends(admin_user)) -> dict[str, Any]:
+    ctx = get_ctx(request)
+    try:
+        ctx.connections.choose(body.mode)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"mode {exc}") from exc
+    audit(ctx.db, user.id, "connections_changed", "settings", "connections", mode=body.mode, in_force=ctx.connections.mode())
+    return ctx.connections.to_dict()
 
 
 # ---------------------------------------------------------------------------

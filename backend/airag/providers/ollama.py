@@ -5,9 +5,9 @@ Why native instead of Ollama's OpenAI-compatible ``/v1``: the compatibility laye
 augmented prompts means the retrieved sources are dropped without any error. The native API accepts ``options.num_ctx``.
 
 EVIDENCE LEVEL: field names were compared with the request and response types of the official ``ollama`` 0.6.5 Python
-package and with the server's source and documentation (``api/types.go``, ``docs/api.md``, read 2026-12-29). The Ollama binary could not be obtained in the development environment (``ollama.com`` is blocked), so **no live Ollama
-request has ever been made**; tests use fixtures (mocked and loopback). ``scripts/validate_provider.py`` lets an
-operator run the staged checks against a real Ollama.
+package and with the server's source and documentation (``api/types.go``, ``docs/api.md``, read 2026-12-29). RC8 ran it against a real Ollama with small models on a CPU
+(``docs/rc8/INTEGRATION_TEST_REPORT.md``); the ordinary tests use prepared servers. ``airag provider-check`` runs the
+staged checks against yours.
 
 Ollama has no built-in authentication. If it sits behind a reverse proxy that requires a bearer token, set
 ``api_key_ref``; otherwise keep it on loopback or a private network (``locality`` ``local`` / ``private_remote``).

@@ -18,7 +18,7 @@ The code is in calc/prices.py.
 `;
 (async () => {
   let failures = 0;
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ args: ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1'] }); // no outside service
   const page = await browser.newPage({ viewport: { width: 1400, height: 950 }, deviceScaleFactor: Number(process.env.SCALE || 1) });
   page.setDefaultTimeout(12000);
   const problems = [];
