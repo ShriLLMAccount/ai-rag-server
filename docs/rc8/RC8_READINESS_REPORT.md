@@ -11,7 +11,7 @@ machine of the owner and no real data was used, and nobody outside this project 
 stopped, killed, started again, exchanged, with embeddings of 768 and of 1024 dimensions, and with a job carried by hand. Everything worked together in
 every recorded run. A model of 1.7 billion parameters gave 8 to 9 right answers of 10; that shows that the parts fit, not that such a model is enough.
 
-**With Gemini and OpenRouter: prepared, not proven.** The adapters were compared with the vendors' documentation, which led to about ten corrections, and pass
+**With Gemini and OpenRouter: prepared, not proven.** The adapters were compared with the vendors' documentation, which led to a number of corrections, and pass
 tests against servers that answer as described there. No request with a key was ever sent. The owner closes this gap in about 25 minutes with the [checklist](OWNER_TEST_CHECKLIST.md).
 
 **Notebooks: prepared, one of three run for real, and not on its platform.** The Colab notebook ran from the first to the last cell on a computer without
@@ -57,19 +57,19 @@ sent after their approval was withdrawn. These are corrected, each with a test t
 
 ## 4. Tests
 
-GitHub Actions on commit `33400dc`, the last one that changed code or tests: every job passed ([run 52547819136](https://github.com/ShriLLMAccount/ai-rag-server/actions/runs/52547819136)). The commits after it change documents only.
+GitHub Actions on commit `6d896b4`, the last one that changed code or tests: every job passed ([run 52581520981](https://github.com/ShriLLMAccount/ai-rag-server/actions/runs/52581520981)). The commits after it change documents only.
 
 | Where | Passed | Skipped | Expected failures | Failed |
 |---|---|---|---|---|
-| GitHub, x86-64, Python 3.12, with Docker sandbox | 3,031 | 14 | 2 | 0 |
-| GitHub, **native ARM64**, Python 3.12, with Docker sandbox | 3,031 | 14 | 2 | 0 |
-| GitHub, x86-64, Python 3.11 in a container without git and Docker | 2,961 | 66 | 2 | 0 |
+| GitHub, x86-64, Python 3.12, with Docker sandbox | 3,083 | 14 | 2 | 0 |
+| GitHub, **native ARM64**, Python 3.12, with Docker sandbox | 3,083 | 14 | 2 | 0 |
+| GitHub, x86-64, Python 3.11 in a container without git and Docker | 3,013 | 66 | 2 | 0 |
 | GitHub, browser (headless Chromium, simulated provider) | 7 | 0 | 0 | 0 |
-| Development container, Python 3.13, everything including browser | 3,035 | 16 | 2 | 1 |
+| Development container, Python 3.13, everything including sandbox and browser, commit `e991a10` | 3,087 | 16 | 2 | 0 |
 | Development container, real llama.cpp and Ollama | 10 | 3 | 0 | 0 |
 
-The one failure on Python 3.13 was in a test, not in the application: it imitated a system setting only by half. It was corrected before `33400dc`,
-and its file and the neighbouring one then passed (70 tests); the complete run was not repeated on 3.13. RC7 had 2,553 tests, RC8 has 3,054.
+After the run on Python 3.13 the order of two steps in the status page was corrected, with one new test; the complete run was not repeated there, only the two test files about it
+(42 passed). The reason was a test that failed once on GitHub (`e991a10`) and was right: [WORK_LOG.md](WORK_LOG.md). RC7 had 2,553 tests, RC8 has 3,106.
 
 **Skipped:** 13 need a real model server or an outside account, 1 needs a model file; on 3.13 two more need `shellcheck`, which runs on GitHub. In the
 container without git and Docker the tests of those are skipped as well. **Expected failures:** two known gaps in checking statements against

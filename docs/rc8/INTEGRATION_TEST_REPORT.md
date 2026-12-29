@@ -79,6 +79,8 @@ New tests were run against the old code, in a copy of it.
 | Two reviews of the corrected state | the commit that they looked at | 46 of 51 fail, and all 3 for notebooks | pass |
 | Third review, of the last corrections | the commit that it looked at | 18 of 19 fail, one of them because a parameter is new; and one browser step | pass |
 | `airag try` ended from outside | the same | 3 of 3 fail | pass |
+| Vendors' documentation, and the review of that change | the commit before / the commit that was reviewed | 34 / 14 of 51 fail | pass |
+| Result of a backup check on the status page | the commit before | 1 of 1 fails | pass |
 
 The tests that pass on the old code too hold on to behaviour that must stay.
 

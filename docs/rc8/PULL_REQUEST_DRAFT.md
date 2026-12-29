@@ -35,7 +35,7 @@ The defaults stay: loopback only, no default account, no sandbox, no telemetry, 
 
 | | |
 |---|---|
-| Tests on GitHub | Python 3.12 with Docker sandbox: 3,031 passed on x86-64 and 3,031 on **native ARM64**; Python 3.11: 2,961 passed; browser: 7 passed; none failed |
+| Tests on GitHub | Python 3.12 with Docker sandbox: 3,083 passed on x86-64 and 3,083 on **native ARM64**; Python 3.11: 3,013 passed; browser: 7 passed; none failed |
 | Do the new tests notice the defects? | On the RC7 code 53 of 69 fail for the protocols, 23 of 25 for batches, 27 of 44 for embeddings |
 | Moves and upgrades (containers) | from RC7 and RC6 92 of 92 checks each, from RC5 34 of 34, on x86-64 and ARM64 |
 | Real local models | llama.cpp and Ollama with a 1.7B model on four processor cores: 8 of 8 sources, 8 to 9 of 10 answers with assisted grounding, 4 of 10 strict with keyword search only |

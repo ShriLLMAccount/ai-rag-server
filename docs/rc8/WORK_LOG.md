@@ -183,7 +183,7 @@ approval, and eight smaller things, five of them made by the corrections themsel
   `ip_nonlocal_bind` without the setting itself. It is complete now, and the real setting is tried in a network of its own beside it.
 * On the final code: move from RC7 in containers 92 of 92 checks, real servers 10 passed and 3 skipped, `airag try` 8 of 8 and 9 of 10.
 * RC7 against RC8, three rounds each: as fast within the noise, 3 MB more memory after 1,000 documents (`results/bench-server.json`).
-* GitHub Actions on `33400dc`: all seven jobs passed; the numbers are in RC8_READINESS_REPORT, section 4.
+* GitHub Actions on `33400dc`: all seven jobs passed (Python 3.12: 3,031 passed on each architecture).
 
 ## 2026-12-29 — the vendors' own pages
 
@@ -209,5 +209,6 @@ in the original and compared with the adapters and notebooks. No key was used an
   a rewritten line), corrected; on `e991a10` 3,105 tests, 3,087 passed, 18 skipped or expected to fail, none failed. Real llama.cpp and Ollama again: 10 passed, 3 skipped.
 * **GitHub Actions on `e991a10`: one test failed on x86-64** and passed everywhere else, a test of RC7 about a damaged backup. It was not repeated but looked into, and it was
   right: the status page read the stored result of a check first and asked afterwards whether a check is running. If the check ended in between, the page got the
-  former result together with "nothing is running", and asked again only after 15 seconds. The order is turned round (`9b7726f`), with a test that fails on the former code. The message
-  of that commit says that the page stopped asking; that is not so.
+  former result together with "nothing is running", and asked again only after 15 seconds. The order is turned round (`9b7726f`), with a test that fails on the former code. Asked without a
+  pause during 3,000 checks, the former code showed an old result 255 times, the corrected one never. The message of that commit says that the page stopped asking; that is not so.
+* GitHub Actions on `6d896b4`: all seven jobs passed; the numbers are in RC8_READINESS_REPORT, section 4.
