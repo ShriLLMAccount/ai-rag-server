@@ -12,6 +12,18 @@ target laptop, a GPU, a TPU, or against a live inference provider.
 | Py3.11 container | `python:3.11-slim` (digest-pinned) inside the dev container and in CI; no git, no Docker inside. |
 | GitHub runner | `ubuntu-24.04` hosted runner, Python 3.12.3, Docker, non-root user `runner`. |
 
+## RC8 results (2026-12-28 and 29, branch `claude/funny-knuth-efkleq`)
+
+In a development container (4 vCPU, 16 GB, no GPU, Docker started inside it) and on GitHub's x86-64 and ARM64 runners. **Not run:** Gemini, OpenRouter or any other outside provider, Kaggle, Colab, GPU, TPU, the target laptop.
+
+| Run | Kind | Result |
+|---|---|---|
+| <!-- FILL:ROWS --> Complete runs | | The numbers of the final run are entered here when it is finished |
+| Real models: SmolLM2 1.7B, nomic-embed-text v1.5, Qwen3-Embedding 0.6B with llama.cpp, the first two with Ollama | **real local inference**, processor only | [rc8/LOCAL_INFERENCE.md](rc8/LOCAL_INFERENCE.md#results-with-real-models), [rc8/INTEGRATION_TEST_REPORT.md](rc8/INTEGRATION_TEST_REPORT.md) |
+| Colab notebook, all cells, on the development computer | **real local inference**, not on Colab | built, downloaded, answered, result imported: [rc8/COLAB.md](rc8/COLAB.md) |
+| New tests run on RC7 and on the reviewed commits | regression | most fail there, all pass now: [table](rc8/INTEGRATION_TEST_REPORT.md#do-the-tests-notice-the-defects) |
+| `ruff`, `shellcheck`, `secret_scan.py`, `build_notebooks.py --check`, `pip-audit` of the lock files | static | clean |
+
 ## RC7 results (2026-12-27 and 28, branch `claude/relaxed-allen-nysc12`)
 
 In a development container (4 vCPU, 16 GB, Docker started inside it) and on GitHub's x86-64 and ARM64 runners. **Not run:** anything on the target laptop, any external provider, GPU or TPU, a notebook platform.

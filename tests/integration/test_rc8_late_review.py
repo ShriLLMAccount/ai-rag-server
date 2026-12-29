@@ -55,6 +55,9 @@ TWO_ADDRESSES = textwrap.dedent("""
         ask(20, struct.pack("BBBBi", 2, 24, 0, 0, socket.if_nametoindex("two0")) + attr(1, socket.inet_aton(ip)) + attr(2, socket.inet_aton(ip)))
     from airag.core.netpolicy import is_this_computer
     print(*(is_this_computer(f"10.9.0.{n}") for n in (5, 6, 7, 255, 0)))
+    try: open("/proc/sys/net/ipv4/ip_nonlocal_bind", "w").write("1")
+    except OSError: sys.exit(0)
+    print(*(is_this_computer(f"10.9.0.{n}") for n in (5, 7, 255, 0)))  # now every address can be listened at
 """)
 
 
@@ -64,7 +67,8 @@ def test_a_second_address_of_the_same_card_is_this_computer_too() -> None:
     r = subprocess.run(["unshare", "-rn", sys.executable, "-c", TWO_ADDRESSES], env=env, capture_output=True, text=True, check=False)
     if r.returncode == 77:
         pytest.skip("no card can be added here")
-    assert r.stdout.split() == ["True", "True", "False", "False", "False"], r.stderr
+    lines = r.stdout.splitlines()
+    assert lines[0] == "True True False False False" and lines[1:] in ([], ["True False False False"]), r.stdout + r.stderr
 
 
 # --- what is said about a question ----------------------------------------------------------------------------------------------------

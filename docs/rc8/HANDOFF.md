@@ -54,4 +54,5 @@ State: [CURRENT_STATE.md](CURRENT_STATE.md). Result: [RC8_READINESS_REPORT.md](R
 1. The owner's checklist; every surprise there is worth a test.
 2. After the first real run at Gemini or OpenRouter: put the shape of real answers (without texts and keys) into the prepared servers.
 3. After the first notebook on two T4: compare the estimate with reality and correct `airag_runtime.py`.
-4. Ideas that were left out on purpose: several questions in one job file, function calls in Google's own format, reranking, `max_price` for OpenRouter.
+4. If the web is to be searched one day: [WEB_RESEARCH_DESIGN.md](WEB_RESEARCH_DESIGN.md), a design only.
+5. Ideas that were left out on purpose: several questions in one job file, function calls in Google's own format, reranking, `max_price` for OpenRouter.

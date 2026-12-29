@@ -352,6 +352,8 @@ def test_an_agreement_of_the_version_before_holds_with_a_chosen_number_of_dimens
 def test_an_address_that_can_be_bound_is_not_this_computer_for_that_reason(monkeypatch: pytest.MonkeyPatch) -> None:
     """With ``ip_nonlocal_bind``, as for a shared address of two servers, every address can be bound."""
     monkeypatch.setattr(socket.socket, "bind", lambda self, address: None)
+    read = Path.read_text
+    monkeypatch.setattr(Path, "read_text", lambda self, *a, **k: "1\n" if self.name == "ip_nonlocal_bind" else read(self, *a, **k))
     assert netpolicy.is_this_computer("203.0.113.7") is False and netpolicy.is_this_computer("127.0.0.1") is True
 
 
