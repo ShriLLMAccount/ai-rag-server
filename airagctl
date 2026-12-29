@@ -829,7 +829,8 @@ Operation
   logs [-f] [--tail N]
   check-config                check .env, compose.yaml and the configuration files
   try PROVIDER [--embed-model M] [--agent] [--report FILE]
-                              try a provider with an invented sample project, apart from your data
+                              try a provider with an invented sample project, apart from your data; one that is not on this computer
+                              needs --yes, without it the command says how much would be sent
   diagnostics [FILE]          facts for a problem report, without names, texts, addresses and credentials
   cleanup [--previous-data]   remove temporary files; --previous-data: also the data that restores have moved aside
 

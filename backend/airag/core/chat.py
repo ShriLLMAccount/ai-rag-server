@@ -51,7 +51,7 @@ from ..providers.base import (
     retry_delay,
     stream_until_cancelled,
 )
-from ..providers.registry import Candidate, ProviderRegistry, RoutingError, RoutingPolicy
+from ..providers.registry import Candidate, ProviderRegistry, RoutingError, RoutingPolicy, Withdrawn
 from ..retrieval.parsers import ParseError, ParseSkip, parse_bytes
 from ..retrieval.search import Hit
 from ..retrieval.service import RetrievalService
@@ -112,6 +112,7 @@ class Turn:
     report: dict[str, Any] | None = None
     routing: dict[str, Any] = field(default_factory=dict)
     usage: dict[str, Any] = field(default_factory=dict)
+    local_only: bool = False
 
 
 class _Draft:
@@ -324,8 +325,35 @@ class ChatService:
         earlier = previous[:2000] if previous and is_follow_up(content) else ""
         # The stored conversation setting always applies; a request can only tighten it.
         local_only = opts.local_only or bool(conv["settings"].get("local_only"))
+        policy = RoutingPolicy(
+            provider_id=opts.provider_id or conv["provider_id"],
+            model=opts.model or conv["model"],
+            fallbacks=opts.fallbacks if opts.fallbacks is not None else conv["settings"].get("fallbacks", []),
+            local_only=local_only or classification == "local_only",
+            require=["vision"] if any(a["mime"] in IMAGE_MIMES for a in attachments) else [],
+        )
+
+        def route(asked: str = "") -> list[Candidate]:
+            """``asked``: which embedding model has already got the question."""
+            try:
+                return self.providers.route(classification, policy)
+            except RoutingError as exc:
+                # Persist the user message so nothing typed is lost, then report clearly.
+                if not replace_message_ids:  # (a regenerated turn is still stored; nothing was deleted yet)
+                    self._insert_user_message(conversation_id, content, attachments)
+                message = exc.message
+                if inherited and privacy.most_restrictive([conv["classification"], *inherited]) != conv["classification"]:
+                    message += (" (earlier messages in this conversation are based on"
+                                f" {privacy.most_restrictive(inherited)} documents or attachments; start a new"
+                                " conversation to use a provider with a lower approval)")
+                if asked:
+                    message += f". The question itself has gone to the embedding model of {asked}, to search your documents"
+                raise ChatError(message, 409, {"reasons": exc.reasons, "classification": classification}) from exc
+
         hits: list[Hit] = []
         retrieval_info: dict[str, Any] = {}
+        if project is not None and mode != GENERAL and content.strip():
+            route()  # what cannot be answered is not sent to an embedding model either
         if project is not None and mode != GENERAL and content.strip():
             t0 = time.monotonic()
             hits, retrieval_info = await self.retrieval.search(
@@ -337,30 +365,13 @@ class ChatService:
             data_classes += [h.classification for h in hits]
             classification = privacy.most_restrictive([classification, *data_classes])
 
-        policy = RoutingPolicy(
-            provider_id=opts.provider_id or conv["provider_id"],
-            model=opts.model or conv["model"],
-            fallbacks=opts.fallbacks if opts.fallbacks is not None else conv["settings"].get("fallbacks", []),
-            local_only=local_only or classification == "local_only",
-            require=["vision"] if any(a["mime"] in IMAGE_MIMES for a in attachments) else [],
-        )
-        try:
-            candidates = self.providers.route(classification, policy)
-        except RoutingError as exc:
-            # Persist the user message so nothing typed is lost, then report clearly.
-            if not replace_message_ids:  # (a regenerated turn is still stored; nothing was deleted yet)
-                self._insert_user_message(conversation_id, content, attachments)
-            message = exc.message
-            if inherited and privacy.most_restrictive([conv["classification"], *inherited]) != conv["classification"]:
-                message += (" (earlier messages in this conversation are based on"
-                            f" {privacy.most_restrictive(inherited)} documents or attachments; start a new"
-                            " conversation to use a provider with a lower approval)")
-            raise ChatError(message, 409, {"reasons": exc.reasons, "classification": classification}) from exc
+        policy.local_only = local_only or classification == "local_only"  # the passages found can be stricter than the question
+        candidates = route(str(retrieval_info.get("sent_to") or ""))
 
         assistant_id = new_id("m_")
         first = candidates[0]
         turn = Turn(conv=conv, history=history, content=content, attachments=attachments, hits=hits, params=params,
-                    classification=classification, candidates=candidates, grounding=mode, earlier=earlier)
+                    classification=classification, candidates=candidates, grounding=mode, earlier=earlier, local_only=policy.local_only)
         refusal = self._precheck(turn, project["id"] if project else None)
         # Reading and redacting attachments takes time, so not on the event loop.
         prompt = await asyncio.to_thread(self._prompt, turn, first) if refusal is None else Prompt([], [], {})
@@ -528,8 +539,9 @@ class ChatService:
             except ProviderError as exc:
                 attempt.update({"ok": False, "error": exc.to_dict()})
                 turn.routing["attempts"].append(attempt)
-                self.providers.record_result(cand.provider.id, False, error=exc, model=cand.model,
-                                             latency_ms=(time.monotonic() - t0) * 1000)
+                if not isinstance(exc, Withdrawn):  # that says nothing about the provider
+                    self.providers.record_result(cand.provider.id, False, error=exc, model=cand.model,
+                                                 latency_ms=(time.monotonic() - t0) * 1000)
                 if exc.code == ErrorCode.CANCELLED or gen.cancel.is_set():
                     return "cancelled", None
                 error = in_words(exc.code, exc.message)
@@ -578,6 +590,7 @@ class ChatService:
             while True:
                 finish_reason = "stop"
                 try:
+                    self.providers.recheck(cand, turn.classification, local_only=turn.local_only)
                     async for ev in stream_until_cancelled(cand.provider.stream_chat(req, gen.cancel), gen.cancel):
                         if ev.type == "delta" and ev.text:
                             room = self.max_output_chars - len(draft.text)

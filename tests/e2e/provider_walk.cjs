@@ -5,7 +5,7 @@ const { chromium } = require('playwright');
 const { spawnSync } = require('child_process');
 const { inside, contrast } = require('./looks.cjs');
 const { BASE, OUT, MODEL_SERVER } = process.env;
-const EXPECTED = [/ApiError: no approved provider is available/, /TypeError: Failed to fetch/, /net::ERR_FAILED/, /HTTP 409 POST .*\/messages$/, /Failed to load resource: .* (400|409)/, /HTTP 401 GET .*\/api\/auth\/me$/, /HTTP 404 GET .*\/git\/status$/, /Failed to load resource: .* (401|404)/];
+const EXPECTED = [/ApiError: no approved provider is available/, /TypeError: Failed to fetch/, /net::ERR_FAILED/, /HTTP 409 POST .*\/messages$/, /HTTP (409|410) GET .*\/batch\/jobs\/\w+\/file$/, /ApiError: (the data of this job is|job is cancelled)/, /Failed to load resource: .* (400|409|410)/, /HTTP 401 GET .*\/api\/auth\/me$/, /HTTP 404 GET .*\/git\/status$/, /Failed to load resource: .* (401|404)/];
 (async () => {
   let failures = 0;
   const browser = await chromium.launch();
@@ -78,7 +78,13 @@ const EXPECTED = [/ApiError: no approved provider is available/, /TypeError: Fai
     await page.waitForSelector('.toast:has-text("not the name of a variable")');
     must(!sent, 'it was sent to the server');
     await page.fill('.modal input[placeholder="AIRAG_KEY_EXAMPLE"]', 'AIRAG_KEY_OPENROUTER');
+    await page.mouse.click(5, 5); // beside the dialog
+    await page.waitForSelector('.modal h2:has-text("Discard your text?")');
+    await page.locator('.modal-overlay').last().locator('button:has-text("Close")').click();
+    must(await page.inputValue('.modal input[placeholder="AIRAG_KEY_EXAMPLE"]') === 'AIRAG_KEY_OPENROUTER', 'what was typed is gone');
     await page.keyboard.press('Escape');
+    await page.click('.modal button:has-text("Discard")');
+    await page.waitForSelector('.modal', { state: 'detached' });
   });
 
   await step('add a server on this computer and see a real request succeed', async () => {
@@ -95,12 +101,30 @@ const EXPECTED = [/ApiError: no approved provider is available/, /TypeError: Fai
     await page.waitForSelector('.modal .badge.ok:has-text("Generation verified")');
     await page.click('.modal button:has-text("Use small-chat")');
     await page.waitForSelector('.modal :text("Conversations use small-chat from now on")');
+    await page.click('.modal button:has-text("Run test")');
+    await page.waitForSelector('.modal :text("Conversations use small-chat from now on")', { state: 'detached' });
+    await page.waitForSelector('.modal .badge.ok:has-text("Generation verified")');
+    must(!(await page.$('.modal button:has-text("Use small-chat")')), 'the dialog has forgotten the choice');
     await page.click('.modal button:has-text("Close")');
     await page.waitForSelector(`${card('llama-cpp')} .badge.ok`);
     for (const t of ['Reachable: yes', 'Generation verified: yes', 'Embeddings verified: not checked']) await page.waitForSelector(`${card('llama-cpp')} .levels li:has-text("${t}")`);
     await page.click(`${card('llama-cpp')} summary`);
     await page.waitForSelector(`${card('llama-cpp')} tr:has-text("Chat"):has-text("tested")`);
     await page.waitForSelector(`${card('llama-cpp')} tr:has-text("Tool calls"):not(:has-text("not implemented"))`);
+  });
+  await step('a dialog does not outlive its page', async () => {
+    await page.goto(BASE + '/#/chat');
+    await page.waitForSelector('.conv-list');
+    await admin('providers');
+    await page.click(`${card('llama-cpp')} button:has-text("Test")`);
+    await page.click('.modal button:has-text("Run test")');
+    await page.waitForSelector('.modal .badge.ok:has-text("Generation verified")');
+    await page.goBack();
+    await page.waitForSelector('.conv-list');
+    must(!(await page.$('.modal')), 'the dialog is still there');
+    await page.waitForTimeout(300);
+    must(!(await page.$('.tab-link')) && page.url().endsWith('#/chat'), 'the administration is drawn over the chat');
+    await admin('providers');
   });
   await step('the keyboard stays in a dialog', async () => {
     await page.click('button:has-text("Add provider")');
@@ -179,10 +203,17 @@ const EXPECTED = [/ApiError: no approved provider is available/, /TypeError: Fai
     await page.click('.modal button:has-text("I understand")');
     await page.waitForSelector(card('my-notebook-7'));
     await page.waitForSelector('.toast:has-text("Choose it as the provider of a conversation")');
+    await page.click('button:has-text("Add provider")');
+    await page.fill('.modal label:has-text("Name") input', 'My workers');
+    await page.click('.modal summary:has-text("More settings")');
+    await page.selectOption('.modal label:has-text("Kind") select', 'worker_pool');
+    await page.click('.modal button:has-text("Save")');
+    await page.waitForSelector('.toast:has-text("once a worker is enrolled")');
+    await page.waitForSelector(card('my-workers'));
     await page.click(`${card('my-notebook-7')} button:has-text("Edit")`);
     await page.click('.modal button:has-text("Save")');
     await page.waitForSelector('.modal', { state: 'detached' });
-    for (const id of ['my-notebook-7', 'llama-cpp-2']) {
+    for (const id of ['my-notebook-7', 'my-workers', 'llama-cpp-2']) {
       await page.click(`${card(id)} button:has-text("Delete")`);
       await page.click('.modal button:has-text("Delete")');
       await page.waitForSelector(card(id), { state: 'detached' });
@@ -272,6 +303,7 @@ const EXPECTED = [/ApiError: no approved provider is available/, /TypeError: Fai
     await page.click('.side-panel button:has-text("Stop sending")');
     await page.click('.modal button:has-text("Stop sending")');
     await page.waitForSelector('.warn-box:has-text("No question is sent to Attic box")');
+    must(!(await page.textContent('.side-panel')).includes('when none is waiting'), 'a wrong reason: no document waits');
     const before = (await model('/seen')).embedded;
     await page.fill('input[aria-label="Search"]', 'ticket for a child');
     await page.keyboard.press('Enter');
@@ -363,7 +395,7 @@ const EXPECTED = [/ApiError: no approved provider is available/, /TypeError: Fai
     await page.waitForSelector('.chat-header .warn-box:has-text("not approved for sensitive")');
     await page.fill('.composer textarea', 'Is this one refused?');
     await page.press('.composer textarea', 'Enter');
-    await page.waitForSelector('.messages .warn-box:has-text("Nothing was sent"):has-text("not approved for")');
+    await page.waitForSelector('.messages .warn-box:has-text("Not answered"):has-text("not approved for")');
     await page.waitForSelector('.msg.user:has-text("Is this one refused?")');
     await page.selectOption('select[aria-label="Data classification"], select[aria-label="Data"]', 'public');
     await page.waitForSelector('.chat-header .warn-box:has-text("not approved for sensitive")', { state: 'detached' });
@@ -377,6 +409,17 @@ const EXPECTED = [/ApiError: no approved provider is available/, /TypeError: Fai
     await page.fill('.composer textarea', 'Lost on the way');
     await page.press('.composer textarea', 'Enter');
     await page.waitForFunction(() => document.querySelector('.composer textarea').value === 'Lost on the way');
+    await page.waitForSelector('.messages .warn-box:has-text("was not taken")');
+    must(!(await page.$('.messages .warn-box button:has-text("Try again")')), 'another message would be tried again');
+    await page.unroute('**/messages');
+    await page.fill('.composer textarea', '');
+  });
+  await step('nor is it lost if the next one is being typed already', async () => {
+    await page.route('**/messages', async (r) => { await new Promise((ok) => setTimeout(ok, 600)); await r.abort(); });
+    await page.fill('.composer textarea', 'The first one');
+    await page.press('.composer textarea', 'Enter');
+    await page.fill('.composer textarea', 'the next one');
+    await page.waitForFunction(() => document.querySelector('.composer textarea').value === 'The first one\n\nthe next one');
     await page.unroute('**/messages');
     await page.fill('.composer textarea', '');
   });
@@ -389,10 +432,23 @@ const EXPECTED = [/ApiError: no approved provider is available/, /TypeError: Fai
     await page.click('.msg.assistant button:has-text("Show what is sent")');
     await page.waitForSelector('.modal pre:has-text("What does a ticket cost?")');
     await page.click('.modal button:has-text("Close")');
+    const as = (c) => page.selectOption('select[aria-label="Data classification"], select[aria-label="Data"]', c);
+    const refusal = '.modal .warn-box:has-text("cannot be downloaded at the moment")';
+    for (const [c, may] of [['private', true], ['sensitive', false], ['public', true]]) {
+      await as(c);
+      await page.waitForTimeout(400);
+      await page.click('.msg.assistant button:has-text("Show what is sent")');
+      await page.waitForSelector('.modal pre:has-text("What does a ticket cost?")');
+      must(Boolean(await page.$(refusal)) !== may, `${c}: the notice about the download is wrong`);
+      await page.click('.modal button:has-text("Close")');
+      if (may) continue;
+      await page.click('.msg.assistant button:has-text("Download job file")');
+      await page.waitForSelector('.toast:has-text("is not approved for that")');
+    }
     await page.click('.msg.assistant >> nth=-1 >> button:has-text("Regenerate")');
     await page.waitForSelector('.modal :text("can no longer be imported")');
     await page.click('.modal button:has-text("Close")');
-    const [download] = await Promise.all([page.waitForEvent('download'), page.click('.msg.assistant a:has-text("Download job file")')]);
+    const [download] = await Promise.all([page.waitForEvent('download'), page.click('.msg.assistant button:has-text("Download job file")')]);
     await download.saveAs(`${OUT}/job.json`);
     const run = spawnSync(process.env.PYTHON, [process.env.BATCH_RUNNER, '--job', `${OUT}/job.json`, '--inference-url', MODEL_SERVER + '/v1', '--model', 'small-chat', '--out', `${OUT}/result.json`], { encoding: 'utf8' });
     must(run.status === 0, `the runner failed: ${run.stdout}${run.stderr}`);
@@ -406,6 +462,27 @@ const EXPECTED = [/ApiError: no approved provider is available/, /TypeError: Fai
     await page.click('.msg.assistant button:has-text("Cancel job")');
     await page.click('.modal button:has-text("Cancel job")');
     await page.waitForSelector('.msg.assistant:has-text("The notebook job for this answer was cancelled.")');
+    must(!(await page.$('.grounding[data-outcome=pending]')), 'it still says that the answer will be checked');
+  });
+  await step('a job that has ended elsewhere is not offered any more', async () => {
+    await ask('And for a dog?');
+    await page.waitForSelector('.msg.assistant button:has-text("Download job file")');
+    const other = await page.context().newPage(); // a second window
+    await other.goto(BASE + '/#/admin/batch');
+    await other.click('.card button:has-text("Cancel job")');
+    await other.click('.modal button:has-text("Cancel job")');
+    await other.waitForSelector('.card button:has-text("Cancel job")', { state: 'detached' });
+    await other.close();
+    await page.click('.msg.assistant button:has-text("Download job file")');
+    await page.waitForSelector('.toast:has-text("job is cancelled")');
+    await page.waitForSelector('.msg.assistant button:has-text("Download job file")', { state: 'detached' });
+    await ask('And for a bicycle?');
+    await page.waitForSelector('.msg.assistant button:has-text("Download job file")');
+    await page.route('**/api/batch/jobs/*', async (r) => { const a = await r.fetch(); await r.fulfill({ response: a, json: { ...(await a.json()), status: 'expired' } }); });
+    await page.reload(); // days later
+    await page.waitForSelector('.msg.assistant .warn-box:has-text("This job has expired")');
+    must(!(await page.$('.msg.assistant button:has-text("Import result")')), 'a result can be chosen for it');
+    await page.unroute('**/api/batch/jobs/*');
     await admin('batch');
     await page.waitForSelector('.card:has(.badge:has-text("cancelled"))');
     await page.waitForSelector('.card:has(.badge:has-text("imported"))');
@@ -416,6 +493,8 @@ const EXPECTED = [/ApiError: no approved provider is available/, /TypeError: Fai
     const shot = (what) => page.screenshot({ path: `${OUT}/${what}-${name.replace(/\W+/g, '-')}.png`, fullPage: true });
     await step(`${name}: providers, embeddings, jobs`, async () => {
       for (const tab of ['providers', 'embeddings', 'batch']) { await admin(tab); await page.waitForSelector('.page .card'); await inside(page); await contrast(page); await shot(tab); }
+      const field = await page.locator('.job input[type=file]').first().boundingBox();
+      must(field.width > 200, `the name of the chosen file cannot be read: ${field.width} px`);
     });
     await step(`${name}: the form for a provider`, async () => {
       await admin('providers');

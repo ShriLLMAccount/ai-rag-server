@@ -34,7 +34,10 @@ from 7 to 9; an upgrade migrates it after its backup. Evidence and limits: `docs
 - Error texts could contain the key; a pasted Google key was stored as the name of a variable.
 - What was typed or attached was lost or sent to the wrong provider when the provider of a conversation was changed.
 - A job file could be downloaded after its approval was withdrawn.
-- A provider with one wrong setting made the whole list unusable.
+- A provider with one wrong setting made the whole list unusable, or kept the server from starting. It is switched off now, with the reason; `airag preflight`, `check-config` and the rehearsal of an upgrade name it.
+- A question went to an embedding model on another computer although no provider was allowed to answer it.
+- An approval that was withdrawn while a question waited, or before a request was repeated, did not count for this question.
+- A dialog stayed open after *Back* and could draw one page over another; a click beside it threw away what was typed.
 
 ## 0.1.0rc7 (installation, recovery and operation)
 

@@ -1,7 +1,8 @@
 # RC8 security review
 
 Internal review of the code of this branch, 2026-12-29. It is no audit by an outside party. Six separate review contexts looked at commit
-`fb3c3c5`: costs, security, provider interfaces, search, notebooks, interface. Two more looked at the corrections. Everything ran with
+`fb3c3c5`: costs, security, provider interfaces, search, notebooks, interface. Two more looked at the corrected commit `06f17d5`: one at the
+server, one at the differences from RC7. Everything ran with
 invented data on one development machine; no provider account was used.
 
 ## What is protected, and how
@@ -12,7 +13,7 @@ invented data on one development machine; no provider account was used.
 | Key and address belong together | No redirect is followed. An address with a name or password in it is refused. A new address in the form asks whether the key is meant for it | `test_rc8_provider_protocols.py`, `provider_walk.cjs` |
 | TLS | A cloud provider needs `https`. Certificates are always checked; there is no switch to turn that off | `test_rc8_review_providers.py` |
 | "On this computer" | Only for addresses of this computer (loopback, its own addresses, from a container the host and the services of its own Compose project). Any other address is refused as `local`; an old entry is treated as another computer and loses `local_only` | `test_rc8_review_providers.py` |
-| Classification | Checked for the chosen provider, for every fallback, for every document before it is embedded, and again before every part of a long one | `test_rc8_embeddings.py`, `test_rc8_review_retrieval.py` |
+| Classification | Checked for the chosen provider, for every fallback, for every document before it is embedded, and again before every part of a long one. Asked once more directly before a question, a repetition or a step of a review or the agent is sent | `test_rc8_embeddings.py`, `test_rc8_review_retrieval.py`, `test_rc8_final_review.py` |
 | Text of documents to an embedding model elsewhere | Only after the owner of the project agreed to this model at this place and address. Ends with any change, can be taken back | the same |
 | Costs | `free_only` checks the provider's own price list, at most ten minutes old, before every request of any kind, embeddings and tests included. No list, no request. A reported cost stops the provider until somebody has looked. A paid provider never steps in for a free one | `test_rc8_review_costs.py` |
 | Repeating | A request that a cloud provider may already have processed is not repeated. An agent or review run that was interrupted in a cloud step waits for a decision | `test_rc8_review_costs.py` |
@@ -26,8 +27,8 @@ invented data on one development machine; no provider account was used.
 
 ## Findings and what became of them
 
-About ninety findings, some of them the same thing seen from two sides. All of them are corrected; where a test is possible there is one, and
-the new tests were run against `fb3c3c5` to see them fail. The ones that mattered most:
+About ninety findings in the first round, some of them the same thing seen from two sides, and 34 in the second (none severe). All of them are
+corrected; where a test is possible there is one, and the new tests were run against the reviewed commit to see them fail. The ones that mattered most:
 
 | Severity | What was wrong | Since when |
 |---|---|---|
@@ -45,9 +46,14 @@ the new tests were run against `fb3c3c5` to see them fail. The ones that mattere
 | medium | Without `free_only`, a conversation with a free provider could fall back to a paid one that it names | before RC8 |
 | medium | `airag try` used a fixed password for its temporary installation | this branch |
 | medium | A line without end, or deep nesting, could occupy the server | before RC8 |
+| medium | An approval that was withdrawn while a question waited for its turn, or before a repetition, did not count for this question | before RC8 |
+| medium | A cost that was reported while the entry was being saved, beside an error, or to `airag try`, did not stop the provider | this branch |
+| medium | In a container on the network of the host, the router of the network counted as this computer | this branch |
+| medium | On a system that lets programs use foreign addresses (`ip_nonlocal_bind`), every address counted as this computer | this branch |
+| medium | A question went to an embedding model elsewhere although no provider was allowed to answer it, and the page said "Nothing was sent" | before RC8; the words are new |
 
 "Before RC8" means that the code of RC7 behaves the same way. The complete list is in the commits "Internal reviews, part 1" to "part 3"
-and in the names of the tests.
+and "Final reviews", and in the names of the tests.
 
 ## What remains
 
@@ -63,5 +69,9 @@ and in the names of the tests.
 * The operator of a notebook platform can read everything in the session.
 * No outside party has reviewed this version, and nobody has tried to attack a running installation from a network.
 
-One slip during the reviews: a test installation held an entry for Google without a key for a moment. Its automatic check may have sent one
-request for the public list of models, without a key and without any text. The installation was stopped and the entry deleted.
+Two slips during the reviews, both without a key and without any text:
+
+* A test installation held an entry for Google for a moment. Its automatic check may have sent one request for the public list of models. The
+  installation was stopped and the entry deleted.
+* A test that was run against an older commit tried to open the list of models at openrouter.ai. The network of the development environment
+  refused the connection.

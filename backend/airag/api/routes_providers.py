@@ -45,7 +45,7 @@ async def list_providers(request: Request, user: User = Depends(current_user)) -
     for cfg in ctx.providers.list_configs():
         d = _public_cfg(cfg)
         a = ctx.providers.avail(cfg.id)
-        d["availability"] = a.to_dict()
+        d["availability"], d["notice"] = a.to_dict(), ctx.providers.moved(cfg.id)
         p = ctx.providers.get(cfg.id) if cfg.enabled else None
         d["capabilities"] = p.capabilities().to_dict() if p else None
         d |= ctx.providers.describe(cfg, d["key_status"])

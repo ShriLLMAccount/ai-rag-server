@@ -31,7 +31,8 @@ export function nextStep(p) {
   const s = p.status || {}, ref = String((p.config || {}).api_key_ref || "");
   switch (s.state) {
     case "no_credential": return `The server has no value for ${ref.replace(/^env:/, "")}. Put it into the file .env of this installation (or the environment of the server) and restart AIRAG. It is never entered here.`;
-    case "auth_failed": return "The provider refused the key. A changed key needs a restart of AIRAG before it is used.";
+    case "auth_failed": return s.last_error && s.last_error.includes("may answer but not list") ? `The provider refused the key: ${s.last_error}.`
+      : "The provider refused the key. A changed key needs a restart of AIRAG before it is used.";
     case "offline": return `${((s.levels || {}).reachable || {}).detail || p.availability.last_error || "It does not answer."} Other providers are not affected.`;
     case "rate_limited": return `The provider asked to wait${s.retry_in_s ? `: about ${s.retry_in_s} seconds` : ""}. Ask again after that; no other provider is used instead.`;
     case "quota": return `${p.availability.last_error || "The quota is used up."} No other provider is used instead.`;
@@ -107,6 +108,7 @@ export async function viewProviders(body, again) {
       h("div", { class: "row wrap" }, h("h3", {}, p.display_name), providerBadge(p), badge(KINDS[p.kind] || p.kind, "muted"),
         h("code", { class: "small muted" }, p.id), own ? null : badge("from the configuration file", "muted")),
       next ? h("p", { class: `small wrap-any ${bad ? "error" : ""}` }, next) : null,
+      p.notice ? h("p", { class: "warn-box small wrap-any" }, p.notice, own ? ". Look at it under Edit and save it, if that is right." : ". Set locality in the configuration file.") : null,
       levels(p),
       h("p", { class: "small" }, "May receive: ", p.approved_classifications.length ? p.approved_classifications.map((c) => badge(c)) : badge("nothing", "warn"), " ", h("span", { class: "muted" }, destination(p)),
         (p.config || {}).free_only ? [" ", badge("free models only", "ok")] : null),
@@ -117,7 +119,11 @@ export async function viewProviders(body, again) {
       h("div", { class: "row wrap" },
         p.enabled && p.kind !== "batch_export" ? h("button", { onclick: () => testProvider(p, again) }, "Test…") : null,
         p.enabled && !["batch_export", "simulated"].includes(p.kind) ? h("button", { title: "Asks for the list of models. Sends no text.", onclick: async () => {
-          try { const r = await post(`/api/providers/${p.id}/health`); toast(`${p.display_name}: ${r.healthy ? "reachable" : `not reachable. ${r.detail || r.last_error || ""}`}`, r.healthy ? "ok" : "warn"); again(); } catch (e) { errorToast(e); }
+          try {
+            const r = await post(`/api/providers/${p.id}/health`);
+            toast(`${p.display_name}: ${!r.healthy ? `not reachable. ${r.detail || r.last_error || ""}` : r.refused ? `reachable, but ${r.refused}` : "reachable"}`, r.healthy && !r.refused ? "ok" : "warn");
+            again();
+          } catch (e) { errorToast(e); }
         } }, "Check connection") : null,
         own ? h("button", { onclick: () => edit(p) }, "Edit") : null,
         own ? h("button", { class: "danger", onclick: async () => {
@@ -152,7 +158,7 @@ function useModel(p, model, context) {
       // The context that was typed in before the model was known belongs to this one.
       if (context) config.models = [{ id: model, context_length: context }, ...(config.models || []).filter((m) => (m.id || m) !== model)];
       try {
-        await put(`/api/providers/${id}`, { id, kind, display_name, locality, base_url, approved_classifications, enabled, priority, config });
+        Object.assign(p, await put(`/api/providers/${id}`, { id, kind, display_name, locality, base_url, approved_classifications, enabled, priority, config }));
         clear(row).append(`Conversations use ${model} from now on.`);
       } catch (e) { errorToast(e); }
     } }, `Use ${model}`));
@@ -332,7 +338,7 @@ async function editProvider(p, again, providers = []) {
   [{ label: "Save", value: "ok", class: "primary", run: save }]);
   if (r !== "ok") return;
   const byHand = ["batch_export", "worker_pool"].includes(kind.value);
-  toast(byHand ? "Saved. Choose it as the provider of a conversation to prepare a job." : "Saved. Now test whether it works.", "ok");
+  toast(kind.value === "worker_pool" ? "Saved. It answers once a worker is enrolled for it: see Workers." : byHand ? "Saved. Choose it as the provider of a conversation to prepare a job." : "Saved. Now test whether it works.", "ok");
   const pid = p ? p.id : id.value.trim();
   await again();
   if (p) return;

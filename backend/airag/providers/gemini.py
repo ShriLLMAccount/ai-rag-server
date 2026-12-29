@@ -32,6 +32,7 @@ from .http_common import (
     MAX_BODY_BYTES,
     MAX_ERROR_BYTES,
     field,
+    http_answer,
     json_error_body,
     json_events,
     load_json,
@@ -76,6 +77,7 @@ def _supported_schema(schema: Any) -> Any:
     return schema
 
 
+@http_answer
 def map_gemini_error(status: int, body: str, provider_id: str, *, started: bool = False,
                      headers: Any = None) -> ProviderError:
     """Map a Gemini HTTP error (Google API error envelope) to a typed ``ProviderError``. Never raises."""
@@ -259,6 +261,7 @@ class GeminiProvider(OpenAICompatibleProvider):
             payload["systemInstruction"] = system
         for k, v in (self.cfg.model_settings(req.model).get("generation") or {}).items():
             gen.setdefault(k, v)
+        self._leave_out(req.model, gen, {"temperature": "temperature", "top_p": "topP", "stop": "stopSequences", "seed": "seed"})
         return payload
 
     async def _chat(self, req: ChatRequest, cancel: asyncio.Event) -> AsyncIterator[StreamEvent]:

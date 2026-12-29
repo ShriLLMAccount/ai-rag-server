@@ -363,6 +363,26 @@ async def test_parameters_that_a_model_refuses_can_be_left_out() -> None:
                                                 config={"models": [{"id": "m", "omit_params": ["messages"]}]}))
 
 
+@pytest.mark.parametrize("kind", ["gemini", "ollama"])
+async def test_the_same_holds_for_adapters_with_names_of_their_own(kind: str) -> None:
+    sent: list[dict[str, Any]] = []
+
+    def handler(r: httpx.Request) -> httpx.Response:
+        if r.method == "POST":
+            sent.append(json.loads(r.content))
+        return httpx.Response(500)
+
+    params = GenerationParams(top_p=0.5, stop=["x"], seed=1)
+    for omit in ([], ["temperature", "top_p", "stop", "seed", "max_tokens"]):
+        p = make(kind, handler, models=[{"id": "m", "omit_params": omit}], max_retries=0)
+        with pytest.raises(ProviderError):
+            [e async for e in p.stream_chat(ChatRequest(messages=[{"role": "user", "content": "hi"}], model="m", params=params), asyncio.Event())]
+    where, limit, names = ("generationConfig", "maxOutputTokens", {"temperature", "topP", "stopSequences", "seed"}) if kind == "gemini" else (
+        "options", "num_predict", {"temperature", "top_p", "stop", "seed"})
+    everything, less = (s[where] for s in sent)
+    assert names <= set(everything) and not names & set(less) and less[limit] == everything[limit]
+
+
 @pytest.mark.parametrize("kind", ["ollama", "openai_compatible"])
 async def test_ollama_must_not_shorten_what_is_embedded(kind: str) -> None:
     """A real server (0.40.26, 2026-12-29) cuts at the end of the context through its OpenAI interface and answers 200."""

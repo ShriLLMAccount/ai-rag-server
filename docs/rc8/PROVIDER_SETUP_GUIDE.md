@@ -110,7 +110,7 @@ form asks whether the key is meant for the new address too.
 ```
 
 It tests the provider, then asks ten questions about the sample project in a temporary installation, cancels an answer, and with `--agent` lets the
-coding agent write a plan. For a provider outside this computer it first says what will be sent and asks. The report contains no names, keys or
+coding agent write a plan. For a provider outside this computer it only says how much would be sent, and does it when you add `--yes`. The report contains no names, keys or
 addresses; it does contain the invented questions and the answers.
 
 ## When it does not work

@@ -223,10 +223,11 @@ class RetrievalService:
             ek == "skip:" + v.key and not self.embedder_allows(old["classification"]))
 
     # -- text that leaves this computer ------------------------------------------------------------------------
-    def _target(self) -> str:
-        where = getattr(self.embedder, "destination", None)
+    def _target(self, embedder: Embedder | None = None) -> str:
+        embedder = embedder or self.embedder
+        where = getattr(embedder, "destination", None)
         to = where() if callable(where) else {}
-        return f"{self.embedder.key} {to['place']} {to['address']}" if self.embedder is not None and to.get("address") else ""
+        return f"{embedder.key} {to['place']} {to['address']}" if embedder is not None and to.get("address") else ""
 
     def _agreed(self, project_id: str, target: str) -> bool:
         """Has the owner of the project agreed that its text goes there? Text that stays on this computer needs no consent."""
@@ -235,16 +236,18 @@ class RetrievalService:
     def settle_consent(self) -> None:
         """Consent is for one model at one address, and ends when another one is chosen, also if the first comes back later.
 
-        Called at the start and after every change of the embedder or of a provider. A project that was embedded by a version
+        Called when the server starts and after every change of the embedder or of a provider. Not by the commands: they can run
+        without the settings of the server and would then see another embedder. A project that was embedded by a version
         which did not ask ('earlier') stays agreed for the place where its text already is: the one that is set at the first
         start of this version."""
         if not self.db.scalar("SELECT COUNT(*) FROM index_state", (), 0):
             return
         target = self._target()
         with self.db.tx() as c:
-            if target:
-                c.execute("UPDATE index_state SET embedding_consent = ? WHERE embedding_consent = 'earlier' AND embedding_model_key = ?",
-                          (target, getattr(self.embedder, "key", "")))
+            if target:  # RC7 did not count the dimensions and the task among what identifies a model
+                key = getattr(self.embedder, "key", "")
+                c.execute("UPDATE index_state SET embedding_consent = ? WHERE embedding_consent = 'earlier' AND embedding_model_key IN (?, ?)",
+                          (target, key, getattr(self.embedder, "key_before", key)))
             c.execute("UPDATE index_state SET embedding_consent = '' WHERE embedding_consent NOT IN ('', ?)", (target,))
 
     def withdraw(self, project_id: str) -> None:
@@ -693,8 +696,12 @@ class RetrievalService:
             elif not await asyncio.to_thread(self._comparable, project_ids, notes):
                 # There is nothing to compare the question with, so it is not sent anywhere either.
                 info["vector_skipped"] = "; ".join(sorted(set(notes))) or "no document has a vector"
+            elif embedder is not self.embedder or not any(self._agreed(p, self._target(embedder)) for p in project_ids):
+                info["vector_skipped"] = "the embedding model or the agreement to it changed while the question was on its way"
             else:
-                key = embedder.key
+                key, to = embedder.key, embedder.destination() if hasattr(embedder, "destination") else {}
+                if to.get("address"):
+                    info["sent_to"] = to.get("name") or to["address"]
                 try:
                     embed_query = getattr(embedder, "embed_query", None)
                     qv = await embed_query(query) if callable(embed_query) else (await embedder.embed([query]))[0]

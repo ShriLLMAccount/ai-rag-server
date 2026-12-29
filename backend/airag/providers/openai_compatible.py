@@ -53,6 +53,7 @@ from .http_common import (
     clock,
     ended_early,
     field,
+    http_answer,
     json_error_body,
     json_events,
     load_json,
@@ -161,6 +162,7 @@ def _retry_hint(headers: Any, body: str) -> float | None:
 _MODERATED = re.compile(r"moderation|flagged|content[ _-]?(?:policy|filter)|safety", re.I)
 
 
+@http_answer
 def _map_status(status: int, body: str, provider_id: str, started: bool = False,
                 headers: Any = None) -> ProviderError:
     """Map an HTTP error from any OpenAI-compatible server to a typed error (never raises)."""
@@ -319,12 +321,13 @@ class _ToolCalls:
             f = d.get("function") if isinstance(d, dict) else None
             if not isinstance(f, dict):
                 continue
-            # Not every server numbers the calls, and some give all of them the same number. A new id begins a new call; a piece
-            # without a usable number belongs to the call before it.
+            # Not every server numbers the calls, and some give all of them the same number. A new id with a name begins a new call
+            # (some servers put a new id on every piece); a piece without a usable number belongs to the call before it.
             index, new = d.get("index"), d.get("id")
             index = index if isinstance(index, int) and not isinstance(index, bool) else None
             i = self.at.get(index, -1) if index is not None else self.last
-            if i < 0 or (new and self.parts[i]["id"] and new != self.parts[i]["id"]) or index is None and not new and f.get("name") and self.parts[i]["name"]:
+            other = new and self.parts[i]["id"] and new != self.parts[i]["id"] if i >= 0 else False
+            if i < 0 or (other and (f.get("name") or index is None)) or index is None and not new and f.get("name") and self.parts[i]["name"]:
                 if len(self.parts) >= self.MAX_CALLS:
                     continue
                 i = len(self.parts)
@@ -439,10 +442,10 @@ class OpenAICompatibleProvider(Provider):
     def _charge(self, usage: Any, model: str) -> None:
         """The list said that the model is free, and the provider says that it charged for it. Then the list is not to be trusted."""
         if self.free_only and (cost := reported_cost(usage)) and not self.charged:
-            self.charged = f"the provider reported a cost of {cost:g} for {model!r}, although its list gave no price"
-            log.warning("provider %s: %s; free_only is set, so nothing more is sent", self.id, self.charged)
+            self._charged = f"the provider reported a cost of {cost:g} for {model!r}, although its list gave no price"
+            log.warning("provider %s: %s; free_only is set, so nothing more is sent", self.id, self._charged)
             if self.on_charge is not None:
-                self.on_charge(self.charged)
+                self.on_charge(self._charged)
 
     async def aclose(self) -> None:
         if self._client is not None:
@@ -687,6 +690,11 @@ class OpenAICompatibleProvider(Provider):
                 payload.setdefault("max_completion_tokens", v)  # the newer name; an answer is never left without a limit
         return payload
 
+    def _leave_out(self, model: str, settings: dict[str, Any], names: dict[str, str]) -> None:
+        """``omit_params`` for adapters with names of their own. The limit of an answer always stays."""
+        for k in self.cfg.model_settings(model).get("omit_params") or []:
+            settings.pop(names.get(k, ""), None)
+
     async def stream_chat(self, req: ChatRequest, cancel: asyncio.Event) -> AsyncIterator[StreamEvent]:
         """What every adapter of this family has in common; the protocol itself is in ``_chat``."""
         started = finished = False
@@ -741,12 +749,12 @@ class OpenAICompatibleProvider(Provider):
                 if chunk is None:
                     finish_reason = finish_reason or "stop"
                     break
+                if isinstance(usage := chunk.get("usage"), dict) and usage:  # first: what failed can have cost something too
+                    yield StreamEvent(type="usage", usage=usage)
                 if chunk.get("error") is not None:
                     raise self._stream_error(chunk["error"])
                 if isinstance(chunk.get("model"), str):
                     served = chunk["model"][:200]
-                if isinstance(usage := chunk.get("usage"), dict) and usage:
-                    yield StreamEvent(type="usage", usage=usage)
                 for choice in (field(chunk, "choices", list, self.id) or [])[:1]:
                     if not isinstance(choice, dict):
                         raise unreadable(self.id)

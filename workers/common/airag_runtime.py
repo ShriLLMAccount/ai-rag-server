@@ -323,7 +323,8 @@ def choose_model(requested: str, hw: Hardware, ctx: int, *, devices: int | None 
                                 + ", ".join(m.key for m in CATALOG.values() if (m.fmt == "hf") == (acc == "tpu")))
     if spec.max_context and ctx > spec.max_context:
         raise RuntimeCheckError(f"{spec.display} was made for at most {spec.max_context} tokens, not for {ctx}")
-    if acc == "cpu" and spec.weights_gib > CPU_LIMIT_GIB:
+    too_slow = acc == "cpu" and spec.weights_gib > CPU_LIMIT_GIB
+    if too_slow and not allow_smaller:
         raise InsufficientMemory(f"{spec.display} on the processor alone would take hours. Choose a GPU for this session, or one of: "
                                  + ", ".join(m.key for m in CATALOG.values() if m.fmt == "gguf" and m.weights_gib <= CPU_LIMIT_GIB))
     est = estimate_memory(spec, ctx, devices=n, kv_type=kv_type, accelerator=acc)
@@ -333,11 +334,14 @@ def choose_model(requested: str, hw: Hardware, ctx: int, *, devices: int | None 
         one = estimate_memory(spec, ctx, devices=1, kv_type=kv_type)
         if fit(one, [max(free)])[0] == "fits":
             return spec, one, f"fits: {fit(one, [max(free)])[1]} (one GPU is enough)"
+    if too_slow:
+        verdict, why = "no", "on the processor alone it would take hours"
     if verdict != "no":
         return spec, est, f"{verdict}: {why}"
     smaller, others = [], []   # what can be fetched without further settings, and what needs a source of one's own
     for cand in sorted(CATALOG.values(), key=lambda m: -m.weights_gib):
-        if cand.key == requested or cand.weights_gib >= spec.weights_gib or cand.fmt != spec.fmt:
+        if cand.key == requested or cand.weights_gib >= spec.weights_gib or cand.fmt != spec.fmt \
+                or acc == "cpu" and cand.weights_gib > CPU_LIMIT_GIB or cand.max_context and ctx > cand.max_context:
             continue
         if fit(estimate_memory(cand, ctx, devices=n, kv_type=kv_type, accelerator=acc), free)[0] != "no":
             (smaller if cand.source else others).append(cand)
@@ -348,7 +352,8 @@ def choose_model(requested: str, hw: Hardware, ctx: int, *, devices: int | None 
         raise InsufficientMemory(
             f"{spec.display} does not fit at context {ctx}: {why}. "
             + (f"Smaller models that would fit: {', '.join(m.key for m in smaller)}"
-               + (f"; with a source of your own (HF_REPO ...): {', '.join(m.key for m in others)}" if others else "") + f"; {hint}." if smaller or others
+               + (f"; with a source of your own (HF_REPO ...): {', '.join(m.key for m in others)}" if others and spec.fmt == "gguf" else "") + f"; {hint}."
+               if smaller or others and spec.fmt == "gguf"
                else f"No smaller catalogue model fits this runtime; {hint}."))
     sub = smaller[0]
     est2 = estimate_memory(sub, ctx, devices=n, kv_type=kv_type, accelerator=acc)
@@ -744,6 +749,7 @@ class Session:
         self.facts: dict[str, Any] = {"platform": platform.platform(), "python": platform.python_version(), "model": spec.key,
                                       "context": ctx, "predicted": est.table()}
         self.started = time.monotonic()
+        self.stands_for: str | None = None  # the model that was asked for, if a smaller one was taken for it
 
     def need(self, settings: dict[str, Any] | None, *steps: str) -> None:
         if settings is not self.settings:
@@ -770,7 +776,7 @@ class Session:
     def refuses(self, asks_for: str, tokens: int) -> str:
         """Why a job cannot be run with the model that was started, or nothing."""
         known = match_model(asks_for, self.spec.fmt)
-        if known != self.spec.key and not self.settings["allow_other_model"]:
+        if known not in (self.spec.key, self.stands_for) and not self.settings["allow_other_model"]:
             return (f"it asks for the model {asks_for!r}, and this session runs {self.spec.key!r}. Set MODEL to the right one, or"
                     " ALLOW_OTHER_MODEL = True (the result then says which model it was)")
         if self.spec.max_context and tokens > self.spec.max_context:
@@ -816,8 +822,8 @@ def plan(settings: dict[str, Any], hw: Hardware, jobs: list[tuple[str, int]], lo
     if key not in CATALOG:
         raise RuntimeCheckError(f"unknown model {key!r}; choose one of: {', '.join(m.key for m in CATALOG.values() if m.fmt == fmt)}")
     if not CATALOG[key].source and not settings["hf_repo"]:
-        raise RuntimeCheckError(f"there is no built-in source for {key}. Set HF_REPO, HF_FILE, HF_REVISION and HF_SHA256, or choose one"
-                                " of: " + ", ".join(m.key for m in CATALOG.values() if m.fmt == fmt and m.source))
+        raise RuntimeCheckError(f"there is no built-in source for {key}. "
+                                + ("Set HF_REPO, HF_FILE, HF_REVISION and HF_SHA256, or choose" if fmt == "gguf" else "Choose") + " one of: " + ", ".join(m.key for m in CATALOG.values() if m.fmt == fmt and m.source))
     ctx = choose_context(settings["ctx"], [t for _, t in jobs], CATALOG[key])
     spec, est, verdict = choose_model(key, hw, ctx, kv_type=settings["kv_type"], allow_smaller=settings["allow_smaller"] and not settings["hf_repo"],
                                       allow_cpu=settings["allow_cpu"])
@@ -834,6 +840,8 @@ def plan(settings: dict[str, Any], hw: Hardware, jobs: list[tuple[str, int]], lo
     if hw.accelerator == "cpu":
         log("WARNING: there is no GPU, so the processor does the work: good for a first try, slow for anything else.")
     session = Session(settings, hw, spec, ctx, est)
+    if spec.key != key:  # permitted by ALLOW_SMALLER_FALLBACK; the results name the model that ran
+        session.stands_for = key
     for name, tokens in jobs:
         if why := session.refuses(name, tokens):
             raise RuntimeCheckError("a job cannot be run: " + why)

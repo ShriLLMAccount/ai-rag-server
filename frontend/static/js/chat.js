@@ -114,12 +114,14 @@ export class ChatPanel {
     this.list = h("div", { class: "messages", role: "log", "aria-live": "polite" });
     for (const m of c.messages) this.list.append(this.messageEl(m));
     this.sources = h("aside", { class: "sources", hidden: true });
-    const last = c.messages.at(-1);
+    const last = c.messages.at(-1), no = this.refused && this.refused.id === c.id ? this.refused : null;
+    // A message that the server did not store is in the field below, and is not the one that is shown last.
+    const stored = no && (no.content === undefined || (last && last.role === "user" && last.content === no.content));
     if (last && last.role === "user") {
-      const why = this.refused && this.refused.id === c.id ? this.refused.why : "";
-      this.list.append(h("div", { class: "msg warn-box small wrap-any" }, why ? `Nothing was sent. ${why}` : "This message has no answer.", " ",
+      this.list.append(h("div", { class: "msg warn-box small wrap-any" }, stored ? `Not answered: ${no.why}` : "This message has no answer.", " ",
         h("button", { class: "link", onclick: () => this.regenerate() }, "Try again")));
     }
+    if (no && !stored) this.list.append(h("div", { class: "msg warn-box small wrap-any" }, `Your last message was not taken: ${no.why}. It is in the field below.`));
     const input = h("textarea", { rows: 3, placeholder: "Message… (Enter to send, Shift+Enter for a new line)", "aria-label": "Message" });
     input.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); this.send(); }
@@ -308,9 +310,10 @@ export class ChatPanel {
     if (await this.runStream("POST", `/api/conversations/${c.id}/messages`, body)) return;
     // Refused, or the server did not answer. What it has not stored goes back into the field.
     const now = this.conv && this.conv.id === c.id ? this.conv.messages.at(-1) : null;
-    if (!now || (now.role === "user" && now.content === content) || this.input.value) return;
-    this.input.value = content;
-    this.pendingAttachments = files;
+    if (!now || (now.role === "user" && now.content === content)) return;
+    // Whoever has begun the next message meanwhile keeps both.
+    this.input.value = this.input.value.trim() ? `${content}\n\n${this.input.value}` : content;
+    this.pendingAttachments = [...files, ...this.pendingAttachments];
     this.renderAttachments();
   }
 
@@ -383,7 +386,7 @@ export class ChatPanel {
       }, this.abort.signal);
     } catch (e) {
       if (e.name === "AbortError") taken = true;
-      else { errorToast(e); if (!taken) this.refused = { id, why: e.message }; }
+      else { errorToast(e); if (!taken) this.refused = { id, why: e.message.replace(/\.$/, ""), content: body && body.content }; }
     } finally {
       this.abort = null;
       this.streamingId = null;

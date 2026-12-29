@@ -24,6 +24,7 @@ export function unmount() { if (timer) clearTimeout(timer); timer = null; }
 
 /** Draw the page again, and leave the reader where they were. */
 async function again() {
+  if (!location.hash.startsWith("#/admin")) return; // left meanwhile: this would draw over another page
   const page = () => document.querySelector("#view .page"), at = page() ? page().scrollTop : 0, el = document.activeElement;
   const card = el && el.closest && el.closest("[data-provider]"), text = el && el.textContent;
   unmount();

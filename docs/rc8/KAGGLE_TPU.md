@@ -31,6 +31,9 @@ chip). It has 8 KV heads and 32 attention heads, which divide evenly over eight 
 * The first start compiles the model, which can take many minutes. The time is measured and is in the report of Step 9.
 * The server takes one request at a time (`--max-num-seqs 1`), which also keeps the number of compiled variants small.
 
+* Only the three models named above can be used. The notebook of the version before took any model of the catalogue with a revision that you
+  entered, for example `qwen2.5-coder-7b-bf16`; those have no pinned source with checksums here, and are refused.
+
 ## If it does not work
 
 Stop the session, keep the report of Step 9 and the end of the log, and use the GPU notebook. That is the dependable route.

@@ -27,7 +27,7 @@ A template is at the end.
 | ☐ B1 | Take a project **without billing** in Google AI Studio, put the key into `.env`, restart | – |
 | ☐ B2 | Add provider → "Google AI Studio (Gemini)", leave it at `public`; *Check connection* | reachable; a list of models |
 | ☐ B3 | Test with a model from the list, with "Also try…" ticked: five small requests | generation, streaming, token counts; structured output, tool calls and images probably yes |
-| ☐ B4 | `./airagctl try PROVIDER --report b4.md` (about 12 requests with the invented project) | works together: yes |
+| ☐ B4 | `./airagctl try PROVIDER --report b4.md`: it only says how much would be sent (up to 14 requests with the invented project). Then the same with `--yes` | works together: yes |
 | ☐ B5 | Look at the usage page of AI Studio | the number of requests is near what AIRAG shows for today; no cost |
 | ☐ B6 | Put a wrong key into `.env`, restart, *Check connection* | "authentication failed", and the key appears nowhere |
 | ☐ B7 | If you want: an embedding model of Gemini for the sample project | first the question whether the text may be sent; after yes, 13 of 13; *Stop sending* takes it back |
@@ -48,7 +48,7 @@ Read the current rules of the platform first and decide whether your use is allo
 | | Do | Expected |
 |---|---|---|
 | ☐ D1 | Add "Notebook (Kaggle, Colab), by hand" and leave the suggested small model (`smollm2-1.7b-q4`); ask one question of the sample project | a job; *Show what is sent* shows all of it |
-| ☐ D2 | Upload the job file and run the notebook without changing anything in it | it takes the model that the job names; each step says "ok"; a result file |
+| ☐ D2 | Upload the job file, set `I_HAVE_REVIEWED_THE_TERMS = True` in Step 1 once that is so, change nothing else, and run all cells | it takes the model that the job names; Step 6 ends with "it works: …", Step 7 names the result file; no cell ends with an error |
 | ☐ D3 | Import the result | the answer, with its sources checked |
 | ☐ D4 | The same with a large model on two T4 (`qwen3-coder-30b-a3b-q4`) | write down: which GPUs, download time, load time, tokens per second, memory used. **No number for this exists yet** |
 | ☐ D5 | Only if you have TPU quota: [KAGGLE_TPU.md](KAGGLE_TPU.md) | experimental; a failure here is information, not a problem |

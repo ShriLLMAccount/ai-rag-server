@@ -51,7 +51,7 @@ export function indexState(st, update, pid) {
   else {
     const on = `with ${target(e)}, ${PLACE[e.place] || "which is missing"}`;
     out.push(h("p", { class: "small wrap-any" }, e.in_use || !e.documents ? `${num(e.embedded)} of ${docs(e.documents)} found by keywords and by meaning, ${on}. `
-      : `Everything is found by keywords only at the moment. ${num(e.embedded)} of ${docs(e.documents)} are ready for the search by meaning, ${on}; it begins when none is waiting. `, admin));
+      : `Everything is found by keywords only at the moment. ${num(e.embedded)} of ${docs(e.documents)} are ready for the search by meaning, ${on}${e.waiting ? "; it begins when none is waiting" : ""}. `, admin));
     if (e.unusable) out.push(h("p", { class: "warn-box small wrap-any" }, `The embedding model cannot be used: ${e.unusable}.`));
     else if (toDecide(e)) {
       out.push(h("div", { class: "warn-box small wrap-any" }, `${e.waiting ? `${docs(e.waiting)} are waiting. Their text has not been sent to ${e.name}` : `No question is sent to ${e.name}`}, because nobody has agreed to that. `,

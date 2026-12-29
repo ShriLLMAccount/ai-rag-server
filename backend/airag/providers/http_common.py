@@ -7,10 +7,11 @@ is size-limited and parsing never raises anything but a ``ProviderError``.
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import re
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from typing import Any, TypeVar
@@ -184,6 +185,17 @@ def unreadable(provider_id: str, what: str = "an event of the stream") -> Provid
     """Skipping what cannot be read would store an answer with a gap as a complete one."""
     return ProviderError(ErrorCode.INTERNAL, f"the provider sent {what} that cannot be read", provider_id=provider_id,
                          retryable=False, maybe_processed=True)
+
+
+def http_answer(mapped: Callable[..., ProviderError]) -> Callable[..., ProviderError]:
+    """For the functions that turn an HTTP status into an error: the server said no, so it is there."""
+    @functools.wraps(mapped)
+    def mark(*args: Any, **kwargs: Any) -> ProviderError:
+        exc = mapped(*args, **kwargs)
+        exc.answered = True
+        return exc
+
+    return mark
 
 
 def ended_early(provider_id: str, started: bool) -> ProviderError:

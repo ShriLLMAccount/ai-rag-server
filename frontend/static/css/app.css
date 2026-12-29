@@ -60,6 +60,7 @@ fieldset { border: 1px solid var(--border); border-radius: var(--radius); margin
 .spacer { flex: 1; }
 .row { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
 .row > input, .row > select { flex: 1; }
+.job > input[type=file] { flex: 1 1 240px; } /* a row of its own on a phone: the name of the file must be readable */
 .row.wrap { flex-wrap: wrap; }
 .plain { list-style: none; padding: 0; margin: 6px 0; }
 .plain li { padding: 3px 0; }

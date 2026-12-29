@@ -70,6 +70,7 @@ class AppContext:
         if n:
             log.warning("marked %d interrupted message(s) after restart", n)
         self.retrieval.mark_interrupted()
+        self.retrieval.settle_consent()
         self.broker.recover_on_startup()
         if self.patches is not None:
             n = self.patches.recover_on_startup()
@@ -161,7 +162,6 @@ def build_context(settings: Settings) -> AppContext:
 
     retrieval = RetrievalService(db, settings.retrieval, settings.uploads_dir, settings.workspaces_dir)
     retrieval.embedder = embedding.build(embedding.chosen(db) or embedding.configured(settings.retrieval), providers, settings.retrieval)
-    retrieval.settle_consent()
 
     generations = GenerationRegistry()
     chat = ChatService(db, providers, retrieval, generations, settings.uploads_dir,

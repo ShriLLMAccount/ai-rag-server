@@ -32,24 +32,28 @@ Limits of search and the coding agent: [../KNOWN_ISSUES.md](../KNOWN_ISSUES.md).
 15. LM Studio, vLLM and others take the general adapter. Peculiarities that are not in their published descriptions are unknown.
 16. A name in the local network can be `private_remote` only. Whether that computer is really yours, AIRAG cannot check.
 
+17. A provider that was saved as "on this computer" by an earlier version, at an address of another one, is used as another computer: conversations
+    with `local_only` data are refused there from then on. Its card, `airag preflight` and the rehearsal of the upgrade say so.
+18. If your approval ends while an answer is being written, what was sent before stays sent; the answer is finished.
+
 ## Embeddings
 
-17. While one document of a project waits for its vectors, the whole project is searched by keywords only. This is on purpose, and the page says so.
-18. A change of the model means that every project has to be embedded again. On a processor that is minutes for thousands of passages.
-19. An agreement covers the project, not single documents. Whoever wants to keep one document at home gives it a classification for which the
+19. While one document of a project waits for its vectors, the whole project is searched by keywords only. This is on purpose, and the page says so.
+20. A change of the model means that every project has to be embedded again. On a processor that is minutes for thousands of passages.
+21. An agreement covers the project, not single documents. Whoever wants to keep one document at home gives it a classification for which the
     provider is not approved.
-20. If a provider exchanges the model behind the same name and the number of dimensions stays the same, AIRAG does not notice. There is a field for the
+22. If a provider exchanges the model behind the same name and the number of dimensions stays the same, AIRAG does not notice. There is a field for the
     version of the model for such cases.
 
 ## Notebooks
 
-21. One job is one question. There is no list of jobs that is filled and imported in one step; several job files can be run in one session.
-22. The rules of Kaggle and Colab were not read in the original (their pages were out of reach during development). The notebooks do nothing before you
+23. One job is one question. There is no list of jobs that is filled and imported in one step; several job files can be run in one session.
+24. The rules of Kaggle and Colab were not read in the original (their pages were out of reach during development). The notebooks do nothing before you
     say that you have read them.
-23. Models from the catalogue come from Docker Hub. If it is out of reach or limits downloads, a source of your own can be given.
+25. Models from the catalogue come from Docker Hub. If it is out of reach or limits downloads, a source of your own can be given.
 
 ## Interface
 
-24. Keyboard use and contrast are tested; no screen reader was tried.
-25. If two people change the same provider at the same time, the later one wins. Creating one with an ID that exists is refused.
-26. The questions of the sample project have fixed right answers in English only.
+26. Keyboard use and contrast are tested; no screen reader was tried.
+27. If two people change the same provider at the same time, the later one wins. Creating one with an ID that exists is refused.
+28. The questions of the sample project have fixed right answers in English only.

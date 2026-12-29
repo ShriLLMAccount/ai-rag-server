@@ -144,3 +144,22 @@ the same kind of tool that wrote the code, not external ones. Every finding was 
   server). Results: [INTEGRATION_TEST_REPORT.md](INTEGRATION_TEST_REPORT.md).
 * The new browser steps were run against the reviewed commit `fb3c3c5`: most fail there, some only because an earlier one had failed.
 * Written: security review, known limits, integration report, compatibility matrix. Version `0.1.0rc8`.
+
+## 2026-12-29 — two final reviews of the corrected state
+
+Two fresh contexts looked at commit `06f17d5`: one at the server (14 findings, one of them serious for some users: a key that may answer but not
+list models could not be used), one at the differences from RC7 (20 findings: 7 medium, 13 small). All are corrected.
+
+* **Compared with RC7.** Values that RC7 accepted without a word (numbers as text, more attempts than sensible, half an hour) work again; a value that
+  makes no sense stops one provider, not the server. A stored provider that is used in another way than before says so on its card, in
+  `airag preflight` and in the rehearsal of an upgrade.
+* **What leaves the computer.** Approval and place are asked for again directly before every request, repetition and step. A question that nobody
+  may answer is not sent to an embedding model either. An agreement of RC7 is recognised if a number of dimensions was set. Commands no longer end
+  agreements. "This computer" is decided without `bind`, and by the kind of the network card in a container (tried in real containers: Docker's
+  bridge, a Compose network, the host's network).
+* **Costs.** A cost stops the provider whatever has happened to its entry meanwhile, also beside an error, and also when `airag try` caused it.
+* **Interface.** Dialogs close with their page; typed text survives a refused message even if the next one is begun; a job that has ended elsewhere
+  is not offered any more, and a refused download says why; "Reachable" is about reaching, not about success.
+* **Notebooks.** A smaller model that was permitted may run the job that asked for the bigger one. The TPU notebook names only what it has.
+* New: `test_rc8_final_review.py` (51; 46 fail on `06f17d5`, the others are marked as "stays"), three notebook tests (all fail there), six
+  browser steps and additions to four others.

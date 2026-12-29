@@ -47,31 +47,40 @@ def is_this_computer(host: str) -> bool:
     Names are not looked up: what a name of another domain means can change. A name without a dot is another service of the same
     Compose project inside a container, and only its own name outside."""
     host = host.lower().strip("[]").rstrip(".")
-    if host == "localhost" or host.endswith(".localhost") or host in ("host.docker.internal", socket.gethostname().lower()):
+    if host == "localhost" or host.endswith(".localhost") or host in ("host.docker.internal", "host.containers.internal", socket.gethostname().lower()):
         return True
     ip = parse_host_literal(host)
     if ip is None:
         return "." not in host and in_container()
     if ip.is_loopback or in_container() and str(ip) in ("172.17.0.1", _gateway()):
         return True
-    try:  # only an address of this computer can be bound
+    if ip.is_unspecified or ip.is_multicast:
+        return False
+    try:  # Nothing is sent by this. The system chooses the sender for a destination, and an address of its own is its own sender.
         with socket.socket(socket.AF_INET6 if ip.version == 6 else socket.AF_INET, socket.SOCK_DGRAM) as s:
-            s.bind((str(ip), 0))
-            return not ip.is_unspecified and not ip.is_multicast
-    except OSError:
+            s.connect((str(ip), 9))
+            return ipaddress.ip_address(s.getsockname()[0]) == ip
+    except (OSError, ValueError):
         return False
 
 
 def _gateway() -> str:
-    """The computer as seen from a container."""
+    """The computer as seen from a container with a network of its own. Without one, the gateway is the router of the house."""
     try:
         for line in Path("/proc/net/route").read_text().splitlines()[1:]:
             f = line.split()
             if f[1] == "00000000":
-                return str(ipaddress.IPv4Address(int(f[2], 16).to_bytes(4, "little")))
+                return str(ipaddress.IPv4Address(int(f[2], 16).to_bytes(4, "little"))) if _is_pair(Path("/sys/class/net") / f[0]) else ""
     except (OSError, ValueError, IndexError):
         pass
     return ""
+
+
+def _is_pair(interface: Path) -> bool:
+    """Is it the inner end of a pair (veth), as container networks behind a bridge of the computer have it? A real card, a
+    bridge, macvlan and the like lead to another network."""
+    own, other = ((interface / name).read_text().strip() for name in ("ifindex", "iflink"))
+    return own != other and "DEVTYPE=" not in (interface / "uevent").read_text()
 
 
 def is_link_local_or_unusable(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:

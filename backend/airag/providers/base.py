@@ -55,6 +55,7 @@ class ProviderError(Exception):
         self.started_output = started_output
         # The request had left when the error came, so the provider may have done the work, and charged for it.
         self.maybe_processed = maybe_processed or started_output
+        self.answered = False  # an HTTP answer came, if only to say no
         # Seconds the provider asked us to wait (Retry-After header or a provider-specific retry hint).
         self.retry_after_s = clean_retry_after(retry_after_s)
 
@@ -368,7 +369,12 @@ class Provider(abc.ABC):
         # limit (it may refuse it with a ``ProviderError``), and when a provider that may only be used for free reports a cost.
         self.on_request: Callable[[], None] | None = None
         self.on_charge: Callable[[str], None] | None = None
-        self.charged = ""  # why nothing more is sent, after such a cost
+        self.is_stopped: Callable[[], str] | None = None  # why nothing more is sent, after such a cost
+        self._charged = ""
+
+    @property
+    def charged(self) -> str:
+        return self.is_stopped() if self.is_stopped is not None else self._charged
 
     @property
     def id(self) -> str:

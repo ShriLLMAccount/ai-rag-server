@@ -209,6 +209,11 @@ class ProviderEmbedder:
     def key(self) -> str:
         return self.profile.key()
 
+    @property
+    def key_before(self) -> str:
+        """The key that versions before 0.1.0rc8 gave to the same model."""
+        return self._base.key()
+
     def _config(self) -> ProviderConfig | None:
         cfg = self.registry.get_config(self.provider_id)
         return cfg if cfg is not None and cfg.enabled else None

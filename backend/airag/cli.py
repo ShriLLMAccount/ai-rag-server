@@ -181,7 +181,11 @@ def cmd_check_config(args: argparse.Namespace) -> int:
     try:
         s = load_settings(config_file=args.config)
         warnings = validate_settings(s)
-    except ConfigError as exc:
+        if s.providers_file:
+            from .providers.registry import file_entries
+
+            warnings += [f"provider {p['id']}: {why}" for p, _, why in file_entries(s.providers_file) if why]
+    except (ConfigError, OSError) as exc:
         print(f"configuration error: {exc}", file=sys.stderr)
         return 2
     for w in [*warnings, *(f"unknown setting {n} is ignored" for n in unknown_variables())]:
@@ -200,7 +204,10 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
             raise datadir.DataDirError(f"there is no installation in {s.data_dir}; nothing to upgrade")
         s.ensure_dirs()  # ``migrate`` has always created a new database
     if getattr(args, "dry_run", False):
-        _show(upgrade.rehearse(s))
+        found = upgrade.rehearse(s)
+        _show(found)
+        for pid, why in (found.get("providers") or {}).items():
+            print(f"NOTE: provider {pid}: {why}", file=sys.stderr)
         return 0
     datadir.finish_interrupted_restore(s.data_dir)
     st = upgrade.bring_up_to_date(s)
@@ -294,6 +301,9 @@ def cmd_try(args: argparse.Namespace) -> int:
             if cfg.kind in ("batch_export", "worker_pool"):
                 print(f"error: {name} makes no direct requests. See docs/rc8/BATCH_WORKFLOW.md", file=sys.stderr)
                 return 2
+            if why := ctx.providers.stopped(cfg):
+                print(f"error: nothing is sent to {name}: {why}. Look at your account there, then save the provider again", file=sys.stderr)
+                return 2
         outside = {c.display_name or c.id: c for c in (chat, embedder) if c is not None and c.locality != "local"}
         if outside and not args.yes:
             n = trial.amount(bool(args.embed_model), args.agent)
@@ -304,15 +314,20 @@ def cmd_try(args: argparse.Namespace) -> int:
             return 3
         settings = ctx.settings
         used, made = {c.id: int(ctx.providers.usage_today(c.id)["requests"]) for c in (chat, embedder) if c is not None}, dict[str, int]()
+        charged: dict[str, str] = {}
         names = [x for c in ctx.providers.list_configs() for x in (c.id, c.display_name)]
     try:
         report = asyncio.run(trial.run(settings, chat, args.model or "", embedder, args.embed_model or "", grounding=args.grounding, agent=args.agent,
-                                       prefixes=(args.doc_prefix, args.query_prefix), used=used, made=made, say=lambda s: print(s, flush=True)))
+                                       prefixes=(args.doc_prefix, args.query_prefix), used=used, made=made, charged=charged,
+                                       say=lambda s: print(s, flush=True)))
     finally:
         with _ctx(args) as ctx:  # they went to the same account as those of the installation
             for pid, n in made.items():
                 if (cfg := ctx.providers.get_config(pid)) is not None and cfg.kind != "simulated":
                     ctx.providers.add_requests(pid, n)
+                    if pid in charged:
+                        ctx.providers.checks.note_charge(cfg, charged[pid])
+                        print(f"\n{pid} is stopped: {charged[pid]}. Look at your account there", file=sys.stderr)
     v = report["verdict"]
     print(f"\nEverything works together: {'yes' if v['works'] else 'NO'}"
           f"\nRight file among the sources: {v['sources']}\nRight answers: {v['answers']} (a matter of the model, not of the application)")
@@ -565,7 +580,8 @@ def build_parser() -> argparse.ArgumentParser:
     tr.add_argument("--query-prefix", default="", help="e.g. 'search_query: '")
     tr.add_argument("--grounding", choices=["general", "assisted", "strict"], default="assisted")
     tr.add_argument("--agent", action="store_true", help="let the coding agent make a plan (nothing is changed or executed)")
-    tr.add_argument("--yes", action="store_true", help="send the sample project to a provider outside this computer")
+    tr.add_argument("--yes", action="store_true", help="needed for a provider outside this computer: send the sample project there. Without it, the command"
+                                                             " only says how much that would be")
     tr.add_argument("--report", metavar="FILE", help="write a report without names and addresses (.md or .json; - for the screen)")
     tr.set_defaults(func=cmd_try)
 

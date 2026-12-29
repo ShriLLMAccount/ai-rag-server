@@ -16,8 +16,9 @@ keyword.
 
 ## Choosing or changing a model
 
-Admin → Embeddings, or in the configuration file. The model is tried first with three invented sentences. AIRAG then shows for every
-project what a new index would mean: how many documents and characters, of which classification, to which provider and address.
+Admin → Embeddings, or in the configuration file. The model is tried first with three invented sentences. AIRAG then shows
+what a new index of all projects would mean: how many documents and characters, of which classification, to which provider and address. Before
+a project is indexed, the same is shown for it alone.
 
 * **Nothing is sent to a provider outside this computer before you agree**, per project. The agreement holds for this model at this
   address. If either changes, it ends and you are asked again, also if you later go back to the first one. On the command line:
@@ -28,6 +29,11 @@ project what a new index would mean: how many documents and characters, of which
   documents by meaning would push the others down without saying so.
 * A changed revision, prefix or dimension counts as another model. A changed address alone does not: the vectors stay valid, but you are
   asked again before anything is sent there.
+
+**After an upgrade from an earlier version.** Those versions did not ask. A project that was embedded by a provider elsewhere stays agreed for
+exactly that model at exactly that place; it is not asked again until one of them changes. If `embedding_dimensions` or `embedding_task_type`
+was set, the old vectors count as those of another model, because the earlier version did not record these settings: update the index once.
+Agreements are only settled when the server starts or somebody changes a provider or the embedding model, never by a command.
 
 ## When something fails
 

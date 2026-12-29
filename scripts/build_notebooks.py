@@ -104,7 +104,8 @@ MODEL = ""{f('{type:"string"}')}
 ALLOW_OTHER_MODEL = False{f('{type:"boolean"}')}
 # True: run a job although it asks for another model than MODEL. The result says which model it was.
 ALLOW_SMALLER_FALLBACK = False{f('{type:"boolean"}')}
-# True: if the model does not fit, take the largest one that does. This is announced, never silent.
+# True: if the model does not fit, take the largest one that does, also for a job that asks for the bigger one. This is announced,
+# never silent, and the result says which model it was.
 CTX = 0{f('{type:"integer"}')}
 # The context length in tokens. 0 means: as much as the jobs need, at least 8192.
 {kv}{cpu}MAX_SESSION_HOURS = 8.0{f('{type:"number"}')}

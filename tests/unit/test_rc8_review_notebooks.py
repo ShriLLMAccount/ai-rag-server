@@ -238,3 +238,31 @@ def test_another_program_at_the_same_port_is_not_taken_for_the_new_server(sessio
     finally:
         old.terminate()
         old.wait()
+
+
+def test_a_smaller_model_that_was_permitted_may_run_the_job(session: Any, capsys: Any) -> None:  # noqa: F811
+    """The settings said "take the largest one that fits", and then the job was refused because of the model."""
+    n = session("kaggle-gpu", t4s(1))
+    n.add_job(make_job(model="qwen3-coder-30b-a3b-q4"))
+    n.setup(ALLOW_SMALLER_FALLBACK=True)
+    n.run("3")
+    s = n.ns["SESSION"]
+    assert s.spec.key == "gpt-oss-20b-q4" == s.ran and "SUBSTITUTED" in capsys.readouterr().out
+    assert "asks for" in s.refuses("granite-4.2-8b-q4", 100) and "asks for" in s.refuses("a model that nobody knows", 100)
+
+
+def test_without_a_gpu_the_smaller_model_is_one_that_the_processor_can_run(session: Any) -> None:  # noqa: F811
+    n = session("kaggle-gpu")
+    n.setup(MODEL="granite-4.2-8b-q4", ALLOW_SMALLER_FALLBACK=True)
+    n.run("3")
+    assert n.ns["SESSION"].spec.weights_gib <= 3 and n.ns["SESSION"].spec.source
+
+
+def test_the_tpu_notebook_names_only_settings_that_it_has(session: Any) -> None:  # noqa: F811
+    pod = rt.Hardware(tpu={"markers": {}, "device_nodes": 8}, cpu_count=96, ram_b=300 * rt.GIB, disk_free_b=100 * rt.GIB)
+    n = session("kaggle-tpu", pod)
+    n.run("1", I_HAVE_REVIEWED_THE_TERMS=True, MODEL="qwen2.5-coder-7b-bf16")
+    n.run("2 (1")
+    n.run("2 (2")
+    said = refused("RuntimeCheckError", "Choose one of: qwen3-4b-bf16", n.run, "3")
+    assert "HF_REPO" not in said

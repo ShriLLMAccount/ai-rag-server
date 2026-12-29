@@ -29,6 +29,7 @@ from .http_common import (
     MAX_ERROR_BYTES,
     bounded_lines,
     field,
+    http_answer,
     json_error_body,
     load_json,
     looks_like_context_overflow,
@@ -43,6 +44,7 @@ DEFAULT_BASE_URL = "http://127.0.0.1:11434"
 _DATA_URL = re.compile(r"^data:image/[a-z0-9.+-]+;base64,([A-Za-z0-9+/=\s]+)$", re.IGNORECASE)
 
 
+@http_answer
 def map_ollama_error(status: int, body: str, provider_id: str, *, started: bool = False,
                      headers: Any = None) -> ProviderError:
     err = json_error_body(body) or {}
@@ -194,6 +196,7 @@ class OllamaProvider(OpenAICompatibleProvider):
         for k, v in (ms.get("generation") or {}).items():
             if k != "think":
                 opts.setdefault(k, v)
+        self._leave_out(req.model, opts, {k: k for k in ("temperature", "top_p", "stop", "seed")})
         return opts
 
     async def _chat(self, req: ChatRequest, cancel: asyncio.Event) -> AsyncIterator[StreamEvent]:

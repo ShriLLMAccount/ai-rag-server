@@ -12,8 +12,10 @@ from typing import Any
 
 import pytest
 from fastapi.responses import JSONResponse
+from fastapi.testclient import TestClient
 
 from airag import cli
+from airag.api.app import create_app
 from airag.core.context import build_context
 from airag.providers.base import ProviderConfig
 from airag.providers.registry import RoutingPolicy
@@ -75,7 +77,8 @@ def test_a_project_of_an_earlier_version_is_agreed_only_for_the_place_that_has_i
     world.index(pid, **({"agree": world.index(pid)["embedding"]["consent"]} if was != "local" else {}))
     db = world.ctx.db
     db.execute("UPDATE index_state SET embedding_consent = 'earlier' WHERE embedding_model_key LIKE 'emb:%'")  # what the migration does
-    build_context(make_settings(tmp_path)).db.close()  # the first start of this version
+    with TestClient(create_app(build_context(make_settings(tmp_path)), background=False)):  # the first start of this version
+        pass
     n = len(world.sent)
     if was != "local":
         assert world.search(pid)["info"]["vector"] is True and len(world.sent) == n + 1  # nothing has changed: goes on as before

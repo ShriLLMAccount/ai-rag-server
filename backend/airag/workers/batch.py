@@ -154,7 +154,9 @@ def cancel(db: Database, owner_id: str, job_id: str) -> dict[str, Any]:
         row = c.execute("SELECT * FROM batch_jobs WHERE id = ?", (job_id,)).fetchone()
         if cur.rowcount != 1:
             raise BatchError(f"this job is {row['status']} and cannot be cancelled", 409)
-        c.execute("UPDATE messages SET status = 'cancelled', content = ?, updated_at = ? WHERE id = ?",
+        # There is nothing left to check: its report says so instead of waiting for a result.
+        c.execute("UPDATE messages SET status = 'cancelled', content = ?, updated_at = ?, grounding_json = CASE WHEN json_valid(grounding_json)"
+                  " THEN json_set(grounding_json, '$.outcome', 'not_checked') ELSE grounding_json END WHERE id = ?",
                   ("The notebook job for this answer was cancelled.", now(), row["message_id"]))
     return public_view(row)
 

@@ -60,7 +60,7 @@ def _loopback() -> socket.socket:
 
 @contextlib.asynccontextmanager
 async def _application(settings: Settings, configs: list[ProviderConfig], used: dict[str, int],
-                       made: dict[str, int]) -> AsyncIterator[tuple[Any, httpx.AsyncClient]]:
+                       made: dict[str, int], charged: dict[str, str]) -> AsyncIterator[tuple[Any, httpx.AsyncClient]]:
     from ..api.app import create_app
     from ..core.context import build_context
 
@@ -93,6 +93,7 @@ async def _application(settings: Settings, configs: list[ProviderConfig], used: 
         server.should_exit = True
         await task
         made.update({c.id: int(ctx.providers.usage_today(c.id)["requests"]) - used.get(c.id, 0) for c in configs})
+        charged.update({c.id: why for c in configs if (cfg := ctx.providers.get_config(c.id)) and (why := ctx.providers.stopped(cfg))})
         await ctx.shutdown()
 
 
@@ -137,8 +138,9 @@ def judge(q: dict[str, Any], m: dict[str, Any]) -> dict[str, Any]:
 
 async def run(installed: Settings, chat: ProviderConfig, model: str, embedder: ProviderConfig | None = None, embed_model: str = "",
               *, prefixes: tuple[str, str] = ("", ""), grounding: str = "assisted", agent: bool = False, used: dict[str, int] | None = None,
-              made: dict[str, int] | None = None, say: Callable[[str], None] = print) -> dict[str, Any]:
-    """``used``: requests of today, by provider. ``made`` receives those of the trial, also when it ends with an error."""
+              made: dict[str, int] | None = None, charged: dict[str, str] | None = None, say: Callable[[str], None] = print) -> dict[str, Any]:
+    """``used``: requests of today, by provider. ``made`` receives those of the trial, also when it ends with an error;
+    ``charged`` the reason why a provider that may only be used for free was stopped."""
     q = sample.questions()
     model = model or chat.default_model or ""
     report: dict[str, Any] = {"format": "airag-trial/1", "version": __version__, "made_at": time.strftime("%Y-%m-%d", time.gmtime()),
@@ -155,7 +157,8 @@ async def run(installed: Settings, chat: ProviderConfig, model: str, embedder: P
                            sandbox=SandboxSettings(), public_base_url="", secure_cookies=False, trusted_proxies=[],
                            retrieval=RetrievalSettings(vector_cache_mb=64))
         configs = [c for c in (chat, embedder) if c is not None and (c is chat or c.id != chat.id)]
-        async with _application(settings, configs, used or {}, made if made is not None else {}) as (ctx, http):
+        async with _application(settings, configs, used or {}, made if made is not None else {},
+                                charged if charged is not None else {}) as (ctx, http):
             say("Provider")
             for s in await diagnose(ctx.providers.get(chat.id), model=model, generate=True):
                 if s.status != "skipped":
