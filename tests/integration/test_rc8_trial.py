@@ -7,6 +7,8 @@ installation are real. Results with real models are in docs/rc8/LOCAL_INFERENCE.
 from __future__ import annotations
 
 import json
+import os
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -137,3 +139,27 @@ def test_a_trial_stops_early_if_the_model_does_not_answer(installed: Any, capsys
     screen = capsys.readouterr().out
     assert "FAILED  network" in screen and "Sample project" not in screen and "works together: NO" in screen
     assert cli.main(["try", "nobody"]) == 2
+
+
+@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGHUP, signal.SIGINT])
+def test_a_trial_that_is_ended_from_outside_cleans_up_and_counts(installed: Any, tmp_path: Path, sig: signal.Signals) -> None:
+    """Its requests went to the same account, so the daily limit has to know them."""
+    temp = tmp_path / "temp"
+    temp.mkdir()
+    data = str(installed.settings.data_dir)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("AIRAG_")} | {
+        "AIRAG_DATA_DIR": data, "TMPDIR": str(temp), "PYTHONPATH": str(Path(cli.__file__).parents[1])}
+    with LiveServer(make_fake_inference()) as srv:
+        installed.providers.upsert(ProviderConfig(id="s", kind="openai_compatible", display_name="s", locality="local", base_url=f"{srv.url}/v1",
+                                                  approved_classifications=["public"], config={"trust_env_proxy": False, "default_model": "fake-chat-1"}))
+        p = subprocess.Popen([sys.executable, "-m", "airag.cli", "try", "s"], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        assert p.stdout is not None
+        for line in p.stdout:
+            if "generation" in line:
+                break
+        assert list(temp.glob("airag-try-*"))
+        p.send_signal(sig)
+        rest = p.communicate(timeout=60)[0]
+    assert p.returncode == 1 and "Stopped" in rest and "Traceback" not in rest, rest
+    assert not list(temp.glob("airag-try-*"))
+    assert installed.providers.usage_today("s")["requests"] > 0

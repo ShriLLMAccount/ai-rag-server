@@ -316,10 +316,22 @@ def cmd_try(args: argparse.Namespace) -> int:
         used, made = {c.id: int(ctx.providers.usage_today(c.id)["requests"]) for c in (chat, embedder) if c is not None}, dict[str, int]()
         charged: dict[str, str] = {}
         names = [x for c in ctx.providers.list_configs() for x in (c.id, c.display_name)]
+
+    async def run() -> dict[str, Any]:
+        # Ended from outside (kill, a closed terminal), it cleans up and counts its requests as after Ctrl+C.
+        task, loop = asyncio.current_task(), asyncio.get_running_loop()
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            with contextlib.suppress(NotImplementedError, RuntimeError, ValueError):  # only the main thread can do this
+                loop.add_signal_handler(sig, task.cancel)  # type: ignore[union-attr]
+        return await trial.run(settings, chat, args.model or "", embedder, args.embed_model or "", grounding=args.grounding, agent=args.agent,
+                               prefixes=(args.doc_prefix, args.query_prefix), used=used, made=made, charged=charged,
+                               say=lambda s: print(s, flush=True))
+
     try:
-        report = asyncio.run(trial.run(settings, chat, args.model or "", embedder, args.embed_model or "", grounding=args.grounding, agent=args.agent,
-                                       prefixes=(args.doc_prefix, args.query_prefix), used=used, made=made, charged=charged,
-                                       say=lambda s: print(s, flush=True)))
+        report = asyncio.run(run())
+    except (asyncio.CancelledError, KeyboardInterrupt):
+        print("\nStopped. Nothing of the trial is left; what it had sent is counted", file=sys.stderr)
+        return 1
     finally:
         with _ctx(args) as ctx:  # they went to the same account as those of the installation
             for pid, n in made.items():

@@ -76,7 +76,7 @@ async def _application(settings: Settings, configs: list[ProviderConfig], used: 
     if ctx.agent is not None:
         ctx.agent.start()
     server = uvicorn.Server(uvicorn.Config(create_app(ctx, manage_lifecycle=False), log_config=None, timeout_graceful_shutdown=5))
-    server.install_signal_handlers = lambda: None  # type: ignore[attr-defined,method-assign]
+    server.capture_signals = contextlib.nullcontext  # type: ignore[method-assign,assignment]  # Ctrl+C ends the trial, not only its server
     task = asyncio.create_task(server.serve(sockets=[sock]))
     try:
         base = f"http://127.0.0.1:{sock.getsockname()[1]}"
