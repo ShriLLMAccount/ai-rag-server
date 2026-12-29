@@ -5,8 +5,8 @@ Limits of search and the coding agent: [../KNOWN_ISSUES.md](../KNOWN_ISSUES.md).
 
 ## Never tried for real
 
-1. **Gemini, OpenRouter, vLLM and LM Studio.** No request with a key was ever sent. The adapters were tested against prepared servers that follow
-   the published descriptions. Real services differ in details, above all in their error messages.
+1. **Gemini, OpenRouter, vLLM and LM Studio.** No request with a key was ever sent. The adapters were compared with the vendors' documentation
+   (Gemini, OpenRouter) and tested against prepared servers that follow it. Real services differ in details, above all in their error messages.
 2. **Kaggle and Colab.** The notebooks never ran there. The Colab notebook ran from top to bottom on a computer without a GPU.
 3. **Any GPU or TPU.** Memory plans are calculations from file headers. Speed on a GPU is unknown.
 4. **The laptop that this is for.** All numbers are from a rented machine with four virtual cores.
@@ -24,11 +24,12 @@ Limits of search and the coding agent: [../KNOWN_ISSUES.md](../KNOWN_ISSUES.md).
 
 9. A provider's statement about itself (context, prices, abilities) is taken as given and marked as *stated by the server*. A test proves an ability
    for one small request, not for long ones.
-10. **Free means: listed at a price of zero not more than ten minutes ago.** AIRAG cannot see limits, credit or terms of an account.
+10. **Free means: listed at a price of zero not more than ten minutes ago**, and at OpenRouter also named `:free`. AIRAG cannot see limits, credit or terms of an account.
 11. Whether a Gemini key belongs to a paid project cannot be seen through the interface. AIRAG does not claim that it is free.
 12. The daily limit of a provider counts what this installation sends, in days of UTC. Requests of other programs with the same key are not known.
 13. After a break in the connection to a cloud provider the request is not repeated. You decide whether to ask again.
 14. Through the OpenAI-compatible interface, Ollama leaves out the beginning of a prompt that is too long. The provider kind *Ollama* prevents that.
+    A model that thinks can use up the whole length of the answer. At Gemini AIRAG adds room for that; elsewhere raise *Max output tokens*.
 15. LM Studio, vLLM and others take the general adapter. Peculiarities that are not in their published descriptions are unknown.
 16. A name in the local network can be `private_remote` only. Whether that computer is really yours, AIRAG cannot check.
 
@@ -48,8 +49,8 @@ Limits of search and the coding agent: [../KNOWN_ISSUES.md](../KNOWN_ISSUES.md).
 ## Notebooks
 
 23. One job is one question. There is no list of jobs that is filled and imported in one step; several job files can be run in one session.
-24. The rules of Kaggle and Colab were not read in the original (their pages were out of reach during development). The notebooks do nothing before you
-    say that you have read them.
+24. The rules of Kaggle and Colab were read on 2026-12-29 ([KAGGLE_GPU.md](KAGGLE_GPU.md#what-kaggles-pages-say), [COLAB.md](COLAB.md#what-googles-page-says)). They can change, and nobody but you
+    can say whether your use fits. The notebooks do nothing before you say that you have read them.
 25. Models from the catalogue come from Docker Hub. If it is out of reach or limits downloads, a source of your own can be given.
 
 ## Interface

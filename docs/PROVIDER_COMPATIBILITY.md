@@ -3,11 +3,9 @@
 > **RC8:** the present state, with what was tried for real, is in [rc8/PROVIDER_COMPATIBILITY.md](rc8/PROVIDER_COMPATIBILITY.md), and the way from an empty
 > installation to the first answer in [rc8/PROVIDER_SETUP_GUIDE.md](rc8/PROVIDER_SETUP_GUIDE.md). This page keeps the general rules.
 
-**Nothing on this page has been verified against a live service or real hardware.** The development
-environment could not reach `kaggle.com`, `research.google.com` or `colab.research.google.com`, so the
-official Kaggle and Colab documentation and terms were **not** read. Statements about those platforms
-below come from secondary search results and are marked **UNVERIFIED**. Read each provider's current
-terms, usage policies and limits yourself before connecting it, and record what you checked.
+**Nothing on this page has been verified against a live external service or on a GPU or TPU.** What Google, OpenRouter, Kaggle, Colab and
+Ollama write themselves was read on 2026-12-29 (RC8); the pages linked above say what, and where. Read each
+provider's current terms, usage policies and limits yourself before connecting it, and record what you checked.
 
 > **RC3 and RC4** tested `openai_compatible` against a real llama.cpp server with several local models. That, and the
 > comparison of every adapter with the providers' current official documentation, is in
@@ -64,6 +62,7 @@ anti-idle or quota-avoidance code**, and none may be added.
 What the notebooks run, which models fit and what was never tried: [rc8/KAGGLE_GPU.md](rc8/KAGGLE_GPU.md),
 [rc8/KAGGLE_TPU.md](rc8/KAGGLE_TPU.md) (experimental), [rc8/COLAB.md](rc8/COLAB.md). The usual way is a job that you carry by hand
 ([rc8/BATCH_WORKFLOW.md](rc8/BATCH_WORKFLOW.md)); worker mode is off until you have found a rule of the platform that permits it.
+Colab's FAQ forbids it in sessions free of charge.
 
 ### Local inference box (future laptop)
 

@@ -53,7 +53,7 @@ not been verified.
 | Worker-pool protocol | Implemented; tested with the real worker client and a fake inference server |
 | Kaggle / Colab notebooks | Jobs by hand; the Colab notebook ran on a computer without a GPU; **never run on Kaggle, Colab, a GPU or a TPU** |
 | llama.cpp and Ollama | Implemented; run with real small models: chat, embeddings, stops, crashes ([results](docs/rc8/LOCAL_INFERENCE.md)) |
-| Gemini, OpenRouter (free only), vLLM and others | Implemented; prepared servers only, **never contacted** ([matrix](docs/rc8/PROVIDER_COMPATIBILITY.md)) |
+| Gemini, OpenRouter (free only), vLLM and others | Implemented; compared with the vendors' documentation (Gemini, OpenRouter), prepared servers only, **never tried with a key** ([matrix](docs/rc8/PROVIDER_COMPATIBILITY.md)) |
 | Coding sandbox (Docker via broker) | Experimental, **disabled by default**; isolation tests pass in containers |
 | Backup, restore, move to another machine, upgrade and return | Implemented; tested with containers as machines, on x86-64 and ARM64 runners ([report](docs/rc7/MIGRATION_TEST_REPORT.md)) |
 | CI | Lint, tests (Python 3.11/3.12), Docker, browser, image, installation and move on x86-64 and ARM64, secret + dependency scans |

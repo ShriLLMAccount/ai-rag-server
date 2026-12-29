@@ -67,6 +67,8 @@ in either; five of the last eight came with the corrections before). All of them
 * **A model server on this computer has no password** unless you give it one. In a container installation it listens on Docker's bridge,
   where every container of this computer can reach it.
 * **What was sent stays sent.** Taking an agreement back does not delete anything at the provider.
+* **Gemini's free quota:** what is sent there may be read by people at Google and used for its products. Google itself writes "Do not submit
+  sensitive, confidential, or personal information". That is why the suggestion is `public` only.
 * **An administrator can approve anything.** The application asks, it does not forbid.
 * The operator of a notebook platform can read everything in the session.
 * No outside party has reviewed this version, and nobody has tried to attack a running installation from a network.
@@ -77,3 +79,6 @@ Two slips during the reviews, both without a key and without any text:
   installation was stopped and the entry deleted.
 * A test that was run against an older commit tried to open the list of models at openrouter.ai. The network of the development environment
   refused the connection.
+
+Not a slip, for completeness: when the vendors' documentation was read on 2026-12-29, OpenRouter's public list of models was fetched once on purpose,
+without a key, and compared with the rules of `free_only`.

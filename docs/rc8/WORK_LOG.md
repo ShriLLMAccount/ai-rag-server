@@ -184,3 +184,20 @@ approval, and eight smaller things, five of them made by the corrections themsel
 * On the final code: move from RC7 in containers 92 of 92 checks, real servers 10 passed and 3 skipped, `airag try` 8 of 8 and 9 of 10.
 * RC7 against RC8, three rounds each: as fast within the noise, 3 MB more memory after 1,000 documents (`results/bench-server.json`).
 * GitHub Actions on `33400dc`: all seven jobs passed; the numbers are in RC8_READINESS_REPORT, section 4.
+
+## 2026-12-29 — the vendors' own pages
+
+The owner opened the network of the development environment for the documentation sites (Google AI Studio, OpenRouter, Ollama, Kaggle, Colab). They were read
+in the original and compared with the adapters and notebooks. No key was used and no model asked; OpenRouter's public list of models was fetched once.
+
+* **OpenRouter.** The price in the list is that of one of the companies behind a model. Only names ending in `:free`, and `openrouter/free`, count as free now.
+  With the real list the rule finds exactly those 15 of 491. The end of the limit for free models comes in `X-RateLimit-Reset`, which was not read. A used-up
+  spending limit was called a wrong key.
+* **Gemini.** The limit of an answer includes the thoughts: 1024 tokens could end without an answer; there is room for them now. Newer models do not
+  want `temperature`. 402 means an empty credit and was called a rate limit. 403 has reasons that were not shown. The newer embedding model has no
+  `task_type`.
+* **Ollama.** Agrees with what the real server did. The reason of a refusal is shown.
+* **Kaggle and Colab.** Rules, times and hardware are in the notebooks and documents now, with the day on which they were read. Colab forbids workers in free
+  sessions; Kaggle's pages name another TPU than the one that was seen in an account.
+* New: `test_rc8_official_pages.py` (33 tests; 19 fail on `8baed34`, the others show that the rest already agreed). Two older tests that fixed the former
+  request to a made-up Gemini model were adjusted without taking a check away.

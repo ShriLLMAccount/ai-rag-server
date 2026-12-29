@@ -36,10 +36,9 @@ Status: experimental release candidate. Ordered roughly by impact. "Security" it
    see [rc3/REAL_INFERENCE_RESULTS.md](rc3/REAL_INFERENCE_RESULTS.md).)* Gemini, OpenRouter and Ollama adapters are
    tested against fixtures written from documentation and project-written fakes only; real request/response details
    can differ ([rc3/PROVIDER_COMPATIBILITY.md](rc3/PROVIDER_COMPATIBILITY.md)).
-8. **Kaggle and Colab notebook templates have never been run.** Official Kaggle and Colab documentation
-   and terms could not be fetched from the development environment; quotas, session limits, accelerator
-   generations, model identifiers and file sizes in the templates are marked UNVERIFIED and come from
-   secondary sources. Read the current terms before use (see [PROVIDER_COMPATIBILITY.md](PROVIDER_COMPATIBILITY.md)).
+8. **Kaggle and Colab notebook templates have never been run there.** *(RC8: rules, session limits and quotas were read in the original on
+   2026-12-29: [rc8/KAGGLE_GPU.md](rc8/KAGGLE_GPU.md), [rc8/COLAB.md](rc8/COLAB.md); models and file sizes come from the registry.)* They change: read
+   the current terms before use.
 9. **Default embeddings are not semantic.** Hash embeddings capture lexical overlap only; they exist so
    retrieval works offline. *(RC3: a real embedding model, nomic-embed-text-v1.5 via llama.cpp, was evaluated:
    [rc3/SEMANTIC_RETRIEVAL_EVALUATION.md](rc3/SEMANTIC_RETRIEVAL_EVALUATION.md). It is optional and off by default.)*
@@ -87,7 +86,7 @@ Status: experimental release candidate. Ordered roughly by impact. "Security" it
 26. **Sandbox quota watchdog** polls the workspace size (≥ 0.1 s apart): a container can briefly exceed the quota
     by what it writes in that interval, and very large trees make the scan itself costly. If the sandbox process
     outlives the execution record (a failed `kill`), the git/sandbox exclusion in item 23 does not know about it.
-27. **Official Kaggle/Colab policies remain unverified**: the hosts were not reachable from the audit environment (RC3 tried again: DNS/egress blocked).
+27. *(Closed in RC8.)* The rules of Kaggle and Colab were not reachable until RC8; they were read on 2026-12-29. Whether a certain use fits them, the owner decides.
 28. **`http.curloptResolve` pinning needs git ≥ 2.37** (the image installs Debian 13's git 2.47; the development
     container's git 2.43 was tested; the application image itself was built without git here).
 

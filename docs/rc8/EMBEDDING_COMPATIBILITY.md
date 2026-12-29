@@ -54,10 +54,15 @@ Many models were trained with different beginnings for documents and questions, 
 |---|---|---|
 | nomic-embed-text v1.5 | `search_document: ` | `search_query: ` |
 | E5 (multilingual-e5, e5-base) | `passage: ` | `query: ` |
-| EmbeddingGemma | `title: none \| text: ` | `task: search result \| query: ` |
+| EmbeddingGemma, `gemini-embedding-2` | `title: none \| text: ` | `task: search result \| query: ` |
+| `gemini-embedding-001` | – | –; the setting `embedding_task_type` exists for this one only |
 | Qwen3-Embedding | – | `Instruct: Given a question, retrieve passages that answer it\nQuery:` |
 
-They come from the descriptions that the publishers give with the models. Only the first and the last were used in a real run here.
+They come from the descriptions that the publishers give with the models. Only nomic and Qwen3 were used in a real run here.
+
+`gemini-embedding-2` returns 3072 dimensions; `embedding_dimensions` of 768 or 1536 is enough according to Google and makes the index smaller. It reads 8192
+tokens of a passage and `gemini-embedding-001` 2048; what is longer is cut off without a word ([Google](https://aistudio.google.com/docs/embeddings), read
+2026-12-29). AIRAG's passages are far shorter.
 
 ## What was tested
 

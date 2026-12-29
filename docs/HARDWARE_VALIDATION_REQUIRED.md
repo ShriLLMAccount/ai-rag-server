@@ -64,9 +64,10 @@ laptop; that is a decision about the machine, made before the validation, not to
 4. Delete `AIRAG_HOST_DATA_DIR` (it contains conversations, documents, workspaces) — after step 1 and only if you are sure of the path.
 5. Nothing else on the host was changed by the project; if you added your user to the `docker` group or edited `.env`/firewall rules/tunnel configuration yourself, undo those separately.
 
-## B. Notebook GPU workers — Kaggle 2× T4 (UNVERIFIED platform limits)
+## B. Notebook GPU workers — Kaggle 2× T4 (never run)
 
-Before anything: read the current Kaggle terms and notebook documentation; set the template's gate.
+Before anything: read the current Kaggle terms and notebook documentation; what they said on 2026-12-29 is in [rc8/KAGGLE_GPU.md](rc8/KAGGLE_GPU.md). No rule that
+permits a worker was found there, so B1 applies only if you find one; jobs by hand need no worker.
 
 | # | Check | Record |
 |---|---|---|

@@ -9,10 +9,16 @@ steps, and the commands that would be run; simulated hardware proves nothing abo
 |---|---|---|
 | vLLM for TPU is published as `vllm-tpu`; newest release 0.35.0 (2026-12-14); its wheel is for Python 3.12 on x86-64 | PyPI, 2026-12-29 | read |
 | it pins `tpu-inference` 0.35.0, which pins `jax` 0.11.2, `libtpu` 0.0.48 and `torch` 2.12.1 | PyPI metadata | read |
-| v5e is among the *recommended* TPU generations | README of `tpu-inference` | read |
+| v5e, v6e and v7x are the *recommended* TPU generations; v3, v4 and v5p are *experimental* | README of `tpu-inference` | read |
+| Kaggle offers a "TPU v3-8" (four chips, eight cores, 128 GB together), 96 processor cores, 330 GB of memory | [Kaggle: TPU](https://www.kaggle.com/docs/tpu), [notebooks](https://www.kaggle.com/docs/notebooks), 2026-12-29 | read |
+| 20 hours a week, at most 9 at a time | the same | read |
 | Qwen3-4B, Qwen3-32B and Qwen3-30B-A3B pass its unit, correctness and performance tests in the *release* matrix. In the *nightly* matrix Qwen3-32B currently fails | same | read; says nothing about v5e in particular |
 | a v5e-8 has eight chips with 16 GB each | assumed; the notebook asks the chips themselves in Step 4 and checks again | **not verified** |
-| Kaggle offers a v5e-8, and about 20 hours a week | seen on one account | **not verified** |
+| Kaggle offers a v5e-8 | seen on one account; Kaggle's pages do not name it | **not verified** |
+
+**Look first which TPU you get.** The pages and the account do not agree. The notebook asks the chips in Step 4 and plans with what they
+say. With a v3-8 prefer the GPU notebook: the inference server calls that generation experimental. The rules of use are the same as for GPUs:
+[KAGGLE_GPU.md](KAGGLE_GPU.md#what-kaggles-pages-say).
 
 ## Why it does not start with a 32B model
 

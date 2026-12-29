@@ -11,8 +11,8 @@ machine of the owner and no real data was used, and nobody outside this project 
 stopped, killed, started again, exchanged, with embeddings of 768 and of 1024 dimensions, and with a job carried by hand. Everything worked together in
 every recorded run. A model of 1.7 billion parameters gave 8 to 9 right answers of 10; that shows that the parts fit, not that such a model is enough.
 
-**With Gemini and OpenRouter: prepared, not proven.** The adapters follow the published descriptions and pass tests against servers that answer that
-way. No request with a key was ever sent. The owner closes this gap in about 25 minutes with the [checklist](OWNER_TEST_CHECKLIST.md).
+**With Gemini and OpenRouter: prepared, not proven.** The adapters were compared with the vendors' documentation, which led to seven corrections, and pass
+tests against servers that answer as described there. No request with a key was ever sent. The owner closes this gap in about 25 minutes with the [checklist](OWNER_TEST_CHECKLIST.md).
 
 **Notebooks: prepared, one of three run for real, and not on its platform.** The Colab notebook ran from the first to the last cell on a computer without
 a GPU: it built llama.cpp, downloaded and checked a model, answered a job, and AIRAG accepted the result. Kaggle with two GPUs and the TPU notebook exist,
@@ -30,8 +30,7 @@ sent after their approval was withdrawn. These are corrected, each with a test t
 | prepared server | a program of this repository answers the way a published description says |
 | simulated | the built-in provider without a model |
 | container tested | real containers, set up with `airagctl` |
-| compared with official material | machine-readable description or package of the vendor; not a run |
-| from search summaries | a search engine's summary of an official page that could not be opened here |
+| compared with official material | documentation, machine-readable description or package of the vendor, read on 2026-12-29; not a run |
 | **never** | nobody has seen it work |
 
 ## 3. What the assignment asked for
@@ -40,10 +39,10 @@ sent after their approval was withdrawn. These are corrected, each with a test t
 |---|---|---|
 | P0 Local llama.cpp | done | real model; [LOCAL_INFERENCE.md](LOCAL_INFERENCE.md) |
 | P0 OpenAI-compatible servers | done | real model (llama.cpp, Ollama), prepared servers for the rest; [PROVIDER_COMPATIBILITY.md](PROVIDER_COMPATIBILITY.md) |
-| P0 Gemini (AI Studio) | implemented, **not validated live** | compared with Google's description, prepared server; [GEMINI_VALIDATION.md](GEMINI_VALIDATION.md) |
+| P0 Gemini (AI Studio) | implemented, **not validated live** | compared with Google's documentation, prepared server; [GEMINI_VALIDATION.md](GEMINI_VALIDATION.md) |
 | P0 Kaggle, two GPUs, by hand | implemented, **never run there** | notebook steps with stand-ins; [KAGGLE_GPU.md](KAGGLE_GPU.md) |
 | P0 Colab, by hand | implemented, run for real without a GPU, **never on Colab** | [COLAB.md](COLAB.md) |
-| P1 OpenRouter, free only | implemented, fails closed, **not validated live** | prepared server; [OPENROUTER_VALIDATION.md](OPENROUTER_VALIDATION.md) |
+| P1 OpenRouter, free only | implemented, fails closed, **not validated live** | compared with its documentation and its real list of models, prepared server; [OPENROUTER_VALIDATION.md](OPENROUTER_VALIDATION.md) |
 | P1 Ollama | done | real model |
 | P1 Own computer elsewhere (`private_remote`) | done | prepared server and one computer that was declared as another; no second machine |
 | P1 Answers and embeddings from different providers | done | real models; [EMBEDDING_COMPATIBILITY.md](EMBEDDING_COMPATIBILITY.md) |
@@ -140,7 +139,9 @@ approved it for that classification.
 1. **Open the pull request?** The text is in [PULL_REQUEST_DRAFT.md](PULL_REQUEST_DRAFT.md); it has not been opened. RC7 is not merged either, so it would go against the RC7 branch.
 2. **Which data may leave the computer?** The suggestion for every service outside is `public` only.
 3. **Gemini: a project without billing?** Only that rules out costs. AIRAG cannot see it.
-4. **Do the rules of Kaggle and Colab allow your use?** Read them before the first run. Worker mode stays off unless you find a rule that permits it.
+4. **Do the rules of Kaggle and Colab allow your use?** They were read ([KAGGLE_GPU.md](KAGGLE_GPU.md#what-kaggles-pages-say), [COLAB.md](COLAB.md#what-googles-page-says)):
+   Kaggle allows personal, non-commercial use around data science; Colab forbids workers in free sessions. Jobs by hand are not forbidden by name. The decision is yours.
+   The same goes for Gemini: its terms want adults and "professional or business purposes, not … consumer use".
 5. **Which model for daily use?** After checklist A, try a model of 4 billion parameters on the laptop, or a larger one by hand in a notebook, and compare with `airag try`.
 
 ## 10. Next steps

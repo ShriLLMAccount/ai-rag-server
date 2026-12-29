@@ -6,7 +6,7 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased] — 0.1.0rc8 (providers, local models and notebooks)
 
 Eighth release candidate, built on the exact RC7 commit `7f52600`. Focus: connect a model, know what is proven about it, change it, and know what leaves the computer. The database schema goes
-from 7 to 9; an upgrade migrates it after its backup. Evidence and limits: `docs/rc8/`. **Not production-ready.** Gemini, OpenRouter, Kaggle and Colab were never contacted.
+from 7 to 9; an upgrade migrates it after its backup. Evidence and limits: `docs/rc8/`. **Not production-ready.** No request with a key was ever sent to Gemini or OpenRouter, and nothing ran on Kaggle or Colab.
 
 ### Added
 - **Providers in the browser**: entries for llama.cpp, Ollama, another computer, Google AI Studio, OpenRouter (free models only) and notebooks; a test with real requests; and for every provider what of
@@ -23,6 +23,8 @@ from 7 to 9; an upgrade migrates it after its backup. Evidence and limits: `docs
 - `free_only` checks the price list before every request of every kind and stops a provider that reports a cost. A paid provider never steps in for a free one.
 - A request that a cloud provider may have processed is not repeated by itself; an interrupted review or agent run in a cloud step waits for a decision.
 - Unknown keys in a provider entry are refused instead of ignored. The preset for llama.cpp uses port 9931, because 8080 belongs to this application.
+- After the vendors' pages were read: at OpenRouter only names ending in `:free` and `openrouter/free` count as free; Gemini models that think get 8192 tokens for it on top of the length of the answer
+  (`max_output_tokens` of a model limits both), and models after `gemini-2` no longer get `temperature` and `top_p`, which they ignore.
 - Requests are counted one by one when they are sent, tests and embeddings included, and the daily limit holds for all of them.
 - The keyword index no longer depends on the embedding model: if that fails, documents are found by keyword and the next run goes on.
 - Notebooks run jobs that you carry by hand unless you deliberately choose worker mode.
@@ -30,6 +32,7 @@ from 7 to 9; an upgrade migrates it after its backup. Evidence and limits: `docs
 ### Fixed
 - An answer that broke off could be stored as complete (streams, notebooks, workers).
 - Tool calls, thinking models, empty lines, wrong types and other peculiarities of servers: 53 of 69 new protocol tests fail on RC7.
+- An empty prepaid credit at Gemini was called a rate limit and could be tried again; a used-up spending limit at OpenRouter was called a wrong key; the end of OpenRouter's limit for free models was not read.
 - An index run went on sending documents after their classification was raised, their approval withdrawn or the provider exchanged.
 - Error texts could contain the key; a pasted Google key was stored as the name of a variable.
 - What was typed or attached was lost or sent to the wrong provider when the provider of a conversation was changed.

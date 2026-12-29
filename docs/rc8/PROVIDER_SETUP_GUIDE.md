@@ -8,7 +8,7 @@ From a running installation to the first answer with sources. Installing AIRAG i
 |---|---|---|---|
 | first see whether everything works | llama.cpp or Ollama with a small model on the same computer | nothing | nothing |
 | better answers without hardware | Google AI Studio (Gemini) | everything that you ask, and the passages found for it | a free tier exists; a key can also belong to a paid project |
-| several free models | OpenRouter, free models only | the same, to the company that runs the model | nothing: refused unless every listed price is zero |
+| several free models | OpenRouter, free models only | the same, to the company that runs the model | nothing: refused unless every listed price is zero. 50 requests a day, 1000 after buying credit once for 10 dollars |
 | a larger open model now and then | a notebook, by hand | the job file that you carry | the quota of your account |
 | your own faster machine later | "Another computer of mine" | nothing leaves your network | – |
 
@@ -69,17 +69,21 @@ this provider say so within seconds, and everything else goes on.
 
 1. Make a key in Google AI Studio. Whether requests are free depends on the *project* of the key: with billing switched on they cost money.
    AIRAG cannot see that. For tests, take a project without billing.
-2. In the free tier Google may use what you send to improve its products. Leave the approval at `public`.
+2. In the free tier Google uses what you send to improve its products, and people may read it. Leave the approval at `public`.
+   Google's terms want users of 18 years or more and "professional or business purposes, not … consumer use": [what the pages say](GEMINI_VALIDATION.md#what-googles-pages-say).
 3. Models come and go. Choose one from the list that the provider returns, not from a document. Give one with "flash" in its name a try first.
 4. A limit that is reached is shown with the time to wait. If the provider asks for 30 seconds or less, AIRAG waits and tries that request once
    more (`max_retries` in the other settings; 0 switches it off). After that it is your turn. It does not switch to another provider.
+5. A new key may need a minute until it works. "The provider refused access" with a reason in brackets is about the project, not about the key.
+6. *Temperature* has no effect on models after `gemini-2`. Most of them think before they answer: AIRAG allows 8192 tokens for that on top of
+   the length that you set.
 
 More: [GEMINI_VALIDATION.md](GEMINI_VALIDATION.md).
 
 ## OpenRouter, free models only
 
 Take the entry with exactly this name; it sets `free_only`. Every request, embeddings and tests included, is then refused unless OpenRouter's own
-list, not older than ten minutes, shows a price of zero for the exact model. A name that ends in `:free` is not enough. If the list cannot be
+list, not older than ten minutes, shows a price of zero for the exact model and its name ends in `:free` (or is `openrouter/free`). If the list cannot be
 read, nothing is sent. If an answer reports a cost all the same, the provider is stopped until you have looked. More: [OPENROUTER_VALIDATION.md](OPENROUTER_VALIDATION.md).
 
 ## Notebook, by hand

@@ -1,6 +1,7 @@
 # OpenRouter: free models only
 
-**No request was ever sent to OpenRouter.** The rules below are tested with prepared answers. How the owner checks them for real is at the end.
+**No model at OpenRouter was ever asked, and no key was ever used.** On 2026-12-29 its public list of models was read once, without a key, to
+compare the rules below with the real thing. Everything else is tested with prepared answers. How the owner checks it for real is at the end.
 
 ## The rule
 
@@ -9,7 +10,9 @@ The entry "OpenRouter, free models only" sets `free_only`. Then this holds for *
 
 1. The list of models is fetched if it is older than ten minutes. **No list, no request.**
 2. The exact name must be in it, with prices for input and output, and **every** price in the entry must be zero, whatever it is for. A missing price
-   or something that is not a number does not count as zero. A name that ends in `:free` proves nothing.
+   or something that is not a number does not count as zero.
+   At OpenRouter the name must also end in `:free`, or be `openrouter/free`. The price in the list is that of *one* company that serves the model
+   ("the top provider"); without the ending, another one that costs money could answer. The ending alone proves nothing either.
 3. Of the settings that somebody added to the entry, only harmless ones are sent. Everything that could choose another model or switch on something
    that costs (`models`, `route`, `plugins`, web search and whatever is invented later) is left out.
 4. If an answer reports a cost all the same, nothing more is sent until somebody has looked and saved the entry again.
@@ -19,35 +22,44 @@ The entry "OpenRouter, free models only" sets `free_only`. Then this holds for *
 |---|---|
 | Model has a price | refused before sending: "the provider reports a price for it" |
 | Model is not in the list | refused: "the provider's list does not contain it" |
+| Price zero, but the name does not end in `:free` | refused: "OpenRouter promises that only for names that end in ':free'" |
 | No prices, or no list | refused, with the reason |
 | Limit reached | "rate limited" with the time to wait; nobody steps in |
+| A spending limit that you set for the account or key is used up | "a spending limit of the account (quota) is reached", not "wrong key" |
 | Another model answered than was asked for | the answer names the one that did |
 | `free_only` written in the wrong place of a file | the entry is refused instead of accepted without protection |
 
-Tests: `test_rc8_review_costs.py`, `test_rc8_review_providers.py`, `test_rc3_provider_protocols.py`.
+**With the real list of 2026-12-29** (491 models): 14 names ending in `:free` and `openrouter/free` count as free, and nothing else. Three models
+for music have a token price of zero and a price per request; they are refused, as they should be. Nine entries that choose a model by
+themselves have the price -1, which means "it depends"; they are refused too. 85 have prices that change with the length or the time of day; if
+one of those prices or conditions is not zero, the model does not count as free.
+
+Tests: `test_rc8_official_pages.py`, `test_rc8_review_costs.py`, `test_rc8_review_providers.py`, `test_rc3_provider_protocols.py`.
 
 ## What it cannot do
 
 * The list is up to ten minutes old. A model that gets a price within these minutes can cost **one** request; rule 4 stops the second. A key of an
-  account without credit closes this gap completely, and so does a limit of 0 for the key, if OpenRouter offers one.
+  account without credit closes this gap completely. OpenRouter also lets you set a spending limit for a key.
 * AIRAG trusts the list. If OpenRouter charges for something that it lists as free, only the reported cost shows it.
 * Embedding models that are not in the general list are refused.
 * Requests of other programs with the same key are not seen.
 
-## What was found out about terms
+## What OpenRouter's pages say
 
-OpenRouter's pages were not reachable from the development environment. The names of the fields were compared with the official Python package
-`openrouter` 1.3.337. The following comes from **summaries of a search engine** about the official pages, 2026-12-29; read the original.
+Read in the original on 2026-12-29, starting at https://openrouter.ai/docs/. Pages change; look again before you rely on it.
 
-| Subject | Summary said | Page |
+| Subject | What it says | Page |
 |---|---|---|
-| Limits of free models | 20 per minute; 50 per day, 1000 after buying credit for at least 10 dollars; failed ones count too | https://openrouter.ai/docs/faq, https://openrouter.ai/pricing |
-| Negative balance | blocks free models too, status 402 | the same |
-| Who gets the text | the provider behind the model; some train with it. An account setting and a field of the request (`data_collection`, `zdr`) restrict that | https://openrouter.ai/docs/guides/routing/provider-selection |
-| Highest price per request | a field `max_price` exists in the routing settings | the same |
+| Limits of free models | 20 requests a minute; 50 a day, or 1000 a day once at least 10 credits (dollars) have been bought | [limits](https://openrouter.ai/docs/api_reference/limits) |
+| Such a limit in an answer | status 429 without `Retry-After`; the end is in `X-RateLimit-Reset`, in milliseconds since 1970. AIRAG reads it since this comparison | the same |
+| Negative balance | status 402, for free models too | the same |
+| Who gets the text | the company that runs the model. OpenRouter itself does not keep prompts unless you allow it. Companies that keep or train on prompts are used only if your privacy settings there allow it | [providers](https://openrouter.ai/docs/guides/routing/provider-selection), [FAQ](https://openrouter.ai/docs/faq) |
+| Restrict that for each request | `provider: {"data_collection": "deny"}` or `{"zdr": true}` | the same |
+| Highest price per request | `provider: {"max_price": …}`: the request is refused if nobody is cheap enough | the same |
+| Thinking | counts as output, so a short limit can be used up before the answer starts | [errors](https://openrouter.ai/docs/api_reference/errors-and-debugging) |
 
 `max_price` with zeros could make rule 2 hold on their side as well. It is **not** sent: nobody has seen how it treats free models, and a wrong guess would
-refuse all of them.
+refuse all of them. The privacy settings of your account do the same for every program that uses it; look at them before the first question.
 
 Because the text goes to a provider that you do not choose, leave the approval at `public`.
 

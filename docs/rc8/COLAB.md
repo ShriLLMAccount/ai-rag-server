@@ -8,7 +8,7 @@
 | Cells executed in tests | yes, all of them, against a scripted server and a small registry (`tests/unit/test_rc3_notebooks.py`) |
 | **Executed for real, without a GPU** | yes, 2026-12-29, on the development computer (4 cores, x86-64, 16 GB, no GPU): real build, real download, real model |
 | Executed on Colab | **never** |
-| Permitted by Colab's terms | **not verified**; read them for your plan. The notebook does nothing before you say that you have |
+| Permitted by Colab's rules | nothing in them forbids the batch mode, as far as we read them (below); the decision is yours. The notebook does nothing before you say that you have read them |
 
 ## Checklist
 
@@ -25,6 +25,19 @@ was changed on your server. Downloads that broke off within the same session go 
 **Cells out of order:** each step checks what it needs and names the step to run first. Changed settings make later steps invalid until Step 3
 was run again.
 
+## What Google's page says
+
+[Colab's FAQ](https://research.google.com/colaboratory/faq.html), read in the original on 2026-12-29:
+
+| Sessions | Forbidden | This notebook |
+|---|---|---|
+| all | web services "not related to interactive compute with Colab", remote proxies, several accounts to get around limits, containers to get around controls | does none of it; the inference server can be reached only from inside the session |
+| free of charge | also remote control such as SSH, "bypassing the notebook UI to interact primarily via a web UI", "running distributed computing workers"; may be ended at any time without warning | **batch mode**: you run the cells and carry the file. **Worker mode is what the last point forbids: do not switch it on in a free session** |
+| with a positive balance of compute units | the second list does not apply | worker mode still needs your own look at the rules |
+
+A session runs for at most 12 hours, often less; idle limits, GPU types and quotas "vary over time" and are not published. Without payment,
+access to GPUs is "heavily restricted". This is Google's wording; whether your use fits is your decision.
+
 ## What was measured without a GPU
 
 | Step | Result |
@@ -40,4 +53,4 @@ was run again.
 * that the CUDA build works with the compiler and driver of a Colab session, and how long it takes;
 * the speed and the real memory use on a GPU;
 * that the upload and download dialogs behave as documented (they are replaced by stand-ins in the tests);
-* session limits, idle limits and which GPU you get. The notebook detects the hardware and does nothing to stay alive.
+* which GPU you get, and for how long. The notebook detects the hardware and does nothing to stay alive.

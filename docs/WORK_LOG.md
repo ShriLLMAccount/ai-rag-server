@@ -588,9 +588,9 @@ leaves the computer, without editing files.
 **Changes:** providers and embedding models in the browser; honest states instead of "healthy"; `airag try` and a sample project; costs, consent and repeating under
 control; jobs for notebooks that are carried by hand; many corrections in the adapters. Database schema 9.
 
-**Validation:** real small models with llama.cpp and Ollama, prepared servers for everything else, a notebook run on a computer without a GPU, internal reviews with
+**Validation:** real small models with llama.cpp and Ollama, prepared servers for everything else, a comparison with the vendors' documentation, a notebook run on a computer without a GPU, internal reviews with
 fresh contexts: [rc8/INTEGRATION_TEST_REPORT.md](rc8/INTEGRATION_TEST_REPORT.md).
 
-**Limits:** Gemini, OpenRouter, Kaggle and Colab were never contacted, no GPU or TPU was used: [rc8/KNOWN_LIMITATIONS.md](rc8/KNOWN_LIMITATIONS.md).
+**Limits:** no key was used and no model of Gemini or OpenRouter asked, nothing ran on Kaggle or Colab, no GPU or TPU was used: [rc8/KNOWN_LIMITATIONS.md](rc8/KNOWN_LIMITATIONS.md).
 
 **Next action:** the owner's checklist, [rc8/OWNER_TEST_CHECKLIST.md](rc8/OWNER_TEST_CHECKLIST.md).

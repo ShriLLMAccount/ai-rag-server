@@ -43,7 +43,7 @@ The defaults stay: loopback only, no default account, no sandbox, no telemetry, 
 | Against RC7 | as fast within the noise, 3 MB more memory |
 | Reviews | nine, by AI reviewers with fresh contexts; findings corrected with tests, or listed in `docs/rc8/KNOWN_LIMITATIONS.md` |
 
-**Never tried:** Gemini, OpenRouter, Kaggle, Colab, any GPU or TPU, the target laptop. The adapters were compared with official machine-readable material and tested against prepared servers.
+**Never tried:** Gemini, OpenRouter, Kaggle, Colab, any GPU or TPU, the target laptop. The adapters were compared with the vendors' documentation (read on 2026-12-29) and tested against prepared servers.
 
 Details: `docs/rc8/RC8_READINESS_REPORT.md`.
 

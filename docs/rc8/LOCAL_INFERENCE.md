@@ -46,6 +46,10 @@ configured one, and fails if it is smaller.
 Ollama can pass requests on to ollama.com, also under a name of your own. AIRAG refuses such a model at a provider that is declared
 `local` or `private_remote`, and any model that the server does not list. `OLLAMA_NO_CLOUD=1` switches this off in Ollama itself.
 
+Ollama's documentation was compared on 2026-12-29 ([errors](https://docs.ollama.com/api/errors), [context](https://docs.ollama.com/context-length),
+[thinking](https://docs.ollama.com/capabilities/thinking)). It agrees with what the real server did. Without a setting the context is 4096 tokens on a computer
+without a large GPU; AIRAG sends the size that you give (`num_ctx`). To let a model think or not, write `"generation": {"think": false}` into its settings.
+
 ## Models to start with
 
 `scripts/fetch_oci_model.py` downloads from a public registry without an account and compares the digest.

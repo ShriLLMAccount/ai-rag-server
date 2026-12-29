@@ -36,8 +36,8 @@ A template is at the end.
 
 | | Do | Expected |
 |---|---|---|
-| ☐ C1 | Key without credit into `.env`, restart; add "OpenRouter, free models only" | the list shows only models with a price of zero |
-| ☐ C2 | Test with one of them | generation verified, or "rate limited" (common with free models: try another) |
+| ☐ C1 | Key without credit into `.env`, restart; look at the privacy settings of the account; add "OpenRouter, free models only" | the list shows only names ending in `:free` and `openrouter/free` (15 on 2026-12-29) |
+| ☐ C2 | Test with one of them | generation verified, or "rate limited" (20 a minute, 50 a day; the card says how long) |
 | ☐ C3 | Type the name of a paid model into the test | **refused before anything is sent**, with the reason |
 | ☐ C4 | Look at the activity page of OpenRouter | cost 0; C3 does not appear |
 
@@ -47,6 +47,7 @@ Read the current rules of the platform first and decide whether your use is allo
 
 | | Do | Expected |
 |---|---|---|
+| ☐ D0 | Read what the platform permits; the pages and what they said on 2026-12-29 are in the two documents above. Do not use worker mode | – |
 | ☐ D1 | Add "Notebook (Kaggle, Colab), by hand" and leave the suggested small model (`smollm2-1.7b-q4`); ask one question of the sample project | a job; *Show what is sent* shows all of it |
 | ☐ D2 | Upload the job file, set `I_HAVE_REVIEWED_THE_TERMS = True` in Step 1 once that is so, change nothing else, and run all cells | it takes the model that the job names; Step 6 ends with "it works: …", Step 7 names the result file; no cell ends with an error |
 | ☐ D3 | Import the result | the answer, with its sources checked |
