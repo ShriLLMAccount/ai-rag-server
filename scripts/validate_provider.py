@@ -17,7 +17,7 @@ Examples::
 
     # local llama.cpp
     python scripts/validate_provider.py --kind openai_compatible --locality local \\
-        --base-url http://127.0.0.1:8080/v1 --model my-alias --generate
+        --base-url http://127.0.0.1:9931/v1 --model my-alias --generate
 
     # Ollama (native API), checking embeddings too
     python scripts/validate_provider.py --kind ollama --locality local --base-url http://127.0.0.1:11434 \\

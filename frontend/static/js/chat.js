@@ -1,9 +1,11 @@
 // Chat view and a reusable ChatPanel (also used by the Code view in "code" mode).
 import { del, download, get, patch, post, stream } from "./api.js";
 import { refreshProjects, refreshProviders, state } from "./app.js";
+import { jobActions } from "./batch.js";
 import { MODES, citationStates, renderEvidence, summary } from "./evidence.js";
 import { renderMarkdown } from "./markdown.js";
-import { CLASSIFICATIONS, clear, confirmDialog, drawing, errorToast, fmtTime, h, modal, prompt, select, statusBadge, toast } from "./ui.js";
+import { destination, modelIds, nextStep, providerBadge } from "./providers.js";
+import { CLASSIFICATIONS, badge, clear, confirmDialog, drawing, errorToast, fmtTime, h, modal, prompt, select, statusBadge, toast } from "./ui.js";
 
 function providerOptions(classification) {
   return state.providers.filter((p) => p.enabled).map((p) => {
@@ -60,8 +62,9 @@ export class ChatPanel {
     const provSel = select([{ value: "", label: "— choose provider —" }, ...providerOptions(c.classification)], c.provider_id || "",
       { "aria-label": "Provider", onchange: async () => { await this.update({ provider_id: provSel.value || null, model: null }); } });
     const prov = state.providers.find((p) => p.id === c.provider_id);
-    const models = prov ? (prov.models || []).map((m) => ({ value: m.id, label: m.id })) : [];
-    const modelSel = select([{ value: "", label: "default model" }, ...models], c.model || "",
+    const ids = modelIds(prov), standard = prov && (((prov.config || {}).default_model) || (prov.status || {}).model);
+    if (c.model && !ids.includes(c.model)) ids.unshift(c.model);
+    const modelSel = select([{ value: "", label: standard ? `default: ${standard}` : "default model" }, ...ids.map((m) => ({ value: m, label: m }))], c.model || "",
       { "aria-label": "Model", onchange: () => this.update({ model: modelSel.value || null }) });
     const clsSel = select(CLASSIFICATIONS.map((x) => ({ value: x, label: x })), c.classification,
       { "aria-label": "Data classification", title: "Data classification controls which providers may receive this conversation",
@@ -87,6 +90,11 @@ export class ChatPanel {
     if (prov && !prov.approved_classifications.includes(c.classification)) {
       header.append(h("p", { class: "warn-box" }, `The selected provider is not approved for ${c.classification} data. Messages will be refused rather than sent.`));
     }
+    if (prov && prov.kind !== "simulated") {
+      header.append(h("p", { class: "small wrap-any where" }, providerBadge(prov), " ", h("span", { class: "muted" }, destination(prov))));
+      if (["no_credential", "auth_failed", "offline", "rate_limited", "quota"].includes((prov.status || {}).state)) header.append(h("p", { class: "warn-box small wrap-any" }, nextStep(prov)));
+    }
+    if (prov && !standard && !c.model && !["worker_pool", "simulated"].includes(prov.kind)) header.append(h("p", { class: "warn-box small" }, "No model is chosen. Pick one under Model, or set one for this provider in the administration."));
     if (c.grounding === "strict") {
       header.append(h("p", { class: "info-box" }, h("strong", {}, "Strict answers are experimental. "), MODES.find((x) => x.value === "strict").hint));
     }
@@ -112,7 +120,13 @@ export class ChatPanel {
     this.scroll();
   }
 
-  scroll() { if (this.list) this.list.scrollTop = this.list.scrollHeight; }
+  scroll() {
+    if (!this.list) return;
+    this.list.scrollTop = this.list.scrollHeight;
+    // On a phone the whole page scrolls instead of the list.
+    const page = this.root.closest(".layout");
+    if (page) page.scrollTop = page.scrollHeight;
+  }
 
   messageEl(m) {
     const body = h("div", { class: "msg-body" });
@@ -144,8 +158,14 @@ export class ChatPanel {
     const attach = (m.attachments || []).length ? h("div", { class: "muted small" }, `Attachments: ${m.attachments.map((a) => a.filename || a.id).join(", ")}`) : null;
     const cut = (m.routing || {}).finish_reason === "length"
       ? h("div", { class: "warn-box small" }, "This answer was cut off at the output limit. Raise \"Max output tokens\" in Settings to get all of it.") : null;
+    const brought = (m.routing || {}).imported_batch;
+    const imported = !brought ? null : brought.other_model
+      ? h("div", { class: "warn-box small wrap-any" }, `Imported from a notebook. It was written by ${brought.model}, not by the model you asked for.`)
+      : h("div", { class: "small" }, badge("imported from a notebook", "muted"));
+    const job = (m.grounding || {}).outcome === "pending" && m.status === "complete" && m.grounding.job_id;
+    const carry = job ? jobActions(job, () => this.open(this.conv.id).catch(errorToast)) : null;
     const grounding = m.role === "assistant" && m.status !== "streaming" ? summary(m, () => showSources(null)) : null;
-    const node = h("article", { class: `msg ${m.role}`, dataset: { id: m.id } }, meta, attach, body, cut, err, grounding, actions);
+    const node = h("article", { class: `msg ${m.role}`, dataset: { id: m.id } }, meta, attach, body, carry, imported, cut, err, grounding, actions);
     node._msg = m;
     node._body = body;
     return node;

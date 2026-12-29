@@ -102,8 +102,10 @@ function diagnostics(m) {
   const ms = (x) => (x === undefined || x === null ? null : (x >= 1000 ? `${(x / 1000).toFixed(1)} s` : `${Math.round(x)} ms`));
   const rows = [
     ["Answered by", r.answered_by === "application" ? "the application, without asking a model" : [m.provider_id, m.model].filter(Boolean).join(" / ")],
+    ["Imported from a notebook", r.imported_batch ? `the file says that it was written by ${r.imported_batch.model || "an unnamed model"}` : null],
     ["Search", s.mode ? `${s.mode}, ${s.found ?? "?"} passages found${s.with_previous_question ? ", together with your previous question" : ""}` : "not used"],
     ["Meaning-based search", s.mode ? (s.vector_skipped || (s.embedder_semantic ? "yes" : "no: the built-in embedder only compares words")) : null],
+    ["Found by keyword only", s.keyword_only_documents ? `${s.keyword_only_documents} documents, because the embedding model has not seen them; the code view says why` : null],
     ["Index", s.outdated_documents ? `${s.outdated_documents} documents were indexed by an older version; update the index in the code view` : null],
     ["Passages given to the model", (r.prompt || {}).sources], ["Prompt size (estimate)", r.prompt && r.prompt.estimated_tokens ? `${r.prompt.estimated_tokens} of ${r.prompt.window} tokens` : null],
     ["Earlier messages left out", (r.prompt || {}).history_omitted || null], ["Notes", ((r.prompt || {}).notes || []).join("; ") || null],

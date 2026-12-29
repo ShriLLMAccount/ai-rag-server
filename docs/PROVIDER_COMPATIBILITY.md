@@ -38,8 +38,8 @@ bounded retries only before any output, and image parts only for providers decla
 
 | Preset | Default base URL | Notes | Status |
 |---|---|---|---|
-| `llama_cpp` | `http://127.0.0.1:8080/v1` | `llama-server`; `--alias` sets the served model id; `--embedding` for embeddings. Change the port: 8080 is this app's UI port. | Live-unverified |
-| `ollama` | `http://127.0.0.1:11434/v1` | `/v1` compatibility API plus native `/api/tags` discovery. | Live-unverified |
+| `llama_cpp` | `http://127.0.0.1:9931/v1` (until RC7: 8080, the port of this application) | `llama-server`; `--alias` sets the served model id; `--embedding` for embeddings. | Real local models, see [rc8/LOCAL_INFERENCE.md](rc8/LOCAL_INFERENCE.md) |
+| `ollama` | `http://127.0.0.1:11434/v1` | `/v1` compatibility API plus native `/api/tags` discovery. Prefer the kind `ollama`: this interface leaves out the beginning of a prompt that is too long. | Real local models, see [rc8/LOCAL_INFERENCE.md](rc8/LOCAL_INFERENCE.md) |
 | `vllm` | `http://127.0.0.1:8000/v1` | OpenAI-compatible server. | Live-unverified |
 | `openrouter` | `https://openrouter.ai/api/v1` | Cloud. Optional attribution headers via `extra_headers` (non-secret). Free-model availability and rate limits change; check before relying on them. Data policy differs per upstream model; approve only `public` unless you have checked. | Live-unverified |
 | `gemini` | `https://generativelanguage.googleapis.com/v1beta/openai` | Cloud, Google AI Studio key. The compatibility layer does not cover every Gemini feature. Free-tier terms may allow use of submitted data for product improvement; check the current terms and approve only `public` unless you have a plan whose terms you have checked. | Live-unverified |

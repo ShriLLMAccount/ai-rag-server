@@ -1,0 +1,263 @@
+// From an empty installation to answers with sources: provider, embedding model, sample project, faults, change of provider, a job by hand.
+// Driven by tests/e2e/test_browser.py. Env: BASE, AIRAG_E2E_USER, AIRAG_E2E_PASSWORD, OUT, MODEL_SERVER (tests/fixtures/model_server.py),
+// PYTHON, BATCH_RUNNER (workers/common/airag_batch.py). The model server gives prepared answers: no model runs here.
+const { chromium } = require('playwright');
+const { spawnSync } = require('child_process');
+const { inside, contrast } = require('./looks.cjs');
+const { BASE, OUT, MODEL_SERVER } = process.env;
+const EXPECTED = [/HTTP 401 GET .*\/api\/auth\/me$/, /HTTP 404 GET .*\/git\/status$/, /Failed to load resource: .* (401|404)/];
+(async () => {
+  let failures = 0;
+  const browser = await chromium.launch();
+  const problems = [];
+  const open = async (options) => {
+    const page = await (await browser.newContext({ acceptDownloads: true, ...options })).newPage();
+    page.setDefaultTimeout(12000);
+    page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') problems.push(`console.${m.type()}: ${m.text()}`); });
+    page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
+    page.on('response', (r) => { if (r.status() >= 400) problems.push(`HTTP ${r.status()} ${r.request().method()} ${r.url()}`); });
+    await page.goto(BASE + '/');
+    await page.fill('input[name=username]', process.env.AIRAG_E2E_USER);
+    await page.fill('input[name=password]', process.env.AIRAG_E2E_PASSWORD);
+    await page.click('button[type=submit]');
+    await page.waitForSelector('#topbar:not([hidden])');
+    return page;
+  };
+  let page;
+  const step = async (name, fn) => {
+    try { await fn(); console.log('OK  ', name); } catch (e) {
+      failures++;
+      console.log('FAIL', name, '-', e.message.split('\n').slice(0, 4).join(' '));
+      await page.screenshot({ path: `${OUT}/fail-${name.replace(/\W+/g, '_')}.png`, fullPage: true }).catch(() => {});
+      await page.evaluate(() => document.getElementById('modal-root').replaceChildren()).catch(() => {});
+    }
+  };
+  const model = async (path, method = 'GET') => (await fetch(MODEL_SERVER + path, { method })).json();
+  const must = (ok, text) => { if (!ok) throw new Error(text); };
+  const card = (id) => `section[data-provider="${id}"]`;
+  const admin = async (tab) => { await page.goto(`${BASE}/#/admin/${tab}`); await page.waitForSelector(`.tab-link.active[href="#/admin/${tab}"]`); await page.waitForSelector('.page > *'); };
+  const search = async () => { await page.goto(BASE + '/#/code'); await page.click('.side-panel .tabs button:has-text("Search")'); await page.waitForSelector('button:has-text("Update index")'); };
+  const answered = async (n) => { await page.waitForSelector(`.msg.assistant >> nth=${n - 1}`); await page.waitForSelector('.composer button.danger', { state: 'hidden' }); };
+  const ask = async (text) => {
+    const n = await page.locator('.msg.assistant').count();
+    await page.fill('.composer textarea', text);
+    await page.keyboard.press('Enter');
+    await answered(n + 1);
+    await page.waitForSelector(`.msg.assistant[data-id]:not([data-id=pending]) >> nth=${n}`);
+  };
+
+  page = await open({ viewport: { width: 1400, height: 900 }, colorScheme: 'light' });
+  await step('a new installation offers the sample project', async () => {
+    await page.goto(BASE + '/#/code');
+    await page.click('button:has-text("Create the sample project")');
+    await page.waitForSelector('.modal h2:has-text("The sample project is ready")');
+    must(await page.locator('.modal li').count() === 9, 'nine questions are expected');
+    await page.click('.modal button:has-text("Close")');
+    await search();
+    await page.waitForSelector('.side-panel :text("Found by keywords and similar words")');
+  });
+
+  await step('a key that is typed in by mistake is not sent', async () => {
+    await admin('providers');
+    await page.click('button:has-text("Add provider")');
+    await page.selectOption('.modal select >> nth=0', { label: 'OpenRouter, free models only' });
+    must(await page.inputValue('.modal input[placeholder="AIRAG_KEY_EXAMPLE"]') === 'AIRAG_KEY_OPENROUTER', 'the name of the key is not filled in');
+    must((await page.$$eval('.modal fieldset input:checked', (e) => e.length)) === 1, 'a cloud provider starts with public data only');
+    must(await page.isDisabled('.modal fieldset label:has-text("local_only") input'), 'local_only can be chosen for a cloud provider');
+    let sent = false;
+    page.on('request', (r) => { if (r.method() === 'PUT' && r.url().includes('/api/providers/')) sent = true; });
+    await page.fill('.modal input[placeholder="AIRAG_KEY_EXAMPLE"]', 'sk-or-made-up-0000');
+    await page.click('.modal button:has-text("Save")');
+    await page.waitForSelector('.toast:has-text("not the name of a variable")');
+    must(!sent, 'it was sent to the server');
+    await page.fill('.modal input[placeholder="AIRAG_KEY_EXAMPLE"]', 'AIRAG_KEY_OPENROUTER');
+    await page.keyboard.press('Escape');
+  });
+
+  await step('add a server on this computer and see a real request succeed', async () => {
+    await admin('providers');
+    await page.click('button:has-text("Add provider")');
+    await page.selectOption('.modal select >> nth=0', { label: 'llama.cpp on this computer' });
+    must((await page.inputValue('.modal label:has-text("Address") input')).endsWith(':9931/v1'), 'wrong address suggested');
+    await page.waitForSelector('.modal .info-box:has-text("--cache-ram")');
+    await page.fill('.modal label:has-text("Address") input', MODEL_SERVER + '/v1');
+    await page.fill('.modal label:has-text("Name") input', 'Laptop');
+    await page.click('.modal button:has-text("Save")');
+    await page.waitForSelector('.modal h2:has-text("Test Laptop")');
+    await page.click('.modal button:has-text("Run test")');
+    await page.waitForSelector('.modal .badge.ok:has-text("Generation verified")');
+    await page.click('.modal button:has-text("Use small-chat")');
+    await page.waitForSelector('.modal :text("Conversations use small-chat from now on")');
+    await page.click('.modal button:has-text("Close")');
+    await page.waitForSelector(`${card('llama-cpp')} .badge.ok`);
+    for (const t of ['Reachable: yes', 'Generation verified: yes', 'Embeddings verified: not checked']) await page.waitForSelector(`${card('llama-cpp')} .levels li:has-text("${t}")`);
+    await page.click(`${card('llama-cpp')} summary`);
+    await page.waitForSelector(`${card('llama-cpp')} tr:has-text("Chat"):has-text("tested")`);
+    await page.waitForSelector(`${card('llama-cpp')} tr:has-text("Tool calls"):not(:has-text("not implemented"))`);
+  });
+  await step('a server that only answers is not called verified', async () => {
+    await page.click(`${card('box')} button:has-text("Check connection")`);
+    await page.waitForSelector(`${card('box')} .levels li:has-text("Generation verified: not checked")`);
+    await page.waitForSelector(`${card('box')} :text("no answer of a model has been seen yet")`);
+  });
+  await step('desktop, light: providers fit and are readable', async () => { await inside(page); await contrast(page); await page.screenshot({ path: `${OUT}/providers-desktop-light.png`, fullPage: true }); });
+
+  await step('choose an embedding model here: tried first, nothing leaves', async () => {
+    await admin('embeddings');
+    await page.selectOption('select[aria-label="How documents are found"]', 'provider');
+    await page.selectOption('label:has-text("Provider") select', 'llama-cpp');
+    await page.fill('label:has-text("Embedding model") input', 'small-chat');
+    await page.click('button:has-text("Try it and show what it means")');
+    await page.waitForSelector('.page .error:has-text("It cannot be used")');
+    await page.fill('label:has-text("Embedding model") input', 'nomic-embed-text');
+    await page.keyboard.press('Tab');
+    must(await page.inputValue('label:has-text("Prefixes the model") select') === 'nomic-embed-text', 'the prefixes are not suggested');
+    await page.click('button:has-text("Try it and show what it means")');
+    await page.waitForSelector('.badge.ok:has-text("Embeddings verified")');
+    await page.waitForSelector('tr:has-text("public"):has-text("13")');
+    await contrast(page); await inside(page);
+    await page.screenshot({ path: `${OUT}/embeddings-desktop-light.png`, fullPage: true });
+    await page.click('button:has-text("Use it from now on")');
+    await page.waitForSelector('.card:has-text("In use"):has-text("by meaning, with nomic-embed-text of Laptop")');
+    await search();
+    await page.waitForSelector('.warn-box:has-text("13 documents are found by keywords only")');
+    await page.click('button:has-text("Update index")');
+    await page.waitForSelector('.side-panel p:has-text("13 of 13 documents found by keywords and by meaning")');
+    must(!(await page.$('.modal')), 'a server on this computer needs no agreement');
+  });
+
+  await step('an embedding model elsewhere gets nothing before the owner agrees', async () => {
+    await admin('embeddings');
+    await page.selectOption('label:has-text("Provider") select', 'box');
+    await page.click('button:has-text("Try it and show what it means")');
+    await page.waitForSelector('.warn-box:has-text("would be sent out")');
+    await page.click('button:has-text("Use it from now on")');
+    await page.waitForSelector('.card:has-text("In use"):has-text("Attic box")');
+    const before = (await model('/seen')).embedded;
+    await search();
+    await page.click('button:has-text("Update index")');
+    await page.waitForSelector('.modal h2:has-text("Send the text of this project out?")');
+    for (const t of ['13 documents', 'public: 13', 'nomic-embed-text of Attic box', 'on another computer of yours', 'every question']) await page.waitForSelector(`.modal :text("${t}")`);
+    await contrast(page, '.modal');
+    await page.screenshot({ path: `${OUT}/consent-desktop-light.png` });
+    await page.click('.modal button:has-text("Close")');
+    await page.waitForSelector('.warn-box:has-text("nobody has agreed")');
+    must((await model('/seen')).embedded === before, 'text was sent without agreement');
+    await page.fill('input[aria-label="Search"]', 'ticket for an adult');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.warn-box:has-text("Searched by keywords only")');
+    await page.waitForSelector('.side-panel .source');
+    must((await model('/seen')).embedded === before, 'the question was sent without agreement');
+    await page.click('button:has-text("Look at it and decide")');
+    await page.click('.modal button:has-text("Send it")');
+    await page.waitForSelector('.side-panel p:has-text("13 of 13 documents found by keywords and by meaning")');
+    must((await model('/seen')).embedded > before, 'nothing was sent after the agreement');
+  });
+
+  await step('ask the documents: provider, model, sources and place are shown', async () => {
+    await page.goto(BASE + '/#/chat');
+    await page.selectOption('.sidebar select', { label: 'Project: Ferry desk (sample)' });
+    await page.click('button:has-text("New conversation")');
+    await page.selectOption('select[aria-label="Provider"]', 'llama-cpp');
+    await page.waitForSelector('.chat-header .where:has-text("Stays on this computer")');
+    await page.selectOption('select[aria-label="Answer mode"]', 'assisted');
+    await ask('How much does a ticket for an adult cost?');
+    await page.waitForSelector('.msg.assistant .role:has-text("llama-cpp / small-chat")');
+    await page.click('.msg.assistant button:has-text("Sources (")');
+    await page.waitForSelector('.sources code:has-text("fares")');
+    await page.click('.sources button:has-text("Close")');
+  });
+  await step('stop an answer', async () => {
+    const n = await page.locator('.msg.assistant').count();
+    await page.fill('.composer textarea', 'Tell me slowly about the ferries');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.msg.assistant .msg-body:has-text("costs") >> nth=' + n);
+    await page.click('.composer button.danger');
+    await page.waitForSelector('.msg.assistant .badge:has-text("cancelled")');
+  });
+  await step('a provider that is off: the reason is shown and the text is not lost', async () => {
+    await model('/fault/down', 'POST');
+    await ask('Is the server there?');
+    await page.waitForSelector('.msg.assistant .error:has-text("503")');
+    await page.waitForSelector('.msg.user:has-text("Is the server there?")');
+    await model('/fault/none', 'POST');
+  });
+  await step('a rate limit is told with the time to wait, and nobody steps in', async () => {
+    await model('/fault/limited', 'POST');
+    await ask('And now?');
+    await page.waitForSelector('.msg.assistant .error:has-text("rate")');
+    await admin('providers');
+    await page.waitForSelector(`${card('llama-cpp')} .badge.warn`);
+    await page.waitForSelector(`${card('llama-cpp')} :text("no other provider is used instead")`);
+    await model('/fault/none', 'POST');
+  });
+  await step('another provider goes on with the same conversation', async () => {
+    await page.goto(BASE + '/#/chat');
+    await page.click('.conv-list a');
+    await page.waitForSelector('.msg.user:has-text("How much does a ticket")');
+    await page.selectOption('select[aria-label="Provider"]', 'box');
+    await page.waitForSelector('.chat-header .where:has-text("Goes to another computer of yours")');
+    await page.selectOption('select[aria-label="Answer mode"]', 'general');
+    await ask('What did I ask first?');
+    await page.waitForSelector('.msg.assistant .role:has-text("box / small-chat")');
+    await page.waitForSelector('.msg.assistant .role:has-text("llama-cpp / small-chat")');
+    must((await model('/seen')).messages > 3, 'the earlier messages were not sent along');
+  });
+
+  await step('a job by hand: read, download, run, import', async () => {
+    await page.selectOption('select[aria-label="Provider"]', 'notebook');
+    await page.waitForSelector('.chat-header .where:has-text("You carry it to a notebook yourself")');
+    await ask('What does a ticket cost?');
+    await page.waitForSelector('.msg.assistant button:has-text("Show what is sent")');
+    await page.click('.msg.assistant button:has-text("Show what is sent")');
+    await page.waitForSelector('.modal pre:has-text("What does a ticket cost?")');
+    await page.click('.modal button:has-text("Close")');
+    const [download] = await Promise.all([page.waitForEvent('download'), page.click('.msg.assistant a:has-text("Download job file")')]);
+    await download.saveAs(`${OUT}/job.json`);
+    const run = spawnSync(process.env.PYTHON, [process.env.BATCH_RUNNER, '--job', `${OUT}/job.json`, '--inference-url', MODEL_SERVER + '/v1', '--model', 'small-chat', '--out', `${OUT}/result.json`], { encoding: 'utf8' });
+    must(run.status === 0, `the runner failed: ${run.stdout}${run.stderr}`);
+    await page.setInputFiles('.msg.assistant input[type=file]', `${OUT}/result.json`);
+    await page.click('.msg.assistant button:has-text("Import result")');
+    await page.waitForSelector('.msg.assistant .warn-box:has-text("written by small-chat, not by the model you asked for")');
+    must(!(await page.$('button:has-text("Import result")')), 'the job can be imported twice');
+  });
+  await step('a job can be withdrawn', async () => {
+    await ask('And for a child?');
+    await page.click('.msg.assistant button:has-text("Cancel job")');
+    await page.click('.modal button:has-text("Cancel job")');
+    await page.waitForSelector('.msg.assistant:has-text("The notebook job for this answer was cancelled.")');
+    await admin('batch');
+    await page.waitForSelector('.card:has(.badge:has-text("cancelled"))');
+    await page.waitForSelector('.card:has(.badge:has-text("imported"))');
+  });
+
+  for (const [name, options] of [['phone, dark', { viewport: { width: 375, height: 740 }, colorScheme: 'dark' }], ['the smallest phone, light', { viewport: { width: 320, height: 640 }, colorScheme: 'light' }]]) {
+    page = await open({ ...options, isMobile: true, hasTouch: true });
+    const shot = (what) => page.screenshot({ path: `${OUT}/${what}-${name.replace(/\W+/g, '-')}.png`, fullPage: true });
+    await step(`${name}: providers, embeddings, jobs`, async () => {
+      for (const tab of ['providers', 'embeddings', 'batch']) { await admin(tab); await page.waitForSelector('.page .card'); await inside(page); await contrast(page); await shot(tab); }
+    });
+    await step(`${name}: the form for a provider`, async () => {
+      await admin('providers');
+      await page.click('button:has-text("Add provider")');
+      await page.selectOption('.modal select >> nth=0', { label: 'Google AI Studio (Gemini)' });
+      await page.click('.modal summary:has-text("More settings")');
+      await inside(page, '.modal'); await contrast(page, '.modal'); await shot('form');
+      await page.click('.modal button:has-text("Close")');
+    });
+    await step(`${name}: a conversation with sources`, async () => {
+      await page.goto(BASE + '/#/chat');
+      await page.click('.conv-list a');
+      await page.waitForSelector('.msg.assistant');
+      await inside(page, '.chat'); await contrast(page, '.chat');
+      const seen = await page.evaluate(() => { const r = [...document.querySelectorAll('.msg')].at(-1).getBoundingClientRect(), c = document.querySelector('.composer').getBoundingClientRect(); return { top: r.top, bottom: r.bottom, composer: c.top, end: c.bottom, height: window.innerHeight }; });
+      must(seen.top < seen.composer - 40 && seen.bottom > 60 && seen.end <= seen.height + 1, `the last message cannot be read: ${JSON.stringify(seen)}`);
+      await shot('chat');
+    });
+    await page.close();
+  }
+  const unexpected = problems.filter((p) => !EXPECTED.some((re) => re.test(p)));
+  console.log('\nUnexpected browser problems:', unexpected.length ? '\n' + unexpected.join('\n') : 'none');
+  await browser.close();
+  process.exit(failures || unexpected.length ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(2); });

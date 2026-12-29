@@ -116,7 +116,7 @@ const EXPECTED = [/HTTP 401 GET .*\/api\/auth\/me$/, /HTTP 404 GET .*\/git\/stat
     await page.click('.tabs button:has-text("Search")');
     await page.click('.side-panel button:has-text("Update index")');
     await page.waitForSelector('.toast.ok >> text=Indexed', { timeout: 10000 });
-    await page.waitForSelector('.side-panel >> text=chunks', { timeout: 5000 });
+    await page.waitForSelector('.side-panel >> text=/[1-9][0-9]* passages/', { timeout: 5000 });
     await page.waitForTimeout(300);
     await page.fill('.side-panel input[aria-label="Search"]', 'add');
     await page.keyboard.press('Enter');
@@ -178,23 +178,22 @@ const EXPECTED = [/HTTP 401 GET .*\/api\/auth\/me$/, /HTTP 404 GET .*\/git\/stat
   await step('admin: provider quick preset fills the form safely', async () => {
     await page.goto(BASE + '/#/admin/providers');
     await page.click('button:has-text("Add provider")');
-    await page.selectOption('.modal select >> nth=0', { label: 'Google AI Studio (Gemini, native API)' });
+    await page.selectOption('.modal select >> nth=0', { label: 'Google AI Studio (Gemini)' });
     const key = await page.inputValue('.modal input[placeholder^="AIRAG_KEY"]');
-    if (key !== 'AIRAG_GEMINI_API_KEY') throw new Error('preset did not fill the key reference: ' + key);
+    if (key !== 'AIRAG_KEY_GEMINI') throw new Error('preset did not fill the key reference: ' + key);
     const approved = await page.$$eval('.modal fieldset input[type=checkbox]:checked', (els) => els.length);
     if (approved !== 1) throw new Error('cloud preset must start approved for exactly one classification, got ' + approved);
     await page.click('.modal button:has-text("Close")');
   });
-  await step('admin: diagnose does not call a canned provider "verified inference"', async () => {
+  await step('admin: a test does not call a canned provider verified', async () => {
     await page.goto(BASE + '/#/admin/providers');
-    await page.click('button:has-text("Diagnose")');
-    await page.check('.modal input[type=checkbox]');
-    await page.click('.modal button:has-text("Run diagnostics")');
-    await page.waitForSelector('.modal :text("inference NOT verified")', { timeout: 15000 });
-    await page.waitForSelector('.modal :text("simulated provider")', { timeout: 5000 });
+    await page.click('button:has-text("Test…")');
+    await page.click('.modal button:has-text("Run test")');
+    await page.waitForSelector('.modal :text("no model was asked, nothing is verified")', { timeout: 15000 });
+    if (await page.$('.modal .badge.ok:has-text("verified")')) throw new Error('shown as verified');
     await page.click('.modal button:has-text("Close")');
   });
-  for (const tab of ['status', 'providers', 'workers', 'jobs', 'batch', 'audit']) {
+  for (const tab of ['status', 'providers', 'embeddings', 'workers', 'jobs', 'batch', 'audit']) {
     await step(`admin: ${tab}`, async () => {
       await page.goto(BASE + `/#/admin/${tab}`);
       await page.waitForSelector('.page > *', { timeout: 5000 });

@@ -65,7 +65,8 @@ export function modal(title, body, actions = []) {
       close(a.value !== undefined ? a.value : a.label);
     };
     // A longer text that was edited is not thrown away by a click beside the dialog or a key.
-    const edited = () => [...overlay.querySelectorAll("textarea")].some((t) => t.value !== before.get(t));
+    const typed = new Set(); // what the page itself has filled in is no loss
+    const edited = () => [...typed].some((t) => t.value !== before.get(t));
     const leave = async () => { if (!edited() || (await confirmDialog("Discard your text?", "What you wrote in this dialog is not saved.", "Discard", true))) close(null); };
     let pressed = null; // selecting text can end outside of the dialog: only a click that also began there counts
     const overlay = h("div", { class: "modal-overlay", onpointerdown: (e) => { pressed = e.target; }, onclick: (e) => { if (e.target === overlay && pressed === overlay) leave(); } },
@@ -76,6 +77,7 @@ export function modal(title, body, actions = []) {
           ...actions.map((a) => h("button", { class: a.class || "", onclick: (e) => press(a, e.currentTarget) }, a.label)),
           h("button", { onclick: leave }, "Close"))));
     const before = new Map([...overlay.querySelectorAll("textarea")].map((t) => [t, t.value]));
+    overlay.addEventListener("input", (e) => { if (before.has(e.target)) typed.add(e.target); });
     overlay.addEventListener("keydown", (e) => { if (e.key === "Escape") leave(); });
     root.append(overlay);
     const focusable = overlay.querySelector("input, textarea, select, button");

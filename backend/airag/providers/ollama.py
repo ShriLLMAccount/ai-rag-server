@@ -34,6 +34,7 @@ from .http_common import (
     looks_like_context_overflow,
     parse_retry_after,
     read_limited,
+    transport_error,
     unreadable,
 )
 from .openai_compatible import OpenAICompatibleProvider, _ToolCalls, ollama_capabilities, ollama_models
@@ -157,8 +158,9 @@ class OllamaProvider(OpenAICompatibleProvider):
                                           strict=r.status_code == 200, provider_id=self.id)
                 status = r.status_code
         except httpx.HTTPError as exc:
-            raise ProviderError(ErrorCode.UNAVAILABLE, f"model lookup failed: {type(exc).__name__}",
-                                provider_id=self.id) from exc
+            err = transport_error(exc, self.id, "model lookup")
+            err.maybe_processed = False
+            raise err from exc
         if status != 200:
             raise map_ollama_error(status, body.decode("utf-8", "replace"), self.id)
         try:

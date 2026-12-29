@@ -12,7 +12,7 @@ There is **no connection** between the two: you carry one file there and one fil
 
 ## Steps
 
-1. **Admin → Providers → Add**: choose "Notebook: manual batch export". Approve it only for data that you accept leaving your server.
+1. **Admin → Providers → Add provider**: choose "Notebook (Kaggle, Colab), by hand". Approve it only for data that you accept leaving your server.
    Name the model as in the notebook's list, for example `qwen3-4b` or `qwen3-coder-30b-a3b`.
 2. Ask your question with that provider selected. The answer is a notice: a job was prepared.
 3. **Read what the file contains** ("Show what is sent"): every message, the sources, the size, the classification. Withdraw the job if it is

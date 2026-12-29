@@ -5,6 +5,7 @@ import { refreshProjects, refreshProviders, state } from "./app.js";
 import { ChatPanel } from "./chat.js";
 import { diffView } from "./diff.js";
 import { highlightInto } from "./highlight.js";
+import { createSample, indexState, indexStatus, showSample, updateIndex } from "./indexing.js";
 import { badge, clear, confirmDialog, drawing, errorToast, fmtBytes, fmtTime, h, modal, prompt, select, statusBadge, toast } from "./ui.js";
 
 let ctx = null;
@@ -607,7 +608,7 @@ class CodeView {
   }
 
   async tabSearch(body) {
-    const st = await get(`/api/projects/${this.pid}/index`);
+    const st = await indexStatus(this.pid);
     const text = h("input", { type: "search", placeholder: "Exact text in all files", "aria-label": "Text in files" });
     const hits = h("div");
     const find = async () => {
@@ -628,6 +629,7 @@ class CodeView {
       try {
         const r = await post(`/api/projects/${this.pid}/search`, { query: q.value, mode: mode.value });
         clear(results);
+        if (mode.value !== "keyword" && r.info.vector_skipped) results.append(h("p", { class: "warn-box small wrap-any" }, `Searched by keywords only: ${r.info.vector_skipped}.`));
         if (!r.results.length) results.append(h("p", { class: "muted" }, "No results."));
         for (const x of r.results) {
           results.append(h("div", { class: "source" },
@@ -638,15 +640,15 @@ class CodeView {
       } catch (e) { errorToast(e); }
     };
     q.addEventListener("keydown", (e) => { if (e.key === "Enter") doSearch(); });
-    body.append(
-      h("p", {}, "Status: ", statusBadge(st.status), ` · ${st.chunks} chunks · embedder ${st.embedder || "none"}`),
-      st.embedder_semantic === false ? h("p", { class: "info-box small" }, "The active embedder is a deterministic hash embedder (lexical, not semantic). Configure an embedding provider for semantic search.") : null,
+    const update = async (options) => { try { await updateIndex(this.pid, options); this.renderPanel(); } catch (e) { errorToast(e); } };
+    const again = (st.embedding || {}).outside ? " The text of the whole project is sent to the embedding model again." : "";
+    body.append(...h("div", {}, indexState(st, () => update()),
       st.outdated_documents ? h("p", { class: "warn-box small" }, `${st.outdated_documents} documents were indexed by an older version or with other settings. Search still works; "Update index" rebuilds them.`) : null,
       st.error ? h("p", { class: "error" }, st.error) : null,
       h("div", { class: "row" },
-        h("button", { class: "primary", onclick: async () => { try { const r = await post(`/api/projects/${this.pid}/index`); toast(`Indexed ${r.indexed}, unchanged ${r.unchanged}, skipped ${r.skipped}, errors ${r.errors}`, "ok"); this.renderPanel(); } catch (e) { errorToast(e); } } }, "Update index"),
-        h("button", { onclick: async () => { if (await confirmDialog("Rebuild index", "Re-chunk and re-embed everything?", "Rebuild")) { try { await post(`/api/projects/${this.pid}/index?force=true`); this.renderPanel(); } catch (e) { errorToast(e); } } } }, "Rebuild")),
-      h("div", { class: "row" }, q, mode, h("button", { onclick: doSearch }, "Search")), results);
+        h("button", { class: "primary", onclick: () => update() }, "Update index"),
+        h("button", { onclick: async () => { if (await confirmDialog("Rebuild index", `Read, divide and embed all documents again?${again}`, "Rebuild")) update({ force: true }); } }, "Rebuild")),
+      h("div", { class: "row" }, q, mode, h("button", { onclick: doSearch }, "Search")), results).childNodes);
   }
 
   destroy() {
@@ -662,6 +664,15 @@ export async function mount(view) {
   await Promise.all([refreshProviders(), refreshProjects()]);
   if (!current()) return;
   const stored = sessionStorage.getItem("code.project");
+  const sample = async (ev) => {
+    ev.currentTarget.disabled = true;
+    try {
+      const p = await createSample();
+      sessionStorage.setItem("code.project", p.id);
+      await mount(clear(view));
+      await showSample(p);
+    } catch (e) { errorToast(e); if (view.isConnected) await mount(clear(view)); }
+  };
   const pid = (state.projects.find((p) => p.id === stored) || state.projects[0] || {}).id;
   const sel = select(state.projects.map((p) => ({ value: p.id, label: p.name })), pid, { "aria-label": "Project" });
   const top = h("div", { class: "toolbar" }, h("strong", {}, "Project "), sel,
@@ -670,6 +681,7 @@ export async function mount(view) {
       if (!name) return;
       try { const p = await post("/api/projects", { name }); sessionStorage.setItem("code.project", p.id); await mount(clear(view)); } catch (e) { errorToast(e); }
     } }, "New project"),
+    h("button", { class: "link", title: "An invented project for trying everything out", onclick: sample }, "Sample project"),
     pid ? h("button", { class: "link danger", onclick: async () => {
       const p = state.projects.find((x) => x.id === sel.value);
       if (!(await confirmDialog("Delete project", `Delete project "${p.name}", its workspace, documents and conversations? This cannot be undone.`, "Delete project", true))) return;
@@ -677,7 +689,8 @@ export async function mount(view) {
     } }, "Delete project") : null);
   view.append(top);
   if (!pid) {
-    view.append(h("div", { class: "empty" }, h("p", {}, "Create a project to start.")));
+    view.append(h("div", { class: "empty" }, h("p", {}, "Create a project to start, or take the sample project to try everything out first."),
+      h("button", { class: "primary", onclick: sample }, "Create the sample project")));
     return;
   }
   sel.addEventListener("change", () => { sessionStorage.setItem("code.project", sel.value); mount(clear(view)); });

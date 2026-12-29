@@ -67,7 +67,7 @@ log = logging.getLogger("airag.providers")
 MAX_MODELS = 5000  # of one list; OpenRouter's has several hundred entries
 
 PRESETS: dict[str, dict[str, Any]] = {
-    "llama_cpp": {"base_url": "http://127.0.0.1:8080/v1", "locality": "local"},
+    "llama_cpp": {"base_url": "http://127.0.0.1:9931/v1", "locality": "local"},
     "ollama": {"base_url": "http://127.0.0.1:11434/v1", "locality": "local", "native_tags": True},
     "vllm": {"base_url": "http://127.0.0.1:8000/v1", "locality": "local"},
     "openrouter": {"base_url": "https://openrouter.ai/api/v1", "locality": "cloud"},
@@ -512,8 +512,9 @@ class OpenAICompatibleProvider(Provider):
                                            strict=r.status_code == 200, provider_id=self.id)
                 status = r.status_code
         except httpx.HTTPError as exc:
-            raise ProviderError(ErrorCode.UNAVAILABLE, f"model discovery failed: {type(exc).__name__}",
-                                provider_id=self.id) from exc  # listing models may be repeated at any time
+            err = transport_error(exc, self.id, "model discovery")
+            err.maybe_processed = False  # listing models may be repeated at any time
+            raise err from exc
         if status != 200:
             return status, body.decode("utf-8", "replace")
         try:

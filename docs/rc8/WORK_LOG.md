@@ -64,3 +64,19 @@ Newest last. Dates are UTC. Tests ran in the development container unless stated
 * New: `test_rc8_trial.py` (12), `test_live_rc8_real_servers.py` (5, run by hand with real servers, all passed).
 * Whole suite on exactly this commit: 2774 tests, 2756 passed, 0 failed, 18 skipped or expected (among them the tests that need real
   servers).
+
+## 2026-12-29 — interface (milestone 6)
+
+* Providers: setup by purpose, with the safest approval as the start; a test that keeps "answers", "model in the list" and "the model
+  wrote something" apart; every statement about a capability with its source; what to do in each state; the place where text goes.
+  A key that is typed in instead of its name is refused in the browser and never sent.
+* A page to try and choose the embedding model. Indexing asks before text goes to a model elsewhere and shows how much, of which
+  classification, and where. The code view says which documents are found by keywords only, and why.
+* Sample project with one button. Jobs by hand can be read, downloaded, imported and withdrawn in the conversation, in the agent and in
+  the administration.
+* On a phone the messages of a conversation had no height left and could not be read, before RC8 as well. The page scrolls now.
+* The check of a connection showed only "ConnectError"; it now says what that means, and in a container that 127.0.0.1 is the container.
+* New: `provider_walk.cjs`, 20 steps through all of this in a browser, on a desktop, on a phone in dark mode and on the smallest phone,
+  with checks of width and contrast. The model server in it gives prepared answers.
+* Whole suite on a snapshot: 2780 tests, 2762 passed, 0 failed, 18 skipped or expected. After it only documents, examples and the
+  default port of one preset changed.

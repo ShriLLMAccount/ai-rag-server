@@ -17,7 +17,7 @@ import pytest
 from airag.providers.base import ErrorCode, ProviderConfig, ProviderError
 from airag.providers.diagnostics import diagnose, encode_png, summarize
 from airag.providers.openai_compatible import OpenAICompatibleProvider
-from conftest import login
+from conftest import TEST_PASSWORD, login
 
 Answer = Callable[[dict[str, Any]], Any]
 CLEVER = {"structured_output": '{"city": "Paris", "letters": 5}', "vision": "Red.", "tools": {"city": "Oslo"}}
@@ -233,3 +233,33 @@ def test_with_free_only_the_interface_offers_only_free_models(app_ctx: Any) -> N
     register(ctx, server({"models": [*paid, {"id": "free/x", "pricing": {"prompt": "0", "completion": "0"}}]}), free_only=True)
     client.post("/api/providers/srv/health")
     assert [m["id"] for m in shown(client)["availability"]["models"]] == ["free/x"]
+
+
+@pytest.mark.parametrize(("container", "url", "told"), [
+    (True, "http://127.0.0.1:9/v1", True), (True, "http://localhost:9/v1", True),
+    (False, "http://127.0.0.1:9/v1", False), (True, "http://192.0.2.7:9/v1", False)])
+async def test_in_a_container_the_own_address_is_explained(monkeypatch: pytest.MonkeyPatch, container: bool, url: str, told: bool) -> None:
+    """There 127.0.0.1 is the container, not the computer on which the model server runs."""
+    monkeypatch.setattr("airag.providers.http_common.in_container", lambda: container)
+
+    def nobody(r: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused", request=r)
+
+    cfg = config()
+    cfg.base_url = url
+    p = OpenAICompatibleProvider(cfg, transport=httpx.MockTransport(nobody))
+    steps = await diagnose(p)
+    await p.aclose()
+    assert steps[0].status == "fail" and ("host.docker.internal" in steps[0].detail) is told
+
+
+def test_only_an_administrator_learns_how_the_server_is_installed(app_ctx: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    client, ctx = app_ctx
+    client.cookies.clear()
+    assert client.get("/api/providers/setup").status_code == 401
+    ctx.auth.create_user("bob", TEST_PASSWORD)
+    login(client, "bob")
+    assert client.get("/api/providers/setup").status_code == 403
+    login(client)
+    monkeypatch.setattr("airag.core.resources.in_container", lambda: True)
+    assert client.get("/api/providers/setup").json() == {"container": True}

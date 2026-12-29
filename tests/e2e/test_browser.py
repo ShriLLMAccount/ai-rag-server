@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -20,9 +21,10 @@ from fastapi.testclient import TestClient
 
 from airag.api.app import create_app
 from airag.core.context import build_context
-from airag.providers.base import ChatRequest, ErrorCode, ProviderError
+from airag.providers.base import ChatRequest, ErrorCode, ProviderConfig, ProviderError
 from conftest import TEST_PASSWORD, make_settings
 from fixtures.agent_harness import CALC, FIX, PLAN, WRONG, Harness
+from fixtures.model_server import make_model_server
 from fixtures.scripted_provider import install
 from fixtures.servers import LiveServer
 from integration.test_rc6_flow import (
@@ -172,3 +174,19 @@ def test_requirements_walkthrough(tmp_path: Path) -> None:
     h.model(wrong, RIGHT, "Q1 | ten percent of 200 are 20 | 180\nQ2 | 100 is not above 100 | no error", bend, name="third")
     ctx.db.execute("UPDATE projects SET name='doubts' WHERE id=?", (h.project()["id"],))
     _walk(ctx, SCRIPT.with_name("requirements_walk.cjs"), tmp_path / "screenshots")
+
+
+@pytest.mark.skipif(not _playwright_available(), reason="Node.js Playwright is not available")
+def test_provider_walkthrough(tmp_path: Path) -> None:
+    """Set up, test, use, lose and change providers in the interface. The model server gives prepared answers."""
+    ctx = build_context(make_settings(tmp_path))
+    ctx.auth.create_user("admin", TEST_PASSWORD, is_admin=True)
+    with LiveServer(make_model_server()) as models:
+        common = {"approved_classifications": ["public", "private"]}
+        # As in a private network: declared to be another computer, although the test runs on one.
+        ctx.providers.upsert(ProviderConfig(id="box", kind="openai_compatible", display_name="Attic box", locality="private_remote",
+                                            base_url=f"{models.url}/v1", config={"default_model": "small-chat", "max_retries": 0}, **common))
+        ctx.providers.upsert(ProviderConfig(id="notebook", kind="batch_export", display_name="Notebook by hand", locality="cloud",
+                                            config={"models": ["some-larger-model"]}, **common))
+        _walk(ctx, SCRIPT.with_name("provider_walk.cjs"), tmp_path / "screenshots", MODEL_SERVER=models.url, PYTHON=sys.executable,
+              BATCH_RUNNER=str(SCRIPT.parents[2] / "workers" / "common" / "airag_batch.py"))
