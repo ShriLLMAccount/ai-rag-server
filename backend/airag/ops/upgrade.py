@@ -17,6 +17,7 @@ import shutil
 import sqlite3
 import tempfile
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -116,6 +117,10 @@ def rehearse(settings: Settings) -> dict[str, Any]:
             start = time.monotonic()
             out["would_apply"] = _migrated(copy)
             out["seconds"] = round(time.monotonic() - start, 2)
+            from .checks import other_providers
+
+            if other := other_providers(replace(settings, data_dir=Path(tmp))):
+                out["providers"] = other
     return out
 
 

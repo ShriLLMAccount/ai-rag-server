@@ -43,3 +43,27 @@ def make_fake_inference(model: str = "fake-coder", *, delay_s: float = 0.0, fail
         return StreamingResponse(gen(), media_type="text/event-stream")
 
     return app
+
+
+def scripted(events: list[str], *, status: int = 200, error: str = "") -> FastAPI:
+    """Sends exactly these ``data:`` lines (one that starts with ``!`` as it is), whatever is asked."""
+    app = FastAPI()
+    app.state.requests = []
+
+    @app.get("/v1/models")
+    async def models() -> dict[str, Any]:
+        return {"object": "list", "data": [{"id": "m", "object": "model"}]}
+
+    @app.post("/v1/chat/completions")
+    async def chat(request: Request) -> Any:
+        app.state.requests.append(await request.json())
+        if status != 200:
+            return JSONResponse({"error": {"message": error}}, status_code=status)
+
+        async def gen():
+            for e in events:
+                yield f"{e[1:]}\n\n" if e.startswith("!") else f"data: {e}\n\n"
+
+        return StreamingResponse(gen(), media_type="text/event-stream")
+
+    return app

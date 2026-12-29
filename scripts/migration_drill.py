@@ -64,11 +64,13 @@ FINGERPRINT = r'''
 import hashlib, json, os, sqlite3, subprocess, sys
 os.environ["GIT_OPTIONAL_LOCKS"] = "0"  # else looking at the status writes the index
 c = sqlite3.connect("/data/airag.db", timeout=30)
-out = {"tables": {}, "files": {}, "git": {}, "users": {}}
+out = {"tables": {}, "columns": {}, "files": {}, "git": {}, "users": {}}
 skip = {"sessions", "workers", "worker_enrollments", "sqlite_sequence", "settings"}
 for (t,) in c.execute("SELECT name FROM sqlite_master WHERE type='table' AND sql NOT LIKE 'CREATE VIRTUAL%' ORDER BY name").fetchall():
     if t in skip or "fts" in t: continue
-    rows = sorted(hashlib.sha256(repr(r).encode()).hexdigest() for r in c.execute("SELECT * FROM " + t))
+    names = [r[1] for r in c.execute(f"PRAGMA table_info({t})")]
+    out["columns"][t] = [n for n in KNOWN.get(t, names) if n in names]
+    rows = sorted(hashlib.sha256(repr(r).encode()).hexdigest() for r in c.execute("SELECT " + ", ".join(f'"{n}"' for n in out["columns"][t]) + " FROM " + t))
     out["tables"][t] = [len(rows), hashlib.sha256("".join(rows).encode()).hexdigest()[:16]]
 out["users"] = dict(c.execute("SELECT username, password_hash FROM users"))
 out["integrity"] = c.execute("PRAGMA integrity_check").fetchone()[0]
@@ -309,8 +311,9 @@ def fill(a: Host, files: int) -> dict[str, Any]:
     return ids
 
 
-def fingerprint(h: Host) -> dict[str, Any]:
-    return h.python(FINGERPRINT)
+def fingerprint(h: Host, known: dict[str, list[str]] | None = None) -> dict[str, Any]:
+    """`known`: the columns of an older version. A migration may add some; what stood in the others has to be there still."""
+    return h.python(f"KNOWN = {known or {}!r}\n" + FINGERPRINT)
 
 
 CHANGED_BY_THE_FIRST_START = {"agent_runs", "agent_events", "agent_steps", "agent_approvals", "executions", "audit_log", "messages", "workflow_runs", "agent_items", "inference_jobs"}
@@ -516,7 +519,10 @@ def main() -> int:
             version = httpx.get(f"http://127.0.0.1:{a.port}/healthz", trust_env=False).json()["version"]
             print(f"      upgraded to {version}")
             time.sleep(3)
-            compare("A after the upgrade", before, fingerprint(a), started=True, going_on=True)
+            after = fingerprint(a, before["columns"])
+            gone = [t for t in before["columns"] if after["columns"].get(t) != before["columns"][t]]
+            check("A after the upgrade: no column is gone", not gone, gone)
+            compare("A after the upgrade", before, after, started=True, going_on=True)
             ids["cookie"] = dict(a.login("alice").cookies)
         al = a.clients["alice"]
         ids["ran"] = good(al.get(f"/api/projects/{ids['code']}/files/content", params={"path": "ran.txt"}))["content"].split()

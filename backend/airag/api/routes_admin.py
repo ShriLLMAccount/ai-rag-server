@@ -3,18 +3,22 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any
+from dataclasses import asdict
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..auth.service import User
-from ..core import resources
+from ..core import embedding, resources
 from ..core.audit import audit
+from ..core.context import AppContext
 from ..core.logging import RECENT_ERRORS
 from ..db import loads
 from ..db.migrate import current_version
 from ..ops import overview
+from ..retrieval.embeddings import Embedder, ProviderEmbedder
 from .deps import admin_user, get_ctx
 
 router = APIRouter(tags=["admin"])
@@ -120,3 +124,84 @@ def audit_log(request: Request, limit: int = 200, user: User = Depends(admin_use
         d["details"] = loads(d.pop("details_json"), {})
         out.append(d)
     return out
+
+
+# ---------------------------------------------------------------------------
+# The embedding model
+# ---------------------------------------------------------------------------
+class EmbeddingBody(BaseModel):
+    kind: Literal["hash", "provider", "none"]
+    provider: str = Field(default="", max_length=64)
+    model: str = Field(default="", max_length=200)
+    revision: str = Field(default="", max_length=200)
+    doc_prefix: str = Field(default="", max_length=200)
+    query_prefix: str = Field(default="", max_length=200)
+    dim: int = Field(default=0, ge=0, le=100_000)
+    max_chars: int = Field(default=6000, ge=200, le=100_000)
+
+
+def _embedding_view(ctx: AppContext) -> dict[str, Any]:
+    chosen = embedding.chosen(ctx.db)
+    active = ctx.retrieval.embedder
+    where = active.destination() if isinstance(active, ProviderEmbedder) else {}
+    return {"source": "interface" if chosen else "configuration file",
+            "choice": asdict(chosen or embedding.configured(ctx.settings.retrieval)),
+            "configured": asdict(embedding.configured(ctx.settings.retrieval)),
+            "destination": {k: v for k, v in where.items() if k != "address"},
+            "problem": active.unusable() if isinstance(active, ProviderEmbedder) else ""}
+
+
+async def _embedder_of(ctx: AppContext, body: EmbeddingBody) -> tuple[embedding.EmbeddingChoice, Embedder | None]:
+    choice = embedding.EmbeddingChoice(**body.model_dump())
+    if why := choice.problem():
+        raise HTTPException(status_code=400, detail=why)
+    if choice.kind == "provider" and ctx.providers.get_config(choice.provider) is None:
+        raise HTTPException(status_code=404, detail="provider not found")
+    return choice, embedding.build(choice, ctx.providers, ctx.settings.retrieval)
+
+
+@router.get("/api/admin/embedding")
+def get_embedding(request: Request, user: User = Depends(admin_user)) -> dict[str, Any]:
+    return _embedding_view(get_ctx(request))
+
+
+@router.post("/api/admin/embedding/preview")
+async def preview_embedding(body: EmbeddingBody, request: Request, user: User = Depends(admin_user)) -> dict[str, Any]:
+    """Try the model with sentences of our own and say what choosing it would mean. Changes nothing."""
+    ctx = get_ctx(request)
+    choice, new = await _embedder_of(ctx, body)
+    if new is None:
+        return {"test": None, "impact": {"to_embed": [], "ready": 0}, "destination": {}, "outside": False}
+    test = await embedding.try_out(new) if choice.kind == "provider" else None
+    where = new.destination() if isinstance(new, ProviderEmbedder) else {}
+    if test:
+        audit(ctx.db, user.id, "embedding_tried", "provider", choice.provider, model=choice.model, ok=test["ok"])
+    return {"test": test, "impact": await asyncio.to_thread(ctx.retrieval.impact, new), "outside": bool(where.get("address")),
+            "destination": {k: v for k, v in where.items() if k != "address"}}
+
+
+@router.put("/api/admin/embedding")
+async def put_embedding(body: EmbeddingBody, request: Request, user: User = Depends(admin_user)) -> dict[str, Any]:
+    """Use this embedder from now on. No document is sent anywhere by this: that happens when a project is indexed."""
+    ctx = get_ctx(request)
+    choice, new = await _embedder_of(ctx, body)
+    if choice.kind == "provider" and new is not None:
+        test = await embedding.try_out(new)
+        if not test["ok"]:
+            raise HTTPException(status_code=409, detail=f"Nothing was changed, because the model could not be used: {test['error']}")
+    embedding.store(ctx.db, choice)
+    ctx.retrieval.embedder = new
+    ctx.retrieval.settle_consent()
+    audit(ctx.db, user.id, "embedding_changed", "provider", choice.provider, kind=choice.kind, model=choice.model)
+    return _embedding_view(ctx)
+
+
+@router.delete("/api/admin/embedding")
+def reset_embedding(request: Request, user: User = Depends(admin_user)) -> dict[str, Any]:
+    """Back to the configuration file."""
+    ctx = get_ctx(request)
+    embedding.store(ctx.db, None)
+    ctx.retrieval.embedder = embedding.build(embedding.configured(ctx.settings.retrieval), ctx.providers, ctx.settings.retrieval)
+    ctx.retrieval.settle_consent()
+    audit(ctx.db, user.id, "embedding_changed", "provider", "", kind="configuration file", model="")
+    return _embedding_view(ctx)

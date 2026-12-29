@@ -14,7 +14,7 @@ from pathlib import Path
 import airag_runtime as rt
 import pytest
 
-from fixtures.fake_inference import make_fake_inference
+from fixtures.fake_inference import make_fake_inference, scripted
 from fixtures.servers import LiveServer
 
 MODEL_DIR = Path(os.environ.get("AIRAG_DEV_MODELS", str(Path.home() / "airag-dev-models")))   # outside the repository
@@ -51,7 +51,7 @@ def test_moe_models_are_sized_by_total_parameters_not_active_parameters() -> Non
     moe = rt.CATALOG["qwen3-coder-30b-a3b-q4"]
     assert moe.active_params_b == 3.3 and moe.total_params_b == 30.5
     est = rt.estimate_memory(moe, 4096, devices=1)
-    assert est.weights_b == pytest.approx(18.6 * rt.GIB)          # storage follows ALL experts
+    assert est.weights_b == 18556689568                            # the size of the file: storage follows ALL experts
     assert rt.fit(est, [T4 - 258 * rt.MIB])[0] == "no"            # a 3B-active model still needs ~19 GB
 
 
@@ -91,7 +91,8 @@ def test_choose_model_substitutes_exactly_one_smaller_model_only_when_allowed() 
     assert spec.weights_gib < rt.CATALOG["qwen2.5-coder-32b-q4"].weights_gib
     assert note.startswith("SUBSTITUTED") and spec.key in note
     # the largest one that fits was chosen, not the smallest
-    assert spec.key in ("qwen2.5-coder-14b-q4", "deepseek-coder-v2-lite-q4")
+    larger = [m for m in rt.CATALOG.values() if m.fmt == "gguf" and spec.weights_gib < m.weights_gib < 19]
+    assert larger and all(rt.fit(rt.estimate_memory(m, 8192), t4s(1).memories)[0] == "no" for m in larger)
     assert est.devices == 1
 
 
@@ -212,7 +213,7 @@ def test_disk_check(tmp_path: Path) -> None:
 def test_model_formats_are_not_mixed_when_suggesting_alternatives() -> None:
     tpu = rt.Hardware(tpu={"markers": {}, "device_nodes": 2})
     with pytest.raises(rt.InsufficientMemory) as ei:
-        rt.choose_model("qwen2.5-32b-bf16", tpu, 4096, devices=2)
+        rt.choose_model("qwen3-32b-bf16", tpu, 4096, devices=2)
     assert "-q4" not in str(ei.value)                    # GGUF models are not suggested for a vLLM/TPU runtime
 
 
@@ -231,3 +232,44 @@ def test_smoke_test_refuses_an_unusable_server() -> None:
         rt.smoke_test(srv.url + "/v1", "fake-coder", timeout_s=30)
     with pytest.raises(rt.RuntimeCheckError, match="did not answer"):
         rt.smoke_test("http://127.0.0.1:9/v1", "m", timeout_s=3)
+
+
+@pytest.mark.parametrize(("lines", "why"), [
+    (['{"choices":[{"delta":{"content":"one"}}]}'], "broke off"),
+    (['{"choices":[{"delta":{"content":"one"}}]}', '{"choices":[{"del'], "cannot be read"),
+    (['{"choices":[{"delta":{"reasoning_content":"hm"}}]}'], "no text"),
+])
+def test_smoke_test_does_not_pass_a_server_that_breaks_off(lines: list[str], why: str) -> None:
+    with LiveServer(scripted(lines)) as srv, pytest.raises(rt.RuntimeCheckError, match=why):
+        rt.smoke_test(srv.url + "/v1", "m", timeout_s=30)
+
+
+def test_smoke_test_accepts_a_model_that_is_still_thinking() -> None:
+    with LiveServer(scripted(['{"choices":[{"delta":{"reasoning_content":"hm"},"finish_reason":"length"}]}', "[DONE]"])) as srv:
+        assert "thinking" in rt.smoke_test(srv.url + "/v1", "m", timeout_s=30)["text"]
+
+
+# --- the catalogue --------------------------------------------------------------------------------------------------------------------
+def test_the_catalogue_is_consistent() -> None:
+    for key, m in rt.CATALOG.items():
+        assert key == m.key and m.fmt == ("hf" if key.endswith("-bf16") else "gguf")
+        if m.source:
+            assert m.source[0].startswith("ai/") and len(m.source[1]) == 71 and m.max_context
+    assert rt.CATALOG[rt.SMOKE_MODEL].source and rt.CATALOG[rt.SMOKE_MODEL].weights_gib < rt.CPU_LIMIT_GIB
+    for fmt in ("gguf", "hf"):
+        assert min((m for m in rt.CATALOG.values() if m.fmt == fmt and m.source), key=lambda m: m.weights_gib).weights_gib < 8
+
+
+def test_names_of_the_same_model_are_recognised() -> None:
+    for name in ("qwen3-coder-30b-a3b", "Qwen3-Coder-30B-A3B-Instruct", "Qwen/Qwen3-Coder-30B-A3B-Instruct", "qwen3-coder-30b-a3b-q4"):
+        assert rt.match_model(name) == "qwen3-coder-30b-a3b-q4"
+    assert rt.match_model("qwen3-4b", "hf") == "qwen3-4b-bf16" and rt.match_model("qwen3-4b") == "qwen3-4b-q4"
+    for name in ("", "qwen3", "qwen3-coder", "q4", "gpt-4o", "qwen3-32b"):
+        assert rt.match_model(name) == ""
+
+
+def test_a_context_that_the_model_was_not_made_for_is_refused() -> None:
+    with pytest.raises(rt.RuntimeCheckError, match="at most 8192"):
+        rt.choose_model("smollm2-1.7b-q4", t4s(1), 16384)
+    assert rt.choose_context(0, [100_000], rt.CATALOG["smollm2-1.7b-q4"]) == 8192
+    assert rt.choose_context(0, [], rt.CATALOG["gpt-oss-20b-q4"]) == 8192 and rt.choose_context(4096, [9000], rt.CATALOG["gpt-oss-20b-q4"]) == 4096

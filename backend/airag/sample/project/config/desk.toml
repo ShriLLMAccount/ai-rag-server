@@ -1,0 +1,13 @@
+# Read when the program starts. Change it only when no desk is open.
+
+[fares]
+adult = 12.50
+child = 6.00            # 4 to 15 years; younger children travel free
+bicycle = 3.00
+group_from = 10         # passengers
+group_discount = 15     # percent, on the tickets of all passengers, not on bicycles
+
+[bookings]
+seats = 86              # of the Marlin; the Petrel has 54
+free_cancellation_hours = 48
+hold_minutes = 20       # an unpaid booking is released after this time

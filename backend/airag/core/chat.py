@@ -40,18 +40,22 @@ from ..grounding.draft import SCHEMA as STRICT_SCHEMA
 from ..grounding.modes import GENERAL, STRICT, resolve_mode
 from ..grounding.text import is_follow_up
 from ..providers.base import (
+    NOT_REPEATED,
     ChatRequest,
     ErrorCode,
     GenerationParams,
     ProviderError,
     clean_usage,
+    in_words,
+    may_repeat,
     retry_delay,
     stream_until_cancelled,
 )
-from ..providers.registry import Candidate, ProviderRegistry, RoutingError, RoutingPolicy
+from ..providers.registry import Candidate, ProviderRegistry, RoutingError, RoutingPolicy, Withdrawn
 from ..retrieval.parsers import ParseError, ParseSkip, parse_bytes
 from ..retrieval.search import Hit
 from ..retrieval.service import RetrievalService
+from ..workers.batch import same_model
 from .generation import Generation, GenerationRegistry
 from .later import Later
 from .prompt import Attachment, Prompt, build_prompt
@@ -108,6 +112,7 @@ class Turn:
     report: dict[str, Any] | None = None
     routing: dict[str, Any] = field(default_factory=dict)
     usage: dict[str, Any] = field(default_factory=dict)
+    local_only: bool = False
 
 
 class _Draft:
@@ -320,8 +325,35 @@ class ChatService:
         earlier = previous[:2000] if previous and is_follow_up(content) else ""
         # The stored conversation setting always applies; a request can only tighten it.
         local_only = opts.local_only or bool(conv["settings"].get("local_only"))
+        policy = RoutingPolicy(
+            provider_id=opts.provider_id or conv["provider_id"],
+            model=opts.model or conv["model"],
+            fallbacks=opts.fallbacks if opts.fallbacks is not None else conv["settings"].get("fallbacks", []),
+            local_only=local_only or classification == "local_only",
+            require=["vision"] if any(a["mime"] in IMAGE_MIMES for a in attachments) else [],
+        )
+
+        def route(asked: str = "") -> list[Candidate]:
+            """``asked``: which embedding model has already got the question."""
+            try:
+                return self.providers.route(classification, policy)
+            except RoutingError as exc:
+                # Persist the user message so nothing typed is lost, then report clearly.
+                if not replace_message_ids:  # (a regenerated turn is still stored; nothing was deleted yet)
+                    self._insert_user_message(conversation_id, content, attachments)
+                message = exc.message
+                if inherited and privacy.most_restrictive([conv["classification"], *inherited]) != conv["classification"]:
+                    message += (" (earlier messages in this conversation are based on"
+                                f" {privacy.most_restrictive(inherited)} documents or attachments; start a new"
+                                " conversation to use a provider with a lower approval)")
+                if asked:
+                    message += f". The question itself has gone to the embedding model of {asked}, to search your documents"
+                raise ChatError(message, 409, {"reasons": exc.reasons, "classification": classification}) from exc
+
         hits: list[Hit] = []
         retrieval_info: dict[str, Any] = {}
+        if project is not None and mode != GENERAL and content.strip():
+            route()  # what cannot be answered is not sent to an embedding model either
         if project is not None and mode != GENERAL and content.strip():
             t0 = time.monotonic()
             hits, retrieval_info = await self.retrieval.search(
@@ -333,30 +365,13 @@ class ChatService:
             data_classes += [h.classification for h in hits]
             classification = privacy.most_restrictive([classification, *data_classes])
 
-        policy = RoutingPolicy(
-            provider_id=opts.provider_id or conv["provider_id"],
-            model=opts.model or conv["model"],
-            fallbacks=opts.fallbacks if opts.fallbacks is not None else conv["settings"].get("fallbacks", []),
-            local_only=local_only or classification == "local_only",
-            require=["vision"] if any(a["mime"] in IMAGE_MIMES for a in attachments) else [],
-        )
-        try:
-            candidates = self.providers.route(classification, policy)
-        except RoutingError as exc:
-            # Persist the user message so nothing typed is lost, then report clearly.
-            if not replace_message_ids:  # (a regenerated turn is still stored; nothing was deleted yet)
-                self._insert_user_message(conversation_id, content, attachments)
-            message = exc.message
-            if inherited and privacy.most_restrictive([conv["classification"], *inherited]) != conv["classification"]:
-                message += (" (earlier messages in this conversation are based on"
-                            f" {privacy.most_restrictive(inherited)} documents or attachments; start a new"
-                            " conversation to use a provider with a lower approval)")
-            raise ChatError(message, 409, {"reasons": exc.reasons, "classification": classification}) from exc
+        policy.local_only = local_only or classification == "local_only"  # the passages found can be stricter than the question
+        candidates = route(str(retrieval_info.get("sent_to") or ""))
 
         assistant_id = new_id("m_")
         first = candidates[0]
         turn = Turn(conv=conv, history=history, content=content, attachments=attachments, hits=hits, params=params,
-                    classification=classification, candidates=candidates, grounding=mode, earlier=earlier)
+                    classification=classification, candidates=candidates, grounding=mode, earlier=earlier, local_only=policy.local_only)
         refusal = self._precheck(turn, project["id"] if project else None)
         # Reading and redacting attachments takes time, so not on the event loop.
         prompt = await asyncio.to_thread(self._prompt, turn, first) if refusal is None else Prompt([], [], {})
@@ -368,15 +383,18 @@ class ChatService:
             "provider_id": first.provider.id,
             "model": first.model,
             "attempts": [],
+            "passed_over": first.passed_over,  # why not the one that was chosen
             "retrieval": retrieval_info,
             "prompt": prompt.info,
             "grounding": {"mode": mode, "earlier": earlier},
         }
         if refusal is not None:
-            turn.routing |= {"provider_id": None, "model": None, "answered_by": "application"}
+            turn.routing |= {"provider_id": None, "model": None, "answered_by": "application", "passed_over": {}}
         provider_id, model = (first.provider.id, first.model) if refusal is None else (None, None)
         with self.db.tx():
             for old_id in replace_message_ids or []:
+                # A notebook job for an answer that is replaced has nowhere to go any more.
+                self.db.execute("UPDATE batch_jobs SET status = 'cancelled' WHERE message_id = ? AND status = 'exported'", (old_id,))
                 self.db.execute("DELETE FROM messages WHERE id = ? AND conversation_id = ?", (old_id, conversation_id))
             t = now()  # taken inside the transaction: waiting for the write lock must not reorder the turn
             user_msg_id = self._insert_user_message(conversation_id, content, attachments, t)
@@ -395,7 +413,7 @@ class ChatService:
         gen = self.generations.create(assistant_id, owner_id)
         await gen.emit({"type": "meta", "message_id": assistant_id, "user_message_id": user_msg_id,
                         "provider_id": provider_id, "model": model, "citations": _stored(prompt.citations),
-                        "classification": classification, "grounding": mode})
+                        "classification": classification, "grounding": mode, "passed_over": turn.routing["passed_over"]})
         gen.task = asyncio.get_running_loop().create_task(self._run(gen, turn, prompt, refusal))
         return {"message_id": assistant_id, "user_message_id": user_msg_id, "provider_id": provider_id,
                 "model": model, "classification": classification, "grounding": mode,
@@ -449,12 +467,14 @@ class ChatService:
             from ..workspace.patches import CODE_MODE_INSTRUCTIONS
 
             system = f"{system}\n\n{CODE_MODE_INSTRUCTIONS}"
+        # The notice of a notebook job is not an answer. It is left out until the result has replaced it.
         history = [m for m in turn.history if m["role"] in ("user", "assistant")
-                   and m["status"] in ("complete", "interrupted") and (m["content"] or m["role"] == "user")]
+                   and m["status"] in ("complete", "interrupted") and (m["content"] or m["role"] == "user")
+                   and (m.get("grounding") or {}).get("outcome") != "pending"]
         return build_prompt(
             system=system, history=history, question=turn.content, attachments=turn.attachments, hits=turn.hits,
             window=cand.provider.context_window(cand.model), params=turn.params,
-            vision=cand.provider.capabilities().vision, context_budget=self.context_token_budget,
+            vision=cand.provider.model_vision(cand.model), context_budget=self.context_token_budget,
             load=self._read_attachments, max_prompt_tokens=max_prompt_tokens, grounding=turn.grounding, hint=turn.hint)
 
     async def _run(self, gen: Generation, turn: Turn, prompt: Prompt,
@@ -499,8 +519,9 @@ class ChatService:
                 break
             if idx > 0:
                 prompt = await asyncio.to_thread(self._prompt, turn, cand)
+                turn.routing["passed_over"] = turn.routing.get("passed_over", {}) | cand.passed_over | {turn.candidates[idx - 1].provider.id: error or ""}
                 await gen.emit({"type": "fallback", "provider_id": cand.provider.id, "model": cand.model,
-                                "citations": _stored(prompt.citations)})
+                                "citations": _stored(prompt.citations), "passed_over": turn.routing["passed_over"]})
             attempt = {"provider_id": cand.provider.id, "model": cand.model, "started": time.time()}
             t0 = time.monotonic()
             draft = _Draft(gen, hidden=turn.grounding == STRICT and not cand.provider.deferred)
@@ -518,18 +539,19 @@ class ChatService:
             except ProviderError as exc:
                 attempt.update({"ok": False, "error": exc.to_dict()})
                 turn.routing["attempts"].append(attempt)
-                self.providers.record_result(cand.provider.id, False, error=exc,
-                                             latency_ms=(time.monotonic() - t0) * 1000)
+                if not isinstance(exc, Withdrawn):  # that says nothing about the provider
+                    self.providers.record_result(cand.provider.id, False, error=exc, model=cand.model,
+                                                 latency_ms=(time.monotonic() - t0) * 1000)
                 if exc.code == ErrorCode.CANCELLED or gen.cancel.is_set():
                     return "cancelled", None
-                error = f"{exc.code.value}: {exc.message}"
+                error = in_words(exc.code, exc.message)
                 if gen.text or (exc.started_output and not draft.hidden):
                     return "interrupted", error  # never silently switch providers mid-answer
                 continue
             attempt |= {"ok": True, "ms": round((time.monotonic() - t0) * 1000), "first_token_ms": draft.first_ms(t0)}
             turn.routing["attempts"].append(attempt)
             self.providers.record_result(cand.provider.id, True, latency_ms=(time.monotonic() - t0) * 1000,
-                                         usage=turn.usage)
+                                         usage=turn.usage, model=cand.model)
             if not await self._check(gen, turn, cand, prompt, draft):
                 return "cancelled", None
             return "complete", None
@@ -538,7 +560,8 @@ class ChatService:
     async def _check(self, gen: Generation, turn: Turn, cand: Candidate, prompt: Prompt, draft: _Draft) -> bool:
         """Check the finished answer against its sources. A strict answer becomes visible only here."""
         if cand.provider.deferred:  # the text is a notice; the answer arrives later and is checked then
-            turn.report = {"mode": turn.grounding, "outcome": "pending", "earlier": turn.earlier}
+            job = self.db.scalar("SELECT id FROM batch_jobs WHERE message_id = ? ORDER BY created_at DESC LIMIT 1", (gen.message_id,))
+            turn.report = {"mode": turn.grounding, "outcome": "pending", "earlier": turn.earlier, "job_id": job}
             return True
         if turn.grounding != GENERAL:
             await gen.emit({"type": "status", "stage": "checking"})
@@ -567,24 +590,27 @@ class ChatService:
             while True:
                 finish_reason = "stop"
                 try:
-                    async for ev in stream_until_cancelled(cand.provider.stream_chat(req, gen.cancel), gen.cancel):
-                        if ev.type == "delta" and ev.text:
-                            room = self.max_output_chars - len(draft.text)
-                            if len(ev.text) > room:
-                                if room > 0:
-                                    await draft.add(ev.text[:room])
-                                raise ProviderError(
-                                    ErrorCode.POLICY,
-                                    f"output limit of {self.max_output_chars} characters reached",
-                                    provider_id=cand.provider.id, retryable=False, started_output=True)
-                            await draft.add(ev.text)
-                            if not draft.hidden and time.monotonic() - last_flush > 1.0:
-                                self._flush(gen)
-                                last_flush = time.monotonic()
-                        elif ev.type == "usage" and ev.usage:
-                            turn.usage = clean_usage(ev.usage)
-                        elif ev.type == "done" and ev.finish_reason:
-                            finish_reason = str(ev.finish_reason).lower()[:40]
+                    with self.providers.approved(cand, turn.classification, local_only=turn.local_only):
+                        async for ev in stream_until_cancelled(cand.provider.stream_chat(req, gen.cancel), gen.cancel):
+                            if ev.type == "delta" and ev.text:
+                                room = self.max_output_chars - len(draft.text)
+                                if len(ev.text) > room:
+                                    if room > 0:
+                                        await draft.add(ev.text[:room])
+                                    raise ProviderError(
+                                        ErrorCode.POLICY,
+                                        f"output limit of {self.max_output_chars} characters reached",
+                                        provider_id=cand.provider.id, retryable=False, started_output=True)
+                                await draft.add(ev.text)
+                                if not draft.hidden and time.monotonic() - last_flush > 1.0:
+                                    self._flush(gen)
+                                    last_flush = time.monotonic()
+                            elif ev.type == "usage" and ev.usage:
+                                turn.usage = clean_usage(ev.usage)
+                            elif ev.type == "done":
+                                finish_reason = str(ev.finish_reason or finish_reason).lower()[:40]
+                                if ev.model and not same_model(cand.model, ev.model):
+                                    turn.routing["served_model"] = ev.model  # as the provider says; an alias looks the same as another model
                     if not draft.text.strip():
                         why = " (the output limit was used up before any answer text)" if finish_reason == "length" \
                             else ""
@@ -599,8 +625,12 @@ class ChatService:
                         cand.provider.schema_refused.add(cand.model)
                         req = replace(req, response_schema=None)
                         continue
-                    if not (exc.retryable and not exc.started_output and not draft.text and retries > 0
-                            and not gen.cancel.is_set()):
+                    if not exc.retryable or exc.started_output or draft.text or gen.cancel.is_set():
+                        raise
+                    if not may_repeat(exc, cand.provider.cfg.locality):
+                        exc.message += f" ({NOT_REPEATED})"
+                        raise
+                    if retries <= 0:
                         raise
                     delay = retry_delay(exc)
                     if delay is None:
@@ -638,7 +668,7 @@ class ChatService:
         return await self.send(owner_id, conversation_id, last["content"], opts, replace_message_ids=replace)
 
 
-_SCHEMA_REFUSED = re.compile(r"response_?format|json_?schema|json_?validate|schema|structured|grammar|\bformat\b|mime_?type", re.IGNORECASE)
+_SCHEMA_REFUSED = re.compile(r"response_?format|json[ _]?schema|json[ _-]?mode|json_?validate|schema|structured|grammar|\bformat\b|mime_?type", re.IGNORECASE)
 MAX_STORED_EXCERPT = 20_000
 
 

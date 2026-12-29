@@ -63,6 +63,10 @@ services:
     ports:
       - "127.0.0.1:${AIRAG_UI_PORT:-8080}:8080"      # UI/API — loopback only
       - "127.0.0.1:${AIRAG_WORKER_PORT:-8081}:8081"  # worker API — loopback only; expose via TLS proxy/tunnel only if needed
+    # A name for this computer as seen from the container, for a model server that runs on it. Let that server listen at the address of
+    # Docker's bridge (usually 172.17.0.1): containers reach it there and the network does not. See docs/rc8/PROVIDER_SETUP_GUIDE.md.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     # Set for this machine by `./airagctl init`. "0" = no limit; Docker refuses to start a container with more processors than there are.
     mem_limit: ${AIRAG_MEM_LIMIT:-6g}
     cpus: ${AIRAG_CPUS:-0}

@@ -392,7 +392,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--upstream", required=True, help="OpenAI-compatible base URL, e.g. http://127.0.0.1:8080/v1")
+    ap.add_argument("--upstream", required=True, help="OpenAI-compatible base URL, e.g. http://127.0.0.1:9931/v1")
     ap.add_argument("--model", required=True, help="model id the server serves")
     ap.add_argument("--context-length", type=int, default=4096)
     ap.add_argument("--api-key-env", default="AIRAG_SMOKE_KEY", help="environment variable holding the key (if any)")

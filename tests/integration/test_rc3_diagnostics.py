@@ -18,7 +18,9 @@ from airag.providers.base import ProviderConfig
 from airag.providers.diagnostics import diagnose, format_report, summarize
 from airag.providers.gemini import GeminiProvider
 from airag.providers.ollama import OllamaProvider
+from airag.providers.openai_compatible import OpenAICompatibleProvider
 from airag.providers.simulated import SimulatedProvider
+from fixtures.fake_inference import make_fake_inference
 from fixtures.fake_providers import GOOD_KEY, make_fake_gemini, make_fake_ollama
 from fixtures.servers import LiveServer, free_port
 
@@ -52,7 +54,7 @@ async def test_full_success_distinguishes_every_stage() -> None:
             await p.aclose()
     assert {n: s.status for n, s in steps.items()} == {
         "network": "ok", "authentication": "ok", "model_discovery": "ok", "model_availability": "ok",
-        "generation": "ok", "streaming": "ok", "usage_reporting": "ok", "embedding": "ok"}
+        "generation": "ok", "streaming": "ok", "usage_reporting": "ok", "context": "ok", "embedding": "ok"}
     assert steps["model_availability"].data["context_length"] == 1048576
     assert steps["embedding"].data["dimensions"] == 2
 
@@ -119,6 +121,17 @@ async def test_unlisted_model_is_reported_but_generation_is_the_real_test() -> N
     with LiveServer(app) as srv:
         p = OllamaProvider(ProviderConfig(id="o", kind="ollama", display_name="o", locality="local",
                                           base_url=srv.url, config={"trust_env_proxy": False}))
+        try:
+            steps = by_name(await diagnose(p, model="not-listed", generate=True))
+        finally:
+            await p.aclose()
+    assert steps["model_availability"].status == "fail"
+    # Ollama may pass a model on to ollama.com, so one that it does not list is not used.
+    assert steps["generation"].status == "fail" and "The request was not sent" in steps["generation"].detail
+
+    with LiveServer(make_fake_inference()) as srv:  # other servers answer whatever the model is called
+        p = OpenAICompatibleProvider(ProviderConfig(id="l", kind="openai_compatible", display_name="l", locality="local",
+                                                    base_url=f"{srv.url}/v1", config={"trust_env_proxy": False}))
         try:
             steps = by_name(await diagnose(p, model="not-listed", generate=True))
         finally:

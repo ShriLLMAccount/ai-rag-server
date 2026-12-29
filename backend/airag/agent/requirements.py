@@ -124,6 +124,17 @@ _DOCS = re.compile(
     r"|\b(?:is|are|be) documented\b|\bdocs/|\.(?:md|rst)\b",
     re.I,
 )
+# A path is read once, from its beginning: tried from every letter of a long run, this took seconds.
+_A_DOCUMENT = (
+    r"(?:the |our |your )?[`\"“]?(?<![\w./-])(?:readme(?:\.\w{1,8})?|documentation|[\w./-]{1,200}(?:(?<=\.md)|(?<=\.rst))|docs/[\w./-]{1,200})"
+    r"[`\"”]?"
+)
+_DOCS_SAY = re.compile(
+    rf"\b(?:according to|per|as (?:described|documented|stated|specified|written|defined) in|laut|gemäß|wie in) {_A_DOCUMENT}"
+    rf"|{_A_DOCUMENT} (?:clearly |already )?(?:says?|states?|describes?|requires?|promises?|specif(?:y|ies)|defines?|claims?|sagt|verlangt|beschreibt)\b",
+    re.I,
+)
+_DOCS_TO_SAY = re.compile(r"\b(?:should|must|has to|have to|ought to|needs? to) (?:also |instead )?(?:say|state|describe|mention|document|explain|list)\b", re.I)
 _FAST = re.compile(
     r"\bO\([^)]*\)|\blinear time\b|\b(?:be|run|get|made?|make) (?:\S+ )?faster\b|\bperforman|\b\d+ ?(?:ms|milliseconds?)\b|\bmemory (?:use|usage|consumption|footprint)\b|\b(?:less|more|little|constant) memory\b"
     r"|\bin memory\b|\befficient|\bquadratic",
@@ -309,6 +320,14 @@ def _plain(text: str) -> str:
     return " ".join(re.sub(r"^[*_\s]+", "", text).split())
 
 
+def _to_document(s: str) -> bool:
+    """Is documentation to be written or corrected? A document that is only named as the authority ("although docs/fares.md says that
+    it should") asks for a change of what the program does."""
+    if _DOCS_TO_SAY.search(s):
+        return True
+    return _DOCS.search(_DOCS_SAY.sub(" ", s)) is not None
+
+
 def classify(text: str, kind: str, intro: str = "") -> tuple[str, str]:
     """Type and priority of one sentence. When in doubt it is a requirement: an explanation too much is seen and can be corrected."""
     s, whole = _plain(text), _plain(f"{intro} {text}")
@@ -325,7 +344,7 @@ def classify(text: str, kind: str, intro: str = "") -> tuple[str, str]:
         return "context", priority
     if kind == "tests" or _TESTING.search(s):
         return "testing", priority
-    if kind == "docs" or _DOCS.search(s) and not re.search(r"\b(?:returns?|raises?|function|method)\b", s):
+    if kind == "docs" or _to_document(s) and not re.search(r"\b(?:returns?|raises?|function|method)\b", s):
         return "docs", priority
     if _COMPATIBLE.search(s):
         return "compatibility", priority

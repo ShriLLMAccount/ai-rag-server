@@ -19,9 +19,9 @@ from ..ops import datadir, restored
 from ..providers.base import ProviderConfig
 from ..providers.registry import ProviderRegistry
 from ..providers.worker_pool import WorkerPoolProvider
-from ..retrieval.embeddings import ProviderEmbedder
 from ..retrieval.service import RetrievalService
 from ..workers.broker import JobBroker
+from . import embedding
 from .chat import ChatService
 from .generation import GenerationRegistry
 
@@ -70,6 +70,7 @@ class AppContext:
         if n:
             log.warning("marked %d interrupted message(s) after restart", n)
         self.retrieval.mark_interrupted()
+        self.retrieval.settle_consent()
         self.broker.recover_on_startup()
         if self.patches is not None:
             n = self.patches.recover_on_startup()
@@ -160,20 +161,7 @@ def build_context(settings: Settings) -> AppContext:
         providers.load_file(settings.providers_file)
 
     retrieval = RetrievalService(db, settings.retrieval, settings.uploads_dir, settings.workspaces_dir)
-    if settings.retrieval.embedder == "openai_compatible":
-        if providers.get_config(settings.retrieval.embedding_provider) is None:
-            log.warning("embedding provider %s not found; vector search disabled",
-                        settings.retrieval.embedding_provider)
-            retrieval.embedder = None
-        else:
-            # Approvals are evaluated against the live provider configuration at every use.
-            r = settings.retrieval
-            retrieval.embedder = ProviderEmbedder(
-                providers, r.embedding_provider, r.embedding_model, r.embedding_dim, revision=r.embedding_revision,
-                doc_prefix=r.embedding_doc_prefix, query_prefix=r.embedding_query_prefix,
-                max_chars=r.embedding_max_chars)
-    elif settings.retrieval.embedder == "none":
-        retrieval.embedder = None
+    retrieval.embedder = embedding.build(embedding.chosen(db) or embedding.configured(settings.retrieval), providers, settings.retrieval)
 
     generations = GenerationRegistry()
     chat = ChatService(db, providers, retrieval, generations, settings.uploads_dir,

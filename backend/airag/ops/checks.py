@@ -212,8 +212,27 @@ def _configuration(settings: Settings) -> Iterator[tuple[str, str, str]]:
                     missing.append(ref)
             except ConfigError:
                 missing.append(ref)
+        for pid, why in sorted(other_providers(settings).items()):
+            yield "providers", WARN, f"{pid}: {why}"
         if missing:
             yield "credentials", WARN, "providers refer to credentials that are not set here: " + ", ".join(missing)
+
+
+def other_providers(settings: Settings) -> dict[str, str]:
+    """Providers that an earlier version stored and this one cannot use, or uses in another way."""
+    from ..providers.registry import not_as_stored
+
+    try:
+        conn = sqlite3.connect(f"{settings.db_path.absolute().as_uri()}?mode=ro", uri=True, timeout=10)
+    except sqlite3.Error:
+        return {}
+    try:
+        conn.row_factory = sqlite3.Row
+        return not_as_stored(conn)
+    except sqlite3.Error:
+        return {}
+    finally:
+        conn.close()
 
 
 def preflight(settings: Settings, *, now: float | None = None, previous_data_bytes: int | None = None) -> list[dict[str, str]]:

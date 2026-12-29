@@ -5,7 +5,6 @@ from __future__ import annotations
 import ast
 import hashlib
 import json
-import os
 import re
 import shutil
 import subprocess
@@ -45,44 +44,24 @@ def test_notebook_safety_properties(nb: Path) -> None:
     assert "UNVERIFIED" in prose
     assert "keepalive" in prose.lower()
     # Inference servers bind to loopback inside the session only.
-    assert '"--host", "127.0.0.1"' in text
+    assert '"--host", "127.0.0.1"' in text and "--host" not in text.replace('"--host", "127.0.0.1"', "")
     assert "0.0.0.0" not in text  # noqa: S104 - asserting the absence of a wildcard bind
     # The worker only talks HTTPS to the AIRAG server and the token is never printed.
-    assert 'SERVER_URL.startswith("https://")' in text
+    assert 'url.scheme != "https"' in text and "check_worker_settings(SETTINGS)" in text
     assert not re.search(r"print\([^)]*ENROLLMENT_TOKEN", text)
     assert not re.search(r"\bwe_[A-Za-z0-9_-]{10,}|\bwk_[A-Za-z0-9_-]{10,}", text)
     # No shell pipelines that execute downloaded content.
     assert not re.search(r"curl[^\n]*\|\s*(ba)?sh", text)
 
 
-def _fetch_cell(nb: Path) -> str:
-    return next(c for c in _cells(nb) if "WORKER_CLIENT_SHA256" in c and "urlopen" in c)
-
-
-def _run_fetch(cell: str, cwd: Path, **values: str) -> subprocess.CompletedProcess:
-    for k, v in values.items():
-        cell = re.sub(rf'^{k} = "".*$', f"{k} = {v!r}", cell, flags=re.M)
-    script = cwd / "cell.py"
-    script.write_text(cell, encoding="utf-8")
-    return subprocess.run([sys.executable, "-I", str(script)], cwd=cwd, capture_output=True, text=True,
-                          check=False, env={"PATH": os.environ.get("PATH", "")})
-
-
 def test_worker_client_fetch_enforces_checksum(tmp_path: Path) -> None:
-    cell = _fetch_cell(NOTEBOOKS[0])
-    good = hashlib.sha256(CLIENT.read_bytes()).hexdigest()
-    url = CLIENT.as_uri()  # file:// keeps the test offline
+    import airag_runtime as rt
 
-    r = _run_fetch(cell, tmp_path, WORKER_CLIENT_URL=url)
-    assert r.returncode != 0 and "WORKER_CLIENT_SHA256" in (r.stdout + r.stderr)
+    good, url = hashlib.sha256(CLIENT.read_bytes()).hexdigest(), CLIENT.as_uri()  # file:// keeps the test offline
+    with pytest.raises(rt.RuntimeCheckError, match="checksum"):
+        rt.fetch_worker_client({"worker_client_path": "", "worker_client_url": url, "worker_client_sha256": "0" * 64}, str(tmp_path))
     assert not (tmp_path / "airag_worker.py").exists()
-
-    r = _run_fetch(cell, tmp_path, WORKER_CLIENT_URL=url, WORKER_CLIENT_SHA256="0" * 64)
-    assert r.returncode != 0 and "checksum mismatch" in (r.stdout + r.stderr)
-    assert not (tmp_path / "airag_worker.py").exists()
-
-    r = _run_fetch(cell, tmp_path, WORKER_CLIENT_URL=url, WORKER_CLIENT_SHA256=good)
-    assert r.returncode == 0, r.stderr
+    rt.fetch_worker_client({"worker_client_path": "", "worker_client_url": url, "worker_client_sha256": good}, str(tmp_path))
     assert (tmp_path / "airag_worker.py").read_bytes() == CLIENT.read_bytes()
 
 
@@ -92,7 +71,7 @@ def test_terms_gate_stops_execution(tmp_path: Path) -> None:
         script = tmp_path / "gate.py"
         script.write_text(gate, encoding="utf-8")
         r = subprocess.run([sys.executable, "-I", str(script)], capture_output=True, text=True, check=False)
-        assert r.returncode != 0 and "Review the platform terms" in r.stderr
+        assert r.returncode != 0 and "Read the platform's terms" in r.stderr
 
 
 def test_configuration_examples_load_and_validate(tmp_path: Path) -> None:

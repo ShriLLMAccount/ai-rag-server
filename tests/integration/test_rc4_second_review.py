@@ -183,7 +183,9 @@ def test_an_interrupted_rebuild_after_an_upgrade_resumes(app_ctx: Any) -> None:
     for _ in range(3):
         emb.limit = 4
         client.post(f"/api/projects/{pid}/index")
-        left.append(client.get(f"/api/projects/{pid}/index").json()["outdated_documents"])
+        st = client.get(f"/api/projects/{pid}/index").json()
+        assert st["outdated_documents"] == 0  # since rc8 the texts are all renewed at once, only vectors have to wait
+        left.append(st["embedding"]["waiting"])
     assert left == [5, 1, 0]
 
 

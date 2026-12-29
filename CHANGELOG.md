@@ -3,7 +3,47 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow semantic versioning.
 
-## [Unreleased] — 0.1.0rc7 (installation, recovery and operation)
+## [Unreleased] — 0.1.0rc8 (providers, local models and notebooks)
+
+Eighth release candidate, built on the exact RC7 commit `7f52600`. Focus: connect a model, know what is proven about it, change it, and know what leaves the computer. The database schema goes
+from 7 to 9; an upgrade migrates it after its backup. Evidence and limits: `docs/rc8/`. **Not production-ready.** No request with a key was ever sent to Gemini or OpenRouter, and nothing ran on Kaggle or Colab.
+
+### Added
+- **Providers in the browser**: entries for llama.cpp, Ollama, another computer, Google AI Studio, OpenRouter (free models only) and notebooks; a test with real requests; and for every provider what of
+  it is proven: reachable, key accepted, model listed, answer seen, embeddings seen. A key is never typed in there, only the name of its variable.
+- **Embedding model in the browser**, independent of the model that answers. It is tried first, and a change says what it means for each project. Text of a project goes to an embedding model elsewhere only after
+  its owner agreed; that can be taken back.
+- **`airag try`** (`./airagctl try`): ten questions about an invented project through the whole application, with a report without private things.
+- **Sample project** with nine questions, some of them without an answer on purpose, and a small task for the coding agent.
+- **Jobs for notebooks**: look at what is sent, cancel, a result that names the model that really ran. The notebooks take the model that the job names, continue broken downloads and refuse what does not fit.
+- Provider kind `ollama` in full use, reasons why a provider was passed over, time to wait after a rate limit, `max_retries` and `omit_params` per provider and model.
+
+### Changed
+- **"local" is only accepted for an address of this computer.** An entry with another address is treated as another computer of yours, without `local_only` data.
+- `free_only` checks the price list before every request of every kind and stops a provider that reports a cost. A paid provider never steps in for a free one.
+- A request that a cloud provider may have processed is not repeated by itself; an interrupted review or agent run in a cloud step waits for a decision.
+- Unknown keys in a provider entry are refused instead of ignored. The preset for llama.cpp uses port 9931, because 8080 belongs to this application.
+- After the vendors' pages were read: at OpenRouter only names ending in `:free` and `openrouter/free` count as free; Gemini models that think get 8192 tokens for it on top of the length of the answer
+  (`max_output_tokens` of a model limits both), and models after `gemini-2` no longer get `temperature` and `top_p`, which they ignore.
+- Requests are counted one by one when they are sent, tests and embeddings included, and the daily limit holds for all of them.
+- The keyword index no longer depends on the embedding model: if that fails, documents are found by keyword and the next run goes on.
+- Notebooks run jobs that you carry by hand unless you deliberately choose worker mode.
+
+### Fixed
+- An answer that broke off could be stored as complete (streams, notebooks, workers).
+- Tool calls, thinking models, empty lines, wrong types and other peculiarities of servers: 53 of 69 new protocol tests fail on RC7.
+- An empty prepaid credit at Gemini was called a rate limit and could be tried again; a used-up spending limit or a content filter of the account at OpenRouter was called a wrong key; the end of OpenRouter's limit for free models was not read.
+- An index run went on sending documents after their classification was raised, their approval withdrawn or the provider exchanged.
+- Error texts could contain the key; a pasted Google key was stored as the name of a variable.
+- What was typed or attached was lost or sent to the wrong provider when the provider of a conversation was changed.
+- A job file could be downloaded after its approval was withdrawn.
+- A provider with one wrong setting made the whole list unusable, or kept the server from starting. It is switched off now, with the reason; `airag preflight`, `check-config` and the rehearsal of an upgrade name it.
+- A question went to an embedding model on another computer although no provider was allowed to answer it.
+- An approval that was withdrawn while a question waited, or before a request was repeated, did not count for this question.
+- A dialog stayed open after *Back* and could draw one page over another; a click beside it threw away what was typed.
+- *Admin → Status* could show the former result of a backup check as the present one for up to 15 seconds.
+
+## 0.1.0rc7 (installation, recovery and operation)
 
 Seventh release candidate, built on the exact RC6 commit `8ec0a6c`. Focus: install it, keep it running, repair it, and move it to another machine. The coding agent, search and
 models are unchanged, and so is the database schema (7). Evidence and limits: `docs/rc7/`. **Not production-ready.**

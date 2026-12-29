@@ -52,8 +52,15 @@ def gem(handler: Handler, **cfg: Any) -> GeminiProvider:
               base_url="https://generativelanguage.googleapis.com/v1beta", api_key_ref="env:TEST_GEMINI_KEY", **cfg)
 
 
+def with_tags(handler: Handler, models: list[dict[str, Any]] | None = None) -> Handler:
+    """Every Ollama can list its models, and since RC8 the adapter asks before it sends anything, and only uses a model from this list
+    (the server may pass requests on to ollama.com). A real server always writes the tag."""
+    listed = models or [{"name": f"{n}:latest"} for n in ("m", "example-embed")] + [{"name": "example-chat:3b"}]
+    return lambda r: json_resp(200, {"models": listed}) if r.url.path == "/api/tags" else handler(r)
+
+
 def oll(handler: Handler, **cfg: Any) -> OllamaProvider:
-    return mk(OllamaProvider, handler, kind="ollama", base_url="http://127.0.0.1:11434", **cfg)
+    return mk(OllamaProvider, with_tags(handler), kind="ollama", base_url="http://127.0.0.1:11434", **cfg)
 
 
 def req(content: Any = "hi", *, model: str = "m", system: str | None = None, **params: Any) -> ChatRequest:
@@ -233,7 +240,8 @@ async def test_free_only_refuses_paid_unknown_and_unpriced_models_before_any_req
     assert seen == []   # nothing was sent to the provider
 
 
-async def test_free_only_allows_a_discovered_free_model_and_a_colon_free_suffix() -> None:
+async def test_free_only_allows_a_model_the_provider_lists_as_free_and_no_other() -> None:
+    """Up to RC7 a name that ends in ``:free`` was enough if the list did not contain it. A name is not a price."""
     stream = fx.sse({"choices": [{"index": 0, "delta": {"content": "ok"}, "finish_reason": "stop"}]}, "data: [DONE]\n\n")
     posted: list[dict[str, Any]] = []
 
@@ -246,9 +254,11 @@ async def test_free_only_allows_a_discovered_free_model_and_a_colon_free_suffix(
     p = oai(handler, free_only=True)
     await p.health()
     assert text(await run(p, req(model="example/free-model:free"))) == "ok"
-    p2 = oai(handler, free_only=True)  # no discovery yet: the :free suffix alone is accepted
-    assert text(await run(p2, req(model="other/unlisted-model:free"))) == "ok"
-    assert [b["model"] for b in posted] == ["example/free-model:free", "other/unlisted-model:free"]
+    p2 = oai(handler, free_only=True)  # no list yet: it is fetched first
+    e = await err_of(p2, req(model="other/unlisted-model:free"))
+    assert e.code == ErrorCode.POLICY and "does not contain it" in e.message and not e.retryable
+    assert text(await run(p2, req(model="example/free-model:free"))) == "ok"
+    assert [b["model"] for b in posted] == ["example/free-model:free"] * 2
 
 
 async def test_free_only_strips_routing_fields_that_could_substitute_a_paid_model() -> None:
@@ -333,7 +343,7 @@ async def test_gemini_streaming_request_shape_and_text() -> None:
         return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=body)
 
     p = gem(handler)
-    r = ChatRequest(model="models/gemini-example-flash", params=GenerationParams(
+    r = ChatRequest(model="models/gemini-2.0-example-flash", params=GenerationParams(  # one that takes all of these settings and does not think
         max_tokens=100, temperature=0.3, top_p=0.9, stop=list("abcdefg"), seed=5), messages=[
         {"role": "system", "content": "Be brief."}, {"role": "user", "content": "one"},
         {"role": "assistant", "content": "two"}, {"role": "user", "content": "three"},
@@ -344,7 +354,7 @@ async def test_gemini_streaming_request_shape_and_text() -> None:
     assert usage == {"prompt_tokens": 11, "completion_tokens": 9, "total_tokens": 16}
     assert events[-1].type == "done" and events[-1].finish_reason == "stop"
     req_ = sent[0]
-    assert req_.method == "POST" and req_.url.path.endswith("/models/gemini-example-flash:streamGenerateContent")
+    assert req_.method == "POST" and req_.url.path.endswith("/models/gemini-2.0-example-flash:streamGenerateContent")
     assert req_.url.params["alt"] == "sse" and "key" not in req_.url.params
     assert req_.headers["x-goog-api-key"] == "synthetic-gemini-key-value" and "authorization" not in req_.headers
     payload = json.loads(req_.content)
@@ -447,9 +457,12 @@ async def test_gemini_stream_without_a_finish_reason_is_an_error_not_a_complete_
     assert e2.retryable and not e2.started_output
 
 
-async def test_gemini_malformed_events_are_skipped() -> None:
-    body = (b"data: {not json\n\n: comment\n\ndata: [1,2]\n\n" + fx.sse(fx.gemini_chunk("ok", finish="STOP")))
-    assert text(await run(gem(lambda r: httpx.Response(200, content=body)))) == "ok"
+@pytest.mark.parametrize("junk", [b"data: {not json\n\n", b"data: [1,2]\n\n", b'data: {"candidates": ["x"]}\n\n'])
+async def test_gemini_unreadable_events_end_the_answer_with_an_error(junk: bytes) -> None:
+    """Up to RC7 they were skipped, and an answer with a gap was stored as a complete one."""
+    body = fx.sse(fx.gemini_chunk("a")) + b": comment\n\n" + junk + fx.sse(fx.gemini_chunk("c", finish="STOP"))
+    e = await err_of(gem(lambda r: httpx.Response(200, content=body)))
+    assert e.code == ErrorCode.INTERNAL and e.started_output and not e.retryable
 
 
 async def test_gemini_missing_fields_do_not_crash() -> None:
@@ -532,7 +545,7 @@ async def test_ollama_discovery_and_show() -> None:
         assert r.url.path == "/api/show" and json.loads(r.content) == {"model": "example-chat:3b"}
         return json_resp(200, fx.OLLAMA_SHOW)
 
-    p = oll(handler)
+    p = mk(OllamaProvider, handler, kind="ollama", base_url="http://127.0.0.1:11434")
     hs = await p.health()
     assert [m.id for m in hs.models] == ["example-chat:3b", "example-embed:latest"]
     info = await p.show("example-chat:3b")
@@ -642,7 +655,7 @@ async def test_ollama_embeddings_and_base_url_normalisation() -> None:
 
     c = ProviderConfig(id="p", kind="ollama", display_name="p", locality="local",
                        base_url="http://127.0.0.1:11434/v1", config={"trust_env_proxy": False})
-    p = OllamaProvider(c, transport=httpx.MockTransport(handler))
+    p = OllamaProvider(c, transport=httpx.MockTransport(with_tags(handler)))
     assert p.base_url == "http://127.0.0.1:11434"
     assert await p.embed(["a", "b"], "example-embed") == [[0.1, 0.2], [0.1, 0.2]]
     bad = oll(lambda r: json_resp(200, {"embeddings": [[1.0]]}))

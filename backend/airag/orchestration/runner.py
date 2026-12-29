@@ -27,7 +27,15 @@ from .. import privacy
 from ..aio import wait_for
 from ..core.redaction import is_secret_path, redact
 from ..db import Database, dumps, loads, new_id, now
-from ..providers.base import ChatRequest, GenerationParams, ProviderError, clean_usage, retry_delay
+from ..providers.base import (
+    NOT_REPEATED,
+    ChatRequest,
+    GenerationParams,
+    ProviderError,
+    clean_usage,
+    may_repeat,
+    retry_delay,
+)
 from ..providers.registry import ProviderRegistry, RoutingError, RoutingPolicy
 from ..retrieval.chunking import estimate_tokens
 from .roles import FINDINGS_FORMAT, ROLE_PROMPTS, UNTRUSTED_NOTE
@@ -36,6 +44,7 @@ log = logging.getLogger("airag.orchestration")
 
 SEVERITIES = ["critical", "high", "medium", "low", "info"]
 TERMINAL = {"completed", "failed", "cancelled"}
+_INTERRUPTED = "AIRAG was restarted while a cloud provider worked on this step. It may have been answered and charged, so it is not repeated by itself"
 
 
 class WorkflowError(Exception):
@@ -344,6 +353,13 @@ class Orchestrator:
         return self.get_run(owner_id, run_id)
 
     def recover_on_startup(self) -> None:
+        """Go on with what was interrupted. A cloud provider may have finished, and charged for, the request that was running, so such a
+        step waits until its owner resumes the run."""
+        for s in self.db.query("SELECT id, run_id, provider_id FROM workflow_steps WHERE status='running'"):
+            cfg = self.providers.get_config(s["provider_id"])
+            if cfg is None or cfg.locality == "cloud":
+                self.db.execute("UPDATE workflow_steps SET status='failed', error=? WHERE id=?", (_INTERRUPTED, s["id"]))
+                self.db.execute("UPDATE workflow_runs SET status='paused', error=? WHERE id=? AND status='running'", (_INTERRUPTED + "; resume to ask again", s["run_id"]))
         self.db.execute("UPDATE workflow_steps SET status='pending' WHERE status='running'")
         self.db.execute("UPDATE workflow_runs SET status='pending' WHERE status='running'")
 
@@ -545,7 +561,10 @@ class Orchestrator:
                 self.db.execute("UPDATE workflow_steps SET status='skipped', error=?, finished_at=? WHERE id=?",
                                 (f"optional reviewer unavailable: {msg}"[:500], now(), step["id"]))
                 return "skipped"
-            if attempts < budget["max_attempts_per_step"] and isinstance(exc, ProviderError) and exc.retryable:
+            again = isinstance(exc, ProviderError) and may_repeat(exc, cand.provider.cfg.locality)
+            if isinstance(exc, ProviderError) and exc.retryable and not again:
+                msg += f" ({NOT_REPEATED})"
+            if attempts < budget["max_attempts_per_step"] and isinstance(exc, ProviderError) and again:
                 delay = retry_delay(exc)
                 if delay is not None:  # a provider that asked for a very long wait fails the step instead
                     self.db.execute("UPDATE workflow_steps SET status='pending', error=? WHERE id=?",

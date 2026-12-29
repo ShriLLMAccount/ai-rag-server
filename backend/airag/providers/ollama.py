@@ -5,7 +5,7 @@ Why native instead of Ollama's OpenAI-compatible ``/v1``: the compatibility laye
 augmented prompts means the retrieved sources are dropped without any error. The native API accepts ``options.num_ctx``.
 
 EVIDENCE LEVEL: field names were compared with the request and response types of the official ``ollama`` 0.6.5 Python
-package. The Ollama binary could not be obtained in the development environment (``ollama.com`` is blocked), so **no live Ollama
+package and with the server's source and documentation (``api/types.go``, ``docs/api.md``, read 2026-12-29). The Ollama binary could not be obtained in the development environment (``ollama.com`` is blocked), so **no live Ollama
 request has ever been made**; tests use fixtures (mocked and loopback). ``scripts/validate_provider.py`` lets an
 operator run the staged checks against a real Ollama.
 
@@ -23,23 +23,28 @@ from typing import Any
 
 import httpx
 
-from ..config import resolve_secret
 from .base import Capabilities, ChatRequest, ErrorCode, ModelInfo, ProviderConfig, ProviderError, StreamEvent
 from .http_common import (
     MAX_BODY_BYTES,
     MAX_ERROR_BYTES,
     bounded_lines,
+    field,
+    http_answer,
     json_error_body,
+    load_json,
     looks_like_context_overflow,
     parse_retry_after,
     read_limited,
+    transport_error,
+    unreadable,
 )
-from .openai_compatible import OpenAICompatibleProvider, _ToolCalls
+from .openai_compatible import OpenAICompatibleProvider, _ToolCalls, ollama_capabilities, ollama_models
 
 DEFAULT_BASE_URL = "http://127.0.0.1:11434"
 _DATA_URL = re.compile(r"^data:image/[a-z0-9.+-]+;base64,([A-Za-z0-9+/=\s]+)$", re.IGNORECASE)
 
 
+@http_answer
 def map_ollama_error(status: int, body: str, provider_id: str, *, started: bool = False,
                      headers: Any = None) -> ProviderError:
     err = json_error_body(body) or {}
@@ -47,7 +52,11 @@ def map_ollama_error(status: int, body: str, provider_id: str, *, started: bool 
     low = message.lower()
     retry = parse_retry_after(headers.get("retry-after") if headers is not None else None)
     if status in (401, 403):
-        return ProviderError(ErrorCode.AUTH, f"authentication failed ({status})", provider_id=provider_id)
+        # 403 is also its answer if the functions of ollama.com are switched off; the text says so.
+        return ProviderError(ErrorCode.AUTH, f"authentication failed ({status}): {message[:150] or 'no error message'}", provider_id=provider_id)
+    if status == 402:  # a model on ollama.com
+        return ProviderError(ErrorCode.POLICY, f"the provider asks for payment (402): {message}", provider_id=provider_id,
+                             retryable=False)
     if status == 404:
         return ProviderError(ErrorCode.BAD_REQUEST, f"model not found (pull it first): {message}",
                              provider_id=provider_id)
@@ -66,9 +75,9 @@ def map_ollama_error(status: int, body: str, provider_id: str, *, started: bool 
         return ProviderError(ErrorCode.BAD_REQUEST, f"bad request ({status}): {message}", provider_id=provider_id)
     if status in (502, 503, 504):
         return ProviderError(ErrorCode.UNAVAILABLE, f"upstream unavailable ({status})", provider_id=provider_id,
-                             started_output=started, retry_after_s=retry)
+                             started_output=started, retry_after_s=retry, maybe_processed=status in (502, 504))
     return ProviderError(ErrorCode.INTERNAL, f"unexpected status {status}: {message[:200]}", provider_id=provider_id,
-                         retryable=status >= 500, started_output=started, retry_after_s=retry)
+                         retryable=status >= 500, started_output=started, retry_after_s=retry, maybe_processed=status >= 500)
 
 
 def to_ollama_messages(messages: list[dict[str, Any]], provider_id: str) -> list[dict[str, Any]]:
@@ -102,6 +111,7 @@ class OllamaProvider(OpenAICompatibleProvider):
 
     kind = "ollama"
     TOOL_REQUESTS = False   # its own request format; tools are described in the text
+    OLLAMA_SERVER = True
 
     def __init__(self, cfg: ProviderConfig, *, transport: httpx.AsyncBaseTransport | None = None) -> None:
         if not cfg.base_url:
@@ -112,8 +122,7 @@ class OllamaProvider(OpenAICompatibleProvider):
 
     def _headers(self) -> dict[str, str]:
         headers = {"Accept": "application/json"}
-        key = resolve_secret(self.cfg.config.get("api_key_ref") or None)
-        if key:
+        if key := self._key():
             headers["Authorization"] = f"Bearer {key}"
         return headers
 
@@ -132,7 +141,7 @@ class OllamaProvider(OpenAICompatibleProvider):
             if isinstance(v, int) and not isinstance(v, bool) and v > 0:
                 return v
         default = self.capabilities().max_context
-        known = self._known.get(model)
+        known = self.listed(model)
         return min(default, known.context_length) if known and known.context_length else default
 
     # -- discovery ------------------------------------------------------------------
@@ -140,17 +149,7 @@ class OllamaProvider(OpenAICompatibleProvider):
         status, data = await self._get_json(f"{self.base_url}/api/tags")
         if status != 200:
             raise map_ollama_error(status, str(data), self.id)
-        out: list[ModelInfo] = []
-        for m in (data.get("models", []) if isinstance(data, dict) else [])[:500]:
-            name = m.get("name") or m.get("model") if isinstance(m, dict) else None
-            if not isinstance(name, str) or not name:
-                continue
-            det = m.get("details") if isinstance(m.get("details"), dict) else {}
-            out.append(ModelInfo(id=name, source="discovered",
-                                 capabilities={k: det[k] for k in ("family", "parameter_size", "quantization_level")
-                                               if isinstance(det.get(k), str)}))
-        self._known = {m.id: m for m in out}
-        return out
+        return ollama_models(data)
 
     async def show(self, model: str) -> dict[str, Any]:
         """``/api/show``: trained context length and (on recent servers) the model's capability list."""
@@ -161,25 +160,24 @@ class OllamaProvider(OpenAICompatibleProvider):
                                           strict=r.status_code == 200, provider_id=self.id)
                 status = r.status_code
         except httpx.HTTPError as exc:
-            raise ProviderError(ErrorCode.UNAVAILABLE, f"model lookup failed: {type(exc).__name__}",
-                                provider_id=self.id) from exc
+            err = transport_error(exc, self.id, "model lookup")
+            err.maybe_processed = False
+            raise err from exc
         if status != 200:
             raise map_ollama_error(status, body.decode("utf-8", "replace"), self.id)
         try:
-            data = json.loads(body)
+            data = load_json(body)
         except ValueError as exc:
             raise ProviderError(ErrorCode.INTERNAL, "provider returned malformed JSON", provider_id=self.id) from exc
         info = data.get("model_info") if isinstance(data, dict) and isinstance(data.get("model_info"), dict) else {}
         ctx = next((v for k, v in info.items() if k.endswith(".context_length") and isinstance(v, int)), None)
         caps = [c for c in (data.get("capabilities") or []) if isinstance(c, str)] if isinstance(data, dict) else []
         res = {"context_length": ctx, "capabilities": caps}
-        known = self._known.get(model)
+        known = self.listed(model)
         if known is not None:
             known.context_length = ctx if known.context_length is None else known.context_length
             if caps:
-                known.capabilities["vision"] = "vision" in caps
-                known.capabilities["embeddings"] = "embedding" in caps
-                known.capabilities["server_reports_tools"] = "tools" in caps
+                known.capabilities |= ollama_capabilities(caps)
         return res
 
     # -- generation -----------------------------------------------------------------
@@ -199,11 +197,15 @@ class OllamaProvider(OpenAICompatibleProvider):
         for k, v in (ms.get("generation") or {}).items():
             if k != "think":
                 opts.setdefault(k, v)
+        self._leave_out(req.model, opts, {k: k for k in ("temperature", "top_p", "stop", "seed")})
         return opts
 
-    async def stream_chat(self, req: ChatRequest, cancel: asyncio.Event) -> AsyncIterator[StreamEvent]:
+    async def _chat(self, req: ChatRequest, cancel: asyncio.Event) -> AsyncIterator[StreamEvent]:
         payload: dict[str, Any] = {"model": req.model, "messages": to_ollama_messages(req.messages, self.id),
-                                   "stream": True, "options": self._options(req)}
+                                   "stream": True, "options": self._options(req),
+                                   # Otherwise a prompt that is too long loses its first messages or its sources, and an answer
+                                   # that is too long loses the prompt, both without a word. Older servers ignore the fields.
+                                   "truncate": False, "shift": False}
         if self.cfg.config.get("keep_alive") is not None:
             payload["keep_alive"] = self.cfg.config["keep_alive"]
         think = (self.cfg.model_settings(req.model).get("generation") or {}).get("think")
@@ -211,86 +213,60 @@ class OllamaProvider(OpenAICompatibleProvider):
             payload["think"] = think
         if req.response_schema:
             payload["format"] = req.response_schema
-        started = finished = False
-        finish_reason = "stop"
         calls = _ToolCalls()
-        usage: dict[str, Any] = {}
         timeout = req.timeout_s or self.cfg.timeout_s
-        try:
-            async with self.client.stream(
-                "POST", f"{self.base_url}/api/chat", json=payload, headers=self._headers(),
-                timeout=httpx.Timeout(timeout, connect=self.cfg.connect_timeout_s),
-            ) as resp:
-                if resp.status_code != 200:
-                    body = (await read_limited(resp, MAX_ERROR_BYTES, strict=False,
-                                               provider_id=self.id)).decode("utf-8", "replace")
-                    raise map_ollama_error(resp.status_code, body, self.id, headers=resp.headers)
-                async for line in bounded_lines(resp, self.id):
-                    if cancel.is_set():
-                        raise ProviderError(ErrorCode.CANCELLED, "cancelled", provider_id=self.id,
-                                            started_output=started)
-                    if not line.strip():
-                        continue
-                    try:
-                        chunk = json.loads(line)
-                    except json.JSONDecodeError:
-                        continue
-                    if not isinstance(chunk, dict):
-                        continue
-                    if "error" in chunk:  # delivered with HTTP 200 once streaming has begun
-                        raise map_ollama_error(500, json.dumps(chunk), self.id, started=started)
-                    text = (chunk.get("message") or {}).get("content")
-                    if isinstance(text, str) and text:
-                        started = True
-                        yield StreamEvent(type="delta", text=text)
-                    if req.described_tools:
-                        calls.add((chunk.get("message") or {}).get("tool_calls"))
-                    if chunk.get("done") is True:
-                        finished = True
-                        finish_reason = str(chunk.get("done_reason") or "stop")
-                        pe, ev = chunk.get("prompt_eval_count"), chunk.get("eval_count")
-                        if isinstance(pe, int) and isinstance(ev, int):
-                            usage = {"prompt_tokens": pe, "completion_tokens": ev, "total_tokens": pe + ev}
-                        break
-            if not finished:
-                if started:
-                    raise ProviderError(ErrorCode.UNAVAILABLE, "the stream ended before the provider finished"
-                                        " the answer", provider_id=self.id, retryable=False, started_output=True)
-                raise ProviderError(ErrorCode.UNAVAILABLE, "the provider closed the stream without an answer",
-                                    provider_id=self.id, retryable=True, started_output=False)
-            if usage:
-                yield StreamEvent(type="usage", usage=usage)
-            if text := calls.text():
-                yield StreamEvent(type="delta", text=text)
-            yield StreamEvent(type="done", finish_reason=finish_reason)
-        except ProviderError:
-            raise
-        except httpx.TimeoutException as exc:
-            raise ProviderError(ErrorCode.TIMEOUT, "request timed out", provider_id=self.id,
-                                started_output=started) from exc
-        except httpx.HTTPError as exc:
-            raise ProviderError(ErrorCode.UNAVAILABLE, f"connection error: {type(exc).__name__}",
-                                provider_id=self.id, started_output=started) from exc
+        async with self.client.stream(
+            "POST", f"{self.base_url}/api/chat", json=payload, headers=self._headers(),
+            timeout=httpx.Timeout(timeout, connect=self.cfg.connect_timeout_s),
+        ) as resp:
+            if resp.status_code != 200:
+                body = (await read_limited(resp, MAX_ERROR_BYTES, strict=False,
+                                           provider_id=self.id)).decode("utf-8", "replace")
+                raise map_ollama_error(resp.status_code, body, self.id, headers=resp.headers)
+            last: dict[str, Any] | None = None  # unless it arrives, the answer is not complete
+            async for chunk in self._objects(resp):
+                if "error" in chunk:  # delivered with HTTP 200 once streaming has begun
+                    raise map_ollama_error(500, json.dumps(chunk), self.id)
+                message = field(chunk, "message", dict, self.id) or {}
+                if text := field(message, "content", str, self.id):
+                    yield StreamEvent(type="delta", text=text)
+                if req.described_tools:
+                    calls.add(message.get("tool_calls"))
+                if chunk.get("done") is True:
+                    last = chunk
+                    break
+        if last is None:
+            return
+        pe, ev = last.get("prompt_eval_count"), last.get("eval_count")
+        if isinstance(pe, int) and isinstance(ev, int):
+            yield StreamEvent(type="usage", usage={"prompt_tokens": pe, "completion_tokens": ev, "total_tokens": pe + ev})
+        if text := calls.text():
+            yield StreamEvent(type="delta", text=text)
+        yield StreamEvent(type="done", finish_reason=str(last.get("done_reason") or "stop"))
+
+    async def _objects(self, resp: httpx.Response) -> AsyncIterator[dict[str, Any]]:
+        """One JSON object per line. A last line without its end belongs to a connection that broke off."""
+        broken = False
+        async for line in bounded_lines(resp, self.id):
+            if broken:
+                raise unreadable(self.id)
+            if not line.strip():
+                continue
+            try:
+                chunk = load_json(line)
+            except ValueError:
+                broken = True
+                continue
+            if not isinstance(chunk, dict):
+                raise unreadable(self.id)
+            yield chunk
 
     # -- embeddings ---------------------------------------------------------------------
-    async def embed(self, texts: list[str], model: str) -> list[list[float]]:
-        try:
-            async with self.client.stream("POST", f"{self.base_url}/api/embed",
-                                          json={"model": model, "input": texts}, headers=self._headers()) as r:
-                body = await read_limited(r, MAX_BODY_BYTES if r.status_code == 200 else MAX_ERROR_BYTES,
-                                          strict=r.status_code == 200, provider_id=self.id)
-                status, hdrs = r.status_code, r.headers
-        except httpx.HTTPError as exc:
-            raise ProviderError(ErrorCode.UNAVAILABLE, f"embedding request failed: {type(exc).__name__}",
-                                provider_id=self.id) from exc
-        if status != 200:
-            raise map_ollama_error(status, body.decode("utf-8", "replace"), self.id, headers=hdrs)
-        try:
-            items = json.loads(body)["embeddings"]
-            if len(items) != len(texts):
-                raise ProviderError(ErrorCode.INTERNAL, "embedding count mismatch", provider_id=self.id)
-            return [[float(x) for x in it] for it in items]
-        except ProviderError:
-            raise
-        except (ValueError, KeyError, TypeError, AttributeError) as exc:
-            raise ProviderError(ErrorCode.INTERNAL, "malformed embeddings response", provider_id=self.id) from exc
+    async def _embed(self, texts: list[str], model: str) -> list[list[float]]:
+        vectors = await self._embed_whole(texts, model)
+        if vectors is None:
+            raise ProviderError(ErrorCode.BAD_REQUEST, "this server has no /api/embed: is it an Ollama server, and is it current?", provider_id=self.id)
+        return vectors
+
+    def _ollama_error(self, status: int, body: str, headers: Any = None) -> ProviderError:
+        return map_ollama_error(status, body, self.id, headers=headers)

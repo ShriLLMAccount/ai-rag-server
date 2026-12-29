@@ -1,6 +1,7 @@
 // Coding agent: dashboard, new runs with specification import, one run (decisions, progress, tests, history), project memory.
-import { del, download, get, patch, post, postText } from "./api.js";
+import { del, download, get, patch, post } from "./api.js";
 import { refreshAgentBadge, refreshProjects, refreshProviders, state } from "./app.js";
+import { jobActions } from "./batch.js";
 import { fileDiffs } from "./diff.js";
 import { allShown, completionBox, levelBadge, requirementsTable, testsToApprove } from "./requirements.js";
 import { badge, clear, confirmDialog, drawing, errorToast, fill, fmtTime, h, modal, select, toast } from "./ui.js";
@@ -626,20 +627,14 @@ export class RunPanel {
 
   notebookCard(roles, go) {
     const job = this.run.notebook;
-    const file = h("input", { type: "file", accept: ".json,application/json", "aria-label": "Result file" });
     const done = job.status === "imported" || job.status === "expired";
     return h("section", { class: "card decision" }, h("h3", {}, "Your notebook has the next turn"),
-      done ? h("p", {}, job.status === "expired" ? "The job expired. Continue to prepare a new one." : "The result is imported.") : h("ol", { class: "small" },
-        h("li", {}, h("a", { class: "button", href: `/api/batch/jobs/${job.id}/file`, download: `${job.id}.job.json` }, "Download the job file")),
-        h("li", {}, `Run it with airag_batch.py in a notebook that you start yourself (model ${job.model}). It expires ${fmtTime(job.expires_at)}.`),
-        h("li", {}, "Import the result file: ", file)),
+      done ? h("p", {}, job.status === "expired" ? "The job expired. Continue to prepare a new one." : "The result is imported.") : [h("ol", { class: "small" }, h("li", {}, "Download the job file."),
+        h("li", {}, `Run it in a notebook that you start yourself (model ${job.model}). It expires ${fmtTime(job.expires_at)}.`),
+        h("li", {}, "Import the result file. The run goes on then.")), jobActions(job.id, () => this.load(), { cancel: false })],
       h("p", { class: "muted small" }, "The job file contains the task and the source files of this request, and no credentials."),
       h("details", {}, h("summary", {}, "Use another model instead"), roles.el),
       h("div", { class: "row wrap" },
-        done ? null : h("button", { class: "primary", onclick: async () => {
-          if (!file.files[0]) { toast("Choose the result file first.", "warn"); return; }
-          try { await postText(`/api/batch/jobs/${job.id}/result`, await file.files[0].text()); toast("Imported. The run goes on.", "ok"); await this.load(); } catch (e) { errorToast(e); }
-        } }, "Import the result"),
         h("button", { class: done ? "primary" : "", onclick: () => go("continue") }, done ? "Continue" : "Continue with the selected model")));
   }
 

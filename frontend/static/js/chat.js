@@ -1,9 +1,11 @@
 // Chat view and a reusable ChatPanel (also used by the Code view in "code" mode).
 import { del, download, get, patch, post, stream } from "./api.js";
 import { refreshProjects, refreshProviders, state } from "./app.js";
+import { jobActions } from "./batch.js";
 import { MODES, citationStates, renderEvidence, summary } from "./evidence.js";
 import { renderMarkdown } from "./markdown.js";
-import { CLASSIFICATIONS, clear, confirmDialog, drawing, errorToast, fmtTime, h, modal, prompt, select, statusBadge, toast } from "./ui.js";
+import { destination, modelIds, nextStep, providerBadge } from "./providers.js";
+import { CLASSIFICATIONS, badge, clear, confirmDialog, drawing, errorToast, fmtTime, h, modal, prompt, select, statusBadge, toast } from "./ui.js";
 
 function providerOptions(classification) {
   return state.providers.filter((p) => p.enabled).map((p) => {
@@ -11,6 +13,13 @@ function providerOptions(classification) {
     return { value: p.id, label: `${p.display_name}${ok ? "" : " (not approved for " + classification + ")"}`, disabled: !ok };
   });
 }
+
+const nameOf = (id) => (state.providers.find((p) => p.id === id) || { display_name: id }).display_name;
+/** The job for a notebook whose result a message waits for. */
+// Has the server stored this message although it was not heard of? ``before``: the messages that were there when it was sent.
+const isStored = (conv, { content, before }) => conv.messages.some((m) => m.role === "user" && m.content === content && !before.some((b) => b.id === m.id));
+
+const waiting = (m) => ((m.grounding || {}).outcome === "pending" && m.status === "complete" && m.grounding.job_id) || null;
 
 export class ChatPanel {
   constructor(root, { mode = "chat", projectId = null, onPatchFromMessage = null, compact = false } = {}) {
@@ -23,6 +32,8 @@ export class ChatPanel {
     this.abort = null;
     this.streamingId = null;
     this.pendingAttachments = [];
+    this.drafts = new Map(); // what is typed and attached, per conversation: drawing it again must not lose that
+    this.updating = null;
   }
 
   async open(conversationId) {
@@ -50,6 +61,10 @@ export class ChatPanel {
   }
 
   render() {
+    const focus = this.root.contains(document.activeElement) ? document.activeElement.getAttribute("aria-label") : null;
+    const same = this.conv && this.drawn === this.conv.id;
+    if (this.drawn && this.input) this.drafts.set(this.drawn, { text: this.input.value, files: this.pendingAttachments, at: [this.input.selectionStart, this.input.selectionEnd] });
+    this.drawn = this.conv ? this.conv.id : null;
     const root = clear(this.root);
     if (!this.conv) {
       root.append(h("div", { class: "empty" }, h("p", {}, "Select a conversation or start a new one."),
@@ -60,8 +75,9 @@ export class ChatPanel {
     const provSel = select([{ value: "", label: "— choose provider —" }, ...providerOptions(c.classification)], c.provider_id || "",
       { "aria-label": "Provider", onchange: async () => { await this.update({ provider_id: provSel.value || null, model: null }); } });
     const prov = state.providers.find((p) => p.id === c.provider_id);
-    const models = prov ? (prov.models || []).map((m) => ({ value: m.id, label: m.id })) : [];
-    const modelSel = select([{ value: "", label: "default model" }, ...models], c.model || "",
+    const ids = modelIds(prov), standard = prov && (((prov.config || {}).default_model) || (prov.status || {}).model);
+    if (c.model && !ids.includes(c.model)) ids.unshift(c.model);
+    const modelSel = select([{ value: "", label: standard ? `default: ${standard}` : "default model" }, ...ids.map((m) => ({ value: m, label: m }))], c.model || "",
       { "aria-label": "Model", onchange: () => this.update({ model: modelSel.value || null }) });
     const clsSel = select(CLASSIFICATIONS.map((x) => ({ value: x, label: x })), c.classification,
       { "aria-label": "Data classification", title: "Data classification controls which providers may receive this conversation",
@@ -87,6 +103,11 @@ export class ChatPanel {
     if (prov && !prov.approved_classifications.includes(c.classification)) {
       header.append(h("p", { class: "warn-box" }, `The selected provider is not approved for ${c.classification} data. Messages will be refused rather than sent.`));
     }
+    if (prov && prov.kind !== "simulated") {
+      header.append(h("p", { class: "small wrap-any where" }, providerBadge(prov), " ", h("span", { class: "muted" }, destination(prov))));
+      if (["no_credential", "auth_failed", "offline", "rate_limited", "quota", "charged", "unusable"].includes((prov.status || {}).state)) header.append(h("p", { class: "warn-box small wrap-any" }, nextStep(prov)));
+    }
+    if (prov && !standard && !c.model && !["worker_pool", "simulated"].includes(prov.kind)) header.append(h("p", { class: "warn-box small" }, "No model is chosen. Pick one under Model, or set one for this provider in the administration."));
     if (c.grounding === "strict") {
       header.append(h("p", { class: "info-box" }, h("strong", {}, "Strict answers are experimental. "), MODES.find((x) => x.value === "strict").hint));
     }
@@ -96,23 +117,46 @@ export class ChatPanel {
     this.list = h("div", { class: "messages", role: "log", "aria-live": "polite" });
     for (const m of c.messages) this.list.append(this.messageEl(m));
     this.sources = h("aside", { class: "sources", hidden: true });
+    const last = c.messages.at(-1), no = this.refused && this.refused.id === c.id ? this.refused : null;
+    // A message that the server did not store is in the field below. One that it did store may even have an answer by now.
+    const stored = no && (no.content === undefined || isStored(c, no));
+    if (last && last.role === "user") {
+      this.list.append(h("div", { class: "msg warn-box small wrap-any" }, stored ? `Not answered: ${no.why}` : "This message has no answer.", " ",
+        h("button", { class: "link", onclick: () => this.regenerate() }, "Try again")));
+    }
+    if (no && !stored) this.list.append(h("div", { class: "msg warn-box small wrap-any" }, `Your last message was not taken: ${no.why}. It is in the field below.`));
     const input = h("textarea", { rows: 3, placeholder: "Message… (Enter to send, Shift+Enter for a new line)", "aria-label": "Message" });
     input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); this.send(input); }
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); this.send(); }
     });
     this.input = input;
     const fileInput = h("input", { type: "file", multiple: true, hidden: true, onchange: () => this.attachFiles(fileInput) });
     this.attachList = h("div", { class: "attachments" });
-    this.sendBtn = h("button", { class: "primary", onclick: () => this.send(input) }, "Send");
+    this.sendBtn = h("button", { class: "primary", onclick: () => this.send() }, "Send");
     this.cancelBtn = h("button", { class: "danger", hidden: true, onclick: () => this.cancel() }, "Stop");
     const composer = h("div", { class: "composer" }, this.attachList, input,
       h("div", { class: "row" }, h("button", { onclick: () => fileInput.click(), title: "Attach files or screenshots" }, "Attach"), fileInput,
         h("span", { class: "spacer" }), this.cancelBtn, this.sendBtn));
     root.append(h("div", { class: "chat" }, header, h("div", { class: "chat-body" }, this.list, this.sources), composer));
+    const draft = this.drafts.get(c.id) || { text: "", files: [] };
+    input.value = draft.text;
+    this.pendingAttachments = draft.files;
+    this.renderAttachments();
+    if (same && focus) {
+      const again = [...root.querySelectorAll("[aria-label]")].find((e) => e.getAttribute("aria-label") === focus);
+      if (again) again.focus({ preventScroll: true });
+      if (again === input && draft.at) input.setSelectionRange(...draft.at);
+    }
     this.scroll();
   }
 
-  scroll() { if (this.list) this.list.scrollTop = this.list.scrollHeight; }
+  scroll() {
+    if (!this.list) return;
+    this.list.scrollTop = this.list.scrollHeight;
+    // On a phone the whole page scrolls instead of the list.
+    const page = this.root.closest(".layout");
+    if (page) page.scrollTop = page.scrollHeight;
+  }
 
   messageEl(m) {
     const body = h("div", { class: "msg-body" });
@@ -130,7 +174,7 @@ export class ChatPanel {
     if (m.role === "assistant") {
       if ((m.citations || []).length || (m.grounding && m.grounding.mode !== "general")) actions.append(h("button", { class: "link", onclick: () => showSources(null) }, `Sources (${(m.citations || []).length})`));
       if (["interrupted", "error", "cancelled", "complete"].includes(m.status)) {
-        actions.append(h("button", { class: "link", onclick: () => this.regenerate() }, m.status === "complete" ? "Regenerate" : "Retry"));
+        actions.append(h("button", { class: "link", onclick: () => this.regenerate(waiting(m)) }, m.status === "complete" ? "Regenerate" : "Retry"));
       }
       if (this.onPatchFromMessage && m.status === "complete") {
         actions.append(h("button", { class: "link", title: "Turn file edits in this answer into a patch proposal (not applied)", onclick: () => this.onPatchFromMessage(m) }, "Propose patch"));
@@ -144,8 +188,16 @@ export class ChatPanel {
     const attach = (m.attachments || []).length ? h("div", { class: "muted small" }, `Attachments: ${m.attachments.map((a) => a.filename || a.id).join(", ")}`) : null;
     const cut = (m.routing || {}).finish_reason === "length"
       ? h("div", { class: "warn-box small" }, "This answer was cut off at the output limit. Raise \"Max output tokens\" in Settings to get all of it.") : null;
+    const brought = (m.routing || {}).imported_batch;
+    const imported = !brought ? null : brought.other_model
+      ? h("div", { class: "warn-box small wrap-any" }, `Imported from a notebook. It was written by ${brought.model}, not by the model you asked for.`)
+      : h("div", { class: "small" }, badge("imported from a notebook", "muted"));
+    const job = waiting(m), over = Object.entries((m.routing || {}).passed_over || {});
+    const instead = m.role === "assistant" && m.provider_id && over.length
+      ? h("div", { class: "warn-box small wrap-any" }, `Answered by ${nameOf(m.provider_id)}, which this conversation names as a fallback. ${over.map(([id, why]) => `${nameOf(id)} was not used: ${why}`).join(". ")}`) : null;
+    const carry = job ? jobActions(job, () => this.open(this.conv.id).catch(errorToast)) : null;
     const grounding = m.role === "assistant" && m.status !== "streaming" ? summary(m, () => showSources(null)) : null;
-    const node = h("article", { class: `msg ${m.role}`, dataset: { id: m.id } }, meta, attach, body, cut, err, grounding, actions);
+    const node = h("article", { class: `msg ${m.role}`, dataset: { id: m.id } }, meta, attach, body, carry, instead, imported, cut, err, grounding, actions);
     node._msg = m;
     node._body = body;
     return node;
@@ -153,11 +205,22 @@ export class ChatPanel {
 
   showSources(m, n) { renderEvidence(this.sources, m, n); }
 
-  async update(fields) {
-    try {
-      this.conv = { ...this.conv, ...(await patch(`/api/conversations/${this.conv.id}`, fields)), messages: this.conv.messages };
-      this.render();
-    } catch (e) { errorToast(e); }
+  // True if this change and those before it were stored. A message waits for it: it must not go to the provider before.
+  update(fields) {
+    const id = this.conv.id, before = this.updating;
+    const mine = this.updating = (async () => {
+      let ok = !before || await before;
+      try {
+        const stored = await patch(`/api/conversations/${id}`, fields);
+        if (!this.conv || this.conv.id !== id) return ok;
+        this.conv = { ...this.conv, ...stored, messages: this.conv.messages };
+      } catch (e) { errorToast(e); ok = false; }
+      // An answer that is arriving is part of this view; at its end the view is drawn again anyway.
+      if (this.conv && this.conv.id === id && !this.abort) this.render();
+      return ok;
+    })();
+    mine.finally(() => { if (this.updating === mine) this.updating = null; });
+    return mine;
   }
 
   async editSettings() {
@@ -178,8 +241,8 @@ export class ChatPanel {
     const r = await modal("Conversation settings", h("div", {},
       h("label", {}, "System instructions", sys),
       h("label", {}, "Explicit fallback providers (used only if the selected provider fails before output starts)", fallbacks),
-      h("label", {}, "Max output tokens", maxTok),
-      h("label", {}, "Temperature", temp),
+      h("label", {}, "Max output tokens (Gemini models that think get up to 8192 more, for thinking)", maxTok),
+      h("label", {}, "Temperature (has no effect on newer Gemini models)", temp),
       h("label", { class: "inline" }, localOnly, " Local providers only")), [{ label: "Save", value: "ok", class: "primary" }]);
     if (r !== "ok") return;
     await this.update({ system_prompt: sys.value, settings: { ...c.settings,
@@ -199,15 +262,17 @@ export class ChatPanel {
   }
 
   async attachFiles(fileInput) {
-    for (const f of fileInput.files) {
+    const c = this.conv;
+    for (const f of [...fileInput.files]) {
       const fd = new FormData();
       fd.append("file", f);
-      fd.append("conversation_id", this.conv.id);
-      if (this.conv.project_id) fd.append("project_id", this.conv.project_id);
+      fd.append("conversation_id", c.id);
+      if (c.project_id) fd.append("project_id", c.project_id);
       fd.append("kind", "attachment");
       try {
         const rec = await post("/api/files", fd);
-        this.pendingAttachments.push(rec);
+        const files = this.drawn === c.id ? this.pendingAttachments : (this.drafts.get(c.id) || {}).files;
+        if (files) files.push(rec);
       } catch (e) { errorToast(e); }
     }
     fileInput.value = "";
@@ -230,8 +295,11 @@ export class ChatPanel {
     if (this.cancelBtn) this.cancelBtn.hidden = !busy;
   }
 
-  async send(input) {
-    const content = input.value.trim();
+  async send() {
+    const id = this.conv.id;
+    if (this.updating && !(await this.updating)) return;
+    if (!this.conv || this.conv.id !== id) return;
+    const input = this.input, content = input.value.trim();
     if (!content || this.abort) return;
     input.value = "";
     const c = this.conv;
@@ -241,7 +309,14 @@ export class ChatPanel {
     const body = { content, attachment_ids: this.pendingAttachments.map((a) => a.id), ...this.requestOptions() };
     this.pendingAttachments = [];
     this.renderAttachments();
-    await this.runStream("POST", `/api/conversations/${c.id}/messages`, body);
+    const files = userMsg.attachments;
+    if (await this.runStream("POST", `/api/conversations/${c.id}/messages`, body)) return;
+    // Refused, or the server did not answer. What it has not stored goes back into the field.
+    if (!this.conv || this.conv.id !== c.id || isStored(this.conv, { content, before: c.messages })) return;
+    // Whoever has begun the next message meanwhile keeps both.
+    this.input.value = this.input.value.trim() ? `${content}\n\n${this.input.value}` : content;
+    this.pendingAttachments = [...files, ...this.pendingAttachments];
+    this.renderAttachments();
   }
 
   // Per-request options from the conversation settings; shared by Send and Retry so they cannot drift apart.
@@ -251,8 +326,9 @@ export class ChatPanel {
       local_only: !!s.local_only };
   }
 
-  async regenerate() {
+  async regenerate(job = null) {
     if (this.abort) return;
+    if (job && !(await confirmDialog("Prepare a new job?", "The job file that you already have becomes invalid: its result can no longer be imported.", "Prepare a new job", true))) return;
     await this.runStream("POST", `/api/conversations/${this.conv.id}/regenerate`, this.requestOptions());
   }
 
@@ -263,7 +339,11 @@ export class ChatPanel {
     await this.runStream("GET", `/api/messages/${messageId}/stream`, undefined);
   }
 
+  /** True if the server took the request. */
   async runStream(method, path, body) {
+    const id = this.conv.id, before = this.conv.messages;
+    let taken = false;
+    this.refused = null;
     const assistant = { id: "pending", role: "assistant", content: "", status: "streaming", created_at: Date.now() / 1000, citations: [] };
     const node = this.messageEl(assistant);
     this.list.append(node);
@@ -280,6 +360,7 @@ export class ChatPanel {
     };
     try {
       await stream(method, path, body, (ev) => {
+        taken = true;
         if (ev.type === "meta") {
           assistant.id = ev.message_id;
           assistant.provider_id = ev.provider_id;
@@ -306,15 +387,18 @@ export class ChatPanel {
         }
       }, this.abort.signal);
     } catch (e) {
-      if (e.name !== "AbortError") errorToast(e);
+      if (e.name === "AbortError") taken = true;
+      else { errorToast(e); if (!taken) this.refused = { id, why: e.message.replace(/\.$/, ""), content: body && body.content, before }; }
     } finally {
       this.abort = null;
       this.streamingId = null;
       this.setBusy(false);
       if (raf) cancelAnimationFrame(raf);
-      await this.open(this.conv.id).catch(errorToast);
+      await refreshProviders(); // what has just been seen of the provider is shown above the conversation
+      if (this.conv) await this.open(this.conv.id).catch(errorToast);
       this.root.dispatchEvent(new CustomEvent("conversations-changed", { bubbles: true }));
     }
+    return taken;
   }
 
   async cancel() {

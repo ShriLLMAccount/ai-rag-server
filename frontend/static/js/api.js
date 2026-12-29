@@ -12,7 +12,10 @@ function describe(status, detail) {
       return loc ? `${loc}: ${d.msg}` : String(d.msg || d);
     }).join("; ");
   }
-  if (detail && detail.message) return detail.message;
+  if (detail && detail.message) {
+    const why = Object.entries(detail.reasons || {}).map(([id, reason]) => `${id}: ${reason}`);
+    return [detail.message, ...why].join(". ");
+  }
   return `Request failed (HTTP ${status})`;
 }
 
@@ -103,6 +106,13 @@ export async function readSSE(resp, onEvent, signal) {
 export async function stream(method, path, body, onEvent, signal) {
   const resp = await api(method, path, body, { raw: true, signal, headers: { Accept: "text/event-stream" } });
   await readSSE(resp, onEvent, signal);
+}
+
+/** A download that the server can refuse: its reason is thrown instead of a file that the browser gives up without a word. */
+export async function fetchFile(path, filename) {
+  const url = URL.createObjectURL(await (await api("GET", path, undefined, { raw: true })).blob());
+  download(url, filename);
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
 export function download(path, filename) {

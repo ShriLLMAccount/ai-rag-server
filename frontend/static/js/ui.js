@@ -36,6 +36,7 @@ export function toast(message, kind = "info", ms = 5000) {
   const box = document.getElementById("toasts");
   const t = h("div", { class: `toast ${kind}` }, message);
   box.append(t);
+  if (box.children.length > 3) box.firstChild.remove();
   setTimeout(() => t.remove(), ms);
 }
 
@@ -50,7 +51,9 @@ export function modal(title, body, actions = []) {
   return new Promise((resolve) => {
     const root = document.getElementById("modal-root");
     const opener = document.activeElement;
+    const gone = () => close(null); // the page behind has changed: Back, or another address
     const close = (v) => {
+      window.removeEventListener("hashchange", gone);
       const inside = overlay.contains(document.activeElement) || document.activeElement === document.body;
       overlay.remove();
       if (inside && opener && opener.isConnected) opener.focus(); // somebody who uses the keyboard goes on where they were
@@ -64,20 +67,32 @@ export function modal(title, body, actions = []) {
       }
       close(a.value !== undefined ? a.value : a.label);
     };
-    // A longer text that was edited is not thrown away by a click beside the dialog or a key.
-    const edited = () => [...overlay.querySelectorAll("textarea")].some((t) => t.value !== before.get(t));
+    // What was typed is not thrown away by a click beside the dialog or a key, if the dialog is there to save it.
+    const typed = new Set(); // what the page itself has filled in is no loss
+    const edited = () => [...typed].some((t) => t.value !== before.get(t));
     const leave = async () => { if (!edited() || (await confirmDialog("Discard your text?", "What you wrote in this dialog is not saved.", "Discard", true))) close(null); };
     let pressed = null; // selecting text can end outside of the dialog: only a click that also began there counts
-    const overlay = h("div", { class: "modal-overlay", onpointerdown: (e) => { pressed = e.target; }, onclick: (e) => { if (e.target === overlay && pressed === overlay) leave(); } },
+    const overlay = h("div", { class: "modal-overlay", onpointerdown: (e) => { pressed = e.target; },
+      onmousedown: (e) => { if (e.target === overlay) e.preventDefault(); }, onclick: (e) => { if (e.target === overlay && pressed === overlay) leave(); } },
       h("div", { class: "modal", role: "dialog", "aria-modal": "true", "aria-label": title },
         h("h2", {}, title),
         h("div", { class: "modal-body" }, body),
         h("div", { class: "modal-actions" },
           ...actions.map((a) => h("button", { class: a.class || "", onclick: (e) => press(a, e.currentTarget) }, a.label)),
           h("button", { onclick: leave }, "Close"))));
-    const before = new Map([...overlay.querySelectorAll("textarea")].map((t) => [t, t.value]));
-    overlay.addEventListener("keydown", (e) => { if (e.key === "Escape") leave(); });
+    const texts = actions.length ? "textarea, input:not([type=checkbox], [type=radio], [type=file], [type=password])" : "textarea";
+    const before = new Map([...overlay.querySelectorAll(texts)].map((t) => [t, t.value]));
+    overlay.addEventListener("input", (e) => { if (before.has(e.target)) typed.add(e.target); });
+    overlay.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") leave();
+      if (e.key !== "Tab") return;
+      // The page behind is covered: the keyboard stays in the dialog.
+      const all = [...overlay.querySelectorAll("a[href], button, input, select, textarea, summary")].filter((x) => !x.disabled && x.getClientRects().length);
+      const end = e.shiftKey ? all[0] : all.at(-1);
+      if (document.activeElement === end) { e.preventDefault(); (e.shiftKey ? all.at(-1) : all[0]).focus(); }
+    });
     root.append(overlay);
+    window.addEventListener("hashchange", gone);
     const focusable = overlay.querySelector("input, textarea, select, button");
     if (focusable) focusable.focus();
   });

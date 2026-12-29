@@ -1,5 +1,7 @@
 # Manually carried batch jobs
 
+> A record of RC3. The present steps are in [../rc8/BATCH_WORKFLOW.md](../rc8/BATCH_WORKFLOW.md).
+
 Use this when you want a notebook (or any machine) to run a model for you **without any connection between it and your
 AIRAG server**. Status: **implemented and tested locally** (real application, real HTTP to a fake inference server and the
 real notebook-side script); **never run in a Kaggle or Colab notebook**.

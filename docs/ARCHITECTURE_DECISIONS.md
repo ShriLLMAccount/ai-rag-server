@@ -179,6 +179,8 @@ missing documents in RRF).
 (`batch_export` provider), one bounded run in a session the operator starts, a result file imported once. Worker mode remains,
 behind an explicit terms flag. **Consequences.** The result cannot be authenticated (a notebook holds no secret): it is
 treated as untrusted model output. Latency is human-in-the-loop by design.
+**RC8:** the rules were read on 2026-12-29. Colab forbids "running distributed computing workers" in sessions free of charge, and no rule of Kaggle that
+permits a worker was found ([rc8/COLAB.md](rc8/COLAB.md), [rc8/KAGGLE_GPU.md](rc8/KAGGLE_GPU.md)). The decision stands.
 
 ## ADR-014 (RC4): the application decides what a grounded answer says; the model only drafts
 

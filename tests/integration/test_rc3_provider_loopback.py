@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 
 from airag.providers.base import ChatRequest, ErrorCode, GenerationParams, ProviderConfig, ProviderError
-from airag.providers.gemini import GeminiProvider
+from airag.providers.gemini import THINKING_ROOM, GeminiProvider
 from airag.providers.ollama import OllamaProvider
 from airag.providers.openai_compatible import OpenAICompatibleProvider
 from airag.providers.registry import validate_provider_config
@@ -162,7 +162,7 @@ def test_app_chat_through_the_gemini_adapter_records_usage(app_ctx: Any) -> None
     assert body["status"] == "complete" and body["content"].startswith("w0 w1")
     use = ctx.providers.usage_today("g")
     assert use["requests"] == 1 and use["prompt_tokens"] == 11 and use["completion_tokens"] == 5
-    assert obs.requests[-1]["body"]["generationConfig"]["maxOutputTokens"] == 32
+    assert obs.requests[-1]["body"]["generationConfig"]["maxOutputTokens"] == 32 + THINKING_ROOM  # RC8: its name says that it may think
 
 
 def test_rate_limit_with_a_short_retry_after_is_retried_once_after_the_wait(app_ctx: Any) -> None:
@@ -187,7 +187,7 @@ def test_rate_limit_with_a_very_long_retry_after_fails_fast_and_says_how_long(ap
         t0 = time.monotonic()
         body = _send(client, _conv(client, "g", "gemini-example-flash"))
         elapsed = time.monotonic() - t0
-    assert body["status"] == "error" and "rate_limited" in body["error"] and "3600" in body["error"]
+    assert body["status"] == "error" and "rate limited" in body["error"] and "3600" in body["error"]
     assert elapsed < 5 and len([r for r in obs.requests if "body" in r]) == 1
 
 

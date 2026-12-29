@@ -20,7 +20,17 @@ from typing import Any
 from ..aio import wait_for
 from ..core.redaction import redact
 from ..db import Database, dumps, loads, new_id, now
-from ..providers.base import ChatRequest, ErrorCode, GenerationParams, Provider, ProviderError, retry_delay
+from ..providers.base import (
+    NOT_REPEATED,
+    ChatRequest,
+    ErrorCode,
+    GenerationParams,
+    Provider,
+    ProviderError,
+    in_words,
+    may_repeat,
+    retry_delay,
+)
 from ..providers.registry import Candidate, ProviderRegistry, RoutingError, RoutingPolicy
 from ..retrieval.chunking import estimate_tokens
 from ..sandbox.service import ExecutionError, ExecutionService
@@ -546,7 +556,7 @@ class Engine:
                 if exc.code == ErrorCode.CANCELLED:
                     self.end(step, "cancelled", error="stopped by the user")
                     raise Interrupted from exc
-                self.end(step, "failed", error=f"{exc.code.value}: {redact(exc.message)[0][:500]}")
+                self.end(step, "failed", error=in_words(exc.code, redact(exc.message)[0][:500]))
                 if use_schema and exc.code == ErrorCode.BAD_REQUEST and _SCHEMA_REFUSED.search(exc.message):
                     p.schema_refused.add(cand.model)  # asked for the same in words instead
                     continue
@@ -555,10 +565,12 @@ class Engine:
                     continue
                 if exc.code == ErrorCode.CONTEXT_LENGTH:
                     raise ContextTooSmall(est, 0, refused=True) from exc
-                # An answer that broke off was already worked on (and perhaps charged). As after a restart, only a local model
-                # is asked again without a decision.
-                again = exc.retryable and not (exc.started_output and p.cfg.locality != "local")
+                # A request that may have been worked on (and perhaps charged) is not sent to a cloud provider again. As after a
+                # restart, only a local model is asked again without a decision once an answer has begun.
+                again = may_repeat(exc, p.cfg.locality)
                 wait = retry_delay(exc) if again else None
+                if exc.retryable and not again:
+                    exc.message += f" ({NOT_REPEATED})"
                 if wait is None or retries <= 0:
                     raise Stop(
                         "rate_limited" if exc.code == ErrorCode.RATE_LIMITED else "provider",
@@ -584,6 +596,9 @@ class Engine:
             )
             if tools and self._swallowed(p, cand.model, text, measured[1], str(info.get("finish_reason") or ""), bool(use_tools)):
                 event(self.db, run["id"], "tools_declared", f"{cand.model} wrote {measured[1]} tokens, but the server delivered no text; the tools are declared to it from now on", role=role)
+                if p.cfg.locality == "cloud":  # the answer that got lost may have been charged; another one is for the user to decide
+                    raise Stop("provider", f"{p.id} worked on the request but delivered no text. It probably read the model's calls as its own; they are declared"
+                               " to it from now on. Continue to ask again: that is one more request", provider_id=p.id)
                 return await self.ask(run, role, messages, answer_tokens=answer_tokens, context=context, schema=schema, tools=tools, temperature=temperature)
             return text, str(info.get("finish_reason") or "stop").lower()
 
@@ -1566,7 +1581,7 @@ class Engine:
             elif ans.truncated:
                 errors = "the answer was cut off"
                 reply = (
-                    f"Your answer was cut off after about {answer} tokens, so nothing of it was used. Change less at once: use EDIT blocks that contain"
+                    f"Your answer was cut off because it is longer than about {answer} tokens, so nothing of it was used. Change less at once: use EDIT blocks that contain"
                     " only the lines to change, and no explanations."
                 )
             else:
@@ -1577,7 +1592,7 @@ class Engine:
                 event(self.db, run["id"], "answer_refused", errors[:600], role=role)
             if bad >= MAX_BAD_ANSWERS:
                 more = (
-                    f" after about {answer} tokens. A model that thinks before it answers needs more: raise the limit 'size of one answer',"
+                    f" after about {answer} tokens, not counting the room that some models get for thinking. A model that thinks before it answers needs more: raise the limit 'size of one answer',"
                     " or switch the thinking off in the provider's configuration"
                 )
                 raise Stop(

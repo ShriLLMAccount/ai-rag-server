@@ -1,7 +1,7 @@
 """Manually carried batch jobs: export an approved job, run it somewhere you start yourself, import the result.
 
 Why this exists: whether Kaggle/Colab permit a notebook to act as a long-lived inference backend (outbound polling) is
-UNVERIFIED (docs/rc3/PROVIDER_POLICY_REVIEW.md). A batch job needs no connection between the notebook and this server:
+UNVERIFIED (docs/rc8/BATCH_WORKFLOW.md). A batch job needs no connection between the notebook and this server:
 the operator carries two small files by hand. Nothing in a job file is a credential.
 
 Trust model (read before changing anything):
@@ -112,7 +112,53 @@ def public_view(r: Any) -> dict[str, Any]:
 
 
 def _clean_text(s: str) -> str:
-    return _CTRL.sub("", s.replace("\r\n", "\n"))
+    # Half a character (a lone surrogate) is valid in JSON but cannot be stored.
+    return _CTRL.sub("", s.replace("\r\n", "\n")).encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
+
+
+_VARIANT = re.compile(r"-(?:instruct|chat|it|gguf|awq|gptq|fp16|bf16|(?:ud-)?i?q[0-9][a-z0-9]*(?:-[a-z0-9]{1,2}){0,2}|latest|free)$")
+
+
+def same_model(asked: str, ran: str) -> bool:
+    """Whether two names plausibly mean the same model. One may lack the organisation, the size of the numbers or the word "instruct"."""
+    def bare(name: str) -> str:
+        n = re.sub(r"\.gguf$", "", name.lower()).rsplit("/", 1)[-1]
+        n = re.sub(r"[^a-z0-9.]+", "-", n).strip("-")
+        while (m := _VARIANT.search(n)) is not None:
+            n = n[:m.start()]
+        return n
+
+    a, b = bare(asked), bare(ran)
+    return bool(a and b) and (a.replace("-", "") == b.replace("-", "") or a.startswith(b + "-") or b.startswith(a + "-"))
+
+
+def content(db: Database, owner_id: str, job_id: str) -> dict[str, Any]:
+    """What the job file says, for the owner to read before it leaves the server."""
+    row = get_job(db, owner_id, job_id)
+    job = loads(row["job_json"], {})
+    msgs = [{"role": str(m.get("role")), "content": m["content"] if isinstance(m.get("content"), str) else dumps(m.get("content"))}
+            for m in job.get("input", {}).get("messages", [])]
+    cited = db.scalar("SELECT citations_json FROM messages WHERE id = ?", (row["message_id"],))
+    return {**public_view(row), "messages": msgs, "params": job.get("model", {}).get("params", {}), "file_bytes": len(row["job_json"].encode()),
+            "characters": sum(len(m["content"]) for m in msgs), "current_classification": current_classification(db, row),
+            "sources": sorted({str(c.get("path")) for c in loads(cited, []) or [] if c.get("path")})}
+
+
+def cancel(db: Database, owner_id: str, job_id: str) -> dict[str, Any]:
+    """Withdraw a job: its file can no longer be downloaded, and a result for it is refused."""
+    get_job(db, owner_id, job_id)
+    if db.scalar("SELECT 1 FROM agent_steps WHERE subject_id = ? AND status = 'waiting'", (job_id,)):
+        raise BatchError("this job belongs to a run of the coding agent; cancel the run, or let another model continue it", 409)
+    with db.tx() as c:
+        cur = c.execute("UPDATE batch_jobs SET status = 'cancelled' WHERE id = ? AND owner_id = ? AND status = 'exported'", (job_id, owner_id))
+        row = c.execute("SELECT * FROM batch_jobs WHERE id = ?", (job_id,)).fetchone()
+        if cur.rowcount != 1:
+            raise BatchError(f"this job is {row['status']} and cannot be cancelled", 409)
+        # There is nothing left to check: its report says so instead of waiting for a result.
+        c.execute("UPDATE messages SET status = 'cancelled', content = ?, updated_at = ?, grounding_json = CASE WHEN json_valid(grounding_json)"
+                  " THEN json_set(grounding_json, '$.outcome', 'not_checked') ELSE grounding_json END WHERE id = ?",
+                  ("The notebook job for this answer was cancelled.", now(), row["message_id"]))
+    return public_view(row)
 
 
 def validate_result(raw: bytes, job_row: Any) -> dict[str, Any]:
@@ -121,7 +167,7 @@ def validate_result(raw: bytes, job_row: Any) -> dict[str, Any]:
         raise BatchError(f"result file is larger than {MAX_RESULT_BYTES // 1024} KB", 413)
     try:
         res = json.loads(raw)
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         raise BatchError("result file is not valid JSON") from exc
     if not isinstance(res, dict) or res.get("format") != RESULT_FORMAT:
         raise BatchError(f"unsupported result format (expected {RESULT_FORMAT})")
@@ -131,7 +177,7 @@ def validate_result(raw: bytes, job_row: Any) -> dict[str, Any]:
     if res.get("input_digest") != job_row["input_digest"]:
         raise BatchError("the result was produced for different input than this job (digest mismatch)", 409)
     nonce = res.get("nonce")
-    if not isinstance(nonce, str) or not hmac.compare_digest(nonce, job["result_nonce"]):
+    if not isinstance(nonce, str) or not hmac.compare_digest(nonce.encode("utf-8", "replace"), job["result_nonce"].encode()):
         raise BatchError("the result does not carry this job's nonce", 409)
     out = res.get("output")
     if not isinstance(out, dict) or not isinstance(out.get("text"), str):
@@ -141,7 +187,7 @@ def validate_result(raw: bytes, job_row: Any) -> dict[str, Any]:
         raise BatchError("the result is empty")
     if len(text) > MAX_OUTPUT_CHARS:
         raise BatchError(f"output is longer than {MAX_OUTPUT_CHARS} characters", 413)
-    finish = str(out.get("finish_reason", "stop"))[:32]
+    finish = _clean_text(str(out.get("finish_reason") or "stop")).lower()[:32]
     usage = clean_usage(res.get("usage"))
     # The digest covers the objects exactly as the notebook wrote them (before any cleaning on our side).
     expect = result_digest(job_row["id"], job_row["input_digest"], nonce, out,
@@ -149,8 +195,10 @@ def validate_result(raw: bytes, job_row: Any) -> dict[str, Any]:
     if res.get("result_digest") != expect:
         raise BatchError("the result file is corrupted or was edited (digest mismatch)", 409)
     worker = res.get("worker") if isinstance(res.get("worker"), dict) else {}
-    worker_info = {str(k)[:40]: str(v)[:80] for k, v in list(worker.items())[:8]}
-    return {"text": text, "finish_reason": finish, "usage": usage, "worker": worker_info, "digest": expect}
+    worker_info = {_clean_text(str(k))[:40]: _clean_text(str(v))[:80] for k, v in list(worker.items())[:8]}
+    # Written since 0.1.0rc8; older notebooks only know the name under which their server offered the model.
+    ran = _clean_text(out["model"])[:200].strip() if isinstance(out.get("model"), str) else ""
+    return {"text": text, "finish_reason": finish, "usage": usage, "worker": worker_info, "digest": expect, "model": ran}
 
 
 def import_result(db: Database, owner_id: str, job_id: str, raw: bytes) -> dict[str, Any]:
@@ -167,12 +215,16 @@ def import_result(db: Database, owner_id: str, job_id: str, raw: bytes) -> dict[
                  (row["message_id"],))
     if msg is None or msg["conversation_id"] != row["conversation_id"]:
         raise BatchError("the message this job was exported for no longer exists", 409)
-    fields = validate_result(raw, row)
+    try:
+        fields = validate_result(raw, row)
+    except RecursionError as exc:  # its digest is made from the parsed object, which needs more depth than reading it
+        raise BatchError("result file is not valid JSON") from exc
     # The answer gets the same check as one that was generated directly; a strict one shows confirmed statements only.
     # (After a crash during the export only the routing says which mode that is.)
     pending = {**(loads(msg["routing_json"], {}).get("grounding") or {}), **(loads(msg["grounding_json"], None) or {})}
     question = db.scalar("SELECT content FROM messages WHERE conversation_id = ? AND role = 'user' AND created_at <= ?"
                          " ORDER BY created_at DESC, rowid DESC LIMIT 1", (msg["conversation_id"], msg["created_at"]), "")
+    other = bool(fields["model"]) and not same_model(row["model"], fields["model"])
     text, report = ground(pending.get("mode") or GENERAL, question, fields["text"], loads(msg["citations_json"], []),
                           earlier=pending.get("earlier") or "")
     with db.tx() as c:
@@ -189,9 +241,10 @@ def import_result(db: Database, owner_id: str, job_id: str, raw: bytes) -> dict[
             routing = {}
         routing["finish_reason"] = fields["finish_reason"]  # "length": the interface says that the answer was cut off
         routing["imported_batch"] = {"job_id": job_id, "worker": fields["worker"], "result_digest": fields["digest"],
+                                     "model": fields["model"], "other_model": other,
                                      "note": "imported from a manually run notebook; treated as untrusted model output"}
         c.execute("UPDATE messages SET content = ?, status = 'complete', error = NULL, usage_json = ?,"
                   " routing_json = ?, grounding_json = ?, updated_at = ? WHERE id = ?",
                   (text, dumps(fields["usage"]), dumps(routing), dumps(report), now(), row["message_id"]))
     return {"job_id": job_id, "message_id": row["message_id"], "chars": len(fields["text"]), "grounding": report,
-            "finish_reason": fields["finish_reason"], "usage": fields["usage"]}
+            "finish_reason": fields["finish_reason"], "usage": fields["usage"], "model": fields["model"], "other_model": other}

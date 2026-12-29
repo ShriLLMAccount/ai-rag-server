@@ -8,19 +8,18 @@ import re
 import shutil
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from .. import privacy
+from .. import privacy, sample
 from ..auth.service import User
 from ..core.audit import audit
 from ..core.chat import ChatError, SendOptions
 from ..core.files import FileStore, UploadError
 from ..db import dumps, loads, new_id, now
 from ..grounding.modes import MODES, STRICT
-from ..providers.base import ProviderError
-from ..retrieval.embeddings import EmbeddingConsistencyError
+from ..retrieval.service import ConsentError
 from .deps import current_user, get_ctx, owned_project
 
 router = APIRouter(prefix="/api", tags=["chat"])
@@ -101,6 +100,25 @@ def create_project(body: ProjectBody, request: Request, user: User = Depends(cur
         ctx.workspace.ensure(pid)
     audit(ctx.db, user.id, "project_created", "project", pid)
     return get_project(pid, request, user)
+
+
+@router.post("/projects/sample")
+def create_sample_project(request: Request, user: User = Depends(current_user)) -> dict:
+    """A small invented project for trying things out, and questions about it whose answers are known."""
+    ctx = get_ctx(request)
+    p = create_project(ProjectBody(name=sample.NAME, classification="public"), request, user)
+    for path, text in sample.files().items():
+        ctx.workspace.write(p["id"], path, text)
+    p["settings"] = {**p["settings"], "sample": True}  # so that its questions can be shown again
+    ctx.db.execute("UPDATE projects SET settings_json = ? WHERE id = ?", (dumps(p["settings"]), p["id"]))
+    return {**p, **sample_project(user)}
+
+
+@router.get("/projects/sample")
+def sample_project(user: User = Depends(current_user)) -> dict:
+    """What can be asked about the sample project."""
+    q = sample.questions()
+    return {"questions": [x["ask"] for x in q["questions"]], "agent_request": q["agent"]["request"], "test_command": " ".join(q["agent"]["test"])}
 
 
 @router.get("/projects/{project_id}")
@@ -523,20 +541,35 @@ class SearchBody(BaseModel):
 
 
 @router.post("/projects/{project_id}/index")
-async def index_project(project_id: str, request: Request, force: bool = False,
-                        user: User = Depends(current_user)) -> dict:
+async def index_project(project_id: str, request: Request, force: bool = False, retry_refused: bool = False,
+                        agree: str = Query(default="", max_length=64), user: User = Depends(current_user)) -> dict:
+    """``agree``: the value of ``embedding.consent`` that the caller has shown to the owner. It allows the text of this project to
+    be sent to that embedding model at that address. Without it, documents are indexed for keyword search only.
+
+    ``force``: build everything again. ``retry_refused``: try the documents again that the embedding model did not take.
+
+    A failing embedder does not fail the run: ``embedding.error`` says what happened, and the next run goes on from there."""
     ctx = get_ctx(request)
     owned_project(ctx, user.id, project_id)
-    try:
-        if force:
-            return await ctx.retrieval.reindex(project_id)
-        return await ctx.retrieval.index_project(project_id)
-    except (ProviderError, EmbeddingConsistencyError) as exc:
-        # The embedding backend failed or answered with vectors that must not be stored. Say so plainly; keyword
-        # search over what is already indexed keeps working and a repeated index run resumes where this one stopped.
-        msg = exc.message if isinstance(exc, ProviderError) else str(exc)
-        raise HTTPException(status_code=502, detail={"message": f"indexing stopped: {msg[:300]}",
-                                                     "resumable": True}) from exc
+    if agree:
+        try:
+            ctx.retrieval.agree(project_id, agree)
+        except ConsentError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        st = ctx.retrieval.embedding_status(project_id, rebuild=force)
+        audit(ctx.db, user.id, "embedding_agreed", "project", project_id, provider=st.get("provider"), host=st.get("host"),
+              model=st.get("model"), documents=st["waiting"], characters=st["waiting_characters"])
+    return await (ctx.retrieval.reindex(project_id) if force else ctx.retrieval.index_project(project_id, retry_refused=retry_refused))
+
+
+@router.delete("/projects/{project_id}/index/consent")
+def withdraw_consent(project_id: str, request: Request, user: User = Depends(current_user)) -> dict:
+    """From now on nothing of this project is sent to the embedding model. What was sent before cannot be called back."""
+    ctx = get_ctx(request)
+    owned_project(ctx, user.id, project_id)
+    ctx.retrieval.withdraw(project_id)
+    audit(ctx.db, user.id, "embedding_withdrawn", "project", project_id)
+    return ctx.retrieval.embedding_status(project_id)
 
 
 @router.get("/projects/{project_id}/index")

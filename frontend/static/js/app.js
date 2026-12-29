@@ -21,7 +21,7 @@ async function loadSession() {
     setCsrf(me.csrf_token);
     return true;
   } catch {
-    state.user = null;
+    state.user = null; state.providers = [];
     return false;
   }
 }
@@ -63,17 +63,23 @@ function loginView(configured) {
   user.focus();
 }
 
+const DOTS = { verified: "up", reachable: "reachable", rate_limited: "wait", quota: "wait", offline: "down", auth_failed: "down", no_credential: "down",
+  charged: "down", unusable: "down" };
+const MOST_DOTS = 12;
+
 export async function refreshProviders() {
   try {
     state.providers = await get("/api/providers");
-  } catch { state.providers = []; }
+  } catch { /* what was known before is better than an empty choice */ }
   const ind = document.getElementById("provider-indicator");
   clear(ind);
-  for (const p of state.providers.filter((x) => x.enabled)) {
-    const a = p.availability || {};
-    const cls = a.circuit_open ? "down" : a.healthy === true ? "up" : a.healthy === false ? "down" : "unknown";
-    ind.append(h("span", { class: `dot ${cls}`, title: `${p.display_name}: ${cls}${a.last_error ? " — " + a.last_error : ""}` }));
+  const on = state.providers.filter((x) => x.enabled), more = on.length - MOST_DOTS;
+  for (const p of on.slice(0, MOST_DOTS)) {
+    const s = p.status || { state: "unknown", label: "Not checked yet" };
+    const text = `${p.display_name}: ${s.label}`;
+    ind.append(h("span", { class: `dot ${DOTS[s.state] || "unknown"}`, role: "img", "aria-label": text, title: text }));
   }
+  if (more > 0) ind.append(h("span", { class: "muted small" }, `+${more}`));
   return state.providers;
 }
 
@@ -175,12 +181,12 @@ function init() {
   window.addEventListener("airag:unauthorized", async () => {
     if (reentering || !state.user) return;
     reentering = true;
-    state.user = null;
+    state.user = null; state.providers = [];
     try { await enter(); } finally { reentering = false; }
   });
   document.getElementById("btn-logout").addEventListener("click", async () => {
     try { await post("/api/auth/logout"); } catch { /* ignore */ }
-    state.user = null;
+    state.user = null; state.providers = [];
     location.hash = "";
     enter();
   });

@@ -1,11 +1,11 @@
 # Project status
 
-**Status: Experimental release candidate with a coding agent — small real local models (llama.cpp) and a real embedding
-model have run through the application and were measured; no external provider, accelerator session or physical deployment
+**Status: Experimental release candidate with a coding agent — small real local models (llama.cpp, Ollama) and real embedding
+models have run through the application and were measured; no external provider, accelerator session or physical deployment
 has been validated; no independent review.**
 
-Version `0.1.0rc7` (built on `0.1.0rc6`, commit `8ec0a6c`; before that `0.1.0rc5`, `fc962ef`; `0.1.0rc4`, `fc3209a`, `0.1.0rc3`, `ca37008`, `0.1.0rc2`, `ab501f8`, and `0.1.0rc1`, `821916d`;
-see [rc7/RC7_READINESS_REPORT.md](rc7/RC7_READINESS_REPORT.md), [rc6/RC6_READINESS_REPORT.md](rc6/RC6_READINESS_REPORT.md), [rc5/RC5_READINESS_REPORT.md](rc5/RC5_READINESS_REPORT.md), [rc4/RC4_READINESS_REPORT.md](rc4/RC4_READINESS_REPORT.md), [rc3/RC3_READINESS_REPORT.md](rc3/RC3_READINESS_REPORT.md) and
+Version `0.1.0rc8` (built on `0.1.0rc7`, commit `7f52600`; before that `0.1.0rc6`, `8ec0a6c`; `0.1.0rc5`, `fc962ef`; `0.1.0rc4`, `fc3209a`, `0.1.0rc3`, `ca37008`, `0.1.0rc2`, `ab501f8`, and `0.1.0rc1`, `821916d`;
+see [rc8/RC8_READINESS_REPORT.md](rc8/RC8_READINESS_REPORT.md), [rc7/RC7_READINESS_REPORT.md](rc7/RC7_READINESS_REPORT.md), [rc6/RC6_READINESS_REPORT.md](rc6/RC6_READINESS_REPORT.md), [rc5/RC5_READINESS_REPORT.md](rc5/RC5_READINESS_REPORT.md), [rc4/RC4_READINESS_REPORT.md](rc4/RC4_READINESS_REPORT.md), [rc3/RC3_READINESS_REPORT.md](rc3/RC3_READINESS_REPORT.md) and
 [audit/RC2_READINESS_REPORT.md](audit/RC2_READINESS_REPORT.md)). Not production-ready. Built with substantial AI assistance; nothing here has had an
 independent (external) security review. See [KNOWN_ISSUES.md](KNOWN_ISSUES.md) before using it.
 
@@ -47,12 +47,15 @@ Every "tested" claim below refers to runs recorded in [TEST_RESULTS.md](TEST_RES
 | Terminal | Command runner in the sandbox only. **No interactive or host terminal** (by design) | Containerized | — |
 | Git: init/clone (https allowlist)/branch/commit/diff/push guards/PR draft | Yes | Integration, security (hostile repo config, hooks) | Real GitHub push (never performed) |
 | Provider registry: discovery, health, capabilities, concurrency, timeouts, bounded retries, usage/quota | Yes | Integration (simulated, fake HTTP, mocked transport) | Real providers |
-| OpenAI-compatible adapter (llama.cpp, Ollama `/v1`, vLLM, LM Studio, OpenRouter, Gemini compatibility, OpenAI) | Yes | Mocked + loopback; **llama.cpp: real server + real model** (RC3) | Live-unverified for every server except llama.cpp |
-| Native Gemini and Ollama adapters; capability report; `Retry-After`; staged diagnostics (UI, API, CLI, operator script) | Yes (RC3) | Fixtures (documentation-derived) + loopback fakes + tests; opt-in live tests | **Never contacted** (no credentials / binary) |
-| Manual batch jobs (`batch_export` provider, job/result files, import-once) | Yes (RC3) | Real app + real notebook script + fake inference server | Never run in a notebook |
+| OpenAI-compatible adapter (llama.cpp, Ollama `/v1`, vLLM, LM Studio, OpenRouter, Gemini compatibility, OpenAI) | Yes | Mocked + loopback; **llama.cpp: real server + real models** (RC3, RC8) | Live-unverified for every server except llama.cpp and Ollama |
+| Native Gemini and Ollama adapters; capability report; `Retry-After`; staged diagnostics (UI, API, CLI, operator script) | Yes (RC3, RC8) | Fixtures (documentation-derived) + loopback fakes + tests; **Ollama: real server + real models** (RC8); compared with Google's documentation | Gemini **never asked** (no key) |
+| Providers in the browser: set up, test, state of each level of proof, change without losing a conversation; embedding model chosen and exchanged there, consent before text of a project leaves the computer | Yes (RC8) | Integration, browser (desktop, two phone sizes) | Screen readers |
+| `free_only`: price list before every request, stop after a reported cost, no paid fallback | Yes (RC8) | Mocked; rules compared with OpenRouter's documentation and its real list of models | No model there was **ever asked** (no key) |
+| `airag try`: ten questions about an invented project through the whole application, with a report | Yes (RC8) | Integration; **real local models** ([rc8/LOCAL_INFERENCE.md](rc8/LOCAL_INFERENCE.md)) | Larger models |
+| Manual batch jobs (`batch_export` provider, job/result files, import-once, preview, cancel) | Yes (RC3, RC8) | Real app + real notebook script + fake server; **the same with a real local model** (RC8) | Never run in a notebook |
 | Privacy classifications (`public`, `private`, `sensitive`, `local_only`) and routing policies | Yes | Unit/integration | — |
 | Distributed worker protocol (enrollment, leases, fencing, idempotent appends, reaping, revocation) | Yes | Integration, loopback E2E with real worker client + fake inference server | Real notebooks over the internet |
-| Kaggle GPU / Kaggle TPU / Colab notebooks | Hardware detection, memory pre-flight, one pinned model, smoke test, bounded run; `MODE = "batch"` default (RC3) | Hardware-independent cells **executed** with simulated hardware; KV formula verified against a real llama.cpp run | **Never run on Kaggle or Colab**; no GPU/TPU; policies unread; TPU notebook experimental |
+| Kaggle GPU / Kaggle TPU / Colab notebooks | Hardware detection, memory pre-flight, one pinned model, smoke test, bounded run; `MODE = "batch"` default (RC3) | Hardware-independent cells **executed** with simulated hardware; KV formula verified against a real llama.cpp run; **whole Colab notebook run on a computer without a GPU** (RC8) | **Never run on Kaggle or Colab**; no GPU/TPU; TPU notebook experimental |
 | Local inference box (future laptop) | Configuration only | Example config validated | Hardware-dependent |
 | Multi-model review orchestration (roles, independent reviews, cross-review, synthesis, budgets, checkpoints, cancel/resume, handoff records, reports) | Yes | Integration (simulated providers) | Review quality with real models |
 | Backups of one point in time, verify, restore that survives a kill, hold after a restore, retention | Yes (RC7) | Unit/integration (kills, full disk, damaged and foreign archives), containerized drill over three machines ([rc7/MIGRATION_TEST_REPORT.md](rc7/MIGRATION_TEST_REPORT.md)) | Target host, power cut |

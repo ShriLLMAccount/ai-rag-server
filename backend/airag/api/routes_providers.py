@@ -5,41 +5,36 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from .. import privacy
 from ..auth.service import User
 from ..config import ConfigError, resolve_secret
+from ..core import resources
 from ..core.audit import audit
 from ..providers.base import ProviderConfig
-from ..providers.diagnostics import diagnose, summarize
-from ..providers.registry import NETWORK_KINDS
+from ..providers.diagnostics import diagnose, remember, summarize
+from ..providers.registry import CONFIG_KEYS, NETWORK_KINDS
 from .deps import admin_user, current_user, get_ctx
 
 router = APIRouter(prefix="/api", tags=["providers"])
 
-_SAFE_CONFIG_KEYS = {
-    "models", "default_model", "timeout_s", "connect_timeout_s", "max_concurrency", "max_retries", "api_key_ref",
-    "preset", "native_tags", "capabilities", "daily_request_limit", "queue_timeout_s", "job_deadline_s",
-    "max_attempts", "extra_headers", "stream_usage", "trust_env_proxy", "token_delay_ms", "mode", "fail",
-    "fail_after_tokens", "fail_code", "max_context", "notes", "free_only", "num_ctx", "keep_alive",
-    "embedding_task_type", "embedding_dimensions", "export_ttl_hours",
-}
+def key_status(cfg: ProviderConfig) -> str:
+    """Whether the referenced variable or file has a value for the server process. The value itself is never returned."""
+    ref = str(cfg.config.get("api_key_ref") or "")
+    try:
+        return "none" if not ref else ("set" if resolve_secret(ref) else "missing")
+    except ConfigError:
+        return "invalid"
 
 
 def _public_cfg(cfg: ProviderConfig) -> dict[str, Any]:
-    c = {k: v for k, v in cfg.config.items() if k in _SAFE_CONFIG_KEYS}
-    ref = str(cfg.config.get("api_key_ref") or "")
-    try:
-        key_status = "none" if not ref else ("set" if resolve_secret(ref) else "missing")
-    except ConfigError:
-        key_status = "invalid"
+    c = {k: v for k, v in cfg.config.items() if k in CONFIG_KEYS}
     return {
         "id": cfg.id, "kind": cfg.kind, "display_name": cfg.display_name, "locality": cfg.locality,
         "base_url": cfg.base_url, "approved_classifications": cfg.approved_classifications, "enabled": cfg.enabled,
         "priority": cfg.priority, "managed_by": cfg.managed_by, "config": c,
-        # Whether the referenced variable/file resolves for the server process. The secret itself is never returned.
-        "key_status": key_status,
+        "key_status": key_status(cfg),
     }
 
 
@@ -50,10 +45,10 @@ async def list_providers(request: Request, user: User = Depends(current_user)) -
     for cfg in ctx.providers.list_configs():
         d = _public_cfg(cfg)
         a = ctx.providers.avail(cfg.id)
-        d["availability"] = a.to_dict()
+        d["availability"], d["notice"] = a.to_dict(), ctx.providers.moved(cfg.id)
         p = ctx.providers.get(cfg.id) if cfg.enabled else None
         d["capabilities"] = p.capabilities().to_dict() if p else None
-        d["capability_report"] = p.capabilities().report() if p else None
+        d |= ctx.providers.describe(cfg, d["key_status"])
         d["models"] = [m.to_dict() for m in (await p.list_models())] if p and cfg.kind not in NETWORK_KINDS \
             else (a.models or [m for m in cfg.models])
         d["usage_today"] = ctx.providers.usage_today(cfg.id)
@@ -63,7 +58,15 @@ async def list_providers(request: Request, user: User = Depends(current_user)) -
     return out
 
 
+@router.get("/providers/setup")
+def provider_setup(user: User = Depends(admin_user)) -> dict[str, Any]:
+    """What the form for a new provider has to know about this installation."""
+    return {"container": resources.in_container()}
+
+
 class ProviderBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")  # ``free_only`` beside ``config`` instead of in it must not be overlooked
+
     id: str = Field(min_length=1, max_length=64)
     kind: str
     display_name: str = Field(min_length=1, max_length=120)
@@ -73,6 +76,7 @@ class ProviderBody(BaseModel):
     enabled: bool = True
     priority: int = 100
     config: dict[str, Any] = Field(default_factory=dict)
+    create: bool = False  # refuse to replace one that exists
 
 
 @router.put("/providers/{provider_id}")
@@ -80,7 +84,7 @@ def upsert_provider(provider_id: str, body: ProviderBody, request: Request, user
     ctx = get_ctx(request)
     if body.id != provider_id:
         raise HTTPException(status_code=400, detail="id mismatch")
-    unknown = set(body.config) - _SAFE_CONFIG_KEYS
+    unknown = set(body.config) - CONFIG_KEYS
     if unknown:
         raise HTTPException(status_code=400, detail=f"unknown config keys: {sorted(unknown)}")
     existing = ctx.providers.get_config(provider_id)
@@ -89,10 +93,14 @@ def upsert_provider(provider_id: str, body: ProviderBody, request: Request, user
     cfg = ProviderConfig(id=body.id, kind=body.kind, display_name=body.display_name, locality=body.locality,
                          base_url=body.base_url, approved_classifications=body.approved_classifications,
                          enabled=body.enabled, priority=body.priority, config=body.config, managed_by="ui")
+    if body.create and existing is not None:
+        raise HTTPException(status_code=409, detail=f"there already is a provider with the ID {provider_id!r}: {existing.display_name}")
     try:
         cfg = ctx.providers.upsert(cfg)
     except (ValueError, privacy.ClassificationError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    ctx.providers.forgive(cfg.id)
+    ctx.retrieval.settle_consent()  # another address is another place for the text of the projects
     audit(ctx.db, user.id, "provider_upserted", "provider", cfg.id, approved=cfg.approved_classifications,
           locality=cfg.locality, enabled=cfg.enabled)
     return _public_cfg(cfg)
@@ -103,12 +111,14 @@ def delete_provider(provider_id: str, request: Request, user: User = Depends(adm
     ctx = get_ctx(request)
     if not ctx.providers.delete(provider_id):
         raise HTTPException(status_code=404, detail="provider not found")
+    ctx.retrieval.settle_consent()
     audit(ctx.db, user.id, "provider_deleted", "provider", provider_id)
     return {"ok": True}
 
 
 class DiagnoseBody(BaseModel):
     generate: bool = False
+    extended: bool = False  # with ``generate``: structured output, tool calls, image input and cancellation as well
     model: str | None = Field(default=None, max_length=200)
     embed_model: str | None = Field(default=None, max_length=200)
 
@@ -118,8 +128,8 @@ async def diagnose_provider(provider_id: str, request: Request, body: DiagnoseBo
                             user: User = Depends(admin_user)) -> dict:
     """Staged diagnostics (network, auth, discovery, availability, generation, streaming, usage, embeddings).
 
-    Without ``generate`` only discovery-level requests are made. With it, one tiny **synthetic** prompt (never user
-    data) is sent, which may count against a cloud provider's quota; the call is audited. Admin only.
+    Without ``generate`` and ``embed_model`` only discovery-level requests are made. With them, tiny **synthetic** texts (never user
+    data) are sent, which may count against a cloud provider's quota; the call is audited. Admin only.
     """
     body = body or DiagnoseBody()
     ctx = get_ctx(request)
@@ -130,11 +140,17 @@ async def diagnose_provider(provider_id: str, request: Request, body: DiagnoseBo
         raise HTTPException(status_code=409, detail="provider is disabled")
     provider = ctx.providers.get(provider_id)
     if provider is None:
-        raise HTTPException(status_code=404, detail="provider not found")
-    steps = await diagnose(provider, model=body.model, generate=body.generate, embed_model=body.embed_model)
-    audit(ctx.db, user.id, "provider_diagnosed", "provider", provider_id, generate=body.generate)
+        raise HTTPException(status_code=409, detail=f"the settings of this provider cannot be used: {ctx.providers.unusable.get(provider_id, 'unknown reason')}")
+    if provider.charged and (body.generate or body.embed_model):
+        raise HTTPException(status_code=409, detail=f"nothing is sent: {provider.charged}. Look at your account there, then save the provider again")
+    if provider.deferred and body.generate:  # it would create a job file that nobody asked for
+        raise HTTPException(status_code=409, detail="this provider makes no requests: prepare a job in a conversation and import its result")
+    steps = await diagnose(provider, model=body.model, generate=body.generate, extended=body.extended, embed_model=body.embed_model)
+    remember(ctx.providers.checks, provider, steps, embed_model=body.embed_model)
+    ctx.providers.seen(provider_id, steps)
+    audit(ctx.db, user.id, "provider_diagnosed", "provider", provider_id, generate=body.generate, extended=body.extended, embedding=bool(body.embed_model))
     return {"provider_id": provider_id, "steps": [s.to_dict() for s in steps], "summary": summarize(steps),
-            "capability_report": provider.capabilities().report()}
+            **ctx.providers.describe(cfg, key_status(cfg), body.model or "")}
 
 
 @router.post("/providers/{provider_id}/health")

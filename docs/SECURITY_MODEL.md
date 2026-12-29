@@ -162,7 +162,10 @@ are internal to the AI-assisted process; no independent external review has been
   fallback remains explicit, ordered and per-classification.
 * **Embeddings:** the vector key covers the full embedder profile; dimension/finite-value checks refuse incompatible
   vectors; a partial index is never searched; embedding is skipped (and recorded as skipped) for classifications the embedder
-  is not approved for, evaluated live. An embedding failure during indexing is a resumable 502, not a silent partial index.
+  is not approved for, evaluated live before every request, also in the middle of a long document. Text of a project goes to an
+  embedder outside this computer only after its owner agreed to that model at that address; the consent ends with every change of
+  either and can be withdrawn. An embedding failure leaves the documents searchable by keyword, says what is missing, and the next
+  index run goes on from there.
 * **Diagnostics endpoint** (`POST /api/providers/{id}/diagnose`, admin only, audited): sends a fixed synthetic prompt only when
   asked; reports contain no credentials; the admin list shows only whether the key variable is set.
 * **Batch jobs:** jobs can only be produced through a `batch_export` provider (locality fixed to `worker_pool`) approved for

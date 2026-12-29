@@ -2,21 +2,22 @@
 """Operator-run, staged validation of one inference provider (no application server or database needed).
 
 Use this to find out whether a provider *really works* before you register it, and to close the gaps the project
-could not close itself (no live Gemini/OpenRouter/Ollama/Kaggle request has ever been made by the project).
+could not close itself (no live Gemini, OpenRouter, Kaggle or Colab request has ever been made by the project).
 
 It reports separate verdicts for network reachability, authentication, model discovery, model availability, actual
-generation, streaming, usage reporting and embeddings. "The server answered" is never reported as "inference works".
+generation, streaming, usage reporting, embeddings and, with ``--extended``, structured output, tool calls, image input and
+cancellation. "The server answered" is never reported as "inference works".
 
-Safe by default: without ``--generate`` only discovery-level GET requests are made. With ``--generate`` one tiny
-synthetic prompt (about 16 output tokens) is sent - on a cloud provider that may count against a quota. No user
-data, document or conversation is ever sent. The API key is read from an environment variable you name and is never
+Safe by default: without ``--generate`` and ``--embed-model`` only discovery-level GET requests are made. With ``--generate`` one tiny
+synthetic prompt is sent (the answer may have up to 1000 tokens, because some models think first; Gemini models that think get 8192 more for it), with ``--embed-model`` two invented
+sentences - on a cloud provider that may count against a quota. No user data, document or conversation is ever sent. The API key is read from an environment variable you name and is never
 printed or put in a URL.
 
 Examples::
 
     # local llama.cpp
     python scripts/validate_provider.py --kind openai_compatible --locality local \\
-        --base-url http://127.0.0.1:8080/v1 --model my-alias --generate
+        --base-url http://127.0.0.1:9931/v1 --model my-alias --generate
 
     # Ollama (native API), checking embeddings too
     python scripts/validate_provider.py --kind ollama --locality local --base-url http://127.0.0.1:11434 \\
@@ -31,8 +32,8 @@ Examples::
         --base-url https://openrouter.ai/api/v1 --api-key-env OPENROUTER_API_KEY --free-only \\
         --model <a :free model id> --generate
 
-Exit status: 0 = every requested stage passed (and, with --generate, inference was verified); 1 = a stage failed;
-2 = bad usage.
+Exit status: 0 = every stage of the connection passed and, with --generate, inference was verified; 1 = one failed; 2 = bad usage.
+What ``--extended`` finds a model unable to do does not change it.
 """
 
 from __future__ import annotations
@@ -61,6 +62,8 @@ async def _run(args: argparse.Namespace) -> int:
         config["api_key_ref"] = f"env:{args.api_key_env}"
     if args.free_only:
         config["free_only"] = True
+        if "openrouter.ai" in args.base_url:
+            config["preset"] = "openrouter"
     if args.model:
         config["models"] = [{"id": args.model}]
     if args.vision:
@@ -76,7 +79,7 @@ async def _run(args: argparse.Namespace) -> int:
     registry = ProviderRegistry.__new__(ProviderRegistry)
     provider = ProviderRegistry._build(registry, cfg)
     try:
-        steps = await diagnose(provider, model=args.model, generate=args.generate, embed_model=args.embed_model,
+        steps = await diagnose(provider, model=args.model, generate=args.generate, extended=args.extended, embed_model=args.embed_model,
                                timeout_s=args.timeout)
     finally:
         await provider.aclose()
@@ -97,13 +100,18 @@ def main() -> int:
     ap.add_argument("--base-url", default="", help="default depends on --kind (Gemini and Ollama have defaults)")
     ap.add_argument("--api-key-env", default="", help="NAME of the environment variable holding the key")
     ap.add_argument("--model", default="", help="model id to test")
-    ap.add_argument("--embed-model", default="", help="embedding model id (needs --generate)")
+    ap.add_argument("--embed-model", default="", help="embedding model id: sends two invented sentences to it")
     ap.add_argument("--generate", action="store_true", help="send one tiny synthetic prompt (may use quota)")
+    ap.add_argument("--extended", action="store_true", help="with --generate: also try structured output, tool calls, image input and"
+                    " cancellation (four more small requests)")
     ap.add_argument("--free-only", action="store_true", help="refuse any model not known to be free (OpenRouter)")
     ap.add_argument("--vision", action="store_true", help="declare image input (only affects capability reporting)")
     ap.add_argument("--timeout", type=float, default=60.0)
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args()
+    if args.generate and not args.model and args.locality != "local":
+        print("error: name the --model to ask. The script does not pick one of a provider's list, because it could cost money", file=sys.stderr)
+        return 2
     if args.kind == "openai_compatible" and not args.base_url:
         print("error: --base-url is required for openai_compatible", file=sys.stderr)
         return 2

@@ -577,3 +577,20 @@ with RC6 and three long runs of five hours each. The curves of the first two sho
 **Limits:** no physical machine, no real power cut, no outside provider, no real data: [rc7/KNOWN_LIMITATIONS.md](rc7/KNOWN_LIMITATIONS.md).
 
 **Next action:** the owner decides about the pull request, then a trial on the laptop.
+
+## RC8 (2026-12-28 and 29) — providers, local models, notebooks
+
+Branch `claude/funny-knuth-efkleq`, from RC7 commit `7f52600`. The detailed log is [rc8/WORK_LOG.md](rc8/WORK_LOG.md); it is not repeated here.
+
+**Objective:** a person can connect a model, know what is proven about it, ask documents, change the provider without losing a conversation, and know what
+leaves the computer, without editing files.
+
+**Changes:** providers and embedding models in the browser; honest states instead of "healthy"; `airag try` and a sample project; costs, consent and repeating under
+control; jobs for notebooks that are carried by hand; many corrections in the adapters. Database schema 9.
+
+**Validation:** real small models with llama.cpp and Ollama, prepared servers for everything else, a comparison with the vendors' documentation, a notebook run on a computer without a GPU, internal reviews with
+fresh contexts: [rc8/INTEGRATION_TEST_REPORT.md](rc8/INTEGRATION_TEST_REPORT.md).
+
+**Limits:** no key was used and no model of Gemini or OpenRouter asked, nothing ran on Kaggle or Colab, no GPU or TPU was used: [rc8/KNOWN_LIMITATIONS.md](rc8/KNOWN_LIMITATIONS.md).
+
+**Next action:** the owner's checklist, [rc8/OWNER_TEST_CHECKLIST.md](rc8/OWNER_TEST_CHECKLIST.md).

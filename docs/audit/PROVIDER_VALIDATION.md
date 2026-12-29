@@ -1,5 +1,7 @@
 # Provider validation (RC2 audit)
 
+> A record of RC2. The present state is in [../rc8/PROVIDER_COMPATIBILITY.md](../rc8/PROVIDER_COMPATIBILITY.md).
+
 **No live provider was contacted and no real inference was run by this audit.** No credentials were requested, no
 credit was purchased, no GPU/TPU/notebook session was started. Every statement below carries one of these labels:
 

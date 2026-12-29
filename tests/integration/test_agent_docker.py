@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 from typing import Any
 
 import pytest
 from test_sandbox_docker import _image_present, _own
 
+from airag import sample
 from conftest import docker_available, make_settings
 from fixtures.agent_harness import CALC, FIX, PLAN, TEST_COMMAND, WRONG, Harness
 
@@ -69,3 +71,32 @@ async def test_limits_of_the_container_end_a_run_away_test(h: Harness) -> None:
     run = await h.go(run, run_tests=True, command="python -c 'while True: pass'")
     evidence: Any = run["items"][0]["evidence"]["result"]
     assert evidence["status"] == "timeout" and not run["result"].get("verified")
+
+
+async def test_the_task_of_the_sample_project_from_the_plan_to_the_change(h: Harness, tmp_path: Path) -> None:
+    """Every step that the owner's checklist describes, with an application that is restarted while a person thinks."""
+    task = sample.questions()["agent"]
+    command = " ".join(task["test"])
+    plan = {"understanding": "a group of exactly ten is left out", "acceptance": ["ten passengers get the discount"],
+            "steps": [{"title": "Include ten", "description": "compare with >=", "kind": "code", "files": [task["file"]], "depends_on": []}]}
+    fix = (f"SUMMARY: ten passengers get the discount.\n<<<EDIT {task['file']}\n<<<<<<< SEARCH\n    if {task['find']}[\"group_from\"]:\n"
+           f"=======\n    if {task['replace']}[\"group_from\"]:\n>>>>>>> REPLACE\nEDIT>>>\n")
+    h.model(json.dumps(plan), fix)
+    project = h.project(dict(sample.files()), classification="public")
+    before = h.text(project, task["file"])
+    run = await h.settle(h.create(project, task["request"]))
+    assert run["state"] == "AWAITING_PLAN_APPROVAL" and h.text(project, task["file"]) == before
+
+    from airag.core.context import build_context
+    again = build_context(h.ctx.settings)  # the same data, as after a restart
+    assert again.agent.get(h.user, run["id"])["state"] == "AWAITING_PLAN_APPROVAL"
+    again.db.close()
+
+    run = await h.go(run, command=command, run_baseline=True)
+    assert run["state"] == "AWAITING_PATCH_APPROVAL" and run["baseline"]["failed"] == 1, dict(run["baseline"])
+    assert h.text(project, task["file"]) == before, "nothing is changed before the approval"
+    run = await h.go(run, run_tests=True, command=command)
+    assert run["state"] == "AWAITING_FINAL_APPROVAL" and run["result"]["verified"], run["result"]
+    assert h.text(project, task["file"]) == before, "tests run on a copy"
+    assert h.decide(run)["state"] == "COMPLETED"
+    assert h.text(project, task["file"]) == before.replace(task["find"], task["replace"])

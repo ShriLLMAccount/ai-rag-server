@@ -24,7 +24,9 @@ def project(client: Any, docs: dict[str, str] | None = None, **settings: Any) ->
     for path, text in (DOCS if docs is None else docs).items():
         r = client.put(f"/api/projects/{pid}/files/content", json={"path": path, "content": text})
         assert r.status_code == 200, r.text
-    client.post(f"/api/projects/{pid}/index")
+    out = client.post(f"/api/projects/{pid}/index").json()
+    if token := out["embedding"].get("consent"):  # an embedder outside this computer: the owner of the project agrees
+        client.post(f"/api/projects/{pid}/index", params={"agree": token})
     return str(pid)
 
 
