@@ -236,6 +236,18 @@ const EXPECTED = [/ApiError: no approved provider is available/, /TypeError: Fai
     await page.waitForSelector(`${card('box')} .levels li:has-text("Generation verified: not checked")`);
     await page.waitForSelector(`${card('box')} :text("no answer of a model has been seen yet")`);
   });
+  await step('a refusal is told with its reason, also after a restart, and a wait in a unit that fits', async () => {
+    const said = await page.evaluate(async () => {
+      const { nextStep } = await import('/static/js/providers.js');
+      const p = (status) => nextStep({ status, config: { api_key_ref: 'env:K' }, availability: {} });
+      return [p({ state: 'auth_failed', last_error: 'authentication failed (403: FREE_TIER_VERIFICATION_REQUIRED): denied' }),
+        p({ state: 'auth_failed', last_error: '', levels: { authenticated: { state: 'no', detail: 'authentication failed (403): not in this region' } } }),
+        p({ state: 'auth_failed', last_error: 'authentication failed (401)' }), p({ state: 'rate_limited', retry_in_s: 30 }), p({ state: 'rate_limited', retry_in_s: 36000 })];
+    });
+    must(/refused access.*FREE_TIER_VERIFICATION/.test(said[0]) && /refused access.*region/.test(said[1]) && /refused the key/.test(said[2]), said.slice(0, 3).join(' | '));
+    must(/30 seconds/.test(said[3]) && /10 hours/.test(said[4]), said.slice(3).join(' | '));
+  });
+
   await step('desktop, light: providers fit and are readable', async () => { await inside(page); await contrast(page); await page.screenshot({ path: `${OUT}/providers-desktop-light.png`, fullPage: true }); });
 
   await step('choose an embedding model here: tried first, nothing leaves', async () => {

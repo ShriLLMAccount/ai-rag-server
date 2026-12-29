@@ -199,5 +199,9 @@ in the original and compared with the adapters and notebooks. No key was used an
 * **Ollama.** Agrees with what the real server did. The reason of a refusal is shown.
 * **Kaggle and Colab.** Rules, times and hardware are in the notebooks and documents now, with the day on which they were read. Colab forbids workers in free
   sessions; Kaggle's pages name another TPU than the one that was seen in an account.
-* New: `test_rc8_official_pages.py` (33 tests; 19 fail on `8baed34`, the others show that the rest already agreed). Two older tests that fixed the former
+* **Reviewed once more** by a fresh context (commit `039f90e`): no way around `free_only`, eleven smaller findings, all corrected or written down. The room for thoughts was
+  given to models that do not think, was not mentioned in the forms, and could be more than the limit of a model whose name was written with
+  `models/`; the same rules were missing behind the other interface to Gemini. A content filter of an OpenRouter account counted as a wrong key, its limit
+  for running requests as an empty balance. Two strange answers could crash the reading of an error. After a restart the reason of a refusal was not shown.
+* New: `test_rc8_official_pages.py` (51 tests; 34 fail on `8baed34` and 14 on `039f90e`, the others show that the rest already agreed), one browser step. Two older tests that fixed the former
   request to a made-up Gemini model were adjusted without taking a check away.

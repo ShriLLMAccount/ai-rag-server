@@ -9,7 +9,7 @@ generation, streaming, usage reporting, embeddings and, with ``--extended``, str
 cancellation. "The server answered" is never reported as "inference works".
 
 Safe by default: without ``--generate`` and ``--embed-model`` only discovery-level GET requests are made. With ``--generate`` one tiny
-synthetic prompt is sent (the answer may have up to 1000 tokens, because some models think first), with ``--embed-model`` two invented
+synthetic prompt is sent (the answer may have up to 1000 tokens, because some models think first; Gemini models that think get 8192 more for it), with ``--embed-model`` two invented
 sentences - on a cloud provider that may count against a quota. No user data, document or conversation is ever sent. The API key is read from an environment variable you name and is never
 printed or put in a URL.
 

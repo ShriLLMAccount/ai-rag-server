@@ -33,8 +33,11 @@ export function nextStep(p) {
   const s = p.status || {}, ref = String((p.config || {}).api_key_ref || "");
   switch (s.state) {
     case "no_credential": return `The server has no value for ${ref.replace(/^env:/, "")}. Put it into the file .env of this installation (or the environment of the server) and restart AIRAG. It is never entered here.`;
-    case "auth_failed": return s.last_error && /\(403\)|may answer but not list/.test(s.last_error) ? `The provider refused access: ${s.last_error.replace(/\.$/, "")}.`
-      : "The provider refused the key. A changed key needs a restart of AIRAG before it is used.";
+    case "auth_failed": {
+      const why = s.last_error || ((s.levels || {}).authenticated || {}).detail || "";
+      if (/\(403\b|may answer but not list/.test(why)) return `The provider refused access: ${why.replace(/\.$/, "")}.`;
+      return "The provider refused the key. A changed key needs a restart of AIRAG before it is used.";
+    }
     case "offline": return `${((s.levels || {}).reachable || {}).detail || p.availability.last_error || "It does not answer."} Other providers are not affected.`;
     case "rate_limited": return `The provider asked to wait${s.retry_in_s ? `: about ${pause(s.retry_in_s)}` : ""}. Ask again after that; no other provider is used instead.`;
     case "quota": return `${p.availability.last_error || "The quota is used up."} No other provider is used instead.`;

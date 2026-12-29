@@ -42,6 +42,7 @@ from .base import (
     ProviderConfig,
     ProviderError,
     StreamEvent,
+    clean_retry_after,
     reported_cost,
 )
 from .http_common import (
@@ -156,11 +157,11 @@ def _retry_hint(headers: Any, body: str) -> float | None:
         for key in ("retry_after", "retry_after_seconds", "retry_after_s"):
             v = src.get(key)
             if isinstance(v, int | float) and not isinstance(v, bool):
-                return float(v)
+                return clean_retry_after(v)
     return None
 
 
-_MODERATED = re.compile(r"moderation|flagged|content[ _-]?(?:policy|filter)|safety", re.I)
+_MODERATED = re.compile(r"moderation|flagged|content[ _-]?(?:policy|filter)|safety|request blocked|prompt injection", re.I)
 
 
 @http_answer
@@ -177,7 +178,10 @@ def _map_status(status: int, body: str, provider_id: str, started: bool = False,
     if status == 429 and hint is None and headers is not None:
         hint = parse_reset(headers.get("x-ratelimit-reset"))
     meta = err.get("metadata") if err else None
-    if status == 403 and isinstance(meta, dict) and re.search(r"budget|key_limit", str(meta.get("limit_source"))):
+    source = str(meta.get("limit_source")) if isinstance(meta, dict) else ""
+    if status == 402 and "in_flight" in source:  # OpenRouter: too much is being answered at the moment; the balance is not empty
+        return ProviderError(ErrorCode.RATE_LIMITED, f"rate limited: {snippet}", provider_id=provider_id, retry_after_s=hint)
+    if status == 403 and re.search(r"budget|key_limit", source):
         # OpenRouter: a limit that the owner of the account has set. The key is a good one.
         return ProviderError(ErrorCode.POLICY, f"a spending limit of the account (quota) is reached (403): {snippet}", provider_id=provider_id,
                              retryable=False)
@@ -194,8 +198,9 @@ def _map_status(status: int, body: str, provider_id: str, started: bool = False,
         if "insufficient_quota" in low:  # the word "billing" also stands in messages about a limit per minute
             return ProviderError(ErrorCode.POLICY, f"provider quota exhausted: {snippet}", provider_id=provider_id,
                                  retryable=False)
+        too_large = headers is not None and str(headers.get("x-should-retry")).lower() == "false"  # this request will never fit into the limit
         return ProviderError(ErrorCode.RATE_LIMITED, f"rate limited: {snippet}", provider_id=provider_id,
-                             retry_after_s=hint)
+                             retry_after_s=hint, retryable=False if too_large else None)
     if status in (400, 413, 500) and looks_like_context_overflow(body):
         return ProviderError(ErrorCode.CONTEXT_LENGTH, f"context length exceeded: {snippet}",
                              provider_id=provider_id)
@@ -684,14 +689,19 @@ class OpenAICompatibleProvider(Provider):
 
     def _payload(self, req: ChatRequest, stream: bool) -> dict[str, Any]:
         model_settings = self.cfg.model_settings(req.model)
+        length, sampling = req.params.max_tokens, True
+        if self.cfg.config.get("preset") == "gemini":  # the same models behind another interface; what gemini.py says about them holds here
+            from .gemini import takes_sampling, thinking_room
+            length, sampling = length + thinking_room(req.model, model_settings.get("generation") or {}), takes_sampling(req.model)
         payload: dict[str, Any] = {
             "model": req.model,
             "messages": req.messages,
             "stream": stream,
-            "max_tokens": min(req.params.max_tokens, int(model_settings.get("max_output_tokens", 32768))),
-            "temperature": req.params.temperature,
+            "max_tokens": min(length, int(model_settings.get("max_output_tokens", 32768))),
         }
-        if req.params.top_p is not None:
+        if sampling:
+            payload["temperature"] = req.params.temperature
+        if req.params.top_p is not None and sampling:
             payload["top_p"] = req.params.top_p
         if req.params.stop:
             payload["stop"] = req.params.stop

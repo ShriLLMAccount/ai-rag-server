@@ -241,8 +241,8 @@ export class ChatPanel {
     const r = await modal("Conversation settings", h("div", {},
       h("label", {}, "System instructions", sys),
       h("label", {}, "Explicit fallback providers (used only if the selected provider fails before output starts)", fallbacks),
-      h("label", {}, "Max output tokens", maxTok),
-      h("label", {}, "Temperature", temp),
+      h("label", {}, "Max output tokens (Gemini models that think get up to 8192 more, for thinking)", maxTok),
+      h("label", {}, "Temperature (has no effect on newer Gemini models)", temp),
       h("label", { class: "inline" }, localOnly, " Local providers only")), [{ label: "Save", value: "ok", class: "primary" }]);
     if (r !== "ok") return;
     await this.update({ system_prompt: sys.value, settings: { ...c.settings,

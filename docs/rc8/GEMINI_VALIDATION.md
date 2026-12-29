@@ -43,14 +43,19 @@ to another provider. **Whether a project costs money can only be seen in the acc
 
 | The page says | AIRAG before | Now |
 |---|---|---|
-| The limit of an answer counts the thoughts of the model, too, and does not shorten them; thinking is on by default | sent the length that you chose: with a thinking model there could be nothing but thoughts, charged and without an answer | 8192 tokens of room are added for models that think. The list of models says which do; without it the name decides |
+| The limit of an answer counts the thoughts of the model, too, and does not shorten them; thinking is on by default | sent the length that you chose: with a thinking model there could be nothing but thoughts, charged and without an answer | 8192 tokens of room are added for models that think. The list of models says which can; without it the name decides. None for `gemini-2.5-flash-lite`, which thinks only if told to, nor if `thinkingBudget` is 0; a `thinkingBudget` of your own is taken as the room |
 | Newer models ignore `temperature` and `topP`, or work best without them, and later ones may refuse them | always sent `temperature` | not sent to models after `gemini-2`. The setting has no effect there |
 | An empty credit comes with status 402 and the same word as a limit that passes | "rate limited", and could be tried again | "asks for payment", not repeated |
 | Status 403 has several reasons | "authentication failed" with the text only | the reason is shown, for example `FREE_TIER_VERIFICATION_REQUIRED` |
 | `gemini-embedding-2` has no `task_type`; the purpose belongs into the text | sent the setting | refused before sending, with the reason; the form offers the prefixes that Google names |
 
-The room for thoughts means that an answer can cost more output tokens than the length that you chose, up to 8192 more. To limit it, set
-`"max_output_tokens"` for the model (*Edit*, *More settings*): that number is never exceeded.
+**The room for thoughts means that an answer can have, and cost, more output tokens than the length that you chose, up to 8192 more**: Google has one limit for
+both, so a model that thinks little may also write more. The forms say so. To limit it, set `"max_output_tokens"` for the model (*Edit*, *More
+settings*): that number is never exceeded. The coding agent looks at its total before each request, so its last request can go beyond the total by this
+amount, too.
+
+The same rules hold if Gemini is used through `openai_compatible` with the preset `gemini`. That Google counts the thoughts there in the same way is an
+assumption; its page about that interface does not say so.
 
 ## Validation by the owner
 

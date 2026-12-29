@@ -71,7 +71,7 @@ tokens of a passage and `gemini-embedding-001` 2048; what is longer is cut off w
 | nomic-embed-text v1.5 F16 | llama.cpp and Ollama, real | 768 | sample project indexed (30 passages in 2.5 s), right document found first |
 | Qwen3-Embedding 0.6B Q8_0 | llama.cpp, real | 1024 | same, after a change from the first model (9 s) |
 | Gemini embeddings | simulator only | – | request and answer follow the published description; **never run for real** |
-| Embeddings at OpenRouter | simulator only | – | only with a price of zero in the provider's own list; **never run for real** |
+| Embeddings at OpenRouter | simulator only | – | with "free models only" they are always refused, because its general list does not contain them; **never run for real** |
 
 Interruptions, exchanged models, several projects, consent and its withdrawal, empty documents and Unicode are covered by tests with a prepared
 server (`tests/integration/test_rc8_embeddings.py` and `test_rc8_review_retrieval.py`).

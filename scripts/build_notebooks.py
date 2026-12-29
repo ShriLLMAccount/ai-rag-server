@@ -379,8 +379,8 @@ def kaggle_tpu() -> dict:
 behaviour under XLA, the compilation time and which TPU you get are all **UNVERIFIED** (`docs/rc8/KAGGLE_TPU.md`). TPUs are not CUDA
 devices and do not run GGUF/llama.cpp; this notebook uses unquantised weights with vLLM's TPU backend and tensor parallelism.
 
-**Which TPU?** Kaggle's page (read on 2026-12-29) names a "TPU v3-8", 20 hours a week and 9 hours at a time. Newer ones, v5e-8, were seen on one
-account. The server used here recommends v5e, v6e and v7x and calls v3 experimental: with a v3-8, prefer the GPU notebook.
+**Which TPU?** Kaggle's pages (read on 2026-12-29) offer a "TPU v3-8", 20 hours a week and 9 hours at a time, and say elsewhere that they were
+"written for earlier TPU versions that Kaggle no longer supports", without naming the newer one. A v5e-8 was seen on one account. The server used here recommends v5e, v6e and v7x and calls v3 experimental: with a v3-8, prefer the GPU notebook.
 """ + KAGGLE_RULES + """
 
 **It starts with a 4B model on purpose.** A 32B model may fit eight chips of 16 GB, but 61 GiB of downloads and a long compilation are

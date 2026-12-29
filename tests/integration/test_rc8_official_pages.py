@@ -13,7 +13,8 @@ from typing import Any
 import httpx
 import pytest
 
-from airag.providers.base import ErrorCode, may_repeat, retry_delay
+from airag.providers.base import ChatRequest, ErrorCode, GenerationParams, may_repeat, retry_delay
+from airag.providers.diagnostics import diagnose
 from integration.test_rc8_provider_protocols import DONE, _ask, _chat, chunk, fails, make, run, stream, text
 
 ZERO = {"prompt": "0", "completion": "0"}
@@ -82,7 +83,7 @@ async def test_the_limit_for_free_models_says_when_it_ends_in_milliseconds() -> 
         assert (await fails(limited(unclear))).retry_after_s is None
 
 
-def test_after_that_nothing_is_sent_and_the_time_is_shown(app_ctx: Any) -> None:
+def test_such_a_question_is_not_repeated_and_the_time_is_shown(app_ctx: Any) -> None:
     at = str(int((time.time() + 7200) * 1000))
     client, seen = _chat(app_ctx, lambda r: httpx.Response(429, headers={"X-RateLimit-Reset": at}, json={"error": {"message": "free-models-per-day"}}), "cloud",
                          max_retries=5)
@@ -109,6 +110,37 @@ async def test_an_error_in_the_middle_and_a_second_end_with_the_costs() -> None:
     twice = stream(b": OPENROUTER PROCESSING\n\n", chunk("whole answer"), chunk("", "stop"), chunk("", "stop") | {"usage": {"prompt_tokens": 3, "completion_tokens": 2}}, DONE)
     events = await run(make("openai_compatible", twice, locality="cloud"))
     assert text(events) == "whole answer" and [ev.type for ev in events][-2:] == ["usage", "done"]
+
+
+async def test_a_content_filter_of_the_account_is_not_a_wrong_key() -> None:
+    body = {"error": {"code": 403, "message": "Request blocked: prompt injection patterns detected", "metadata": {"patterns": ["ignore previous"]}}}
+    e = await fails(make("openai_compatible", lambda r: httpx.Response(403, json=body), locality="cloud"))
+    assert e.code == ErrorCode.POLICY and "refused the content" in e.message
+
+
+async def test_a_full_budget_for_running_requests_passes_and_an_empty_balance_does_not() -> None:
+    def said(source: str, headers: dict[str, str]) -> Any:
+        return make("openai_compatible", lambda r: httpx.Response(402, headers=headers, json={"error": {
+            "code": 402, "message": "In-flight budget exhausted", "metadata": {"limit_source": source}}}), locality="cloud")
+
+    e = await fails(said("openrouter_in_flight_budget", {"Retry-After": "5"}))
+    assert e.code == ErrorCode.RATE_LIMITED and e.retry_after_s == 5 and not e.maybe_processed
+    e = await fails(said("openrouter_credits", {}))
+    assert e.code == ErrorCode.POLICY and not e.retryable
+
+
+async def test_a_request_that_never_fits_into_a_limit_is_not_repeated() -> None:
+    for header, again in (("false", False), ("true", True)):
+        e = await fails(make("openai_compatible", lambda r, h=header: httpx.Response(429, headers={"X-Should-Retry": h}, json={
+            "error": {"code": 429, "message": "tokens per minute"}}), locality="cloud"))
+        assert e.code == ErrorCode.RATE_LIMITED and e.retryable is again
+
+
+@pytest.mark.parametrize("kind", ["openai_compatible", "gemini"])
+async def test_strange_hints_in_an_error_do_no_harm(kind: str) -> None:
+    for error in ({"retry_after": 10 ** 400}, {"metadata": {"retry_after": 10 ** 400}}, {"metadata": 7}, {"details": [{"violations": 5}, {"violations": {"a": 1}}, 3]}):
+        e = await fails(make(kind, lambda r, more=error: httpx.Response(429, json={"error": {"code": 429, "message": "slow down", **more}}), locality="cloud"))
+        assert e.code == ErrorCode.RATE_LIMITED and "slow down" in e.message and e.retry_after_s is None
 
 
 # --- Gemini ----------------------------------------------------------------------------------------------------------------------
@@ -151,6 +183,40 @@ async def test_there_is_room_for_the_thoughts(model: str, listed: dict[str, Any]
     assert (await sent_to_gemini(model, listed))["maxOutputTokens"] == 1024 + (8192 if room else 0)
 
 
+@pytest.mark.parametrize(("model", "conf", "sent"), [
+    ("gemini-2.5-flash-lite", None, 1024), ("gemini-2.5-flash-lite", {"thinkingBudget": 512}, 1536), ("gemini-2.5-flash", {"thinkingBudget": 0}, 1024),
+    ("gemini-2.5-flash", {"thinkingBudget": -1}, 9216), ("gemini-helium", {"thinkingLevel": "LOW"}, 9216)])
+async def test_no_room_if_it_does_not_think(model: str, conf: Any, sent: int) -> None:
+    own = {"models": [{"id": model, "generation": {"thinkingConfig": conf}}]} if conf else {}
+    assert (await sent_to_gemini(model, {"thinking": True}, **own))["maxOutputTokens"] == sent
+
+
+@pytest.mark.parametrize("written", ["models/gemini-helium", "gemini-helium"])
+@pytest.mark.parametrize("asked", ["models/gemini-helium", "gemini-helium"])
+async def test_the_settings_of_a_model_count_however_its_name_is_written(written: str, asked: str) -> None:
+    p = make("gemini", lambda r: httpx.Response(500), models=[{"id": written, "max_output_tokens": 2000}])
+    assert p._payload(ChatRequest(messages=[{"role": "user", "content": "hi"}], model=asked, params=GenerationParams()))["generationConfig"]["maxOutputTokens"] == 2000
+
+
+@pytest.mark.parametrize(("model", "generation", "tokens", "temperature"), [
+    ("gemini-helium", {}, 9216, False), ("gemini-helium", {"reasoning_effort": "none"}, 1024, False), ("gemini-2.0-flash", {}, 1024, True)])
+async def test_the_same_holds_behind_the_other_interface(model: str, generation: dict[str, Any], tokens: int, temperature: bool) -> None:
+    req = ChatRequest(messages=[{"role": "user", "content": "hi"}], model=model, params=GenerationParams(top_p=0.9))
+    p = make("openai_compatible", lambda r: httpx.Response(500), locality="cloud", preset="gemini", models=[{"id": model, "generation": generation}])
+    sent = p._payload(req, True)
+    assert sent["max_tokens"] == tokens and ("temperature" in sent) is temperature and ("top_p" in sent) is temperature
+    other = make("openai_compatible", lambda r: httpx.Response(500), locality="cloud")._payload(req, True)
+    assert other["max_tokens"] == 1024 and "temperature" in other
+
+
+async def test_a_test_that_ends_in_thoughts_names_the_tokens_that_were_used() -> None:
+    thoughts = stream({"candidates": [{"content": {"parts": []}, "finishReason": "MAX_TOKENS"}], "usageMetadata": {"promptTokenCount": 9, "thoughtsTokenCount": 9192}})
+    p = make("gemini", lambda r: thoughts(r) if r.method == "POST" else httpx.Response(200, json={"models": [
+        {"name": "models/gemini-helium", "supportedGenerationMethods": ["generateContent"]}]}))
+    step = next(s for s in await diagnose(p, model="gemini-helium", generate=True) if s.name == "generation")
+    assert step.status == "info" and "9192 tokens" in step.detail
+
+
 async def test_but_never_more_than_the_model_or_the_owner_allows() -> None:
     assert (await sent_to_gemini("gemini-helium", {"outputTokenLimit": 4096}))["maxOutputTokens"] == 4096
     assert (await sent_to_gemini("gemini-helium", models=[{"id": "gemini-helium", "max_output_tokens": 2000}]))["maxOutputTokens"] == 2000
@@ -167,7 +233,7 @@ async def test_a_project_that_has_to_be_verified_is_named() -> None:
     e = await fails(make("gemini", lambda r: httpx.Response(403, json={"error": {
         "code": 403, "status": "PERMISSION_DENIED", "message": "Your project has been denied access",
         "details": [{"@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": "FREE_TIER_VERIFICATION_REQUIRED"}]}})))
-    assert e.code == ErrorCode.AUTH and "(403)" in e.message and "FREE_TIER_VERIFICATION_REQUIRED" in e.message
+    assert e.code == ErrorCode.AUTH and e.message.startswith("authentication failed (403: FREE_TIER_VERIFICATION_REQUIRED): Your project")
 
 
 async def test_the_newer_embedding_model_has_no_task_type() -> None:

@@ -47,6 +47,8 @@ State: [CURRENT_STATE.md](CURRENT_STATE.md). Result: [RC8_READINESS_REPORT.md](R
 * In a container, `127.0.0.1` is the container.
 * A prepared server agrees with whoever wrote it. Two defects of this version showed only with real ones: the memory of llama.cpp and the prompt that
   Ollama shortened.
+* The adapters know a few things by the *name* of a model: `_OWN_SAMPLING` and `_NEVER_THINKS` in `gemini.py`, `:free` at OpenRouter. When a vendor brings a new
+  generation or changes a rule, look there first. The pages that were read, and when, are in the two `…_VALIDATION.md`.
 * Full test run: about 40 minutes on one core; four parts at the same time take 15.
 
 ## What to do next
@@ -55,4 +57,5 @@ State: [CURRENT_STATE.md](CURRENT_STATE.md). Result: [RC8_READINESS_REPORT.md](R
 2. After the first real run at Gemini or OpenRouter: put the shape of real answers (without texts and keys) into the prepared servers.
 3. After the first notebook on two T4: compare the estimate with reality and correct `airag_runtime.py`.
 4. If the web is to be searched one day: [WEB_RESEARCH_DESIGN.md](WEB_RESEARCH_DESIGN.md), a design only.
-5. Ideas that were left out on purpose: several questions in one job file, function calls in Google's own format, reranking, `max_price` for OpenRouter.
+5. Ideas that were left out on purpose: several questions in one job file, function calls in Google's own format, reranking, `max_price` for OpenRouter,
+   Google's newer interface (Interactions API; the present one is called "legacy" but supported).

@@ -17,7 +17,7 @@ from ..providers.base import clean_usage
 LIMITS: dict[str, tuple[int, int, str]] = {
     "max_requests": (1, 1000, "requests to a model, including failed and repeated ones"),
     "max_input_tokens": (1000, 50_000_000, "input tokens in total"),
-    "max_output_tokens": (500, 5_000_000, "output tokens in total"),
+    "max_output_tokens": (500, 5_000_000, "output tokens in total; looked at before each request, so the last one can go beyond it"),
     "max_minutes": (1, 10_000, "minutes of work (not of waiting for you)"),
     "request_timeout_s": (10, 14_400, "seconds for one request"),
     "max_repairs": (0, 20, "attempts to correct a step whose tests fail"),
@@ -25,7 +25,7 @@ LIMITS: dict[str, tuple[int, int, str]] = {
     "max_changed_lines": (10, 50_000, "added and removed lines"),
     "max_tool_calls": (0, 2000, "files read, searches and similar requests of the model"),
     "context_tokens": (0, 2_000_000, "size of one request; 0 = what the model offers"),
-    "answer_tokens": (256, 32_768, "size of one answer"),
+    "answer_tokens": (256, 32_768, "size of one answer; Gemini models that think get up to 8192 tokens more for that"),
     "test_timeout_s": (5, 1800, "seconds for one test run"),
     "test_memory_mb": (128, 6144, "memory of one test run"),
 }

@@ -26,6 +26,8 @@ The entry "OpenRouter, free models only" sets `free_only`. Then this holds for *
 | No prices, or no list | refused, with the reason |
 | Limit reached | "rate limited" with the time to wait; nobody steps in |
 | A spending limit that you set for the account or key is used up | "a spending limit of the account (quota) is reached", not "wrong key" |
+| A content filter of the account stops the request | "the provider refused the content of the request" |
+| A request that is larger than a limit per minute | "rate limited", and not tried again: it would never fit |
 | Another model answered than was asked for | the answer names the one that did |
 | `free_only` written in the wrong place of a file | the entry is refused instead of accepted without protection |
 
@@ -41,7 +43,8 @@ Tests: `test_rc8_official_pages.py`, `test_rc8_review_costs.py`, `test_rc8_revie
 * The list is up to ten minutes old. A model that gets a price within these minutes can cost **one** request; rule 4 stops the second. A key of an
   account without credit closes this gap completely. OpenRouter also lets you set a spending limit for a key.
 * AIRAG trusts the list. If OpenRouter charges for something that it lists as free, only the reported cost shows it.
-* Embedding models that are not in the general list are refused.
+* **No embedding model of OpenRouter works with this entry.** It keeps a list of its own for them, which AIRAG does not read; what is not in the general list is
+  refused. Use a local embedding model or Gemini's.
 * Requests of other programs with the same key are not seen.
 
 ## What OpenRouter's pages say

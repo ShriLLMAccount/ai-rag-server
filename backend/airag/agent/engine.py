@@ -1581,7 +1581,7 @@ class Engine:
             elif ans.truncated:
                 errors = "the answer was cut off"
                 reply = (
-                    f"Your answer was cut off after about {answer} tokens, so nothing of it was used. Change less at once: use EDIT blocks that contain"
+                    f"Your answer was cut off because it is longer than about {answer} tokens, so nothing of it was used. Change less at once: use EDIT blocks that contain"
                     " only the lines to change, and no explanations."
                 )
             else:
@@ -1592,7 +1592,7 @@ class Engine:
                 event(self.db, run["id"], "answer_refused", errors[:600], role=role)
             if bad >= MAX_BAD_ANSWERS:
                 more = (
-                    f" after about {answer} tokens. A model that thinks before it answers needs more: raise the limit 'size of one answer',"
+                    f" after about {answer} tokens, not counting the room that some models get for thinking. A model that thinks before it answers needs more: raise the limit 'size of one answer',"
                     " or switch the thinking off in the provider's configuration"
                 )
                 raise Stop(

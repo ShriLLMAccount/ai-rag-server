@@ -32,7 +32,7 @@ from 7 to 9; an upgrade migrates it after its backup. Evidence and limits: `docs
 ### Fixed
 - An answer that broke off could be stored as complete (streams, notebooks, workers).
 - Tool calls, thinking models, empty lines, wrong types and other peculiarities of servers: 53 of 69 new protocol tests fail on RC7.
-- An empty prepaid credit at Gemini was called a rate limit and could be tried again; a used-up spending limit at OpenRouter was called a wrong key; the end of OpenRouter's limit for free models was not read.
+- An empty prepaid credit at Gemini was called a rate limit and could be tried again; a used-up spending limit or a content filter of the account at OpenRouter was called a wrong key; the end of OpenRouter's limit for free models was not read.
 - An index run went on sending documents after their classification was raised, their approval withdrawn or the provider exchanged.
 - Error texts could contain the key; a pasted Google key was stored as the name of a variable.
 - What was typed or attached was lost or sent to the wrong provider when the provider of a conversation was changed.

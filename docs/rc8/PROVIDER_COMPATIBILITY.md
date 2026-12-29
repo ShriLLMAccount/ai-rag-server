@@ -30,7 +30,7 @@ of the conversation. They cannot find a mistake in the description, or a service
 | llama.cpp | real | real | real | real | real | adapter; depends on the model | prepared | real |
 | Ollama (`ollama`) | real | real | real | real | prepared | prepared | prepared | real |
 | Gemini | prepared | prepared | prepared | prepared | prepared | prepared | prepared | prepared |
-| OpenRouter | prepared | prepared | prepared | prepared | prepared | prepared | prepared | prepared, only at price zero |
+| OpenRouter | prepared | prepared | prepared | prepared | prepared | prepared | prepared | prepared; refused with "free models only" |
 | vLLM, LM Studio | general adapter | general | prepared | prepared | prepared | prepared | prepared | general |
 | Job by hand | whole answer at once | cancel the job | catalogue in the notebook | from the result | no | no | no | no |
 

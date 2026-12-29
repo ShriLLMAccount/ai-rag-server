@@ -11,6 +11,7 @@ steps, and the commands that would be run; simulated hardware proves nothing abo
 | it pins `tpu-inference` 0.35.0, which pins `jax` 0.11.2, `libtpu` 0.0.48 and `torch` 2.12.1 | PyPI metadata | read |
 | v5e, v6e and v7x are the *recommended* TPU generations; v3, v4 and v5p are *experimental* | README of `tpu-inference` | read |
 | Kaggle offers a "TPU v3-8" (four chips, eight cores, 128 GB together), 96 processor cores, 330 GB of memory | [Kaggle: TPU](https://www.kaggle.com/docs/tpu), [notebooks](https://www.kaggle.com/docs/notebooks), 2026-12-29 | read |
+| The page about TPUs says of itself that it was "written for earlier TPU versions that Kaggle no longer supports", and names no newer one | the same | read; the pages disagree |
 | 20 hours a week, at most 9 at a time | the same | read |
 | Qwen3-4B, Qwen3-32B and Qwen3-30B-A3B pass its unit, correctness and performance tests in the *release* matrix. In the *nightly* matrix Qwen3-32B currently fails | same | read; says nothing about v5e in particular |
 | a v5e-8 has eight chips with 16 GB each | assumed; the notebook asks the chips themselves in Step 4 and checks again | **not verified** |

@@ -55,6 +55,22 @@ _NEVER_THINKS = re.compile(r"^(?!gemini-)|^gemini-(?:1|2\.0)[.-]|embedding")
 # The limit of an answer counts the thoughts, too, and does not make them shorter: without room for them there is no answer.
 THINKING_ROOM = 8192
 
+
+def takes_sampling(model: str) -> bool:
+    return not _OWN_SAMPLING.search(_bare_model(model))
+
+
+def thinking_room(model: str, generation: dict[str, Any], listed: Any = None) -> int:
+    """Output tokens to allow on top of the length of the answer. ``listed``: what Google's list says, whether the model can think."""
+    conf = generation.get("thinkingConfig")
+    budget = conf.get("thinkingBudget") if isinstance(conf, dict) else None
+    if isinstance(budget, int) and not isinstance(budget, bool) and budget >= 0:
+        return min(budget, 65536)  # 0: switched off
+    if generation.get("reasoning_effort") == "none" or not conf and _bare_model(model).startswith("gemini-2.5-flash-lite"):
+        return 0  # the latter can think, and does so only if it is told to
+    return THINKING_ROOM if (listed if isinstance(listed, bool) else not _NEVER_THINKS.search(_bare_model(model))) else 0
+
+
 # finishReason values that mean "the model stopped normally" / "ran out of tokens" (CONTINUATION: the limit of one
 # request); anything else is a refusal, a filter or a failure and must not be presented as a complete answer.
 _FINISH_OK = {"STOP": "stop", "MAX_TOKENS": "length", "CONTINUATION": "length", "FINISH_REASON_UNSPECIFIED": "stop"}
@@ -70,7 +86,7 @@ def _quota_is_daily(details: list[Any]) -> bool:
     for d in details:
         if not isinstance(d, dict):
             continue
-        for v in d.get("violations", []) or []:
+        for v in d["violations"] if isinstance(d.get("violations"), list) else []:
             if isinstance(v, dict) and "perday" in str(v.get("quotaId", "")).lower().replace("_", ""):
                 return True
     return False
@@ -107,10 +123,10 @@ def map_gemini_error(status: int, body: str, provider_id: str, *, started: bool 
     if status == 402:  # with the status RESOURCE_EXHAUSTED, like a limit that passes; this one does not
         return ProviderError(ErrorCode.POLICY, f"the provider asks for payment (402): {message}", provider_id=provider_id, retryable=False)
     if status in (401, 403) or gstatus in ("UNAUTHENTICATED", "PERMISSION_DENIED"):
-        # 403 is also the answer for a project that has to be verified or may not use the free tier; its reason says so.
+        # 403 is also the answer for a project that has to be verified or may not use the free tier; its reason says so. It comes first,
+        # because long texts are cut off when they are shown.
         why = next((r for r in sorted(reasons) if r and r not in message), "")
-        return ProviderError(ErrorCode.AUTH, f"authentication failed ({status}): {message[:150]}" + (f" [{why[:60]}]" if why else ""),
-                             provider_id=provider_id)
+        return ProviderError(ErrorCode.AUTH, f"authentication failed ({status}{': ' + why[:60] if why else ''}): {message[:120]}", provider_id=provider_id)
     if status == 429 or gstatus == "RESOURCE_EXHAUSTED":
         if _quota_is_daily(details):
             return ProviderError(ErrorCode.RATE_LIMITED, f"daily quota exhausted: {message}", provider_id=provider_id,
@@ -257,15 +273,13 @@ class GeminiProvider(OpenAICompatibleProvider):
         known = self.listed(req.model)
         limit = (self.cfg.model_settings(req.model).get("max_output_tokens")
                  or (known.max_output_tokens if known else None) or 65536)
-        thinks = known.capabilities.get("thinking") if known else None
-        if thinks is None:
-            thinks = not _NEVER_THINKS.search(_bare_model(req.model))
-        gen: dict[str, Any] = {"maxOutputTokens": min(req.params.max_tokens + (THINKING_ROOM if thinks else 0), int(limit))}
-        own_sampling = bool(_OWN_SAMPLING.search(_bare_model(req.model)))
-        if not own_sampling:
+        extra = self.cfg.model_settings(req.model).get("generation") or {}
+        room = thinking_room(req.model, extra, known.capabilities.get("thinking") if known else None)
+        gen: dict[str, Any] = {"maxOutputTokens": min(req.params.max_tokens + room, int(limit))}
+        if takes_sampling(req.model):
             gen["temperature"] = req.params.temperature
-        if req.params.top_p is not None and not own_sampling:
-            gen["topP"] = req.params.top_p
+            if req.params.top_p is not None:
+                gen["topP"] = req.params.top_p
         if req.params.stop:
             gen["stopSequences"] = req.params.stop[:5]  # the API accepts at most five
         if req.params.seed is not None:
@@ -276,7 +290,7 @@ class GeminiProvider(OpenAICompatibleProvider):
         payload: dict[str, Any] = {"contents": contents, "generationConfig": gen}
         if system:
             payload["systemInstruction"] = system
-        for k, v in (self.cfg.model_settings(req.model).get("generation") or {}).items():
+        for k, v in extra.items():
             gen.setdefault(k, v)
         self._leave_out(req.model, gen, {"temperature": "temperature", "top_p": "topP", "stop": "stopSequences", "seed": "seed"})
         return payload

@@ -115,7 +115,10 @@ def clean_retry_after(value: Any) -> float | None:
     """A non-negative, finite number of seconds, or ``None`` (never raises; the value comes from a remote system)."""
     if isinstance(value, bool) or not isinstance(value, int | float):
         return None
-    f = float(value)
+    try:
+        f = float(value)
+    except OverflowError:  # a whole number with hundreds of digits
+        return None
     if f != f or f in (float("inf"), float("-inf")) or f < 0:
         return None
     return min(f, 86400.0)
@@ -363,8 +366,9 @@ class ProviderConfig:
                       "omit_params")
 
     def model_settings(self, model: str) -> dict[str, Any]:
+        same = (lambda name: str(name).removeprefix("models/")) if self.kind == "gemini" else str  # Google's list writes it before each name
         for m in self.models:
-            if m.get("id") == model:
+            if same(m.get("id")) == same(model):
                 return dict(m)
         return {}
 

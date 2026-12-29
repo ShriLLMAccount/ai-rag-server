@@ -265,7 +265,8 @@ async def _generation_steps(provider: Provider, model: str, timeout_s: float) ->
     text = "".join(t for _, t in deltas)
     steps = []
     if not text.strip():
-        steps.append(Step("generation", "info", f"the model used up {ANSWER_TOKENS} tokens without writing an answer, as models do that think for long."
+        used = f"{usage['completion_tokens']} tokens" if usage.get("completion_tokens") else "the length that the test allows"
+        steps.append(Step("generation", "info", f"the model used up {used} without writing an answer, as models do that think for long."
                                                 " Ask it something in a conversation", total_ms) if finish == "length"
                      else Step("generation", "fail", "the stream completed but contained no text", total_ms))
         return steps + [_skip("streaming", "no text"), _skip("usage_reporting", "no text")]
@@ -296,7 +297,7 @@ async def _attempt(name: str, work: Any, timeout_s: float) -> Step:
     except TimeoutError:
         step = Step(name, "info", f"no complete answer within {timeout_s:.0f}s")
     except _CutOff:
-        step = Step(name, "info", f"the model used up {ANSWER_TOKENS} tokens before it had answered")
+        step = Step(name, "info", "the model used up the length that the test allows before it had answered")
     step.ms = (time.monotonic() - t0) * 1000
     return step
 
