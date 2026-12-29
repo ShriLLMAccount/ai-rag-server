@@ -80,10 +80,11 @@ whether everything works together, whether the right file was among the sources,
 |---|---|---|---|---|
 | AIRAG in its container, llama.cpp on the host at `172.17.0.1`, nomic-embed-text v1.5, assisted, with agent | yes | 8 of 8 | 9 of 10 | 7–12, one 30 |
 | Without a container, same servers, assisted, prompts cached, with agent | yes | 8 of 8 | 8 of 10 | 1–10 |
+| The same on the final code, without agent, while other tests were running | yes | 8 of 8 | 9 of 10 | 9–22 |
 | Ollama, nomic-embed-text v1.5, assisted | yes | 8 of 8 | 9 of 10 | 7–13 |
 | llama.cpp, keyword search only, strict | yes | 8 of 8 | 4 of 10 | 7–13 |
 
-These numbers are one lower for the assisted runs than first recorded. Asked for the name of a captain that no document gives, the model wrote
+The numbers of the other assisted runs are one lower than first recorded. Asked for the name of a captain that no document gives, the model wrote
 that it is not stated "which implies that the captain is Falk", the duty manager. The check looked only for the admission and counted the answer
 as right. It now counts such a guess as wrong, and the stored answers were judged again. An earlier run whose answers were not
 stored is no longer listed.

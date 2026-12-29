@@ -36,14 +36,14 @@ questions show that the parts fit, not how good a model is.
 
 ## Repeated on the corrected state
 
-After the corrections of the reviews the tests with real servers ran again (`tests/live`, 10 passed, 3 skipped because they need an outside service or a
-setting that was not given):
+After each round of corrections the tests with real servers ran again, the last time on the final code (`tests/live`, each time 10 passed, 3 skipped because they
+need an outside service or a setting that was not given). `airag try` was repeated as well: 8 of 8 sources, 9 of 10 answers.
 
 | | Result |
 |---|---|
-| Server killed while it answered | the message is `interrupted`, 155 characters were kept, the reason is shown |
+| Server killed while it answered | the message is `interrupted`, 101 to 155 characters were kept, the reason is shown |
 | Question while it was off | error after 0.01 s with the reason |
-| Question after the restart | answered; the earlier conversation went along |
+| Question after the restart | answered; the earlier conversation went along. In the last run the small model said all the same that it cannot remember |
 | Test with everything ticked | connection, list, answer, streaming, counts, context, given form, stop: passed. Tools and images: "this model cannot", which is true |
 | Job by hand | the right answer with sources |
 | Embedding model exchanged | 768 to 1024 dimensions; the right document first |
@@ -76,6 +76,9 @@ New tests were run against the old code, in a copy of it.
 | Reviews: notebooks | the same | 18 of 18 fail | pass |
 | Reviews: interface | the same | cannot be loaded, because a function they use did not exist; the browser steps below cover the same corrections | pass |
 | Browser: providers | the same | most new steps fail; some of these only because an earlier step had failed | all steps pass |
+| Two reviews of the corrected state | the commit that they looked at | 46 of 51 fail, and all 3 for notebooks | pass |
+| Third review, of the last corrections | the commit that it looked at | 18 of 19 fail, one of them because a parameter is new; and one browser step | pass |
+| `airag try` ended from outside | the same | 3 of 3 fail | pass |
 
 The tests that pass on the old code too hold on to behaviour that must stay.
 

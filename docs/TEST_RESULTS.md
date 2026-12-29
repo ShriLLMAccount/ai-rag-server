@@ -18,7 +18,13 @@ In a development container (4 vCPU, 16 GB, no GPU, Docker started inside it) and
 
 | Run | Kind | Result |
 |---|---|---|
-| <!-- FILL:ROWS --> Complete runs | | The numbers of the final run are entered here when it is finished |
+| Everything except the browser, GitHub x86-64, Python 3.12, commit `33400dc` ([run 52547819136](https://github.com/ShriLLMAccount/ai-rag-server/actions/runs/52547819136)) | unit, integration, security, Docker sandbox | 3,031 passed, 14 skipped, 2 expected failures |
+| The same, GitHub **ARM64, native** | the same | 3,031 passed, 14 skipped, 2 expected failures |
+| Python 3.11 in a container without git and Docker, GitHub | the same without sandbox | 2,961 passed, 66 skipped, 2 expected failures |
+| Browser, GitHub | headless Chromium, simulated provider | 7 passed |
+| Everything, development container, Python 3.13, commit `314dcdb` | all of the above | 3,035 passed, 16 skipped, 2 expected failures, **1 failed**: a test that imitated a system setting by half; corrected in `33400dc`, not repeated as a whole |
+| Move over three machines from RC7 and from RC6; upgrade from RC5; GitHub, x86-64 and ARM64 | drill in containers | 92 of 92, 92 of 92 and 34 of 34 checks on both |
+| RC7 against RC8, three rounds each | benchmark, no model | as fast within the noise, 3 MB more memory: [table](rc8/RC8_READINESS_REPORT.md#compared-with-rc7) |
 | Real models: SmolLM2 1.7B, nomic-embed-text v1.5, Qwen3-Embedding 0.6B with llama.cpp, the first two with Ollama | **real local inference**, processor only | [rc8/LOCAL_INFERENCE.md](rc8/LOCAL_INFERENCE.md#results-with-real-models), [rc8/INTEGRATION_TEST_REPORT.md](rc8/INTEGRATION_TEST_REPORT.md) |
 | Colab notebook, all cells, on the development computer | **real local inference**, not on Colab | built, downloaded, answered, result imported: [rc8/COLAB.md](rc8/COLAB.md) |
 | New tests run on RC7 and on the reviewed commits | regression | most fail there, all pass now: [table](rc8/INTEGRATION_TEST_REPORT.md#do-the-tests-notice-the-defects) |

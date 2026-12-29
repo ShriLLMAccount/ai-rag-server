@@ -58,15 +58,38 @@ sent after their approval was withdrawn. These are corrected, each with a test t
 
 ## 4. Tests
 
-<!-- FILL:TESTS --> The numbers of the final run are entered here when it is finished.
+GitHub Actions on commit `33400dc`, the last one that changed code or tests: every job passed ([run 52547819136](https://github.com/ShriLLMAccount/ai-rag-server/actions/runs/52547819136)). The commits after it change documents only.
+
+| Where | Passed | Skipped | Expected failures | Failed |
+|---|---|---|---|---|
+| GitHub, x86-64, Python 3.12, with Docker sandbox | 3,031 | 14 | 2 | 0 |
+| GitHub, **native ARM64**, Python 3.12, with Docker sandbox | 3,031 | 14 | 2 | 0 |
+| GitHub, x86-64, Python 3.11 in a container without git and Docker | 2,961 | 66 | 2 | 0 |
+| GitHub, browser (headless Chromium, simulated provider) | 7 | 0 | 0 | 0 |
+| Development container, Python 3.13, everything including browser | 3,035 | 16 | 2 | 1 |
+| Development container, real llama.cpp and Ollama | 10 | 3 | 0 | 0 |
+
+The one failure on Python 3.13 was in a test, not in the application: it imitated a system setting only by half. It was corrected before `33400dc`,
+and its file and the neighbouring one then passed (70 tests); the complete run was not repeated on 3.13. RC7 had 2,553 tests, RC8 has 3,054.
+
+**Skipped:** 13 need a real model server or an outside account, 1 needs a model file; on 3.13 two more need `shellcheck`, which runs on GitHub. In the
+container without git and Docker the tests of those are skipped as well. **Expected failures:** two known gaps in checking statements against
+sources, unchanged since RC5.
+
+| Moving and upgrading, in containers | x86-64 | ARM64 |
+|---|---|---|
+| Move over three machines, from RC7 and from RC6 | 92 of 92 checks each | 92 of 92 checks each |
+| Upgrade from RC5, with failures and kills in between | 34 of 34 checks | 34 of 34 checks |
+
+Also passed: image build and smoke test, secret scan of the files and the whole history, `pip-audit`, `ruff`, `shellcheck`, notebooks up to date.
 
 ## 5. Real inference
 
 | | Result |
 |---|---|
 | Right file among the sources | 8 of 8 questions that have one, in every run |
-| Right answers, SmolLM2 1.7B | assisted: 8, 9 and 9 of 10; strict with keyword search only: 4 of 10 shown |
-| Time per question | 1 to 13 s, one of 30 s (four virtual cores, no GPU) |
+| Right answers, SmolLM2 1.7B | assisted: 8, 9, 9 and 9 of 10; strict with keyword search only: 4 of 10 shown |
+| Time per question | 1 to 13 s, one of 30 s; up to 22 s while other tests were running (four virtual cores, no GPU) |
 | Speed | 22 tokens per second |
 | Memory | application 60 MB, sandbox broker 39 MB, model 4.0 GB, embedding model 0.5 GB |
 | Server killed while answering | the text so far is kept and marked; the next question fails at once with the reason; after the restart the conversation goes on |

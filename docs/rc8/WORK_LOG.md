@@ -179,3 +179,8 @@ approval, and eight smaller things, five of them made by the corrections themsel
 * Found beside it: `airag try` did not count its requests and left its temporary installation behind when it was stopped, also with Ctrl+C.
 * New: `test_rc8_late_review.py` (19; 17 fail on `e340919`, one cannot run there, one is marked as "stays"), three cases in `test_rc8_trial.py` (all
   fail there), one browser step (fails there).
+* Full run of the state after this on Python 3.13: 3054 tests, 3035 passed, 18 skipped or expected to fail, 1 failed: a test that imitated
+  `ip_nonlocal_bind` without the setting itself. It is complete now, and the real setting is tried in a network of its own beside it.
+* On the final code: move from RC7 in containers 92 of 92 checks, real servers 10 passed and 3 skipped, `airag try` 8 of 8 and 9 of 10.
+* RC7 against RC8, three rounds each: as fast within the noise, 3 MB more memory after 1,000 documents (`results/bench-server.json`).
+* GitHub Actions on `33400dc`: all seven jobs passed; the numbers are in RC8_READINESS_REPORT, section 4.
