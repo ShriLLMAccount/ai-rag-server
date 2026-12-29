@@ -11,7 +11,7 @@ machine of the owner and no real data was used, and nobody outside this project 
 stopped, killed, started again, exchanged, with embeddings of 768 and of 1024 dimensions, and with a job carried by hand. Everything worked together in
 every recorded run. A model of 1.7 billion parameters gave 8 to 9 right answers of 10; that shows that the parts fit, not that such a model is enough.
 
-**With Gemini and OpenRouter: prepared, not proven.** The adapters were compared with the vendors' documentation, which led to seven corrections, and pass
+**With Gemini and OpenRouter: prepared, not proven.** The adapters were compared with the vendors' documentation, which led to about ten corrections, and pass
 tests against servers that answer as described there. No request with a key was ever sent. The owner closes this gap in about 25 minutes with the [checklist](OWNER_TEST_CHECKLIST.md).
 
 **Notebooks: prepared, one of three run for real, and not on its platform.** The Colab notebook ran from the first to the last cell on a computer without
@@ -112,13 +112,14 @@ Three rounds each with `scripts/bench_server.py`, 1,000 documents, no model; the
 
 Corrected: the list under "Fixed" in the [changelog](../../CHANGELOG.md); about ninety findings of six internal reviews and 34 of two more on the
 corrected state ([SECURITY_REVIEW.md](SECURITY_REVIEW.md), [WORK_LOG.md](WORK_LOG.md)). A ninth look at only these last corrections found
-eight more, five of them made by the corrections; they are corrected as well.
+eight more, five of them made by the corrections; a tenth, after the vendors' documentation had been read, eleven. They are corrected as well.
 
 Known and left: [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md). The ones that matter most:
 
 * Nothing was tried with a real account. The first real answer of Gemini or OpenRouter can show a difference that no prepared server knows.
 * A free price is at most ten minutes old when it is relied on. If a price is introduced within that time, one request can cost something; then the provider is stopped.
 * Whether a Gemini key belongs to a paid project cannot be seen by AIRAG.
+* A Gemini model that thinks may use, and cost, up to 8192 output tokens more than the length that you set; `max_output_tokens` of the model limits both.
 * A job by hand holds one question.
 * *Assisted* shows guesses of a model next to confirmed statements; read the sources.
 

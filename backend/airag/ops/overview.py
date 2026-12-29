@@ -64,6 +64,10 @@ class Operations:
         threading.Thread(target=run, name="airag-operation", daemon=True).start()
         return job
 
+    def present(self) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+        with self._lock:
+            return self.running, self.last
+
     def make_backup(self) -> dict[str, Any]:
         def work() -> dict[str, Any]:
             info = backup.run_backup(self.ctx.settings)
@@ -99,14 +103,14 @@ class Operations:
 
 
 def _backups(ctx: AppContext) -> dict[str, Any]:
+    running, last_result = ctx.operations.present()  # first: whoever reads "nothing is running" must also get what the last one wrote
     s, state = ctx.settings, datadir.read_state(ctx.settings.data_dir)
     found = backup.list_backups(s.backups_dir)
     last, checked = state.get("last_backup") or {}, state.get("checks") or {}
-    ops = ctx.operations
     return {"files": [{**b, "check": checked.get(b["name"])} for b in found[:20]], "count": len(found), "bytes": sum(b["bytes"] for b in found),
             "last": {k: last.get(k) for k in ("created_at", "seconds", "bytes", "files", "point_in_time", "verified", "missing")}
             | {"there": Path(str(last.get("path"))).is_file()} if last else None,
-            "running": ops.running, "last_result": ops.last}
+            "running": running, "last_result": last_result}
 
 
 def _waiting(ctx: AppContext) -> dict[str, int]:

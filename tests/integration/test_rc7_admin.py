@@ -127,3 +127,25 @@ def test_reasons_against_an_upgrade(app_ctx: Any, monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr(overview.checks, "preflight", lambda s, **k: [*(x for x in real(s, **k) if x["name"] != "free space"), {"name": "free space", "status": "warn", "message": "700 MB free"}])
     up = c.get("/api/admin/operations").json()["upgrade"]
     assert up == {"ready": False, "reasons": ["700 MB free"]}
+
+
+def test_a_check_that_ends_while_the_overview_is_made_is_not_shown_with_its_old_result(app_ctx: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The page stops asking as soon as nothing is running, so "nothing is running" has to come with the newest result."""
+    c, ctx = app_ctx
+    c.post("/api/admin/backups")
+    name = wait(c)["files"][0]["name"]
+    backup.note_check(ctx.settings, name, False)
+    ctx.operations.running = {"what": "check", "name": name}
+    read = overview.datadir.read_state
+
+    def the_check_ends_after_this(data_dir: Any) -> Any:
+        state = read(data_dir)
+        monkeypatch.setattr(overview.datadir, "read_state", read)
+        backup.note_check(ctx.settings, name, True)
+        ctx.operations.running = None
+        return state
+
+    monkeypatch.setattr(overview.datadir, "read_state", the_check_ends_after_this)
+    first = overview._backups(ctx)
+    assert first["running"] is not None or first["files"][0]["check"]["ok"] is True
+    assert overview._backups(ctx)["running"] is None and wait(c)["files"][0]["check"]["ok"] is True

@@ -41,7 +41,7 @@ The defaults stay: loopback only, no default account, no sandbox, no telemetry, 
 | Real local models | llama.cpp and Ollama with a 1.7B model on four processor cores: 8 of 8 sources, 8 to 9 of 10 answers with assisted grounding, 4 of 10 strict with keyword search only |
 | Colab notebook | all cells on the development computer, **not on Colab** |
 | Against RC7 | as fast within the noise, 3 MB more memory |
-| Reviews | nine, by AI reviewers with fresh contexts; findings corrected with tests, or listed in `docs/rc8/KNOWN_LIMITATIONS.md` |
+| Reviews | ten, by AI reviewers with fresh contexts; findings corrected with tests, or listed in `docs/rc8/KNOWN_LIMITATIONS.md` |
 
 **Never tried:** Gemini, OpenRouter, Kaggle, Colab, any GPU or TPU, the target laptop. The adapters were compared with the vendors' documentation (read on 2026-12-29) and tested against prepared servers.
 

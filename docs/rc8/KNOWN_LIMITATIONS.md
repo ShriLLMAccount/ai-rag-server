@@ -29,7 +29,8 @@ Limits of search and the coding agent: [../KNOWN_ISSUES.md](../KNOWN_ISSUES.md).
 12. The daily limit of a provider counts what this installation sends, in days of UTC. Requests of other programs with the same key are not known.
 13. After a break in the connection to a cloud provider the request is not repeated. You decide whether to ask again.
 14. Through the OpenAI-compatible interface, Ollama leaves out the beginning of a prompt that is too long. The provider kind *Ollama* prevents that.
-    A model that thinks can use up the whole length of the answer. At Gemini AIRAG adds room for that; elsewhere raise *Max output tokens*.
+    A model that thinks can use up the whole length of the answer. At Gemini AIRAG adds room for that, up to 8192 tokens, which may be charged; elsewhere raise
+    *Max output tokens*. No embedding model of OpenRouter can be used with "free models only".
 15. LM Studio, vLLM and others take the general adapter. Peculiarities that are not in their published descriptions are unknown.
 16. A name in the local network can be `private_remote` only. Whether that computer is really yours, AIRAG cannot check.
 
