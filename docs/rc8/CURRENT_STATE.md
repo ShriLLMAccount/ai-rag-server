@@ -2,9 +2,10 @@
 
 Branch `claude/funny-knuth-efkleq`, based on RC7 `7f5260027f3485ac1445f72822a2e18c9bd0419e`. Target version `0.1.0rc8`.
 
-* **Objective:** milestone 3, notebooks and batch workflow ([IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md)).
-* **Done:** baseline audit; provider adapters; stored test results and capability report (the interface does not show them yet).
-* **Remaining:** milestones 3–8.
+* **Objective:** milestone 4, embeddings ([IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md)).
+* **Done:** baseline audit; provider adapters; stored test results and capability report; notebooks and jobs carried by hand. The
+  interface does not show the new functions yet.
+* **Remaining:** milestones 4–8.
 * **Latest verified commit:** the one that contains this file; see the work log for the test runs.
 * **Blockers:** the documentation sites of the vendors are not reachable from the development environment.
 

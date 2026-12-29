@@ -451,8 +451,10 @@ class ChatService:
             from ..workspace.patches import CODE_MODE_INSTRUCTIONS
 
             system = f"{system}\n\n{CODE_MODE_INSTRUCTIONS}"
+        # The notice of a notebook job is not an answer. It is left out until the result has replaced it.
         history = [m for m in turn.history if m["role"] in ("user", "assistant")
-                   and m["status"] in ("complete", "interrupted") and (m["content"] or m["role"] == "user")]
+                   and m["status"] in ("complete", "interrupted") and (m["content"] or m["role"] == "user")
+                   and (m.get("grounding") or {}).get("outcome") != "pending"]
         return build_prompt(
             system=system, history=history, question=turn.content, attachments=turn.attachments, hits=turn.hits,
             window=cand.provider.context_window(cand.model), params=turn.params,
@@ -540,7 +542,8 @@ class ChatService:
     async def _check(self, gen: Generation, turn: Turn, cand: Candidate, prompt: Prompt, draft: _Draft) -> bool:
         """Check the finished answer against its sources. A strict answer becomes visible only here."""
         if cand.provider.deferred:  # the text is a notice; the answer arrives later and is checked then
-            turn.report = {"mode": turn.grounding, "outcome": "pending", "earlier": turn.earlier}
+            job = self.db.scalar("SELECT id FROM batch_jobs WHERE message_id = ? ORDER BY created_at DESC LIMIT 1", (gen.message_id,))
+            turn.report = {"mode": turn.grounding, "outcome": "pending", "earlier": turn.earlier, "job_id": job}
             return True
         if turn.grounding != GENERAL:
             await gen.emit({"type": "status", "stage": "checking"})

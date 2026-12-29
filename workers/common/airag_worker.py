@@ -150,7 +150,8 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def parse_sse_line(line: bytes) -> dict[str, Any] | None | str:
-    """Return a parsed chunk, the string "DONE", or None for non-data lines."""
+    """Return a parsed chunk, the string "DONE", or None for non-data lines. Raises for data that cannot be read: a gap in
+    an answer would not be visible to anybody."""
     s = line.decode("utf-8", "replace").strip()
     if not s.startswith("data:"):
         return None
@@ -158,9 +159,15 @@ def parse_sse_line(line: bytes) -> dict[str, Any] | None | str:
     if payload == "[DONE]":
         return "DONE"
     try:
-        return json.loads(payload)
-    except json.JSONDecodeError:
-        return None
+        chunk = json.loads(payload)
+    except json.JSONDecodeError as exc:
+        raise WorkerError("the inference server sent something that cannot be read") from exc
+    if not isinstance(chunk, dict):
+        raise WorkerError("the inference server sent something that cannot be read")
+    if chunk.get("error"):
+        err = chunk["error"]
+        raise WorkerError(f"the inference server reported: {str(err.get('message') if isinstance(err, dict) else err)[:200]}")
+    return chunk
 
 
 class AiragWorker:
@@ -318,7 +325,7 @@ class AiragWorker:
         last_flush = time.monotonic()
         usage: dict[str, Any] | None = None
         finish = "stop"
-        started_output = False
+        ended = started_output = False
         url = self.cfg.inference_url.rstrip("/") + "/chat/completions"
 
         def flush() -> bool:
@@ -339,6 +346,7 @@ class AiragWorker:
                 if ev is None:
                     continue
                 if ev == "DONE":
+                    ended = True
                     break
                 assert isinstance(ev, dict)
                 if ev.get("usage"):
@@ -349,7 +357,7 @@ class AiragWorker:
                         pending.append(text)
                         pending_chars += len(text)
                     if ch.get("finish_reason"):
-                        finish = str(ch["finish_reason"])
+                        finish, ended = str(ch["finish_reason"]), True
                 if pending and (time.monotonic() - last_flush >= self.cfg.batch_interval_s
                                 or pending_chars >= MAX_CHUNK_BATCH_CHARS):
                     if flush():
@@ -358,6 +366,8 @@ class AiragWorker:
                         return "cancelled"
                 if self.stop.is_set():
                     raise WorkerError("worker stopping")
+            if not ended:
+                raise WorkerError("the inference server broke off in the middle of its answer")
             res = self._send(job, "complete", {"seq": seq, "chunks": pending, "usage": usage,
                                                "finish_reason": finish[:32]})
             self.jobs_done += 1

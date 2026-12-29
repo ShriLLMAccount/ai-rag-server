@@ -23,3 +23,19 @@ Newest last. Dates are UTC. Tests ran in the development container unless stated
   other 16 pin behaviour that was right before.
 * Whole suite on a snapshot with the adapter changes: 2624 tests, 2610 passed, 1 failed (one more fake Ollama without a list, since
   corrected), 13 skipped or expected.
+* CI on `ea42a5d` (that state): all seven jobs passed.
+
+## 2026-12-29 — notebooks and jobs carried by hand (milestone 3)
+
+* Notebooks: nine steps that check what they need. Without its settings, or out of order, a cell names the step to run first and does
+  nothing. Worker mode needs three explicit settings, and no cell reads a credential before that (N1).
+* The model list has sources with exact digests, read from the registry. A small model is the default for a first try (N9). Memory is
+  planned per device, and a job that needs more context than the server has is refused before it is sent.
+* An answer that broke off, or that contains something unreadable, gives no result file and fails the job of a worker (N2–N4).
+* The result names the model that ran; AIRAG marks an answer that came from another model than the one asked for (N5).
+* A job can be reviewed and withdrawn (N6, N7). Its notice is not part of later prompts (N8).
+* The Colab notebook was run for real on the development computer, without a GPU: build 148 s, download 15 s, start 7 s, 22 tokens/s.
+  No notebook was run on Kaggle or Colab.
+* New: `test_rc8_batch.py` (25 tests; 23 fail against the RC7 code), `test_rc3_notebooks.py` rewritten (41).
+* Whole suite on a snapshot: 2707 tests, 2693 passed, 1 failed, 13 skipped or expected. The failure was right: a test contained an
+  address with a made-up password, and the secret scanner found it. It was replaced.
