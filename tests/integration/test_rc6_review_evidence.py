@@ -197,6 +197,15 @@ def test_a_rule_with_a_word_for_a_mistake_is_a_requirement(text: str) -> None:  
         ("Every uploaded document gets a unique number.", ["functional"]),  # A-16
         ("The manual mode overrides the schedule.", ["functional"]),
         ("Mention it in the README.", ["docs"]),
+        # RC8: a document that is only the authority for what the program has to do
+        ("A group of ten must get the discount, although docs/fares.md says that it should.", ["functional"]),
+        ("According to docs/fares.md, `total` must include groups of ten.", ["functional"]),
+        ("Round the price as described in the README.", ["functional"]),
+        # and one that is itself to be corrected
+        ("The README says 5 percent, but it should say 10.", ["docs"]),
+        ("docs/fares.md must describe the discount.", ["docs"]),
+        ("Correct the example in docs/fares.md.", ["docs"]),
+        ("Update docs/fares.md as described in the README.", ["docs"]),
     ],
 )
 def test_one_word_does_not_decide_what_a_sentence_asks_for(text: str, kinds: list[str]) -> None:

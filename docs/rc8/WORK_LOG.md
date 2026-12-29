@@ -80,3 +80,10 @@ Newest last. Dates are UTC. Tests ran in the development container unless stated
   with checks of width and contrast. The model server in it gives prepared answers.
 * Whole suite on a snapshot: 2780 tests, 2762 passed, 0 failed, 18 skipped or expected. After it only documents, examples and the
   default port of one preset changed.
+
+## 2026-12-29 — the coding agent on the sample project
+
+* The task of the sample project ran from the plan to the change in the real container sandbox (scripted model), with a restart while
+  a person thinks. It found a defect in the agent: "…does not get the discount, although docs/fares.md says that it should" was taken
+  for a request to change the documentation, and the finished run said "not fulfilled". A document that is only cited as the authority
+  no longer decides what a sentence asks for; sentences that ask for a corrected document still do (7 new cases).
