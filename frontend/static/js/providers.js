@@ -4,7 +4,7 @@ import { refreshProviders } from "./app.js";
 import { CLASSIFICATIONS, badge, clear, confirmDialog, errorToast, fmtTime, h, modal, select, toast } from "./ui.js";
 
 const STATE_KIND = { verified: "ok", reachable: "info", manual: "info", simulated: "muted", disabled: "muted", unknown: "", rate_limited: "warn",
-  quota: "warn", no_credential: "error", auth_failed: "error", offline: "error" };
+  quota: "warn", no_credential: "error", auth_failed: "error", offline: "error", charged: "error", unusable: "error" };
 const KINDS = { openai_compatible: "OpenAI-compatible", gemini: "Gemini", ollama: "Ollama", batch_export: "notebook, by hand", worker_pool: "notebook workers",
   simulated: "simulated" };
 const LEVELS = [["configured", "Configured"], ["reachable", "Reachable"], ["authenticated", "Authentication verified"], ["model_found", "Model discovered"],
@@ -33,8 +33,10 @@ export function nextStep(p) {
     case "no_credential": return `The server has no value for ${ref.replace(/^env:/, "")}. Put it into the file .env of this installation (or the environment of the server) and restart AIRAG. It is never entered here.`;
     case "auth_failed": return "The provider refused the key. A changed key needs a restart of AIRAG before it is used.";
     case "offline": return `${((s.levels || {}).reachable || {}).detail || p.availability.last_error || "It does not answer."} Other providers are not affected.`;
-    case "rate_limited": return `The provider asked to wait${s.retry_in_s ? `: about ${s.retry_in_s} seconds` : ""}. Nothing is repeated on its own, and no other provider is used instead.`;
+    case "rate_limited": return `The provider asked to wait${s.retry_in_s ? `: about ${s.retry_in_s} seconds` : ""}. Ask again after that; no other provider is used instead.`;
     case "quota": return `${p.availability.last_error || "The quota is used up."} No other provider is used instead.`;
+    case "charged": return `${s.last_error || "It reported a cost, although only free models may be used."} Nothing more is sent to it. Look at your account there first; saving the provider again under Edit lets it go on.`;
+    case "unusable": return `${s.last_error || "Its settings are wrong."} Correct them ${p.managed_by === "config" ? "in the configuration file" : "under Edit"}. Other providers are not affected.`;
     case "reachable": return "The server answers, but no answer of a model has been seen yet. Use Test.";
     case "unknown": return "Use Test to find out whether it works.";
     case "simulated": return "Prepared text of this application, for trying out the interface. No model is involved.";
@@ -95,11 +97,12 @@ function modelInput(ids, attrs = {}) {
 
 export async function viewProviders(body, again) {
   const providers = await refreshProviders();
+  const edit = (p) => editProvider(p, again, providers);
   body.append(h("p", { class: "muted" }, "Models answer through providers. A provider only receives data whose classification you approved for it, and no other one steps in unless a conversation names it as a fallback. Keys stay in the environment of the server; here you only name them."),
-    h("div", { class: "row wrap" }, h("button", { class: "primary", onclick: () => editProvider(null, again) }, "Add provider"),
+    h("div", { class: "row wrap" }, h("button", { class: "primary", onclick: () => edit(null) }, "Add provider"),
       h("a", { href: "#/admin/embeddings" }, "Choose the embedding model")));
   for (const p of providers) {
-    const next = nextStep(p), bad = ["no_credential", "auth_failed", "offline"].includes((p.status || {}).state), own = p.managed_by !== "config";
+    const next = nextStep(p), bad = ["no_credential", "auth_failed", "offline", "charged", "unusable"].includes((p.status || {}).state), own = p.managed_by !== "config";
     body.append(h("section", { class: "card", dataset: { provider: p.id } },
       h("div", { class: "row wrap" }, h("h3", {}, p.display_name), providerBadge(p), badge(KINDS[p.kind] || p.kind, "muted"),
         h("code", { class: "small muted" }, p.id), own ? null : badge("from the configuration file", "muted")),
@@ -107,6 +110,7 @@ export async function viewProviders(body, again) {
       levels(p),
       h("p", { class: "small" }, "May receive: ", p.approved_classifications.length ? p.approved_classifications.map((c) => badge(c)) : badge("nothing", "warn"), " ", h("span", { class: "muted" }, destination(p)),
         (p.config || {}).free_only ? [" ", badge("free models only", "ok")] : null),
+      (p.config || {}).preset === "openrouter" && !p.config.free_only ? h("p", { class: "warn-box small" }, "Requests may cost money here: paid models are allowed. Set \"free_only\": true under Edit, More settings, to refuse everything that has a price.") : null,
       capabilities(p),
       h("p", { class: "small muted wrap-any" }, `Models: ${modelList(p)} · today ${p.usage_today.requests || 0} requests, ${p.usage_today.errors || 0} errors`,
         (p.config || {}).daily_request_limit ? ` (limit ${p.config.daily_request_limit})` : "", p.pool ? ` · ${p.pool.active_workers} active worker(s)` : ""),
@@ -115,7 +119,7 @@ export async function viewProviders(body, again) {
         p.enabled && !["batch_export", "simulated"].includes(p.kind) ? h("button", { title: "Asks for the list of models. Sends no text.", onclick: async () => {
           try { const r = await post(`/api/providers/${p.id}/health`); toast(`${p.display_name}: ${r.healthy ? "reachable" : `not reachable. ${r.detail || r.last_error || ""}`}`, r.healthy ? "ok" : "warn"); again(); } catch (e) { errorToast(e); }
         } }, "Check connection") : null,
-        own ? h("button", { onclick: () => editProvider(p, again) }, "Edit") : null,
+        own ? h("button", { onclick: () => edit(p) }, "Edit") : null,
         own ? h("button", { class: "danger", onclick: async () => {
           if (!(await confirmDialog("Delete provider", `Delete ${p.display_name}? Conversations keep their messages and need another provider to go on.`, "Delete", true))) return;
           try { await del(`/api/providers/${p.id}`); again(); } catch (e) { errorToast(e); }
@@ -140,26 +144,40 @@ const HINTS = {
 const MARK = { ok: ["yes", "ok"], fail: ["NO", "error"], skipped: ["not tried", "muted"], info: ["unclear", "muted"] };
 
 /** Offer to make the model that was just tested the one that conversations use. */
-function useModel(p, model) {
+function useModel(p, model, context) {
   const row = h("div", { class: "row wrap" }, `Conversations with ${p.display_name} use ${(p.config || {}).default_model || "no particular model yet"}.`,
     h("button", { onclick: async (ev) => {
       ev.currentTarget.disabled = true;
-      const { id, kind, display_name, locality, base_url, approved_classifications, enabled, priority } = p;
+      const { id, kind, display_name, locality, base_url, approved_classifications, enabled, priority } = p, config = { ...p.config, default_model: model };
+      // The context that was typed in before the model was known belongs to this one.
+      if (context) config.models = [{ id: model, context_length: context }, ...(config.models || []).filter((m) => (m.id || m) !== model)];
       try {
-        await put(`/api/providers/${id}`, { id, kind, display_name, locality, base_url, approved_classifications, enabled, priority, config: { ...p.config, default_model: model } });
+        await put(`/api/providers/${id}`, { id, kind, display_name, locality, base_url, approved_classifications, enabled, priority, config });
         clear(row).append(`Conversations use ${model} from now on.`);
       } catch (e) { errorToast(e); }
     } }, `Use ${model}`));
   return row;
 }
 
-async function testProvider(p, again) {
+/** One line about what the test has shown. A server for embeddings only is not a failure. */
+function verdict(p, r, asked) {
+  if (p.kind === "simulated") return badge("Simulated: no model was asked, nothing is verified", "muted");
+  const of = (name) => r.steps.find((st) => st.name === name) || { status: "skipped" }, gen = of("generation"), emb = of("embedding");
+  const out = [];
+  if (r.summary.inference_verified) out.push(badge("Generation verified: a model has answered", "ok"));
+  else if (gen.status === "skipped" && asked) out.push(badge("Generation was not tried", "muted"), " Name or choose a model for answers.");
+  else if (asked) out.push(badge("Generation is NOT verified", "error"));
+  if (emb.status !== "skipped") out.push(" ", emb.status === "ok" ? badge("Embeddings verified", "ok") : badge("Embeddings are NOT verified", "error"));
+  return out.length ? out : badge("Generation is not verified: tick the first box for that", "muted");
+}
+
+async function testProvider(p, again, context = 0) {
   const gen = h("input", { type: "checkbox", checked: p.kind === "simulated" || p.locality === "local" }), more = h("input", { type: "checkbox" });
   const ids = () => modelIds(p), chat = modelInput(ids, { placeholder: (p.status || {}).model || "default model" }), emb = modelInput(ids, { placeholder: "none" });
   const out = h("div", { class: "small", role: "status" });
   let ran = false;
   const run = h("button", { class: "primary", onclick: async () => {
-    const n = gen.checked ? 1 + (more.checked ? 4 : 0) + (emb.input.value.trim() ? 1 : 0) : 0;
+    const n = (gen.checked ? 1 + (more.checked ? 4 : 0) : 0) + (emb.input.value.trim() ? 1 : 0);
     if (n && p.locality !== "local" && p.kind !== "simulated" && !(await confirmDialog("Send test requests?",
       `${n === 1 ? "One small request" : `${n} small requests`} with invented text will be sent. ${destination(p)}${p.locality === "cloud" ? " They count against your quota, and may cost money if the model is not free." : ""}`, "Send"))) return;
     run.disabled = true; ran = true;
@@ -167,14 +185,13 @@ async function testProvider(p, again) {
     try {
       const r = await post(`/api/providers/${p.id}/diagnose`, { generate: gen.checked, extended: gen.checked && more.checked, model: chat.input.value.trim() || null, embed_model: emb.input.value.trim() || null });
       clear(out).append(
-        h("p", {}, r.summary.inference_verified ? badge("Generation verified: a model has answered", "ok")
-          : badge(p.kind === "simulated" ? "Simulated: no model was asked, nothing is verified" : gen.checked ? "Generation is NOT verified" : "Generation is not verified: tick the first box for that", p.kind === "simulated" ? "muted" : "error")),
+        h("p", {}, verdict(p, r, gen.checked)),
         h("div", { class: "table-wrap" }, h("table", { class: "grid small" }, h("tbody", {}, ...r.steps.filter((st) => st.status !== "skipped" || gen.checked).map((st) => h("tr", {},
           h("td", {}, st.name.replaceAll("_", " ")), h("td", {}, badge(...(MARK[st.status] || [st.status]))),
           h("td", { class: "wrap-any" }, st.detail || "", st.ms ? h("span", { class: "muted" }, ` (${Math.round(st.ms)} ms)`) : null,
             st.status === "fail" && HINTS[st.name] ? h("div", { class: "muted" }, `→ ${HINTS[st.name]}`) : null)))))));
       const tried = ((r.steps.find((st) => st.name === "generation") || {}).data || {}).model;
-      if (r.summary.inference_verified && tried && tried !== (p.config || {}).default_model && p.managed_by !== "config") out.firstChild.after(useModel(p, tried));
+      if (r.summary.inference_verified && tried && tried !== (p.config || {}).default_model && p.managed_by !== "config") out.firstChild.after(useModel(p, tried, context));
     } catch (e) { clear(out).append(h("p", { class: "error" }, e.message || String(e))); }
     run.disabled = false;
   } }, "Run test");
@@ -200,33 +217,47 @@ const START = {
     note: "In the free tier Google may use what you send to improve its products, and people may read it. Leave this at public data unless you have read the terms of your plan. A key can belong to a paid project: AIRAG cannot see that." },
   "OpenRouter, free models only": { kind: "openai_compatible", preset: "openrouter", locality: "cloud", base: "https://openrouter.ai/api/v1", approved: ["public"], key: "AIRAG_KEY_OPENROUTER", extra: { free_only: true },
     note: "Every request is refused unless OpenRouter's own list, not older than ten minutes, gives a price of zero for the model. What happens to your text depends on the company that runs it." },
-  "Notebook (Kaggle, Colab), by hand": { kind: "batch_export", locality: "cloud", approved: ["public"], extra: { export_ttl_hours: 24 }, model: "qwen2.5-7b-instruct",
-    note: "No connection to a notebook: you download a job, run it in a notebook that you start yourself, and import the result. The instructions are in docs/rc8/BATCH_WORKFLOW.md." },
+  "Notebook (Kaggle, Colab), by hand": { kind: "batch_export", locality: "cloud", approved: ["public"], extra: { export_ttl_hours: 24 }, model: "smollm2-1.7b-q4",
+    note: "No connection to a notebook: you download a job, run it in a notebook that you start yourself, and import the result. The model is one from the list in the notebook; this small one is for a first try. The instructions are in docs/rc8/BATCH_WORKFLOW.md." },
 };
 const BARE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
-async function editProvider(p, again) {
+const slug = (text) => text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
+const hostOf = (url) => { try { return new URL(url).host; } catch { return ""; } };
+
+async function editProvider(p, again, providers = []) {
   const cfg0 = p ? p.config || {} : {}, entries = Object.fromEntries((cfg0.models || []).map((m) => (typeof m === "string" ? [m, { id: m }] : [m.id, m])));
+  const taken = new Set(providers.map((x) => x.id));
+  /** An ID that is free: two servers of the same kind are two providers. */
+  const freeId = (text) => { const wanted = text || "provider"; let out = wanted; for (let n = 2; taken.has(out); n++) out = `${wanted}-${n}`; return out; };
   const { container } = p ? {} : await get("/api/providers/setup").catch(() => ({}));
   const here = container ? "host.docker.internal" : "127.0.0.1";
-  const id = h("input", { value: p ? p.id : "", disabled: !!p, pattern: "[a-z0-9_-]+", maxlength: 64 });
+  const id = h("input", { value: p ? p.id : "", disabled: !!p, pattern: "[a-z0-9_\\-]+", maxlength: 64 });
   const name = h("input", { value: p ? p.display_name : "" });
   const kind = select(Object.entries(KINDS).map(([k, l]) => ({ value: k, label: l })), p ? p.kind : "openai_compatible");
   const preset = select([{ value: "", label: "(none)" }, ...["llama_cpp", "ollama", "vllm", "openrouter", "gemini", "openai"].map((k) => ({ value: k, label: k }))], cfg0.preset || "");
-  const locality = select([["local", "this computer"], ["private_remote", "another computer of mine"], ["cloud", "outside my network"]].map(([k, l]) => ({ value: k, label: l })), p ? p.locality : "cloud");
+  const locality = select([["local", "this computer"], ["private_remote", "another computer of mine"], ["cloud", "outside my network"], ["worker_pool", "a notebook that I start"]].map(([k, l]) => ({ value: k, label: l })), p ? p.locality : "cloud");
   const baseUrl = h("input", { value: p ? p.base_url : "", placeholder: "https://api.example.invalid/v1", inputmode: "url" });
   const keyRef = h("input", { value: String(cfg0.api_key_ref || "").replace(/^env:/, ""), placeholder: "AIRAG_KEY_EXAMPLE", autocomplete: "off", spellcheck: "false" });
   const def = modelInput(() => modelIds(p), { value: cfg0.default_model || Object.keys(entries)[0] || "", placeholder: "as the provider spells it" });
   const ctx = h("input", { type: "number", min: 256, max: 4000000, value: (entries[def.input.value] || {}).context_length || "" });
   const models = h("input", { value: Object.keys(entries).join(", "), placeholder: "model-a, model-b" });
+  const images = h("input", { type: "checkbox", checked: Boolean((entries[def.input.value] || {}).vision) });
+  let ownModel = Boolean(p); // a suggestion is replaced by the next one, what somebody typed is not
+  def.input.addEventListener("input", () => { ownModel = true; });
+  def.input.addEventListener("change", () => { const e = entries[def.input.value.trim()]; if (e) { ctx.value = e.context_length || ""; images.checked = Boolean(e.vision); } });
   const enabled = h("input", { type: "checkbox", checked: p ? p.enabled : true });
   const approved = CLASSIFICATIONS.map((c) => [c, h("input", { type: "checkbox", checked: p ? p.approved_classifications.includes(c) : c === "public" })]);
-  const known = ["api_key_ref", "models", "preset", "default_model"];
-  const extra = h("textarea", { rows: 4, class: "mono", value: JSON.stringify(Object.fromEntries(Object.entries(cfg0).filter(([k]) => !known.includes(k))), null, 2) });
+  const known = ["api_key_ref", "models", "preset", "default_model"], own = ["context_length", "vision"];
+  // What a model has beyond the fields of this form is shown, and can be added, among the other settings.
+  const special = Object.values(entries).map((m) => Object.fromEntries(Object.entries(m).filter(([k]) => !own.includes(k)))).filter((m) => Object.keys(m).length > 1);
+  const extra = h("textarea", { rows: 4, class: "mono", value: JSON.stringify({ ...Object.fromEntries(Object.entries(cfg0).filter(([k]) => !known.includes(k))), ...(special.length ? { models: special } : {}) }, null, 2) });
   const note = h("p", { class: "info-box small wrap-any", hidden: true });
   const urlRow = h("label", {}, "Address", baseUrl), keyRow = h("label", {}, "API key: name of the variable that holds it", keyRef,
     h("span", { class: "muted small" }, "Never the key itself. Write NAME=key into the file .env of this installation and restart AIRAG."));
   const adapt = () => {
+    if (["batch_export", "worker_pool"].includes(kind.value)) locality.value = "worker_pool"; // that is where they are, whatever is chosen
+    else if (locality.value === "worker_pool") locality.value = "cloud";
     baseUrl.placeholder = { gemini: "empty: Google's own address", ollama: "empty: http://127.0.0.1:11434" }[kind.value] || "https://api.example.invalid/v1";
     urlRow.hidden = ["batch_export", "worker_pool", "simulated"].includes(kind.value);
     keyRow.hidden = urlRow.hidden || (locality.value === "local" && !keyRef.value);
@@ -239,11 +270,11 @@ async function editProvider(p, again) {
     if (!q) return;
     kind.value = q.kind; preset.value = q.preset || ""; locality.value = q.locality; baseUrl.value = q.port ? `http://${here}:${q.port}${q.path}` : q.base || "";
     keyRef.value = q.key || ""; for (const [c, cb] of approved) cb.checked = q.approved.includes(c);
-    ctx.value = q.context || ""; if (q.model || !def.input.value) def.input.value = q.model || "";
+    ctx.value = q.context || ""; if (!ownModel || !def.input.value.trim()) def.input.value = q.model || "";
     extra.value = JSON.stringify(q.extra || {}, null, 2); note.hidden = false;
     note.textContent = q.note.replaceAll("HOST", container ? "172.17.0.1" : "127.0.0.1").replace("OLLAMA_172.17.0.1", "OLLAMA_HOST").replace("OLLAMA_127.0.0.1", "OLLAMA_HOST")
       + (container && q.port ? " AIRAG runs in a container: host.docker.internal is this computer as seen from there, and 172.17.0.1 the usual address of Docker's bridge, which the network cannot reach." : "");
-    id.value = start.value.toLowerCase().replace(/\(.*\)/, "").replace(/ on this computer|, .*/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
+    id.value = freeId(slug(start.value.toLowerCase().replace(/\(.*\)/, "").replace(/ on this computer|, .*/g, "")));
     name.value = start.value.replace(/ \(.*\)/, "");
     adapt();
   });
@@ -258,18 +289,32 @@ async function editProvider(p, again) {
     }
     if (key) cfg.api_key_ref = BARE_NAME.test(key) ? `env:${key}` : key;
     if (preset.value) cfg.preset = preset.value;
+    if (!p && !name.value.trim() && !id.value.trim()) { toast("Give it a name.", "warn"); name.focus(); return false; }
     const main = def.input.value.trim(), ms = models.value.split(",").map((x) => x.trim()).filter(Boolean);
+    if (p && !main && Number(ctx.value) > 0) { toast("The context belongs to a model: name the model as well.", "warn"); def.input.focus(); return false; }
+    if (!Array.isArray(cfg.models || [])) { toast("\"models\" in the other settings must be a list.", "error"); return false; }
+    const given = Object.fromEntries((cfg.models || []).map((m) => (typeof m === "string" ? [m, { id: m }] : [(m || {}).id, m])));
+    if ("undefined" in given || "" in given) { toast("Every entry of \"models\" needs an \"id\".", "error"); return false; }
+    ms.push(...Object.keys(given).filter((m) => !ms.includes(m) && !(m in entries)));
+    delete cfg.models;
     if (main) { cfg.default_model = main; if (!ms.includes(main)) ms.unshift(main); }
     if (ms.length) cfg.models = ms.map((m) => {
-      const e = { ...(entries[m] || { id: m }) };
-      if (m === main) { if (Number(ctx.value) > 0) e.context_length = Number(ctx.value); else delete e.context_length; }
+      const was = entries[m] || {}, tokens = m === main ? Number(ctx.value) : was.context_length, sees = m === main ? images.checked : was.vision;
+      const e = { id: m, ...(tokens > 0 ? { context_length: tokens } : {}), ...(sees ? { vision: true } : {}), ...given[m] };
       return Object.keys(e).length > 1 ? e : m;
     });
-    const appr = approved.filter(([, cb]) => cb.checked).map(([c]) => c), risky = appr.filter((c) => c !== "public");
-    if (risky.length && locality.value === "cloud" && !(await confirmDialog("Send such data out of your network?",
-      `You approve ${risky.join(" and ")} data for a provider outside your network. Conversations and passages of documents with this classification can then be sent there.`, "I understand", true))) return false;
-    const pid = p ? p.id : id.value.trim();
-    await put(`/api/providers/${pid}`, { id: pid, kind: kind.value, display_name: name.value.trim() || pid, locality: locality.value, base_url: urlRow.hidden ? "" : baseUrl.value.trim(),
+    const appr = approved.filter(([, cb]) => cb.checked).map(([c]) => c), address = urlRow.hidden ? "" : baseUrl.value.trim();
+    const moved = Boolean(p) && (p.locality !== locality.value || hostOf(p.base_url) !== hostOf(address || p.base_url) || p.kind !== kind.value);
+    const risky = appr.filter((c) => c !== "public" && (!p || moved || !p.approved_classifications.includes(c)));
+    const where = { cloud: "outside your network", private_remote: "on another computer of yours", worker_pool: "in a notebook, which is a computer of somebody else" }[locality.value];
+    if (risky.length && where && !(await confirmDialog("May such data leave this computer?",
+      `You approve ${risky.join(" and ")} data for a provider ${where}. Conversations and passages of documents with this classification can then get there.`, "I understand", true))) return false;
+    if (moved && key && cfg0.api_key_ref && cfg.api_key_ref === cfg0.api_key_ref && !(await confirmDialog("Send the key to the new address?",
+      `The key in ${key.replace(/^env:/, "")} was used for ${hostOf(p.base_url) || "another address"}. From now on it is sent to ${hostOf(address) || "the provider's own address"}. If it is not meant for that server, name another one.`, "It is meant for it", true))) return false;
+    const pid = p ? p.id : id.value.trim() || freeId(slug(name.value));
+    if (!p && !/^[a-z0-9][a-z0-9_-]*$/.test(pid)) { toast("The ID (under More settings) may have small letters, digits, - and _ only.", "warn"); return false; }
+    id.value = pid;
+    await put(`/api/providers/${pid}`, { id: pid, kind: kind.value, display_name: name.value.trim() || pid, locality: locality.value, base_url: address, create: !p,
       approved_classifications: appr, enabled: enabled.checked, priority: p ? p.priority : 100, config: cfg });
     return true;
   };
@@ -277,21 +322,24 @@ async function editProvider(p, again) {
     p ? null : h("label", {}, "What do you want to use?", start), note,
     h("label", {}, "Name", name), urlRow, keyRow,
     h("div", { class: "row wrap" }, h("label", {}, "Model", def.input, def.list), h("label", {}, "Its context in tokens", ctx)),
-    h("p", { class: "muted small" }, "You can leave the model empty: after the first test you can pick one from the provider's list. The context must not be larger than the one the server was started with."),
+    h("label", { class: "inline" }, images, " This model accepts images"),
+    h("p", { class: "muted small" }, p ? "The context must not be larger than the one the server was started with."
+      : "You can leave the model empty: after the first test you can pick one from the provider's list, and the context is kept for it. The context must not be larger than the one the server was started with."),
     h("fieldset", {}, h("legend", {}, "This data may be sent to it"), ...approved.map(([c, cb]) => h("label", { class: "inline" }, cb, ` ${c}`))),
     h("label", { class: "inline" }, enabled, " Enabled"),
     h("details", {}, h("summary", {}, "More settings"), h("label", {}, "ID", id), h("label", {}, "Kind", kind), h("label", {}, "Preset", preset), h("label", {}, "Where it runs", locality),
       h("label", {}, "All models, separated by commas", models), h("label", {}, "Other settings (JSON)", extra))),
   [{ label: "Save", value: "ok", class: "primary", run: save }]);
   if (r !== "ok") return;
-  toast("Saved. Now test whether it works.", "ok");
+  const byHand = ["batch_export", "worker_pool"].includes(kind.value);
+  toast(byHand ? "Saved. Choose it as the provider of a conversation to prepare a job." : "Saved. Now test whether it works.", "ok");
   const pid = p ? p.id : id.value.trim();
-  again();
+  await again();
   if (p) return;
-  if (kind.value !== "batch_export" && kind.value !== "worker_pool") {
+  if (!byHand) {
     await post(`/api/providers/${pid}/health`).catch(() => null); // the list of models, for the choice in the next dialog
     const fresh = (await refreshProviders()).find((x) => x.id === pid);
-    if (fresh) await testProvider(fresh, again);
+    if (fresh) await testProvider(fresh, again, def.input.value.trim() ? 0 : Number(ctx.value) || 0);
   }
 }
 
@@ -340,13 +388,18 @@ export async function viewEmbeddings(body, again) {
   prov.addEventListener("change", () => { model.refill(); changed(); });
   model.input.addEventListener("change", () => { setStyle(PREFIXES.find((x) => x.match && x.match.test(model.input.value)) || PREFIXES[0]); changed(); });
   style.addEventListener("change", () => { setStyle(PREFIXES.find((x) => x.label === style.value)); changed(); });
+  form.addEventListener("input", () => clear(out)); // what was tried is not what the form says any more
   show();
   const wanted = () => (kind.value === "provider" ? { kind: "provider", provider: prov.value, model: model.input.value.trim(), revision: revision.value.trim(), doc_prefix: doc.value, query_prefix: query.value, dim: Number(dim.value) || 0, max_chars: Number(chars.value) || 6000 } : { kind: kind.value });
   const look = h("button", { class: "primary", onclick: async () => {
     const choice = wanted();
     if (choice.kind === "provider" && !(choice.provider && choice.model)) { toast("Choose a provider and an embedding model.", "warn"); return; }
     look.disabled = true; clear(out).append(h("p", { class: "muted" }, "Trying it with three invented sentences…"));
-    try { clear(out).append(...previewPart(choice, await post("/api/admin/embedding/preview", choice), of(choice.provider), again)); } catch (e) { clear(out).append(h("p", { class: "error" }, e.message)); }
+    try {
+      const r = await post("/api/admin/embedding/preview", choice);
+      if (JSON.stringify(wanted()) === JSON.stringify(choice)) clear(out).append(...previewPart(choice, r, of(choice.provider), again));
+      else clear(out).append(h("p", { class: "warn-box small" }, "The settings were changed while they were tried. Try them again."));
+    } catch (e) { clear(out).append(h("p", { class: "error" }, e.message)); }
     look.disabled = false;
   } }, "Try it and show what it means");
   body.append(h("section", { class: "card form" }, h("h3", {}, "Choose"), h("label", {}, "How documents are found", kind), form,

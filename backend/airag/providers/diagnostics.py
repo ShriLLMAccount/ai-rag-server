@@ -37,6 +37,7 @@ from .base import (
     ModelInfo,
     Provider,
     ProviderError,
+    in_words,
     stream_until_cancelled,
 )
 from .http_common import load_json
@@ -132,7 +133,7 @@ async def diagnose(provider: Provider, *, model: str | None = None, generate: bo
             else:
                 steps += [Step("network", "ok", "the server answered over HTTP", ms),
                           Step("authentication", "info", "no authentication error was reported", ms),
-                          Step("model_discovery", "fail", f"{code.value}: {reason}", ms)]
+                          Step("model_discovery", "fail", in_words(code, reason), ms)]
             models = provider.configured_models()
             discovered_ok = False
 
@@ -254,7 +255,7 @@ async def _generation_steps(provider: Provider, model: str, timeout_s: float) ->
         extra = {"code": exc.code.value, "retryable": exc.retryable}
         if exc.retry_after_s is not None:
             extra["retry_after_s"] = exc.retry_after_s
-        return [Step("generation", "fail", f"{exc.code.value}: {exc.message}", ms, extra),
+        return [Step("generation", "fail", in_words(exc.code, exc.message), ms, extra),
                 _skip("streaming", "generation failed"), _skip("usage_reporting", "generation failed")]
     except TimeoutError:
         return [Step("generation", "fail", f"no complete answer within {timeout_s:.0f}s",
@@ -291,7 +292,7 @@ async def _attempt(name: str, work: Any, timeout_s: float) -> Step:
         step: Step = await wait_for(work, timeout=timeout_s)
     except ProviderError as exc:
         refused = exc.code == ErrorCode.BAD_REQUEST
-        step = Step(name, "fail" if refused else "info", f"{exc.code.value}: {exc.message}", data={"code": exc.code.value})
+        step = Step(name, "fail" if refused else "info", in_words(exc.code, exc.message), data={"code": exc.code.value})
     except TimeoutError:
         step = Step(name, "info", f"no complete answer within {timeout_s:.0f}s")
     except _CutOff:
@@ -393,7 +394,7 @@ async def _embedding_step(provider: Provider, model: str, timeout_s: float) -> S
     try:
         vecs = await wait_for(provider.embed(EMBED_SAMPLES, model), timeout=timeout_s)
     except ProviderError as exc:
-        return Step("embedding", "fail", f"{exc.code.value}: {exc.message}", (time.monotonic() - t0) * 1000, {"code": exc.code.value})
+        return Step("embedding", "fail", in_words(exc.code, exc.message), (time.monotonic() - t0) * 1000, {"code": exc.code.value})
     except TimeoutError:
         return Step("embedding", "fail", f"no answer within {timeout_s:.0f}s", (time.monotonic() - t0) * 1000)
     ms = (time.monotonic() - t0) * 1000

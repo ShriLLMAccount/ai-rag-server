@@ -118,3 +118,19 @@ the same kind of tool that wrote the code, not external ones. Every finding was 
 * The full test run also found two defects of this version's own changes: an expression for cited documents that took seconds for hostile
   text, and an empty piece of a tool call that was reported as a call. Both are corrected; their tests existed before.
 * New: `test_rc8_review_retrieval.py` (26, all fail on `fb3c3c5`), `test_rc8_review_notebooks.py` (18, all fail there).
+
+## 2026-12-29 — internal reviews, third part: interface
+
+* A second provider of the same kind no longer replaces the first. An ID comes from the name. A notebook provider asks for consent to
+  private data like every other place outside the computer. A new address asks whether the key is meant for it. The context that is typed in
+  before the model is known is kept for the model; a model's other settings can be edited and are not dropped.
+* A refused message stays with its reason and *Try again*; one that never reached the server goes back into its field. The state of the
+  provider above a conversation is brought up to date after every answer. If a fallback has answered, the answer says so and why.
+* Search says what really happens while documents wait: keywords only, for the whole project. The agreement can be taken back, refused
+  documents tried again, and a rebuild asks where that is needed.
+* The questions of the sample project can be opened again; there is one sample project, not one more for every click.
+* Phone: sources are scrolled into view. Keyboard: it stays inside a dialog. Messages no longer cover *Send* or the buttons of a dialog.
+* The pattern for an ID in the form was invalid in current browsers (found by the new browser steps, not by the review).
+* Tests: `test_rc8_review_interface.py` (24) and 12 more steps in `provider_walk.cjs`.
+* Full run of the state after part 2 on Python 3.13: 2952 tests, 2933 passed, 18 skipped or expected to fail, 1 failed: a start with a database
+  of version 3 looked for a column that only the migration adds. Corrected (nothing to settle in an empty index).

@@ -27,6 +27,7 @@ from ..providers.base import (
     GenerationParams,
     Provider,
     ProviderError,
+    in_words,
     may_repeat,
     retry_delay,
 )
@@ -555,7 +556,7 @@ class Engine:
                 if exc.code == ErrorCode.CANCELLED:
                     self.end(step, "cancelled", error="stopped by the user")
                     raise Interrupted from exc
-                self.end(step, "failed", error=f"{exc.code.value}: {redact(exc.message)[0][:500]}")
+                self.end(step, "failed", error=in_words(exc.code, redact(exc.message)[0][:500]))
                 if use_schema and exc.code == ErrorCode.BAD_REQUEST and _SCHEMA_REFUSED.search(exc.message):
                     p.schema_refused.add(cand.model)  # asked for the same in words instead
                     continue

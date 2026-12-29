@@ -14,6 +14,10 @@ function providerOptions(classification) {
   });
 }
 
+const nameOf = (id) => (state.providers.find((p) => p.id === id) || { display_name: id }).display_name;
+/** The job for a notebook whose result a message waits for. */
+const waiting = (m) => ((m.grounding || {}).outcome === "pending" && m.status === "complete" && m.grounding.job_id) || null;
+
 export class ChatPanel {
   constructor(root, { mode = "chat", projectId = null, onPatchFromMessage = null, compact = false } = {}) {
     this.root = root;
@@ -98,7 +102,7 @@ export class ChatPanel {
     }
     if (prov && prov.kind !== "simulated") {
       header.append(h("p", { class: "small wrap-any where" }, providerBadge(prov), " ", h("span", { class: "muted" }, destination(prov))));
-      if (["no_credential", "auth_failed", "offline", "rate_limited", "quota"].includes((prov.status || {}).state)) header.append(h("p", { class: "warn-box small wrap-any" }, nextStep(prov)));
+      if (["no_credential", "auth_failed", "offline", "rate_limited", "quota", "charged", "unusable"].includes((prov.status || {}).state)) header.append(h("p", { class: "warn-box small wrap-any" }, nextStep(prov)));
     }
     if (prov && !standard && !c.model && !["worker_pool", "simulated"].includes(prov.kind)) header.append(h("p", { class: "warn-box small" }, "No model is chosen. Pick one under Model, or set one for this provider in the administration."));
     if (c.grounding === "strict") {
@@ -110,6 +114,12 @@ export class ChatPanel {
     this.list = h("div", { class: "messages", role: "log", "aria-live": "polite" });
     for (const m of c.messages) this.list.append(this.messageEl(m));
     this.sources = h("aside", { class: "sources", hidden: true });
+    const last = c.messages.at(-1);
+    if (last && last.role === "user") {
+      const why = this.refused && this.refused.id === c.id ? this.refused.why : "";
+      this.list.append(h("div", { class: "msg warn-box small wrap-any" }, why ? `Nothing was sent. ${why}` : "This message has no answer.", " ",
+        h("button", { class: "link", onclick: () => this.regenerate() }, "Try again")));
+    }
     const input = h("textarea", { rows: 3, placeholder: "Message… (Enter to send, Shift+Enter for a new line)", "aria-label": "Message" });
     input.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); this.send(); }
@@ -159,7 +169,7 @@ export class ChatPanel {
     if (m.role === "assistant") {
       if ((m.citations || []).length || (m.grounding && m.grounding.mode !== "general")) actions.append(h("button", { class: "link", onclick: () => showSources(null) }, `Sources (${(m.citations || []).length})`));
       if (["interrupted", "error", "cancelled", "complete"].includes(m.status)) {
-        actions.append(h("button", { class: "link", onclick: () => this.regenerate() }, m.status === "complete" ? "Regenerate" : "Retry"));
+        actions.append(h("button", { class: "link", onclick: () => this.regenerate(waiting(m)) }, m.status === "complete" ? "Regenerate" : "Retry"));
       }
       if (this.onPatchFromMessage && m.status === "complete") {
         actions.append(h("button", { class: "link", title: "Turn file edits in this answer into a patch proposal (not applied)", onclick: () => this.onPatchFromMessage(m) }, "Propose patch"));
@@ -177,10 +187,12 @@ export class ChatPanel {
     const imported = !brought ? null : brought.other_model
       ? h("div", { class: "warn-box small wrap-any" }, `Imported from a notebook. It was written by ${brought.model}, not by the model you asked for.`)
       : h("div", { class: "small" }, badge("imported from a notebook", "muted"));
-    const job = (m.grounding || {}).outcome === "pending" && m.status === "complete" && m.grounding.job_id;
+    const job = waiting(m), over = Object.entries((m.routing || {}).passed_over || {});
+    const instead = m.role === "assistant" && m.provider_id && over.length
+      ? h("div", { class: "warn-box small wrap-any" }, `Answered by ${nameOf(m.provider_id)}, which this conversation names as a fallback. ${over.map(([id, why]) => `${nameOf(id)} was not used: ${why}`).join(". ")}`) : null;
     const carry = job ? jobActions(job, () => this.open(this.conv.id).catch(errorToast)) : null;
     const grounding = m.role === "assistant" && m.status !== "streaming" ? summary(m, () => showSources(null)) : null;
-    const node = h("article", { class: `msg ${m.role}`, dataset: { id: m.id } }, meta, attach, body, carry, imported, cut, err, grounding, actions);
+    const node = h("article", { class: `msg ${m.role}`, dataset: { id: m.id } }, meta, attach, body, carry, instead, imported, cut, err, grounding, actions);
     node._msg = m;
     node._body = body;
     return node;
@@ -292,7 +304,14 @@ export class ChatPanel {
     const body = { content, attachment_ids: this.pendingAttachments.map((a) => a.id), ...this.requestOptions() };
     this.pendingAttachments = [];
     this.renderAttachments();
-    await this.runStream("POST", `/api/conversations/${c.id}/messages`, body);
+    const files = userMsg.attachments;
+    if (await this.runStream("POST", `/api/conversations/${c.id}/messages`, body)) return;
+    // Refused, or the server did not answer. What it has not stored goes back into the field.
+    const now = this.conv && this.conv.id === c.id ? this.conv.messages.at(-1) : null;
+    if (!now || (now.role === "user" && now.content === content) || this.input.value) return;
+    this.input.value = content;
+    this.pendingAttachments = files;
+    this.renderAttachments();
   }
 
   // Per-request options from the conversation settings; shared by Send and Retry so they cannot drift apart.
@@ -302,8 +321,9 @@ export class ChatPanel {
       local_only: !!s.local_only };
   }
 
-  async regenerate() {
+  async regenerate(job = null) {
     if (this.abort) return;
+    if (job && !(await confirmDialog("Prepare a new job?", "The job file that you already have becomes invalid: its result can no longer be imported.", "Prepare a new job", true))) return;
     await this.runStream("POST", `/api/conversations/${this.conv.id}/regenerate`, this.requestOptions());
   }
 
@@ -314,7 +334,11 @@ export class ChatPanel {
     await this.runStream("GET", `/api/messages/${messageId}/stream`, undefined);
   }
 
+  /** True if the server took the request. */
   async runStream(method, path, body) {
+    const id = this.conv.id;
+    let taken = false;
+    this.refused = null;
     const assistant = { id: "pending", role: "assistant", content: "", status: "streaming", created_at: Date.now() / 1000, citations: [] };
     const node = this.messageEl(assistant);
     this.list.append(node);
@@ -331,6 +355,7 @@ export class ChatPanel {
     };
     try {
       await stream(method, path, body, (ev) => {
+        taken = true;
         if (ev.type === "meta") {
           assistant.id = ev.message_id;
           assistant.provider_id = ev.provider_id;
@@ -357,15 +382,18 @@ export class ChatPanel {
         }
       }, this.abort.signal);
     } catch (e) {
-      if (e.name !== "AbortError") errorToast(e);
+      if (e.name === "AbortError") taken = true;
+      else { errorToast(e); if (!taken) this.refused = { id, why: e.message }; }
     } finally {
       this.abort = null;
       this.streamingId = null;
       this.setBusy(false);
       if (raf) cancelAnimationFrame(raf);
-      await this.open(this.conv.id).catch(errorToast);
+      await refreshProviders(); // what has just been seen of the provider is shown above the conversation
+      if (this.conv) await this.open(this.conv.id).catch(errorToast);
       this.root.dispatchEvent(new CustomEvent("conversations-changed", { bubbles: true }));
     }
+    return taken;
   }
 
   async cancel() {

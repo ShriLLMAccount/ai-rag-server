@@ -5,7 +5,7 @@ import { refreshProjects, refreshProviders, state } from "./app.js";
 import { ChatPanel } from "./chat.js";
 import { diffView } from "./diff.js";
 import { highlightInto } from "./highlight.js";
-import { createSample, indexState, indexStatus, showSample, updateIndex } from "./indexing.js";
+import { createSample, indexState, indexStatus, sampleAgain, showSample, updateIndex } from "./indexing.js";
 import { badge, clear, confirmDialog, drawing, errorToast, fmtBytes, fmtTime, h, modal, prompt, select, statusBadge, toast } from "./ui.js";
 
 let ctx = null;
@@ -640,9 +640,10 @@ class CodeView {
       } catch (e) { errorToast(e); }
     };
     q.addEventListener("keydown", (e) => { if (e.key === "Enter") doSearch(); });
-    const update = async (options) => { try { await updateIndex(this.pid, options); this.renderPanel(); } catch (e) { errorToast(e); } };
+    // Without options that are asked for, only what is shown is brought up to date.
+    const update = async (options) => { try { if (options !== null) await updateIndex(this.pid, options); this.renderPanel(); } catch (e) { errorToast(e); } };
     const again = (st.embedding || {}).outside ? " The text of the whole project is sent to the embedding model again." : "";
-    body.append(...h("div", {}, indexState(st, () => update()),
+    body.append(...h("div", {}, indexState(st, update, this.pid),
       st.outdated_documents ? h("p", { class: "warn-box small" }, `${st.outdated_documents} documents were indexed by an older version or with other settings. Search still works; "Update index" rebuilds them.`) : null,
       st.error ? h("p", { class: "error" }, st.error) : null,
       h("div", { class: "row" },
@@ -664,9 +665,16 @@ export async function mount(view) {
   await Promise.all([refreshProviders(), refreshProjects()]);
   if (!current()) return;
   const stored = sessionStorage.getItem("code.project");
+  const samples = state.projects.filter((p) => (p.settings || {}).sample);
   const sample = async (ev) => {
     ev.currentTarget.disabled = true;
     try {
+      if (samples.length) { // one is enough; whoever wants a fresh one deletes it first
+        if (sel.value !== samples[0].id) { sessionStorage.setItem("code.project", samples[0].id); await mount(clear(view)); }
+        await sampleAgain();
+        ev.target.disabled = false;
+        return;
+      }
       const p = await createSample();
       sessionStorage.setItem("code.project", p.id);
       await mount(clear(view));
@@ -681,7 +689,7 @@ export async function mount(view) {
       if (!name) return;
       try { const p = await post("/api/projects", { name }); sessionStorage.setItem("code.project", p.id); await mount(clear(view)); } catch (e) { errorToast(e); }
     } }, "New project"),
-    h("button", { class: "link", title: "An invented project for trying everything out", onclick: sample }, "Sample project"),
+    h("button", { class: "link", title: "An invented project for trying everything out, and what you can ask it", onclick: sample }, "Sample project"),
     pid ? h("button", { class: "link danger", onclick: async () => {
       const p = state.projects.find((x) => x.id === sel.value);
       if (!(await confirmDialog("Delete project", `Delete project "${p.name}", its workspace, documents and conversations? This cannot be undone.`, "Delete project", true))) return;

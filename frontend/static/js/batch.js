@@ -20,13 +20,15 @@ export function jobActions(id, done, { cancel = true } = {}) {
   return h("div", { class: "row wrap" },
     h("button", { onclick: () => showContent(id).catch(errorToast) }, "Show what is sent"),
     h("a", { class: "button", href: url(id, "file"), download: `${id}.job.json` }, "Download job file"), file,
-    h("button", { class: "primary", onclick: async () => {
+    h("button", { class: "primary", onclick: async (ev) => {
       if (!file.files[0]) { toast("Choose the result file first.", "warn"); return; }
+      const button = ev.currentTarget;
+      button.disabled = true;
       try {
         const d = await postText(url(id, "result"), await file.files[0].text());
         toast(d.other_model ? `Imported. It was written by ${d.model}, not by the model you asked for.` : `Imported ${d.chars} characters.`, d.other_model ? "warn" : "ok", 9000);
         done();
-      } catch (e) { errorToast(e); }
+      } catch (e) { errorToast(e); button.disabled = false; }
     } }, "Import result"),
     cancel ? h("button", { class: "danger", onclick: async () => {
       if (!(await confirmDialog("Cancel this job?", "A result for it can no longer be imported. A copy of the file that you have already uploaded to a notebook is not deleted by this.", "Cancel job", true))) return;

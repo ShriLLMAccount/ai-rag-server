@@ -46,6 +46,7 @@ from ..providers.base import (
     GenerationParams,
     ProviderError,
     clean_usage,
+    in_words,
     may_repeat,
     retry_delay,
     stream_until_cancelled,
@@ -531,7 +532,7 @@ class ChatService:
                                              latency_ms=(time.monotonic() - t0) * 1000)
                 if exc.code == ErrorCode.CANCELLED or gen.cancel.is_set():
                     return "cancelled", None
-                error = f"{exc.code.value}: {exc.message}"
+                error = in_words(exc.code, exc.message)
                 if gen.text or (exc.started_output and not draft.hidden):
                     return "interrupted", error  # never silently switch providers mid-answer
                 continue

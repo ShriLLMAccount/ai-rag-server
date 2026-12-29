@@ -12,7 +12,10 @@ function describe(status, detail) {
       return loc ? `${loc}: ${d.msg}` : String(d.msg || d);
     }).join("; ");
   }
-  if (detail && detail.message) return detail.message;
+  if (detail && detail.message) {
+    const why = Object.entries(detail.reasons || {}).map(([id, reason]) => `${id}: ${reason}`);
+    return [detail.message, ...why].join(". ");
+  }
   return `Request failed (HTTP ${status})`;
 }
 

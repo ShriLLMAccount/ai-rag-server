@@ -17,7 +17,7 @@ A template is at the end.
 | ☐ A5 | `./airagctl try PROVIDER --report a5.md` | "Everything works together: yes". Right answers are a matter of the model: 7 or more of 10 with a small one is normal |
 | ☐ A6 | Stop the model server during a long answer; ask again; start it; ask again | the text so far stays; then "nothing answers at the provider's address"; then an answer |
 | ☐ A7 | Watch the memory while you ask ten long questions (`free -h`) | llama.cpp stays below the size of the model + 3 GB |
-| ☐ A8 | Start the embedding model; Admin → Embeddings; try it, use it; Code → Search → *Update index* | "13 of 13 documents found by keywords and by meaning" |
+| ☐ A8 | Start the embedding model on another port (`--embedding`); add it as a second provider of the same kind and test it with the field "Embedding model" only; Admin → Embeddings; try it, use it; Code → Search → *Update index* | "Embeddings verified"; then "13 of 13 documents found by keywords and by meaning" |
 | ☐ A9 | Open the page on your phone (through your VPN or SSH, never through an open port) | you can ask and read; nothing is cut off |
 
 ## B. Gemini (needs a key of your own; 15 minutes)
@@ -30,7 +30,7 @@ A template is at the end.
 | ☐ B4 | `./airagctl try PROVIDER --report b4.md` (about 12 requests with the invented project) | works together: yes |
 | ☐ B5 | Look at the usage page of AI Studio | the number of requests is near what AIRAG shows for today; no cost |
 | ☐ B6 | Put a wrong key into `.env`, restart, *Check connection* | "authentication failed", and the key appears nowhere |
-| ☐ B7 | If you want: an embedding model of Gemini for the sample project | first the question whether the text may be sent; after yes, 13 of 13 |
+| ☐ B7 | If you want: an embedding model of Gemini for the sample project | first the question whether the text may be sent; after yes, 13 of 13; *Stop sending* takes it back |
 
 ## C. OpenRouter, free models only (needs a key; 10 minutes)
 
@@ -47,8 +47,8 @@ Read the current rules of the platform first and decide whether your use is allo
 
 | | Do | Expected |
 |---|---|---|
-| ☐ D1 | Add "Notebook (Kaggle, Colab), by hand"; ask one question of the sample project | a job; *Show what is sent* shows all of it |
-| ☐ D2 | Run the notebook with the **small** model (`smollm2-1.7b-q4`) and the job file | each step says "ok"; a result file |
+| ☐ D1 | Add "Notebook (Kaggle, Colab), by hand" and leave the suggested small model (`smollm2-1.7b-q4`); ask one question of the sample project | a job; *Show what is sent* shows all of it |
+| ☐ D2 | Upload the job file and run the notebook without changing anything in it | it takes the model that the job names; each step says "ok"; a result file |
 | ☐ D3 | Import the result | the answer, with its sources checked |
 | ☐ D4 | The same with a large model on two T4 (`qwen3-coder-30b-a3b-q4`) | write down: which GPUs, download time, load time, tokens per second, memory used. **No number for this exists yet** |
 | ☐ D5 | Only if you have TPU quota: [KAGGLE_TPU.md](KAGGLE_TPU.md) | experimental; a failure here is information, not a problem |

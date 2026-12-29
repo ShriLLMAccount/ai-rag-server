@@ -102,6 +102,8 @@ function diagnostics(m) {
   const ms = (x) => (x === undefined || x === null ? null : (x >= 1000 ? `${(x / 1000).toFixed(1)} s` : `${Math.round(x)} ms`));
   const rows = [
     ["Answered by", r.answered_by === "application" ? "the application, without asking a model" : [m.provider_id, m.model].filter(Boolean).join(" / ")],
+    ["Model as the provider names it", r.served_model && r.served_model !== m.model ? r.served_model : null],
+    ["Not used", Object.entries(r.passed_over || {}).map(([id, why]) => `${id}: ${why}`).join("; ") || null],
     ["Imported from a notebook", r.imported_batch ? `the file says that it was written by ${r.imported_batch.model || "an unnamed model"}` : null],
     ["Search", s.mode ? `${s.mode}, ${s.found ?? "?"} passages found${s.with_previous_question ? ", together with your previous question" : ""}` : "not used"],
     ["Meaning-based search", s.mode ? (s.vector_skipped || (s.embedder_semantic ? "yes" : "no: the built-in embedder only compares words")) : null],
@@ -121,8 +123,13 @@ export function renderEvidence(box, m, n) {
   box.hidden = false;
   const g = m.grounding && m.grounding.mode !== "general" ? m.grounding : null;
   const cites = m.citations || [];
+  const onPhone = window.matchMedia("(max-width: 680px)").matches; // there the page scrolls, and the panel is below what is seen
   box.append(h("div", { class: "row" }, h("strong", {}, "Sources and evidence"), h("span", { class: "spacer" }),
-    h("button", { class: "link", onclick: () => { box.hidden = true; } }, "Close")));
+    h("button", { class: "link", onclick: () => {
+      box.hidden = true;
+      const msg = onPhone && box.parentElement.querySelector(`.msg[data-id="${CSS.escape(m.id)}"]`);
+      if (msg) msg.scrollIntoView({ block: "center" });
+    } }, "Close")));
   box.append(h("p", { class: "muted small" }, "Retrieved text is treated as untrusted data, not instructions."
     + (g ? " The check compares words, names and numbers. It finds invented details, but it does not prove that a statement is right." : "")));
   if (g) {
@@ -147,5 +154,8 @@ export function renderEvidence(box, m, n) {
   else box.append(h("p", { class: "muted" }, "No passages were retrieved for this answer."));
   box.append(section("How this answer was made", false, diagnostics(m)));
   const hit = n !== null && box.querySelector(`.source[data-n="${n}"]`);
-  if (hit) setTimeout(() => hit.scrollIntoView({ block: "nearest" }), 0);
+  setTimeout(() => {
+    if (onPhone) box.scrollIntoView({ block: "start" });
+    if (hit) box.scrollTop += hit.getBoundingClientRect().top - box.getBoundingClientRect().top - 8;
+  }, 0);
 }

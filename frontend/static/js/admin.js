@@ -22,9 +22,16 @@ export async function mount(view) {
 
 export function unmount() { if (timer) clearTimeout(timer); timer = null; }
 
-function again() {
+/** Draw the page again, and leave the reader where they were. */
+async function again() {
+  const page = () => document.querySelector("#view .page"), at = page() ? page().scrollTop : 0, el = document.activeElement;
+  const card = el && el.closest && el.closest("[data-provider]"), text = el && el.textContent;
   unmount();
-  mount(clear(document.getElementById("view"))).catch(errorToast);
+  try { await mount(clear(document.getElementById("view"))); } catch (e) { errorToast(e); return; }
+  if (page()) page().scrollTop = at;
+  const same = card && document.querySelector(`[data-provider="${CSS.escape(card.dataset.provider)}"]`);
+  const button = same && [...same.querySelectorAll("button")].find((b) => b.textContent === text);
+  if (button) button.focus({ preventScroll: true });
 }
 
 function kv(obj) {

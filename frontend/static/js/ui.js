@@ -36,6 +36,7 @@ export function toast(message, kind = "info", ms = 5000) {
   const box = document.getElementById("toasts");
   const t = h("div", { class: `toast ${kind}` }, message);
   box.append(t);
+  if (box.children.length > 3) box.firstChild.remove();
   setTimeout(() => t.remove(), ms);
 }
 
@@ -78,7 +79,14 @@ export function modal(title, body, actions = []) {
           h("button", { onclick: leave }, "Close"))));
     const before = new Map([...overlay.querySelectorAll("textarea")].map((t) => [t, t.value]));
     overlay.addEventListener("input", (e) => { if (before.has(e.target)) typed.add(e.target); });
-    overlay.addEventListener("keydown", (e) => { if (e.key === "Escape") leave(); });
+    overlay.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") leave();
+      if (e.key !== "Tab") return;
+      // The page behind is covered: the keyboard stays in the dialog.
+      const all = [...overlay.querySelectorAll("a[href], button, input, select, textarea, summary")].filter((x) => !x.disabled && x.getClientRects().length);
+      const end = e.shiftKey ? all[0] : all.at(-1);
+      if (document.activeElement === end) { e.preventDefault(); (e.shiftKey ? all.at(-1) : all[0]).focus(); }
+    });
     root.append(overlay);
     const focusable = overlay.querySelector("input, textarea, select, button");
     if (focusable) focusable.focus();

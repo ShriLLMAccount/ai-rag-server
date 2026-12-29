@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 from ..aio import wait_for
 from ..config import RetrievalSettings
 from ..db import Database, dumps, loads, now
-from ..providers.base import ProviderError
+from ..providers.base import ProviderError, in_words
 from ..retrieval.embeddings import Embedder, HashEmbedder, ProviderEmbedder
 
 if TYPE_CHECKING:
@@ -95,7 +95,7 @@ async def try_out(embedder: Embedder, timeout_s: float = 60.0) -> dict[str, Any]
     try:
         a, b, c = await wait_for(embedder.embed(SAMPLES), timeout=timeout_s)
     except ProviderError as exc:
-        return {"ok": False, "error": f"{exc.code.value}: {exc.message[:300]}"}
+        return {"ok": False, "error": in_words(exc.code, exc.message[:300])}
     except TimeoutError:
         return {"ok": False, "error": f"no answer within {timeout_s:.0f} s"}
     out: dict[str, Any] = {"ok": True, "dimensions": len(a), "ms": round((time.monotonic() - t0) * 1000)}

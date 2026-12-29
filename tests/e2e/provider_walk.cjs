@@ -5,7 +5,7 @@ const { chromium } = require('playwright');
 const { spawnSync } = require('child_process');
 const { inside, contrast } = require('./looks.cjs');
 const { BASE, OUT, MODEL_SERVER } = process.env;
-const EXPECTED = [/HTTP 401 GET .*\/api\/auth\/me$/, /HTTP 404 GET .*\/git\/status$/, /Failed to load resource: .* (401|404)/];
+const EXPECTED = [/ApiError: no approved provider is available/, /TypeError: Failed to fetch/, /net::ERR_FAILED/, /HTTP 409 POST .*\/messages$/, /Failed to load resource: .* (400|409)/, /HTTP 401 GET .*\/api\/auth\/me$/, /HTTP 404 GET .*\/git\/status$/, /Failed to load resource: .* (401|404)/];
 (async () => {
   let failures = 0;
   const browser = await chromium.launch();
@@ -56,6 +56,13 @@ const EXPECTED = [/HTTP 401 GET .*\/api\/auth\/me$/, /HTTP 404 GET .*\/git\/stat
     await search();
     await page.waitForSelector('.side-panel :text("Found by keywords and similar words")');
   });
+  await step('its questions can be read again, and there is still only one', async () => {
+    await page.click('.toolbar button:has-text("Sample project")');
+    await page.waitForSelector('.modal h2:has-text("The sample project is ready")');
+    must(await page.locator('.modal li').count() === 9, 'nine questions are expected');
+    await page.click('.modal button:has-text("Close")');
+    must(await page.locator('.toolbar select option').count() === 1, 'a second sample project was made');
+  });
 
   await step('a key that is typed in by mistake is not sent', async () => {
     await admin('providers');
@@ -95,6 +102,104 @@ const EXPECTED = [/HTTP 401 GET .*\/api\/auth\/me$/, /HTTP 404 GET .*\/git\/stat
     await page.waitForSelector(`${card('llama-cpp')} tr:has-text("Chat"):has-text("tested")`);
     await page.waitForSelector(`${card('llama-cpp')} tr:has-text("Tool calls"):not(:has-text("not implemented"))`);
   });
+  await step('the keyboard stays in a dialog', async () => {
+    await page.click('button:has-text("Add provider")');
+    await page.waitForSelector('.modal');
+    for (let i = 0; i < 40; i++) {
+      await page.keyboard.press(i % 3 ? 'Tab' : 'Shift+Tab');
+      must(await page.evaluate(() => Boolean(document.activeElement.closest('.modal'))), `left after ${i + 1} steps`);
+    }
+    for (let i = 0; i < 30; i++) await page.keyboard.press('Tab');
+    must(await page.evaluate(() => Boolean(document.activeElement.closest('.modal'))), 'left');
+    await page.keyboard.press('Escape');
+    must(!(await page.$('.modal')), 'Escape does not close it');
+  });
+  await step('a second server of the same kind is added beside the first', async () => {
+    await page.click('button:has-text("Add provider")');
+    await page.selectOption('.modal select >> nth=0', { label: 'Notebook (Kaggle, Colab), by hand' });
+    must(await page.inputValue('.modal label:has-text("Model") input >> nth=0') === 'smollm2-1.7b-q4', 'no model that the notebooks know');
+    await page.selectOption('.modal select >> nth=0', { label: 'Google AI Studio (Gemini)' });
+    must(await page.inputValue('.modal label:has-text("Model") input >> nth=0') === '', 'the model of the other choice is still there');
+    await page.selectOption('.modal select >> nth=0', { label: 'llama.cpp on this computer' });
+    await page.fill('.modal label:has-text("Address") input', MODEL_SERVER + '/v1');
+    await page.fill('.modal label:has-text("Its context") input', '4096');
+    await page.click('.modal button:has-text("Save")');
+    await page.click('.modal button:has-text("Run test")');
+    await page.click('.modal button:has-text("Use small-chat")');
+    await page.waitForSelector('.modal :text("Conversations use small-chat from now on")');
+    await page.click('.modal button:has-text("Close")');
+    await page.waitForSelector(card('llama-cpp-2'));
+    await page.waitForSelector(`${card('llama-cpp')} h3:has-text("Laptop")`);
+    const cfg = await page.evaluate(async () => (await (await fetch('/api/providers')).json()).find((p) => p.id === 'llama-cpp-2').config);
+    must(JSON.stringify(cfg.models) === '[{"context_length":4096,"id":"small-chat"}]', `the context that was typed in is lost: ${JSON.stringify(cfg.models)}`);
+  });
+  await step('settings of a model that have no field are kept', async () => {
+    const cfg = async () => page.evaluate(async () => (await (await fetch('/api/providers')).json()).find((p) => p.id === 'llama-cpp-2').config.models);
+    const save = async (json) => {
+      await page.click(`${card('llama-cpp-2')} button:has-text("Edit")`);
+      if (json) { await page.click('.modal summary:has-text("More settings")'); await page.fill('.modal textarea', json); }
+      await page.click('.modal button:has-text("Save")');
+      await page.waitForSelector('.modal', { state: 'detached' });
+    };
+    await save('{"models": [{"id": "small-chat", "vision": true, "omit_params": ["top_p"]}, {"id": "other", "vision": true}]}');
+    const want = JSON.stringify([{ context_length: 4096, id: 'small-chat', omit_params: ['top_p'], vision: true }, { id: 'other', vision: true }]);
+    must(JSON.stringify(await cfg()) === want, `saved as ${JSON.stringify(await cfg())}`);
+    await save('');
+    must(JSON.stringify(await cfg()) === want, `changed by saving again: ${JSON.stringify(await cfg())}`);
+  });
+  await step('a new address is no reason to send the key there without a word', async () => {
+    await page.click(`${card('box')} button:has-text("Edit")`);
+    await page.fill('.modal input[placeholder="AIRAG_KEY_EXAMPLE"]', 'AIRAG_KEY_BOX');
+    await page.click('.modal button:has-text("Save")');
+    await page.waitForSelector('.modal', { state: 'detached' });
+    await page.click(`${card('box')} button:has-text("Edit")`);
+    await page.fill('.modal label:has-text("Address") input', 'http://127.0.0.2:9/v1');
+    await page.click('.modal button:has-text("Save")');
+    await page.waitForSelector('.modal h2:has-text("May such data leave this computer?")');
+    await page.click('.modal button:has-text("I understand")');
+    await page.waitForSelector('.modal h2:has-text("Send the key to the new address?")');
+    await page.waitForSelector('.modal :text("sent to 127.0.0.2:9")');
+    await page.locator('.modal-overlay').last().locator('button:has-text("Close")').click();
+    await page.fill('.modal input[placeholder="AIRAG_KEY_EXAMPLE"]', '');
+    await page.fill('.modal label:has-text("Address") input', MODEL_SERVER + '/v1');
+    await page.click('.modal button:has-text("Save")');
+    await page.waitForSelector('.modal', { state: 'detached' });
+  });
+  await step('a provider without a choice from the list gets its ID from its name; a notebook asks too', async () => {
+    await page.click('button:has-text("Add provider")');
+    await page.fill('.modal label:has-text("Name") input', 'My Notebook 7');
+    await page.click('.modal summary:has-text("More settings")');
+    await page.selectOption('.modal label:has-text("Kind") select', 'batch_export');
+    await page.fill('.modal label:has-text("Model") input >> nth=0', 'smollm2-1.7b-q4');
+    await page.check('.modal fieldset label:has-text("private") input');
+    must(await page.isDisabled('.modal fieldset label:has-text("local_only") input'), 'local_only can be chosen for a notebook');
+    await page.click('.modal button:has-text("Save")');
+    await page.waitForSelector('.modal h2:has-text("May such data leave this computer?")');
+    await page.waitForSelector('.modal :text("in a notebook")');
+    await page.click('.modal button:has-text("I understand")');
+    await page.waitForSelector(card('my-notebook-7'));
+    await page.waitForSelector('.toast:has-text("Choose it as the provider of a conversation")');
+    await page.click(`${card('my-notebook-7')} button:has-text("Edit")`);
+    await page.click('.modal button:has-text("Save")');
+    await page.waitForSelector('.modal', { state: 'detached' });
+    for (const id of ['my-notebook-7', 'llama-cpp-2']) {
+      await page.click(`${card(id)} button:has-text("Delete")`);
+      await page.click('.modal button:has-text("Delete")');
+      await page.waitForSelector(card(id), { state: 'detached' });
+    }
+  });
+  await step('a button on a card leaves the page where it is', async () => {
+    const button = `${card('box')} button:has-text("Check connection")`;
+    await page.setViewportSize({ width: 1400, height: 420 });
+    await page.locator(button).scrollIntoViewIfNeeded();
+    const at = await page.evaluate(() => document.querySelector('.page').scrollTop);
+    must(at > 50, 'the page is too short for this check');
+    const drawn = await page.locator(card('box')).elementHandle();
+    await page.focus(button); await page.keyboard.press('Enter');
+    await page.waitForFunction((e) => !e.isConnected, drawn);
+    await page.waitForFunction(([b, y]) => document.activeElement.textContent === 'Check connection' && Math.abs(document.querySelector('.page').scrollTop - y) < 60, [button, at]);
+    await page.setViewportSize({ width: 1400, height: 900 });
+  });
   await step('a server that only answers is not called verified', async () => {
     await page.click(`${card('box')} button:has-text("Check connection")`);
     await page.waitForSelector(`${card('box')} .levels li:has-text("Generation verified: not checked")`);
@@ -115,12 +220,22 @@ const EXPECTED = [/HTTP 401 GET .*\/api\/auth\/me$/, /HTTP 404 GET .*\/git\/stat
     await page.click('button:has-text("Try it and show what it means")');
     await page.waitForSelector('.badge.ok:has-text("Embeddings verified")');
     await page.waitForSelector('tr:has-text("public"):has-text("13")');
+    await page.selectOption('label:has-text("Prefixes the model") select', 'own');
+    must(!(await page.$('button:has-text("Use it from now on")')), 'other settings than those that were tried can be put to use');
+    await page.click('button:has-text("Try it and show what it means")');
+    await page.waitForSelector('button:has-text("Use it from now on")');
+    await page.fill('label:has-text("Before a document") input', 'NEW: ');
+    must(!(await page.$('button:has-text("Use it from now on")')), 'a text that was typed in after the try is dropped without a word');
+    await page.selectOption('label:has-text("Prefixes the model") select', 'nomic-embed-text');
+    await page.click('button:has-text("Try it and show what it means")');
+    await page.waitForSelector('.badge.ok:has-text("Embeddings verified")');
     await contrast(page); await inside(page);
     await page.screenshot({ path: `${OUT}/embeddings-desktop-light.png`, fullPage: true });
     await page.click('button:has-text("Use it from now on")');
     await page.waitForSelector('.card:has-text("In use"):has-text("by meaning, with nomic-embed-text of Laptop")');
     await search();
-    await page.waitForSelector('.warn-box:has-text("13 documents are found by keywords only")');
+    await page.waitForSelector('.warn-box:has-text("13 documents are waiting")');
+    await page.waitForSelector('.side-panel p:has-text("Everything is found by keywords only at the moment")');
     await page.click('button:has-text("Update index")');
     await page.waitForSelector('.side-panel p:has-text("13 of 13 documents found by keywords and by meaning")');
     must(!(await page.$('.modal')), 'a server on this computer needs no agreement');
@@ -152,6 +267,26 @@ const EXPECTED = [/HTTP 401 GET .*\/api\/auth\/me$/, /HTTP 404 GET .*\/git\/stat
     await page.click('.modal button:has-text("Send it")');
     await page.waitForSelector('.side-panel p:has-text("13 of 13 documents found by keywords and by meaning")');
     must((await model('/seen')).embedded > before, 'nothing was sent after the agreement');
+  });
+  await step('the agreement can be taken back, and given again', async () => {
+    await page.click('.side-panel button:has-text("Stop sending")');
+    await page.click('.modal button:has-text("Stop sending")');
+    await page.waitForSelector('.warn-box:has-text("No question is sent to Attic box")');
+    const before = (await model('/seen')).embedded;
+    await page.fill('input[aria-label="Search"]', 'ticket for a child');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.warn-box:has-text("Searched by keywords only")');
+    must((await model('/seen')).embedded === before, 'the question was sent after the agreement was taken back');
+    await page.click('button:has-text("Look at it and decide")');
+    await page.waitForSelector('.modal dd:has-text("no document now")');
+    await page.click('.modal button:has-text("Send it")');
+    await page.waitForSelector('.side-panel button:has-text("Stop sending")');
+    must((await model('/seen')).embedded === before, 'documents that have vectors already were sent again');
+    await page.click('.side-panel button:has-text("Rebuild")');
+    await page.click('.modal button:has-text("Rebuild")');
+    for (let i = 0; i < 50 && (await model('/seen')).embedded < before + 13; i++) await page.waitForTimeout(100);
+    must((await model('/seen')).embedded >= before + 13, 'nothing was embedded again');
+    await page.waitForSelector('.side-panel p:has-text("13 of 13 documents found by keywords and by meaning")');
   });
 
   await step('ask the documents: provider, model, sources and place are shown', async () => {
@@ -186,6 +321,7 @@ const EXPECTED = [/HTTP 401 GET .*\/api\/auth\/me$/, /HTTP 404 GET .*\/git\/stat
     await model('/fault/limited', 'POST');
     await ask('And now?');
     await page.waitForSelector('.msg.assistant .error:has-text("rate")');
+    await page.waitForSelector('.chat-header .where .badge.warn:has-text("Rate limited")'); // without opening the page again
     await admin('providers');
     await page.waitForSelector(`${card('llama-cpp')} .badge.warn`);
     await page.waitForSelector(`${card('llama-cpp')} :text("no other provider is used instead")`);
@@ -222,6 +358,29 @@ const EXPECTED = [/HTTP 401 GET .*\/api\/auth\/me$/, /HTTP 404 GET .*\/git\/stat
     must(await page.inputValue('.composer textarea') === '', 'the text was sent and is still there');
   });
 
+  await step('a refused message: the reason stays, the text stays, and it can be tried again', async () => {
+    await page.selectOption('select[aria-label="Data classification"], select[aria-label="Data"]', 'sensitive');
+    await page.waitForSelector('.chat-header .warn-box:has-text("not approved for sensitive")');
+    await page.fill('.composer textarea', 'Is this one refused?');
+    await page.press('.composer textarea', 'Enter');
+    await page.waitForSelector('.messages .warn-box:has-text("Nothing was sent"):has-text("not approved for")');
+    await page.waitForSelector('.msg.user:has-text("Is this one refused?")');
+    await page.selectOption('select[aria-label="Data classification"], select[aria-label="Data"]', 'public');
+    await page.waitForSelector('.chat-header .warn-box:has-text("not approved for sensitive")', { state: 'detached' });
+    const n = await page.locator('.msg.assistant').count();
+    await page.click('.messages .warn-box button:has-text("Try again")');
+    await answered(n + 1);
+    must(await page.locator('.msg.user:has-text("Is this one refused?")').count() === 1, 'it was stored twice');
+  });
+  await step('a message that never reached the server goes back into its field', async () => {
+    await page.route('**/messages', (r) => r.abort());
+    await page.fill('.composer textarea', 'Lost on the way');
+    await page.press('.composer textarea', 'Enter');
+    await page.waitForFunction(() => document.querySelector('.composer textarea').value === 'Lost on the way');
+    await page.unroute('**/messages');
+    await page.fill('.composer textarea', '');
+  });
+
   await step('a job by hand: read, download, run, import', async () => {
     await page.selectOption('select[aria-label="Provider"]', 'notebook');
     await page.waitForSelector('.chat-header .where:has-text("You carry it to a notebook yourself")');
@@ -229,6 +388,9 @@ const EXPECTED = [/HTTP 401 GET .*\/api\/auth\/me$/, /HTTP 404 GET .*\/git\/stat
     await page.waitForSelector('.msg.assistant button:has-text("Show what is sent")');
     await page.click('.msg.assistant button:has-text("Show what is sent")');
     await page.waitForSelector('.modal pre:has-text("What does a ticket cost?")');
+    await page.click('.modal button:has-text("Close")');
+    await page.click('.msg.assistant >> nth=-1 >> button:has-text("Regenerate")');
+    await page.waitForSelector('.modal :text("can no longer be imported")');
     await page.click('.modal button:has-text("Close")');
     const [download] = await Promise.all([page.waitForEvent('download'), page.click('.msg.assistant a:has-text("Download job file")')]);
     await download.saveAs(`${OUT}/job.json`);
@@ -271,6 +433,13 @@ const EXPECTED = [/HTTP 401 GET .*\/api\/auth\/me$/, /HTTP 404 GET .*\/git\/stat
       const seen = await page.evaluate(() => { const r = [...document.querySelectorAll('.msg')].at(-1).getBoundingClientRect(), c = document.querySelector('.composer').getBoundingClientRect(); return { top: r.top, bottom: r.bottom, composer: c.top, end: c.bottom, height: window.innerHeight }; });
       must(seen.top < seen.composer - 40 && seen.bottom > 60 && seen.end <= seen.height + 1, `the last message cannot be read: ${JSON.stringify(seen)}`);
       await shot('chat');
+      await page.evaluate(() => { document.querySelector('.layout').scrollTop = 0; });
+      const sources = page.locator('.msg.assistant button:has-text("Sources (")').first();
+      await sources.click();
+      await page.waitForFunction(() => { const r = document.querySelector('.sources').getBoundingClientRect(), c = document.querySelector('.composer').getBoundingClientRect(); return r.top >= 0 && r.top < c.top - 100; });
+      await shot('sources');
+      await page.click('.sources button:has-text("Close")');
+      await page.waitForFunction(() => { const r = [...document.querySelectorAll('.msg.assistant')].find((m) => m.querySelector('button.link') && /Sources \(/.test(m.textContent)).getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight; });
     });
     await page.close();
   }

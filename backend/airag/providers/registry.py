@@ -31,6 +31,7 @@ from .base import (
     ProviderError,
     StreamEvent,
     clean_usage,
+    in_words,
     or_cancelled,
     stream_until_cancelled,
 )
@@ -509,7 +510,7 @@ class ProviderRegistry:
     @staticmethod
     def _failed(a: Availability, code: ErrorCode, message: str, retry_after_s: float | None = None, of: str = "chat") -> None:
         a.error_of = of
-        a.last_error, a.last_error_code, a.last_error_at = f"{code.value}: {message[:200]}", code.value, time.time()
+        a.last_error, a.last_error_code, a.last_error_at = in_words(code, message[:200]), code.value, time.time()
         a.quota = code == ErrorCode.POLICY and bool(_QUOTA.search(message))
         if code == ErrorCode.RATE_LIMITED:
             a.limited_until = time.time() + (retry_after_s if retry_after_s is not None else LIMITED_FOR_S)

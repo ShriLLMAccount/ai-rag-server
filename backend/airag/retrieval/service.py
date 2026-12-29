@@ -30,7 +30,7 @@ from ..config import RetrievalSettings
 from ..core.redaction import REDACTED, is_secret_path, redact, redact_key_parts
 from ..db import Database, dumps, loads, new_id, now
 from ..grounding.evidence import document_title, outdated_reason
-from ..providers.base import ErrorCode, ProviderError
+from ..providers.base import ErrorCode, ProviderError, in_words
 from ..workspace import safefs
 from .chunking import Chunk, chunk_document, estimate_tokens
 from .embeddings import INDEX_FORMAT, Embedder, EmbeddingConsistencyError, HashEmbedder, to_blob
@@ -238,6 +238,8 @@ class RetrievalService:
         Called at the start and after every change of the embedder or of a provider. A project that was embedded by a version
         which did not ask ('earlier') stays agreed for the place where its text already is: the one that is set at the first
         start of this version."""
+        if not self.db.scalar("SELECT COUNT(*) FROM index_state", (), 0):
+            return
         target = self._target()
         with self.db.tx() as c:
             if target:
@@ -516,7 +518,7 @@ class RetrievalService:
             if exc.code in REFUSED and await self._works(v):
                 return None, "fail:" + v.key, f"not searchable by meaning, the embedding model did not take it: {exc.message[:200]}"
             if not v.stopped:
-                v.stop(f"{exc.code.value}: {exc.message}")
+                v.stop(in_words(exc.code, exc.message))
             return None, "", ""
         except EmbeddingConsistencyError as exc:
             v.stop(str(exc))
@@ -536,7 +538,7 @@ class RetrievalService:
         try:
             await v.embedder.embed([PROBE])  # type: ignore[union-attr]
         except ProviderError as exc:
-            v.stop(f"{exc.code.value}: {exc.message}")
+            v.stop(in_words(exc.code, exc.message))
         return not v.stopped
 
     def _read_workspace_file(self, project_id: str, rel: str) -> bytes:
@@ -698,7 +700,7 @@ class RetrievalService:
                     qv = await embed_query(query) if callable(embed_query) else (await embedder.embed([query]))[0]
                 except ProviderError as exc:
                     # Never fall back to another provider; keyword search is local and still works.
-                    info["vector_skipped"] = f"embedding provider unavailable: {exc.code.value}: {exc.message[:160]}"
+                    info["vector_skipped"] = f"embedding provider unavailable: {in_words(exc.code, exc.message[:160])}"
                 else:
                     vector = await asyncio.to_thread(vector_search, self.db, self.cache, project_ids, qv,
                                                      key, top_k * 3, notes, st.min_vector_score)

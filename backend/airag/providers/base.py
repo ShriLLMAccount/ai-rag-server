@@ -38,6 +38,12 @@ NOT_SENT = "Nothing was sent"  # in the text of an error that was found before t
 RETRYABLE = {ErrorCode.UNAVAILABLE, ErrorCode.TIMEOUT, ErrorCode.RATE_LIMITED, ErrorCode.CAPACITY}
 
 
+def in_words(code: ErrorCode, message: str) -> str:
+    """One line for people: the kind of the error and what was said about it."""
+    kind = code.value.replace("_", " ")
+    return message if message.lower().startswith(kind) else f"{kind}: {message}"
+
+
 class ProviderError(Exception):
     def __init__(self, code: ErrorCode, message: str, *, provider_id: str = "", retryable: bool | None = None,
                  started_output: bool = False, retry_after_s: float | None = None, maybe_processed: bool = False) -> None:

@@ -21,7 +21,7 @@ Start with a local model even if you want something else in the end. It shows th
 2. **Admin → Providers → Add provider.** Choose what you want to use. The form fills in the address and starts with the safest approval:
    local servers may receive everything, services outside your network only `public` data.
 3. **Test.** The dialog opens after saving. "Ask the model something small" sends one real request. Then press *Use MODEL* to make that model
-   the one for conversations.
+   the one for conversations. A server that only makes embeddings is tested with the field for the embedding model alone.
 4. **Code → Sample project.** An invented ferry company with documents, a small program and tests, marked as public.
 5. **Chat:** choose the project, start a conversation, choose the provider, set *Answers* to *Assisted*, and ask one of the questions that
    the dialog showed.
@@ -39,6 +39,8 @@ Steps 4 and 5 in one command, with a report: `./airagctl try PROVIDER` ([below](
 | **Generation verified** | this model wrote an answer, with this configuration | that its answers are good |
 | Embeddings verified | this model returned vectors | that they are useful for your language |
 | Simulated | prepared text of AIRAG | that any model exists |
+| Stopped: it reported a cost | a provider that may only be used for free has named a price for a request. Nothing more is sent to it. Look at your account, then save the provider again to let it go on | that you were charged: that is what you have to look up |
+| Settings cannot be used | something in the entry is wrong; the card says what | that other providers are affected |
 
 A result belongs to a configuration. After you change the address, the key's name or the model's settings, it is no longer shown.
 
@@ -69,7 +71,8 @@ this provider say so within seconds, and everything else goes on.
    AIRAG cannot see that. For tests, take a project without billing.
 2. In the free tier Google may use what you send to improve its products. Leave the approval at `public`.
 3. Models come and go. Choose one from the list that the provider returns, not from a document. Give one with "flash" in its name a try first.
-4. A limit that is reached is shown with the time to wait. AIRAG does not repeat the request and does not switch to another provider.
+4. A limit that is reached is shown with the time to wait. If the provider asks for 30 seconds or less, AIRAG waits and tries that request once
+   more (`max_retries` in the other settings; 0 switches it off). After that it is your turn. It does not switch to another provider.
 
 More: [GEMINI_VALIDATION.md](GEMINI_VALIDATION.md).
 
@@ -77,7 +80,7 @@ More: [GEMINI_VALIDATION.md](GEMINI_VALIDATION.md).
 
 Take the entry with exactly this name; it sets `free_only`. Every request, embeddings and tests included, is then refused unless OpenRouter's own
 list, not older than ten minutes, shows a price of zero for the exact model. A name that ends in `:free` is not enough. If the list cannot be
-read, nothing is sent. More: [OPENROUTER_VALIDATION.md](OPENROUTER_VALIDATION.md).
+read, nothing is sent. If an answer reports a cost all the same, the provider is stopped until you have looked. More: [OPENROUTER_VALIDATION.md](OPENROUTER_VALIDATION.md).
 
 ## Notebook, by hand
 
@@ -87,14 +90,18 @@ read, nothing is sent. More: [OPENROUTER_VALIDATION.md](OPENROUTER_VALIDATION.md
 
 It finds passages and is independent of the model that answers. Without one, documents are found by keywords, which works well for names, codes
 and exact terms. **Admin → Embeddings** tries a model with three invented sentences, shows what a change means, and changes it. For an embedding model
-that is not on this computer, each project asks before its text is sent, with the number of documents and characters.
+that is not on this computer, each project asks before its text is sent, with the number of documents and characters. Code → Search →
+*Stop sending* takes that back; what was sent stays with the provider.
 More: [EMBEDDING_COMPATIBILITY.md](EMBEDDING_COMPATIBILITY.md).
 
 ## Change the provider
 
 In the conversation, under *Provider*. The conversation stays, and the new model gets it as its history. If the new provider is not approved for the
 classification, it cannot be chosen. AIRAG never changes the provider on its own; under *Settings* of a conversation you can name others that may step
-in, and only those do.
+in, and only those do. The answer then says who wrote it and why the first one did not.
+
+A second server of the same kind is simply added again: it gets an ID of its own. If you change the address of a provider that has a key, the
+form asks whether the key is meant for the new address too.
 
 ## One command for everything
 
@@ -118,6 +125,7 @@ addresses; it does contain the invented questions and the answers.
 | rate limited, quota | wait; the card shows how long if the provider said so |
 | cut off at the output limit | raise *Max output tokens* in the settings of the conversation |
 | the request may have been processed | the connection broke after sending. AIRAG does not repeat it at a cloud provider, since that could cost twice. Decide yourself |
-| documents are found by keywords only | Code → Search says why, and what to do |
+| documents are found by keywords only | Code → Search says why, and what to do. As long as a single document waits for its vectors, the whole project is searched by keywords |
+| "Nothing was sent", with a reason | the message is stored; choose another provider or classification, then *Try again* |
 
 `./airagctl logs` shows more. Keys are removed from logs; look through them anyway before you share them.

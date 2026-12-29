@@ -109,8 +109,16 @@ def create_sample_project(request: Request, user: User = Depends(current_user)) 
     p = create_project(ProjectBody(name=sample.NAME, classification="public"), request, user)
     for path, text in sample.files().items():
         ctx.workspace.write(p["id"], path, text)
+    p["settings"] = {**p["settings"], "sample": True}  # so that its questions can be shown again
+    ctx.db.execute("UPDATE projects SET settings_json = ? WHERE id = ?", (dumps(p["settings"]), p["id"]))
+    return {**p, **sample_project(user)}
+
+
+@router.get("/projects/sample")
+def sample_project(user: User = Depends(current_user)) -> dict:
+    """What can be asked about the sample project."""
     q = sample.questions()
-    return {**p, "questions": [x["ask"] for x in q["questions"]], "agent_request": q["agent"]["request"], "test_command": " ".join(q["agent"]["test"])}
+    return {"questions": [x["ask"] for x in q["questions"]], "agent_request": q["agent"]["request"], "test_command": " ".join(q["agent"]["test"])}
 
 
 @router.get("/projects/{project_id}")

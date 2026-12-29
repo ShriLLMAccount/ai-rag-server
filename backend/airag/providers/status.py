@@ -12,7 +12,7 @@ import time
 from typing import TYPE_CHECKING, Any
 
 from ..db.database import Database, dumps, now
-from .base import ErrorCode, Provider, ProviderConfig, ProviderError
+from .base import Capabilities, ErrorCode, Provider, ProviderConfig, ProviderError
 
 if TYPE_CHECKING:
     from .registry import Availability
@@ -29,9 +29,10 @@ _MATTERS = ("preset", "api_key_ref", "extra_headers", "trust_env_proxy", "free_o
 
 def setup_of(cfg: ProviderConfig, model: str = "") -> str:
     """Fingerprint of everything a result depends on. Contains the reference to a credential, never the credential."""
-    c = cfg.config
-    parts = [cfg.kind, cfg.base_url, cfg.locality, *(c.get(k) for k in _MATTERS),
-             cfg.model_settings(model) if model else None]
+    c, of_model = cfg.config, {k: v for k, v in cfg.model_settings(model).items() if k not in ("id", "name", "context_length")} if model else {}
+    if model and cfg.kind == "ollama":  # there the length is part of the request; elsewhere it only limits what is written into one
+        of_model["window"] = cfg.model_settings(model).get("context_length") or Capabilities().max_context
+    parts = [cfg.kind, cfg.base_url, cfg.locality, *(c.get(k) for k in _MATTERS), of_model]
     return hashlib.sha256(dumps(parts).encode()).hexdigest()[:32]
 
 
