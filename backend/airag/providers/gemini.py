@@ -27,7 +27,6 @@ from urllib.parse import quote
 
 import httpx
 
-from ..config import resolve_secret
 from .base import Capabilities, ChatRequest, ErrorCode, ModelInfo, ProviderError, StreamEvent
 from .http_common import (
     MAX_BODY_BYTES,
@@ -35,6 +34,7 @@ from .http_common import (
     field,
     json_error_body,
     json_events,
+    load_json,
     looks_like_context_overflow,
     parse_duration_s,
     parse_retry_after,
@@ -179,10 +179,11 @@ class GeminiProvider(OpenAICompatibleProvider):
         super().__init__(cfg, transport=transport)
 
     # -- request plumbing ---------------------------------------------------------
+    list_needs_key = True
+
     def _headers(self) -> dict[str, str]:
         headers = {"Accept": "application/json"}
-        key = resolve_secret(self.cfg.config.get("api_key_ref") or None)
-        if key:
+        if key := self._key():
             headers["x-goog-api-key"] = key  # header only: a key in a URL would leak into logs and referrers
         return headers
 
@@ -266,6 +267,7 @@ class GeminiProvider(OpenAICompatibleProvider):
         started = False
         finish_reason: str | None = None
         usage: dict[str, Any] = {}
+        served = ""
         timeout = req.timeout_s or self.cfg.timeout_s
         async with self.client.stream(
             "POST", url, json=payload, headers=self._headers(),
@@ -275,16 +277,20 @@ class GeminiProvider(OpenAICompatibleProvider):
                 body = (await read_limited(resp, MAX_ERROR_BYTES, strict=False,
                                            provider_id=self.id)).decode("utf-8", "replace")
                 raise map_gemini_error(resp.status_code, body, self.id, headers=resp.headers)
-            async for chunk in json_events(resp, self.id):
+            async for chunk in json_events(resp, self.id, timeout_s=timeout):
                 if chunk is None:
                     break
                 if "error" in chunk:  # an error delivered inside the stream
                     code = (chunk["error"] or {}).get("code") if isinstance(chunk["error"], dict) else 500
-                    raise map_gemini_error(code if isinstance(code, int) else 500, json.dumps(chunk), self.id)
+                    exc = map_gemini_error(code if isinstance(code, int) else 500, json.dumps(chunk), self.id)
+                    exc.maybe_processed = True  # the request had been accepted, whatever the code says
+                    raise exc
                 block = (field(chunk, "promptFeedback", dict, self.id) or {}).get("blockReason")
                 if block and not started:
                     raise ProviderError(ErrorCode.POLICY, f"the prompt was blocked by the provider ({block})",
                                         provider_id=self.id, retryable=False)
+                if isinstance(chunk.get("modelVersion"), str):
+                    served = chunk["modelVersion"][:200]
                 um = chunk.get("usageMetadata")
                 if isinstance(um, dict):
                     usage = self._usage(um)
@@ -308,7 +314,7 @@ class GeminiProvider(OpenAICompatibleProvider):
             return
         if usage:
             yield StreamEvent(type="usage", usage=usage)
-        yield StreamEvent(type="done", finish_reason=finish_reason)
+        yield StreamEvent(type="done", finish_reason=finish_reason, model=served)
 
     @staticmethod
     def _usage(um: dict[str, Any]) -> dict[str, Any]:
@@ -344,7 +350,7 @@ class GeminiProvider(OpenAICompatibleProvider):
                                           strict=resp.status_code == 200, provider_id=self.id)
             if resp.status_code != 200:
                 raise map_gemini_error(resp.status_code, body.decode("utf-8", "replace"), self.id, headers=resp.headers)
-            items = json.loads(body)["embeddings"]
+            items = load_json(body)["embeddings"]
             if len(items) != len(batch):
                 raise ProviderError(ErrorCode.INTERNAL, "embedding count mismatch", provider_id=self.id)
             out += [it["values"] for it in items]

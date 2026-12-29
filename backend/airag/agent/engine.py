@@ -595,6 +595,9 @@ class Engine:
             )
             if tools and self._swallowed(p, cand.model, text, measured[1], str(info.get("finish_reason") or ""), bool(use_tools)):
                 event(self.db, run["id"], "tools_declared", f"{cand.model} wrote {measured[1]} tokens, but the server delivered no text; the tools are declared to it from now on", role=role)
+                if p.cfg.locality == "cloud":  # the answer that got lost may have been charged; another one is for the user to decide
+                    raise Stop("provider", f"{p.id} worked on the request but delivered no text. It probably read the model's calls as its own; they are declared"
+                               " to it from now on. Continue to ask again: that is one more request", provider_id=p.id)
                 return await self.ask(run, role, messages, answer_tokens=answer_tokens, context=context, schema=schema, tools=tools, temperature=temperature)
             return text, str(info.get("finish_reason") or "stop").lower()
 

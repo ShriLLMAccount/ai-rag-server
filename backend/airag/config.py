@@ -17,10 +17,13 @@ import dataclasses
 import difflib
 import ipaddress
 import os
+import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from .core.redaction import contains_secret
 
 TRUE_VALUES = {"1", "true", "yes", "on"}
 FALSE_VALUES = {"0", "false", "no", "off", ""}
@@ -427,4 +430,18 @@ def resolve_secret(ref: str | None, env: dict[str, str] | None = None) -> str | 
 
 
 def is_valid_secret_ref(ref: str) -> bool:
-    return ref == "" or ref.startswith("env:") or ref.startswith("file:")
+    """Is ``ref`` a reference, and not the secret itself? ``env:`` in front of a key would store it for everybody to read."""
+    kind, _, name = ref.partition(":")
+    if kind == "file":
+        return bool(name) and not contains_secret(name)
+    return ref == "" or kind == "env" and _VARIABLE.fullmatch(name) is not None and not looks_like_key(name) \
+        and not name.upper().startswith("AIRAG_SANDBOX")  # the token of the sandbox is nobody else's
+
+
+_VARIABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,99}")
+
+
+def looks_like_key(name: str) -> bool:
+    """A long run of mixed letters and digits is no name that a person gives to a variable."""
+    return contains_secret(name) or any(
+        len(w) >= 20 and re.search("[a-z]", w) and re.search("[A-Z]", w) and re.search("[0-9]", w) for w in name.split("_"))

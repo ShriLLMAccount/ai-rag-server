@@ -87,3 +87,19 @@ Newest last. Dates are UTC. Tests ran in the development container unless stated
   a person thinks. It found a defect in the agent: "…does not get the discount, although docs/fares.md says that it should" was taken
   for a request to change the documentation, and the finished run said "not fulfilled". A document that is only cited as the authority
   no longer decides what a sentence asks for; sentences that ask for a corrected document still do (7 new cases).
+
+## 2026-12-29 — internal reviews, first part: costs, adapters, settings, keys
+
+Six independent contexts reviewed `fb3c3c5`: adapters, costs, security, embeddings, notebooks, interface. They are internal reviews by
+the same kind of tool that wrote the code, not external ones. Every finding was reproduced by the reviewer before it was accepted.
+
+* **Costs.** An error inside an answer that had begun with status 200 was repeated at a cloud provider; so was a review step after a
+  restart, and a request of the agent whose text got lost. A test picked the first model of a cloud provider's list. `free_only` in the
+  wrong place of the configuration was silently ignored. Now nothing of that is sent without a person, every request that leaves is
+  counted (repeated ones, tests and `airag try` as well) and held against the daily limit, a reported cost stops a provider that may
+  only be free, and an answer from another provider or model says why.
+* **Settings and keys.** `local` is believed only of addresses of this computer. A key pasted as `env:AIza…` is refused, a key that a
+  provider repeats in an error is removed, and a setting of the wrong type stops one provider instead of the list of all.
+* **What is said about a provider.** A public list of models no longer proves a key; an old error ends with a successful test; nothing
+  that was seen at an old address is said of a new one; models that think before they answer pass the test.
+* New: `test_rc8_review_costs.py` (36, of which 32 fail on `fb3c3c5`), `test_rc8_review_providers.py` (83, of which 74 fail there).

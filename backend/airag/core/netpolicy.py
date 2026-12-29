@@ -9,6 +9,9 @@ from __future__ import annotations
 
 import ipaddress
 import socket
+from pathlib import Path
+
+from .resources import in_container
 
 #: Host names of well-known instance-metadata services (checked by name; addresses are checked separately).
 METADATA_HOSTS = frozenset({"metadata", "metadata.google.internal", "metadata.goog", "instance-data",
@@ -36,6 +39,39 @@ def is_internal_address(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bo
         if any(is_internal_address(v4) for v4 in _embedded_ipv4(ip)):
             return True
     return (not ip.is_global) or ip.is_multicast or ip.is_unspecified or ip.is_loopback or ip.is_link_local
+
+
+def is_this_computer(host: str) -> bool:
+    """Does ``host`` mean the computer that this runs on? In a container that includes the computer that runs the container.
+
+    Names are not looked up: what a name of another domain means can change. A name without a dot is another service of the same
+    Compose project inside a container, and only its own name outside."""
+    host = host.lower().strip("[]").rstrip(".")
+    if host == "localhost" or host.endswith(".localhost") or host in ("host.docker.internal", socket.gethostname().lower()):
+        return True
+    ip = parse_host_literal(host)
+    if ip is None:
+        return "." not in host and in_container()
+    if ip.is_loopback or in_container() and str(ip) in ("172.17.0.1", _gateway()):
+        return True
+    try:  # only an address of this computer can be bound
+        with socket.socket(socket.AF_INET6 if ip.version == 6 else socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.bind((str(ip), 0))
+            return not ip.is_unspecified and not ip.is_multicast
+    except OSError:
+        return False
+
+
+def _gateway() -> str:
+    """The computer as seen from a container."""
+    try:
+        for line in Path("/proc/net/route").read_text().splitlines()[1:]:
+            f = line.split()
+            if f[1] == "00000000":
+                return str(ipaddress.IPv4Address(int(f[2], 16).to_bytes(4, "little")))
+    except (OSError, ValueError, IndexError):
+        pass
+    return ""
 
 
 def is_link_local_or_unusable(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:

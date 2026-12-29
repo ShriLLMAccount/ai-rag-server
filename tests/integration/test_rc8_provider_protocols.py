@@ -256,7 +256,7 @@ async def test_free_only_needs_a_current_list_and_sends_nothing_without_one(monk
         return stream(chunk("ok", "stop"), DONE)(r)
 
     clock = [1000.0]
-    monkeypatch.setattr("airag.providers.openai_compatible.time.monotonic", lambda: clock[0])
+    monkeypatch.setattr("airag.providers.openai_compatible.clock", lambda: clock[0])
     p = make("openai_compatible", handler, free_only=True)
     assert text(await run(p, "a:free")) == "ok"
     state["pricing"] = {"prompt": "0.001", "completion": "0"}   # the provider begins to charge for it

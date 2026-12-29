@@ -203,6 +203,24 @@ const EXPECTED = [/HTTP 401 GET .*\/api\/auth\/me$/, /HTTP 404 GET .*\/git\/stat
     await page.waitForSelector('.msg.assistant .role:has-text("llama-cpp / small-chat")');
     must((await model('/seen')).messages > 3, 'the earlier messages were not sent along');
   });
+  await step('what is typed survives a change of the provider, and goes to the new one', async () => {
+    await page.fill('.composer textarea', 'A draft that nobody wants to type twice');
+    await page.selectOption('select[aria-label="Provider"]', 'llama-cpp');
+    await page.waitForSelector('.chat-header .where:has-text("Stays on this computer")');
+    must(await page.inputValue('.composer textarea') === 'A draft that nobody wants to type twice', 'the text is gone');
+    // A slow server: the message is sent while the change is still on its way.
+    await page.route('**/api/conversations/*', async (r) => { if (r.request().method() === 'PATCH') await new Promise((ok) => setTimeout(ok, 700)); await r.continue(); });
+    const n = await page.locator('.msg.assistant').count();
+    await page.selectOption('select[aria-label="Provider"]', 'box');
+    await page.fill('.composer textarea', 'Who gets this?');
+    await page.press('.composer textarea', 'Enter');
+    await answered(n + 1);
+    await page.waitForSelector(`.msg.assistant[data-id]:not([data-id=pending]) >> nth=${n}`);
+    await page.unroute('**/api/conversations/*');
+    const by = await page.locator('.msg.assistant .role').nth(n).textContent();
+    must(by.includes('box / small-chat'), `answered by ${by}`);
+    must(await page.inputValue('.composer textarea') === '', 'the text was sent and is still there');
+  });
 
   await step('a job by hand: read, download, run, import', async () => {
     await page.selectOption('select[aria-label="Provider"]', 'notebook');

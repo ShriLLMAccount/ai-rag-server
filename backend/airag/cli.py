@@ -303,9 +303,16 @@ def cmd_try(args: argparse.Namespace) -> int:
                     " the model.\nRun this again with --yes to do it.")
             return 3
         settings = ctx.settings
+        used, made = {c.id: int(ctx.providers.usage_today(c.id)["requests"]) for c in (chat, embedder) if c is not None}, dict[str, int]()
         names = [x for c in ctx.providers.list_configs() for x in (c.id, c.display_name)]
-    report = asyncio.run(trial.run(settings, chat, args.model or "", embedder, args.embed_model or "", grounding=args.grounding, agent=args.agent,
-                                   prefixes=(args.doc_prefix, args.query_prefix), say=lambda s: print(s, flush=True)))
+    try:
+        report = asyncio.run(trial.run(settings, chat, args.model or "", embedder, args.embed_model or "", grounding=args.grounding, agent=args.agent,
+                                       prefixes=(args.doc_prefix, args.query_prefix), used=used, made=made, say=lambda s: print(s, flush=True)))
+    finally:
+        with _ctx(args) as ctx:  # they went to the same account as those of the installation
+            for pid, n in made.items():
+                if (cfg := ctx.providers.get_config(pid)) is not None and cfg.kind != "simulated":
+                    ctx.providers.add_requests(pid, n)
     v = report["verdict"]
     print(f"\nEverything works together: {'yes' if v['works'] else 'NO'}"
           f"\nRight file among the sources: {v['sources']}\nRight answers: {v['answers']} (a matter of the model, not of the application)")

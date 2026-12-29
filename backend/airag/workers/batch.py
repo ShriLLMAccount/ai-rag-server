@@ -116,10 +116,20 @@ def _clean_text(s: str) -> str:
     return _CTRL.sub("", s.replace("\r\n", "\n")).encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
 
 
+_VARIANT = re.compile(r"-(?:instruct|chat|it|gguf|awq|gptq|fp16|bf16|(?:ud-)?i?q[0-9][a-z0-9]*(?:-[a-z0-9]{1,2}){0,2}|latest|free)$")
+
+
 def same_model(asked: str, ran: str) -> bool:
-    """Whether two names plausibly mean the same model: organisation and the size of the numbers may be missing in one."""
-    a, b = (re.sub(r"[^a-z0-9.]+", "-", n.lower().rsplit("/", 1)[-1]).strip("-") for n in (asked, ran))
-    return bool(a and b) and (a == b or a.startswith(b + "-") or b.startswith(a + "-"))
+    """Whether two names plausibly mean the same model. One may lack the organisation, the size of the numbers or the word "instruct"."""
+    def bare(name: str) -> str:
+        n = re.sub(r"\.gguf$", "", name.lower()).rsplit("/", 1)[-1]
+        n = re.sub(r"[^a-z0-9.]+", "-", n).strip("-")
+        while (m := _VARIANT.search(n)) is not None:
+            n = n[:m.start()]
+        return n
+
+    a, b = bare(asked), bare(ran)
+    return bool(a and b) and (a.replace("-", "") == b.replace("-", "") or a.startswith(b + "-") or b.startswith(a + "-"))
 
 
 def content(db: Database, owner_id: str, job_id: str) -> dict[str, Any]:
@@ -203,7 +213,10 @@ def import_result(db: Database, owner_id: str, job_id: str, raw: bytes) -> dict[
                  (row["message_id"],))
     if msg is None or msg["conversation_id"] != row["conversation_id"]:
         raise BatchError("the message this job was exported for no longer exists", 409)
-    fields = validate_result(raw, row)
+    try:
+        fields = validate_result(raw, row)
+    except RecursionError as exc:  # its digest is made from the parsed object, which needs more depth than reading it
+        raise BatchError("result file is not valid JSON") from exc
     # The answer gets the same check as one that was generated directly; a strict one shows confirmed statements only.
     # (After a crash during the export only the routing says which mode that is.)
     pending = {**(loads(msg["routing_json"], {}).get("grounding") or {}), **(loads(msg["grounding_json"], None) or {})}

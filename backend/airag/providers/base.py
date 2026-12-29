@@ -14,7 +14,7 @@ import abc
 import asyncio
 import contextlib
 import enum
-from collections.abc import AsyncIterator, Awaitable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
@@ -34,6 +34,7 @@ class ErrorCode(enum.StrEnum):
     INTERNAL = "internal"
 
 
+NOT_SENT = "Nothing was sent"  # in the text of an error that was found before the provider was asked
 RETRYABLE = {ErrorCode.UNAVAILABLE, ErrorCode.TIMEOUT, ErrorCode.RATE_LIMITED, ErrorCode.CAPACITY}
 
 
@@ -226,6 +227,7 @@ class StreamEvent:
     text: str = ""
     usage: dict[str, Any] | None = None
     finish_reason: str | None = None
+    model: str = ""  # with "done": the model that the provider says has answered, if it says so
 
 
 async def or_cancelled(aw: Awaitable[T], cancel: asyncio.Event, *, grace_s: float = 0.0) -> T:
@@ -278,6 +280,7 @@ class HealthStatus:
     detail: str = ""
     latency_ms: float | None = None
     models: list[ModelInfo] = field(default_factory=list)
+    code: ErrorCode | None = None  # why it is not ok
 
 
 @dataclass
@@ -355,6 +358,11 @@ class Provider(abc.ABC):
         self.schema_refused: set[str] = set()  # models whose server rejected a request with a schema
         self.tools_refused: set[str] = set()   # the same for tools
         self.tools_needed: set[str] = set()    # models whose server swallowed a call because the request declared no tools
+        # Set by the registry for adapters that make requests: called before each one that can cost something or count against a
+        # limit (it may refuse it with a ``ProviderError``), and when a provider that may only be used for free reports a cost.
+        self.on_request: Callable[[], None] | None = None
+        self.on_charge: Callable[[str], None] | None = None
+        self.charged = ""  # why nothing more is sent, after such a cost
 
     @property
     def id(self) -> str:
@@ -438,6 +446,21 @@ class Provider(abc.ABC):
 
     async def aclose(self) -> None:  # pragma: no cover - default no-op
         return None
+
+    async def retire(self) -> None:
+        """New settings have taken the place of this instance. Answers that are arriving may be finished."""
+        await self.aclose()
+
+
+def reported_cost(usage: Any) -> float:
+    """What the provider says that the request cost (OpenRouter does), else 0."""
+    v = usage.get("cost") if isinstance(usage, dict) else None
+    if isinstance(v, str):
+        try:
+            v = float(v)
+        except ValueError:
+            return 0.0
+    return float(v) if isinstance(v, int | float) and not isinstance(v, bool) and 0 < v < float("inf") else 0.0
 
 
 USAGE_KEYS = ("prompt_tokens", "completion_tokens", "total_tokens")

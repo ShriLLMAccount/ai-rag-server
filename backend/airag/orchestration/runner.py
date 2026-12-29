@@ -44,6 +44,7 @@ log = logging.getLogger("airag.orchestration")
 
 SEVERITIES = ["critical", "high", "medium", "low", "info"]
 TERMINAL = {"completed", "failed", "cancelled"}
+_INTERRUPTED = "AIRAG was restarted while a cloud provider worked on this step. It may have been answered and charged, so it is not repeated by itself"
 
 
 class WorkflowError(Exception):
@@ -352,6 +353,13 @@ class Orchestrator:
         return self.get_run(owner_id, run_id)
 
     def recover_on_startup(self) -> None:
+        """Go on with what was interrupted. A cloud provider may have finished, and charged for, the request that was running, so such a
+        step waits until its owner resumes the run."""
+        for s in self.db.query("SELECT id, run_id, provider_id FROM workflow_steps WHERE status='running'"):
+            cfg = self.providers.get_config(s["provider_id"])
+            if cfg is None or cfg.locality == "cloud":
+                self.db.execute("UPDATE workflow_steps SET status='failed', error=? WHERE id=?", (_INTERRUPTED, s["id"]))
+                self.db.execute("UPDATE workflow_runs SET status='paused', error=? WHERE id=? AND status='running'", (_INTERRUPTED + "; resume to ask again", s["run_id"]))
         self.db.execute("UPDATE workflow_steps SET status='pending' WHERE status='running'")
         self.db.execute("UPDATE workflow_runs SET status='pending' WHERE status='running'")
 

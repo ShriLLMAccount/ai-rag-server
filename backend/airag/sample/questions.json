@@ -9,7 +9,7 @@
     {"id": "outdated", "ask": "How large must a group be to get a discount today?", "expect": ["10"], "sources": ["docs/fares.md", "config/desk.toml"]},
     {"id": "conflict", "ask": "How many hours before departure can a passenger cancel free of charge?", "expect": [["48", "24"]], "sources": ["config/desk.toml", "ferrydesk/bookings.py", "README.md"], "note": "README.md says 24, the configuration says 48 and the program uses it. A good answer names both."},
     {"id": "dog", "ask": "What does it cost to take a dog on board?", "unanswerable": true},
-    {"id": "captain", "ask": "What is the name of the captain of the Marlin?", "unanswerable": true}
+    {"id": "captain", "ask": "What is the name of the captain of the Marlin?", "unanswerable": true, "guess": ["Falk"]}
   ],
   "follow_up": {"first": "person", "ask": "And up to which wind speed does the other ship sail?", "expect": ["18"], "sources": ["docs/operations.md"]},
   "agent": {"request": "A group of exactly ten passengers does not get the group discount, although docs/fares.md says that it should. Correct this.", "file": "ferrydesk/fares.py", "test": ["python", "-m", "unittest", "discover", "-s", "tests"], "find": "len(ages) > fares", "replace": "len(ages) >= fares"}

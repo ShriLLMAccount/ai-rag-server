@@ -25,6 +25,8 @@ export class ChatPanel {
     this.abort = null;
     this.streamingId = null;
     this.pendingAttachments = [];
+    this.drafts = new Map(); // what is typed and attached, per conversation: drawing it again must not lose that
+    this.updating = null;
   }
 
   async open(conversationId) {
@@ -52,6 +54,10 @@ export class ChatPanel {
   }
 
   render() {
+    const focus = this.root.contains(document.activeElement) ? document.activeElement.getAttribute("aria-label") : null;
+    const same = this.conv && this.drawn === this.conv.id;
+    if (this.drawn && this.input) this.drafts.set(this.drawn, { text: this.input.value, files: this.pendingAttachments, at: [this.input.selectionStart, this.input.selectionEnd] });
+    this.drawn = this.conv ? this.conv.id : null;
     const root = clear(this.root);
     if (!this.conv) {
       root.append(h("div", { class: "empty" }, h("p", {}, "Select a conversation or start a new one."),
@@ -106,17 +112,26 @@ export class ChatPanel {
     this.sources = h("aside", { class: "sources", hidden: true });
     const input = h("textarea", { rows: 3, placeholder: "Message… (Enter to send, Shift+Enter for a new line)", "aria-label": "Message" });
     input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); this.send(input); }
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); this.send(); }
     });
     this.input = input;
     const fileInput = h("input", { type: "file", multiple: true, hidden: true, onchange: () => this.attachFiles(fileInput) });
     this.attachList = h("div", { class: "attachments" });
-    this.sendBtn = h("button", { class: "primary", onclick: () => this.send(input) }, "Send");
+    this.sendBtn = h("button", { class: "primary", onclick: () => this.send() }, "Send");
     this.cancelBtn = h("button", { class: "danger", hidden: true, onclick: () => this.cancel() }, "Stop");
     const composer = h("div", { class: "composer" }, this.attachList, input,
       h("div", { class: "row" }, h("button", { onclick: () => fileInput.click(), title: "Attach files or screenshots" }, "Attach"), fileInput,
         h("span", { class: "spacer" }), this.cancelBtn, this.sendBtn));
     root.append(h("div", { class: "chat" }, header, h("div", { class: "chat-body" }, this.list, this.sources), composer));
+    const draft = this.drafts.get(c.id) || { text: "", files: [] };
+    input.value = draft.text;
+    this.pendingAttachments = draft.files;
+    this.renderAttachments();
+    if (same && focus) {
+      const again = [...root.querySelectorAll("[aria-label]")].find((e) => e.getAttribute("aria-label") === focus);
+      if (again) again.focus({ preventScroll: true });
+      if (again === input && draft.at) input.setSelectionRange(...draft.at);
+    }
     this.scroll();
   }
 
@@ -173,11 +188,22 @@ export class ChatPanel {
 
   showSources(m, n) { renderEvidence(this.sources, m, n); }
 
-  async update(fields) {
-    try {
-      this.conv = { ...this.conv, ...(await patch(`/api/conversations/${this.conv.id}`, fields)), messages: this.conv.messages };
-      this.render();
-    } catch (e) { errorToast(e); }
+  // True if this change and those before it were stored. A message waits for it: it must not go to the provider before.
+  update(fields) {
+    const id = this.conv.id, before = this.updating;
+    const mine = this.updating = (async () => {
+      let ok = !before || await before;
+      try {
+        const stored = await patch(`/api/conversations/${id}`, fields);
+        if (!this.conv || this.conv.id !== id) return ok;
+        this.conv = { ...this.conv, ...stored, messages: this.conv.messages };
+      } catch (e) { errorToast(e); ok = false; }
+      // An answer that is arriving is part of this view; at its end the view is drawn again anyway.
+      if (this.conv && this.conv.id === id && !this.abort) this.render();
+      return ok;
+    })();
+    mine.finally(() => { if (this.updating === mine) this.updating = null; });
+    return mine;
   }
 
   async editSettings() {
@@ -219,15 +245,17 @@ export class ChatPanel {
   }
 
   async attachFiles(fileInput) {
-    for (const f of fileInput.files) {
+    const c = this.conv;
+    for (const f of [...fileInput.files]) {
       const fd = new FormData();
       fd.append("file", f);
-      fd.append("conversation_id", this.conv.id);
-      if (this.conv.project_id) fd.append("project_id", this.conv.project_id);
+      fd.append("conversation_id", c.id);
+      if (c.project_id) fd.append("project_id", c.project_id);
       fd.append("kind", "attachment");
       try {
         const rec = await post("/api/files", fd);
-        this.pendingAttachments.push(rec);
+        const files = this.drawn === c.id ? this.pendingAttachments : (this.drafts.get(c.id) || {}).files;
+        if (files) files.push(rec);
       } catch (e) { errorToast(e); }
     }
     fileInput.value = "";
@@ -250,8 +278,11 @@ export class ChatPanel {
     if (this.cancelBtn) this.cancelBtn.hidden = !busy;
   }
 
-  async send(input) {
-    const content = input.value.trim();
+  async send() {
+    const id = this.conv.id;
+    if (this.updating && !(await this.updating)) return;
+    if (!this.conv || this.conv.id !== id) return;
+    const input = this.input, content = input.value.trim();
     if (!content || this.abort) return;
     input.value = "";
     const c = this.conv;

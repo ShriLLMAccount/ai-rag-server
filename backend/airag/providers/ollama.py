@@ -23,7 +23,6 @@ from typing import Any
 
 import httpx
 
-from ..config import resolve_secret
 from .base import Capabilities, ChatRequest, ErrorCode, ModelInfo, ProviderConfig, ProviderError, StreamEvent
 from .http_common import (
     MAX_BODY_BYTES,
@@ -31,6 +30,7 @@ from .http_common import (
     bounded_lines,
     field,
     json_error_body,
+    load_json,
     looks_like_context_overflow,
     parse_retry_after,
     read_limited,
@@ -119,8 +119,7 @@ class OllamaProvider(OpenAICompatibleProvider):
 
     def _headers(self) -> dict[str, str]:
         headers = {"Accept": "application/json"}
-        key = resolve_secret(self.cfg.config.get("api_key_ref") or None)
-        if key:
+        if key := self._key():
             headers["Authorization"] = f"Bearer {key}"
         return headers
 
@@ -164,7 +163,7 @@ class OllamaProvider(OpenAICompatibleProvider):
         if status != 200:
             raise map_ollama_error(status, body.decode("utf-8", "replace"), self.id)
         try:
-            data = json.loads(body)
+            data = load_json(body)
         except ValueError as exc:
             raise ProviderError(ErrorCode.INTERNAL, "provider returned malformed JSON", provider_id=self.id) from exc
         info = data.get("model_info") if isinstance(data, dict) and isinstance(data.get("model_info"), dict) else {}
@@ -250,7 +249,7 @@ class OllamaProvider(OpenAICompatibleProvider):
             if not line.strip():
                 continue
             try:
-                chunk = json.loads(line)
+                chunk = load_json(line)
             except ValueError:
                 broken = True
                 continue

@@ -73,6 +73,14 @@ def test_an_answer_that_admits_not_to_know(text: str, right: bool) -> None:
     assert trial.judge(q, {"status": "complete", "content": text})["right"] is right
 
 
+def test_a_guess_after_the_admission_is_not_right() -> None:
+    """Real answers of a small model, 2026-12-29."""
+    q = next(x for x in sample.questions()["questions"] if x["id"] == "captain")
+    said = "The name of the captain is not explicitly mentioned."
+    guessed = said + " However, the duty manager, Oddny Falk, decides on cancelled sailings, which implies that the captain is Falk."
+    assert [trial.judge(q, {"status": "complete", "content": t})["right"] for t in (said, guessed)] == [True, False]
+
+
 def test_judging_keeps_source_and_answer_apart() -> None:
     q = {"id": "price", "ask": "?", "expect": ["12.50", ["48", "24"]], "sources": ["a.md"]}
     right, elsewhere = {"citations": [{"path": "a.md"}]}, {"citations": [{"path": "b.md"}]}

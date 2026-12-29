@@ -6,8 +6,10 @@ is size-limited and parsing never raises anything but a ``ProviderError``.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
+import time
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
@@ -23,6 +25,24 @@ T = TypeVar("T")
 MAX_LINE_BYTES = 4 * 1024 * 1024       # one SSE / NDJSON line
 MAX_ERROR_BYTES = 64 * 1024            # error bodies (only a snippet is ever used)
 MAX_BODY_BYTES = 16 * 1024 * 1024      # discovery / embedding responses
+MAX_DOCUMENT_LINES = 100_000           # of an answer that is one JSON document instead of a stream
+MAX_EVENT_LINES = 100                  # ``data:`` lines of one event; it is read again with every further one
+QUIET_FACTOR = 5                       # signs of life without content are accepted for this many times the timeout
+
+
+def clock() -> float:
+    """Seconds that also pass while the computer sleeps. ``time.monotonic`` stands still then on Linux: a price list from before
+    the weekend would look a minute old on Monday."""
+    boot = getattr(time, "CLOCK_BOOTTIME", None)
+    return time.clock_gettime(boot) if boot is not None else time.monotonic()
+
+
+def load_json(text: str | bytes) -> Any:
+    """``json.loads`` for what another system sent: whatever is wrong with it is a ``ValueError``."""
+    try:
+        return json.loads(text)
+    except RecursionError:
+        raise ValueError("nested too deeply") from None
 
 
 async def read_limited(resp: httpx.Response, limit: int, *, strict: bool, provider_id: str) -> bytes:
@@ -93,7 +113,7 @@ def json_error_body(body: str) -> dict[str, Any] | None:
     """Parse an error body into the inner ``error`` object when it is JSON of any of the shapes providers use
     (``{"error": {...}}``, ``{"error": "text"}``, ``[{"error": {...}}]``); ``None`` when it is not JSON."""
     try:
-        data = json.loads(body)
+        data = load_json(body)
     except ValueError:
         return None
     if isinstance(data, list) and data:
@@ -144,7 +164,10 @@ def _own_container(exc: httpx.HTTPError) -> str:
 def transport_error(exc: httpx.HTTPError, provider_id: str, what: str = "") -> ProviderError:
     """A failure below HTTP as a typed error that knows whether the request had been sent."""
     sent = not isinstance(exc, _NOT_SENT)
-    if isinstance(exc, httpx.ConnectError | httpx.ConnectTimeout):
+    if isinstance(exc, httpx.ConnectError) and "CERTIFICATE" in str(exc).upper():
+        why = ("the server's certificate could not be verified, so nothing was sent. Is the address right, and does this computer trust the"
+               " authority that signed it?")
+    elif isinstance(exc, httpx.ConnectError | httpx.ConnectTimeout):
         why = "nothing answers at the provider's address. Is the server running, and can this computer reach it?" + _own_container(exc)
     elif isinstance(exc, httpx.ProxyError):
         why = "the proxy that this server uses for outgoing connections refused or failed"
@@ -180,21 +203,32 @@ def field(data: dict[str, Any], key: str, kind: type[T], provider_id: str) -> T 
     return v
 
 
-async def json_events(resp: httpx.Response, provider_id: str) -> AsyncIterator[dict[str, Any] | None]:
+async def json_events(resp: httpx.Response, provider_id: str, *, timeout_s: float = 120.0) -> AsyncIterator[dict[str, Any] | None]:
     """The JSON objects of a server-sent event stream; ``None`` for ``[DONE]``. A server that does not stream although it was
     asked to sends one JSON document instead: that is returned as the only object.
 
     Most servers put one object on one ``data:`` line, and some leave out the empty line between events. The standard also
     allows an event of several ``data:`` lines. What is no JSON object after all is an error (see ``unreadable``); an event
     that is still incomplete when the stream ends is left to the caller, who knows whether the answer was finished.
+
+    Comments and empty lines keep a connection open while a provider has the request in its queue. They are no answer, so they do
+    that only for a limited time.
     """
-    pending, document, size = "", [], 0
+    pending, parts, document, size, seen, heard = "", 0, [], 0, 0, time.monotonic()
     async for line in bounded_lines(resp, provider_id):
+        if (seen := seen + 1) % 1000 == 0:
+            await asyncio.sleep(0)  # a compressed answer can bring very many lines at once
         if document or line.startswith("{"):  # no line of an event stream begins like this
-            document.append(line)
-            if (size := size + len(line)) > MAX_BODY_BYTES:
+            size += len(line) + 1
+            if line.strip():
+                document.append(line)
+            if size > MAX_BODY_BYTES or len(document) > MAX_DOCUMENT_LINES:
                 raise unreadable(provider_id, "an answer")
             continue
+        if not line or line.startswith(":"):
+            if time.monotonic() - heard > QUIET_FACTOR * timeout_s:
+                raise ProviderError(ErrorCode.TIMEOUT, f"the provider kept the connection open for {QUIET_FACTOR * timeout_s:.0f} s without sending"
+                                    " anything", provider_id=provider_id, maybe_processed=True)
         if not line:
             if pending:
                 raise unreadable(provider_id)
@@ -207,22 +241,25 @@ async def json_events(resp: httpx.Response, provider_id: str) -> AsyncIterator[d
             return
         if not data:
             continue
-        pending = f"{pending}\n{data}" if pending else data
+        pending, parts, heard = f"{pending}\n{data}" if pending else data, parts + 1, time.monotonic()
         try:
-            obj = json.loads(pending)
+            obj = load_json(pending)
         except ValueError:
-            if len(pending) > MAX_LINE_BYTES:
+            if len(pending) > MAX_LINE_BYTES or parts >= MAX_EVENT_LINES:
                 raise unreadable(provider_id) from None
             continue
-        pending = ""
+        pending, parts = "", 0
         if not isinstance(obj, dict):
             raise unreadable(provider_id)
         yield obj
     if document:
         try:
-            yield json.loads("\n".join(document))
+            whole = load_json("\n".join(document))
         except ValueError:
             raise unreadable(provider_id, "an answer") from None
+        if not isinstance(whole, dict):
+            raise unreadable(provider_id, "an answer")
+        yield whole
 
 
 class TextJoiner:

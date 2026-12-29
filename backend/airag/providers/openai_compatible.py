@@ -30,8 +30,9 @@ import httpx
 
 from ..config import resolve_secret
 from ..core import netpolicy
-from ..core.redaction import contains_secret
+from ..core.redaction import contains_secret, redact
 from .base import (
+    NOT_SENT,
     Capabilities,
     ChatRequest,
     ErrorCode,
@@ -41,6 +42,7 @@ from .base import (
     ProviderConfig,
     ProviderError,
     StreamEvent,
+    reported_cost,
 )
 from .http_common import (
     MAX_BODY_BYTES,
@@ -48,10 +50,12 @@ from .http_common import (
     MAX_LINE_BYTES,
     TextJoiner,
     bounded_lines,
+    clock,
     ended_early,
     field,
     json_error_body,
     json_events,
+    load_json,
     looks_like_context_overflow,
     parse_retry_after,
     read_limited,
@@ -91,6 +95,10 @@ def validate_base_url(url: str, locality: str) -> str:
         raise ValueError("base_url must not embed credentials; use api_key_ref")
     if locality == "cloud" and p.scheme != "https":
         raise ValueError("cloud providers must use https")
+    try:
+        _ = p.port
+    except ValueError:
+        raise ValueError("the port in base_url must be a number up to 65535") from None
     host = p.hostname.lower().rstrip(".")
     if host in netpolicy.METADATA_HOSTS:
         raise ValueError("base_url must not point at a cloud metadata service")
@@ -150,6 +158,9 @@ def _retry_hint(headers: Any, body: str) -> float | None:
     return None
 
 
+_MODERATED = re.compile(r"moderation|flagged|content[ _-]?(?:policy|filter)|safety", re.I)
+
+
 def _map_status(status: int, body: str, provider_id: str, started: bool = False,
                 headers: Any = None) -> ProviderError:
     """Map an HTTP error from any OpenAI-compatible server to a typed error (never raises)."""
@@ -160,14 +171,17 @@ def _map_status(status: int, body: str, provider_id: str, started: bool = False,
         " ".join(str(err[k]) for k in ("message", "code") if isinstance(err.get(k), str | int))[:300] or "no error message")
     low = body.lower()
     hint = _retry_hint(headers, body)
+    if status == 403 and _MODERATED.search(body):
+        return ProviderError(ErrorCode.POLICY, f"the provider refused the content of the request (403): {snippet}", provider_id=provider_id,
+                             retryable=False)
     if status in (401, 403):
-        return ProviderError(ErrorCode.AUTH, f"authentication failed ({status})", provider_id=provider_id)
+        return ProviderError(ErrorCode.AUTH, f"authentication failed ({status})" + (f": {snippet}" if status == 403 else ""), provider_id=provider_id)
     if status == 402:
         # OpenRouter and others: out of credits. Never retried, never an invitation to spend money.
         return ProviderError(ErrorCode.POLICY, "provider reports that payment or credits are required (402);"
                              " no request was retried", provider_id=provider_id, retryable=False)
     if status == 429:
-        if "insufficient_quota" in low or "billing" in low:
+        if "insufficient_quota" in low:  # the word "billing" also stands in messages about a limit per minute
             return ProviderError(ErrorCode.POLICY, f"provider quota exhausted: {snippet}", provider_id=provider_id,
                                  retryable=False)
         return ProviderError(ErrorCode.RATE_LIMITED, f"rate limited: {snippet}", provider_id=provider_id,
@@ -208,6 +222,8 @@ def _is_free(pricing: Any) -> bool | None:
     ``None``: the server gives no prices. ``discount`` is a share, not a price."""
     if not isinstance(pricing, dict) or pricing.get("prompt") is None or pricing.get("completion") is None:
         return None
+    if isinstance(pricing["prompt"], dict | list) or isinstance(pricing["completion"], dict | list):
+        return False  # no number for the two that matter most, and an empty list is not zero
     return all(_all_zero(v) for k, v in pricing.items() if v is not None and k != "discount")
 
 
@@ -240,7 +256,8 @@ def _model_info_from_entry(m: dict[str, Any]) -> ModelInfo | None:
         return None
     meta = m.get("meta") if isinstance(m.get("meta"), dict) else {}
     top = m.get("top_provider") if isinstance(m.get("top_provider"), dict) else {}
-    ctx: Any = meta.get("n_ctx") or m.get("context_length") or top.get("context_length") or meta.get("n_ctx_train")
+    ctx: Any = (meta.get("n_ctx") or m.get("context_length") or m.get("max_model_len")  # the last: vLLM
+                or top.get("context_length") or meta.get("n_ctx_train"))
     ctx = ctx if isinstance(ctx, int) and not isinstance(ctx, bool) and ctx > 0 else None
     out_tokens = top.get("max_completion_tokens")
     out_tokens = out_tokens if isinstance(out_tokens, int) and not isinstance(out_tokens, bool) else None
@@ -294,16 +311,28 @@ class _ToolCalls:
     def __init__(self) -> None:
         self.parts: dict[int, dict[str, Any]] = {}
         self.chars = 0
+        self.at: dict[Any, int] = {}  # the place of a call by the ``index`` that the server uses
+        self.last = -1
 
     def add(self, deltas: Any) -> None:
         for d in deltas if isinstance(deltas, list) else []:
             f = d.get("function") if isinstance(d, dict) else None
             if not isinstance(f, dict):
                 continue
-            i = d.get("index", len(self.parts))
-            if not isinstance(i, int) or i not in self.parts and len(self.parts) >= self.MAX_CALLS:
-                continue
-            p = self.parts.setdefault(i, {"name": "", "arguments": []})
+            # Not every server numbers the calls, and some give all of them the same number. A new id begins a new call; a piece
+            # without a usable number belongs to the call before it.
+            index, new = d.get("index"), d.get("id")
+            index = index if isinstance(index, int) and not isinstance(index, bool) else None
+            i = self.at.get(index, -1) if index is not None else self.last
+            if i < 0 or (new and self.parts[i]["id"] and new != self.parts[i]["id"]) or index is None and not new and f.get("name") and self.parts[i]["name"]:
+                if len(self.parts) >= self.MAX_CALLS:
+                    continue
+                i = len(self.parts)
+                self.parts[i] = {"name": "", "arguments": [], "id": ""}
+                if index is not None:
+                    self.at[index] = i
+            self.last, p = i, self.parts[i]
+            p["id"] = p["id"] or (str(new)[:200] if new else "")
             if isinstance(f.get("name"), str) and not p["name"]:
                 p["name"] = f["name"][:100]
             args = f.get("arguments")
@@ -318,7 +347,7 @@ class _ToolCalls:
         for _, p in sorted(self.parts.items()):
             raw = "".join(p["arguments"])
             try:
-                args = json.loads(raw or "{}")
+                args = load_json(raw or "{}")
             except ValueError:
                 args = {"unreadable": raw[:200]}
             out.append(json.dumps({"tool": p["name"], "arguments": args}, ensure_ascii=False))
@@ -337,16 +366,38 @@ class OpenAICompatibleProvider(Provider):
         self._transport = transport
         self._client: httpx.AsyncClient | None = None
         self._known: dict[str, ModelInfo] = {}  # last discovery result, by model id
-        self._known_at: float | None = None     # when that was (monotonic)
+        self._known_at: float | None = None     # when that was (``clock``)
+        self._answering = 0                     # streams that are open
+        self._retired = False
         ignored = [str(k) for k in (cfg.config.get("extra_headers") or {}) if is_credential_header(str(k))]
         if ignored:  # configurations written before credential headers were refused keep working, but visibly
             log.warning("provider %s: extra_headers %s look like credentials and are NOT sent; use api_key_ref"
                         " (Authorization: Bearer) instead", cfg.id, ignored)
 
+    def _key(self) -> str | None:
+        """The credential, only ever for a header of a request to ``base_url``."""
+        ref = self.cfg.config.get("api_key_ref") or None
+        key = resolve_secret(ref)
+        if ref and not key:
+            raise ProviderError(ErrorCode.AUTH, f"the key is missing: {ref} has no value for this server. {NOT_SENT}", provider_id=self.id)
+        if key and not (key.isascii() and key.isprintable()):
+            raise ProviderError(ErrorCode.AUTH, f"the value of {ref} cannot be a key: it contains a line break or characters such as typographic"
+                                f" quotes. {NOT_SENT}", provider_id=self.id)
+        return key
+
+    def _without_key(self, exc: ProviderError) -> ProviderError:
+        """Some providers repeat the key in the text of an error, and those texts are stored and shown."""
+        text = exc.message
+        with contextlib.suppress(ValueError):
+            if (key := resolve_secret(self.cfg.config.get("api_key_ref") or None)) and len(key) >= 6:
+                text = text.replace(key, "[key]")
+        exc.message = redact(text)[0]
+        exc.args = (exc.message,)
+        return exc
+
     def _headers(self) -> dict[str, str]:
         headers = {"Accept": "application/json"}
-        key = resolve_secret(self.cfg.config.get("api_key_ref") or None)
-        if key:
+        if key := self._key():
             headers["Authorization"] = f"Bearer {key}"
         for k, v in (self.cfg.config.get("extra_headers") or {}).items():
             # Only non-secret, explicitly configured headers (e.g. OpenRouter attribution).
@@ -374,13 +425,42 @@ class OpenAICompatibleProvider(Provider):
                 transport=self._transport,
                 follow_redirects=False,
                 trust_env=self._trust_env(),
+                event_hooks={"request": [self._count]},
             )
         return self._client
+
+    async def _count(self, request: httpx.Request) -> None:
+        """Every request that makes a model work counts, whatever it is for: also a repeated one, and one of a test."""
+        if self.on_request is not None and request.method == "POST" and not request.url.path.endswith("/api/show"):
+            self.on_request()
+
+    def _charge(self, usage: Any, model: str) -> None:
+        """The list said that the model is free, and the provider says that it charged for it. Then the list is not to be trusted."""
+        if self.free_only and (cost := reported_cost(usage)) and not self.charged:
+            self.charged = f"the provider reported a cost of {cost:g} for {model!r}, although its list gave no price"
+            log.warning("provider %s: %s; free_only is set, so nothing more is sent", self.id, self.charged)
+            if self.on_charge is not None:
+                self.on_charge(self.charged)
 
     async def aclose(self) -> None:
         if self._client is not None:
             await self._client.aclose()
             self._client = None
+
+    async def retire(self) -> None:
+        self._retired = True
+        if not self._answering:
+            await self.aclose()
+
+    @contextlib.asynccontextmanager
+    async def _busy(self) -> AsyncIterator[None]:
+        self._answering += 1
+        try:
+            yield
+        finally:
+            self._answering -= 1
+            if self._retired and not self._answering:
+                await self.aclose()
 
     def capabilities(self) -> Capabilities:
         caps = super().capabilities()
@@ -447,6 +527,11 @@ class OpenAICompatibleProvider(Provider):
         return configured + [m for m in discovered if (ollama_name(m.id) if self.is_ollama else m.id) not in known]
 
     @property
+    def list_needs_key(self) -> bool:
+        """Does the provider refuse its list of models without a valid key? Several give it to everybody (OpenRouter)."""
+        return self.cfg.config.get("preset") in ("openai", "gemini")
+
+    @property
     def free_only(self) -> bool:
         return bool(self.cfg.config.get("free_only"))
 
@@ -461,7 +546,10 @@ class OpenAICompatibleProvider(Provider):
 
         A name that ends in ``:free`` proves nothing. Without such a list nothing is sent: no other model is taken instead."""
         why = ""
-        if self._known_at is None or time.monotonic() - self._known_at > LIST_MAX_AGE_S:
+        if self.charged:
+            raise ProviderError(ErrorCode.POLICY, f"free_only is set, and {self.charged}. The request was not sent. Look at your account there;"
+                                " after that, save the provider again to go on using it", provider_id=self.id, retryable=False)
+        if self._known_at is None or clock() - self._known_at > LIST_MAX_AGE_S:
             try:
                 await self.discover_models()
             except ProviderError as exc:
@@ -492,7 +580,7 @@ class OpenAICompatibleProvider(Provider):
             return
         if self.is_ollama and not ollama_cloud_name(model):
             # An own name for a remote model shows only in the server's list, and what a name stands for can change.
-            if self.listed(model) is None or self._known_at is None or time.monotonic() - self._known_at > LIST_MAX_AGE_S:
+            if self.listed(model) is None or self._known_at is None or clock() - self._known_at > LIST_MAX_AGE_S:
                 await self.discover_models()
             if self.listed(model) is None:
                 raise ProviderError(
@@ -518,7 +606,7 @@ class OpenAICompatibleProvider(Provider):
         if status != 200:
             return status, body.decode("utf-8", "replace")
         try:
-            return status, json.loads(body)
+            return status, load_json(body)
         except ValueError as exc:
             raise ProviderError(ErrorCode.INTERNAL, "provider returned malformed JSON", provider_id=self.id) from exc
 
@@ -529,7 +617,7 @@ class OpenAICompatibleProvider(Provider):
                 return ollama_models(data)
         status, data = await self._get_json(f"{self.base_url}/models")
         if status != 200:
-            raise _map_status(status, str(data), self.id)
+            raise self._map_error(status, str(data))
         items = data.get("data", []) if isinstance(data, dict) else []
         out = []
         for m in (items if isinstance(items, list) else [])[:MAX_MODELS]:
@@ -540,16 +628,29 @@ class OpenAICompatibleProvider(Provider):
 
     async def discover_models(self) -> list[ModelInfo]:
         """Ask the server for its models and remember the answer. Raises ``ProviderError``."""
-        models = await self._discover()
-        self._known, self._known_at = {m.id: m for m in models}, time.monotonic()
+        try:
+            models = await self._discover()
+        except ProviderError as exc:
+            raise self._without_key(exc) from exc.__cause__
+        known: dict[str, ModelInfo] = {}
+        for m in models:  # of two entries for one name, the one with a price counts
+            if m.id not in known or m.free is not True:
+                known[m.id] = m
+        self._known, self._known_at = known, clock()
         return models
+
+    def _map_error(self, status: int, body: str, headers: Any = None) -> ProviderError:
+        if self.cfg.config.get("preset") == "gemini":  # Google's own errors, also behind its imitation of this interface
+            from .gemini import map_gemini_error
+            return map_gemini_error(status, body, self.id, headers=headers)
+        return _map_status(status, body, self.id, headers=headers)
 
     async def health(self) -> HealthStatus:
         t0 = time.monotonic()
         try:
             models = await self.discover_models()
         except ProviderError as exc:
-            return HealthStatus(ok=False, detail=exc.message, latency_ms=(time.monotonic() - t0) * 1000)
+            return HealthStatus(ok=False, detail=exc.message, latency_ms=(time.monotonic() - t0) * 1000, code=exc.code)
         return HealthStatus(ok=True, detail="reachable", latency_ms=(time.monotonic() - t0) * 1000,
                             models=models)
 
@@ -590,7 +691,7 @@ class OpenAICompatibleProvider(Provider):
         text = TextJoiner()
         try:
             await self._check_model(req.model)
-            async with contextlib.aclosing(self._chat(req, cancel)) as events:
+            async with self._busy(), contextlib.aclosing(self._chat(req, cancel)) as events:
                 async for ev in events:
                     if cancel.is_set():
                         raise ProviderError(ErrorCode.CANCELLED, "cancelled", provider_id=self.id)
@@ -599,6 +700,8 @@ class OpenAICompatibleProvider(Provider):
                         if not ev.text:
                             continue
                         started = True
+                    elif ev.type == "usage":
+                        self._charge(ev.usage, req.model)
                     elif ev.type == "done":
                         finished = True
                         if rest := text.rest():
@@ -610,6 +713,7 @@ class OpenAICompatibleProvider(Provider):
             if started:
                 exc.started_output = exc.maybe_processed = True
                 exc.retryable = False
+            self._without_key(exc)
             raise
         except httpx.HTTPError as exc:
             err = transport_error(exc, self.id)
@@ -620,6 +724,7 @@ class OpenAICompatibleProvider(Provider):
         """One request. Yields ``done`` only if the server said that the answer is complete."""
         payload = self._payload(req, stream=True)
         finish_reason: str | None = None  # None: the server has not said yet that the answer is complete
+        served = ""
         calls = _ToolCalls() if req.tools or req.described_tools else None
         timeout = req.timeout_s or self.cfg.timeout_s
         async with self.client.stream(
@@ -629,13 +734,15 @@ class OpenAICompatibleProvider(Provider):
             if resp.status_code != 200:
                 body = (await _read_limited(resp, MAX_ERROR_BYTES, strict=False,
                                             provider_id=self.id)).decode("utf-8", "replace")
-                raise _map_status(resp.status_code, body, self.id, headers=resp.headers)
-            async for chunk in json_events(resp, self.id):
+                raise self._map_error(resp.status_code, body, headers=resp.headers)
+            async for chunk in json_events(resp, self.id, timeout_s=timeout):
                 if chunk is None:
                     finish_reason = finish_reason or "stop"
                     break
                 if chunk.get("error") is not None:
                     raise self._stream_error(chunk["error"])
+                if isinstance(chunk.get("model"), str):
+                    served = chunk["model"][:200]
                 if isinstance(usage := chunk.get("usage"), dict) and usage:
                     yield StreamEvent(type="usage", usage=usage)
                 for choice in (field(chunk, "choices", list, self.id) or [])[:1]:
@@ -659,7 +766,7 @@ class OpenAICompatibleProvider(Provider):
                                 provider_id=self.id, retryable=False, maybe_processed=True)
         if calls is not None and (text := calls.text()):
             yield StreamEvent(type="delta", text=text)
-        yield StreamEvent(type="done", finish_reason=finish_reason)
+        yield StreamEvent(type="done", finish_reason=finish_reason, model=served)
 
     def _text_of(self, delta: dict[str, Any]) -> str:
         """The text of one piece. Some servers send a list of parts, and a model that declines may do so in ``refusal``."""
@@ -671,11 +778,15 @@ class OpenAICompatibleProvider(Provider):
         return (content or "") + (field(delta, "refusal", str, self.id) or "")
 
     def _stream_error(self, err: Any) -> ProviderError:
-        """An error object delivered *inside* a stream (OpenRouter does this): classify it by its own code."""
+        """An error object delivered *inside* an answer that began well (OpenRouter does this): classify it by its own code.
+
+        The provider had accepted the request then, whatever the code says, and a model may have worked on it."""
         msg = err.get("message", str(err)) if isinstance(err, dict) else str(err)
         code = err.get("code") if isinstance(err, dict) else None
         if isinstance(code, int) and not isinstance(code, bool) and 400 <= code < 600:
-            return _map_status(code, json.dumps({"error": err}, default=str)[:2000], self.id)
+            exc = self._map_error(code, json.dumps({"error": err}, default=str)[:2000])
+            exc.maybe_processed = True
+            return exc
         return ProviderError(ErrorCode.INTERNAL, f"provider error: {str(msg)[:300]}", provider_id=self.id,
                              retryable=False, maybe_processed=True)
 
@@ -683,12 +794,16 @@ class OpenAICompatibleProvider(Provider):
         """As for ``stream_chat``: the same checks for every adapter, an embedding model can be paid or remote too."""
         await self._check_model(model)
         try:
-            vectors = await self._embed(texts, model)
+            async with self._busy():
+                vectors = await self._embed(texts, model)
             if len(vectors) != len(texts):
                 raise ProviderError(ErrorCode.INTERNAL, "embedding count mismatch", provider_id=self.id)
             return [[float(x) for x in v] for v in vectors]
         except httpx.HTTPError as exc:
             raise transport_error(exc, self.id, "embedding request") from exc
+        except ProviderError as exc:
+            self._without_key(exc)
+            raise
         except (ValueError, KeyError, TypeError, AttributeError) as exc:
             raise ProviderError(ErrorCode.INTERNAL, "malformed embeddings response", provider_id=self.id) from exc
 
@@ -700,8 +815,9 @@ class OpenAICompatibleProvider(Provider):
             body = await _read_limited(r, MAX_BODY_BYTES if r.status_code == 200 else MAX_ERROR_BYTES,
                                        strict=r.status_code == 200, provider_id=self.id)
         if r.status_code != 200:
-            raise _map_status(r.status_code, body.decode("utf-8", "replace"), self.id, headers=r.headers)
-        payload = json.loads(body)
+            raise self._map_error(r.status_code, body.decode("utf-8", "replace"), headers=r.headers)
+        payload = load_json(body)
+        self._charge(payload.get("usage"), model)
         if payload.get("error"):  # OpenRouter answers 200 and puts the error of the model's host inside
             raise self._stream_error(payload["error"])
         return [d["embedding"] for d in sorted(payload.get("data", []), key=lambda d: d.get("index", 0))]
@@ -717,7 +833,7 @@ class OpenAICompatibleProvider(Provider):
             return None
         if r.status_code != 200:
             raise self._ollama_error(r.status_code, body.decode("utf-8", "replace"), headers=r.headers)
-        vectors: list[list[float]] = json.loads(body)["embeddings"]
+        vectors: list[list[float]] = load_json(body)["embeddings"]
         return vectors
 
     def _ollama_error(self, status: int, body: str, headers: Any = None) -> ProviderError:

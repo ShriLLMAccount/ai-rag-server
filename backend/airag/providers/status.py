@@ -23,12 +23,21 @@ OF_THE_SERVER = ("connection", "authentication", "discovery")  # these do not de
 NOTE_AGAIN_S = 600.0  # a success in daily use is written down at most this often
 
 
+_MATTERS = ("preset", "api_key_ref", "extra_headers", "trust_env_proxy", "free_only", "capabilities", "stream_usage", "native_tags", "native_tools",
+            "num_ctx", "embedding_dimensions", "embedding_task_type")
+
+
 def setup_of(cfg: ProviderConfig, model: str = "") -> str:
     """Fingerprint of everything a result depends on. Contains the reference to a credential, never the credential."""
     c = cfg.config
-    parts = [cfg.kind, cfg.base_url, cfg.locality, *(c.get(k) for k in ("preset", "api_key_ref", "extra_headers", "trust_env_proxy")),
+    parts = [cfg.kind, cfg.base_url, cfg.locality, *(c.get(k) for k in _MATTERS),
              cfg.model_settings(model) if model else None]
     return hashlib.sha256(dumps(parts).encode()).hexdigest()[:32]
+
+
+def _all_of(cfg: ProviderConfig) -> str:
+    """Any change of the entry, for a provider from the configuration file as well."""
+    return hashlib.sha256(dumps([cfg.kind, cfg.base_url, cfg.config]).encode()).hexdigest()[:32]
 
 
 class ProviderChecks:
@@ -66,6 +75,21 @@ class ProviderChecks:
                 self.note(cfg, s, "ok", model=model, origin="use")
         elif error.code == ErrorCode.AUTH:
             self.note(cfg, "authentication", "failed", detail=error.message, origin="use")
+
+    def note_charge(self, cfg: ProviderConfig, why: str) -> None:
+        """A provider that may only be used for free has reported a cost. Holds until its settings are saved again."""
+        self.db.execute(
+            "INSERT INTO provider_checks(provider_id, model, subject, outcome, detail, origin, setup, checked_at)"
+            " SELECT ?,'','charged','failed',?,'use',?,? WHERE EXISTS (SELECT 1 FROM providers WHERE id = ?)"
+            " ON CONFLICT(provider_id, model, subject) DO UPDATE SET detail=excluded.detail, setup=excluded.setup, checked_at=excluded.checked_at",
+            (cfg.id, why[:300], _all_of(cfg), now(), cfg.id))
+
+    def charged(self, cfg: ProviderConfig) -> str:
+        r = self.db.one("SELECT detail, setup FROM provider_checks WHERE provider_id = ? AND subject = 'charged'", (cfg.id,))
+        return str(r["detail"]) if r and cfg.config.get("free_only") and r["setup"] == _all_of(cfg) else ""
+
+    def forgive(self, provider_id: str) -> None:
+        self.db.execute("DELETE FROM provider_checks WHERE provider_id = ? AND subject = 'charged'", (provider_id,))
 
     def of(self, cfg: ProviderConfig, model: str = "") -> dict[str, dict[str, Any]]:
         """Valid results by subject, for the server and for ``model``."""
@@ -179,11 +203,11 @@ def capability_report(provider: Provider, model: str, tested: dict[str, dict[str
 STATES = {
     "disabled": "Disabled", "simulated": "Simulated", "no_credential": "Credential missing", "manual": "Carried by hand",
     "unknown": "Not checked yet", "offline": "Offline", "auth_failed": "Authentication failed", "rate_limited": "Rate limited",
-    "quota": "Quota or payment problem", "reachable": "Reachable, answers not verified", "verified": "Generation verified"}
+    "quota": "Quota or payment problem", "charged": "Stopped: it reported a cost", "unusable": "Settings cannot be used", "reachable": "Reachable, answers not verified", "verified": "Generation verified"}
 
 
 def provider_status(cfg: ProviderConfig, a: Availability, key_status: str, tested: dict[str, dict[str, Any]],
-                    model_known: bool | None, model: str) -> dict[str, Any]:
+                    model_known: bool | None, model: str, *, unusable: str = "", charged: str = "") -> dict[str, Any]:
     """One state for the head line, and every level by itself. ``state`` of a level: yes | no | unknown | none (does not apply)."""
     def level(subject: str, *, applies: bool = True) -> dict[str, Any]:
         t = tested.get(subject)
@@ -206,7 +230,11 @@ def provider_status(cfg: ProviderConfig, a: Availability, key_status: str, teste
     }
     limited = max(a.limited_until - time.time(), 0.0)
     code = a.last_error_code
-    if not cfg.enabled:
+    if a.refused or code == ErrorCode.AUTH.value:
+        levels["authenticated"] = {"state": "no", "detail": a.refused or a.last_error}
+    if unusable:
+        state = "unusable"
+    elif not cfg.enabled:
         state = "disabled"
     elif cfg.kind == "simulated":
         state = "simulated"
@@ -214,7 +242,9 @@ def provider_status(cfg: ProviderConfig, a: Availability, key_status: str, teste
         state = "no_credential"
     elif cfg.kind == "batch_export":
         state = "manual"
-    elif code == ErrorCode.AUTH.value or levels["authenticated"]["state"] == "no":
+    elif charged:
+        state = "charged"
+    elif levels["authenticated"]["state"] == "no":
         state = "auth_failed"
     elif limited:
         state = "rate_limited"
@@ -226,5 +256,5 @@ def provider_status(cfg: ProviderConfig, a: Availability, key_status: str, teste
         state = "verified" if a.healthy else "unknown"
     else:
         state = "reachable" if a.healthy else "unknown"
-    return {"state": state, "label": STATES[state], "model": model, "levels": levels, "last_error": a.last_error,
+    return {"state": state, "label": STATES[state], "model": model, "levels": levels, "last_error": unusable or charged or a.refused or a.last_error,
             "last_error_at": a.last_error_at or None, "retry_in_s": round(limited) or None}

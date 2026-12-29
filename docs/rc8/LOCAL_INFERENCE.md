@@ -78,17 +78,25 @@ whether everything works together, whether the right file was among the sources,
 
 | Run | Works | Right source | Right answer | Seconds per question |
 |---|---|---|---|---|
-| llama.cpp, nomic-embed-text v1.5, assisted | yes | 8 of 8 | 10 of 10 | 7–11 |
-| llama.cpp, same, second run (prompts cached), with agent | yes | 8 of 8 | 9 of 10 | 1–10 |
+| AIRAG in its container, llama.cpp on the host at `172.17.0.1`, nomic-embed-text v1.5, assisted, with agent | yes | 8 of 8 | 9 of 10 | 7–12, one 30 |
+| Without a container, same servers, assisted, prompts cached, with agent | yes | 8 of 8 | 8 of 10 | 1–10 |
+| Ollama, nomic-embed-text v1.5, assisted | yes | 8 of 8 | 9 of 10 | 7–13 |
 | llama.cpp, keyword search only, strict | yes | 8 of 8 | 4 of 10 | 7–13 |
-| Ollama, nomic-embed-text v1.5, assisted | yes | 8 of 8 | 10 of 10 | 7–13 |
 
-Ten questions of one kind say little about a model. The strict run shows what this mode is for: an answer that
-cannot be confirmed is withheld. Of the six missing answers, three were drafted and withheld, two were refused because the check took
-the passages to be about something else, and one was an answer to a different question. With a small model, strict mode costs more right
-answers than it saves wrong ones.
+These numbers are one lower for the assisted runs than first recorded. Asked for the name of a captain that no document gives, the model wrote
+that it is not stated "which implies that the captain is Falk", the duty manager. The check looked only for the admission and counted the answer
+as right. It now counts such a guess as wrong, and the stored answers were judged again. An earlier run whose answers were not
+stored is no longer listed.
 
-The coding agent asked for approval of a plan in 21 s, but the plan named the wrong file. A model of this size is not enough for it.
+Ten questions of one kind say little about a model. Two things can still be seen:
+
+* *Assisted* lets a guess like this one through. Read the sources when it matters.
+* The strict run shows what that mode is for: an answer that cannot be confirmed is withheld. Of the six missing answers, three were drafted
+  and withheld, two were refused because the check took the passages to be about something else, and one was an answer to a different
+  question. With a model this small, strict mode costs more right answers than it saves wrong ones.
+
+The coding agent asked for approval of a plan in 21 and 26 s. The plan named the wrong file in the first run and the right one in the second.
+That is not reliable; take a larger model for it.
 
 Behaviour with a real server that was killed and started again (`tests/live/test_live_rc8_real_servers.py`):
 

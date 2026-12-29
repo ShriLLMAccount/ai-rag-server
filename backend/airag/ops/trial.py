@@ -17,6 +17,7 @@ import asyncio
 import contextlib
 import json
 import re
+import secrets
 import socket
 import tempfile
 import time
@@ -34,7 +35,7 @@ from ..providers.base import ProviderConfig
 from ..providers.diagnostics import diagnose
 from .checks import without_private_things
 
-USER, PASSWORD = "sample", "only-for-this-temporary-installation"
+USER = "sample"
 ADMITS = re.compile(r"\b(not (?:mentioned|stated|specified|provided|contain|say|found|include|given|available|listed|know|in the)|no (?:information|mention|"
                     r"source|details?|data|price|name)|(?:do|does|did|is|are|was|were|could|can|has|have)(?:n['’]t| not)|can['’]t|cannot|unknown|unable)\b", re.I)
 
@@ -58,7 +59,8 @@ def _loopback() -> socket.socket:
 
 
 @contextlib.asynccontextmanager
-async def _application(settings: Settings, configs: list[ProviderConfig]) -> AsyncIterator[tuple[Any, httpx.AsyncClient]]:
+async def _application(settings: Settings, configs: list[ProviderConfig], used: dict[str, int],
+                       made: dict[str, int]) -> AsyncIterator[tuple[Any, httpx.AsyncClient]]:
     from ..api.app import create_app
     from ..core.context import build_context
 
@@ -67,7 +69,9 @@ async def _application(settings: Settings, configs: list[ProviderConfig]) -> Asy
     for cfg in configs:
         # It is a test with invented text, so the classification of that text is approved here whatever the installation says.
         ctx.providers.upsert(replace(cfg, enabled=True, managed_by="ui", approved_classifications=["public"]))
-    ctx.auth.create_user(USER, PASSWORD, is_admin=True)
+        ctx.providers.add_requests(cfg.id, used.get(cfg.id, 0))  # a daily limit holds for both together
+    password = secrets.token_urlsafe(32)  # other users of this computer can reach the port
+    ctx.auth.create_user(USER, password, is_admin=True)
     await ctx.startup(background=False)
     if ctx.agent is not None:
         ctx.agent.start()
@@ -81,13 +85,14 @@ async def _application(settings: Settings, configs: list[ProviderConfig]) -> Asy
                 await asyncio.sleep(0.02)
                 if task.done():
                     raise TrialError("the temporary application did not start")
-            r = await http.post("/api/auth/login", json={"username": USER, "password": PASSWORD})
+            r = await http.post("/api/auth/login", json={"username": USER, "password": password})
             r.raise_for_status()
             http.headers["X-CSRF-Token"] = r.json()["csrf_token"]
             yield ctx, http
     finally:
         server.should_exit = True
         await task
+        made.update({c.id: int(ctx.providers.usage_today(c.id)["requests"]) - used.get(c.id, 0) for c in configs})
         await ctx.shutdown()
 
 
@@ -119,7 +124,9 @@ def judge(q: dict[str, Any], m: dict[str, Any]) -> dict[str, Any]:
                            "error": (m.get("error") or "")[:300], "outcome": (m.get("grounding") or {}).get("outcome"), "asked": q["ask"], "answer": text[:1500]}
     if q.get("unanswerable"):
         # Saying "I do not know" cannot be recognised with certainty. This looks for the usual words of it.
-        out |= {"source": None, "right": out["completed"] and (out["outcome"] in ("abstained", "no_sources") or bool(ADMITS.search(text)))}
+        # A model may say so and then guess all the same: "not stated, which implies that it is the duty manager".
+        admitted = out["outcome"] in ("abstained", "no_sources") or bool(ADMITS.search(text))
+        out |= {"source": None, "right": out["completed"] and admitted and not any(g.lower() in text.lower() for g in q.get("guess", []))}
         return out
     paths = {c.get("path") for c in m.get("citations") or []}
     plain = text.replace(",", ".").lower()
@@ -129,8 +136,9 @@ def judge(q: dict[str, Any], m: dict[str, Any]) -> dict[str, Any]:
 
 
 async def run(installed: Settings, chat: ProviderConfig, model: str, embedder: ProviderConfig | None = None, embed_model: str = "",
-              *, prefixes: tuple[str, str] = ("", ""), grounding: str = "assisted", agent: bool = False,
-              say: Callable[[str], None] = print) -> dict[str, Any]:
+              *, prefixes: tuple[str, str] = ("", ""), grounding: str = "assisted", agent: bool = False, used: dict[str, int] | None = None,
+              made: dict[str, int] | None = None, say: Callable[[str], None] = print) -> dict[str, Any]:
+    """``used``: requests of today, by provider. ``made`` receives those of the trial, also when it ends with an error."""
     q = sample.questions()
     model = model or chat.default_model or ""
     report: dict[str, Any] = {"format": "airag-trial/1", "version": __version__, "made_at": time.strftime("%Y-%m-%d", time.gmtime()),
@@ -146,7 +154,8 @@ async def run(installed: Settings, chat: ProviderConfig, model: str, embedder: P
         settings = replace(installed, data_dir=Path(tmp) / "data", providers_file="", seed_simulated_provider=False, log_file="",
                            sandbox=SandboxSettings(), public_base_url="", secure_cookies=False, trusted_proxies=[],
                            retrieval=RetrievalSettings(vector_cache_mb=64))
-        async with _application(settings, [c for c in (chat, embedder) if c is not None and (c is chat or c.id != chat.id)]) as (ctx, http):
+        configs = [c for c in (chat, embedder) if c is not None and (c is chat or c.id != chat.id)]
+        async with _application(settings, configs, used or {}, made if made is not None else {}) as (ctx, http):
             say("Provider")
             for s in await diagnose(ctx.providers.get(chat.id), model=model, generate=True):
                 if s.status != "skipped":

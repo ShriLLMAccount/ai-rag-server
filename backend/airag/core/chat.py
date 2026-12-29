@@ -54,6 +54,7 @@ from ..providers.registry import Candidate, ProviderRegistry, RoutingError, Rout
 from ..retrieval.parsers import ParseError, ParseSkip, parse_bytes
 from ..retrieval.search import Hit
 from ..retrieval.service import RetrievalService
+from ..workers.batch import same_model
 from .generation import Generation, GenerationRegistry
 from .later import Later
 from .prompt import Attachment, Prompt, build_prompt
@@ -370,15 +371,18 @@ class ChatService:
             "provider_id": first.provider.id,
             "model": first.model,
             "attempts": [],
+            "passed_over": first.passed_over,  # why not the one that was chosen
             "retrieval": retrieval_info,
             "prompt": prompt.info,
             "grounding": {"mode": mode, "earlier": earlier},
         }
         if refusal is not None:
-            turn.routing |= {"provider_id": None, "model": None, "answered_by": "application"}
+            turn.routing |= {"provider_id": None, "model": None, "answered_by": "application", "passed_over": {}}
         provider_id, model = (first.provider.id, first.model) if refusal is None else (None, None)
         with self.db.tx():
             for old_id in replace_message_ids or []:
+                # A notebook job for an answer that is replaced has nowhere to go any more.
+                self.db.execute("UPDATE batch_jobs SET status = 'cancelled' WHERE message_id = ? AND status = 'exported'", (old_id,))
                 self.db.execute("DELETE FROM messages WHERE id = ? AND conversation_id = ?", (old_id, conversation_id))
             t = now()  # taken inside the transaction: waiting for the write lock must not reorder the turn
             user_msg_id = self._insert_user_message(conversation_id, content, attachments, t)
@@ -397,7 +401,7 @@ class ChatService:
         gen = self.generations.create(assistant_id, owner_id)
         await gen.emit({"type": "meta", "message_id": assistant_id, "user_message_id": user_msg_id,
                         "provider_id": provider_id, "model": model, "citations": _stored(prompt.citations),
-                        "classification": classification, "grounding": mode})
+                        "classification": classification, "grounding": mode, "passed_over": turn.routing["passed_over"]})
         gen.task = asyncio.get_running_loop().create_task(self._run(gen, turn, prompt, refusal))
         return {"message_id": assistant_id, "user_message_id": user_msg_id, "provider_id": provider_id,
                 "model": model, "classification": classification, "grounding": mode,
@@ -503,8 +507,9 @@ class ChatService:
                 break
             if idx > 0:
                 prompt = await asyncio.to_thread(self._prompt, turn, cand)
+                turn.routing["passed_over"] = turn.routing.get("passed_over", {}) | cand.passed_over | {turn.candidates[idx - 1].provider.id: error or ""}
                 await gen.emit({"type": "fallback", "provider_id": cand.provider.id, "model": cand.model,
-                                "citations": _stored(prompt.citations)})
+                                "citations": _stored(prompt.citations), "passed_over": turn.routing["passed_over"]})
             attempt = {"provider_id": cand.provider.id, "model": cand.model, "started": time.time()}
             t0 = time.monotonic()
             draft = _Draft(gen, hidden=turn.grounding == STRICT and not cand.provider.deferred)
@@ -588,8 +593,10 @@ class ChatService:
                                 last_flush = time.monotonic()
                         elif ev.type == "usage" and ev.usage:
                             turn.usage = clean_usage(ev.usage)
-                        elif ev.type == "done" and ev.finish_reason:
-                            finish_reason = str(ev.finish_reason).lower()[:40]
+                        elif ev.type == "done":
+                            finish_reason = str(ev.finish_reason or finish_reason).lower()[:40]
+                            if ev.model and not same_model(cand.model, ev.model):
+                                turn.routing["served_model"] = ev.model  # as the provider says; an alias looks the same as another model
                     if not draft.text.strip():
                         why = " (the output limit was used up before any answer text)" if finish_reason == "length" \
                             else ""
@@ -647,7 +654,7 @@ class ChatService:
         return await self.send(owner_id, conversation_id, last["content"], opts, replace_message_ids=replace)
 
 
-_SCHEMA_REFUSED = re.compile(r"response_?format|json_?schema|json_?validate|schema|structured|grammar|\bformat\b|mime_?type", re.IGNORECASE)
+_SCHEMA_REFUSED = re.compile(r"response_?format|json[ _]?schema|json[ _-]?mode|json_?validate|schema|structured|grammar|\bformat\b|mime_?type", re.IGNORECASE)
 MAX_STORED_EXCERPT = 20_000
 
 
