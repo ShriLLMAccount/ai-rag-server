@@ -222,12 +222,13 @@ correction**; L12, L15 and L16 are older.
 | L20 | low | If another conversation could not be loaded, a dead piece of an answer stayed on the page | corrected |
 | L21 | low | Single carriage returns were changed when a file was saved, without the notice about line ends | corrected |
 
-Two more came from the complete runs after these corrections, not from a reviewer:
+Three more came from the complete runs after these corrections, not from a reviewer:
 
 | | Severity | What was wrong | State |
 |---|---|---|---|
 | L22 | high | In every installation made with `pip`, also in the Docker image, two of the six sets of questions could not be read: `pip` puts `__pycache__` beside the two Python files that belong to their documents. Before review 8 the whole page *Evaluation* failed for that reason. The tests ran from the source tree and did not see it | corrected; the CI job for the image now reads all sets and runs the fixed situations **inside the image** |
-| L23 | low | When an index was ready, the part *Search* of the workspace was empty until the server had answered once more. What was typed in this moment, or Enter, was lost. A journey failed on GitHub because of it | corrected: the part is drawn in one go |
+| L23 | low | When an index was ready, the part *Search* of the workspace was empty until the server had answered once more. What was typed in this moment, or Enter, was lost | corrected: the part is drawn in one go |
+| L24 | medium | If that part was drawn again while a search was on its way, the results were written into the old drawing, which nobody sees; if it was drawn a moment after the answer, results of the new index were called old, and the reason why only keywords were searched was missing. Two journeys failed on GitHub because of it | corrected; `late_walk.cjs` tries both orders with a slow connection |
 
 Tests: `tests/integration/test_rc9_late_review.py` (37 of 49 cases fail without the corrections, the others hold what was right before) and `tests/e2e/late_walk.cjs`. Tried by both contexts without a finding: reservations of
 costs under 120 random requests that end in every way, twenty that save one file at once, eight approvals of one change at once, pictures of 20 kinds, private keys in 60,000 random texts.

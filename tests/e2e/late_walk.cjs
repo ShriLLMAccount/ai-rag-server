@@ -109,11 +109,30 @@ walk([/ERR_FAILED/, /No connection to AIRAG/, /HTTP 409 POST .*\/messages$/, /st
     await page.waitForSelector('.toast.ok:has-text("Index updated")');
     await page.keyboard.type('one two', { delay: 40 });
     must(asked > 0 && await page.inputValue('.side-panel input[aria-label="Search"]') === 'one two', `every letter is there: ${await page.inputValue('.side-panel input[aria-label="Search"]').catch(() => 'no field')}`);
-    const answer = page.waitForResponse(/\/search$/, { timeout: 5000 });
+    await page.keyboard.press('Control+a');
+    await page.keyboard.type('progress');
     await page.keyboard.press('Enter');
-    must((await answer).ok(), 'Enter searches');
-    await page.unrouteAll({ behavior: 'wait' });
+    await page.waitForSelector('.side-panel .source:has-text("cr.txt")');
+    await page.waitForTimeout(1000);
   });
+  for (const [name, wait] of [['before', 0], ['after', 1500]]) await step(`a search that is answered ${name} the new index is shown keeps its results`, async () => {
+    await page.unrouteAll({ behavior: 'wait' });
+    await page.selectOption('.side-panel select[aria-label="Way of searching"]', 'keyword');
+    let shown = 0;
+    await page.route(/\/api\/projects\/[^/]+\/index$/, async (r) => { if (r.request().method() === 'GET') { await new Promise((f) => setTimeout(f, 700)); await r.continue(); shown += 1; } else await r.continue(); });
+    await page.route(/\/search$/, async (r) => { await new Promise((f) => setTimeout(f, wait)); await r.continue(); });
+    const updated = page.waitForResponse((r) => /\/index\?/.test(r.url()) && r.request().method() === 'POST');
+    await page.click('.side-panel button:has-text("Update index")');
+    await updated;
+    await page.fill('.side-panel input[aria-label="Search"]', 'done');
+    await page.keyboard.press('Enter');
+    await page.waitForResponse(/\/search$/);
+    await page.waitForTimeout(wait ? 200 : 1200);
+    must(shown > 0 && await page.locator('.side-panel .source:has-text("cr.txt")').count() === 1, 'the results are there');
+    must(!(await page.textContent('.side-panel')).includes('Found before'), 'they were found in the new index');
+    must(await page.inputValue('.side-panel select[aria-label="Way of searching"]') === 'keyword', 'the chosen way stays');
+  });
+  await step('the page is quick again', () => page.unrouteAll({ behavior: 'wait' }));
   await step('a file that git cannot be told about is not ticked, and the others are committed', async () => {
     await page.click('.side-panel [role=tab]:has-text("Git")');
     await page.waitForSelector('text=cannot be committed here');

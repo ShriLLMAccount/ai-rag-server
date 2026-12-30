@@ -817,7 +817,8 @@ class CodeView {
     const q = h("input", { type: "search", placeholder: "Search code and documents", "aria-label": "Search" });
     const mode = select([{ value: "hybrid", label: "hybrid" }, { value: "keyword", label: "keyword" }, { value: "vector", label: "vector" }], "hybrid", { "aria-label": "Way of searching" });
     // An index that is ready draws this part again. What was typed meanwhile stays.
-    text.value = this.typed.text; q.value = this.typed.q;
+    text.value = this.typed.text; q.value = this.typed.q; mode.value = this.typed.mode || "hybrid";
+    mode.addEventListener("change", () => { this.typed.mode = mode.value; });
     text.addEventListener("input", () => { this.typed.text = text.value; });
     q.addEventListener("input", () => { this.typed.q = q.value; });
     const results = h("div");
@@ -835,16 +836,22 @@ class CodeView {
     };
     const doSearch = async () => {
       if (!q.value.trim()) { q.focus(); return; }
-      try { this.showFound(this.typed.found = await post(`/api/projects/${this.pid}/search`, { query: q.value, mode: mode.value })); } catch (e) { errorToast(e); }
+      this.typed.before = false;
+      try {
+        const r = await post(`/api/projects/${this.pid}/search`, { query: q.value, mode: mode.value });
+        this.typed.found = r;
+        this.showFound(r, this.typed.before); // looked up only now: this part may have been drawn again during the search
+      } catch (e) { errorToast(e); }
     };
     q.addEventListener("keydown", (e) => { if (e.key === "Enter") doSearch(); });
     // Not asked again by itself: the question may go to an embedding model elsewhere, and nobody has sent it a second time.
-    if (this.typed.found) show(this.typed.found, true);
+    if (this.typed.found) show(this.typed.found, this.typed.before);
     // Without options that are asked for, only what is shown is brought up to date.
     // The state is fetched first and the part drawn in one go: with an empty part in between, a key pressed in that moment was lost.
     const update = async (options) => {
       try {
         if (options !== null) await updateIndex(this.pid, options);
+        this.typed.before = true; // what was found until now; a search from here on sees the new index
         const now = await indexStatus(this.pid);
         if (this.tab === "search") this.renderPanel(now);
       } catch (e) { errorToast(e); }
