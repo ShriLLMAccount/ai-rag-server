@@ -8,6 +8,7 @@ const routes = {
   code: () => import("./code.js"),
   agent: () => import("./agent.js"),
   reviews: () => import("./reviews.js"),
+  tasks: () => import("./tasks.js"),
   admin: () => import("./admin.js"),
 };
 
@@ -97,15 +98,19 @@ export async function refreshProjects() {
   return state.projects;
 }
 
-/** How many agent runs wait for a decision, shown in the navigation on every page. */
+/** What waits for a decision, shown in the navigation on every page: runs of the agent, and everything together. */
 export async function refreshAgentBadge() {
-  const el = document.getElementById("agent-waiting");
-  try {
-    const n = (await get("/api/agent/waiting")).waiting;
+  const show = (id, n, words) => {
+    const el = document.getElementById(id);
     el.hidden = !n;
     el.textContent = String(n);
-    el.title = `${n} run(s) wait for you`;
-  } catch { el.hidden = true; }
+    el.title = `${n} ${words}`;
+  };
+  try {
+    const w = await get("/api/activity/waiting");
+    show("agent-waiting", w.agent, "run(s) wait for you");
+    show("tasks-waiting", w.all, "thing(s) wait for you");
+  } catch { show("agent-waiting", 0, ""); show("tasks-waiting", 0, ""); }
 }
 
 const THEMES = ["", "light", "dark"];

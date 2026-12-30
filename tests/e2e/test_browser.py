@@ -244,3 +244,16 @@ def test_reviews_walkthrough(tmp_path: Path) -> None:
     install(ctx, "gone", [ProviderError(ErrorCode.UNAVAILABLE, "switched off", retryable=False)])
     install(ctx, "far", [answer()], locality="cloud", approved=["public"])
     _walk(ctx, SCRIPT.with_name("reviews_walk.cjs"), tmp_path / "screenshots", APP=APP)
+
+
+def test_tasks_walkthrough(tmp_path: Path) -> None:
+    """A specification with milestones and the page with everything that works or waits. The model follows a script, its tests really run."""
+    from fixtures.agent_harness import CALC, Harness
+    from integration.test_rc6_flow import RIGHT, TESTS
+    from integration.test_rc9_milestones import SPEC
+
+    ctx = build_context(make_settings(tmp_path))
+    ctx.auth.create_user("admin", TEST_PASSWORD, is_admin=True)
+    h = Harness(ctx)
+    h.model(TESTS, RIGHT)
+    _walk(ctx, SCRIPT.with_name("tasks_walk.cjs"), tmp_path / "screenshots", SPEC=SPEC, FILES=json.dumps(CALC))

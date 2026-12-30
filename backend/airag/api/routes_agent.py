@@ -84,6 +84,7 @@ class RunBody(Strict):
     strategy: Literal["auto", "quick", "standard", "thorough"] = "auto"
     plan: Literal["auto", "always", "never"] = "auto"
     acceptance_tests: Literal["auto", "always", "never"] = "auto"
+    part_id: str = Field(default="", max_length=64)  # the milestone of a specification that the run carries out
     key: str = Field(default="", max_length=64)  # the same key again returns the run that exists already
 
 

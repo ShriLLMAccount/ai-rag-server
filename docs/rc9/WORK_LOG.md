@@ -76,3 +76,12 @@ tests that need it are marked. This one is marked now too. It runs in the Python
   answered was "completed" without findings; the built-in simulated workflow gave no findings at all, because the simulation answered with an echo; an unknown class of data in the request was an internal error.
 * A review can be limited in dollars. The limit is part of the record of costs, so it also holds for requests at the same time.
 * The coding agent's review uses the same code for joining and checking instead of its own.
+* Suite of step 6 (`52f7f3d`, development container, Python 3.13): 3,256 passed, 16 skipped, 2 expected failures; browser walks 11 passed.
+
+## 2026-12-30 — step 7: specifications with milestones, page of tasks
+
+* `agent/roadmap.py`: a long document is divided at its headings; each milestone becomes the task of a run when the owner starts it; the page adds up what the runs have shown. Migration 14.
+* `core/activity.py`: one list of everything that works, waits, stopped or ended. It stores nothing and offers no approval.
+* **Defect of RC8 that was found and corrected:** in a project that is tested with pytest, approved tests with `import pytest` broke the restriction "do not add dependencies". The program with which the approved command runs the tests
+  is no new dependency.
+* See [SPECIFICATIONS_AND_TASKS.md](SPECIFICATIONS_AND_TASKS.md).

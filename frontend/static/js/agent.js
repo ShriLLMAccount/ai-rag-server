@@ -19,6 +19,7 @@ const REJECTABLE = { plan: "What should be different?", patch: "What should be d
 
 let config = null;
 let panel = null;
+let leave = null; // ends what the page of a specification does in the background
 let timer = null;
 
 export function stateBadge(run) {
@@ -123,12 +124,14 @@ export async function newRunForm(box, { projectId = "", onCreated, files = [] })
   };
   spec.addEventListener("input", () => { clearTimeout(again); again = setTimeout(preview, 600); });
   const typed = { request, spec, criteria, restrictions, relevant, allowed, guarded, command, kind };
+  let part = null; // the milestone of a longer specification
   const owner = `${state.user && state.user.username}|${projectId}`;
   if (draft && draft.owner === owner) {
     for (const [k, el] of Object.entries(typed)) if (draft[k]) el.value = draft[k];
     if (spec.value) preview();
+    if (draft.part_id) part = { part_id: draft.part_id, title: draft.title };
   }
-  const remember = () => { draft = { owner, ...Object.fromEntries(Object.entries(typed).map(([k, el]) => [k, el.value])) }; };
+  const remember = () => { draft = { owner, ...part, ...Object.fromEntries(Object.entries(typed).map(([k, el]) => [k, el.value])) }; };
 
   const modelBox = h("div");
   let roles = null;
@@ -157,7 +160,7 @@ export async function newRunForm(box, { projectId = "", onCreated, files = [] })
       const run = await post(`/api/projects/${proj.value}/agent/runs`, {
         request: request.value, kind: kind.value, spec: spec.value, criteria: lines(criteria), restrictions: lines(restrictions), files: lines(relevant),
         allowed_paths: lines(allowed), protected_paths: lines(guarded), test_command: command.value, roles: roles.get(), budget: limits.get(),
-        edit_format: format.value, strategy: strategy.value, plan: plan.value, acceptance_tests: fromTask.value, add_tests: addTests.checked, key,
+        edit_format: format.value, strategy: strategy.value, plan: plan.value, acceptance_tests: fromTask.value, add_tests: addTests.checked, key, ...part,
         review: { enabled: reviewOn.checked, reviewers: reviewers.map((r) => r.get()).filter(Boolean) },
       });
       draft = null;
@@ -169,11 +172,12 @@ export async function newRunForm(box, { projectId = "", onCreated, files = [] })
     config.enabled ? null : h("p", { class: "warn-box" }, "Coding agents are switched off on this server (agent.enabled)."),
     h("p", { class: "muted" }, "The agent works in a copy of the project. You see the plan, every change and every command before it is used; your files change only when you apply the result."),
     projectId ? null : h("label", {}, "Project", proj),
+    part ? h("p", { class: "info-box small" }, `This run carries out the milestone “${part.title}”. Its text is below, under “Import a specification”, followed by what holds for the whole document.`) : null,
     h("div", { class: "two" }, h("label", {}, "Kind of task", kind), h("label", {}, "Test command", command)),
     h("label", {}, "Task", request),
     h("p", { class: "muted small" }, "Every sentence becomes a point that is checked on its own. You can correct the list before anything is changed. Examples such as ", h("code", {}, "`slug(\"A b\")` returns `\"a-b\"`"), " can be tested as they are."),
     h("label", {}, "How thorough", strategy),
-    h("details", {}, h("summary", {}, "Import a specification"),
+    h("details", { open: Boolean(part) }, h("summary", {}, "Import a specification"),
       h("div", { class: "row" }, h("button", { type: "button", onclick: () => file.click() }, "Load a file…"), file, h("span", { class: "muted small" }, "Markdown or text, up to 1 million characters")),
       spec, found),
     h("label", {}, "Acceptance criteria", criteria),
@@ -835,7 +839,7 @@ export async function mount(view) {
   await Promise.all([refreshProjects(), refreshProviders(), loadConfig()]);
   if (!current()) return;
   const [, , sub = "", id = ""] = location.hash.split("/");
-  const tabs = [["", "Runs"], ["new", "New run"], ["memory", "Project memory"]];
+  const tabs = [["", "Runs"], ["new", "New run"], ["specs", "Specifications"], ["memory", "Project memory"]];
   view.append(h("div", { class: "toolbar" }, ...tabs.map(([k, l]) => h("a", { href: `#/agent${k ? "/" + k : ""}`, class: `tab-link ${sub === k || (k === "" && sub === "run") ? "active" : ""}` }, l))));
   const body = h("div", { class: "page" });
   view.append(body);
@@ -843,11 +847,18 @@ export async function mount(view) {
     panel = new RunPanel(body, id, { onGone: () => { location.hash = "#/agent"; } });
     await panel.load();
   } else if (sub === "new") await newRunForm(body, { projectId: id, onCreated: (run) => { location.hash = `#/agent/run/${run.id}`; } });
+  else if (sub === "specs") {
+    const specs = await import("./specs.js");
+    leave = specs.stopSpecs;
+    if (current()) await specs.specsView(body, id);
+  }
   else if (sub === "memory") await memoryView(body, id);
   else await dashboard(body);
 }
 
 export function unmount() {
+  if (leave) leave();
+  leave = null;
   clearTimeout(timer);
   timer = null;
   if (panel) panel.stop();

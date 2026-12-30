@@ -1191,7 +1191,9 @@ class Engine:
             result = testing.Result.from_dict(stored.get("last_result"))
         known = {m.lstrip("/").split(".")[0] for r in self.db.query("SELECT imports_json FROM repo_files WHERE project_id=? AND language='python'", (run["project_id"],)) for m in loads(r["imports_json"], [])}
         inside = {part for r in self.repo.files(run["copy_id"]) for part in r["path"].removesuffix(".py").split("/")}
-        self.evidence.look_up(run, changed, content, project_imports=known | inside, tested=result)
+        # A test that imports the program with which the approved command runs the tests brings nothing new into the project.
+        runs_with = {"pytest"} if re.search(r"\bpytest\b", self.command_of(loads(run["options_json"], {}))) else set()
+        self.evidence.look_up(run, changed, content, project_imports=known | inside | runs_with, tested=result)
 
     def to_inspect(self, run: dict[str, Any]) -> list[str]:
         """Requirements that no test shows and that were not looked at in this content yet. Empty unless the run works thoroughly."""

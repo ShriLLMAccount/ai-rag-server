@@ -404,6 +404,14 @@ def extract(request: str, spec: str, criteria: list[str], restrictions: list[str
     return out
 
 
+def asks(text: str) -> list[Found]:
+    """The points that are clearly demands: an entry of a list, or a sentence that says what must be, or what something does. A run treats every
+    sentence as a point, so that nothing is lost; this is for the question whether a text asks for anything at all."""
+    entries = [" ".join(words.split()) for words, _ in specs.list_items(text)]
+    return [f for f in extract("", text, [], [], "feature") if f.type not in ("context", "excluded")
+            and (_MODAL.search(f.text) or _VERB.search(f.text) or _IMPERATIVE.search(f.text) or any(" ".join(f.quote.split()) in e for e in entries))]
+
+
 def _is_point(title: str, body: str) -> bool:
     """Does a heading or a bold line ask for something itself? "## `export` closes the file" does, "## Format" does not."""
     s = re.sub(r"^\d{1,3}[.)]\s*", "", _plain(title).strip("*: "))

@@ -46,6 +46,9 @@ BODIES: dict[tuple[str, str], dict] = {
     ("PUT", "/api/workflows/{workflow_id}"): {"name": "pwned", "definition": {"stages": [{"type": "independent", "reviewers": [
         {"key": "a", "role": "code_reviewer", "provider_id": "simulated"}]}]}},
     ("PUT", "/api/tasks/{task_id}"): {"objective": "pwned"},
+    ("POST", "/api/projects/{project_id}/specifications"): {"text": "# A\n\n## Phase 1\n\n## Phase 2\n"},
+    ("POST", "/api/projects/{project_id}/specifications/preview"): {"text": "# A"},
+    ("PATCH", "/api/specifications/{spec_id}/milestones/{part_id}"): {"status": "done", "title": "pwned"},
     ("POST", "/api/projects/{project_id}/agent/runs"): {"request": "pwned", "roles": {"default": {"provider_id": "simulated"}}},
     ("POST", "/api/agent/runs/{run_id}/decision"): {"approval_id": "aa_x", "digest": "x", "decision": "approve"},
     ("POST", "/api/agent/runs/{run_id}/requirements"): {"text": "pwned"},
@@ -108,6 +111,8 @@ def world(app_ctx):
     ids["name"] = Path(run_backup(ctx.settings)["path"]).name  # a backup that exists: the answer must not depend on that
     own = client_a.post("/api/workflows", json={"name": "mine", "definition": builtin["definition"]}).json()
     ids["workflow_id"], ids["finding_id"] = own["id"], "rf_x"
+    spec = client_a.post(f"/api/projects/{pid}/specifications", json={"text": "# Plan\n\n## Phase 1\n\n- `a()` returns `1`.\n\n## Phase 2\n\n- `b()` returns `2`.\n"}).json()
+    ids["spec_id"], ids["part_id"] = spec["id"], spec["parts"][0]["id"]
     ctx.auth.create_user("bob", TEST_PASSWORD, is_admin=False)
     return client_a, ctx, ids
 
@@ -179,6 +184,7 @@ def test_other_users_cannot_reach_any_identified_resource(world) -> None:
     assert (agent["state"], agent["rev"]) == ("CREATED", 0)
     assert ctx.db.scalar("SELECT COUNT(*) FROM agent_runs") == 1
     assert [r["text"] for r in ctx.db.query("SELECT text FROM project_memory")] == ["use sqlite"]
+    assert [(p["status"], p["title"]) for p in client_a.get(f"/api/specifications/{ids['spec_id']}").json()["parts"]] == [("open", "Phase 1"), ("open", "Phase 2")]
 
 
 def test_body_references_to_other_users_objects_are_refused(world) -> None:
@@ -194,6 +200,9 @@ def test_body_references_to_other_users_objects_are_refused(world) -> None:
                       json={"content": "x", "stream": False, "attachment_ids": [ids["file_id"]]}),
         client_b.post("/api/workflow-runs", json={"workflow_id": "wf_any", "project_id": ids["project_id"]}),
         client_b.post("/api/tasks", json={"objective": "x", "project_id": ids["project_id"]}),
+        client_b.post(f"/api/projects/{bob_pid}/agent/runs", json={"request": "x", "part_id": ids["part_id"], "roles": {"default": {"provider_id": "simulated"}}}),
+        client_b.get("/api/activity", params={"project_id": ids["project_id"]}),
+        client_b.get("/api/specifications", params={"project_id": ids["project_id"]}),
         client_b.post(f"/api/projects/{bob_pid}/patches/from-message/{ids['message_id']}"),
     ]
     for r in checks:
