@@ -5,12 +5,19 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import re
 import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 Context = Callable[[argparse.Namespace], Any]
+_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
+
+def _say(text: str) -> None:
+    """A report can come from somebody else, and a terminal obeys control characters."""
+    print(_CONTROL.sub("", text))
 
 
 def add(sub: Any, ctx: Context) -> None:
@@ -126,6 +133,8 @@ def run(args: argparse.Namespace, ctx: Context) -> int:
         except KeyboardInterrupt:
             print("\nStopped. It is kept as paused and can go on under Evaluation", file=sys.stderr)
             return 1
+        if e["closed"]:
+            print("This set is held out: the questions and answers are not in the report. They can be read on the page, which remembers it")
         print(f"\n{e['id']}: {e['status']}{'. ' + e['reason'] if e['reason'] else ''}")
         _numbers(e["summary"] or {})
         if args.report:
@@ -151,7 +160,7 @@ def show(args: argparse.Namespace, ctx: Context) -> int:
         for e in c.evaluations.list(_user(c, args.user)):
             s = e["summary"] or {}
             score = f"{s.get('passed')} of {s.get('answers')} passed" if e["kind"] == "app" else f"{100 * s['handled_well']['rate']:.0f} % handled well" if (s.get("handled_well") or {}).get("n") else ""
-            print(f"{e['id']}  {e['status']:10} {e['evidence']:10} {e['progress']['done']}/{e['progress']['total']}  {e['title']}  {score}")
+            _say(f"{e['id']}  {e['status']:10} {e['evidence']:10} {e['progress']['done']}/{e['progress']['total']}  {e['title']}  {score}")
     return 0
 
 
@@ -159,11 +168,14 @@ def _file(name: str) -> dict[str, Any] | None:
     p = Path(name)
     if not p.is_file():
         return None
-    r: dict[str, Any] = json.loads(p.read_text(encoding="utf-8"))
-    if "scenarios" in r:  # from ``airag eval app``
-        r |= {"evidence": "app", "items": [{"case_id": s["id"], "repetition": 1, "status": "done", "outcome": s["outcome"], "result": {"fingerprint": s["fingerprint"]}} for s in r["scenarios"]]}
-    if r.get("kind") not in ("app", "quality") or "items" not in r:
-        raise SystemExit(f"error: {name} is not a report of an evaluation")
+    try:
+        r: dict[str, Any] = json.loads(p.read_text(encoding="utf-8"))
+        if "scenarios" in r:  # from ``airag eval app``
+            r |= {"evidence": "app", "items": [{"case_id": s["id"], "repetition": 1, "status": "done", "outcome": s["outcome"], "result": {"fingerprint": s["fingerprint"]}} for s in r["scenarios"]]}
+        if r["kind"] not in ("app", "quality") or not all(isinstance(i["case_id"], str) and isinstance(i["result"], dict) and i["status"] and i["repetition"] for i in r["items"]):
+            raise ValueError
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as exc:
+        raise SystemExit(f"error: {name} is not a report of an evaluation") from exc
     return r
 
 
@@ -180,17 +192,23 @@ def compare(args: argparse.Namespace, ctx: Context) -> int:
             except EvaluationError as exc:
                 print(f"error: {exc.message}", file=sys.stderr)
                 return 2
-    d = measures.compare(a, b)
+    try:
+        d = measures.compare(a, b)
+    except (KeyError, TypeError, AttributeError, ValueError):
+        print("error: one of the reports is damaged, or was written by another version", file=sys.stderr)
+        return 2
     for n in d["notes"]:
-        print(f"* {n}")
+        _say(f"* {n}")
     for k, v in (d.get("numbers") or {}).items():
         word = "the same" if v["good"] is None else "better" if v["good"] else "WORSE"
         print(f"  {k.replace('_', ' '):20} {100 * v['a']['rate']:5.1f} %  ->  {100 * v['b']['rate']:5.1f} %  {word}")
     for title, key in (("worse", "worse"), ("better", "better"), ("observed differently", "observed_differently")):
         if d.get(key):
-            print(f"{title}: {', '.join(d[key])}")
+            _say(f"{title}: {', '.join(d[key])}")
+    if d.get("missing"):
+        _say(f"no result in the second: {', '.join(d['missing'])}")
     for k, (x, y) in (d.get("settings") or {}).items():
-        print(f"  setting {k}: {x} -> {y}")
-    if d["comparable"] and not d.get("worse"):
-        print("Nothing got worse.")
-    return 0 if d["comparable"] and not d.get("worse") else 1
+        _say(f"  setting {k}: {x} -> {y}")
+    good = d["comparable"] and not d.get("worse") and not d.get("missing")
+    print("Nothing got worse." if good else "Something got worse." if d.get("worse") else "Nobody can say from this whether something got worse.")
+    return 0 if good else 1

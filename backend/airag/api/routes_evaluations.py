@@ -144,6 +144,15 @@ def finish(evaluation_id: str, request: Request, user: User = Depends(admin_user
         raise _fail(exc) from exc
 
 
+@router.post("/{evaluation_id}/answers")
+def read_answers(evaluation_id: str, request: Request, user: User = Depends(admin_user)) -> dict[str, Any]:
+    """Open the single answers of a held-out set. It is remembered that this set was read."""
+    try:
+        return dict(_service(request).read_answers(user.id, evaluation_id))
+    except EvaluationError as exc:
+        raise _fail(exc) from exc
+
+
 @router.get("/{evaluation_id}/code")
 def code(evaluation_id: str, request: Request, user: User = Depends(admin_user)) -> dict[str, Any]:
     """What the model wrote and what would run, for reading before the approval."""

@@ -286,7 +286,7 @@ def _env_overrides(obj: Any, env: dict[str, str], prefix: str) -> None:
 def unknown_variables(env: dict[str, str] | None = None) -> list[str]:
     """``AIRAG_*`` variables that no setting reads, with the most similar name: a misspelt setting is ignored silently otherwise."""
     env = dict(os.environ) if env is None else env
-    known = {"AIRAG_CONFIG", "AIRAG_STATIC_DIR", "AIRAG_BROKER_HOST", "AIRAG_BROKER_PORT",
+    known = {"AIRAG_CONFIG", "AIRAG_STATIC_DIR", "AIRAG_COMMIT", "AIRAG_BROKER_HOST", "AIRAG_BROKER_PORT",
              "AIRAG_HOST_DATA_DIR", "AIRAG_UI_PORT", "AIRAG_SANDBOX_BACKEND", "AIRAG_UID", "AIRAG_GID", "AIRAG_MEM_LIMIT",
              "AIRAG_CPUS", "AIRAG_IMAGE", "AIRAG_BUILD_CA"}  # from AIRAG_HOST_DATA_DIR on: compose.yaml and airagctl
 

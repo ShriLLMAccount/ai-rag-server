@@ -3,7 +3,7 @@
 const { chromium } = require('playwright');
 const { BASE, OUT = '.', AIRAG_E2E_USER: USER, AIRAG_E2E_PASSWORD: PASSWORD, SLOW, WITH_PROJECT } = process.env;
 const EXPECTED = [/HTTP 401 GET .*\/api\/auth\/me$/, /Failed to load resource: .*(401|409|ERR_INTERNET_DISCONNECTED)/, /HTTP 409 POST .*\/(messages|edit)$/, /ApiError/, /TypeError: (network error|Failed to fetch)/];
-const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAIAAAACUFjqAAAAEklEQVR42mP8z8Dwn4EIwDiqEAB6bAoCq0V8rwAAAABJRU5ErkJggg==', 'base64');
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAIAAAACUFjqAAAAEklEQVR4nGPYEqCBBzGMSmNDADAfdTEaguJOAAAAAElFTkSuQmCC', 'base64');
 (async () => {
   let failures = 0;
   const browser = await chromium.launch({ args: ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1'] });

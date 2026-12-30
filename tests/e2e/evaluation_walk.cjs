@@ -68,6 +68,31 @@ walk([], async ({ page, step, must, sizes, shot, api, BASE }) => {
     must(/Worse than before \(\d+\)/.test(await text()) && /provider id/.test(await text()) && /simulated provider takes part/.test(await text()), await text());
   });
   await sizes('evaluation-compare');
+  await step('the answers to a held-out set stay closed until somebody decides to read them', async () => {
+    const set = async () => {
+      await page.selectOption('form label:has-text("Data set") select', 'bakery-held-out');
+      await page.selectOption('form label:has-text("Provider") select', 'reader');
+      await page.selectOption('form label:has-text("How strictly") select', 'assisted');
+    };
+    await start(set);
+    must(/held out/.test(await text()), 'the preview says what the set is for');
+    await page.click('section[aria-label=Preview] button:has-text("Start")');
+    await done();
+    await page.locator('.eval-item summary').first().click();
+    must(/Not shown: the set is held out/.test(await text()) && !/rye/.test(await text()), 'the questions are closed');
+  });
+  await sizes('evaluation-held-out');
+  await step('reading them is remembered', async () => {
+    await page.click('button:has-text("Read the answers")');
+    await page.click('.modal button:has-text("Read them")');
+    await page.waitForSelector('.eval-item:has-text("rye")');
+    await page.goto(BASE + '/#/evaluation/new');
+    await page.waitForSelector('form');
+    await page.selectOption('form label:has-text("Data set") select', 'bakery-held-out');
+    await page.selectOption('form label:has-text("Provider") select', 'reader');
+    await page.click('button:has-text("Show what would be sent")');
+    await page.waitForSelector('text=It is not unseen any more');
+  });
   await step('code of a model waits until it was read', async () => {
     await start(async () => {
       await page.selectOption('form label:has-text("Data set") select', 'code-development');

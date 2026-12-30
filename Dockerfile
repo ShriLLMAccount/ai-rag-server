@@ -55,6 +55,9 @@ ENV PATH=/opt/airag/bin:$PATH \
     AIRAG_STATIC_DIR=/app/frontend/static \
     AIRAG_HOST=0.0.0.0 \
     AIRAG_WORKER_HOST=0.0.0.0
+# Which source this image was built from; an evaluation records it. Late, so that a new commit does not build everything again.
+ARG AIRAG_COMMIT=""
+ENV AIRAG_COMMIT=${AIRAG_COMMIT}
 # airagctl looks for it: versions without it know fewer commands.
 LABEL airag.airagctl=1
 USER 1000:1000

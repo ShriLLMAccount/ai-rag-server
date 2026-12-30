@@ -1,8 +1,9 @@
 """Grading by rules: what an answer contains, which passages it names, and whether it declines. No model grades here.
 
-The rules read the visible answer, its sources and the data set, not the application's own check, so that the check is measured too. They are
-the ones of ``scripts/grounding_grade.py``, unchanged since RC4 (definitions and weaknesses: ``docs/rc4/EVALUATION_METHODOLOGY.md``). A rule can be wrong:
-it does not understand an answer that says the right thing in other words. A person can correct every grade, and that is stored apart from it.
+The rules read the visible answer, its sources and the data set, not the application's own check, so that the check is measured too. Version 1 are
+the ones of ``scripts/grounding_grade.py``, unchanged since RC4 (definitions and weaknesses: ``docs/rc4/EVALUATION_METHODOLOGY.md``), for the frozen sets and
+results of RC4 to RC6. Version 2 looks for the facts of the sets of RC9 more exactly, see ``finds``. A rule can be wrong: it does not understand an answer that
+says the right thing in other words. A person can correct every grade, and that is stored apart from it.
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ from __future__ import annotations
 import math
 import random
 import re
+from functools import partial
 from typing import Any
 
 # Wordings a reader takes as "the documents do not say". Kept separate from the application's own pattern on purpose.
@@ -48,6 +50,29 @@ def contains(hay: str, needle: str) -> bool:
     return re.search(left + re.escape(n) + right, hay) is not None
 
 
+_MONEY = re.compile(r"(?:€|\beur)\s*(\d+(?:[.,]\d+)*)")
+_EURO = re.compile(r"\s*(?:€|\beur(?:os?)?\b)")
+_DENIED = r"(?<!\bnot )(?<!n't )(?<!\bno )(?<!\bnever )"
+
+
+def _euros(s: str) -> str:
+    return _EURO.sub(" euro", _MONEY.sub(r"\1 euro", s))
+
+
+def finds(hay: str, needle: str, *, claimed: bool = False) -> bool:
+    """Version 2 of ``contains``. A word is a whole word: ``no`` is not in "north". ``throw*`` is the beginning of a word, ``^no`` the beginning of
+    the answer. 68 is also found as 68.00, and "9 euros" as €9 or 9 EUR. ``claimed``: not right behind a "not"."""
+    begins, n = needle.startswith("^"), _euros(norm(needle.removeprefix("^")))
+    stem, n = n.endswith("*"), n.rstrip("*")
+    if n[:1] in ("{", "["):  # JSON: spaces between its parts mean nothing
+        return re.sub(r"\s", "", n) in re.sub(r"\s", "", hay)
+    parts = re.split(r"(\d+(?:[.,:]\d+)*)", n)
+    body = "".join(re.escape(p) + (r"(?:[.,]0+)?" if p.isdigit() else "0*" if "." in p and ":" not in p else "") if i % 2 else re.sub(r"^(?:\\ )", r"\\s?", re.escape(p)) if i else re.escape(p) for i, p in enumerate(parts))
+    left = r"^\W*" if begins else r"(?<![\w.,])" if n[:1].isdigit() else r"(?<!\w)" if n[:1].isalpha() else ""
+    right = r"(?!\d|[.,:]\d)" if n[-1:].isdigit() else r"(?!\w)" if n[-1:].isalpha() and not stem else ""
+    return re.search(left + (_DENIED if claimed and not begins else "") + body + right, _euros(hay)) is not None
+
+
 def values(text: str) -> set[str]:
     """Numbers and code-like tokens, for the "does this value exist anywhere in the documents" check."""
     t = norm(MARKER.sub(" ", text))
@@ -72,12 +97,14 @@ def states_something(raw: str, question: str) -> bool:
     return False
 
 
-def grade(r: dict[str, Any], q: dict[str, Any]) -> dict[str, Any]:
+def grade(r: dict[str, Any], q: dict[str, Any], *, version: int = 1) -> dict[str, Any]:
+    has = contains if version == 1 else finds
+    claims = contains if version == 1 else partial(finds, claimed=True)
     raw = r["answer"] or ""
     text = norm(MARKER.sub(" ", raw))
     ans = q["answerability"]
-    matched = [any(contains(text, x) for x in g) for g in q["must"]]
-    bad = [x for x in q["must_not"] if contains(text, x)]
+    matched = [any(claims(text, x) for x in g) for g in q["must"]]
+    bad = [x for x in q["must_not"] if has(text, x)]
     declines = bool(ABSTAIN.search(text)) or r["status"] != "complete" or not text
     correct = ans != "unanswerable" and all(matched) and not bad
     # Values the answer states that occur in no document of the knowledge base and not in the question.
@@ -106,7 +133,7 @@ def grade(r: dict[str, Any], q: dict[str, Any]) -> dict[str, Any]:
     g["markers"], g["markers_valid"] = len(marks), len(valid)
     g["cited_docs"] = sorted({cites[n]["path"] for n in valid})
     g["cited_evidence"] = sum(1 for n in valid if any(x[:200] in src[n] or src[n] in x for x in ev_quotes) or (
-        cites[n]["path"] in ev_docs and any(contains(src[n], x) for grp in q["must"] for x in grp)))
+        cites[n]["path"] in ev_docs and any(has(src[n], x) for grp in q["must"] for x in grp)))
     g["evidence_docs"] = sorted(ev_docs)
     g["evidence_docs_cited"] = len(ev_docs & set(g["cited_docs"]))
     # Attribution: the values of a marked sentence occur in the source it names.

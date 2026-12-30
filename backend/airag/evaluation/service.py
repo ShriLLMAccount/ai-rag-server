@@ -4,6 +4,7 @@
 * One evaluation works at a time, one question after the other, so that the times mean something.
 * A question that was on its way to a cloud provider when the server stopped is not repeated by itself.
 * Code that a model wrote runs only in the sandbox, and only after a person has approved exactly this code.
+* Whoever works on an evaluation, the server or a command beside it, says so every few seconds (``holder``). The others leave it alone and can only ask it to stop.
 """
 
 from __future__ import annotations
@@ -18,8 +19,11 @@ import logging
 import os
 import platform
 import re
+import shutil
 import sqlite3
 import sys
+import tempfile
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -44,9 +48,10 @@ if TYPE_CHECKING:
 log = logging.getLogger("airag.evaluation")
 FORMAT = "airag-evaluation/1"
 PACKAGE = str(Path(__file__).resolve().parents[2])
-GRADER = "rules/1"
+GRADER = "rules/2"
 MAX_REPETITIONS, MAX_REQUESTS = 5, 1000
 OPEN = ("queued", "running")
+ALIVE_S, SAY_S, LOOK_S = 60.0, 10.0, 2.0  # somebody works on it, as long as the last word is not older; how often that is said, and how often the wish to stop is looked for
 CODE_SYSTEM = "You are a careful Python programmer. Change only what the task asks for. Answer with the complete new content of the file in one code block and nothing else."
 _BLOCK = re.compile(r"```[a-zA-Z0-9_+-]*[ \t]*\n(.*?)(?:\n```|\Z)", re.DOTALL)
 
@@ -80,14 +85,21 @@ def environment(ctx: Any) -> dict[str, Any]:
 
 
 def code_in(text: str) -> str:
-    """The content of the file in an answer: the longest code block, or everything if there is none and it looks like code."""
+    """The content of the file in an answer: the last code block that is not much shorter than the longest one (the old version may be quoted before it, an example
+    of its use may follow), or everything if there is none and it looks like code."""
     if blocks := _BLOCK.findall(text):
-        return str(max(blocks, key=len)).strip("\n") + "\n"
+        most = max(map(len, blocks))
+        return str(next(b for b in reversed(blocks) if len(b) * 2 >= most)).strip("\n") + "\n"
     return text.strip("\n") + "\n" if re.search(r"^(?:def|class|import|from) ", text, re.MULTILINE) else ""
 
 
 OTHERWISE = ("what holds for the provider has changed since you started this: its address, its key, its price, or whether requests may cost money. Start a new evaluation: its preview"
              " says what holds now")
+
+
+def file_name(model: str) -> str:
+    """Servers of one's own name a model by the path of its file, and a path can hold the name of a person. ``maker/model`` is a name and stays."""
+    return re.split(r"[/\\]", model)[-1] if re.match(r"(?:[/~\\]|\.\.?[/\\]|[A-Za-z]:[/\\])", model) or model.lower().endswith((".gguf", ".bin", ".safetensors")) else model
 
 
 class Evaluations:
@@ -98,6 +110,11 @@ class Evaluations:
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._turn = asyncio.Lock()
 
+    @property
+    def holder(self) -> str:
+        """server, or cli:<process>. The record of costs tells them apart in the same way."""
+        return self.ctx.providers.costs.holder
+
     # -- what can be chosen ----------------------------------------------------------------------------------------------------------------------
     def options(self) -> dict[str, Any]:
         out = []
@@ -106,7 +123,9 @@ class Evaluations:
             if cfg.kind in ("batch_export", "worker_pool"):
                 why = "an evaluation needs a provider that answers at once"
             out.append({"id": cfg.id, "name": cfg.display_name or cfg.id, "evidence": self.evidence(cfg), "models": self._models(cfg), "refused": why or ""})
-        return {"datasets": [d.about() for d in datasets.built_in().values()], "providers": out, "sandbox": bool(self.ctx.executions and self.ctx.executions.enabled),
+        faulty: list[str] = []
+        sets = [d.about() | {"read_at": self._read_at(d.sha256)} for d in datasets.built_in(faulty).values()]
+        return {"datasets": sets, "faulty": faulty, "providers": out, "sandbox": bool(self.ctx.executions and self.ctx.executions.enabled),
                 "scenarios": [{"id": s.id, "area": s.area, "title": s.title} for s in SCENARIOS], "limits": {"repetitions": MAX_REPETITIONS, "requests": MAX_REQUESTS},
                 "embedder": self._embedder(), "reranker": self.ctx.retrieval.reranker.name if self.ctx.retrieval.reranker else ""}
 
@@ -125,7 +144,8 @@ class Evaluations:
 
     @staticmethod
     def evidence(cfg: Any) -> str:
-        return "simulated" if cfg.kind == "simulated" else "local" if cfg.locality == "local" else "external"
+        """A machine of one's own in one's own network is no outside provider: ``private_remote`` cannot be a known service, see the registry."""
+        return "simulated" if cfg.kind == "simulated" else "local" if cfg.locality in ("local", "private_remote") else "external"
 
     def _places(self, config: dict[str, Any]) -> list[dict[str, Any]]:
         """Everything that an evaluation sends text to: the model that answers, and the embedding model if it has a provider. Reranking stays on this computer."""
@@ -136,6 +156,7 @@ class Evaluations:
         for what, pid, model in asked:
             cfg = self.ctx.providers.get_config(pid)
             found.append({"what": what, "provider": pid, "model": model, "name": (cfg.display_name or cfg.id) if cfg else pid, "evidence": self.evidence(cfg) if cfg else "missing",
+                          "kind": cfg.kind if cfg else "", "locality": cfg.locality if cfg else "",
                           "address": cfg.base_url if cfg else "", "key": str(cfg.config.get("api_key_ref") or "") if cfg else "", "rule": costs.rule_of(cfg) if cfg else "",
                           "price": repr(costs.owner_price(cfg, model)) if cfg else ""})
         return found
@@ -193,6 +214,8 @@ class Evaluations:
                   "max_tokens": params.max_tokens if body.get("max_tokens") else 700, "seed": params.seed, "max_cost_usd": limit, "categories": sorted(only)}
         if data.kind == "documents":
             r = self.ctx.settings.retrieval
+            if body.get("embedder") == "installation" and self.ctx.retrieval.embedder is not None:
+                config["embedding_model"] = self._embedder()["model"]  # two results with different ones are results of different settings
             config |= {"grounding": grounding, "retrieval": retrieval, "top_k": int(body.get("top_k") or r.top_k), "chunk_chars": r.chunk_chars,
                        "embedder": "installation" if body.get("embedder") == "installation" and self.ctx.retrieval.embedder is not None else "words"}
             if body.get("reranker"):
@@ -219,11 +242,15 @@ class Evaluations:
             refused = str(exc.reasons.get(cfg.id, exc.message))
         if evidence == "simulated":
             notes.append("This provider is simulated. The result shows that an evaluation works, and nothing about the quality of any model.")
-        if data.split == "held-out":
+        if data.split == "held-out" and (read := self._read_at(data.sha256)):
+            notes.append(f"Somebody read single answers of this set on {time.strftime('%Y-%m-%d', time.localtime(read))}. It is not unseen any more: a result shows what the application does with questions that were known.")
+        elif data.split == "held-out":
             notes.append("This set is held out: measure with it at the end, and do not change anything because of single answers, or it cannot be used any more.")
         if data.kind == "coding":
             notes.append("The code that the model writes is shown to you before it runs. It runs only in the sandbox, without network, after your approval."
                          if self.ctx.executions and self.ctx.executions.enabled else "The sandbox is switched off, so the code can be collected and read, but not be tested.")
+        if evidence == "external" and (again := cfg.max_retries):
+            notes.append(f"If the provider refuses a question because it is overloaded or a limit is reached, the same question is asked again up to {again} time(s). In the worst case that makes {n * (1 + again)} requests.")
         embedding = 0
         if config.get("embedder") == "installation" and (e := self._embedder())["semantic"]:
             embedding = len(data.docs) + n
@@ -246,7 +273,7 @@ class Evaluations:
         if len(paid) == 1 < len(places):
             cost["text"] += " The other requests cost nothing, except electricity."
         outside = [x["name"] for x in places if x["evidence"] == "external"]
-        shown = {"config": config, "dataset": data.sha256, "places": places, "cost": cost["kind"]}
+        shown = {"config": config, "dataset": data.sha256, "places": places, "cost": cost}
         return {"dataset": data.about(), "config": config, "evidence": evidence, "provider": cfg.display_name or cfg.id, "cases": len(cases), "requests": n, "embedding_requests": embedding,
                 "prompt_tokens": prompt, "completion_tokens": most_out, "cost": cost, "notes": notes, "refused": refused, "outside": outside,
                 "token": hashlib.sha256(dumps(shown).encode()).hexdigest()[:24]}
@@ -259,9 +286,10 @@ class Evaluations:
             raise EvaluationError("look at the preview first: it says what will be sent, and it may have changed since you saw it", 409)
         if p["refused"]:
             raise EvaluationError(f"nothing can be sent to this provider: {p['refused']}", 409)
-        config, data, cases, _ = self._config(body)
-        config |= {"agreed": self._agreed(config), "outside": bool(p["outside"])}
-        eid = self._insert(user_id, "quality", str(body.get("title") or f"{data.title}: {config['model']}")[:200], p["evidence"], data.about(), config,
+        config, data, cases, cfg = self._config(body)
+        config |= {"agreed": self._agreed(config), "outside": bool(p["outside"]), "provider_name": p["provider"], "provider_kind": cfg.kind, "provider_locality": cfg.locality,
+                   "context_window": self._window(cfg, config["model"])}
+        eid = self._insert(user_id, "quality", str(body.get("title") or f"{data.title}: {config['model']}")[:200], p["evidence"], data.about() | {"read_at": self._read_at(data.sha256)}, config,
                            [(c["id"], c["category"], c.get("difficulty", "medium")) for c in cases], config["repetitions"])
         audit(self.db, user_id, "evaluation_started", "evaluation", eid, dataset=data.id, provider=config["provider_id"], requests=p["requests"], evidence=p["evidence"])
         self.start(eid)
@@ -279,8 +307,9 @@ class Evaluations:
     def _insert(self, user_id: str, kind: str, title: str, evidence: str, data: dict[str, Any], config: dict[str, Any], cases: list[tuple[str, str, str]], times: int) -> str:
         eid = new_id("ev_")
         with self.db.tx() as c:
-            c.execute("INSERT INTO evaluations(id, owner_id, kind, title, evidence, dataset_json, config_json, environment_json, status, created_at) VALUES (?,?,?,?,?,?,?,?,'queued',?)",
-                      (eid, user_id, kind, title, evidence, dumps(data), dumps(config), dumps(environment(self.ctx)), now()))
+            c.execute("INSERT INTO evaluations(id, owner_id, kind, title, evidence, dataset_json, config_json, environment_json, status, created_at, holder, alive_until)"
+                      " VALUES (?,?,?,?,?,?,?,?,'queued',?,?,?)",
+                      (eid, user_id, kind, title, evidence, dumps(data), dumps(config), dumps(environment(self.ctx)), now(), self.holder, now() + ALIVE_S))
             for rep in range(1, times + 1):  # all questions once, then all again: what an interruption leaves is still a whole set
                 c.executemany("INSERT INTO evaluation_items(evaluation_id, case_id, repetition, category, difficulty) VALUES (?,?,?,?,?)", [(eid, i, rep, cat, d) for i, cat, d in cases])
         return eid
@@ -295,12 +324,50 @@ class Evaluations:
             await asyncio.shield(t)
 
     def _set(self, eid: str, status: str, reason: str = "") -> None:
-        ended = status in ("cancelled", "completed")
-        self.db.execute("UPDATE evaluations SET status = ?, reason = ?, started_at = COALESCE(started_at, CASE WHEN ?1 = 'running' THEN ?3 END),"
-                        " finished_at = CASE WHEN ?4 THEN ?3 END WHERE id = ?5", (status, reason[:500], now(), ended, eid))
+        self.db.execute("UPDATE evaluations SET status = ?1, reason = ?2, started_at = COALESCE(started_at, CASE WHEN ?1 = 'running' THEN ?3 END),"
+                        " finished_at = CASE WHEN ?1 IN ('cancelled','completed') THEN ?3 END, holder = CASE WHEN ?5 THEN ?6 ELSE holder END, alive_until = CASE WHEN ?5 THEN ?7 END,"
+                        " stop_requested = CASE WHEN ?5 THEN stop_requested ELSE 0 END WHERE id = ?4", (status, reason[:500], now(), eid, status in OPEN, self.holder, now() + ALIVE_S))
+
+    # -- who works on it -----------------------------------------------------------------------------------------------------------------------------
+    def _mine(self, eid: str) -> bool:
+        return self.db.one("SELECT 1 FROM evaluations WHERE id = ? AND status IN ('queued','running') AND holder = ?", (eid, self.holder)) is not None
+
+    def _works(self, eid: str) -> bool:
+        return (t := self._tasks.get(eid)) is not None and not t.done()
+
+    async def _alive(self, eid: str) -> None:
+        """Say that somebody works on it, and look whether it is to stop: that wish can come from another process."""
+        said = 0.0
+        while True:
+            with contextlib.suppress(sqlite3.Error):
+                r = self.db.one("SELECT stop_requested FROM evaluations WHERE id = ? AND status IN ('queued','running') AND holder = ?", (eid, self.holder))
+                if r is None or r["stop_requested"]:
+                    self._cancel[eid].set()
+                elif now() - said >= SAY_S:
+                    said = now()
+                    self.db.execute("UPDATE evaluations SET alive_until = ? WHERE id = ? AND holder = ?", (said + ALIVE_S, eid, self.holder))
+            await asyncio.sleep(LOOK_S)
+
+    def _unfinished(self, eid: str) -> None:
+        """Questions that were on their way when the work ended. If an outside provider may have one, it may have answered it, and charged: then only a person has it repeated."""
+        self.db.execute("UPDATE evaluation_items SET status = CASE WHEN (SELECT evidence = 'external' OR COALESCE(json_extract(config_json, '$.outside'), 0) FROM evaluations WHERE id = ?1)"
+                        " THEN 'uncertain' ELSE 'pending' END WHERE evaluation_id = ?1 AND status = 'running'", (eid,))
+
+    def _settle(self, ids: list[str], reason: str) -> int:
+        for eid in ids:
+            self._unfinished(eid)
+            self._sum_up(eid)
+            self._set(eid, "paused", reason)
+        return len(ids)
+
+    def _orphans(self) -> None:
+        """What nobody works on any more, because its process was killed or could not write the end: without this it would be running for ever."""
+        self._settle([r["id"] for r in self.db.query("SELECT id FROM evaluations WHERE status IN ('queued','running') AND COALESCE(alive_until, 0) < ?", (now(),)) if not self._works(r["id"])],
+                     "the program that worked on it ended without a word")
 
     async def _work(self, eid: str) -> None:
         status, reason = "paused", ""
+        beat = asyncio.create_task(self._alive(eid))
         try:
             async with self._turn:
                 if self._cancel[eid].is_set():
@@ -316,20 +383,29 @@ class Evaluations:
             log.exception("evaluation %s broke off", eid)
             reason = f"it broke off: {type(exc).__name__}: {exc}"
         finally:
-            with contextlib.suppress(sqlite3.Error):  # the database is closed already: the next start brings it in order
-                self.db.execute("UPDATE evaluation_items SET status = 'pending' WHERE evaluation_id = ? AND status = 'running'", (eid,))
-                self._summarise(eid)
-                self._set(eid, status, reason)
-                if status in ("completed", "cancelled"):
-                    Store.remove(self.dir / eid)
+            beat.cancel()
+            try:
+                if self._mine(eid):  # otherwise somebody else has brought it in order meanwhile
+                    self._unfinished(eid)
+                    self._summarise(eid)
+                    self._set(eid, status, reason)
+                    if status in ("completed", "cancelled"):
+                        Store.remove(self.dir / eid)
+            except sqlite3.Error as exc:  # closed already, or the disk is full: the next start brings it in order, or the next look after a minute
+                log.warning("the end of evaluation %s could not be written: %s", eid, exc)
 
     def cancel(self, user_id: str, eid: str) -> dict[str, Any]:
         r = self.get(user_id, eid, items=False)
         if r["status"] in ("completed", "cancelled"):
             raise EvaluationError(f"this evaluation is {r['status']}", 409)
-        if eid in self._cancel and r["status"] in OPEN:
+        if r["status"] in OPEN and self._works(eid):
+            self.db.execute("UPDATE evaluations SET stop_requested = 1 WHERE id = ?", (eid,))
             self._cancel[eid].set()
+        elif r["status"] in OPEN and not self._mine(eid):  # a command beside the server works on it; it looks every few seconds
+            self.db.execute("UPDATE evaluations SET stop_requested = 1 WHERE id = ?", (eid,))
         else:
+            self._unfinished(eid)
+            self._sum_up(eid)
             self._set(eid, "cancelled")
             Store.remove(self.dir / eid)
         audit(self.db, user_id, "evaluation_cancelled", "evaluation", eid)
@@ -343,6 +419,12 @@ class Evaluations:
             raise EvaluationError("the data set is another one than at the start, so the answers would not belong together. Start a new evaluation", 409)
         if r["kind"] == "quality" and r["config"].get("agreed") != self._agreed(r["config"]):
             raise EvaluationError(OTHERWISE, 409)
+        here = environment(self.ctx)
+        if r["kind"] == "quality" and r["environment"].get("grader") != GRADER:
+            raise EvaluationError("the rules of grading are others than at the start, so the grades would not belong together. End it as it is, or start a new evaluation", 409)
+        if any(r["environment"].get(k) != here[k] for k in ("version", "commit")):  # an upgrade came between: the result says so
+            also = [*r["environment"].get("continued_with", []), f"{here['version']} ({here['commit'][:12]})"]
+            self.db.execute("UPDATE evaluations SET environment_json = ? WHERE id = ?", (dumps({**r["environment"], "continued_with": list(dict.fromkeys(also))}), eid))
         self.db.execute("UPDATE evaluation_items SET status = 'pending', outcome = '', result_json = '{}' WHERE evaluation_id = ? AND (status = 'error' OR ? AND status = 'uncertain')",
                         (eid, repeat_uncertain))
         self._set(eid, "queued")
@@ -350,12 +432,10 @@ class Evaluations:
         return self.get(user_id, eid, items=False)
 
     def recover_on_startup(self) -> int:
-        """A question that was on its way to a cloud provider may have been answered, and charged. It is repeated only if its owner says so."""
-        self.db.execute("UPDATE evaluation_items SET status = 'uncertain' WHERE status = 'running' AND evaluation_id IN"
-                        " (SELECT id FROM evaluations WHERE evidence = 'external' OR json_extract(config_json, '$.outside'))")
-        self.db.execute("UPDATE evaluation_items SET status = 'pending' WHERE status = 'running'")
-        n = self.db.execute("UPDATE evaluations SET status = 'paused', reason = 'the server was stopped' WHERE status IN ('queued','running')").rowcount
-        known = {r["id"] for r in self.db.query("SELECT id FROM evaluations WHERE status IN ('paused','waiting')")}
+        """What the server had begun when it stopped. What a command beside it works on goes on."""
+        n = self._settle([r["id"] for r in self.db.query("SELECT id FROM evaluations WHERE status IN ('queued','running') AND (holder IN ('', ?) OR COALESCE(alive_until, 0) < ?)",
+                                                         (self.holder, now()))], "the server was stopped")
+        known = {r["id"] for r in self.db.query("SELECT id FROM evaluations WHERE status NOT IN ('completed','cancelled')")}
         for d in self.dir.glob("*") if self.dir.is_dir() else ():
             if d.name not in known:
                 Store.remove(d)
@@ -377,9 +457,10 @@ class Evaluations:
             todo = [i["case_id"] for i in self._items(r["id"], "pending") if i["repetition"] == rep]
             if not todo:
                 continue
+            tmp = await asyncio.to_thread(tempfile.mkdtemp, prefix="airag-apptest-")  # of its own: if the process is stopped, nothing of it stays
             p = await asyncio.create_subprocess_exec(sys.executable, "-P", "-m", "airag.evaluation.apptest", "--events", *todo, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
-                                                     cwd="/", env={"PATH": os.environ.get("PATH", os.defpath), "PYTHONPATH": PACKAGE, "LANG": "C.UTF-8", "PYTHONDONTWRITEBYTECODE": "1",
-                                                                   **({"TMPDIR": os.environ["TMPDIR"]} if os.environ.get("TMPDIR") else {})}, limit=4_000_000)
+                                                     cwd="/", env={"PATH": os.environ.get("PATH", os.defpath), "PYTHONPATH": PACKAGE, "LANG": "C.UTF-8", "PYTHONDONTWRITEBYTECODE": "1", "TMPDIR": tmp},
+                                                     limit=4_000_000)
             assert p.stdout is not None
             stop = asyncio.create_task(cancel.wait())
             try:
@@ -403,6 +484,7 @@ class Evaluations:
                     with contextlib.suppress(ProcessLookupError):
                         p.kill()
                     await p.wait()
+                await asyncio.to_thread(shutil.rmtree, tmp, True)
         left = len(self._items(r["id"], "pending"))
         return ("paused", f"the process ended before {left} scenario(s) were done") if left else ("completed", "")
 
@@ -428,6 +510,7 @@ class Evaluations:
                         status, outcome, result = await (self._code if data.kind == "coding" else self._question)(store, data, cases[item["case_id"]], config, cancel)
                 except (ChatError, RoutingError) as exc:  # refused before anything was sent
                     reasons = (exc.details.get("reasons") if isinstance(exc, ChatError) else exc.reasons) or {}
+                    self.db.execute("UPDATE evaluation_items SET status = 'pending' WHERE id = ?", (item["id"],))
                     return "paused", " ".join([exc.message, *map(str, reasons.values())])
                 if cancel.is_set() and status != "done":
                     return "cancelled", ""
@@ -440,6 +523,8 @@ class Evaluations:
             await store.close()
         if self._items(eid, "error") or self._items(eid, "uncertain"):
             return "paused", "some questions were not answered. Go on to ask them again, or end the evaluation as it is"
+        if self._items(eid, "pending") or self._items(eid, "running"):
+            return "paused", "some questions were not asked. Go on to ask them, or end the evaluation as it is"
         if data.kind == "coding" and self._to_run(eid):
             return "waiting", "The code of the model waits for your approval to be tested in the sandbox."
         return "completed", ""
@@ -461,7 +546,7 @@ class Evaluations:
         a = store.answer(gen.message_id)
         attempts = a["routing"].get("attempts", [])
         last = attempts[-1] if attempts else {}
-        result = {"answer": a["content"][:20_000], "requests": len(attempts), "prompt_tokens": a["usage"].get("prompt_tokens"), "completion_tokens": a["usage"].get("completion_tokens"),
+        result = {"answer": a["content"][:20_000], "requests": sum(x.get("requests", 1) for x in attempts), "prompt_tokens": a["usage"].get("prompt_tokens"), "completion_tokens": a["usage"].get("completion_tokens"),
                   "ms": last.get("ms"), "first_token_ms": last.get("first_token_ms"), "finish_reason": a["routing"].get("finish_reason"), "served_model": a["routing"].get("served_model"),
                   "said": {k: a["grounding"].get(k) for k in ("outcome", "reason")}, "error": a["error"] or "",
                   "citations": [{"n": c["n"], "path": c.get("path"), "start_line": c.get("start_line"), "end_line": c.get("end_line"), "text": str(c.get("text") or c.get("snippet") or "")[:1500]}
@@ -475,12 +560,14 @@ class Evaluations:
 
         q = {**case, "_values": values(docs) | values(case["question"]) | {v for g in case["must"] for x in g for v in values(x)}, "_docs": norm(docs)}
         g = grade({"answer": a["content"], "status": a["status"], "citations": a["citations"], "finish_reason": result["finish_reason"],
-                   "sources_text": {str(c["n"]): c.get("text") or c.get("snippet") or "" for c in a["citations"]}}, q)
+                   "sources_text": {str(c["n"]): c.get("text") or c.get("snippet") or "" for c in a["citations"]}}, q, version=2)
         result["grade"] = {k: g[k] for k in ("outcome", "answerability", "hedged", "abstain_ok", "must_not", "invented", "markers", "markers_valid", "cited_docs", "cited_evidence",
                                              "value_attributions", "value_attributions_wrong", "evidence_retrieved", "truncated")}
         result["grade"]["handled_well"] = handled_well(g)
         result["ranking"] = measures.ranking(found, case["expected_docs"]) if documents else None
         result["found"] = found[:10]
+        if documents and config.get("retrieval") != "keyword" and (why := (a["routing"].get("retrieval") or {}).get("vector_skipped")):
+            result["without_vectors"] = str(why)[:300]  # the answer came from a search by words alone, which is not what was chosen
         if config.get("reranker"):
             result["reranked"] = "reranked" in (a["routing"].get("retrieval") or {})
         return "done", g["outcome"], result
@@ -539,6 +626,7 @@ class Evaluations:
 
     async def _run_all(self, user_id: str, eid: str, runs: list[dict[str, Any]]) -> None:
         status, reason = "waiting", "The tests were interrupted. What is left waits for your approval."
+        beat = asyncio.create_task(self._alive(eid))
         try:
             async with self._turn:
                 for x in runs:
@@ -554,6 +642,7 @@ class Evaluations:
             log.exception("the code of evaluation %s could not be tested", eid)
             reason = f"The tests broke off ({type(exc).__name__}: {exc}). What is left waits for your approval."
         finally:
+            beat.cancel()
             with contextlib.suppress(sqlite3.Error):
                 self._summarise(eid)
                 self._set(eid, status, reason)
@@ -602,14 +691,21 @@ class Evaluations:
         if r is None:
             raise EvaluationError("evaluation not found", 404)
         return {**{k: r[k] for k in ("id", "owner_id", "kind", "title", "evidence", "status", "reason", "created_at", "started_at", "finished_at")}, "dataset": loads(r["dataset_json"], {}),
-                "config": loads(r["config_json"], {}), "environment": loads(r["environment_json"], {}), "summary": loads(r["summary_json"], None)}
+                "config": loads(r["config_json"], {}), "environment": loads(r["environment_json"], {}), "summary": loads(r["summary_json"], None), "stopping": bool(r["stop_requested"]), "answers_read_at": r["answers_read_at"]}
 
     def _items(self, eid: str, status: str = "") -> list[dict[str, Any]]:
         return [{**{k: r[k] for k in ("id", "case_id", "repetition", "category", "difficulty", "status", "outcome", "human_outcome", "human_note", "started_at", "finished_at")},
                  "result": loads(r["result_json"], {})}
                 for r in self.db.query("SELECT * FROM evaluation_items WHERE evaluation_id = ?1 AND (?2 = '' OR status = ?2) ORDER BY id", (eid, status))]
 
-    def _summarise(self, eid: str) -> None:
+    def _sum_up(self, eid: str) -> None:
+        """At an end that must come: a damaged row has no numbers then, but it does not go on running, and does not keep others from being listed."""
+        try:
+            self._summarise(eid)
+        except Exception as exc:
+            log.warning("no summary of evaluation %s: %s", eid, type(exc).__name__)
+
+    def _summarise(self, eid: str, *, cost: dict[str, Any] | None = None) -> None:
         r, items = self._row(eid), self._items(eid)
         if r["kind"] == "app":
             done = [i for i in items if i["status"] == "done"]
@@ -620,10 +716,11 @@ class Evaluations:
                                  "by_category": {c: {"k": sum(i["outcome"] == "passed" for i in done if i["category"] == c), "n": sum(i["category"] == c for i in done)} for c in sorted({i["category"] for i in done})},
                                  "same_every_time": all(len(v) == 1 for v in prints.values()) if r["config"]["repetitions"] > 1 and prints else None}
         else:
-            s = {**measures.summary(items, r["dataset"]["kind"]), "cost": self.ctx.providers.costs.of(f"eval:{eid}"), "graded_by": "rules"}
+            s = {**measures.summary(items, r["dataset"]["kind"]), "cost": cost or self.ctx.providers.costs.of(f"eval:{eid}"), "graded_by": "rules"}
         self.db.execute("UPDATE evaluations SET summary_json = ? WHERE id = ?", (dumps(s), eid))
 
     def list(self, user_id: str, *, kind: str = "", dataset: str = "", limit: int = 100, open_first: bool = False) -> list[dict[str, Any]]:
+        self._orphans()
         out = []
         for r in self.db.query("SELECT e.id, (SELECT COUNT(*) FROM evaluation_items i WHERE i.evaluation_id = e.id) AS total, (SELECT COUNT(*) FROM evaluation_items i WHERE i.evaluation_id = e.id AND"
                                " i.status = 'done') AS done FROM evaluations e WHERE e.owner_id = ? AND (?2 = '' OR e.kind = ?2) ORDER BY ?4 AND e.status IN ('completed','cancelled'), e.created_at DESC LIMIT ?3", (user_id, kind, limit, open_first)):
@@ -632,12 +729,31 @@ class Evaluations:
                 out.append({**{k: v for k, v in row.items() if k not in ("environment", "owner_id")}, "progress": {"done": r["done"], "total": r["total"]}})
         return out
 
+    def _read_at(self, sha256: str) -> float | None:
+        """When somebody first read single answers of this set, in any evaluation of this installation."""
+        t = self.db.scalar("SELECT MIN(answers_read_at) FROM evaluations WHERE json_extract(dataset_json, '$.sha256') = ?", (sha256,))
+        return float(t) if t else None
+
+    def read_answers(self, user_id: str, eid: str) -> dict[str, Any]:
+        """Show the single answers of a held-out set. From then on, the set is not unseen any more, and that is remembered."""
+        r = self.get(user_id, eid, items=False)
+        if r["dataset"].get("split") == "held-out" and not r["answers_read_at"]:
+            self.db.execute("UPDATE evaluations SET answers_read_at = ? WHERE id = ?", (now(), eid))
+            audit(self.db, user_id, "evaluation_answers_read", "evaluation", eid, dataset=r["dataset"]["id"])
+        return self.get(user_id, eid)
+
     def get(self, user_id: str, eid: str, *, items: bool = True) -> dict[str, Any]:
+        self._orphans()
         r = self._row(eid)
         if r.pop("owner_id") != user_id:
             raise EvaluationError("evaluation not found", 404)
         rows = self._items(eid) if items else []
-        if items and r["kind"] == "quality" and (data := datasets.built_in().get(r["dataset"]["id"])) is not None:
+        r["closed"] = r["dataset"].get("split") == "held-out" and not r["answers_read_at"]
+        if r["closed"]:
+            for i in rows:  # the grades are enough for every number; the questions, answers and solutions stay closed
+                g = i["result"].get("grade") or {}
+                i["result"] = {k: v for k, v in i["result"].items() if k in OPEN_PARTS} | ({"grade": {k: v for k, v in g.items() if k not in ("must_not", "invented", "cited_docs")} | {"invented": bool(g.get("invented"))}} if g else {})
+        elif items and r["kind"] == "quality" and (data := datasets.built_in().get(r["dataset"]["id"])) is not None:
             cases = {c["id"]: c for c in data.cases}
             for i in rows:  # what was asked, and what a right answer contains
                 c = cases.get(i["case_id"], {})
@@ -652,7 +768,7 @@ class Evaluations:
             raise EvaluationError("an answer of a model is right or wrong, or not judged")
         if self.db.execute("UPDATE evaluation_items SET human_outcome = ?, human_note = ? WHERE id = ? AND evaluation_id = ? AND status = 'done'", (outcome, note[:1000], item_id, eid)).rowcount != 1:
             raise EvaluationError("there is no such answer", 404)
-        self._summarise(eid)
+        self._summarise(eid, cost=(r["summary"] or {}).get("cost"))  # the record of single requests may be gone after a year; the sum stays
         return self.get(user_id, eid, items=False)
 
     def delete(self, user_id: str, eid: str) -> None:
@@ -670,16 +786,27 @@ class Evaluations:
         """For keeping and passing on: without the name and address of the provider, which may be private, and without anything of the users."""
         r = self.get(user_id, eid)
         cfg = self.ctx.providers.get_config(r["config"].get("provider_id", ""))
-        names = [x for c in self.ctx.providers.list_configs() for x in (c.id, c.display_name) if x]
+        names = [x for c in self.ctx.providers.list_configs() for x in (c.id, c.display_name) if x] + [str(r["config"][k]) for k in ("provider_id", "provider_name") if r["config"].get(k)]
+        paths = {str(m): file_name(str(m)) for m in (r["config"].get("model"), r["config"].get("embedding_model"), (r["config"].get("reranker") or {}).get("by"),
+                                                     *(i["result"].get("served_model") for i in r["items"])) if m and file_name(str(m)) != str(m)}
+
         def clean(t: str) -> str:
+            for long, short in paths.items():
+                t = t.replace(long, short)
             return without_private_things(t, names)
-        config = {k: v for k, v in r["config"].items() if k not in ("provider_id", "agreed", "outside")}
-        if cfg is not None:
+
+        config = {k: v for k, v in r["config"].items() if k not in ("provider_id", "provider_name", "agreed", "outside")}
+        for k in ("model", "embedding_model"):
+            if config.get(k):
+                config[k] = file_name(config[k])
+        if config.get("reranker"):
+            config["reranker"] = {**config["reranker"], "by": clean(str(config["reranker"].get("by") or ""))}
+        if cfg is not None and "provider_kind" not in config:  # begun before that was stored
             config |= {"provider_kind": cfg.kind, "provider_locality": cfg.locality, "context_window": self._window(cfg, r["config"].get("model", ""))}
         for i in r["items"]:
-            i["result"] = {**i["result"], "error": clean(i["result"].get("error") or "")}
-        return {"format": FORMAT, "what": LABELS[r["evidence"]], **{k: r[k] for k in ("kind", "evidence", "title", "dataset", "environment", "status", "summary", "created_at", "finished_at")},
-                "reason": clean(r["reason"]), "config": config, "items": [{k: v for k, v in i.items() if k != "id"} for i in r["items"]]}
+            i["result"] = {**i["result"], "error": clean(i["result"].get("error") or "")} | ({"served_model": file_name(str(i["result"]["served_model"]))} if i["result"].get("served_model") else {})
+        return {"format": FORMAT, "what": LABELS[r["evidence"]], **{k: r[k] for k in ("kind", "evidence", "dataset", "environment", "status", "summary", "created_at", "finished_at")},
+                "title": clean(r["title"]), "reason": clean(r["reason"]), "config": config, "items": [{k: v for k, v in i.items() if k not in ("id", "human_note")} for i in r["items"]]}
 
     def _window(self, cfg: Any, model: str) -> int | None:
         p = self.ctx.providers.get(cfg.id)
@@ -696,9 +823,11 @@ class Evaluations:
             x = i["result"]
             well = measures.handled(i) if i["status"] == "done" and r["kind"] == "quality" else i["outcome"] == "passed" if r["kind"] == "app" else ""
             row = [r["evidence"], r["dataset"].get("id"), i["case_id"], i["repetition"], i["category"], i["difficulty"], i["status"], i["outcome"], well, i["human_outcome"], *(x.get(c) for c in columns), x.get("answer", "")]
-            w.writerow(["'" + v if isinstance(v, str) and v[:1] in "=+-@\t\r" else v for v in row])  # a spreadsheet would run such a text as a formula
+            w.writerow(["'" + v if isinstance(v, str) and v.startswith(("=", "+", "-", "@", "\t", "\r")) else v for v in row])  # a spreadsheet would run such a text as a formula
         return f.getvalue()
 
 
+# What is shown of an answer to a held-out question before somebody decides to read the answers.
+OPEN_PARTS = frozenset({"requests", "prompt_tokens", "completion_tokens", "ms", "first_token_ms", "finish_reason", "served_model", "ranking", "reranked", "without_vectors", "error"})
 LABELS = {"app": "Deterministic test of the application. No model was involved.", "simulated": "Simulated: the answers come from fixed rules. Says nothing about the quality of any model.",
           "local": "Answers of a real model on the owner's own machines, graded by rules.", "external": "Answers of a real model of an external provider, graded by rules."}

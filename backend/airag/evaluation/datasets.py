@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+log = logging.getLogger("airag.evaluation")
 BUILT_IN = Path(__file__).with_name("data")
 FORMAT = "airag-dataset/1"
 SPLITS = ("development", "validation", "held-out")
@@ -95,5 +97,17 @@ def check(d: dict[str, Any], s: Dataset) -> list[str]:
     return out
 
 
-def built_in() -> dict[str, Dataset]:
-    return {s.id: s for s in (load(p) for p in sorted(BUILT_IN.iterdir()) if p.is_dir())}
+def built_in(faulty: list[str] | None = None) -> dict[str, Dataset]:
+    """A set with a mistake is left out and named in ``faulty``: it must not take the others and the earlier results with it."""
+    out = {}
+    for p in sorted(BUILT_IN.iterdir()):
+        if p.is_dir():
+            try:
+                s = load(p)
+            except DatasetError as exc:
+                log.error("data set left out: %s", exc)
+                if faulty is not None:
+                    faulty.append(str(exc))
+            else:
+                out[s.id] = s
+    return out

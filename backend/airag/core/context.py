@@ -18,7 +18,7 @@ from ..db import Database
 from ..db.migrate import migrate
 from ..ops import datadir, restored
 from ..providers.base import ProviderConfig
-from ..providers.registry import ProviderRegistry
+from ..providers.registry import ProviderRegistry, not_as_stored
 from ..providers.worker_pool import WorkerPoolProvider
 from ..retrieval import reranking
 from ..retrieval.service import RetrievalService
@@ -96,6 +96,8 @@ class AppContext:
         if self.research is not None:
             self.research.recover_on_startup()
         restored.hold(self.db)  # after a restore nothing continues without a person
+        for pid, why in not_as_stored(self.db.conn).items():  # after an upgrade, for example, until somebody decides
+            log.warning("provider %s: %s", pid, why)
         await self.end_work_of_disabled()
         if background:
             self._watch = asyncio.get_running_loop().create_task(self._accounts())

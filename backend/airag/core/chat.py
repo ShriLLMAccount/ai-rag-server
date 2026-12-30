@@ -153,6 +153,7 @@ class _Draft:
         self.gen, self.hidden = gen, hidden
         self._text = ""
         self._reported = 0.0
+        self.again = 0  # requests after the first one
         self._first: float | None = None
 
     @property
@@ -786,10 +787,11 @@ class ChatService:
                     if smaller.info["estimated_tokens"] >= prompt.info["estimated_tokens"]:
                         raise  # there is nothing that could be left out: it would be the same request again
                     attempt["context_retry"], prompt = True, smaller
+                    draft.again += 1
                     await gen.emit({"type": "citations", "citations": _stored(prompt.citations)})
                     await self._generate(gen, turn, cand, prompt, draft)
             except ProviderError as exc:
-                attempt.update({"ok": False, "error": exc.to_dict()})
+                attempt.update({"ok": False, "error": exc.to_dict(), "requests": draft.again + 1})
                 turn.routing["attempts"].append(attempt)
                 if not isinstance(exc, Withdrawn):  # that says nothing about the provider
                     self.providers.record_result(cand.provider.id, False, error=exc, model=cand.model, usage=turn.usage,
@@ -805,7 +807,7 @@ class ChatService:
                     turn.routing["not_asked"] = [c.provider.id for c in turn.candidates[idx + 1:]]
                     return "error", f"{error} {UNCERTAIN}"
                 continue
-            attempt |= {"ok": True, "ms": round((time.monotonic() - t0) * 1000), "first_token_ms": draft.first_ms(t0)}
+            attempt |= {"ok": True, "requests": draft.again + 1, "ms": round((time.monotonic() - t0) * 1000), "first_token_ms": draft.first_ms(t0)}
             turn.routing["attempts"].append(attempt)
             self.providers.record_result(cand.provider.id, True, latency_ms=(time.monotonic() - t0) * 1000,
                                          usage=turn.usage, model=cand.model)
@@ -888,6 +890,7 @@ class ChatService:
                         # The server does not know structured output. The prompt asks for the same form in words.
                         cand.provider.schema_refused.add(cand.model)
                         req = replace(req, response_schema=None)
+                        draft.again += 1
                         continue
                     if not exc.retryable or exc.started_output or draft.text or gen.cancel.is_set():
                         raise
@@ -902,6 +905,7 @@ class ChatService:
                         exc.message += f" (provider asked to wait {exc.retry_after_s:.0f}s; not retried)"
                         raise
                     retries -= 1
+                    draft.again += 1
                     with contextlib.suppress(TimeoutError):
                         await wait_for(gen.cancel.wait(), timeout=delay)
                     if gen.cancel.is_set():

@@ -90,6 +90,9 @@ Admin → *Costs and connections*, `airag connections own_network`, or `AIRAG_CO
 | Job files that you carry to a notebook yourself, and their results | goes on | goes on |
 | Telemetry, update checks | do not exist, in no mode | do not exist |
 
+A restore of an older backup does not switch offline mode off, and the requests since that backup still count in the budgets ([backup and recovery](../rc7/BACKUP_AND_RECOVERY.md)).
+The page of the index and the choice of the embedding model say so when offline mode, a missing decision about costs or a stopped account keeps questions from the embedding model: then only words are searched.
+
 The switch is about the application. It is no firewall: the operating system, Docker and your browser are not affected. *Own network* means a provider that you have declared as another computer of yours (`private_remote`). Well-known services cannot be declared like that, and in offline mode AIRAG looks up the address before every request and refuses a public one.
 
 ## Settings

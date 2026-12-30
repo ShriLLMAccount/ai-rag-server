@@ -286,13 +286,15 @@ def test_tasks_walkthrough(tmp_path: Path) -> None:
 
 def test_evaluation_walkthrough(tmp_path: Path) -> None:
     """What the "models" say is computed from the data sets. The tests of the invented code really run."""
+    from airag.evaluation import datasets
     from fixtures.agent_harness import LocalRunner
     from fixtures.scripted_provider import install
     from integration.test_rc9_evaluation import programmer, reader
 
+    known = [c["question"] for c in datasets.built_in()["harbour-development"].cases]
     ctx = build_context(make_settings(tmp_path))
     ctx.auth.create_user("admin", TEST_PASSWORD, is_admin=True)
-    install(ctx, "reader", [reader])
+    install(ctx, "reader", [lambda req: reader(req) if any(q in req.messages[-1]["content"] for q in known) else "The documents do not say this."])
     install(ctx, "guesser", ["The answer is 12,345."])
     install(ctx, "programmer", [programmer({"cod-01", "cod-02", "cod-04"})])
     ctx.executions.backend = LocalRunner(ctx.settings.workspaces_dir)

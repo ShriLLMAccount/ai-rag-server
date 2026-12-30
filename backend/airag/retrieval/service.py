@@ -23,6 +23,7 @@ import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from textwrap import shorten
 from typing import Any
 
 from .. import privacy
@@ -748,7 +749,7 @@ class RetrievalService:
                 except ProviderError as exc:
                     error = exc
                     # Never fall back to another provider; keyword search is local and still works.
-                    info["vector_skipped"] = f"embedding provider unavailable: {in_words(exc.code, exc.message[:160])}"
+                    info["vector_skipped"] = f"embedding provider unavailable: {in_words(exc.code, shorten(exc.message, 300, placeholder=' …'))}"
                 else:
                     vector = await asyncio.to_thread(vector_search, self.db, self.cache, project_ids, qv,
                                                      key, top_k * 3, notes, st.min_vector_score)

@@ -10,13 +10,15 @@
 * ``consistency``     share of the repeated questions with the same grade every time. The same text is counted apart
 
 All of it is counted by rules (``grading``). The intervals are Wilson intervals at 95 %; repeated questions are not independent, so with repetitions they are too narrow.
+Two runs are compared question by question: a repeated question counts once, with the share of its answers that were handled well.
 """
 
 from __future__ import annotations
 
+from math import comb
 from typing import Any
 
-from .grading import ok, paired_difference, rate
+from .grading import ok, rate
 
 KS = (1, 3, 5)
 
@@ -75,7 +77,8 @@ def summary(items: list[dict[str, Any]], kind: str) -> dict[str, Any]:
                     "attribution_right": rate(pairs - sum(g["value_attributions_wrong"] for g in gs), pairs)}
             firsts = [i["result"]["ranking"] for i in done if i["repetition"] == 1 and i["result"].get("ranking")]
             again = [i["result"]["reranked"] for i in done if "reranked" in i["result"]]
-            out["retrieval"] = ({"reranked": sum(again), "asked_to_rerank": len(again)} if again else {}) | {"questions": len(firsts), **{k: mean([r[k] for r in firsts]) for k in ("mrr", *(f"{w}_at_{k}" for w in ("recall", "precision") for k in KS))}}
+            blind = sum(bool(i["result"].get("without_vectors")) for i in done)
+            out["retrieval"] = ({"reranked": sum(again), "asked_to_rerank": len(again)} if again else {}) | ({"without_vectors": blind} if blind else {}) | {"questions": len(firsts), **{k: mean([r[k] for r in firsts]) for k in ("mrr", *(f"{w}_at_{k}" for w in ("recall", "precision") for k in KS))}}
     out["by_category"] = _by(graded, "category")
     out["by_difficulty"] = _by(graded, "difficulty")
     out["performance"] = performance(done)
@@ -119,7 +122,8 @@ NUMBERS = {"handled_well": 1, "accuracy": 1, "false_refusal": -1, "correct_refus
 
 
 def compare(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
-    """What is different in ``b``, the newer or changed one. Both are reports as the application writes them."""
+    """What is different in ``b``, the newer or changed one. Both are reports as the application writes them. The numbers are counted from the questions that both
+    have answered; ``missing`` are those that only the first one has. Whoever leaves out the hard questions must not look better."""
     if a["kind"] != b["kind"]:
         return {"comparable": False, "notes": ["One of them tests the application, the other one measures a model. There is nothing to compare."], "kind": ""}
     if a["kind"] == "app":
@@ -128,31 +132,54 @@ def compare(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
     same = a["dataset"]["sha256"] == b["dataset"]["sha256"]
     if not same:
         notes.append("They did not use the same questions and documents, so the numbers do not belong beside each other. Only cases with the same name are compared.")
+    ea, eb = (x.get("environment") or {} for x in (a, b))
+    if ea.get("grader") != eb.get("grader"):
+        same = False
+        notes.append(f"They were graded by different rules ({ea.get('grader')} and {eb.get('grader')}), so the numbers do not belong beside each other.")
     if a["evidence"] != b["evidence"]:
         notes.append(f"The first is {NAMES[a['evidence']]}, the second is {NAMES[b['evidence']]}.")
     if "simulated" in (a["evidence"], b["evidence"]):
         notes.append("A simulated provider takes part. Its numbers say nothing about the quality of any model.")
-    settings = {k: [a["config"].get(k), b["config"].get(k)] for k in sorted((a["config"].keys() | b["config"].keys()) - {"agreed", "outside"}) if a["config"].get(k) != b["config"].get(k)}
+    settings = {k: [a["config"].get(k), b["config"].get(k)] for k in sorted((a["config"].keys() | b["config"].keys()) - NOT_SETTINGS) if a["config"].get(k) != b["config"].get(k)}
+    settings |= {k: [ea.get(k), eb.get(k)] for k in ("version", "commit") if ea.get(k) != eb.get(k)}
+    if any(ea.get(k) != eb.get(k) for k in ("machine", "processors", "memory_gb")):
+        notes.append("They ran on different computers, so the times do not belong beside each other.")
+    for name, s in (("first", a), ("second", b)):
+        if (n := sum(i["status"] == "done" for i in s["items"])) < len(s["items"]):
+            notes.append(f"The {name} run is not complete: {n} of {len(s['items'])} answers are there.")
     ga, gb = _cases(a), _cases(b)
-    common = [c for c in ga if c in gb]
+    common, missing = [c for c in ga if c in gb], [c for c in ga if c not in gb]
+    if not common:
+        return {"comparable": False, "kind": "quality", "notes": [*notes, "There is no question that both have answered, so nothing can be compared."], "settings": settings, "cases": 0, "better": [], "worse": [],
+                "missing": missing, "numbers": {}}
+    if missing or len(gb) > len(common):
+        notes.append(f"{len(common)} questions have a result in both runs. All numbers here are counted from these.")
     change = {"better": [c for c in common if gb[c] > ga[c]], "worse": [c for c in common if gb[c] < ga[c]]}
-    out: dict[str, Any] = {"comparable": same, "kind": "quality", "notes": notes, "settings": settings, "cases": len(common), **change, "numbers": {}}
+    out: dict[str, Any] = {"comparable": same, "kind": "quality", "notes": notes, "settings": settings, "cases": len(common), **change, "missing": missing, "numbers": {}}
     lost = [c for c in common if ga[c] == 1]
     out["regression_rate"] = rate(sum(gb[c] < 1 for c in lost), len(lost))  # of what was always right in the first run
+    sa, sb = (summary([i for i in s["items"] if i["case_id"] in common], s["dataset"]["kind"]) for s in (a, b))
     for k, good in NUMBERS.items():
-        x, y = (s["summary"].get(k) or {} for s in (a, b))
+        x, y = sa.get(k) or {}, sb.get(k) or {}
         if x.get("rate") is not None and y.get("rate") is not None:
             d = round(y["rate"] - x["rate"], 4)
             out["numbers"][k] = {"a": x, "b": y, "difference": d, "good": None if not d else (d > 0) == (good > 0)}
-    grades = [[{**i["result"]["grade"], "id": f"{i['case_id']}/{i['repetition']}"} for i in s["items"] if i["status"] == "done" and "answerability" in (i["result"].get("grade") or {})]
-              for s in (a, b)]
-    if all(grades):
-        out["handled_well_difference"] = paired_difference(grades[0], grades[1], rounds=2000)
-        if (ci := out["handled_well_difference"].get("ci95")) and ci[0] <= 0 <= ci[1]:
-            notes.append("The difference is within what chance alone can produce with this number of questions.")
+    up, down = len(change["better"]), len(change["worse"])
+    out["handled_well_difference"] = {"n": len(common), "difference": round(sum(gb[c] - ga[c] for c in common) / len(common), 4), "better": up, "worse": down, "p": (p := by_chance(up, down))}
+    if up + down:
+        notes.append(f"{up} of {len(common)} questions went better and {down} went worse. " + (
+            f"That is within what chance alone can produce (exact sign test, p = {p:.2f})." if p > 0.05 else
+            f"Chance alone rarely produces that (exact sign test, p = {p:.3f}). It holds for these questions, and says little about others."))
     return out
 
 
+def by_chance(better: int, worse: int) -> float:
+    """Exact sign test, two-sided: how often would changes without any direction be at least as one-sided as this?"""
+    n, k = better + worse, max(better, worse)
+    return min(1.0, 2 * sum(comb(n, i) for i in range(k, n + 1)) / 2**n) if n else 1.0
+
+
+NOT_SETTINGS = {"agreed", "outside", "provider_name"}
 NAMES = {"simulated": "simulated", "local": "a real model on your own machines", "external": "a real model of an external provider", "app": "a test of the application"}
 
 
@@ -166,10 +193,10 @@ def _cases(report: dict[str, Any]) -> dict[str, float]:
 
 
 def _compare_app(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
-    one, two = ({i["case_id"]: i for i in r["items"] if i["repetition"] == 1} for r in (a, b))
-    common = [c for c in one if c in two]
+    one, two = ({i["case_id"]: i for i in r["items"] if i["repetition"] == 1 and i["status"] == "done"} for r in (a, b))
+    common, missing = [c for c in one if c in two], [c for c in one if c not in two]
     other = [c for c in common if one[c]["result"].get("fingerprint") != two[c]["result"].get("fingerprint")]
-    return {"comparable": True, "kind": "app", "cases": len(common), "better": [c for c in common if one[c]["outcome"] != "passed" and two[c]["outcome"] == "passed"],
-            "worse": [c for c in common if one[c]["outcome"] == "passed" and two[c]["outcome"] != "passed"], "observed_differently": other,
+    return {"comparable": bool(common), "kind": "app", "cases": len(common), "better": [c for c in common if one[c]["outcome"] != "passed" and two[c]["outcome"] == "passed"],
+            "worse": [c for c in common if one[c]["outcome"] == "passed" and two[c]["outcome"] != "passed"], "observed_differently": other, "missing": missing,
             "only_in_one": sorted(one.keys() ^ two.keys()), "settings": {}, "numbers": {},
-            "notes": ["Both runs observed exactly the same."] if common and not other and one.keys() == two.keys() else []}
+            "notes": ["Both runs observed exactly the same."] if common and not other and one.keys() == two.keys() else [] if common else ["There is no situation that both have run, so nothing can be compared."]}

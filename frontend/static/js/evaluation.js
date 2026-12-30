@@ -63,8 +63,9 @@ async function overview(page, current) {
     list);
 
   async function startApp() {
+    const n = await get("/api/evaluations/options").then((o) => o.scenarios.length, () => 0);
     const times = select([1, 2, 3].map((n) => ({ value: n, label: n === 1 ? "Once" : `${n} times, to see whether every run observes the same` })), 1, { "aria-label": "How often" });
-    if ((await modal("Test the application", h("div", {}, h("p", {}, "27 fixed situations run in a separate process with their own data. Nothing is sent anywhere, and nothing of yours is touched. It takes less than a minute."), h("label", {}, "How often", times)),
+    if ((await modal("Test the application", h("div", {}, h("p", {}, `${n || "All"} fixed situations run in a separate process with their own data. Nothing is sent anywhere, and nothing of yours is touched. It takes less than a minute.`), h("label", {}, "How often", times)),
       [{ label: "Start", value: "ok", class: "primary" }])) !== "ok") return;
     try { location.hash = `#/evaluation/${(await post("/api/evaluations/app", { repetitions: Number(times.value) })).id}`; } catch (e) { errorToast(e); }
   }
@@ -173,7 +174,7 @@ async function detail(page, id, current) {
   function drawHead() {
     const active = ["queued", "running"].includes(r.status), open = r.items.filter((i) => i.status === "error").length, unsure = r.items.filter((i) => i.status === "uncertain").length;
     fill(head, h("div", { class: "row wrap" }, h("h1", {}, r.title), evidence(r.evidence), badge(...STATUS[r.status]), h("span", { class: "spacer" }),
-      active ? h("button", { class: "danger", onclick: act(() => post(`${url}/cancel`)) }, "Stop") : null,
+      active ? h("button", { class: "danger", disabled: r.stopping, onclick: act(() => post(`${url}/cancel`)) }, r.stopping ? "Stopping …" : "Stop") : null,
       ["paused", "cancelled"].includes(r.status) ? h("button", { class: "primary", onclick: act(() => goOn(unsure)) }, "Go on") : null,
       ["paused", "waiting"].includes(r.status) ? h("button", { onclick: act(() => post(`${url}/finish`)) }, "End it as it is") : null,
       h("a", { class: "button", href: `${url}/export?format=json`, download: `evaluation-${id}.json` }, "JSON"), h("a", { class: "button", href: `${url}/export?format=csv`, download: `evaluation-${id}.csv` }, "CSV"),
@@ -198,6 +199,7 @@ async function detail(page, id, current) {
     const d = { ...(r.kind === "quality" ? { "data set": `${r.dataset.id}, version ${r.dataset.version}, ${r.dataset.split}, sha256 ${r.dataset.sha256.slice(0, 16)}` } : {}), ...r.config, ...r.environment };
     delete d.agreed;  // a fingerprint for the server
     delete d.outside;
+    if (d.reranker && d.reranker.by) d.reranker = `${d.reranker.by}, ${d.reranker.passages} passages`;
     return h("dl", { class: "kv small" }, Object.entries(d).filter(([, v]) => v !== null && v !== undefined && v !== "" && String(v) !== "").map(([k, v]) => [h("dt", {}, k.replaceAll("_", " ")), h("dd", { class: "wrap-any" }, String(v))]));
   }
 
@@ -205,12 +207,13 @@ async function detail(page, id, current) {
     const s = r.summary;
     if (!s || !s.answers) return fill(numbers, "");
     if (r.kind === "app") return fill(numbers, h("div", { class: "stats" }, tile(s.passed, "passed"), tile(s.failed + s.error, "failed"), s.same_every_time === null ? null : tile(s.same_every_time ? "yes" : "no", "the same every time")));
-    const p = s.performance, x = s.retrieval;
+    const p = s.performance, x = s.retrieval, blind = (x && x.without_vectors) || 0;
     const rate = ([k, [label, title]]) => (s[k] && s[k].n ? h("tr", {}, h("th", { scope: "row", title }, label, h("div", { class: "muted" }, title)), h("td", { class: "nowrap" }, h("strong", {}, percent(s[k].rate)), meter(s[k].rate, `${label}: ${percent(s[k].rate)}`)),
       h("td", { class: "nowrap" }, `${s[k].k} of ${s[k].n}`), h("td", { class: "nowrap" }, s[k].ci95 ? `${percent(s[k].ci95[0])} to ${percent(s[k].ci95[1])}` : "")) : null);
     fill(numbers, h("div", { class: "stats" }, tile(s.handled_well.n ? percent(s.handled_well.rate) : "–", `handled well, ${s.handled_well.k} of ${s.handled_well.n}`), x && x.questions ? tile(percent(x.recall_at_3), "of the evidence among the first 3 documents") : null,
       tile(seconds(p.first_token_ms.p50), "until the first word (middle)"), tile(seconds(p.ms.p50), "for an answer (middle)"), p.tokens_per_second ? tile(p.tokens_per_second, "tokens per second") : null,
       s.consistency ? tile(percent(s.consistency.same_grade.rate), "same grade every time") : null),
+    blind ? h("p", { class: "notice warn" }, `${blind} question(s) were searched by words only, because the embedding model did not answer. This is not what was chosen: `, (r.items.find((i) => i.result.without_vectors) || { result: {} }).result.without_vectors || "") : null,
     s.not_run ? h("p", { class: "small" }, `${s.not_run} answer(s) with code were not tested. They count neither as right nor as wrong.`) : null,
     h("details", { open: true }, h("summary", {}, "Numbers"), table(["What", "Share", "Counted", "95 % interval"], Object.entries(METRICS).map(rate), "Shares"),
       h("p", { class: "muted small" }, "Graded by fixed rules, which can be wrong: look at the single answers. With few questions the intervals are wide", r.config.repetitions > 1 ? ", and with repetitions wider than shown" : "", "."),
@@ -228,8 +231,10 @@ async function detail(page, id, current) {
     const cats = [...new Set(r.items.map((i) => i.category))], done = r.items.filter((i) => i.status !== "pending");
     const choice = select([{ value: "", label: `All (${r.items.length})` }, { value: "!", label: `Only what went wrong (${done.filter(bad).length})` }, ...cats.map((c) => ({ value: c, label: c.replaceAll(/[-_]/g, " ") }))], show,
       { "aria-label": "Which ones", onchange: (e) => { show = e.target.value; drawList(); } });
+    const closed = r.closed ? h("div", { class: "notice" }, h("p", {}, "This set is held out: it measures at the end what was built with other questions. The numbers above are all you need for that. Whoever reads the single answers knows the questions from then on, so the set is not unseen any more, and every later result of it will say so."),
+      h("button", { onclick: async () => { if (await confirmDialog("Read the single answers?", "This cannot be taken back. Later evaluations with this set say that it was read before.", "Read them", true)) { try { await post(`${url}/answers`); seen = ""; await load(); } catch (e) { errorToast(e); } } } }, "Read the answers")) : null;
     const mine = r.items.filter((i) => !show || (show === "!" ? i.status !== "pending" && bad(i) : i.category === show));
-    fill(list, h("div", { class: "row wrap" }, h("h2", {}, r.kind === "app" ? "Situations" : "Answers"), h("span", { class: "spacer" }), choice), mine.length ? mine.map(item) : h("div", { class: "empty" }, show === "!" ? "Nothing went wrong." : "Nothing here."));
+    fill(list, h("div", { class: "row wrap" }, h("h2", {}, r.kind === "app" ? "Situations" : "Answers"), h("span", { class: "spacer" }), choice), closed, mine.length ? mine.map(item) : h("div", { class: "empty" }, show === "!" ? "Nothing went wrong." : "Nothing here."));
   }
   function item(i) {
     const c = i.case || {}, o = i.status === "done" ? OUTCOMES[i.outcome] || [i.outcome, "muted"] : [{ pending: "not yet", running: "running", error: "no answer", uncertain: "unknown" }[i.status], i.status === "pending" ? "muted" : i.status === "running" ? "info" : "error"];
@@ -239,6 +244,7 @@ async function detail(page, id, current) {
     return box;
   }
   function body(i, c) {
+    if (r.closed) return h("p", { class: "muted small" }, "Not shown: the set is held out.");
     const x = i.result, line = (k, v) => (v === null || v === undefined || v === "" ? null : [h("dt", {}, k), h("dd", {}, v)]);
     if (r.kind === "app") return h("div", {}, x.error ? h("p", { class: "error" }, x.error) : null, x.checks ? table(["", "Checked", "Observed", "Expected"], x.checks.map((k) => h("tr", {}, h("td", {}, k.ok ? "✓" : "✗"), h("td", {}, k.what), h("td", { class: "wrap-any" }, JSON.stringify(k.got)), h("td", { class: "wrap-any" }, k.ok ? "the same" : JSON.stringify(k.expected)))), "Checks") : null);
     const judge = async (outcome) => {
@@ -250,7 +256,7 @@ async function detail(page, id, current) {
       c.answerability && c.answerability !== "answerable" ? line("The documents", c.answerability === "partial" ? "answer only a part of it" : "do not answer this") : null, line("Evidence", (c.evidence || []).map((e) => h("div", {}, h("q", {}, e.quote), ` (${e.doc})`))),
       line("Answer", x.code ? null : h("div", { class: "pre-wrap" }, x.answer || "–")), line("Sources", (x.citations || []).length ? x.citations.map((s) => h("div", { class: "small" }, `[${s.n}] ${s.path}, lines ${s.start_line} to ${s.end_line}`)) : null),
       line("Found by the search", (x.found || []).join(", ")), line("Values in no document", ((x.grade || {}).invented || []).join(", ")), line("Tests", x.tests ? `${x.tests.counts.passed} passed, ${x.tests.counts.failed} failed, ${x.tests.counts.errors} errors` : null),
-      line("Error", x.error), line("Your note", i.human_note), line("Time", x.ms ? `${seconds(x.ms)}, first word after ${seconds(x.first_token_ms)}` : null)),
+      line("Search", x.without_vectors ? `by words only: ${x.without_vectors}` : null), line("Error", x.error), line("Your note", i.human_note), line("Time", x.ms ? `${seconds(x.ms)}, first word after ${seconds(x.first_token_ms)}` : null)),
     x.code ? h("details", {}, h("summary", {}, "Code"), h("pre", { class: "code" }, x.code)) : null, x.tests ? h("details", {}, h("summary", {}, "Output of the tests"), h("pre", { class: "code" }, x.tests.output)) : null,
     i.status === "done" ? h("div", { class: "row wrap" }, h("span", { class: "muted small" }, "The rule can be wrong. In your view this answer is"), h("button", { onclick: () => judge("right") }, "Right"), h("button", { onclick: () => judge("wrong") }, "Wrong"),
       i.human_outcome ? h("button", { class: "link", onclick: () => judge("") }, "Take my judgement back") : null) : null);
@@ -266,7 +272,7 @@ async function detail(page, id, current) {
   async function load() {
     const n = await get(url);
     if (!current()) return;
-    const mark = JSON.stringify([n.status, n.reason, n.progress, n.items.map((i) => [i.status, i.outcome, i.human_outcome])]);
+    const mark = JSON.stringify([n.status, n.reason, n.stopping, n.closed, n.progress, n.items.map((i) => [i.status, i.outcome, i.human_outcome])]);
     r = n;
     if (mark !== seen) { seen = mark; const y = page.scrollTop; drawHead(); drawNumbers(); drawList(); page.scrollTop = y; }
     again(page, current, load, ["queued", "running"].includes(r.status));
@@ -285,7 +291,7 @@ async function compare(page, a, b, current) {
     c.notes.map((n) => h("p", { class: c.comparable ? "notice" : "notice warn" }, n)),
     Object.keys(c.numbers || {}).length ? table(["What", "First", "Second", "Difference"], Object.entries(c.numbers).map(([k, v]) => h("tr", {}, h("th", { scope: "row" }, METRICS[k][0]), h("td", {}, `${percent(v.a.rate)} (${v.a.k} of ${v.a.n})`), h("td", {}, `${percent(v.b.rate)} (${v.b.k} of ${v.b.n})`),
       h("td", {}, v.good === null ? "the same" : badge(`${v.good ? "better" : "worse"} ${points(v.difference)}`, v.good ? "ok" : "error")))), "Numbers") : null,
-    c.kind ? [names("Worse than before", c.worse, "Nothing got worse."), names("Better than before", c.better, "Nothing got better."),
+    c.kind ? [names("Worse than before", c.worse, c.missing.length ? "Nothing that has a result in both runs." : "Nothing got worse."), c.missing.length ? names("Without a result in the second run", c.missing, "") : null, names("Better than before", c.better, "Nothing got better."),
       c.regression_rate && c.regression_rate.n ? h("p", { class: "small" }, `Of the ${c.regression_rate.n} cases that were always right in the first run, ${c.regression_rate.k} are not any more.`) : null,
       c.observed_differently ? names("Passed or failed the same way, but something else was observed", c.observed_differently, "Nothing.") : null] : null,
     Object.keys(c.settings || {}).length ? [h("h3", {}, "Different settings"), table(["Setting", "First", "Second"], Object.entries(c.settings).map(([k, [x, y]]) => h("tr", {}, h("th", { scope: "row" }, k.replaceAll("_", " ")), h("td", {}, String(x ?? "–")), h("td", {}, String(y ?? "–")))), "Settings")] : null);

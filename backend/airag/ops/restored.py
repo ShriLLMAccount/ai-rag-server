@@ -3,11 +3,13 @@
 A backup brings back the past: sessions that were ended since, tokens of workers, half-finished work, approvals that were
 given for a state of affairs that may no longer exist. So the credentials of the old installation are removed, and nothing
 continues by itself: at the first start every unfinished run is held until a person continues it, and a command that was
-approved before the backup is asked for again.
+approved before the backup is asked for again. Two things do not go back in time, see ``carry_over``: offline mode, and what
+the requests since the backup have cost.
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import sqlite3
@@ -15,6 +17,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from ..config import CONNECTIONS
 from ..core.audit import audit
 from ..db import Database, dumps, loads, now
 
@@ -54,16 +57,17 @@ def prepare(db_file: Path, *, archive: str, created: str) -> None:
 
 def revived(present: Path, coming: Path) -> list[str]:
     """What a restore gives back although it was taken away after the backup. The names are for the person who restores."""
-    def read(db_file: Path) -> tuple[dict[str, tuple[Any, ...]], dict[str, tuple[Any, ...]]]:
-        conn = sqlite3.connect(f"{db_file.resolve().as_uri()}?mode=ro", uri=True, timeout=10)
+    def read(db_file: Path) -> tuple[dict[str, tuple[Any, ...]], dict[str, tuple[Any, ...]], dict[str, int]]:
+        conn = _readonly(db_file)
         try:
             return ({r[0]: r[1:] for r in conn.execute("SELECT username, disabled, is_admin, password_hash FROM users")},
-                    {r[0]: r[1:] for r in conn.execute("SELECT id, enabled, approved_classifications_json, base_url FROM providers")})
+                    {r[0]: r[1:] for r in conn.execute("SELECT id, enabled, approved_classifications_json, base_url, config_json FROM providers")},
+                    dict(conn.execute("SELECT id, enabled FROM research_services").fetchall()) if "research_services" in _tables(conn) else {})
         finally:
             conn.close()
 
     try:
-        (users, providers), (old_users, old_providers) = read(present), read(coming)
+        (users, providers, services), (old_users, old_providers, old_services) = read(present), read(coming)
     except (sqlite3.Error, OSError):  # the present data may be damaged; that is why one restores
         return []
     found = []
@@ -77,7 +81,7 @@ def revived(present: Path, coming: Path) -> list[str]:
             found.append(f"{name} has the earlier password again")
         if admin and now_ is not None and not now_[1]:
             found.append(f"{name} is an administrator again")
-    for pid, (enabled, approved, url) in sorted(old_providers.items()):
+    for pid, (enabled, approved, url, config) in sorted(old_providers.items()):
         now_ = providers.get(pid)
         if not enabled:
             continue
@@ -87,7 +91,78 @@ def revived(present: Path, coming: Path) -> list[str]:
             found.append(f"provider {pid} may receive {', '.join(sorted(more))} data again")
         elif now_[2] != url:
             found.append(f"provider {pid} has its earlier address again")
+        if now_ is not None and now_[0]:
+            found += [f"provider {pid} {what}" for what in _looser(loads(now_[3], {}) or {}, loads(config, {}) or {})]
+    for sid, enabled in sorted(old_services.items()):
+        if enabled and not services.get(sid):
+            found.append(f"the search service {sid} is enabled again: it was {'disabled' if sid in services else 'deleted'} after the backup")
     return found
+
+
+LIMITS = {"daily_budget_usd": "budget per day", "monthly_budget_usd": "budget per month", "daily_request_limit": "limit of requests per day", "unknown_cost_limit": "limit of requests with unknown costs"}
+
+
+def _looser(present: dict[str, Any], coming: dict[str, Any]) -> list[str]:
+    """What the owner has tightened since the backup, and what would be as loose as before."""
+    out = []
+    if coming.get("may_cost") and not coming.get("free_only") and (present.get("free_only") or not present.get("may_cost")):
+        out.append("may cost money again: that was forbidden after the backup")
+    for k, name in LIMITS.items():
+        a, b = present.get(k), coming.get(k)
+        if isinstance(a, int | float) and (b is None or (isinstance(b, int | float) and b > a)):
+            out.append(f"has its earlier {name} again: {'none' if b is None else f'{b:g}'} instead of {a:g}")
+    return out
+
+
+def _readonly(db_file: Path) -> sqlite3.Connection:
+    return sqlite3.connect(f"{db_file.resolve().as_uri()}?mode=ro", uri=True, timeout=10)
+
+
+def carry_over(present: Path, coming: Path) -> list[str]:
+    """What protects privacy and money does not go back in time: offline mode, if it is stricter now, and the record of what the requests since the backup
+    have cost, without which a budget would begin again at zero. In words, for the person who restores."""
+    from ..core.connections import KEY
+
+    out: list[str] = []
+    try:
+        old, new = _readonly(present), sqlite3.connect(coming, isolation_level=None)
+    except (sqlite3.Error, OSError):
+        return out
+    try:
+        new.execute("BEGIN IMMEDIATE")
+        a, b = ((json.loads(r[0]) if (r := c.execute("SELECT value_json FROM settings WHERE key = ?", (KEY,)).fetchone()) else "normal") for c in (old, new))
+        if a in CONNECTIONS and CONNECTIONS.index(a) > (CONNECTIONS.index(b) if b in CONNECTIONS else 0):
+            new.execute("INSERT INTO settings(key, value_json, updated_at) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, updated_at=excluded.updated_at",
+                        (KEY, json.dumps(a), time.time()))
+            out.append("offline mode stays switched on, although it was off at the time of the backup")
+        if "provider_requests" in _tables(old):
+            since = time.time() - 62 * 86400  # more than any budget looks back
+            columns = [r[1] for r in old.execute("PRAGMA table_info(provider_requests)") if r[1] != "id"]
+            there = [r[1] for r in new.execute("PRAGMA table_info(provider_requests)")] if "provider_requests" in _tables(new) else []
+            use = [c for c in columns if c in there]
+            same = "account, model, started_at"
+            rows = old.execute(f"SELECT {', '.join(use or ['id'])}, {same} FROM provider_requests WHERE started_at > ? AND cost_kind <> 'refused'", (since,)).fetchall()  # noqa: S608 - names of columns
+            if not there:
+                if rows:
+                    out.append(f"the backup is from a version without a record of costs: the {len(rows)} request(s) to cloud providers of the last two months count in no budget any more")
+            else:
+                # What was on its way at the time of the backup has ended since, and the present record knows how.
+                known = {tuple(r) for r in new.execute(f"SELECT {same} FROM provider_requests WHERE started_at > ? AND state <> 'in_flight'", (since,))}  # noqa: S608
+                missing = [r for r in rows if tuple(r[-3:]) not in known]
+                new.executemany("DELETE FROM provider_requests WHERE account = ? AND model = ? AND started_at = ? AND state = 'in_flight'", [r[-3:] for r in missing])
+                new.executemany(f"INSERT INTO provider_requests({', '.join(use)}) VALUES ({', '.join('?' * len(use))})", [r[:-3] for r in missing])  # noqa: S608
+                if missing:
+                    out.append(f"{len(missing)} request(s) to cloud providers since the backup still count in the budgets")
+        new.execute("COMMIT")
+    except (sqlite3.Error, ValueError) as exc:  # the present data may be damaged; that is why one restores
+        log.warning("nothing was carried over from the present data: %s", exc)
+        out = [f"nothing could be carried over from the present data ({type(exc).__name__}): look at offline mode and at the budgets before you go on"]
+        with contextlib.suppress(sqlite3.Error):
+            new.execute("ROLLBACK")
+    finally:
+        old.close()
+        new.close()
+    return out
 
 
 def hold(db: Database) -> dict[str, int] | None:

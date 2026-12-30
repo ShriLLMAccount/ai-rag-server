@@ -70,6 +70,9 @@ The first start after a restore:
 * Everybody signs in again. Workers are enrolled again.
 * **Accounts are those of the backup.** Somebody whom you removed or locked out since then can sign in again, an old password is valid again, and a provider that you switched off, or allowed less, is as before. The restore
   names every such account and provider that it can compare; on a new machine there is nothing to compare, so look at Admin → Users and Admin → Providers.
+  Since 0.1.0rc9 it also names looser cost rules, budgets and limits, and search services that would be switched on again.
+* **Two things do not go back in time** (since 0.1.0rc9): offline mode, if it is stricter now than in the backup, and the record of what requests to cloud providers have cost, without which a budget would
+  begin again at zero. A backup from a version before 0.1.0rc9 has no such record; the restore says how many requests count in no budget any more.
 * Runs, reviews and jobs that were unfinished are paused or ended. A command that was approved but had not finished is asked for again: the approval was given for the past. No question and no text is sent to a provider by itself. The usual health check does ask every enabled provider whether it is there; if that is not wanted, start without network.
 * The page Admin → Status shows what waits for you.
 

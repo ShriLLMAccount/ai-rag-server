@@ -63,7 +63,7 @@ async function viewRuns(body) {
       h("tbody", {}, runs.map((r) => h("tr", {},
         h("td", {}, h("a", { href: `#/reviews/runs/${r.id}` }, r.title), h("div", { class: "muted small" }, (state.projects.find((p) => p.id === r.project_id) || { name: "no project" }).name, " · ", r.classification)),
         h("td", {}, statusBadge(r.status), r.error ? h("div", { class: "error small" }, r.error) : null),
-        h("td", {}, r.findings ? `${r.findings}${r.open ? `, ${r.open} open` : ""}` : "none"),
+        h("td", {}, r.findings ? `${r.findings}${r.open ? `, ${r.open} open` : ""}` : r.counted ? "none" : "open it to see"),
         h("td", {}, `${r.usage.model_requests || 0} / ${r.budget.max_model_requests || "?"}`),
         h("td", {}, fmtTime(r.created_at)))))));
   };

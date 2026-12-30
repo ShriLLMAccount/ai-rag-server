@@ -106,19 +106,19 @@ Still possible in the check of statements: exchanged roles ("A calls B" and "B c
 
 | | Severity | What was wrong | State |
 |---|---|---|---|
-| E1 (D1) | high | Stopping the server or the evaluation marked a question on its way as not asked; going on sent it twice | open |
-| E2 | high | Going on after the entry of the provider was changed sent the rest to the new address without a new preview | open |
-| E3 (D2) | high | An evaluation of the command could not be stopped on the page; a start of the server took it over | open |
-| E4 | high | Runs that cannot be compared were compared without a warning: failed, unfinished, other questions, another computer | open |
-| E5 | high | "Within chance" counted repetitions as independent questions, and failed for small numbers | open |
-| E6 | high | Words in the solutions had no right border: "no" was found in "North", so wrong answers passed | open |
-| E7 | medium | The embedding model was not recorded, nor that a search had to do without it | open |
-| E8 | medium | A changed price did not need a new preview | open |
-| E9, E10 | medium | A question left by a killed command stayed "running"; an evaluation could end with open questions, or hang | open |
-| E11 | medium | The export contained paths and addresses of the installation, and private notes | open |
-| E12 | medium | "Requests at most" ignored the automatic repetition | open |
-| E13 | low | One faulty set broke every page; empty cells of the CSV; a damaged report file; the longest block of code; the solutions of the held-out set could be read | open |
-| E14 | low | Wrong statements in two documents and on the page | open |
+| E1 (D1) | high | Stopping the server or the evaluation marked a question on its way as not asked; going on sent it twice | corrected |
+| E2 | high | Going on after the entry of the provider was changed sent the rest to the new address without a new preview | corrected |
+| E3 (D2) | high | An evaluation of the command could not be stopped on the page; a start of the server took it over | corrected |
+| E4 | high | Runs that cannot be compared were compared without a warning: failed, unfinished, other questions, another computer | corrected |
+| E5 | high | "Within chance" counted repetitions as independent questions, and failed for small numbers | corrected |
+| E6 | high | Words in the solutions had no right border: "no" was found in "North", so wrong answers passed | corrected |
+| E7 | medium | The embedding model was not recorded, nor that a search had to do without it | corrected |
+| E8 | medium | A changed price did not need a new preview | corrected |
+| E9, E10 | medium | A question left by a killed command stayed "running"; an evaluation could end with open questions, or hang | corrected |
+| E11 | medium | The export contained paths and addresses of the installation, and private notes | corrected |
+| E12 | medium | "Requests at most" ignored the automatic repetition | corrected |
+| E13 | low | One faulty set broke every page; empty cells of the CSV; a damaged report file; the longest block of code; the solutions of the held-out set could be read | corrected |
+| E14 | low | Wrong statements in two documents and on the page | corrected |
 | – | unconfirmed | Version after an upgrade; an own second machine is called an outside provider | open |
 
 ## 6. Privacy and security
@@ -172,15 +172,15 @@ Nothing that RC8 could do is gone: no route, option, command or setting. No test
 
 | | Severity | What was wrong | State |
 |---|---|---|---|
-| D1 | high | A normal stop of the server marked the question of an evaluation that was on its way to a cloud provider as not yet asked. Going on sent it twice without a word | open |
-| D2 | high | An evaluation started with the command beside a running server could not be cancelled on the page, and a restart of the server made both work on it | open |
-| D3 | high | Restoring an older backup took back a stricter connection mode, cost rules and budgets without a word | open |
-| D4 | medium | Reviews made by RC8 were repeated without their pasted text, and listed with 0 findings until opened | open |
-| D5 | medium | The index page said that search works by meaning while every such request was refused (no cost decision, offline mode, stopped account) | open |
-| D6 | low | The real upgrade, the log of the start and `airag status` did not name providers without a cost decision | open |
-| D7 | low | Admin, Status did not know evaluations, neither running nor waiting | open |
-| D8 | low | Keys of research services were missing in the list "set these credentials again" | open |
-| D9 | low | A cancelled application test left its temporary directories | open |
-| D10 | low | Two wrong sentences in the demonstration guide | open |
-| D11 | low | A budget scanned all cost records of the account for each request | open |
+| D1 | high | A normal stop of the server marked the question of an evaluation that was on its way to a cloud provider as not yet asked. Going on sent it twice without a word | corrected |
+| D2 | high | An evaluation started with the command beside a running server could not be cancelled on the page, and a restart of the server made both work on it | corrected |
+| D3 | high | Restoring an older backup took back a stricter connection mode, cost rules and budgets without a word | corrected |
+| D4 | medium | Reviews made by RC8 were repeated without their pasted text, and listed with 0 findings until opened | corrected |
+| D5 | medium | The index page said that search works by meaning while every such request was refused (no cost decision, offline mode, stopped account) | corrected |
+| D6 | low | The real upgrade, the log of the start and `airag status` did not name providers without a cost decision | corrected |
+| D7 | low | Admin, Status did not know evaluations, neither running nor waiting | corrected |
+| D8 | low | Keys of research services were missing in the list "set these credentials again" | corrected |
+| D9 | low | A cancelled application test left its temporary directories | corrected |
+| D10 | low | Two wrong sentences in the demonstration guide | corrected |
+| D11 | low | A budget scanned all cost records of the account for each request | corrected |
 | – | unconfirmed | The commit is unknown to evaluations in a container; after a restore a paused evaluation has lost its index | open |

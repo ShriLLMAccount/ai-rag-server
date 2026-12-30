@@ -78,7 +78,7 @@ def test_the_built_in_sets_are_sound_and_the_held_out_one_is_frozen() -> None:
             assert {"answerable", "partial", "unanswerable"} == {c["answerability"] for c in s.cases}
     # A changed question needs a new version, and earlier results no longer belong beside new ones.
     held = sets["bakery-held-out"]
-    assert held.version == 1 and held.sha256 == (Path(__file__).parents[1] / "fixtures" / "bakery-held-out.sha256").read_text().strip()
+    assert held.version == 2 and held.sha256 == (Path(__file__).parents[1] / "fixtures" / "bakery-held-out.sha256").read_text().strip()
 
 
 def test_the_older_sets_can_be_read_too() -> None:

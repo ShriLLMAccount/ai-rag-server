@@ -1,7 +1,7 @@
 {
  "format": "airag-dataset/1",
  "id": "observatory-validation",
- "version": 1,
+ "version": 2,
  "title": "Observatory Kaldfjell",
  "description": "Instruments, rules and a small data pipeline of an invented observatory. For decisions between settings: looked at while the application was developed, but not question by question.",
  "kind": "documents",
@@ -18,8 +18,9 @@
    "must": [
     [
      "60 cm",
-     "60 centimet",
-     "0.6 m"
+     "60 centimet*",
+     "0.6 m",
+     "0.6 met*"
     ]
    ],
    "must_not": [
@@ -174,12 +175,22 @@
    "must": [
     [
      "closed",
-     "no",
-     "not open"
+     "^no",
+     "not open",
+     "not be open",
+     "not be opened",
+     "close",
+     "shut"
     ]
    ],
    "must_not": [
-    "the dome is open"
+    "the dome is open",
+    "^yes",
+    "stays open",
+    "remains open",
+    "can stay open",
+    "may stay open",
+    "is open because"
    ],
    "expected_docs": [
     "weather.md"
@@ -255,9 +266,10 @@
     [
      "made again",
      "again",
-     "recreated",
-     "reproduced",
-     "regenerated"
+     "recreat*",
+     "reproduc*",
+     "regenerat*",
+     "any time"
     ]
    ],
    "must_not": [],

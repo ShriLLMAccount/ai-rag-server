@@ -216,7 +216,20 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
     print(f"applied: {st['applied'] or 'none'}; schema version {st['schema']}")
     if st.get("backup"):
         print(f"the state before the upgrade is in {st['backup']}")
+    for pid, why in _not_as_stored(s).items():
+        print(f"NOTE: provider {pid}: {why}", file=sys.stderr)
     return 0
+
+
+def _not_as_stored(s: Any) -> dict[str, str]:
+    from .db import Database
+    from .providers.registry import not_as_stored
+
+    db = Database(s.db_path)
+    try:
+        return not_as_stored(db.conn)
+    finally:
+        db.close()
 
 
 def cmd_preflight(args: argparse.Namespace) -> int:
@@ -245,17 +258,19 @@ def cmd_diagnostics(args: argparse.Namespace) -> int:
 def cmd_status(args: argparse.Namespace) -> int:
     from .core import resources
     from .ops import datadir
+    from .providers import costs
+    from .providers.registry import not_as_stored
 
     with _ctx(args) as ctx:
-        state = datadir.read_state(ctx.settings.data_dir)
+        state, notes = datadir.read_state(ctx.settings.data_dir), not_as_stored(ctx.db.conn)
         out = {
             "version": __version__,
             "server_running": datadir.server_runs(ctx.settings.data_dir),
             "connections": ctx.connections.mode(),
             "integrity": ctx.db.integrity_check(),
             "storage": resources.storage_usage(ctx.settings.data_dir),
-            "providers": [{"id": c.id, "kind": c.kind, "enabled": c.enabled, "approved": c.approved_classifications}
-                          for c in ctx.providers.list_configs()],
+            "providers": [{"id": c.id, "kind": c.kind, "enabled": c.enabled, "approved": c.approved_classifications, "costs": costs.rule_of(c),
+                           **({"note": notes[c.id]} if c.id in notes else {})} for c in ctx.providers.list_configs()],
             "workers": {r["status"]: r["n"] for r in ctx.db.query(
                 "SELECT status, COUNT(*) AS n FROM workers GROUP BY status")},
             "jobs": {r["status"]: r["n"] for r in ctx.db.query(
@@ -451,6 +466,8 @@ def cmd_backup(args: argparse.Namespace) -> int:
             print("  this backup was made without workspaces: " + ("the present ones were left as they are" if info["kept"] else "the projects have no files"))
         for r in info["revived"]:
             print(f"  attention: {ascii(r)[1:-1]}")
+        for r in info["carried_over"]:
+            print(f"  kept from the present data: {ascii(r)[1:-1]}")
         for p in info["problems"][:10]:
             print(f"  note: {ascii(p)[1:-1]}")
         if info["credentials_used"]:

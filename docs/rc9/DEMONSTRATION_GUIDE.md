@@ -18,7 +18,7 @@ Every simulated answer says so in the interface. **Say it as well.** The demonst
 
 1. Install as in the [README](../../README.md) and sign in. A new installation opens **First steps** by itself; later it is in the menu with your name.
 2. Press **Try everything without a model**. This creates the sample project, reads its documents and switches the simulated provider to its prepared answers.
-3. The tests of the sample run in the sandbox, so Docker and the sandbox image must be there (`./airagctl doctor` says whether they are). Without them, everything up to the test run can still be shown.
+3. The tests of the sample run in the sandbox, so Docker and the sandbox image must be there (`./airagctl preflight` says whether they are). Without them, everything up to the test run can still be shown.
 4. For a clean start, delete the project *Ferry desk (sample)* and create it again.
 
 ## The ten minutes
@@ -50,5 +50,5 @@ What to point out: the model only ever *proposed* text. A person approved the te
 * *What happens if the model writes nonsense?* The check withholds what it cannot confirm. It compares words and facts and does not understand them, so a wrong answer can pass; the interface says that too.
 * *Why not trust three models that agree?* They are trained on similar data and share mistakes. Agreement is shown as a number, never as proof.
 * *How do you know that it works?* Several thousand automatic tests on two processor architectures, real browser walks (this demonstration is one of them: `tests/e2e/start_walk.cjs`), and an evaluation that runs the application itself against fixed situations.
-* *What does it cost?* Nothing by itself. A provider that can cost money needs a permission, a budget and a price before it is asked; what a provider really charges only the provider knows ([COST_CONTROLS.md](COST_CONTROLS.md)).
+* *What does it cost?* Nothing by itself. A provider that can cost money is not asked before an administrator has allowed that for it. Budgets and prices can be set, and AIRAG says when they are missing; what a provider really charges only the provider knows ([COST_CONTROLS.md](COST_CONTROLS.md)).
 * *What does not work yet?* [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md). Naming the limits yourself is the strongest part of the demonstration.

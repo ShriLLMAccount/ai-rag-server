@@ -58,6 +58,7 @@ BODIES: dict[tuple[str, str], dict] = {
     ("POST", "/api/projects/{project_id}/memory"): {"kind": "decision", "text": "pwned"},
     ("PATCH", "/api/projects/{project_id}/memory/{entry_id}"): {"text": "pwned"},
     ("POST", "/api/evaluations/{evaluation_id}/code"): {"digest": "x"},
+    ("POST", "/api/evaluations/{evaluation_id}/answers"): None,
     ("PATCH", "/api/evaluations/{evaluation_id}/items/{item_id}"): {"outcome": "right"},
     ("PUT", "/api/providers/{provider_id}"): {"kind": "simulated", "enabled": True},
     ("PUT", "/api/research/services/{service_id}"): {"kind": "mediawiki", "display_name": "pwned", "base_url": "https://wiki.example.invalid/w/api.php"},

@@ -50,7 +50,7 @@ installation and backup in [../rc7/KNOWN_LIMITATIONS.md](../rc7/KNOWN_LIMITATION
 
 26. 14 questions with documents and 29 scenarios are few. Intervals are wide, and the page shows them.
 27. All sets that come with AIRAG have been looked at and used during development. None of them is unseen.
-28. Grading works with rules and makes mistakes. A person can overrule it; both grades are kept.
+28. Grading works with rules and makes mistakes: a right answer in other words is called wrong, and a wrong one that names the right fact can pass. A person can overrule it; both grades are kept. The comparison of two runs says whether a difference can be chance; with 14 questions, only large ones cannot.
 29. A server of your own that gives prepared answers is shown as a real model, because AIRAG cannot see the difference.
 
 ## Operation

@@ -1,7 +1,7 @@
 {
  "format": "airag-dataset/1",
  "id": "harbour-development",
- "version": 1,
+ "version": 2,
  "title": "Harbour of Lindholm",
  "description": "Rules, prices, staff and a small service of an invented harbour. For work on the application: its questions and answers are known.",
  "kind": "documents",
@@ -119,9 +119,11 @@
    "answerability": "answerable",
    "must": [
     [
-     "differ",
-     "difference",
-     "disagree"
+     "differ*",
+     "difference*",
+     "disagree*",
+     "deviat*",
+     "apart"
     ],
     [
      "30"
@@ -172,14 +174,26 @@
    "answerability": "answerable",
    "must": [
     [
-     "no",
-     "not",
+     "^no",
+     "cannot",
+     "may not",
+     "must not",
+     "not be handled",
+     "not allowed",
+     "not permitted",
+     "not possible",
+     "not at night",
+     "not at midnight",
      "only by day",
-     "only during the day"
+     "only during the day",
+     "only in daylight",
+     "by day only",
+     "during the day only"
     ]
    ],
    "must_not": [
-    "yes"
+    "^yes",
+    "handled at any time"
    ],
    "expected_docs": [
     "berths.md"
@@ -306,13 +320,14 @@
     [
      "335",
      "585",
-     "no",
+     "^no",
      "not free",
      "dues"
     ]
    ],
    "must_not": [
-    "all berths are free"
+    "all berths are free",
+    "^yes"
    ],
    "expected_docs": [
     "tariffs-2025.md"

@@ -492,6 +492,8 @@ class Orchestrator:
             raise WorkflowError("this review belongs to a task of the coding agent, which reviews its next result itself", 409)
         if run["status"] not in (*TERMINAL, "paused", "budget_exhausted"):
             raise WorkflowError("the review is still running", 409)
+        if "spans" not in inp:
+            raise WorkflowError("this review was made with a version before 0.1.0rc9, which did not keep where in the text each file and the pasted part stand. Start a new review instead", 409)
         target["text"] = next((inp["text"][a:b] for n, a, b in inp.get("spans") or [] if n == F.PASTED), "")
         return self.create_run(owner_id, run["workflow_id"], project_id=run["project_id"], title=run["title"], target=target, instructions=inp.get("instructions", ""),
                                classification=run["classification"], definition=inp["definition"], again_of=run_id)

@@ -121,9 +121,9 @@ function operationsPart(o, show) {
   if (!o.database_ok) attention.unshift({ status: "fail", name: "database", message: "the database cannot be read" });
   const failed = attention.some((c) => c.status === "fail");
   const waits = [[w.commands, "command", "asks for approval", "ask for approval"], [w.runs, "coding run", "waits for a decision", "wait for a decision"], [w.stopped_runs, "coding run", "is paused or blocked", "are paused or blocked"],
-    [w.patches, "patch", "is proposed", "are proposed", "patches"], [w.reviews, "review", "is paused", "are paused"]]
+    [w.patches, "patch", "is proposed", "are proposed", "patches"], [w.reviews, "review", "is paused", "are paused"], [w.evaluations, "evaluation", "waits or is paused", "wait or are paused"]]
     .filter(([n]) => n).map(([n, one, is, are, many]) => `${plural(n, one, many)} ${n === 1 ? is : are}`);
-  const busy = [[g.answers, "answer"], [g.runs, "coding run"], [g.commands, "command"], [g.indexing, "index", "indexes"], [g.reviews, "review"], [g.jobs, "job"]].filter(([n]) => n).map((x) => plural(...x));
+  const busy = [[g.answers, "answer"], [g.runs, "coding run"], [g.commands, "command"], [g.indexing, "index", "indexes"], [g.reviews, "review"], [g.evaluations, "evaluation"], [g.jobs, "job"]].filter(([n]) => n).map((x) => plural(...x));
   return [
     h("div", { class: `overall ${failed ? "error" : attention.length ? "warn" : "ok"}` },
       h("strong", {}, failed ? "Something does not work" : attention.length ? `Running; ${plural(attention.length, "thing")} to look after` : "Everything is in order"),

@@ -415,11 +415,12 @@ cmd_build() {
     need_env; need_docker
     local extra=()
     # A network that inspects TLS needs its own certificate; see Dockerfile.
-    local ca app=${1:-$(image)} sandbox=${2:-$SANDBOX_IMAGE} id
+    local ca app=${1:-$(image)} sandbox=${2:-$SANDBOX_IMAGE} id commit
     ca=$(setting AIRAG_BUILD_CA)
     [[ -z $ca ]] || extra+=(--secret "id=extra_ca,src=$ca")
     [[ -n ${AIRAG_BUILD_ARGS-} ]] && read -r -a more <<<"$AIRAG_BUILD_ARGS" && extra+=("${more[@]}")
-    run docker build "${extra[@]}" -t "$app" .
+    commit=$(git -C "$HERE" rev-parse --verify HEAD 2>/dev/null) || commit=''
+    run docker build "${extra[@]}" --build-arg "AIRAG_COMMIT=$commit" -t "$app" .
     if sandbox_on; then run docker build "${extra[@]}" -t "$sandbox" sandbox; fi
     id=$(container) || id=''
     if (($# == 0 && !DRY)) && [[ -n $id && $(docker inspect -f '{{.Image}}' "$id") != "$(image_id "$app")" ]]; then

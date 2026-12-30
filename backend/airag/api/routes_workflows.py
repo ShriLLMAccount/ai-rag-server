@@ -122,7 +122,8 @@ def list_runs(request: Request, project_id: str | None = None, user: User = Depe
     ctx = get_ctx(request)
     sql = ("SELECT id, workflow_id, project_id, title, status, classification, usage_json, budget_json, error,"
            " created_at, finished_at, (SELECT COUNT(*) FROM review_findings f WHERE f.run_id = workflow_runs.id) AS findings,"
-           " (SELECT COUNT(*) FROM review_findings f WHERE f.run_id = workflow_runs.id AND f.status = 'open') AS open FROM workflow_runs WHERE owner_id = ?")
+           " (SELECT COUNT(*) FROM review_findings f WHERE f.run_id = workflow_runs.id AND f.status = 'open') AS open,"
+           " json_extract(input_json, '$.spans') IS NOT NULL AS joined FROM workflow_runs WHERE owner_id = ?")
     params: list[Any] = [user.id]
     if project_id:
         sql += " AND project_id = ?"
@@ -132,6 +133,8 @@ def list_runs(request: Request, project_id: str | None = None, user: User = Depe
         d = dict(r)
         d["usage"] = loads(d.pop("usage_json"), {})
         d["budget"] = loads(d.pop("budget_json"), {})
+        d["counted"] = bool(d["findings"] or d.pop("joined"))  # a review of an earlier version is only counted when somebody opens it
+        d.pop("joined", None)
         out.append(d)
     return out
 
