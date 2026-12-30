@@ -3,7 +3,41 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow semantic versioning.
 
-## [Unreleased] — 0.1.0rc8 (providers, local models and notebooks)
+## [Unreleased] — 0.1.0rc9 (conversations, development workspace, costs, evaluation)
+
+Ninth release candidate, built on the exact RC8 commit `a2778e1`. Focus: use it every day for conversations and for development, know what a request may cost, and measure what it does. The database schema goes from 9 to 17; an upgrade
+migrates it after its backup. Evidence and limits: `docs/rc9/`. **Not production-ready.** No request was sent to a provider outside, and nothing ran on the owner's computer.
+
+### Changed: what an operator has to know
+- **A provider in the cloud gets no request until an administrator has decided about costs**: only what is listed as free, or requests that may cost money. RC8 had no such question. `airag upgrade --dry-run` and `airag preflight` name the
+  providers that wait for it.
+- `free_only` promised too much in RC8 when several requests ran at the same time or an answer was stopped. What holds now, and what cannot be guaranteed: `docs/rc9/COST_CONTROLS.md`.
+- PDF and Office files are read in a process of its own with limits for time and memory.
+
+### Added
+- **Record of costs**: every request with its purpose, tokens and cost; *unknown* is a value of its own and never zero. Budgets for a day and a month that hold for requests at the same time.
+- **Connections**: everything, only the own network, or only this computer (offline). One page shows every connection that is possible and why.
+- **Conversations**: pin, search in the text, change a question and keep the earlier version, answers to choose from, drafts, copy from a place, previews, formulas, summary of long conversations, and what an answer is based on.
+- **Project memory** for conversations too: chosen, shown before it is sent, and never written by a model alone.
+- **Workspace**: find and replace, history of a file, side by side comparison, acceptance of single files of a change, a bin for deleted files, questions about marked lines, read-only projects.
+- **Documents**: page with state, reasons and passages; XLSX, PPTX, notebooks, better DOCX and tables.
+- **Reviews by several models**: complete findings, check of quotations, joined and disputed findings, decisions, comparison, a cost limit that holds.
+- **Specifications** with milestones over several runs, and one page with everything that runs or waits.
+- **Providers**: Groq and Cloudflare (tested with imitations only), order of providers for a failure, who would be asked and why not the others, usage of 14 days, limits with their source.
+- **Research on the web**, off by default: every question is approved word for word, public projects only; excerpts by hand without any connection.
+- **Evaluation**: 29 deterministic scenarios of the application, six sets of questions and tasks, preview of what would be sent, comparison with intervals, export; `airag eval`.
+- Reranking (experimental, off), `workers/common/airag_fit.py` (estimates which model fits which machine), *First steps* with a demonstration that needs no model.
+
+### Fixed
+- Two requests at the same time could both pass a limit; the cost of a stopped answer was not seen.
+- `max_cost_usd` of a review was accepted and ignored.
+- Reading a run in the moment in which it ends was an internal error.
+- A command with a setting that does not exist was accepted, and the setting ignored.
+- A new answer deleted the old one.
+- Later passages of a long table did not have the names of its columns; DOCX lost headings and tables.
+- The check of statements against sources took some wrong statements for confirmed and some right ones for wrong; the corrections are in `docs/rc9/EVALUATION_RESULTS.md`.
+
+## 0.1.0rc8 (providers, local models and notebooks)
 
 Eighth release candidate, built on the exact RC7 commit `7f52600`. Focus: connect a model, know what is proven about it, change it, and know what leaves the computer. The database schema goes
 from 7 to 9; an upgrade migrates it after its backup. Evidence and limits: `docs/rc8/`. **Not production-ready.** No request with a key was ever sent to Gemini or OpenRouter, and nothing ran on Kaggle or Colab.
