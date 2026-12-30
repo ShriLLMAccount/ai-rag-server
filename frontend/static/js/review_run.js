@@ -117,7 +117,7 @@ export async function viewRun(body, runId) {
       request: [`Correct this finding of a review: ${f.title}`, f.file ? `Place: ${f.file}${f.line ? `:${f.line}` : ""}` : "", f.observed ? `Observed: ${f.observed}` : "",
         f.expected ? `Expected: ${f.expected}` : "", f.reproduction ? `How to reproduce: ${f.reproduction}` : "", f.remediation ? `Proposed correction: ${f.remediation}` : ""].filter(Boolean).join("\n"),
       criteria: f.expected, relevant: f.file });
-    return h("details", keep(f.id, { class: `finding-row ${f.status}` }),
+    return h("details", keep(f.id, { class: `finding-row ${f.status}`, dataset: { row: f.id } }),
       h("summary", {}, badge(f.severity, SEV_KIND[f.severity]), " ", h("strong", {}, `F${f.number} ${f.title}`), " ", f.file ? h("code", {}, f.file + (f.line ? `:${f.line}` : "")) : null, " ",
         h("span", { title: why }, badge(f.check.before ? "quoted text is in the version before the change" : checked, kind)), f.models > 1 ? badge(`${f.models} models`, "info") : null, f.simulated ? badge("simulated", "warn") : null,
         f.disputed_by ? badge(`disputed by ${f.disputed_by}`, "warn") : null, f.confirmed_by ? badge(`confirmed by ${plural(f.confirmed_by, "other model")}`, "info") : null,

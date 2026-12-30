@@ -54,9 +54,15 @@ def test_a_part_that_is_shown_again_to_explain_it_is_not_the_file() -> None:
     assert code_in(f"```python\n{whole}```\nWhat changed:\n```python\ndef f(x):\n```", "def f(x):\n    return x\n") == whole
 
 
+def test_the_old_file_that_is_quoted_first_is_not_the_answer_when_names_change() -> None:
+    old, new = "SEP = ','\n\ndef old_name(x):\n    return x.split(SEP)\n", "def new_name(x):\n    return x.split(',')\n"
+    assert code_in(f"The old file:\n```python\n{old}```\nNow:\n```python\n{new}```\n", old) == new
+    assert code_in(f"Nothing has to be changed:\n```python\n{old}```\n", old) == old
+
+
 # ---- amounts of money ------------------------------------------------------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("answer", ["1. Adults: 9 €\n2. Children from 6 to 14: 4 €", "Adults 9 € [1]\n2 children are free.", "Adult ticket: 9 EUR\n14 and under: 4 EUR", "Adults: €9\n2 children: €8",
-                                    "Since 2024 €9."])
+                                    "Since 2024 €9.", "Since 2024 € 9.", "Since 2024 EUR 9 per adult.", "Adults aged 15-64 € 9, children € 4.", "Adults from 15 € 9 [1]"])
 def test_the_sign_of_an_amount_does_not_take_the_number_of_the_next_line(answer: str) -> None:
     assert judged("obs-04", answer)["outcome"] == "correct"
 
@@ -116,6 +122,23 @@ async def test_a_restore_keeps_the_reason_of_a_stop_however_old_it_is_and_knows_
     assert said == ["1 request(s) to cloud providers since the backup still count in the budgets"], said
 
 
+async def test_a_cost_that_was_learned_after_the_backup_is_not_unknown_again(ctx: Any, tmp_path: Path) -> None:
+    p = add(ctx, Server(m=FREE), free_only=True)
+    await ask(p)
+    old, now, t = Path(ctx.settings.db_path), tmp_path / "coming.db", time.time()
+    for model in ("learned", "still unknown", "refused"):
+        ctx.db.execute(SQL, (model, "settled", "unknown", None, t - 50, t))
+    ctx.db.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    shutil.copy(old, now)
+    ctx.db.execute("UPDATE provider_requests SET cost_kind = 'reported', cost_usd = 0.25 WHERE model = 'learned'")
+    ctx.db.execute("UPDATE provider_requests SET cost_kind = 'refused' WHERE model = 'refused'")
+    restored.carry_over(old, now)
+    db = sqlite3.connect(now)
+    there = [tuple(r) for r in db.execute("SELECT model, cost_kind, cost_usd FROM provider_requests WHERE model != 'm' ORDER BY model")]
+    db.close()
+    assert there == [("learned", "reported", 0.25), ("refused", "refused", None), ("still unknown", "unknown", None)]  # each once: nothing is counted twice
+
+
 # ---- evaluations that are stopped --------------------------------------------------------------------------------------------------------------------------------
 async def test_another_name_for_a_provider_does_not_end_an_evaluation(ev: Evaluations) -> None:
     m = third_waits(ev)
@@ -166,6 +189,30 @@ def test_a_word_of_english_does_not_take_back_a_not(source: str, answer: str) ->
     assert ground("strict", "Is that so?", json.dumps({"quote": source, "answer": source}), cite)[1]["outcome"] == "answered"
 
 
+@pytest.mark.parametrize(("source", "opposite"), [
+    ("L'appareil est livré SANS batterie.", "L'appareil est livré avec batterie."), ("El aparato se entrega SIN batería.", "El aparato se entrega con batería."),
+    ("O aparelho é entregue SEM bateria.", "O aparelho é entregue com bateria."), ("LE SERVICE FONCTIONNE SANS RÉSEAU.", "Le service fonctionne avec réseau."),
+    ("Le proof of concept fonctionne sans licence.", "Le proof of concept fonctionne avec licence."), ("Le service « Out of Office » fonctionne sans réseau.", "Le service « Out of Office » fonctionne avec réseau."),
+    ("El servicio Sign in with Google funciona sin red.", "El servicio Sign in with Google funciona con red.")])
+def test_the_opposite_of_a_source_in_another_language_is_not_confirmed(source: str, opposite: str) -> None:
+    cite = [{"n": 1, "path": "lab.md", "text": f"# Info\n\n{source}\n", "start_line": 1, "end_line": 3, "heading": "", "outdated": ""}]
+    assert ground("strict", opposite, json.dumps({"quote": "", "answer": opposite}), cite)[1]["outcome"] != "answered"
+    assert ground("strict", opposite, json.dumps({"quote": "", "answer": source}), cite)[1]["outcome"] == "answered"
+
+
+@pytest.mark.parametrize("answer", ["There the restaurant stops when the wind is stronger than 17 metres per second.", "The quay restaurant stops when the wind is stronger than 17 metres per second.",
+                                    "Work on the restaurant stops when the wind is stronger than 17 metres per second."])
+def test_a_thing_that_no_source_mentions_is_noticed_wherever_it_stands_in_the_sentence(answer: str) -> None:
+    cite = [{"n": 1, "path": "quay.md", "text": "# Quay\n\nWork on the quay stops when the wind is stronger than 17 metres per second.\n", "start_line": 1, "end_line": 3, "heading": "", "outdated": ""}]
+    assert ground("strict", "What is the name of the restaurant?", json.dumps({"quote": "", "answer": answer}), cite)[1]["outcome"] != "answered"
+
+
+def test_to_call_somebody_is_not_to_ask_for_a_name() -> None:
+    cite = [{"n": 1, "path": "pump.md", "text": "# Pump\n\nThe technician is called when the pump stops for 10 minutes.\n", "start_line": 1, "end_line": 3, "heading": "", "outdated": ""}]
+    answer = "The plumber is called when the pump stops for 10 minutes."
+    assert ground("strict", "Is the plumber called when the pump stops?", json.dumps({"quote": "", "answer": answer}), cite)[1]["outcome"] == "answered"
+
+
 @pytest.mark.parametrize("text", ["O serviço funciona sem rede.", "El servicio funciona sin red.", "Le service fonctionne sans réseau."])
 def test_without_in_another_language_is_still_counted(text: str) -> None:
     assert " not " in english_not(text)
@@ -188,10 +235,21 @@ def test_two_files_whose_names_differ_in_a_blank_are_two_files(app_ctx: Any) -> 
     assert client.post(f"/api/projects/{pid}/files/delete", json={"path": "d/x.txt "}).status_code == 200 and [f.name for f in (root / "d").iterdir()] == ["x.txt"]
 
 
+@pytest.mark.parametrize("name", ["x.txt\n", "\tx.txt", "x.txt\r\n", " x.txt "])
+def test_a_line_end_that_was_copied_with_a_name_does_no_harm(app_ctx: Any, name: str) -> None:
+    client, _ = app_ctx
+    login(client)
+    pid = project(client, {"x.txt": "one"})
+    assert text(client, pid, name) == "one"
+    assert client.post(f"/api/projects/{pid}/files/delete", json={"path": name}).status_code == 200 and paths(client, pid) == []
+
+
 @pytest.mark.parametrize(("diff", "expected"), [
+    ("--- a/b.py\n+++ b/b.py\n@@ -1 +1 @@\n-B\n+B9\nrename from a.py\nrename to b.py\nrename from b.py\nrename to n.py\n", {"b.py": "A\n", "n.py": "B9\n"}),
+    ("rename from a.py\nrename to n.py\nrename from n.py\nrename to m.py\n", {"b.py": "B\n", "m.py": "A\n"}),
     ("rename from a.py\nrename to b.py\nrename from b.py\nrename to c.py\n", {"b.py": "A\n", "c.py": "B\n"}),
     ("rename from b.py\nrename to c.py\nrename from a.py\nrename to b.py\n", {"b.py": "A\n", "c.py": "B\n"}),
-    ("rename from a.py\nrename to b.py\nrename from b.py\nrename to a.py\n", {"a.py": "B\n", "b.py": "A\n"})], ids=["chain", "chain backwards", "swap"])
+    ("rename from a.py\nrename to b.py\nrename from b.py\nrename to a.py\n", {"a.py": "B\n", "b.py": "A\n"})], ids=["changed first", "one after another", "chain", "chain backwards", "swap"])
 def test_files_that_take_the_names_of_each_other_keep_their_text(app_ctx: Any, diff: str, expected: dict[str, str]) -> None:
     client, ctx = app_ctx
     login(client)

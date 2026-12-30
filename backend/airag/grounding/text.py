@@ -37,23 +37,35 @@ _NOT_ELSEWHERE = re.compile(
     r"\b(?:nicht|nichts|kein(?:e[mnrs]?|erlei)?|nie|niemals|niemand(?:e[mn])?|nirgend\w*|ohne|weder|jamais|aucune?|senza|nunca|jamás|ningún|ninguna?|nadie|tampoco"
     r"|não|nenhum\w*|ninguém|niet|geen|nooit|zonder|nergens|niemand|inte|ingen|aldrig|ikke|aldri|uden|uten|bez|nigdy|żaden|не|нет|нельзя|никогда|никто|без"
     r")\b|\bnon\b(?!-)", re.IGNORECASE)
-_ENGLISH = re.compile(r"\b(?:the|is|are|was|were|of|and|with|not|this|that|be|by|from|have|does|should|must|can|when|without)\b", re.IGNORECASE)
-_NOT_THERE = {re.compile(r"\b(?:le|la|les|des|est|une|dans|du|et|pour|avec|sont|doit|peut|peuvent)\b", re.IGNORECASE): re.compile(r"\bsans\b", re.IGNORECASE),
-              re.compile(r"\b(?:el|la|los|las|es|una|para|del|se|debe|puede|está|con)\b", re.IGNORECASE): re.compile(r"\bsin\b", re.IGNORECASE),
-              re.compile(r"\b(?:o|os|as|uma|para|do|da|deve|pode|está|com|é)\b", re.IGNORECASE): re.compile(r"\bsem\b", re.IGNORECASE)}
+# "sans", "sin" and "sem" are words or abbreviations of English too ("it is a sin", "the sans font", "The SEM images do not …"), and a sentence of another
+# language can hold English names ("proof of concept", "Sign in with Google"). So the words of both languages are counted, without those that both have.
+_ENGLISH = re.compile(r"\b(?:the|is|are|was|were|of|and|with|not|this|that|be|by|from|have|has|does|should|must|can|will|when|which|without|to|for|in|at|it|its|if|but|they|we|you|your)\b", re.IGNORECASE)
+_ENGLISH_BEFORE = re.compile(r"\b(?:the|an?|no|of|is|was|this|that|his|her|our|their|my|your|its|every|each|any|mortal|deadly|original)\W*$", re.IGNORECASE)
+_NOT_THERE = {word: (re.compile(rf"\b(?:{few})\b|{more}", re.IGNORECASE), re.compile(rf"\b{word}\b", re.IGNORECASE)) for word, few, more in (
+    ("sans", "le|la|les|des|est|un|une|dans|du|et|pour|avec|sont|doit|peut|peuvent|au|aux|ce|cette|il|elle|qui|que|sur|ses|être", r"\b(?:qu|[ldnscj])['’]|[éèêçùâîôûœ]"),
+    ("sin", "el|la|los|las|es|un|una|para|del|se|debe|puede|está|con|que|por|su|sus|al|lo|fue|más", r"[áéíóúñ¿¡]"),
+    ("sem", "o|os|um|uma|para|da|dos|das|deve|pode|está|com|é|que|não|ao|na|nos|pelo|se|foi|são|seu|sua", r"[ãõáâçéêíóôú]"))}
 
 
 def english_not(text: str) -> str:
     """The usual words for "not" of other languages as "not", so that they are counted."""
     if text.isascii() and not _NOT_ELSEWHERE.search(text) and not re.search(r"\b(?:sans|sin|sem|ne|n')", text, re.IGNORECASE):
         return text
-    english = _ENGLISH.search(text)  # "The SEM images do not …", "it is a sin", "the sans font": a word of English, or an abbreviation
+    before, english = text, len({w.lower() for w in _ENGLISH.findall(text)})
     text = _NOT_ELSEWHERE.sub(" not ", _NOT_TWICE.sub(" not ", text))
-    if english:
-        return text
-    for language, word in _NOT_THERE.items():
-        if language.search(text):
-            text = word.sub(lambda m: m[0] if m[0].isupper() else " not ", text)
+    for language, word in _NOT_THERE.values():
+        if not word.search(before) or not (own := len({w.lower() for w in language.findall(before)})):
+            continue
+
+        def replaced(m: re.Match[str], own: int = own) -> str:
+            around = m.string[max(0, m.start() - 40):m.start()]  # only the word before it is looked at
+            if m[0].isupper():  # an abbreviation, or a word that somebody wants to be seen: only where the sentence clearly is of that language
+                return " not " if own > max(english, 1) else m[0]
+            if m[0][0].isupper() and re.search(r"\w[ \t]*$", around):  # "Open Sans", "Comic Sans"
+                return m[0]
+            return m[0] if _ENGLISH_BEFORE.search(around) and own <= english else " not "
+
+        text = word.sub(replaced, text)
     return text
 
 

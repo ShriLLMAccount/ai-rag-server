@@ -153,7 +153,7 @@ def test_what_the_last_look_at_the_corrections_found(tmp_path: Path) -> None:
     user = ctx.auth.create_user("admin", TEST_PASSWORD, is_admin=True)
     ctx.providers.upsert(ProviderConfig(id="slow", kind="simulated", display_name="slow", locality="local", approved_classifications=["public", "private"],
                                         config={"token_delay_ms": 60}))
-    for c in ("c_a", "c_b", "c_c", "c_d", "c_e"):
+    for c in ("c_a", "c_b", "c_c", "c_d", "c_e", "c_f", "c_g", "c_h", "c_i"):
         ctx.db.execute("INSERT INTO conversations(id, owner_id, title, provider_id, created_at, updated_at) VALUES (?, ?, ?, 'slow', 1, 1)", (c, user.id, f"conv {c}"))
     for i, role in enumerate(("user", "assistant")):
         ctx.db.execute("INSERT INTO messages(id, conversation_id, role, content, status, created_at, updated_at) VALUES (?,'c_a',?,'earlier text','complete',?,1)", (f"m_{role}", role, 2 + i))

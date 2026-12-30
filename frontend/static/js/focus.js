@@ -12,7 +12,7 @@ const shown = (el) => el.getClientRects().length > 0;
 const usable = (el) => shown(el) && !el.disabled;
 
 /** What tells the row of a list from its neighbours: the name of what it shows, or else its first words. And the named parts that a control is in. */
-const rowOf = (el) => { const r = el.closest("[data-row], tr, li, article, details, .provider-card, .card"); return r ? r.dataset.row || r.dataset.provider || r.dataset.service || r.dataset.id || (r.textContent || "").trim().slice(0, 40) : ""; };
+const rowOf = (el) => { const r = el.closest("[data-row], tr, li, article, details, .provider-card, .card"); return r ? r.dataset.row || r.dataset.provider || r.dataset.service || r.dataset.id || r.id || r.getAttribute("aria-label") || (r.textContent || "").trim().slice(0, 40) : ""; };
 function partsOf(el, root) {
   const names = [];
   for (let e = el.parentElement; e && e !== root; e = e.parentElement) if (e.hasAttribute("aria-label")) names.push(e.getAttribute("aria-label"));

@@ -96,7 +96,8 @@ export class ChatPanel {
     this.list.scrollTop = this.list.scrollHeight;
     while (!stop.signal.aborted) {
       await new Promise((done) => { const t = setTimeout(done, 700); stop.signal.addEventListener("abort", () => { clearTimeout(t); done(); }, { once: true }); });
-      const now = stop.signal.aborted ? null : await get(`/api/conversations/${id}`).catch(() => null);
+      // Whoever leaves does not wait for this look: until it ended, nothing could be sent in the other conversation.
+      const now = stop.signal.aborted ? null : await Promise.race([get(`/api/conversations/${id}`).catch(() => null), new Promise((done) => stop.signal.addEventListener("abort", () => done(null), { once: true }))]);
       if (now && !(now.searching || []).includes(request)) break;
     }
     if (this.abort !== stop) return;
@@ -204,7 +205,7 @@ export class ChatPanel {
       this.list.append(h("div", { class: "msg warn-box small wrap-any" }, stored ? `Not answered: ${no.why}` : "This message has no answer.", " ",
         h("button", { class: "link", onclick: () => this.regenerate() }, "Try again")));
     }
-    if (no && !stored) this.list.append(h("div", { class: "msg warn-box small wrap-any" }, `Your last message was not taken: ${no.why}. It is in the field below.`));
+    if (no && !stored && !(c.searching || []).includes(no.request)) this.list.append(h("div", { class: "msg warn-box small wrap-any" }, `Your last message was not taken: ${no.why}. It is in the field below.`));
     const omitted = last && last.role === "assistant" ? ((last.routing || {}).prompt || {}).history_omitted : 0;
     if (omitted && c.mode === "chat") {
       this.list.append(h("div", { class: "msg info-box small" }, `The model did not see the first ${omitted} messages: they no longer fit. `,
@@ -658,8 +659,9 @@ export class ChatPanel {
       if (e.name !== "AbortError") {
         // A message that was not taken is shown with its reason in the conversation; a second notice would only cover something.
         if (e instanceof ApiError && !(!taken && path.endsWith("/messages") && this.conv && this.conv.id === id)) errorToast(e);
-        if (!taken && e instanceof ApiError && this.unsent) this.unsent.request = null; // answered: it is not on its way any more
-        if (!taken) this.refused = { id, why: e.message.replace(/\.$/, ""), content: body && body.content, before };
+        // Answered: it is not on its way any more. But a proxy that lost patience (502, 503, 504, 520 and up) knows nothing about that.
+        if (!taken && e instanceof ApiError && e.status < 502 && this.unsent) this.unsent.request = null;
+        if (!taken) this.refused = { id, why: e.message.replace(/\.$/, ""), content: body && body.content, before, request: this.requestId };
       }
     } finally {
       this.abort = null;

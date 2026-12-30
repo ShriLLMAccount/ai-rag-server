@@ -614,7 +614,8 @@ class PatchService:
         diff_parts: list[str] = []
         # One name for each file, however it was written: "a.py" and "./a.py" twice in one patch could not be taken back.
         all_edits = {self._name(p): new for p, new in edits.items()}
-        arrived: set[str] = set()  # the new names of renamed files, whose old names mean the files that were there before the patch: a -> b, b -> c
+        # Names that a renamed file has got, with what was there before it (and is meant by "b -> c" after "a -> b"), or None if nothing was.
+        arrived: dict[str, str | None] = {}
         modes: dict[str, int] = {}
         for d in diffs or []:
             path, src = self._name(d["new"] or d["old"] or ""), self._name(d["old"]) if d["old"] else None
@@ -623,16 +624,23 @@ class PatchService:
                 continue
             # Another difference for the same file before this one: this one goes on from there, or it does not fit and is refused.
             moved = bool(d.get("renamed") and src and src != path)
-            cur = all_edits[src] if src in all_edits and not (moved and src in arrived) else self._current_text(project_id, src)[0] if src else None
+            earlier = arrived.get(src) if moved and src else None  # without one, "a -> n, n -> m" goes on with the renamed file
+            cur = earlier if earlier is not None else all_edits[src] if src in all_edits else self._current_text(project_id, src)[0] if src else None
             if moved and cur is None:
                 raise PatchError(f"{src} does not exist, so it cannot be renamed to {path}")
-            all_edits[path] = apply_hunks(cur or "", d["hunks"])
+            text = apply_hunks(cur or "", d["hunks"])
             if moved and src:
-                arrived.add(path)
-                if src not in arrived:
+                arrived[path] = all_edits[path] if path in all_edits else self._current_text(project_id, path)[0]
+                if earlier is not None:
+                    arrived[src] = None  # moved on; what stands under this name now is the file that came
+                else:
                     all_edits[src] = None
-                with contextlib.suppress(FileNotFoundError, NotADirectoryError):
-                    modes[path] = safefs.mode_of(self.ws.root(project_id), src)
+                    if arrived.pop(src, "") is None and src in modes:
+                        modes[path] = modes.pop(src)
+                if path not in modes or earlier is not None:
+                    with contextlib.suppress(FileNotFoundError, NotADirectoryError):
+                        modes[path] = safefs.mode_of(self.ws.root(project_id), src)
+            all_edits[path] = text
         if not all_edits:
             raise PatchError("no file changes found")
         if len(all_edits) > MAX_PATCH_FILES:

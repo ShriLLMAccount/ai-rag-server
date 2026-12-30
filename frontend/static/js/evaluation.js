@@ -79,7 +79,7 @@ async function overview(page, current) {
   function draw() {
     const mine = rows.filter((r) => (!kind.value || r.kind === kind.value) && (!set.value || r.dataset.id === set.value));
     both.disabled = chosen.size !== 2;
-    fill(list, mine.length ? mine.map((r) => h("article", { class: "task", "aria-label": r.title },
+    fill(list, mine.length ? mine.map((r) => h("article", { class: "task", "aria-label": r.title, dataset: { row: r.id } },
       h("div", { class: "row wrap" }, h("label", { class: "inline" }, h("input", { type: "checkbox", checked: chosen.has(r.id), "aria-label": `Choose ${r.title} for a comparison`,
         onchange: (e) => { if (e.target.checked) chosen.add(r.id); else chosen.delete(r.id); both.disabled = chosen.size !== 2; } })),
       h("a", { href: `#/evaluation/${r.id}` }, r.title), evidence(r.evidence), r.status !== "completed" ? badge(...STATUS[r.status]) : null, h("span", { class: "spacer" }), h("strong", {}, score(r))),

@@ -1,7 +1,7 @@
 // What the last look at the corrections found in the page: a key pressed twice, a question that is asked while one is away, text that goes into another field.
 const { walk } = require('./walk.cjs');
 const { PROJECT } = process.env;
-walk([/ERR_FAILED/, /No connection to AIRAG/, /HTTP 409 POST .*\/messages$/, /status of 409/], async (w) => {
+walk([/ERR_FAILED/, /No connection to AIRAG/, /HTTP 409 POST .*\/messages$/, /status of 409/, /HTTP 50[24] POST .*\/messages$/, /status of 50[24]/], async (w) => {
   const { page, step, must, api, BASE } = w;
   page.on('dialog', (d) => d.accept());
   const field = '.composer textarea', stop = '.composer button.danger';
@@ -52,6 +52,57 @@ walk([/ERR_FAILED/, /No connection to AIRAG/, /HTTP 409 POST .*\/messages$/, /st
     await page.waitForFunction(() => document.querySelector('.composer textarea').value === 'search slowly and stop');
     await page.waitForTimeout(3000);
     must((await messages('c_e')).length === 0, 'nothing was stored, and no model was asked');
+  });
+  await step('a proxy that lost patience during the search does not make the question be asked twice', async () => {
+    await show('c_f');
+    await page.route('**/api/conversations/c_f/messages', async (r) => {
+      r.fetch().catch(() => {}); // it arrives, and the server goes on with it
+      await new Promise((f) => setTimeout(f, 800));
+      await r.fulfill({ status: 504, contentType: 'text/html', body: '<html>Gateway Time-out</html>' });
+    });
+    await send('please search slowly behind a proxy');
+    await page.waitForResponse((r) => r.status() === 504);
+    await page.waitForSelector('.messages [role=status]:has-text("Your question has arrived")');
+    must(await page.inputValue(field) === '' && await page.locator('.messages .warn-box').count() === 0, 'it is not in the field again, and nothing says that it was not taken');
+    await page.unroute('**/api/conversations/c_f/messages');
+    await finished(1);
+    must((await messages('c_f')).length === 2 && await page.inputValue(field) === '', 'one question, one answer');
+  });
+  await step('a question that never got past the proxy stands in the field again', async () => {
+    await show('c_i');
+    await page.route('**/api/conversations/c_i/messages', (r) => r.fulfill({ status: 502, contentType: 'text/html', body: '<html>Bad Gateway</html>' }));
+    await send('nobody hears this');
+    await page.waitForSelector('.messages .warn-box:has-text("It is in the field below")');
+    await page.unroute('**/api/conversations/c_i/messages');
+    must(await page.inputValue(field) === 'nobody hears this' && (await messages('c_i')).length === 0, 'the text is there, and the server has nothing');
+  });
+  await step('a slow look at one conversation does not keep a question from another one', async () => {
+    await show('c_g');
+    await send('search slowly as well');
+    await page.waitForTimeout(300);
+    await page.reload();
+    await titled('c_g');
+    await page.waitForSelector('.messages [role=status]:has-text("Your question has arrived")');
+    let looks = 0;
+    await page.route('**/api/conversations/c_g', async (r) => { looks += 1; await new Promise((f) => setTimeout(f, 5000)); await r.continue().catch(() => {}); });
+    for (let i = 0; i < 30 && !looks; i++) await page.waitForTimeout(100);
+    await choose('c_h');
+    await send('a question in another one');
+    await page.waitForSelector('.msg.user:has-text("a question in another one")', { timeout: 3000 });
+    must(looks > 0 && await page.inputValue(field) === '', 'the look was still on its way, and the question was sent');
+    await finished(1);
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+  });
+  await step('"Stop" keeps the keyboard while the index is made', async () => {
+    let seen = 0;
+    await page.route(/\/api\/projects\/[^/]+\/index$/, (r) => { seen += 1; return r.fulfill({ json: { status: 'indexing', progress: { seen, total: 900, current: `docs/part-${seen}.md` } } }); });
+    await page.goto(`${BASE}/#/documents`);
+    await page.waitForSelector('section[aria-label="Index"] button:has-text("Stop")');
+    await page.focus('section[aria-label="Index"] button:has-text("Stop")');
+    const from = seen;
+    await page.waitForFunction((n) => (document.querySelector('section[aria-label="Index"] [role=status]').textContent.match(/part-(\d+)/) || [])[1] > n, from + 1, { timeout: 8000 });
+    must(await page.evaluate(() => document.activeElement.textContent) === 'Stop', `after ${seen - from} new pictures of the card the focus is on: ${await page.evaluate(() => document.activeElement.textContent.slice(0, 30) || document.activeElement.localName)}`);
+    await page.unrouteAll({ behavior: 'wait' });
   });
   await step('a conversation that cannot be loaded does not leave a dead piece of an answer', async () => {
     await show('c_c');

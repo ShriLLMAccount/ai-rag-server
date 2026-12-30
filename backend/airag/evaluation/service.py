@@ -48,7 +48,7 @@ if TYPE_CHECKING:
 log = logging.getLogger("airag.evaluation")
 FORMAT = "airag-evaluation/1"
 PACKAGE = str(Path(__file__).resolve().parents[2])
-GRADER = "rules/3"
+GRADER = "rules/4"
 MAX_REPETITIONS, MAX_REQUESTS = 5, 1000
 OPEN = ("queued", "running")
 ALIVE_S, SAY_S, LOOK_S = 60.0, 10.0, 2.0  # somebody works on it, as long as the last word is not older; how often that is said, and how often the wish to stop is looked for
@@ -105,6 +105,7 @@ def code_in(text: str, given: str = "") -> str:
     """The content of the file in an answer: the last code block that defines what the file that was ``given`` defines (the old version may be quoted before it,
     an example of its use may follow); without such a block the longest one; or everything if there is none and it looks like code."""
     if blocks := _BLOCK.findall(text):
+        blocks = [b for b in blocks if b.split() != given.split()] or blocks  # the old file, quoted before the new one that gives something another name
         def defined(code: str) -> int:
             return len(names & {a or b for a, b in _DEFINES.findall(code)})
         names = {a or b for a, b in _DEFINES.findall(given)}

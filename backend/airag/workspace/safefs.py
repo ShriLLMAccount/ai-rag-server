@@ -92,8 +92,10 @@ def open_dir(root: str, rel_dir: str, *, create: bool = False, mode: int = 0o755
 def existing(root: str, path: str) -> str:
     """The path of a file that is there. The name as it was given comes first: "x.txt" and "x.txt " can be two files, and only one of them was meant."""
     rel = normalize_rel(path)
-    if path != rel and exists(root, same := normalize_rel(path, exact=True)):
-        return same
+    if path != rel:
+        with contextlib.suppress(PathError):  # a line end behind the name: no such name is possible, so the other one was meant
+            if exists(root, same := normalize_rel(path, exact=True)):
+                return same
     return rel
 
 

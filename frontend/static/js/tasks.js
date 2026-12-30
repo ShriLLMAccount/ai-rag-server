@@ -38,7 +38,7 @@ export async function mount(view) {
     sessionStorage.setItem("code.tab", e.open.tab);
   };
 
-  const row = (e) => h("article", { class: `task ${e.group}`, "aria-label": e.title },
+  const row = (e) => h("article", { class: `task ${e.group}`, "aria-label": e.title, dataset: { row: `${e.kind}/${e.id}` } },
     h("div", { class: "row wrap" }, e.bad ? badge(words(e.state), "error") : e.group === "waiting" ? badge(words(e.state), "warn") : statusBadge(words(e.state)), h("a", { href: e.link, onclick: goTo(e) }, e.title),
       h("span", { class: "spacer" }), e.group === "waiting" ? h("a", { class: "button", href: e.link, onclick: goTo(e) }, "Look at it") : null,
       e.actions.map((a) => h("button", { class: a.danger ? "danger" : "", onclick: act(a) }, a.label))),

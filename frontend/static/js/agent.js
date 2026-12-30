@@ -792,7 +792,7 @@ async function dashboard(body) {
     } }, h("strong", {}, runs.filter((r) => r.group === k).length), label))));
     const shown = runs.filter((r) => !filter || r.group === filter);
     area.append(h("table", { class: "grid runs" }, h("thead", {}, h("tr", {}, ...["Run", "State", "Next", "Steps", "Requirements", "Tests", "Used", "Changed"].map((x) => h("th", {}, x)))),
-      h("tbody", {}, ...shown.map((r) => h("tr", {},
+      h("tbody", {}, ...shown.map((r) => h("tr", { dataset: { row: r.id } },
         h("td", {}, h("a", { href: `#/agent/run/${r.id}` }, r.title), h("div", { class: "muted small" }, `${r.project_name} · ${r.model}`)),
         h("td", {}, stateBadge(r), r.live ? h("div", { class: "muted small" }, `${r.live.provider_id}, ${minutes(Math.max(0, Date.now() / 1000 - r.live.since))}`) : null),
         h("td", { class: "small" }, r.group === "finished" ? "" : r.next, r.group === "stopped" ? h("div", { class: "muted" }, r.reason) : null),

@@ -113,8 +113,7 @@ _DESCRIBED = re.compile(r"\b(?:[Tt]he|[Aa]n?|[Oo]ur|[Tt]heir|[Ii]ts)\s+((?:[a-z]
 _TITLE = r"((?:[a-z][\w-]*\s+){0,2}[a-z][\w-]*)"
 _TITLES = (re.compile(rf"\b(?:[Tt]he|[Oo]ur|[Tt]heir|[Ii]ts)\s+{_TITLE}\s+(?:(?:of|for|at|in|on)\s+[^.;:]{{1,60}}?\s+)?(?:is|was)\s+(?:called\s+|named\s+)?[A-Z][a-zà-öø-ÿ]"),
            re.compile(rf"[A-Z][\w'’-]+\s+(?:is|was)\s+(?:the|our|their|its|an?)\s+{_TITLE}(?=\s+(?:of|for|at|in|on)\b|\W*$|[,.;])"))
-_THING = re.compile(r"\W*(?:(?:the|an?|our|your|this|that|any|each|every)\s+)?([a-z][\w-]*)", re.IGNORECASE)  # what a sentence begins with
-_ASKS_NAME = re.compile(r"\b(?:names? of|(?:is|are|was|were)\b[^.?!]{1,80}\b(?:called|named))\b", re.IGNORECASE)
+_ASKS_NAME = re.compile(r"\b(?:names? of|(?:what|how)(?:\s+(?:is|are|was|were)|['’]s)\b[^.?!]{1,80}\b(?:called|named))\b", re.IGNORECASE)  # not "Is the plumber called when …?"
 _TIME_WORDS = frozenset(stem(w) for w in "hour hourly day daily week weekly month monthly year yearly annual annually annum".split())
 _PHRASE = re.compile(r"(?<![\w.])[A-Z][\w'’&-]*(?:[ \t]+(?:[A-Z][\w'’&-]*|\d{1,4}[A-Za-z]?\b(?![.,:]\d)))*")
 _RULE = re.compile(r"\|?[\s:|-]*-[\s:|-]*")  # |---|---|
@@ -936,10 +935,10 @@ class Verifier:
             from_question += assumed
         elif invented := [w for w in assumed if any(w in terms(t.split()[-1]) for rx in _TITLES for t in rx.findall(plain))]:
             from_question += invented  # a name that the sources do have, with a title that they do not give to anybody
-        elif assumed and not words and _ASKS_NAME.search(self.question) and (m := _THING.match(plain)) and terms(m.group(1)) & set(assumed):
+        elif assumed and not words and _ASKS_NAME.search(self.question):
             # "What is the name of the restaurant?" "The restaurant stops when the wind is strong": no name, and no source mentions a restaurant.
             # Without the question for a name this would also hit other words for the same: "traders" for "stallholders".
-            from_question += sorted(terms(m.group(1)))
+            from_question += assumed
         else:  # "Which plan is the cheapest?": that needs a comparison, which is not made here
             from_question += [w for w in assumed if re.search(rf"\b{w}\w*est\b|\b{w}\b(?<=est)", said.low)]
         days = weekdays(plain) - frozenset().union(*(weekdays(f"{p.text} {p.head} {p.header}") for _, p in used))

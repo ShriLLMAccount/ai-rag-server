@@ -233,4 +233,20 @@ Three more came from the complete runs after these corrections, not from a revie
 Tests: `tests/integration/test_rc9_late_review.py` (37 of 49 cases fail without the corrections, the others hold what was right before) and `tests/e2e/late_walk.cjs`. Tried by both contexts without a finding: reservations of
 costs under 120 random requests that end in every way, twenty that save one file at once, eight approvals of one change at once, pictures of 20 kinds, private keys in 60,000 random texts.
 
-**These corrections were not reviewed again by another context.** They are the first thing that an independent review should look at.
+One more context looked at these corrections (`ddb537d..e330e5e`). It reproduced ten mistakes; eight of them (L25, L26, L29 to L34) had been made by the corrections above, wholly or in part, and L27 and L28 were the half that these had left:
+
+| | Severity | What was wrong | State |
+|---|---|---|---|
+| L25 | high | Strict mode confirmed the opposite of a French, Spanish or Portuguese source ("livré avec batterie" against "livré SANS batterie") if the word for "without" was in capitals, or if an English name such as "proof of concept" stood in the sentence: the correction of L2 looked for one English word only | corrected: the words of both languages are counted |
+| L26 | medium | In *Documents*, "Stop" lost the keyboard focus every second while an index was made, because the text of its card changes | corrected: rows and cards are known by their name, not by their first words |
+| L27 | medium | A proxy that answered 502 to 524 during the search put the question back into the field while the server went on with it: sent again, it was asked twice (the other half of L4) | corrected: the page asks the server, as after a lost connection |
+| L28 | medium | A restore dropped a cost that was unknown at the time of the backup and was learned afterwards, and with it the stop of a provider for which only free requests are allowed (the other half of L7) | corrected |
+| L29 | medium | "Since 2024 € 9" was read as 2024 euros, and right answers were graded as wrong: made by the correction of L6. No stored answer has such a sentence | corrected (`rules/4`) |
+| L30 | low | While the page looked at one conversation over a slow connection, "Send" in another one did nothing for some seconds | corrected |
+| L31 | low | A file name with a line end or a tab at its edge was refused; before, the file was found | corrected |
+| L32 | low | In a difference that changes `b` and then renames `a` to `b` and `b` to `c`, the change to `b` was lost; two renames of one file after another were refused | corrected |
+| L33 | low | "What is the name of the restaurant?": a restaurant that no source mentions was noticed only as the first word of the answer; "Is the plumber called when …?" was taken for a question for a name | corrected. "What are the names of the lorries?" stays without an answer if the sources only say "trucks" |
+| L34 | low | If a model quoted the old file first and gave a function another name, the old file was graded | corrected. No task of the present sets asks for that |
+
+Tests: 23 new cases in `test_rc9_late_review.py` (22 fail without the corrections, one holds what was right) and four steps in `late_walk.cjs` (three fail without them). The 48 stored answers of the real models get the same grades with `rules/4`,
+and the check of documents gives the same verdict for all 2,599 stored statements.

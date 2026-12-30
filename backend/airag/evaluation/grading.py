@@ -50,14 +50,21 @@ def contains(hay: str, needle: str) -> bool:
     return re.search(left + re.escape(n) + right, hay) is not None
 
 
-# "€ 9", "€9", "EUR 9". After a number, the sign belongs to that: "adults: 9 €", and on the next line "2. children: 4 €".
-_MONEY = re.compile(r"(?<!\d)(?:€(?=\d)|(?<!\d )(?:€|\beur))\s*(\d+(?:[.,]\d+)*)")
+# "€ 9", "€9", "EUR 9". Between two numbers the sign belongs to the one that it touches ("2024 €9"), else to the first one if the second counts something
+# ("9 € 2 children free"), else to the second one ("since 2024 € 9"). Lines are read one by one: "adults: 9 €", and on the next line "2. children: 4 €".
+_COUNTS = r"(?![\w.,]*\d)(?!\s+(?!(?:per|for|each|and|or|an?|in|on|if|to|from|until|with|plus|extra|only|now|is|was)\b)[a-z])"
+_MONEY = re.compile(rf"(?<!\d)(?:€(?=\d)|(?<!\d )(?:€|\beur))\s*(\d+(?:[.,]\d+)*)|(?<=\d )(?:€|\beur) (\d+(?:[.,]\d+)*){_COUNTS}")
 _EURO = re.compile(r"\s*(?:€|\beur(?:os?)?\b)")
 _DENIED = r"(?<!\bnot )(?<!n't )(?<!\bno )(?<!\bnever )"
 
 
 def _euros(s: str) -> str:
-    return _EURO.sub(" euro", _MONEY.sub(r"\1 euro", s))
+    return _EURO.sub(" euro", _MONEY.sub(lambda m: f"{m[1] or m[2]} euro", s))
+
+
+def _read(text: str) -> str:
+    """An answer as ``finds`` reads it: like ``norm``, but amounts of money line by line."""
+    return " ".join(x for line in text.splitlines() if (x := _euros(norm(line))))
 
 
 def finds(hay: str, needle: str, *, claimed: bool = False) -> bool:
@@ -102,7 +109,7 @@ def grade(r: dict[str, Any], q: dict[str, Any], *, version: int = 1) -> dict[str
     has = contains if version == 1 else finds
     claims = contains if version == 1 else partial(finds, claimed=True)
     raw = r["answer"] or ""
-    text = norm(MARKER.sub(" ", raw))
+    text = norm(MARKER.sub(" ", raw)) if version == 1 else _read(MARKER.sub(" ", raw))
     ans = q["answerability"]
     matched = [any(claims(text, x) for x in g) for g in q["must"]]
     bad = [x for x in q["must_not"] if has(text, x)]

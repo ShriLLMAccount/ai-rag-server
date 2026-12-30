@@ -143,18 +143,21 @@ def carry_over(present: Path, coming: Path) -> list[str]:
             same = "account, model, started_at"
             # A cost that nobody has looked at yet is the reason why a provider with "only free" stands still, however old it is.
             matters = "(started_at > ? OR acknowledged_at IS NULL AND free_only = 1 AND cost_kind IN ('reported', 'unknown'))"
-            found = old.execute(f"SELECT {', '.join(use or ['id'])}, {same}, cost_kind = 'refused' FROM provider_requests WHERE {matters}", (since,)).fetchall()  # noqa: S608 - names of columns
+            found = old.execute(f"SELECT {', '.join(use or ['id'])}, cost_kind != 'unknown', {same}, cost_kind = 'refused' FROM provider_requests WHERE {matters}", (since,)).fetchall()  # noqa: S608 - names of columns
             rows = [r[:-1] for r in found if not r[-1]]
             if not there:
                 if rows:
                     out.append(f"the backup is from a version without a record of costs: the {len(rows)} request(s) to cloud providers of the last two months count in no budget any more")
             else:
-                # What was on its way at the time of the backup has ended since, and the present record knows how.
-                there_as = {tuple(r[:3]): r[3] for r in new.execute(f"SELECT {same}, state FROM provider_requests")}  # noqa: S608
-                missing = [r for r in rows if there_as.get(tuple(r[-3:]), "in_flight") == "in_flight"]
-                refused = [r[:-1] for r in found if r[-1] and there_as.get(tuple(r[-4:-1])) == "in_flight"]
-                new.executemany("DELETE FROM provider_requests WHERE account = ? AND model = ? AND started_at = ? AND state = 'in_flight'", [r[-3:] for r in [*missing, *refused]])
-                new.executemany(f"INSERT INTO provider_requests({', '.join(use)}) VALUES ({', '.join('?' * len(use))})", [r[:-3] for r in [*missing, *refused]])  # noqa: S608
+                # What was on its way at the time of the backup has ended since, a cost that was unknown may have been learned, and the present record knows it.
+                there_as = {tuple(r[:3]): r[3:] for r in new.execute(f"SELECT {same}, state, cost_kind FROM provider_requests")}  # noqa: S608
+                on_its_way = {k for k, (state, _) in there_as.items() if state == "in_flight"}
+                unknown = {k for k, (_, kind) in there_as.items() if kind == "unknown"}
+                missing = [r for r in rows if (k := tuple(r[-3:])) not in there_as or k in on_its_way or (k in unknown and r[-4])]
+                refused = [r[:-1] for r in found if r[-1] and tuple(r[-4:-1]) in on_its_way | unknown]
+                new.executemany("DELETE FROM provider_requests WHERE account = ? AND model = ? AND started_at = ? AND (state = 'in_flight' OR cost_kind = 'unknown')",
+                                [r[-3:] for r in [*missing, *refused]])
+                new.executemany(f"INSERT INTO provider_requests({', '.join(use)}) VALUES ({', '.join('?' * len(use))})", [r[:-4] for r in [*missing, *refused]])  # noqa: S608
                 if missing:
                     out.append(f"{len(missing)} request(s) to cloud providers since the backup still count in the budgets")
         new.execute("COMMIT")
