@@ -29,6 +29,7 @@ from airag.providers.ollama import OllamaProvider
 from airag.providers.openai_compatible import OpenAICompatibleProvider, ollama_cloud_name
 from airag.providers.registry import validate_provider_config
 from conftest import login
+from fixtures import office_files
 from fixtures import provider_protocols as fx
 
 Handler = Callable[[httpx.Request], httpx.Response]
@@ -472,8 +473,7 @@ def test_whether_an_image_is_sent_depends_on_the_model(app_ctx: Any, models: lis
     client, ctx = app_ctx
     caps = {} if provider_wide is None else {"capabilities": {"vision": provider_wide}}
     client, seen = _chat(app_ctx, stream(chunk("a cat", "stop"), DONE), "local", models=models, **caps)
-    png = b"\x89PNG\r\n\x1a\n" + b"\0" * 32
-    up = client.post("/api/files", files={"file": ("cat.png", png, "image/png")}, data={"kind": "attachment"})
+    up = client.post("/api/files", files={"file": ("cat.png", office_files.png(b"x"), "image/png")}, data={"kind": "attachment"})
     assert up.status_code == 200, up.text
     conv = client.post("/api/conversations", json={"provider_id": "srv", "model": "m", "classification": "private"}).json()
     r = client.post(f"/api/conversations/{conv['id']}/messages", json={"content": "what is it?", "attachment_ids": [up.json()["id"]], "stream": False})

@@ -14,7 +14,7 @@ RC5 and RC6 gave the coding agent a memory per project. RC9 uses **the same stor
 ## Rules
 
 * Nothing that a model says becomes knowledge by itself. A suggestion waits until it is confirmed.
-* An entry goes along with a question if it matters for it (rules and requirements first), up to 500 tokens and at most a sixth of the free room of the model.
+* An entry goes along with a question if it matters for it (rules and requirements first), up to 500 tokens and at most a sixth of the free room of the model. An entry is never cut: one that is longer (about 1,800 characters) is marked in the list, and an answer says how many entries had no room.
 * The answer records which entries went along (its "Details" list them), so a wrong entry can be found and corrected.
 * Entries that belong to files become "possibly out of date" when these files change, and are not used until someone looks at them.
 * The memory has the classification of its project. A provider that may not see the project does not get the memory either.

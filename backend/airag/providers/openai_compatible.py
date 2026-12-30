@@ -103,6 +103,8 @@ def validate_base_url(url: str, locality: str) -> str:
         raise ValueError("base_url must be an http(s) URL with a host")
     if p.username or p.password:
         raise ValueError("base_url must not embed credentials; use api_key_ref")
+    if p.query or p.fragment or url.endswith(("?", "#")):  # everybody who may choose a provider sees its address
+        raise ValueError("base_url must end with the path: what follows a ? or # would not reach the provider, and a key there would be shown; use api_key_ref")
     if locality == "cloud" and p.scheme != "https":
         raise ValueError("cloud providers must use https")
     try:
@@ -1021,7 +1023,7 @@ class OpenAICompatibleProvider(Provider):
             self._without_key(exc)
             self._end(ticket, exc)
             raise
-        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        except (ValueError, KeyError, TypeError, AttributeError, OverflowError) as exc:  # OverflowError: Infinity as a position
             raise ProviderError(ErrorCode.INTERNAL, f"malformed {'embeddings' if what == 'embedding' else what} response", provider_id=self.id) from exc
         finally:
             if token is not None:

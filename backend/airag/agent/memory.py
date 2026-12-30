@@ -35,6 +35,7 @@ PROVENANCE = {
 }
 TRUSTED = ("user", "verified")
 MAX_TEXT = 4000
+CHAT_TOKENS = 500  # so much of the memory goes along with a question in a conversation; a run of the agent has room for more
 MAX_ENTRIES = 2000
 
 
@@ -100,7 +101,7 @@ class ProjectMemory:
 
     def list(self, project_id: str, *, include_retired: bool = False) -> list[dict[str, Any]]:
         return [
-            dict(r)
+            {**dict(r), "too_long": estimate_tokens(r["text"]) + 40 > CHAT_TOKENS}
             for r in self.db.query(
                 "SELECT * FROM project_memory WHERE project_id=? AND (? OR status!='retired') ORDER BY kind, created_at",
                 (project_id, int(include_retired)),
@@ -129,7 +130,7 @@ class ProjectMemory:
             "UPDATE project_memory SET text=?, status=?, provenance=?, source_path=?, source_sha256=?, updated_at=? WHERE id=?",
             (
                 text or e["text"],
-                status or ("active" if confirm else e["status"]),
+                status or ("active" if confirm or (mine and e["status"] == "stale") else e["status"]),  # what a person has just written is not out of date
                 "user" if mine else e["provenance"],
                 "" if mine else e["source_path"],
                 "" if mine else e["source_sha256"],
@@ -176,9 +177,11 @@ class ProjectMemory:
         )
         return r["text"][len(TESTS_RUN_WITH) :].strip() if r else ""
 
-    def select(self, project_id: str, about: str, budget_tokens: int) -> list[dict[str, Any]]:
+    def select(self, project_id: str, about: str, budget_tokens: int, *, also_long: bool = False) -> list[dict[str, Any]]:
         """Trusted, current entries for one request: conventions and requirements first, then what shares words with ``about``.
-        What the application noted itself has to share words: there can be much of it, and most of it is about something else."""
+        What the application noted itself has to share words: there can be much of it, and most of it is about something else.
+
+        ``also_long``: also those that are longer than the budget by themselves. The prompt leaves them out and says so."""
         want = _words(about)
         rows = [
             dict(r)
@@ -204,11 +207,13 @@ class ProjectMemory:
             if score(e) > 0 and used + cost <= budget_tokens:
                 out.append(e)
                 used += cost
+            elif score(e) > 0 and also_long and cost > budget_tokens:
+                out.append(e)
         return out
 
 
 def _words(text: str) -> set[str]:
-    return {w.lower() for w in re.findall(r"[A-Za-z][A-Za-z0-9_]{2,}", text)} - _COMMON
+    return {w.lower() for w in re.findall(r"[^\W\d_]\w{2,}", text)} - _COMMON
 
 
 _COMMON = frozenset(

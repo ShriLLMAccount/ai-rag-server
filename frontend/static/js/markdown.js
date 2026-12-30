@@ -192,12 +192,12 @@ export function renderMarkdown(source, context = {}) {
       continue;
     }
     if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) { flushPara(); frag.append(el("hr")); i++; continue; }
-    if (/^\s*>/.test(line)) {
+    if (/^\s*>/.test(line) && (ctx.depth || 0) < 20) { // a line of three thousand signs would end the drawing of the whole conversation
       flushPara();
       const q = [];
       while (i < lines.length && /^\s*>/.test(lines[i])) { q.push(lines[i].replace(/^\s*>\s?/, "")); i++; }
       const bq = el("blockquote");
-      bq.append(renderMarkdown(q.join("\n"), ctx));
+      bq.append(renderMarkdown(q.join("\n"), { ...ctx, depth: (ctx.depth || 0) + 1 }));
       frag.append(bq);
       continue;
     }

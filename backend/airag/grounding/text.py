@@ -2,11 +2,13 @@
 
 A *fact* is something a claim can get checkably wrong: a number, date, time, version, identifier or name. Facts are
 compared in a canonical form, so ``2,314`` = ``2314``, ``43.0`` = ``43``, ``02:40`` = ``2:40``, ``twenty-five`` = ``25``.
-The word lists are English; for other languages facts still work and only the term overlap gets stricter.
+The word lists are English. For other languages facts still work, the term overlap gets stricter, and the usual words for "not" of the larger European
+languages are known (``english_not``); other ways to say the opposite are not.
 """
 
 from __future__ import annotations
 
+import math
 import re
 
 from ..core.memo import TEXTS, WORDS, remembered
@@ -24,6 +26,32 @@ non cannot anymore together altogether roughly approximately currently normally 
 according answer based context document documents information mentioned question source sources states stated provided
 """.split())
 NEGATION = re.compile(r"\b(?:not|no|never|none|neither|nor|without|cannot|\w+n[’']t|nobody|nothing)\b", re.IGNORECASE)
+# "Not" in other languages. First what takes two words to say it once ("ne … pas"), then single words that mean nothing else in English, then
+# words that do ("sans", "sin"), which count only where the text looks like that language.
+_NOT_TWICE = re.compile(
+    r"\b(?:ne\s+|n[’'])(?:\w+[\s’'-]+){0,4}?(?:pas|jamais|plus|rien|personne|aucune?|guère)\b"
+    r"|\bnon\s+(?:\w+\s+){0,3}?(?:mai|nessun\w*|niente|nulla|più)\b|\b(?:nunca|jamás|ningun[oa]?|ningún|nadie|nada|tampoco)\s+no\b"
+    r"|\bno\s+(?:\w+\s+){1,3}?(?:nunca|jamás|ningun[oa]?|ningún|nadie|nada|tampoco)\b|\b(?:никогда|никто|ничто|ничего|никак\w*|нигде)\s+(?:\w+\s+){0,2}?не\b"
+    r"|\bnigdy\s+nie\b|\bnão\s+(?:\w+\s+){1,3}?(?:nunca|nenhum\w*|ninguém|nada)\b", re.IGNORECASE)
+_NOT_ELSEWHERE = re.compile(
+    r"\b(?:nicht|nichts|kein(?:e[mnrs]?|erlei)?|nie|niemals|niemand(?:e[mn])?|nirgend\w*|ohne|weder|jamais|aucune?|senza|nunca|jamás|ningún|ninguna?|nadie|tampoco"
+    r"|não|nenhum\w*|ninguém|niet|geen|nooit|zonder|nergens|niemand|inte|ingen|aldrig|ikke|aldri|uden|uten|bez|nigdy|żaden|не|нет|нельзя|никогда|никто|без"
+    r")\b|\bnon\b(?!-)", re.IGNORECASE)
+_NOT_THERE = {re.compile(r"\b(?:le|la|les|des|est|une|dans|du|et|pour|avec|sont|doit|peut|peuvent)\b", re.IGNORECASE): re.compile(r"\bsans\b", re.IGNORECASE),
+              re.compile(r"\b(?:el|la|los|las|es|una|para|del|se|debe|puede|está|con)\b", re.IGNORECASE): re.compile(r"\bsin\b", re.IGNORECASE),
+              re.compile(r"\b(?:o|os|as|uma|para|do|da|deve|pode|está|com|é)\b", re.IGNORECASE): re.compile(r"\bsem\b", re.IGNORECASE)}
+
+
+def english_not(text: str) -> str:
+    """The usual words for "not" of other languages as "not", so that they are counted."""
+    if text.isascii() and not _NOT_ELSEWHERE.search(text) and not re.search(r"\b(?:sans|sin|sem|ne|n')", text, re.IGNORECASE):
+        return text
+    text = _NOT_ELSEWHERE.sub(" not ", _NOT_TWICE.sub(" not ", text))
+    for language, word in _NOT_THERE.items():
+        if len({m.lower() for m in language.findall(text)}) >= 1:
+            text = word.sub(" not ", text)
+    return text
+
 
 _ONES = {w: i for i, w in enumerate(
     "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen"
@@ -57,6 +85,8 @@ according based yes given""".split())
 
 def _trim(x: float | str) -> str:
     f = float(x)
+    if not math.isfinite(f):  # more digits than a number can have here
+        return str(x)
     return str(int(f)) if f == int(f) and abs(f) < 1e15 else repr(f).rstrip("0")
 
 

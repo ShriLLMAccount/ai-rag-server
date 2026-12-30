@@ -288,7 +288,7 @@ def test_no_retry_after_partial_output(app_ctx) -> None:
 
 PNG_1X1 = bytes.fromhex(
     "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489"
-    "0000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082")
+    "0000000b49444154789c6360000200000500017a5eab3f0000000049454e44ae426082")
 
 
 def _register_capturing(client, ctx, pid: str, vision: bool, seen: list) -> None:

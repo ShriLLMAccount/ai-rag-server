@@ -11,7 +11,7 @@ import re
 
 from .binding import Slot, beaten, segments, tokens
 from .quantities import quantities, same
-from .text import ASKING, NEGATION, clauses, stem, terms
+from .text import ASKING, NEGATION, clauses, english_not, stem, terms
 
 # Phrases with "no"/"not" that state a limit and deny nothing.
 _LIMITS = re.compile(r"\b(?:no|not) (?:less|fewer|more|later|longer|older|younger|larger|smaller|higher|lower|earlier) than\b", re.IGNORECASE)
@@ -19,7 +19,8 @@ _EXCEED = re.compile(r"\b(?:not|never|cannot|\w+n[’']t|no)\s+(?:\w+\s+){0,2}?(
                      r"under|below)\b", re.IGNORECASE)
 # Words that deny without a "not".
 _DENIES = re.compile(r"\b(?:forbid\w*|forbidden|prohibit\w*|banned|refus\w+|reject\w*|declin\w+|exclud\w+|except(?:ed)?|unable|impossible|"
-                     r"un(?:available|supported|necessary)|lacks?|false|disabl\w*|inactiv\w*|optional\w*|voluntary|"
+                     r"un(?:available|supported|necessary|likely)|fail(?:s|ed|ing|ure)? to|den(?:y|ies|ied|ying)|hardly|barely|scarcely|seldom|"
+                      r"lacks?|false|disabl\w*|inactiv\w*|optional\w*|voluntary|"
                      r"closed|non(?=-)|(?:is|are|was|were|be|to|set|switched|turned|stays?|remains?) off)\b|[=:]\s*off\b", re.IGNORECASE)
 _PAIR = re.compile(r"^(\W*[\w .-]{2,60}?)\s?[:=]\s?(?=[\"']?[\w✓✔✅✗✘❌–—-]+[\"']?\s*$)", re.MULTILINE)  # admin_api: false
 _NOTHING_DENIED = re.compile(r"\bnot only\b|^\W*(?:no|yes)\s*[,.;:!–-]\s*|\bwithout (?:any )?(?:charge|cost|fees?|payment)\b"
@@ -37,6 +38,8 @@ _NOT_BEFORE = re.compile(r"\b(?:not|never|cannot|\w+n[’']t)\b(?P<x>[^.;\n]{0,8
 # Before a number these are part of the limit, which is compared with the value.
 _AT_NUMBER = re.compile(r"\b(?:before|prior to|after|following|since|until|till|by|from|(?:larger|longer|higher|smaller|shorter|lower|earlier|later)"
                         r" than)\s+(?=(?:[\w€£$]+\s+){0,2}?[€£$]?\d)", re.IGNORECASE)
+# "Falls below 3" and "rises above 3" are one difference, not two that cancel each other: the limit is compared by itself.
+_CROSSES = re.compile(r"\b(?:r[io]ses?|rising|climbs?|goes|gets|f[ae]lls?|falling|drops?|dropped|sinks?|sank|decreases?|increases?)\s+(?=(?:above|below|over|under)\b)", re.IGNORECASE)
 _COMPARED = re.compile(r"\d\s*(?:%|[\w€£$]+)\s+(?:(?P<up>more|higher|greater|larger|longer|heavier|taller|faster|later|older|above|up)|"
                        r"(?P<down>less|fewer|lower|smaller|shorter|lighter|slower|earlier|younger|below|down))\b", re.IGNORECASE)
 _OPPOSITES = [tuple(re.compile(rf"\b(?:{x})\b", re.IGNORECASE) for x in pair) for pair in (
@@ -82,12 +85,12 @@ def _plain(text: str) -> str:
 
 
 def _denied(text: str) -> bool:
-    t = _plain(text)
+    t = _plain(english_not(text))
     return (len(NEGATION.findall(t)) + len(_DENIES.findall(t))) % 2 == 1
 
 
 def _opposites(said: str, other: str) -> list[str]:
-    said, other = (_AT_NUMBER.sub(" ", _plain(x)) for x in (said, other))
+    said, other = (_AT_NUMBER.sub(" ", _plain(_CROSSES.sub(" ", x))) for x in (said, other))
     out = []
     for one, two in _OPPOSITES:
         for mine, theirs in ((one, two), (two, one)):

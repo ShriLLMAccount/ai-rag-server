@@ -149,7 +149,7 @@ def cmd_user(args: argparse.Namespace) -> int:
                 print("password updated; existing sessions revoked")
             elif args.user_cmd in ("disable", "enable"):
                 ctx.auth.set_disabled(args.username, args.user_cmd == "disable")
-                print(f"user {args.username} {args.user_cmd}d")
+                print(f"user {args.username} {args.user_cmd}d" + ("; a server that runs ends the work of this account within a few seconds" if args.user_cmd == "disable" else ""))
             elif args.user_cmd == "list":
                 for r in ctx.db.query("SELECT username, is_admin, disabled, created_at FROM users ORDER BY created_at"):
                     print(f"{r['username']}\tadmin={bool(r['is_admin'])}\tdisabled={bool(r['disabled'])}")

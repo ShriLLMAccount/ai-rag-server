@@ -17,7 +17,7 @@ import pytest
 from test_rc9_conversations import heard, new, say
 
 from airag.core.files import FileStore
-from airag.core.pictures import without_metadata
+from airag.core.pictures import UnknownBuild, without_metadata
 from airag.db import Database, migrate
 from airag.retrieval import office, parsers
 from airag.retrieval.chunking import chunk_document
@@ -308,7 +308,8 @@ def test_a_photo_goes_to_a_model_without_place_and_device_but_upright() -> None:
     body = (b"VP8X" + (10).to_bytes(4, "little") + b"\x0c" + bytes(9) + b"VP8L" + (3).to_bytes(4, "little") + b"abc\x00" + b"EXIF" + (len(secret)).to_bytes(4, "little") + secret + b"\x00")
     out = without_metadata(b"RIFF" + (len(body) + 4).to_bytes(4, "little") + b"WEBP" + body, "image/webp")
     assert secret not in out and out[20] == 0 and int.from_bytes(out[4:8], "little") == len(out) - 8
-    assert without_metadata(b"\xff\xd8 broken", "image/jpeg") == b"\xff\xd8 broken"
+    with pytest.raises(UnknownBuild):  # it was given back as it is before, with whatever it says about its maker
+        without_metadata(b"\xff\xd8 broken", "image/jpeg")
 
 
 def test_a_picture_is_sent_without_its_metadata_and_a_table_as_text(app_ctx: Any, monkeypatch: Any) -> None:

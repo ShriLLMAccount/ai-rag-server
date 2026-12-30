@@ -315,7 +315,8 @@ def test_a_second_answer_gets_the_same_excerpts_and_a_continued_conversation_too
     assert m[-1]["citations"][0]["excerpt_id"] == x["id"] and m[0]["attachments"][0]["web"]
     client.post(f"{base}/messages", json={"content": "And upwards?", "stream": False})
     earlier = "\n".join(str(y["content"]) for y in model.requests[-1].messages)
-    assert "(Asked about the web page Falcons)" in earlier and "389 km/h." not in earlier.split("And upwards?")[1]
+    # By its host: a title is a text of strangers, and this stands among the words of the user.
+    assert "(Asked about an excerpt from a web page of example.invalid)" in earlier and "Falcons)" not in earlier and "389 km/h." not in earlier.split("And upwards?")[1]
     fork = client.post(f"/api/messages/{m[-1]['id']}/fork").json()["id"]
     assert client.post(f"/api/conversations/{fork}/regenerate", json={"stream": False}).json()["status"] == "complete"
     other = client.post("/api/conversations", json={"provider_id": "model", "classification": "public"}).json()["id"]
@@ -338,10 +339,10 @@ def test_a_small_window_shortens_an_excerpt_and_says_so(world) -> None:
     client, ctx, _, _, _ = world
     install(ctx, "small", ["ok [1]"], approved=["public"], config={"default_model": "m", "models": [{"id": "m", "context_length": 1024}]})
     base = f"/api/conversations/{client.post('/api/conversations', json={'provider_id': 'small', 'classification': 'public'}).json()['id']}"
-    ids = [client.post(f"{base}/research/excerpts", json={"title": f"T{i}", "url": f"https://example.invalid/{i}", "text": f"fact {i}. " * 500}).json()[0]["id"] for i in range(2)]
+    ids = [client.post(f"{base}/research/excerpts", json={"title": f"T{i}", "url": f"https://w{i}.example.invalid/", "text": f"fact {i}. " * 500}).json()[0]["id"] for i in range(2)]
     r = client.post(f"{base}/preview", json={"content": "?", "web": ids})
     notes = " ".join(r.json()["info"].get("notes") or [])
-    assert "T0" in notes and "T1" in notes, r.json()["info"]
+    assert "w0.example.invalid was left out" in notes and "the web excerpt [1] was shortened" in notes and "T0" not in notes, r.json()["info"]
 
 
 def test_the_page_of_services_is_for_administrators(world) -> None:

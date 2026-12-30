@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
@@ -43,6 +44,7 @@ def _public_cfg(cfg: ProviderConfig) -> dict[str, Any]:
 
 @router.get("/providers")
 async def list_providers(request: Request, user: User = Depends(current_user)) -> list[dict]:
+    """What there is to choose. Addresses, keys, budgets, prices and use are the business of an administrator."""
     ctx = get_ctx(request)
     out = []
     for cfg in ctx.providers.list_configs():
@@ -57,8 +59,16 @@ async def list_providers(request: Request, user: User = Depends(current_user)) -
         d["usage_today"] = ctx.providers.usage_today(cfg.id)
         if cfg.kind == "worker_pool":
             d["pool"] = ctx.broker.pool_status(cfg.id)
-        out.append(d)
+        out.append(d if user.is_admin else _for_everybody(d))
     return out
+
+
+def _for_everybody(d: dict[str, Any]) -> dict[str, Any]:
+    """An entry for a user who may ask the provider but not set it up: what it can do, what it may receive, where a text goes, and whether it works."""
+    host = urlparse(d["base_url"]).hostname or "" if d["locality"] == "cloud" else ""  # a computer of the owner is named by nobody but the administrator
+    return {**{k: v for k, v in d.items() if k not in ("costs_today", "usage_today", "pool", "capability_report", "tested_models")},
+            "base_url": f"https://{host}" if host else "", "key_status": "missing" if d["key_status"] == "missing" else "",
+            "config": {k: v for k, v in d["config"].items() if k in ("default_model", "models", "max_context")}}
 
 
 @router.get("/providers/setup")
@@ -194,7 +204,10 @@ def routing(request: Request, classification: str = "private", project_id: str =
     if provider_id:
         begins = Beginning(provider_id, model or None, [x for x in fallbacks.split(",") if x][:8], "asked")
     policy = RoutingPolicy(provider_id=begins.provider_id, model=begins.model, fallbacks=begins.fallbacks, local_only=local_only)
-    return {"classification": classification, "use": use, "from": begins.source, "providers": ctx.providers.explain(classification, policy)}
+    told = ctx.providers.explain(classification, policy)
+    if not user.is_admin:
+        told = [{k: v for k, v in p.items() if k not in ("limits", "used_today")} for p in told]
+    return {"classification": classification, "use": use, "from": begins.source, "providers": told}
 
 
 @router.get("/usage")

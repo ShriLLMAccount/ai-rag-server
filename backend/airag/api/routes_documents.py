@@ -34,7 +34,7 @@ _STATES = {"all": "1", "read": "status = 'indexed'", "partly": "status = 'indexe
 @router.get("/projects/{project_id}/documents")
 def list_documents(project_id: str, request: Request, state: Literal["all", "read", "partly", "not_read", "waiting", "same"] = "all",
                    source: Literal["", "upload", "workspace"] = "", q: str = Query(default="", max_length=200),
-                   limit: int = Query(default=100, ge=1, le=500), offset: int = Query(default=0, ge=0), user: User = Depends(current_user)) -> dict:
+                   limit: int = Query(default=100, ge=1, le=500), offset: int = Query(default=0, ge=0, le=1_000_000_000), user: User = Depends(current_user)) -> dict:
     ctx = get_ctx(request)
     owned_project(ctx, user.id, project_id)
     par: dict[str, Any] = {"p": project_id, "source": source, "q": q.strip().lower(), "limit": limit, "offset": offset}
@@ -71,7 +71,7 @@ def _document(ctx: Any, project_id: str, document_id: str) -> dict[str, Any]:
 
 
 @router.get("/projects/{project_id}/documents/{document_id}/passages")
-def document_passages(project_id: str, document_id: str, request: Request, offset: int = Query(default=0, ge=0),
+def document_passages(project_id: str, document_id: str, request: Request, offset: int = Query(default=0, ge=0, le=1_000_000_000),
                       user: User = Depends(current_user)) -> dict:
     """The passages as they are searched and given to a model: divided, and with secrets replaced."""
     ctx = get_ctx(request)

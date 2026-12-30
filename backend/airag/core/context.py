@@ -10,6 +10,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
+from ..agent.states import ACTIVE
 from ..auth.ratelimit import SlidingWindowLimiter
 from ..auth.service import AuthService
 from ..config import Settings
@@ -66,6 +67,7 @@ class AppContext:
     research: Any = None
     started_at: float = field(default_factory=time.time)
     _housekeeper: asyncio.Task[None] | None = None
+    _watch: asyncio.Task[None] | None = None
 
     async def startup(self, *, background: bool = True) -> None:
         if self.started:
@@ -94,7 +96,9 @@ class AppContext:
         if self.research is not None:
             self.research.recover_on_startup()
         restored.hold(self.db)  # after a restore nothing continues without a person
+        await self.end_work_of_disabled()
         if background:
+            self._watch = asyncio.get_running_loop().create_task(self._accounts())
             self.broker.start_reaper()
             self.providers.start_background_health()
             if self.orchestrator is not None:
@@ -102,6 +106,45 @@ class AppContext:
             if self.agent is not None:
                 self.agent.start()
             self._housekeeper = asyncio.get_running_loop().create_task(self._housekeeping())
+
+    async def _accounts(self, every_s: float = 5.0) -> None:
+        while True:
+            await asyncio.sleep(every_s)
+            try:
+                await self.end_work_of_disabled()
+            except Exception:
+                log.exception("looking for work of disabled accounts failed")
+
+    async def end_work_of_disabled(self) -> int:
+        """An account that was disabled has no session left, but what it has started would go on and ask providers. An administrator disables
+        an account with the command line, in another process, so the server has to look."""
+        n = 0
+        for u in [r["id"] for r in self.db.query("SELECT id FROM users WHERE disabled = 1")]:
+            for g in self.generations.active():
+                if g.owner_id == u and not g.cancel.is_set():
+                    g.cancel.set()
+                    n += 1
+            for table, service, end in (("workflow_runs", self.orchestrator, "cancel"), ("agent_runs", self.agent, "pause"), ("evaluations", self.evaluations, "cancel")):
+                if service is None:
+                    continue
+                going = {"workflow_runs": "status IN ('pending','running') AND cancel_requested = 0", "evaluations": "status IN ('queued','running')",
+                         "agent_runs": f"state IN ({', '.join(repr(str(s.value)) for s in sorted(ACTIVE))}) AND pause_requested = 0"}[table]
+                for r in self.db.query(f"SELECT id FROM {table} WHERE owner_id = ? AND {going}", (u,)):  # noqa: S608 - fixed text from here
+                    more = {"immediately": True} if end == "pause" else {}
+                    try:
+                        await asyncio.to_thread(getattr(service, end), u, r["id"], **more)
+                        n += 1
+                    except Exception as exc:  # it ended at this moment, or cannot be ended; the next look tries again
+                        log.info("work of a disabled account not ended: %s", type(exc).__name__)
+            for r in self.db.query("SELECT id FROM projects WHERE owner_id = ?", (u,)):
+                n += self.retrieval.stop_indexing(r["id"])
+                if self.executions is not None:
+                    for e in self.db.query("SELECT id FROM executions WHERE project_id = ? AND status IN ('queued','running')", (r["id"],)):
+                        await self.executions.cancel(r["id"], e["id"], u)
+                        n += 1
+        if n:
+            log.warning("ended %d piece(s) of work of disabled accounts", n)
+        return n
 
     async def _housekeeping(self, every_s: float = 3600.0) -> None:
         """For a server that runs for months."""
@@ -136,8 +179,9 @@ class AppContext:
         return {r["storage_name"] for r in self.db.query("SELECT storage_name FROM files")}, {r["id"] for r in self.db.query("SELECT id FROM patches")}
 
     async def shutdown(self) -> None:
-        if self._housekeeper is not None:
-            self._housekeeper.cancel()
+        for t in (self._housekeeper, self._watch):
+            if t is not None:
+                t.cancel()
         await self.generations.shutdown()
         await self.chat.aclose()
         if self.agent is not None:

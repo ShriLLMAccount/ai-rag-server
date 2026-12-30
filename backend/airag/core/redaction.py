@@ -144,7 +144,8 @@ def _blocks(text: str) -> list[str]:
 _OPEN_GAP = r"(?:\\[nr]|[^A-Za-z0-9+/]|(?<=\s)\+(?=\s)|//(?=\s)){1,30}"
 _OPEN_KEY = re.compile(rf"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY(?: BLOCK)?-----(?:\s*[\w-]+: [^\n]{{0,200}}\n){{0,5}}"
                        rf"(?:{_OPEN_GAP}[A-Za-z0-9+/]{{20,}}={{0,2}})+(?:{_OPEN_GAP}[A-Za-z0-9+/]{{1,19}}={{0,2}}\s*\Z)?")
-_KEY_BEGIN = re.compile(r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY(?: BLOCK)?-----[\s\S]*")
+_KEY_START = re.compile(r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY(?: BLOCK)?-----")
+_KEY_BEGIN = re.compile(_KEY_START.pattern + r"[\s\S]*")
 _KEY_END = re.compile(r"-----END (?:[A-Z0-9 ]+ )?PRIVATE KEY(?: BLOCK)?-----")
 # Full lines of a key and what may stand between them: line ends (also written as \\n), quotes, comment signs, commas, " + ".
 _KEY_GAP = r"(?:\\[nr]|[^A-Za-z0-9+/]|(?<=\s)\+(?=\s)|//(?=\s)){1,30}"
@@ -185,13 +186,7 @@ def redact_start(text: str, max_chars: int, *, margin: int = 10_000) -> tuple[st
 
 def redact(text: str) -> tuple[str, int]:
     """Redact secret-looking substrings. Returns (text, number_of_redactions)."""
-    name, pat = SECRET_PATTERNS[0]
-    assert name == "private_key"
-    # Keep the block's line count so line numbers after it stay true.
-    # Up to the last end of a key only: every beginning without an end would be searched to the end of the text.
-    last = text.rfind("-----END ") + 100
-    head, count = pat.subn(lambda m: REDACTED + "\n" * m.group(0).count("\n"), text[:last]) if last > 99 else (text[:last], 0)
-    text = head + text[last:]
+    text, count = _without_keys(text)
     if "PRIVATE KEY" in text:
         text, n = _OPEN_KEY.subn(lambda m: REDACTED + "\n" * m.group(0).count("\n"), text)
         count += n
@@ -200,6 +195,27 @@ def redact(text: str) -> tuple[str, int]:
         return text, count + n
     parts = [_redact_block(b) for b in _blocks(text)]
     return "".join(p for p, _ in parts), count + sum(n for _, n in parts)
+
+
+def _without_keys(text: str) -> tuple[str, int]:
+    """Private keys with their beginning and end, in one pass over the text. As one pattern, every beginning would search for its end again, and a
+    text with many beginnings would keep the whole server busy for minutes. The number of lines stays, so line numbers after a key stay true."""
+    assert SECRET_PATTERNS[0][0] == "private_key"  # the same thing as a pattern, for the scan of the repository
+    ends = [m.end() for m in _KEY_END.finditer(text)]
+    if not ends:
+        return text, 0
+    out: list[str] = []
+    at = i = 0
+    for m in _KEY_START.finditer(text):
+        if m.start() < at:
+            continue  # inside the key before
+        while i < len(ends) and ends[i] <= m.end():
+            i += 1
+        if i == len(ends):
+            break
+        out += [text[at:m.start()], REDACTED, "\n" * text.count("\n", m.start(), ends[i])]
+        at = ends[i]
+    return "".join([*out, text[at:]]), len(out) // 3
 
 
 def _redact_block(text: str) -> tuple[str, int]:

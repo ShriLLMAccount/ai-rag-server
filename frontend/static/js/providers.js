@@ -38,7 +38,7 @@ function refused(s) {
 export function nextStep(p) {
   const s = p.status || {}, ref = String((p.config || {}).api_key_ref || "");
   switch (s.state) {
-    case "no_credential": return `The server has no value for ${ref.replace(/^env:/, "")}. Put it into the file .env of this installation (or the environment of the server) and restart AIRAG. It is never entered here.`;
+    case "no_credential": return !ref ? "Its key is not set. Only an administrator of this installation can do that." : `The server has no value for ${ref.replace(/^env:/, "")}. Put it into the file .env of this installation (or the environment of the server) and restart AIRAG. It is never entered here.`;
     case "auth_failed": return refused(s);
     case "offline": return `${((s.levels || {}).reachable || {}).detail || p.availability.last_error || "It does not answer."} Other providers are not affected.`;
     case "rate_limited": return `The provider asked to wait${s.retry_in_s ? `: about ${pause(s.retry_in_s)}` : ""}. Ask again after that; no other provider is used instead.`;

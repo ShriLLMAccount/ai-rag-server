@@ -142,7 +142,8 @@ function diagnostics(m) {
     ["Found by keyword only", s.keyword_only_documents ? `${s.keyword_only_documents} documents, because the embedding model has not seen them; the code view says why` : null],
     ["Index", s.outdated_documents ? `${s.outdated_documents} documents were indexed by an older version; update the index in the code view` : null],
     ["Project memory given to the model", (r.memory || []).map((e) => e.text).join(" · ") || null],
-    ["Passages given to the model", (r.prompt || {}).sources], ["Prompt size (estimate)", r.prompt && r.prompt.estimated_tokens ? `${r.prompt.estimated_tokens} of ${r.prompt.window} tokens` : null],
+    ["Entries of the project memory left out", (r.prompt || {}).memory_left_out ? `${r.prompt.memory_left_out}, because there was no room. Shorter entries fit better` : null],
+    ["Passages given to the model", (r.prompt || {}).sources], ["Passages found but not given", (r.prompt || {}).passages_left_out ? `${r.prompt.passages_left_out}: no room, or the same text once more` : null], ["Prompt size (estimate)", r.prompt && r.prompt.estimated_tokens ? `${r.prompt.estimated_tokens} of ${r.prompt.window} tokens` : null],
     ["Earlier messages left out", (r.prompt || {}).history_omitted || null], ["Notes", ((r.prompt || {}).notes || []).join("; ") || null],
     ["Search time", ms(s.ms)], ["First output after", ms(last.first_token_ms)], ["Model time", ms(last.ms)],
     ["Check time", ms((m.grounding || {}).ms)],
@@ -163,6 +164,8 @@ export function roomView(info) {
       parts.map(([k, label, n]) => h("span", { class: `part p-${k}`, title: `${label}: about ${n} tokens`, style: `width:${(100 * n) / total}%` })),
       info.answer_room ? h("span", { class: "part p-answer", title: `kept free for the answer: ${info.answer_room}`, style: `width:${(100 * info.answer_room) / total}%` }) : null),
     h("div", { class: "small muted" }, `About ${info.estimated_tokens} of ${info.window} tokens: `, parts.map(([, label, n], i) => `${i ? ", " : ""}${label} ${n}`), info.answer_room ? `; ${info.answer_room} kept free for the answer` : ""),
+    info.memory_left_out ? h("div", { class: "small" }, `${info.memory_left_out} of the entries of the project memory left out: no room for them.`) : null,
+    info.passages_left_out ? h("div", { class: "small" }, `${info.passages_left_out} more passages were found and not given: no room, or the same text once more.`) : null,
     info.history_omitted ? h("div", { class: "small" }, `${info.history_omitted} earlier messages did not fit and were left out.`) : null,
     (info.notes || []).map((x) => h("div", { class: "small" }, x)));
 }

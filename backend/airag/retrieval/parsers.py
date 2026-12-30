@@ -16,6 +16,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 from dataclasses import asdict, dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -77,6 +78,10 @@ class ParseSkip(Exception):
 
 class ParseError(Exception):
     """File could not be parsed (malformed)."""
+
+
+class Busy(ParseError):
+    """Not read now, because others are being read. Says nothing about the file."""
 
 
 @dataclass
@@ -255,6 +260,8 @@ def parse_bytes(path: str, data: bytes, *, max_bytes: int, max_pdf_pages: int = 
 
 # -- in a process of its own -------------------------------------------------------------------------------------------
 TIME_S = 60
+MOST_TEXT = 8_000_000
+READERS = threading.BoundedSemaphore(2)  # each may use as much memory as MEMORY says
 MEMORY = 1024 * 1024 * 1024
 _CHILD = """import json, resource, sys
 def least(what, n):
@@ -277,13 +284,26 @@ def answer(a: dict[str, Any]) -> None:
         out = {"skip" if isinstance(exc, ParseSkip) else "error": str(exc)}
     except MemoryError:
         out = {"error": "reading it needs more memory than allowed"}
+    if len(out.get("text", "")) > MOST_TEXT:  # a small file can unpack to a text that no search and no model can use
+        out["text"] = out["text"][:MOST_TEXT]
+        out["note"] = f"only the first {MOST_TEXT // 1_000_000} million characters of its text are used" + (f"; {out['note']}" if out.get("note") else "")
     sys.stdout.buffer.write(json.dumps(out).encode())
 
 
 def read_document(path: str, data: bytes, *, max_bytes: int, max_pdf_pages: int = 500, time_s: int = TIME_S) -> ParsedDocument:
-    """Like ``parse_bytes``. A file that never ends, needs too much memory or crashes its reader costs only that one file."""
+    """Like ``parse_bytes``. A file that never ends, needs too much memory or crashes its reader costs only that one file, and no more than two
+    are read at once."""
     if len(data) > max_bytes or not (detect_language(path) in {"pdf", *MIMES} or data[:5] == b"%PDF-"):
         return parse_bytes(path, data, max_bytes=max_bytes, max_pdf_pages=max_pdf_pages)
+    if not READERS.acquire(timeout=time_s * 2):
+        raise Busy("other files are being read at this moment. Try again in a minute")
+    try:
+        return _in_a_process(path, data, max_bytes, max_pdf_pages, time_s)
+    finally:
+        READERS.release()
+
+
+def _in_a_process(path: str, data: bytes, max_bytes: int, max_pdf_pages: int, time_s: int) -> ParsedDocument:
     a = {"path": path, "max_bytes": max_bytes, "max_pdf_pages": max_pdf_pages, "time": time_s, "memory": MEMORY, "root": str(Path(__file__).resolve().parents[2])}
     try:
         r = subprocess.run([sys.executable, "-I", "-c", _CHILD, json.dumps(a)], input=data, capture_output=True, timeout=time_s + 5, check=False,

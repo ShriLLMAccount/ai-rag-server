@@ -822,6 +822,13 @@ class RetrievalService:
             "SELECT 1 FROM chunks_fts JOIN chunks c ON c.id = chunks_fts.rowid WHERE chunks_fts MATCH ? AND"
             " c.project_id = ? LIMIT 1", (query, project_id)) is not None
 
+    def _file_state(self, c: dict[str, Any]) -> str:
+        try:
+            data = safefs.read_file(str(self.workspaces_dir / str(c.get("project_id"))), str(c.get("path")), 20_000_000)
+        except (safefs.PathError, OSError):
+            return "deleted"
+        return "current" if hashlib.sha256(data).hexdigest() == c["document_sha256"] else "changed"
+
     def citation_states(self, citations: list[dict[str, Any]]) -> None:
         """Say for stored citations what became of the passage since: sets ``state`` (and ``now``, if it moved).
 
@@ -848,7 +855,9 @@ class RetrievalService:
             if c.get("kind") in ("attachment", "web"):
                 continue
             d = document(c)
-            if d is None:
+            if not c.get("document_id") and c.get("document_sha256") and (d is None or d["path"] != c.get("path")):
+                c["state"] = self._file_state(c)  # it was given along from the workspace and need not be in the index
+            elif d is None:
                 c["state"] = "deleted"
             elif not c.get("document_sha256"):
                 c["state"] = "unknown"

@@ -16,6 +16,7 @@ import hashlib
 import json
 import logging
 import re
+import secrets
 import time
 from datetime import UTC, datetime
 from typing import Any
@@ -36,6 +37,7 @@ from .engines import ENGINES, MAX_RESULTS, MAX_TEXT, MAX_TITLE, Engine, Outgoing
 log = logging.getLogger(__name__)
 
 MAX_QUERY = 400
+APPROVAL_S = 900.0       # a question that was shown is sent within this time, or shown again
 MAX_ANSWER = 1_000_000
 MAX_EXCERPTS = 8        # for one question to a model
 MAX_ENTERED = 6000      # characters of an excerpt that a person enters
@@ -90,6 +92,7 @@ class Research:
     def __init__(self, db: Database, connections: Connections, transport: httpx.AsyncBaseTransport | None = None) -> None:
         self.db, self.connections, self.transport = db, connections, transport
         self.pause_until: dict[str, float] = {}  # a service asked to wait
+        self._shown: dict[str, tuple[str, float]] = {}  # approvals that were not used yet: what was shown, and until when it may be sent
         self._one: dict[str, asyncio.Lock] = {}  # one question at a time for each service, as Wikimedia asks for
 
     # -- services ----------------------------------------------------------------------------------------------------------
@@ -174,12 +177,16 @@ class Research:
             raise ResearchError("this looks as if it contained a key or a password, so it is not sent", 409)
         engine = ENGINES[s["kind"]]
         out = engine.outgoing(s["base_url"], query, max(1, min(n, MAX_RESULTS)))
-        token = hashlib.sha256(json.dumps([conv["id"], s["id"], s["updated_at"], out.to_dict()], sort_keys=True).encode()).hexdigest()
-        return s, engine, out, token
+        same = hashlib.sha256(json.dumps([conv["id"], s["id"], s["updated_at"], out.to_dict()], sort_keys=True).encode()).hexdigest()
+        return s, engine, out, same
 
     def preview(self, conv: dict[str, Any], classification: str, service_id: str, query: str, n: int = 5) -> dict[str, Any]:
-        """Exactly what would be sent, for a person to read. Its ``token`` is needed to send it."""
-        s, _, out, token = self._plan(conv, classification, service_id, query, n)
+        """Exactly what would be sent, for a person to read. Its ``token`` is needed to send it, and sends it once."""
+        s, _, out, same = self._plan(conv, classification, service_id, query, n)
+        token = secrets.token_urlsafe(24)
+        self._shown[token] = (same, time.monotonic() + APPROVAL_S)
+        while len(self._shown) > 1000:
+            self._shown.pop(next(iter(self._shown)))
         text = " ".join(query.split())
         return {"service": {k: s[k] for k in ("id", "display_name", "kind")}, "query": text, "outgoing": out.to_dict(), "headers": self._headers(s, shown=True), "token": token,
                 "left_today": s["config"]["daily_limit"] - self.used_today(s["id"]), "notices": [f"The question contains {what}." for rx, what in _PERSONAL if rx.search(text)]}
@@ -197,8 +204,12 @@ class Research:
         lock = self._one.setdefault(service_id, asyncio.Lock())
         async with lock:
             s, engine, out, wanted = self._plan(conv, classification(), service_id, query, n)
-            if token != wanted:
-                raise ResearchError("this is not what was shown to you, or the settings of the service were changed since then. Look at it again before it is sent", 409)
+            shown, until = self._shown.get(token, ("", 0.0))
+            if shown == wanted:
+                del self._shown[token]  # one approval is one request, whatever becomes of it
+            if shown != wanted or until < time.monotonic():
+                raise ResearchError("this was sent already, was shown to you too long ago, is not what was shown to you, or the settings of the service were changed since then."
+                                    " Look at it again before it is sent", 409)
             qid, text = new_id("rq_"), " ".join(query.split())
             with self.db.tx() as c:  # counted before it leaves, so that a crash or a second question at the same time cannot pass the limit
                 c.execute("INSERT INTO research_usage(service_id, day, requests) VALUES (?,?,1) ON CONFLICT(service_id, day) DO UPDATE SET requests = requests + 1", (s["id"], _today()))
@@ -262,6 +273,7 @@ class Research:
         return [_excerpt(r) for r in self.db.query("SELECT * FROM research_excerpts WHERE conversation_id = ? ORDER BY retrieved_at DESC, id LIMIT 200", (conversation_id,))]
 
     def _add(self, conv: dict[str, Any], title: str, url: str, text: str, published: str, service: str, query_id: str | None, at: float) -> dict[str, Any]:
+        title = " ".join(title.split())
         same = self.db.one("SELECT * FROM research_excerpts WHERE conversation_id = ? AND url = ? AND text = ?", (conv["id"], url, text))
         if same is not None:
             return _excerpt(same)

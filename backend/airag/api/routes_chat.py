@@ -64,6 +64,12 @@ _ALLOWED_PROJECT_SETTINGS = {"index_excludes", "default_provider", "default_mode
                              "default_grounding", "read_only", "for_code"}
 
 
+def _texts(what: str, value: Any, most: int, longest: int) -> list[str]:
+    if not isinstance(value, list | tuple) or not all(isinstance(x, str) for x in value):
+        raise HTTPException(status_code=400, detail=f"{what} must be a list of texts")
+    return [x[:longest] for x in value[:most]]
+
+
 def _names(value: Any) -> list[str]:
     return [str(x)[:64] for x in value[:8]] if isinstance(value, list) else []
 
@@ -71,7 +77,7 @@ def _names(value: Any) -> list[str]:
 def _clean_project_settings(s: dict[str, Any]) -> dict[str, Any]:
     out = {k: v for k, v in s.items() if k in _ALLOWED_PROJECT_SETTINGS}
     if "index_excludes" in out:
-        out["index_excludes"] = [str(x)[:200] for x in list(out["index_excludes"])[:100]]
+        out["index_excludes"] = _texts("index_excludes", out["index_excludes"], 100, 200)
     if out.get("default_grounding") is not None:
         out["default_grounding"] = _check_grounding(out["default_grounding"])
     for k, longest in (("default_provider", 64), ("default_model", 200)):
@@ -88,7 +94,7 @@ def _clean_project_settings(s: dict[str, Any]) -> dict[str, Any]:
     if "test_command" in out:
         c = out["test_command"] or []
         try:
-            out["test_command"] = [str(x)[:500] for x in (shlex.split(c) if isinstance(c, str) else list(c))[:64]]
+            out["test_command"] = _texts("the test command", shlex.split(c) if isinstance(c, str) else c, 64, 500)
         except ValueError as exc:  # a quotation mark that is not closed
             raise HTTPException(status_code=400, detail=f"the test command cannot be read: {exc}") from exc
     return out
@@ -239,7 +245,7 @@ def _clean_conv_settings(s: dict[str, Any], mode: str) -> dict[str, Any]:
             raise HTTPException(status_code=400, detail="strict grounding is not available in code conversations:"
                                                         " proposed changes are new text, not statements about sources")
     if "fallbacks" in s:
-        out["fallbacks"] = [str(x)[:64] for x in list(s["fallbacks"])[:8]]
+        out["fallbacks"] = _texts("fallbacks", s["fallbacks"] or [], 8, 64)
     if "params" in s and isinstance(s["params"], dict):
         out["params"] = {k: s["params"][k] for k in ("max_tokens", "temperature", "top_p", "seed")
                          if k in s["params"]}
@@ -374,6 +380,11 @@ def _end_answers(ctx: Any, where: str, value: str) -> None:
         ctx.generations.cancel(r["id"])
 
 
+def _literal(name: Any) -> str:
+    """A title or a file name in a Markdown document: it stays the text that it is. Strangers write the titles of web pages."""
+    return re.sub(r"([\\`*_\[\]<>#|!~])", r"\\\1", " ".join(str(name or "").split()))
+
+
 @router.get("/conversations/{conversation_id}/export")
 def export_conversation(conversation_id: str, request: Request, format: str = "markdown",
                         user: User = Depends(current_user)) -> Any:
@@ -390,7 +401,7 @@ def export_conversation(conversation_id: str, request: Request, format: str = "m
         body = json.dumps({"conversation": conv, "messages": msgs, "summary": ctx.chat.summary(conversation_id)}, indent=2, default=str)
         return PlainTextResponse(body, media_type="application/json", headers={
             "Content-Disposition": f'attachment; filename="{safe_title}.json"'})
-    lines = [f"# {conv['title']}", "", f"_Classification: {conv['classification']}_", ""]
+    lines = [f"# {_literal(conv['title'])}", "", f"_Classification: {conv['classification']}_", ""]
     for m in msgs:
         who = "User" if m["role"] == "user" else f"Assistant ({m.get('provider_id') or '?'} / {m.get('model') or '?'})"
         lines += [f"## {who}", "", m["content"], ""]
@@ -399,9 +410,9 @@ def export_conversation(conversation_id: str, request: Request, format: str = "m
         for c in m.get("citations") or []:
             if c.get("kind") == "web":
                 seen = datetime.fromtimestamp(c["retrieved_at"], UTC).strftime("%Y-%m-%d")
-                lines.append(f"- [{c.get('n')}] from the web: {c.get('path')}, <{c.get('url')}>, seen {seen}")
+                lines.append(f"- [{c.get('n')}] from the web: {_literal(c.get('path'))}, <{c.get('url')}>, seen {seen}")
                 continue
-            lines.append(f"- [{c.get('n')}] {c.get('path')} {c.get('start_line') or ''}-{c.get('end_line') or ''}")
+            lines.append(f"- [{c.get('n')}] {_literal(c.get('path'))} {c.get('start_line') or ''}-{c.get('end_line') or ''}")
         if m["status"] != "complete":
             lines.append(f"_(status: {m['status']})_")
         lines.append("")

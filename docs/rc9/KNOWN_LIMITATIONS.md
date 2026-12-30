@@ -27,7 +27,9 @@ installation and backup in [../rc7/KNOWN_LIMITATIONS.md](../rc7/KNOWN_LIMITATION
 13. Memory entries are chosen by words that they share with the question. An entry in other words can be missed.
 14. Whoever types an excerpt from the web decides that it is right. AIRAG names the source; it does not open pages and cannot check them.
 15. Text from documents or the web can contain instructions for the model. It is marked as data, which lowers the risk and does not remove it. A model can do nothing without an approval; a wrong answer is possible.
-16. The check of statements against sources (*Strict*) compares words, names and numbers. It is experimental, withholds many right answers and does not prove that an answer is right.
+16. The check of statements against sources (*Strict*) compares words, names and numbers. It is experimental, withholds many right answers and does not prove that an answer is right. It does not notice
+   exchanged roles ("A calls B" for "B calls A"), a condition that is left out ("unless", "if"), MB for Mb, or 1.500 read as one and a half. The usual words for "not" of German, French, Spanish, Italian, Portuguese, Dutch, Polish, Russian and the
+   Scandinavian languages are known; other denials in these languages, and all other languages, are not.
 
 ## Development
 

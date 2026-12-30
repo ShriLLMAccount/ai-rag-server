@@ -821,7 +821,8 @@ export async function memoryView(body, projectId) {
       ["Out of date or retired", m.items.filter((e) => (m.trusted.includes(e.provenance) && e.status !== "active") || e.status === "retired")]]) {
       if (!items.length) continue;
       listEl.append(h("h3", {}, title), h("table", { class: "grid" }, h("tbody", {}, ...items.map((e) => h("tr", {},
-        h("td", {}, badge(m.kinds[e.kind]), e.status === "stale" ? badge("its file changed", "warn") : null, h("div", {}, e.text), h("div", { class: "muted small" }, `${m.provenance[e.provenance]} · ${fmtTime(e.updated_at)}${e.source_path ? ` · ${e.source_path}` : ""}${e.used ? ` · part of ${e.used} request(s), last ${fmtTime(e.used_at)}` : m.trusted.includes(e.provenance) ? " · not used yet" : ""}`)),
+        h("td", {}, badge(m.kinds[e.kind]), e.status === "stale" ? badge("its file changed", "warn") : null,
+          e.too_long ? h("span", { class: "badge warn", title: "A question takes about 1,800 characters of the project memory along, and an entry is never cut. Divide this one into several." }, "too long for a conversation") : null, h("div", {}, e.text), h("div", { class: "muted small" }, `${m.provenance[e.provenance]} · ${fmtTime(e.updated_at)}${e.source_path ? ` · ${e.source_path}` : ""}${e.used ? ` · part of ${e.used} request(s), last ${fmtTime(e.used_at)}` : m.trusted.includes(e.provenance) ? " · not used yet" : ""}`)),
         h("td", { style: "width:1%;white-space:nowrap" },
           m.trusted.includes(e.provenance) && e.status === "active" ? null : h("button", { class: "link", onclick: () => act(() => patch(url(e), { confirm: true })) }, "Confirm"),
           h("button", { class: "link", onclick: async () => {

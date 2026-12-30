@@ -127,6 +127,18 @@ def _paragraph(p: Any, names: dict[str, str]) -> str:
     return f"- {text}" if p.find(f"{W}pPr/{W}numPr") is not None else text
 
 
+WRAPPERS = (W + "sdt", W + "sdtContent", W + "ins", W + "smartTag", W + "customXml", W + "moveTo")
+
+
+def _within(el: Any, tag: str, depth: int = 0) -> Iterator[Any]:
+    """The parts of a table, also those inside a control or a tracked change."""
+    for c in el:
+        if c.tag == tag:
+            yield c
+        elif c.tag in WRAPPERS and depth < 40:
+            yield from _within(c, tag, depth + 1)
+
+
 def _blocks(el: Any, names: dict[str, str], depth: int = 0) -> Iterator[str]:
     if depth > 40:
         return
@@ -135,13 +147,13 @@ def _blocks(el: Any, names: dict[str, str], depth: int = 0) -> Iterator[str]:
             yield _paragraph(c, names)
         elif c.tag == W + "tbl":
             rows = []
-            for tr in c.iter(W + "tr"):
-                cells = [_one_line(" ".join(_blocks(tc, names, depth + 1))) for tc in tr.findall(W + "tc")]
+            for tr in _within(c, W + "tr"):  # its own rows: those of a table in a cell are read with that cell
+                cells = [_one_line(" ".join(_blocks(tc, names, depth + 1))) for tc in _within(tr, W + "tc")]
                 if any(cells):
                     rows.append("| " + " | ".join(cells) + " |")
             if rows:
                 yield "\n" + "\n".join([rows[0], "|" + " --- |" * (rows[0].count(" | ") + 1), *rows[1:]]) + "\n"
-        elif c.tag in (W + "sdt", W + "sdtContent", W + "ins", W + "smartTag", W + "customXml", W + "moveTo"):
+        elif c.tag in WRAPPERS:
             yield from _blocks(c, names, depth + 1)
 
 
@@ -246,6 +258,7 @@ def xlsx(data: bytes, limit: int, max_rows: int = 50_000, max_text: int = 8_000_
                     continue
                 number = int(el.get("r") or number + 1)
                 cells: list[str] = []
+                room = max_text - size  # a short file can name one long text in a million cells
                 for i, c in enumerate(el.findall(S + "c")):
                     at = _column(c.get("r", "")) if c.get("r") else i
                     if not 0 <= at < 16_384:
@@ -254,10 +267,13 @@ def xlsx(data: bytes, limit: int, max_rows: int = 50_000, max_text: int = 8_000_
                     if text and at < 500:
                         cells += [""] * (at + 1 - len(cells))
                         cells[at] = text
+                        room -= len(text)
+                        if room < 0:
+                            break
                 el.clear()
                 if not cells:
                     continue
-                if rows >= max_rows or size > max_text:
+                if rows >= max_rows or room < 0:
                     left_out = True
                     break
                 line = f"row {number}: " + " | ".join(cells)

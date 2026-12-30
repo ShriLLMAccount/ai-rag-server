@@ -6,6 +6,7 @@ import hashlib
 import os
 import stat
 import threading
+import weakref
 from pathlib import Path
 from typing import Any
 
@@ -38,7 +39,8 @@ class WorkspaceService:
         self.db = db
         self.settings = settings
         self.base = settings.workspaces_dir
-        self._locks: dict[str, threading.RLock] = {}
+        self._locks: weakref.WeakValueDictionary[str, Any] = weakref.WeakValueDictionary()  # as long as somebody holds or waits for one
+        self._making = threading.Lock()
 
     def root(self, project_id: str) -> str:
         if not project_id.startswith("p_") or not project_id[2:].isalnum():
@@ -55,7 +57,10 @@ class WorkspaceService:
 
     def lock(self, project_id: str) -> threading.RLock:
         """Whoever compares files with what they should be, and then writes, holds this in between. Two that save at the same moment come one after the other."""
-        return self._locks.setdefault(project_id, threading.RLock())
+        with self._making:
+            if (found := self._locks.get(project_id)) is None:
+                found = self._locks[project_id] = threading.RLock()
+            return found  # type: ignore[no-any-return]
 
     def quota_bytes(self) -> int:
         return self.settings.sandbox.workspace_quota_mb * 1024 * 1024

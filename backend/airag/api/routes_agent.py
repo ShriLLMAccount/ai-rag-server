@@ -103,7 +103,7 @@ def list_runs(
     request: Request,
     project_id: str | None = None,
     limit: int = Query(default=100, ge=1, le=500),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=1_000_000_000),
     user: User = Depends(current_user),
 ) -> list[dict]:
     ctx = get_ctx(request)

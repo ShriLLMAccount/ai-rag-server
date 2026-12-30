@@ -58,6 +58,15 @@ class WorkflowError(Exception):
         self.status = status
 
 
+def _whole(b: dict[str, Any], key: str, default: int, least: int, most: int) -> int:
+    v = b.get(key)
+    if v is None:
+        return default
+    if isinstance(v, bool) or not isinstance(v, int | float) or v != v:
+        raise WorkflowError(f"{key} must be a whole number")
+    return int(max(least, min(v, most)))
+
+
 def validate_definition(d: dict[str, Any]) -> dict[str, Any]:
     stages = d.get("stages")
     if not isinstance(stages, list) or not stages or len(stages) > 6:
@@ -65,6 +74,8 @@ def validate_definition(d: dict[str, Any]) -> dict[str, Any]:
     keys: set[str] = set()
     names: set[str] = set()
     for i, st in enumerate(stages):
+        if not isinstance(st, dict):
+            raise WorkflowError("a stage must be an object")
         t = st.get("type")
         if t not in ("independent", "cross_review", "synthesize"):
             raise WorkflowError(f"unknown stage type {t!r}")
@@ -72,7 +83,9 @@ def validate_definition(d: dict[str, Any]) -> dict[str, Any]:
         if not re.fullmatch(r"[a-z0-9_]{1,40}", name) or name in names:
             raise WorkflowError(f"invalid or duplicate stage name {name!r}")
         names.add(name)
-        revs = st.get("reviewers", []) if t == "independent" else ([st["reviewer"]] if t == "synthesize" else [])
+        revs = st.get("reviewers", []) if t == "independent" else ([st.get("reviewer")] if t == "synthesize" else [])
+        if not isinstance(revs, list) or not all(isinstance(r, dict) for r in revs):
+            raise WorkflowError("a reviewer must be an object")
         if t == "independent" and not (1 <= len(revs) <= 8):
             raise WorkflowError("independent stage needs 1-8 reviewers")
         for r in revs:
@@ -89,15 +102,14 @@ def validate_definition(d: dict[str, Any]) -> dict[str, Any]:
             if not isinstance(r.get("focus", ""), str) or len(r.get("focus", "")) > 500:
                 raise WorkflowError(f"reviewer {k}: focus is a text of at most 500 characters")
         st.setdefault("rounds", 1)
-        if t == "cross_review" and not (1 <= int(st["rounds"]) <= 3):
+        if t == "cross_review" and st["rounds"] not in (1, 2, 3):
             raise WorkflowError("cross_review rounds must be 1-3")
     b = d.setdefault("budget", {})
-    b["max_model_requests"] = max(1, min(int(b.get("max_model_requests", 12)), 200))
-    b["max_runtime_s"] = max(60, min(int(b.get("max_runtime_s", 3600)), 86400))
-    b["max_context_tokens"] = max(1000, min(int(b.get("max_context_tokens", 24000)), 400_000))
-    b["max_parallel"] = max(1, min(int(b.get("max_parallel", 2)), 8))
-    b["max_attempts_per_step"] = max(1, min(int(b.get("max_attempts_per_step", 2)), 5))
-    b["max_answer_tokens"] = max(256, min(int(b.get("max_answer_tokens") or 3000), 16_000))
+    if not isinstance(b, dict):
+        raise WorkflowError("budget must be an object")
+    for key, usual, least, most in (("max_model_requests", 12, 1, 200), ("max_runtime_s", 3600, 60, 86_400), ("max_context_tokens", 24_000, 1000, 400_000),
+                                    ("max_parallel", 2, 1, 8), ("max_attempts_per_step", 2, 1, 5), ("max_answer_tokens", 3000, 256, 16_000)):
+        b[key] = _whole(b, key, usual, least, most)
     cost = b.get("max_cost_usd")
     if cost is not None and (isinstance(cost, bool) or not isinstance(cost, int | float) or not 0 <= cost <= 10_000):
         raise WorkflowError("max_cost_usd must be a number of US dollars, or empty for no limit of its own")

@@ -57,20 +57,26 @@ Tests: `tests/integration/test_rc9_review_costs.py`; 31 of its 34 cases fail wit
 
 | | Severity | What was wrong | State |
 |---|---|---|---|
-| R3-1 | high | A file given along was cut into pieces before secrets were blacked out: a private key across a cut was sent in part | open |
-| R3-2 | medium | The approval of a web search could be used more than once | open |
-| R3-3 | medium | Titles of web pages, written by strangers, stood in the text of the user and in notes of the application | open |
-| R3-4 | medium | A summary counted an answer of a notebook that had not arrived yet, so it was never sent later | open |
-| R3-5 | medium | A long entry of the project memory never went along, without a word | open |
-| R3-6 | medium | The check of answers knows denials in English only, and called the opposite confirmed in other languages | open |
-| R3-7 | medium | The title of a web page was markup in an exported conversation | open |
-| R3-8 | low | A file given along that is not indexed was shown as deleted | open |
-| R3-9 | low | The preview of a question asked the local reranking model, against its own words | open |
-| R3-10 | low | A huge number in the answer of a reranking model broke the question off | open |
-| R3-11 | low | An entry of the memory that was edited stayed out of date | open |
-| R3-12 | low | Entries in other scripts than Latin were never chosen by shared words | open |
-| R3-13 | low | The text of an attachment could close its own frame | open |
-| R3-14 | low | Passages that did not fit were left out without a note | open |
+| R3-1 | high | A file given along was cut into pieces before secrets were blacked out: a private key across a cut was sent in part | corrected |
+| R3-2 | medium | The approval of a web search could be used more than once | corrected |
+| R3-3 | medium | Titles of web pages, written by strangers, stood in the text of the user and in notes of the application | corrected |
+| R3-4 | medium | A summary counted an answer of a notebook that had not arrived yet, so it was never sent later | corrected |
+| R3-5 | medium | A long entry of the project memory never went along, without a word | corrected |
+| R3-6 | medium | The check of answers knows denials in English only, and called the opposite confirmed in other languages | corrected |
+| R3-7 | medium | The title of a web page was markup in an exported conversation | corrected |
+| R3-8 | low | A file given along that is not indexed was shown as deleted | corrected |
+| R3-9 | low | The preview of a question asked the local reranking model, against its own words | corrected |
+| R3-10 | low | A huge number in the answer of a reranking model broke the question off | corrected |
+| R3-11 | low | An entry of the memory that was edited stayed out of date | corrected |
+| R3-12 | low | Entries in other scripts than Latin were never chosen by shared words | corrected |
+| R3-13 | low | The text of an attachment could close its own frame | corrected |
+| R3-14 | low | Passages that did not fit were left out without a note | corrected |
+| – | unconfirmed | After "replace document" the old text is found until the next indexing run | limit: the page says that the document waits to be read |
+
+Tests: `tests/integration/test_rc9_review_memory.py`; 25 of its 34 cases fail without the corrections. The other nine are controls: what was right before is still right.
+
+Still possible in the check of statements: exchanged roles ("A calls B" and "B calls A"), conditions that are left out ("unless", "if"), units that differ only in upper and lower case (MB and Mb),
+1.500 as one and a half or fifteen hundred, and two things with their properties exchanged in one sentence. See [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md), point 16.
 
 ## 4. Routing, compatibility, several models
 
@@ -122,19 +128,43 @@ No access to the data of another user was found.
 | | Severity | What was wrong | State |
 |---|---|---|---|
 | S1 | high | Deleting a folder with more than 5,000 folders in it kept no copy, against the promise | corrected |
-| S2 | high | Blacking out private keys took quadratic time: one normal user could stop the server for everybody | open |
-| S3 | high | A question with thousands of invented codes did the same through one search per code | open |
-| S4 | medium | A workbook of 2 KB could become 250 MB of text | open |
-| S5 | medium | A table within a table was read twice, at each level | open |
-| S6 | medium | No limit for processes that read documents at the same time | open |
-| S7 | medium | A picture with a small defect was sent with its place and time, against the promise | open |
-| S8 | medium | Switching off a user did not end their running work | open |
-| S9 | medium | Normal users saw budgets, prices and use of the installation in two lists | open |
-| S10 | low | A key in the address of a provider was accepted and shown | open |
-| S11 | low | A message with thousands of `>` could not be displayed | open |
-| S12 | low | Wrong types gave an internal error instead of a refusal | open |
-| S13 | low | A number with 309 digits ended the check of an answer | open |
-| – | unconfirmed | Specifications are read again at each call; the daily limit of a search service is shared by all users; no limit of reviews per user | open |
+| S2 | high | Blacking out private keys took quadratic time: one normal user could stop the server for everybody | corrected |
+| S3 | high | A question with thousands of invented codes did the same through one search per code | corrected |
+| S4 | medium | A workbook of 2 KB could become 250 MB of text | corrected |
+| S5 | medium | A table within a table was read twice, at each level | corrected |
+| S6 | medium | No limit for processes that read documents at the same time | corrected |
+| S7 | medium | A picture with a small defect was sent with its place and time, against the promise | corrected |
+| S8 | medium | Switching off a user did not end their running work | corrected |
+| S9 | medium | Normal users saw budgets, prices and use of the installation in two lists | corrected |
+| S10 | low | A key in the address of a provider was accepted and shown | corrected |
+| S11 | low | A message with thousands of `>` could not be displayed | corrected |
+| S12 | low | Wrong types gave an internal error instead of a refusal | corrected |
+| S13 | low | A number with 309 digits ended the check of an answer | corrected |
+| – | unconfirmed | Specifications are read again at each call; the daily limit of a search service is shared by all users; no limit of reviews per user | limit: a server for people who know each other; requests to models are limited per provider |
+
+Tests: `tests/integration/test_rc9_review_security.py`. A picture whose data cannot be removed is now refused instead of sent. Two older tests used damaged PNG files as pictures; they use whole ones now.
+
+## 7. Use in a browser, accessibility
+
+In order: no sideways scrolling on 19 pages from 1440 to 320 pixels, text contrast except for U8, dialogs keep and return the focus, menus work with the keyboard, the demonstration from beginning to end.
+
+| | Severity | What was wrong | State |
+|---|---|---|---|
+| U1 | high | In a low window (a laptop at 200 % zoom, a phone on its side) the conversation showed no message and the code page no files. Older than RC9 | open |
+| U2 | medium | When loading failed, pages said that there are no projects, or stayed empty | open |
+| U3 | medium | A dialog that asks before deleting had the focus on the red button: holding Enter down deleted | open |
+| U4 | medium | The dialog "Cancel" on Tasks had the buttons "Cancel" (ends the run) and "Close" | open |
+| U5 | medium | Lists that redraw themselves threw the keyboard focus away | open |
+| U6 | medium | While an answer arrives, the page jumped to its end again and again, and a screen reader got the whole text each time. Older than RC9 | open |
+| U7 | medium | First steps without the sample project gave the reason only at the last of three steps | open |
+| U8 | medium | Contrast too low: red button in dark mode, comments and numbers in code, placeholders, borders of fields | open |
+| U9 | medium | The tree of files and the tabs did not react to arrow keys, and the editor did not show that it has the focus | open |
+| U10 | medium | The form for a review lost its text when one looked at another page | open |
+| U11 | low | One title for all pages, no focus after a change of page, pages without a main heading, choices without a name | open |
+| U12 | low | Errors in forms were only a notice that disappears | open |
+| U13 | low | "No documents yet" although files were waiting to be read | open |
+| U14 | low | "Copy" did nothing over plain http under another name than localhost | open |
+| U15 | low | Boxes to tick shrank beside long labels on a phone | open |
 
 ## 8. Deployment, upgrade, regression
 

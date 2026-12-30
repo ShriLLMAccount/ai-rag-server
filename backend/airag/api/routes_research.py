@@ -83,7 +83,7 @@ class QueryBody(BaseModel):
 
 
 class ApprovedQuery(QueryBody):
-    token: str = Field(min_length=64, max_length=64)
+    token: str = Field(min_length=16, max_length=64)
 
 
 @router.post("/conversations/{conversation_id}/research/preview")

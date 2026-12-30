@@ -19,7 +19,7 @@ Off by default. A person approves each question word for word, a search service 
 2. In a conversation, **From the web** opens the dialog. *Allow it in this conversation* switches it on (`web_research`, off by default).
 3. You write a question, or let the model of the conversation propose one. The proposal is only text in a field.
 4. *Show what would be sent* shows the host, the question, and on request the whole request with its headers (the key is named, not shown). Nothing has left yet.
-5. *Approve and send* sends exactly that. The server checks a token over service, address, question and number of results: after any change it has to be shown again.
+5. *Approve and send* sends exactly that. The approval holds for this service, address, question and number of results, for 15 minutes and for one request. After any change, and for a second request, it has to be shown again.
 6. Titles, addresses and excerpts appear. **No model has seen them.** You mark what the model may see; it goes along with your next question only.
 7. The answer cites them (`[1]`). Under *Sources and evidence* each has the mark **web**, a link, the service, when it was found and the date that the service gives. Statements are compared with the excerpts as they are with documents.
    Exports contain the address and the date.
