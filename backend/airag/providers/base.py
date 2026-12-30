@@ -14,6 +14,7 @@ import abc
 import asyncio
 import contextlib
 import enum
+import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -103,11 +104,27 @@ def last_check(check: Callable[[], None]) -> Iterator[None]:
 def may_repeat(exc: ProviderError, locality: str) -> bool:
     """Whether the application may send a failed request again without asking.
 
-    A cloud provider that may have processed the request may have charged for it as well: repeating it could cost twice, so
-    that is for the user to decide. A server on this computer costs nothing, and all that a request produces is text."""
+    A cloud provider that may have processed the request may have charged for it as well: repeating it could cost twice, so that is for the user to
+    decide. The same goes for a worker, whose time is limited. A server on a computer of the user costs nothing, and all that a request produces is text."""
     if not exc.retryable or locality == "local":
         return exc.retryable
-    return not exc.started_output and not (exc.maybe_processed and locality == "cloud")
+    return not exc.started_output and not (exc.maybe_processed and locality in ("cloud", "worker_pool"))
+
+
+_VARIANT = re.compile(r"-(?:instruct|chat|it|gguf|awq|gptq|fp16|bf16|(?:ud-)?i?q[0-9][a-z0-9]*(?:-[a-z0-9]{1,2}){0,2}|latest|free)$")
+
+
+def same_model(asked: str, ran: str) -> bool:
+    """Whether two names plausibly mean the same model. One may lack the organisation, the size of the numbers or the word "instruct"."""
+    def bare(name: str) -> str:
+        n = re.sub(r"\.gguf$", "", name.lower()).rsplit("/", 1)[-1]
+        n = re.sub(r"[^a-z0-9.]+", "-", n).strip("-")
+        while (m := _VARIANT.search(n)) is not None:
+            n = n[:m.start()]
+        return n
+
+    a, b = bare(asked), bare(ran)
+    return bool(a and b) and (a.replace("-", "") == b.replace("-", "") or a.startswith(b + "-") or b.startswith(a + "-"))
 
 
 NOT_REPEATED = "the provider may already have processed the request, so it was not repeated automatically"
@@ -443,6 +460,8 @@ class Provider(abc.ABC):
             if k in c:
                 setattr(caps, k, c[k])
                 caps.sources[k] = "configured"
+        if "max_context" not in c and (n := self.cfg.config.get("max_context")):  # the same setting, without the group
+            caps.max_context, caps.sources["max_context"] = int(n), "configured"
         return caps
 
     def model_vision(self, model: str) -> bool:
@@ -466,6 +485,15 @@ class Provider(abc.ABC):
         configured = self.cfg.model_settings(model).get("context_length")
         return int(configured or (discovered(model) if callable(discovered) else 0) or self.capabilities().max_context
                    or 8192)
+
+    def window_source(self, model: str) -> str:
+        """Who says so: ``you``, the ``provider``, or nobody (``assumed``)."""
+        if self.cfg.model_settings(model).get("context_length"):
+            return "you"
+        discovered = getattr(self, "context_length_for", None)
+        if discovered(model) if callable(discovered) else False:
+            return "provider"
+        return "you" if self.capabilities().sources.get("max_context") == "configured" else "assumed"
 
     def configured_models(self) -> list[ModelInfo]:
         return [

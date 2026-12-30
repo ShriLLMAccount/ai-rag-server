@@ -56,6 +56,12 @@ def still_true(limits: dict[str, dict[str, Any]], at: float | None = None) -> di
     return {k: v for k, v in limits.items() if at < (v["resets_at"] if v.get("resets_at") is not None else v["seen_at"] + 3600)}
 
 
+def key_still_true(key: dict[str, Any] | None, at: float | None = None) -> dict[str, Any] | None:
+    """What was said about a key: for an hour, and not longer than the day (UTC) in which the provider counts. Every request changes it."""
+    at = time.time() if at is None else at
+    return key if key and at < key["seen_at"] + 3600 and int(at // 86400) == int(key["seen_at"] // 86400) else None
+
+
 def of_key(data: Any) -> dict[str, Any]:
     """OpenRouter's description of a key, only the numbers. All amounts are US dollars. ``limit`` is the limit of this key, not the balance of the account."""
     d = data.get("data") if isinstance(data, dict) else None

@@ -173,7 +173,7 @@ class AgentReview:
             self.orch.ensure_builtin(),
             project_id=run["project_id"],
             title=f"Agent: {run['title']}"[:200],
-            target={"text": built.text, "origin": "agent", "texts": {c["path"]: c["new"] for c in changes if c["new"] is not None}},
+            target={"text": built.text, "origin": "agent", "texts": {c["path"]: c["new"] for c in changes if c["new"] is not None} | {c["path"] + F.BEFORE: c["old"] for c in changes if c["old"]}},
             classification=run["classification"],
             definition=definition,
             instructions=f"{what} Quote the exact line of code as evidence for every finding. Report only what you can show.{left_out}",
@@ -222,7 +222,7 @@ class AgentReview:
             if text is not None:
                 out[f["path"]] = text
         for c in changes:
-            out[f"{c['path']} (before)"] = c["old"] or ""
+            out[c["path"] + F.BEFORE] = c["old"] or ""
         return out
 
     # -- the answer ----------------------------------------------------------------------------------------------------
@@ -236,7 +236,7 @@ class AgentReview:
             parts.append(
                 f"{s['provider_id']} / {s['model'] or 'default'} ({s['role'].replace('_', ' ')}{', second look' if s['stage'] != 'independent' else ''}) {how}"
             )
-        models = {(s["provider_id"], s["model"]) for s in steps if s["status"] == "completed"}
+        models = {(s["provider_id"], loads(s["info_json"], {}).get("served_model") or s["model"]) for s in steps if s["status"] == "completed"}
         end = ". The review was stopped because it took too long" if late else ""
         if len(models) == 1:
             end += ". Only one model took part, so this is not an independent confirmation"

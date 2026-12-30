@@ -19,7 +19,7 @@ export function limitWords(l) {
 }
 function limits(list) {
   if (!list.length) return h("span", { class: "muted" }, "unknown");
-  return h("ul", { class: "plain" }, ...list.map((l) => h("li", {}, limitWords(l), " ", h("span", { class: "muted" }, l.source === "you" ? "(set by you, counted here)" : `(said by the provider, ${fmtTime(l.seen_at)})`))));
+  return h("ul", { class: "plain" }, ...list.map((l) => h("li", {}, limitWords(l), l.model ? ` for ${l.model}` : "", " ", h("span", { class: "muted" }, l.source === "you" ? "(set by you, counted here)" : `(said by the provider, ${fmtTime(l.seen_at)})`))));
 }
 const window_ = (p) => (p.window ? h("span", {}, p.window.toLocaleString(), " ", h("span", { class: "muted" }, { you: "set by you", provider: "stated by the provider", assumed: "assumed" }[p.window_source])) : "");
 

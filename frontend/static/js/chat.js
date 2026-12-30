@@ -268,7 +268,8 @@ export class ChatPanel {
     const err = m.error ? h("div", { class: "error small" }, m.error) : null;
     const attach = (m.attachments || []).length ? h("div", { class: "attachments" }, m.attachments.map((a) => fileChip(a, null, this.onOpenFile))) : null;
     const cut = (m.routing || {}).finish_reason === "length"
-      ? h("div", { class: "warn-box small" }, "This answer was cut off at the output limit. Raise \"Max output tokens\" in Settings to get all of it.") : null;
+      ? h("div", { class: "warn-box small" }, "This answer was cut off at the output limit. Raise \"Max output tokens\" in Settings to get all of it.") : /filter|safety|recitation|prohibit|blocklist|abort/.test((m.routing || {}).finish_reason || "")
+        ? h("div", { class: "warn-box small" }, `The provider ended this answer itself and gives "${m.routing.finish_reason}" as the reason. It may be incomplete.`) : null;
     const brought = (m.routing || {}).imported_batch;
     const imported = !brought ? null : brought.other_model
       ? h("div", { class: "warn-box small wrap-any" }, `Imported from a notebook. It was written by ${brought.model}, not by the model you asked for.`)

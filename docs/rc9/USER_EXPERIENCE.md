@@ -53,6 +53,8 @@ headings, tables and footnotes of DOCX, and the names of the columns in every pa
 **Files are treated as hostile.** PDF and Office files are read in a process of their own that gets nothing of the server's environment, cannot write files, and has limits for time (60 s) and memory (1 GB).
 Unpacked sizes are limited, declarations of XML entities are refused, macros and formulas are not run.
 
+**Long questions.** A question that does not fit into the window of the model is refused before anything is sent, and stays in the input field.
+
 **Pictures.** The application never says that it has seen a picture: only a model that accepts pictures gets it, and otherwise the message says that it was left out. Text in pictures is not read
 (no text recognition is built in: it would need a large extra program that reads untrusted pictures; save a scan with a text layer instead). Place, time and device that a phone writes into a photo
 are removed before the picture is sent to a model; the orientation stays. A picture that is damaged or built in an unusual way is not sent, because nothing could be removed from it for sure.

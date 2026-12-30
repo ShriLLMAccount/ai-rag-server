@@ -102,14 +102,14 @@ async def test_a_long_answer_does_not_let_a_second_request_through(ctx: Any, mon
         yield b"".join(f"data: {json.dumps(x)}\n\n".encode() for x in (chunk("", "stop"), {"choices": [], "usage": {**USAGE, "cost": 0.5}})) + DONE
 
     server.answer = lambda r: httpx.Response(200, headers={"content-type": "text/event-stream"}, content=slow())
-    p = add(ctx, server, free_only=True, timeout_s=0.1, max_concurrency=4)
+    p = add(ctx, server, free_only=True, timeout_s=0.4, max_concurrency=4)
     first = asyncio.create_task(ask(p))
     await server.arrived.wait()
     second = asyncio.create_task(ask(p))
-    await asyncio.sleep(0.5)  # three times as long as the record of a request used to hold
+    await asyncio.sleep(1.4)  # three times as long as the record of a request used to hold
     assert len(server.asked) == 1 and kinds(ctx) == ["reserved"]
     # Another process learns from the record that somebody still listens to the answer.
-    assert ctx.db.scalar("SELECT expires_at - started_at FROM provider_requests") > 0.3
+    assert ctx.db.scalar("SELECT expires_at - started_at FROM provider_requests") > 1.0
     go.set()
     await first
     with pytest.raises(ProviderError, match="reported a cost of 0.5"):

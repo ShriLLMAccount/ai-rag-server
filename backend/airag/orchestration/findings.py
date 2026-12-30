@@ -14,6 +14,7 @@ from typing import Any
 SEVERITIES = ["critical", "high", "medium", "low", "info"]
 CONFIDENCE = ("high", "medium", "low")
 PASTED = "pasted text"  # the name of what was not a file
+BEFORE = " (before)"  # after the name of a file: its version before the change that is reviewed
 TEXTS = {"quote": 2000, "observed": 3000, "expected": 3000, "evidence": 4000, "reproduction": 3000, "test": 4000, "remediation": 4000}
 
 SCHEMA: dict[str, Any] = {
@@ -33,6 +34,7 @@ CROSS_SCHEMA: dict[str, Any] = {
         "properties": {"id": {"type": "string"}, "verdict": {"type": "string", "enum": ["confirmed", "disputed", "unclear"]}, "reason": {"type": "string"}}}},
         "findings": SCHEMA["properties"]["findings"]}}
 
+WHO = ("reviewer", "role", "provider_id", "model", "served", "simulated", "cross")
 _WORD = re.compile(r"[a-z0-9_]{3,}")
 _COMMON = {"the", "and", "for", "not", "with", "from", "that", "this", "are", "can", "may", "has", "have", "missing", "possible", "potential", "issue", "problem", "bug", "error",
            "code", "function", "method", "value", "values", "when", "without", "should", "instead", "used", "use", "using"}
@@ -122,9 +124,11 @@ def _flat(s: str) -> str:
 
 
 def _quotes(f: dict[str, Any]) -> list[str]:
-    """What the finding quotes, longest first: its own field, or pieces of code in its evidence."""
+    """What the finding quotes: its own field, and only if that is empty, pieces of code in its evidence. A real line there says nothing about an
+    invented one in the field."""
     out = [f.get("quote", "")]
-    out += re.findall(r"```\w*\n(.*?)```", f.get("evidence", ""), re.S) + re.findall(r"`([^`\n]{6,})`", f.get("evidence", "")) + f.get("evidence", "").split("\n")
+    if not out[0].strip():
+        out += re.findall(r"```\w*\n(.*?)```", f.get("evidence", ""), re.S) + re.findall(r"`([^`\n]{6,})`", f.get("evidence", "")) + f.get("evidence", "").split("\n")
     lines = ["\n".join(re.sub(r"^\s*(?:\d+\s*[|:]\s?|[+-](?![+-]))", "", ln) for ln in q.strip().split("\n")) for q in out]
     return [q for q in dict.fromkeys(lines) if len(_flat(q)) >= 8][:12]
 
@@ -160,11 +164,13 @@ class Material:
         """Does what the finding quotes stand in the files that were reviewed, and where?
 
         ``found``: yes, with file and line. ``elsewhere``: in another file than the one it names. ``not_found``: nowhere.
-        ``no_quote``: it quotes nothing. ``no_files``: what was reviewed did not consist of files, so nothing can be looked up."""
+        ``before``: what it quotes stands only in the version before the change, and ``line`` is the line there.
+        ``no_quote``: it quotes nothing, or too little to look it up. ``no_files``: what was reviewed did not consist of files, so nothing can be looked up."""
         if not self.files:
             return {"state": "no_files"}
         name = f["file"].split(":")[0].removeprefix("./").lstrip("/")
-        named = [p for p in self.files if name and (p == name or p.endswith("/" + name) or name.endswith("/" + p))]
+        named = [p for p in self.files if name and ((b := p.removesuffix(BEFORE)) == name or b.endswith("/" + name) or name.endswith("/" + b))]
+        named.sort(key=lambda p: p.endswith(BEFORE))
         if not named and PASTED in self.files:  # pasted code has no name, so any name that a model gives it is fine
             named = [PASTED]
         strange = {"unknown_file": True} if name and not named else {}
@@ -172,7 +178,8 @@ class Material:
         for q in quotes:
             for p in [*named, *(p for p in self.files if p not in named)]:
                 if line := self.line_of(p, q, f["line"] if p in named else None):
-                    return {"state": "found" if p in named or not name else "elsewhere", "file": p, "line": line}
+                    return {"state": "found" if p in named or not name else "elsewhere", "file": p.removesuffix(BEFORE), "line": line,
+                            **({"before": True} if p.endswith(BEFORE) else {})}
         return {"state": "not_found" if quotes else "no_quote", **strange}
 
 
@@ -185,8 +192,16 @@ def _words(title: str) -> set[str]:
     return {re.sub(r"(?:ing|ed|es|s)$", "", w) for w in _WORD.findall(title.lower())} - _COMMON
 
 
+def _about(f: dict[str, Any]) -> set[str]:
+    """The words in which a finding describes what is wrong, without those that stand in the code: these are the same for every defect of a line."""
+    text = " ".join(str(f.get(k) or "") for k in ("title", "observed", "expected", "remediation"))
+    return _words(text) - _words(f"{f.get('quote') or ''} {f.get('evidence') or ''}")
+
+
 def same(a: dict[str, Any], b: dict[str, Any]) -> bool:
-    """Do two findings speak of the same thing? The same place in similar words, or the same quotation."""
+    """Do two findings speak of the same thing? The same place or the same quotation, and in similar words: one line can have two defects.
+
+    In doubt no. The same defect twice in the list costs a look; two defects under one title would hide the second one, and look like agreement."""
     if a["file"] and b["file"] and _base(a["file"]) != _base(b["file"]):
         return False
     ta, tb = (set(_WORD.findall(x["title"].lower())) for x in (a, b))
@@ -195,7 +210,9 @@ def same(a: dict[str, Any], b: dict[str, Any]) -> bool:
     shared = len(wa & wb) / min(len(wa), len(wb)) if wa and wb else 0.0
     ea, eb = (_flat(x.get("quote") or x["evidence"]) for x in (a, b))
     if len(ea) >= 12 and len(eb) >= 12 and (ea in eb or eb in ea):
-        return True
+        da, db = _about(a), _about(b)
+        both = len(da & db)
+        return alike >= 0.5 or shared >= 0.5 or (both >= 2 and both / min(len(da), len(db)) >= 0.25)
     if a["line"] and b["line"]:
         return abs(a["line"] - b["line"]) <= 3 and (alike >= 0.6 or shared >= 0.5)
     return alike >= 0.6
@@ -209,7 +226,7 @@ def consolidate(reports: list[dict[str, Any]], material: Material) -> list[dict[
     out: list[dict[str, Any]] = []
     by_ref: dict[str, dict[str, Any]] = {}
     for r in reports:
-        who = {k: r[k] for k in ("reviewer", "role", "provider_id", "model", "simulated", "cross")}
+        who = {k: r.get(k) for k in WHO}
         for n, f in enumerate(r["findings"], 1):
             if not (f["title"] or f["observed"] or f["evidence"]).strip():
                 continue
@@ -221,13 +238,14 @@ def consolidate(reports: list[dict[str, Any]], material: Material) -> list[dict[
                 home = {**place, "check": seen, "members": [], "verdicts": []}
                 out.append(home)
             elif r["cross"] and not all(m["cross"] for m in home["members"]):
-                # The finding once more, after it was shown to this reviewer: that is a judgement of it, not an independent report.
-                home["verdicts"].append({**who, "verdict": says or "confirmed", "reason": f["observed"] or f["evidence"]})
+                # The finding once more, after it was shown to this reviewer: no independent report, and without a word on it no judgement either.
+                home["verdicts"].append({**who, "verdict": says or "repeated", "reason": f["observed"] or f["evidence"]})
                 continue
             ref = f"{r['letter']}{n}" if not r["cross"] else ""
             if ref:
                 by_ref[ref] = home
-            home["members"].append({**who, "ref": ref, "title": f["title"], "severity": f["severity"], "confidence": f["confidence"], "line": place["line"], "check": seen["state"]})
+            home["members"].append({**who, "ref": ref, "title": f["title"], "severity": f["severity"], "confidence": f["confidence"], "line": place["line"], "check": seen["state"],
+                                    "says": {k: f[k] for k in TEXTS if f[k] and home[k] and f[k] != home[k]}})  # where it differs from what is shown above
             if SEVERITIES.index(f["severity"]) < SEVERITIES.index(home["severity"]):
                 home["severity"] = f["severity"]
             if home["check"]["state"] != "found" and seen["state"] == "found":
@@ -237,7 +255,8 @@ def consolidate(reports: list[dict[str, Any]], material: Material) -> list[dict[
     for r in reports:
         for v in r["verdicts"]:
             if home := by_ref.get(v["id"]):
-                home["verdicts"].append({**{k: r[k] for k in ("reviewer", "role", "provider_id", "model", "simulated", "cross")}, "verdict": v["verdict"], "reason": v["reason"]})
+                home["verdicts"] = [x for x in home["verdicts"] if (x["reviewer"], x["verdict"]) != (r["reviewer"], "repeated")]
+                home["verdicts"].append({**{k: r.get(k) for k in WHO}, "verdict": v["verdict"], "reason": v["reason"]})
     for c in out:
         _judge(c)
     order = {"found": 0, "no_files": 0, "elsewhere": 1, "no_quote": 2, "not_found": 3}
@@ -246,7 +265,8 @@ def consolidate(reports: list[dict[str, Any]], material: Material) -> list[dict[
 
 
 def _model(x: dict[str, Any]) -> tuple[str, str]:
-    return str(x["provider_id"]), str(x["model"] or "")
+    """The model that answered, as far as its provider has said so. Two names can lead to one model."""
+    return str(x["provider_id"]), str(x.get("served") or x["model"] or "")
 
 
 def _judge(c: dict[str, Any]) -> None:
@@ -271,7 +291,11 @@ def _judge(c: dict[str, Any]) -> None:
 def independence(reviewers: list[dict[str, Any]]) -> dict[str, Any]:
     """How different the reviewers are. ``reviewers``: provider_id, model, simulated, account (what two entries can share)."""
     models = {_model(r) for r in reviewers}
-    names = {str(r["model"] or "").split("/")[-1].split(":")[0].lower() for r in reviewers}
+    at: dict[str, set[str]] = {}  # each model without the name of its maker, and the providers it is asked at
+    for r in reviewers:
+        name, _, tag = _model(r)[1].split("/")[-1].lower().partition(":")
+        size = re.search(r"\d+(?:\.\d+)?[bm]\b", tag)  # ":70b" is another model than ":8b", ":q4" or ":free" is not
+        at.setdefault(f"{name}:{size[0]}" if size else name, set()).add(str(r["provider_id"]))
     warn = []
     sim = [r for r in reviewers if r["simulated"]]
     if sim:
@@ -280,7 +304,7 @@ def independence(reviewers: list[dict[str, Any]]) -> dict[str, Any]:
         warn.append("All reviewers are the same model. It makes the same mistakes each time, so their agreement says little")
     elif len(models) < len(reviewers):
         warn.append(f"{len(reviewers)} reviewers, but only {len(models)} different models")
-    elif len(names) < len(models) and len(sim) < len(reviewers):
+    elif any(len(x) > 1 for x in at.values()) and len(sim) < len(reviewers):
         warn.append("Some reviewers have the same model under different providers. They are not independent of each other")
     if len(models) > 1 and len({r["provider_id"] for r in reviewers}) == 1 and not sim:
         warn.append("All models come from one provider: if it fails, no reviewer is left")
@@ -305,12 +329,13 @@ def compare(new: list[dict[str, Any]], old: list[dict[str, Any]]) -> dict[str, A
 
 
 # -- report ------------------------------------------------------------------------------------------------------------------
-CHECK_WORDS = {"found": "the quoted text stands there", "elsewhere": "the quoted text stands in another file than the reviewer said", "no_quote": "the reviewer quoted nothing",
+CHECK_WORDS = {"found": "the quoted text stands there", "elsewhere": "the quoted text stands in another file than the reviewer said", "no_quote": "the reviewer quoted nothing that can be looked up",
                "not_found": "**the quoted text does not stand in the reviewed files**", "no_files": "not possible, the reviewed text did not come from files"}
 
 
 def _who(x: dict[str, Any]) -> str:
-    return f"{x['reviewer']} ({x['provider_id']}/{x['model'] or 'default'}{', simulated' if x['simulated'] else ''})"
+    served = f", answered by {x['served']}" if x.get("served") else ""
+    return f"{x['reviewer']} ({x['provider_id']}/{x['model'] or 'default'}{served}{', simulated' if x['simulated'] else ''})"
 
 
 def markdown(findings: list[dict[str, Any]]) -> list[str]:
@@ -318,7 +343,7 @@ def markdown(findings: list[dict[str, Any]]) -> list[str]:
     lines: list[str] = []
     for f in findings:
         where = f"{f['file']}:{f['line']}" if f["file"] and f["line"] else (f["file"] or "-")
-        lines += [f"### F{f['number']} [{f['severity'].upper()}] {f['title']}", f"- Location: {where}", f"- Evidence checked: {CHECK_WORDS[f['check']['state']]}",
+        lines += [f"### F{f['number']} [{f['severity'].upper()}] {f['title']}", f"- Location: {where}", f"- Evidence checked: {CHECK_WORDS[f['check']['state']]}{', in the version before the change' if f['check'].get('before') else ''}",
                   ("- Found in the second look by: " if all(m["cross"] for m in f["members"]) else "- Reported independently by: ") + ", ".join(_who(m) for m in f["members"])]
         if f["confidence"]:
             lines.append(f"- Confidence, in the words of the model: {f['confidence']}")
@@ -330,6 +355,9 @@ def markdown(findings: list[dict[str, Any]]) -> list[str]:
                            ("test", "Proposed regression test"), ("remediation", "Remediation")):
             if f[key]:
                 lines += [f"- {label}:", "", "```", f[key].replace("```", "'''"), "```", ""] if "\n" in f[key] or key == "quote" else [f"- {label}: {f[key]}"]
+        for m in f["members"]:
+            for key, text in (m.get("says") or {}).items():
+                lines += [f"- {key.capitalize()}, in the words of {m['reviewer']}:", "", "```", text.replace("```", "'''"), "```", ""]
         if f.get("status", "open") != "open":
             lines.append(f"- Decision: **{f['status']}**" + (f" ({f['note']})" if f.get("note") else ""))
         lines.append("")

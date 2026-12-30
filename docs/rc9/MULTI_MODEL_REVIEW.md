@@ -15,7 +15,7 @@ RC8 had independent reviewers with roles, a second look, a summary, limits, chec
 | A finding has | title, severity, file, line, **quoted code, observed, expected, how to reproduce, a proposed regression test**, correction, **the model's own confidence** |
 | Checked by AIRAG | whether the quoted text stands in the reviewed files. If it does, its real file and line replace what the model said |
 | Second look | every finding has a number (`A1`); the other reviewers answer with *confirmed*, *disputed* or *unclear* and a reason. Reviewers have letters, not names, in what the others see |
-| Joining | the same place in similar words, or the same quotation, is one finding. Every statement of each reviewer stays visible in it |
+| Joining | the same place or the same quotation, described in similar words, is one finding. Two defects of one line stay two. What another reviewer wrote differently is shown under its name, *In its own words* |
 | Disagreement | different severities (two or more steps) and disputed findings are marked, and can be listed alone |
 | Independence | it is said when reviewers share a model, a provider or a simulation; the judgement of a model about its own finding is not counted |
 | Your decision | open, confirmed, rejected, corrected, with a note. Only you set it. It is in the report and in the handoff record |
@@ -40,7 +40,11 @@ Every finished answer is stored before the next request. After a restart the rev
 ## What "quoted text is there" means
 
 It is the only statement that AIRAG makes itself. The quotation is searched in the text that the reviewers got, blanks aside. *It is there* shows the place, not that the finding is right. *It does not exist* is a
-strong sign that the finding is invented: such findings stay in the list, after the others of the same severity. For a patch, the new version of the changed lines is searched, with the line numbers of the new file.
+strong sign that the finding is invented: such findings stay in the list, after the others of the same severity. For a patch, the new version of the changed lines is searched, with the line numbers of the new file, and
+then the lines that it deletes, with the numbers of the old one; the finding says so. If a reviewer fills in the field for the quotation, only that is searched, not what it writes elsewhere.
+
+A model that repeats a finding in the second look without a word on it has not confirmed it: it is listed as *repeated*. A reviewer without any text counts as failed, and a review in which nobody answered
+pauses. If a provider names another model than the one that was asked for, the review shows that name, and two reviewers that were served by the same model count as one.
 
 ## Costs
 

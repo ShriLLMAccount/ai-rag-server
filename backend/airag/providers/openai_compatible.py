@@ -480,7 +480,10 @@ class OpenAICompatibleProvider(Provider):
 
     async def _heard(self, response: httpx.Response) -> None:
         if self.on_limits is not None:
-            self.on_limits(response.headers)
+            model = ""
+            with contextlib.suppress(ValueError, AttributeError, httpx.RequestNotRead):  # a list of models has no body, and no model
+                model = str(json.loads(response.request.content).get("model") or "")[:200]
+            self.on_limits(response.headers, model)
 
     async def limits_of_key(self) -> dict[str, Any]:
         """What the provider says about the key itself. Only OpenRouter has a known address for that; asking costs nothing."""

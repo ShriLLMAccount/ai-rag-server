@@ -23,6 +23,10 @@ Only a provider that is **named as a fallback**, in the project or in the conver
 | The first one could not be reached, was busy, refused the key, … and no word of the answer has arrived | the next named one is asked |
 | A part of the answer is there | the answer is *interrupted*; nobody else goes on with it |
 | Nobody knows whether the provider has worked on the request (it broke off, no answer in time, error 500, 502 or 504) | nobody is asked by itself: not the same provider, and since RC9 not the named fallback either. The message says so, and you can ask again with one click. A running task stops and leaves the decision to you |
+| The model returned an empty answer, for example because it used up its limit with thinking | the same as if nobody knows: it has worked, and a cloud provider may charge for it |
+| The question and the instructions do not fit into the window of a model (at least 300 tokens for the answer included) | nothing is sent there; the next named provider is used if it fits there, otherwise the question is refused and stays in the input field |
+| No model is chosen for a cloud provider | it is not asked: the provider would choose one itself, at its price |
+| A question waits for a worker, and the approval of the provider is withdrawn meanwhile | no worker gets it any more |
 | The same, but the provider is a server on this computer | the named fallback is asked: your own server cannot charge, and what it did leaves no trace |
 | The fallback may not receive the class of data | it is not asked. A class is never lowered |
 | The first one is allowed only for free, the fallback may cost money | it is not asked |

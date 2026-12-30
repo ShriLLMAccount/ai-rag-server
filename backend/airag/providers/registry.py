@@ -40,6 +40,7 @@ from .base import (
     in_words,
     last_check,
     or_cancelled,
+    same_model,
     stream_until_cancelled,
 )
 from .batch_export import BatchExportProvider
@@ -156,6 +157,7 @@ class Candidate:
     model: str
     reason: str
     passed_over: dict[str, str] = field(default_factory=dict)  # providers before this one that cannot be used now, and why
+    only_free: bool = False  # it stands in for a provider that may only be used for free
 
 
 # Everything that can be set under ``config``. A misspelled ``free_only`` must not be overlooked.
@@ -533,7 +535,7 @@ class ProviderRegistry:
             p.on_request = lambda: self._count(cfg)
             # Whatever has become of the entry meanwhile, and whichever process it was: a cost stops the provider everywhere.
             p.on_charge = lambda why: self._charged(self.get_config(provider_id) or cfg, why)
-            p.on_limits = lambda headers: self._heard(cfg.id, headers)
+            p.on_limits = lambda headers, model="": self._heard(cfg.id, headers, model)
             p.is_stopped = lambda: self.stopped(self.get_config(provider_id) or cfg)
             p.ledger = self.costs
         self._providers[provider_id] = p
@@ -578,9 +580,13 @@ class ProviderRegistry:
                                     provider_id=cfg.id, retryable=False) from exc
             log.warning("a request to provider %s could not be counted: %s", cfg.id, exc)
 
-    def _heard(self, provider_id: str, headers: Any) -> None:
+    def _heard(self, provider_id: str, headers: Any, model: str = "") -> None:
         if found := limits.from_headers(headers):
-            self.avail(provider_id).limits.update(found)
+            mine = self.avail(provider_id).limits
+            for kind, v in found.items():  # several providers count for each model by itself, and their headers do not say so
+                mine[f"{kind} {model}".strip()] = {**v, "what": kind, "model": model}
+            while len(mine) > 60:
+                del mine[min(mine, key=lambda k: mine[k]["seen_at"])]
 
     def add_requests(self, provider_id: str, n: int) -> None:
         self._use(provider_id, requests=n)
@@ -832,8 +838,8 @@ class ProviderRegistry:
         a, used = self.avail(cfg.id), self.usage_today(cfg.id)
         out: list[dict[str, Any]] = []
         for what, v in limits.still_true(a.limits).items():
-            out.append({"source": "provider", "what": what, "limit": v["limit"], "remaining": v["remaining"], "resets_at": v["resets_at"], "seen_at": v["seen_at"]})
-        if k := a.key_limits:
+            out.append({"source": "provider", "what": v.get("what", what), "model": v.get("model") or None, "limit": v["limit"], "remaining": v["remaining"], "resets_at": v["resets_at"], "seen_at": v["seen_at"]})
+        if k := limits.key_still_true(a.key_limits):
             out.append({"source": "provider", "what": "usd", "limit": k["limit"], "remaining": k["limit_remaining"], "per": k["limit_reset"],
                         "used_today": k["usage_daily"], "used_month": k["usage_monthly"], "seen_at": k["seen_at"]})
         if n := cfg.config.get("daily_request_limit"):
@@ -873,6 +879,8 @@ class ProviderRegistry:
         p = self.get(cfg.id)
         if p is None:
             return f"its settings cannot be used: {self.unusable.get(cfg.id, 'unknown reason')}"
+        if cfg.locality == "cloud" and cfg.kind in NETWORK_KINDS and not (model or cfg.default_model):
+            return "no model is chosen for it"  # the provider would choose one, at its price
         if why := self.no_connection(cfg):
             return why
         if costs.rule_of(cfg) == "undecided":
@@ -928,7 +936,7 @@ class ProviderRegistry:
                 continue
             p = self.get(pid)
             assert p is not None
-            candidates.append(Candidate(p, model, why, dict(reasons)))
+            candidates.append(Candidate(p, model, why, dict(reasons), only_free=why == "fallback" and only_free))
         if not candidates:
             raise RoutingError(
                 f"no approved provider is available for {classification} data", reasons
@@ -951,12 +959,10 @@ class ProviderRegistry:
             model = (policy.model if role == "first" and policy.model else None) or cfg.default_model
             reason = self.eligibility(cfg, classification, policy, model) or (_dearer(cfg) if role != "first" and only_free else None)
             p, a = self.get(cfg.id) if cfg.enabled else None, self.avail(cfg.id)
-            known = p.listed(model) if p and model else None
-            settings = cfg.model_settings(model)
             out.append({"provider_id": cfg.id, "display_name": cfg.display_name, "locality": cfg.locality, "role": role, "place": order.get(cfg.id),
                         "reason": reason, "model": model, "healthy": a.healthy, "limited_for_s": round(max(a.limited_until - time.time(), 0)) or None,
                         "window": p.context_window(model) if p else None,
-                        "window_source": "you" if settings.get("context_length") else "provider" if known and known.context_length else "assumed",
+                        "window_source": p.window_source(model) if p else "assumed",
                         "cost_rule": costs.rule_of(cfg), "approved_classifications": cfg.approved_classifications,
                         "limits": self.known_limits(cfg), "used_today": {k: v for k, v in self.usage_today(cfg.id).items() if k not in ("provider_id", "day")}})
         places = {"first": 0, "fallback": 1, "none": 2}
@@ -985,6 +991,8 @@ class ProviderRegistry:
             why = f"it is no longer approved for {classification} data"
         elif local_only and cfg.locality != "local":
             why = "it is no longer on this computer, and only that was allowed"
+        elif cand.only_free and (dear := _dearer(cfg)):
+            why = f"its settings were changed: {dear}"
         elif (now_ := self.get(cfg.id)) is None:
             why = f"its settings cannot be used: {self.unusable.get(cfg.id, 'unknown reason')}"
         else:
@@ -1033,6 +1041,8 @@ class ProviderRegistry:
                             usage = ev.usage
                         elif ev.type == "done" and info is not None:
                             info["finish_reason"] = ev.finish_reason or ""
+                            if ev.model and not same_model(req.model, ev.model):
+                                info["served_model"] = str(ev.model)[:200]  # as the provider says; an alias looks the same as another model
         except (Withdrawn, CostLimit):
             raise  # says nothing about the provider
         except ProviderError as exc:

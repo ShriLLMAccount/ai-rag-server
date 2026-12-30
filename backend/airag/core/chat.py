@@ -53,6 +53,7 @@ from ..providers.base import (
     in_words,
     may_repeat,
     retry_delay,
+    same_model,
     stream_until_cancelled,
 )
 from ..providers.registry import Candidate, ProviderRegistry, RoutingError, RoutingPolicy, Withdrawn
@@ -61,14 +62,13 @@ from ..retrieval.chunking import CODE_LANGS, estimate_tokens
 from ..retrieval.parsers import Busy, ParseError, ParseSkip, detect_language, read_document
 from ..retrieval.search import Hit
 from ..retrieval.service import RetrievalService
-from ..workers.batch import same_model
 from ..workspace.service import WorkspaceError, WorkspaceService
 from .basis import basis
 from .conversations import ConversationError, Conversations, conversation_out
 from .generation import Generation, GenerationRegistry
 from .later import Later
 from .pictures import UnknownBuild, without_metadata
-from .prompt import Attachment, Prompt, build_prompt
+from .prompt import LEAST_ANSWER, Attachment, Prompt, TooLong, build_prompt
 from .redaction import is_secret_path, redact, redact_start
 
 if TYPE_CHECKING:
@@ -499,12 +499,14 @@ class ChatService:
         turn.summary = self.summary(conv["id"], history)
         # Looking up names, and reading and redacting attachments, takes time, so not on the event loop.
         refusal = await asyncio.to_thread(self._precheck, turn, project["id"] if project else None)
-        prompt = await asyncio.to_thread(self._prompt, turn, first) if refusal is None else Prompt([], [], {})
+        prompt = Prompt([], [], {})
+        if refusal is None:
+            turn.candidates, first, prompt = await asyncio.to_thread(self._first_that_fits, turn)
         turn.routing = {
             "classification": classification,
             "data_classification": privacy.most_restrictive(data_classes) if data_classes else None,
             "selected": policy.provider_id,
-            "candidates": [c.provider.id for c in candidates],
+            "candidates": [c.provider.id for c in turn.candidates],
             "provider_id": first.provider.id,
             "model": first.model,
             "attempts": [],
@@ -679,6 +681,20 @@ class ChatService:
         )
         return mid
 
+    def _first_that_fits(self, turn: Turn) -> tuple[list[Candidate], Candidate, Prompt]:
+        """The candidates from the first one on whose model can take the question. Nothing has been sent, so passing over one is no repetition."""
+        why: dict[str, str] = {}
+        for i, cand in enumerate(turn.candidates):
+            try:
+                prompt = self._prompt(turn, cand)
+            except TooLong as exc:
+                why[cand.provider.id] = str(exc)
+                continue
+            cand.passed_over = {**cand.passed_over, **why}
+            return turn.candidates[i:], cand, prompt
+        raise ChatError(f"{next(iter(why.values()))}. Nothing was sent. Shorten the question or give the text as a file, or choose a model with a larger window", 413,
+                        {"reasons": why, "classification": turn.classification})
+
     def _prompt(self, turn: Turn, cand: Candidate, max_prompt_tokens: int | None = None) -> Prompt:
         """The prompt for one candidate: windows and image support differ, so each gets its own."""
         system = turn.conv["system_prompt"].strip() or DEFAULT_SYSTEM_PROMPT
@@ -743,29 +759,40 @@ class ChatService:
             if gen.cancel.is_set():
                 break
             if idx > 0:
-                prompt = await asyncio.to_thread(self._prompt, turn, cand)
+                try:
+                    prompt = await asyncio.to_thread(self._prompt, turn, cand)
+                except TooLong as exc:
+                    turn.routing["attempts"].append({"provider_id": cand.provider.id, "model": cand.model, "ok": False,
+                                                     "error": {"code": ErrorCode.CONTEXT_LENGTH.value, "message": str(exc), "provider_id": cand.provider.id, "retryable": False}})
+                    error = f"{error}. {cand.provider.cfg.display_name} was not asked: {exc}"
+                    continue
                 turn.routing["passed_over"] = turn.routing.get("passed_over", {}) | cand.passed_over | {turn.candidates[idx - 1].provider.id: error or ""}
                 await gen.emit({"type": "fallback", "provider_id": cand.provider.id, "model": cand.model,
                                 "citations": _stored(prompt.citations), "passed_over": turn.routing["passed_over"]})
             attempt = {"provider_id": cand.provider.id, "model": cand.model, "started": time.time()}
+            turn.usage = {}  # what the one before has used belongs to that one, and so does the name of its model
+            for k in ("served_model", "finish_reason"):
+                turn.routing.pop(k, None)
             t0 = time.monotonic()
             draft = _Draft(gen, hidden=turn.grounding == STRICT and not cand.provider.deferred)
             try:
                 try:
                     await self._generate(gen, turn, cand, prompt, draft)
                 except ProviderError as exc:
-                    if exc.code != ErrorCode.CONTEXT_LENGTH or exc.started_output or draft.text:
+                    if exc.code != ErrorCode.CONTEXT_LENGTH or exc.started_output or draft.text or (exc.maybe_processed and cand.provider.cfg.locality != "local"):
                         raise
                     # Token counts are estimates. If the provider says the prompt is too long, try once with less.
-                    attempt["context_retry"] = True
-                    prompt = await asyncio.to_thread(self._prompt, turn, cand, int(prompt.info["estimated_tokens"] * 0.6))
+                    smaller = await asyncio.to_thread(self._prompt, turn, cand, int(prompt.info["estimated_tokens"] * 0.6))
+                    if smaller.info["estimated_tokens"] >= prompt.info["estimated_tokens"]:
+                        raise  # there is nothing that could be left out: it would be the same request again
+                    attempt["context_retry"], prompt = True, smaller
                     await gen.emit({"type": "citations", "citations": _stored(prompt.citations)})
                     await self._generate(gen, turn, cand, prompt, draft)
             except ProviderError as exc:
                 attempt.update({"ok": False, "error": exc.to_dict()})
                 turn.routing["attempts"].append(attempt)
                 if not isinstance(exc, Withdrawn):  # that says nothing about the provider
-                    self.providers.record_result(cand.provider.id, False, error=exc, model=cand.model,
+                    self.providers.record_result(cand.provider.id, False, error=exc, model=cand.model, usage=turn.usage,
                                                  latency_ms=(time.monotonic() - t0) * 1000)
                 if exc.code == ErrorCode.CANCELLED or gen.cancel.is_set():
                     return "cancelled", None
@@ -814,7 +841,9 @@ class ChatService:
         self.db.execute("UPDATE messages SET provider_id = ?, model = ?, citations_json = ?, routing_json = ?"
                         " WHERE id = ?", (cand.provider.id, cand.model, dumps(_stored(prompt.citations)), dumps(turn.routing),
                                           gen.message_id))
-        req = ChatRequest(messages=prompt.messages, model=cand.model, params=turn.params,
+        # The question alone can leave less room for the answer than was set. A server that adds both up would refuse.
+        left = max(int(prompt.info["window"]) - int(prompt.info["estimated_tokens"]), LEAST_ANSWER)
+        req = ChatRequest(messages=prompt.messages, model=cand.model, params=turn.params if turn.params.max_tokens <= left else replace(turn.params, max_tokens=left),
                           classification=turn.classification, request_id=gen.message_id, ref=self.ref or f"chat:{turn.conv['id']}",
                           purpose=self.purpose, max_cost_usd=self.max_cost_usd)
         if draft.hidden and cand.provider.accepts_schema(cand.model):
@@ -850,7 +879,7 @@ class ChatService:
                         why = " (the output limit was used up before any answer text)" if finish_reason == "length" \
                             else ""
                         raise ProviderError(ErrorCode.INTERNAL, f"the model returned an empty answer{why}",
-                                            provider_id=cand.provider.id, retryable=False)
+                                            provider_id=cand.provider.id, retryable=False, maybe_processed=True)
                     turn.routing["finish_reason"] = finish_reason
                     return
                 except ProviderError as exc:

@@ -30,6 +30,7 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any
 
+from .. import privacy
 from ..aio import wait_for
 from ..auth.tokens import generate_token, hash_token
 from ..core.connections import Connections
@@ -45,6 +46,9 @@ class WorkerAuthError(Exception):
 
 class JobConflict(Exception):
     """Lease mismatch, sequence gap, or job not owned by the worker."""
+
+
+WITHDRAWN = "the owner has withdrawn the approval for this kind of data while the question was waiting. It was not given to a worker"
 
 
 @dataclass
@@ -207,14 +211,29 @@ class JobBroker:
     def _try_claim(self, w: WorkerIdentity) -> dict[str, Any] | None:
         if self.connections is not None and self.connections.blocks("worker_pool"):
             return None  # offline mode: no text leaves for a notebook, also not one that has been waiting
+        refused: list[str] = []
+        try:
+            return self._claim_one(w, refused)
+        finally:
+            for jid in refused:
+                self._publish(jid, {"type": "error", "status": "failed", "error": WITHDRAWN, "started_output": False, "refused": True})
+
+    def _claim_one(self, w: WorkerIdentity, refused: list[str]) -> dict[str, Any] | None:
         t = now()
         with self.db.tx() as c:
             rows = c.execute(
-                "SELECT id, model FROM inference_jobs WHERE pool_id = ? AND status = 'queued' AND deadline_at > ?"
+                "SELECT id, model, classification FROM inference_jobs WHERE pool_id = ? AND status = 'queued' AND deadline_at > ?"
                 " AND cancel_requested = 0 ORDER BY created_at LIMIT 50",
                 (w.pool_id, t),
             ).fetchall()
             job = None
+            # A question can wait for minutes. What the owner has withdrawn meanwhile does not leave any more.
+            pool = c.execute("SELECT approved_classifications_json, locality FROM providers WHERE id = ? AND enabled = 1", (w.pool_id,)).fetchone()
+            approved, locality = (loads(pool["approved_classifications_json"], []), pool["locality"]) if pool else ([], "worker_pool")
+            for r in [r for r in rows if not privacy.provider_allows(approved, locality, r["classification"])]:
+                c.execute("UPDATE inference_jobs SET status='failed', finished_at=?, error=? WHERE id=? AND status='queued'", (t, WITHDRAWN, r["id"]))
+                refused.append(r["id"])
+                rows.remove(r)
             for r in rows:
                 if not r["model"] or "*" in w.models or r["model"] in w.models:
                     job = r

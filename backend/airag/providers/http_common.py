@@ -60,12 +60,21 @@ async def read_limited(resp: httpx.Response, limit: int, *, strict: bool, provid
     return bytes(buf)
 
 
+_BOM = b"\xef\xbb\xbf"  # a mark of the byte order is allowed in front of the first event
+
+
 async def bounded_lines(resp: httpx.Response, provider_id: str) -> AsyncIterator[str]:
     """Like ``aiter_lines`` but a line longer than MAX_LINE_BYTES is a protocol error, not unbounded memory."""
     buf = bytearray()
-    scanned = 0
+    scanned, begun = 0, False
     async for chunk in resp.aiter_bytes():
         buf += chunk
+        if not begun:
+            if len(buf) < 3 and _BOM.startswith(buf):
+                continue
+            begun = True
+            if buf.startswith(_BOM):
+                del buf[:3]
         while True:
             i = buf.find(b"\n", scanned)
             if i < 0:
@@ -87,8 +96,8 @@ def parse_retry_after(value: str | None, *, now: datetime | None = None) -> floa
     if not value:
         return None
     v = value.strip()
-    if re.fullmatch(r"\d{1,9}(\.\d+)?", v):
-        return clean_retry_after(float(v))
+    if re.fullmatch(r"\d+(\.\d+)?", v):  # a number that is absurdly long still says: not soon
+        return clean_retry_after(float(v) if len(v) < 30 else 1e9)
     try:
         when = parsedate_to_datetime(v)
     except (TypeError, ValueError, IndexError):

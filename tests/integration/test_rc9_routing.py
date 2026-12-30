@@ -66,13 +66,14 @@ class Groq:
 async def test_the_groq_preset_lists_answers_and_reports_as_documented(monkeypatch: pytest.MonkeyPatch) -> None:
     groq, heard = Groq(), {}
     p = outside("groq", groq, monkeypatch)
-    p.on_limits = lambda h: heard.update(limits.from_headers(h, NOW))
+    models = []
+    p.on_limits = lambda h, model: (heard.update(limits.from_headers(h, NOW)), models.append(model))
     assert [m.id for m in await p.discover_models()] == ["example-8b"]
     assert p.context_window("example-8b") == 131072  # its name for it is another than that of other servers
     events = await run(p, "example-8b", temperature=0.2, top_p=0.9, seed=3, max_tokens=50)
     assert text(events) == "Hello" and [e.usage["completion_tokens"] for e in events if e.type == "usage"] == [2]
     assert heard["requests"] == {"limit": 14400, "remaining": 14370, "resets_at": pytest.approx(NOW + 179.56), "seen_at": NOW}
-    assert heard["tokens"]["remaining"] == 17997
+    assert heard["tokens"]["remaining"] == 17997 and models == ["", "example-8b"]
 
 
 async def test_a_full_groq_account_says_how_long_to_wait_and_nobody_steps_in(monkeypatch: pytest.MonkeyPatch) -> None:

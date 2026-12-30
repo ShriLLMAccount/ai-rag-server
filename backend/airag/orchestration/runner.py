@@ -140,21 +140,39 @@ def reviewers_of(definition: dict[str, Any], kind: str = "") -> list[dict[str, A
             for r in st.get("reviewers", []) + ([st["reviewer"]] if st.get("reviewer") else [])]
 
 
-def after_patch(diff: str) -> dict[str, str]:
-    """The lines of the new version that a patch shows, each file with its lines at their places."""
-    out: dict[str, list[str]] = {}
-    cur: list[str] | None = None
-    for line in diff.split("\n"):
-        if line.startswith("+++ "):
+def sides_of(diff: str) -> tuple[dict[str, str], dict[str, str]]:
+    """What a patch shows of the new version and of the old one, each file with its lines at their places."""
+    new: dict[str, list[str]] = {}
+    old: dict[str, list[str]] = {}
+    here: dict[str, list[str] | None] = {"-": None, "+": None}
+    left = {"-": 0, "+": 0}  # lines that the present part still has, as it says itself: a deleted line "-- x" looks like the head of a file
+    lines = diff.split("\n")
+    for i, line in enumerate(lines):
+        head = line.startswith("--- ") and lines[i + 1:i + 2] and lines[i + 1].startswith("+++ ") and "".join(lines[i + 2:i + 3]).startswith("@@")
+        if head or max(left.values()) <= 0 and line.startswith(("--- ", "+++ ", "diff ")):
+            left = {"-": 0, "+": 0}
+            if line.startswith("diff "):
+                here = {"-": None, "+": None}
+                continue
             name = line[4:].split("\t")[0].strip()
-            cur = None if name == "/dev/null" else out.setdefault(name.removeprefix("b/"), [])
-        elif line.startswith("--- ") or line.startswith("diff "):
-            cur = None
-        elif cur is not None and (m := re.match(r"@@ -\d+(?:,\d+)? \+(\d+)", line)):
-            cur += [""] * min(int(m[1]) - 1 - len(cur), 1_000_000)
-        elif cur is not None and line[:1] in (" ", "+"):
-            cur.append(line[1:])
-    return {p: "\n".join(v) for p, v in out.items() if v}
+            here[line[0]] = None if name == "/dev/null" else (old if line[0] == "-" else new).setdefault(re.sub(r"^[ab]/", "", name), [])
+        elif m := re.match(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", line):
+            left = {"-": int(m[2] or 1), "+": int(m[4] or 1)}
+            for side, first in (("-", m[1]), ("+", m[3])):
+                if (cur := here[side]) is not None:
+                    cur += [""] * min(int(first) - 1 - len(cur), 1_000_000)
+        elif line[:1] in ("", " ", "-", "+") and (line or max(left.values()) > 0):  # an empty line: some programs cut the blank off
+            for side in "-+":
+                if line[:1] in ("", " ", side):
+                    left[side] -= 1
+                    if (cur := here[side]) is not None:
+                        cur.append(line[1:])
+    return {p: "\n".join(v) for p, v in new.items() if v}, {p: "\n".join(v) for p, v in old.items() if v}
+
+
+def after_patch(diff: str) -> dict[str, str]:
+    """The lines of the new version that a patch shows."""
+    return sides_of(diff)[0]
 
 
 def _git_head(root: str) -> str:
@@ -251,8 +269,9 @@ class Orchestrator:
             r = self.db.one("SELECT diff_text FROM patches WHERE id = ? AND project_id = ?", (target["patch_id"], project_id))
             if r:
                 add("<<<DIFF\n", r["diff_text"], "\nDIFF>>>")
-                texts = {**{p: redact(t)[0] for p, t in after_patch(r["diff_text"]).items()}, **texts}
-                files += [p for p in texts if p not in files]
+                new, old = sides_of(r["diff_text"])  # what was deleted is quoted as well
+                texts = {**{p: redact(t)[0] for p, t in new.items()}, **{p + F.BEFORE: redact(t)[0] for p, t in old.items()}, **texts}
+                files += [p for p in texts if p not in files and not p.endswith(F.BEFORE)]
         if hidden:
             text += f"\n\n[{hidden} secret-looking value(s) were redacted before review]"
         whole, room = len(text), max_tokens * 4
@@ -411,7 +430,8 @@ class Orchestrator:
         types = stage_types(definition)
         first = [s for s in steps if types.get(s["stage"]) == "independent"]
         answered = [s for s in first if s["status"] == "completed"]
-        return F.independence([self._describe(s["provider_id"], s["model"]) for s in answered or first])
+        served = lambda s: (s["info"] if "info" in s else loads(s["info_json"], {})).get("served_model")  # noqa: E731
+        return F.independence([self._describe(s["provider_id"], s["model"]) | {"served": served(s)} for s in map(dict, answered or first)])
 
     # -- joining -----------------------------------------------------------------------------------------
     def _material(self, inp: dict[str, Any]) -> F.Material:
@@ -431,7 +451,7 @@ class Orchestrator:
                 continue
             info, known = loads(s["info_json"], {}), self._describe(s["provider_id"], s["model"])
             out.append({"letter": letter, "cross": kind == "cross_review", "reviewer": s["reviewer_key"], "role": s["role"], "provider_id": s["provider_id"],
-                        "model": s["model"], "simulated": known["simulated"], "stage": s["stage"], "output": s["output_text"] or "",
+                        "model": s["model"], "served": info.get("served_model"), "simulated": known["simulated"], "stage": s["stage"], "output": s["output_text"] or "",
                         "readable": s["findings_json"] is not None, "verdicts": info.get("verdicts") or [],
                         "findings": [F.whole(f) for f in loads(s["findings_json"], None) or []]})
         return out
@@ -610,6 +630,10 @@ class Orchestrator:
             run = self.db.one("SELECT * FROM workflow_runs WHERE id = ?", (run_id,))
             if run is None or run["status"] in TERMINAL:
                 return
+            if run["cancel_requested"]:  # the application ended between the wish and the end of the last request
+                self.db.execute("UPDATE workflow_steps SET status='cancelled', finished_at=? WHERE run_id=? AND status IN ('pending','running')", (now(), run_id))
+                self._finish(run_id, "cancelled", None)
+                return
             self.db.execute("UPDATE workflow_runs SET status='running', started_at=COALESCE(started_at, ?),"
                             " updated_at=? WHERE id=?", (now(), now(), run_id))
             budget = loads(run["budget_json"], {})
@@ -728,7 +752,7 @@ class Orchestrator:
         messages = self._prompt(run_id, step, inp)
         if messages is None:
             self.db.execute("UPDATE workflow_steps SET status='skipped', error=?, finished_at=? WHERE id=?",
-                            ("nothing to do: the reviewers before this step reported nothing", now(), step["id"]))
+                            ("nothing to do: the reviewers before this step reported nothing" + self._unreadable(run_id), now(), step["id"]))
             return "skipped"
         prompt_tokens = sum(estimate_tokens(m["content"]) for m in messages)
         if prompt_tokens > budget["max_context_tokens"] * 1.5:
@@ -765,6 +789,9 @@ class Orchestrator:
             remaining, info = max(30.0, budget["max_runtime_s"] - (now() - started)), {}
             text, use = await wait_for(self.providers.complete(cand, req, cancel, info=info), timeout=remaining)
             self._bump_usage(run_id, use)
+            if not text.strip():
+                why = " (its limit was used up before any text)" if info.get("finish_reason") == "length" else ""
+                raise ProviderError(ErrorCode.INTERNAL, f"the model returned an empty answer{why}", provider_id=cand.provider.id, retryable=False, maybe_processed=True)
         except CostLimit as exc:
             self.db.execute("UPDATE workflow_steps SET status='pending', attempts=attempts-1, error=? WHERE id=?", (exc.message[:500], step["id"]))
             self._give_back_request(run_id)
@@ -801,12 +828,17 @@ class Orchestrator:
         answer = None if kind == "synthesize" else F.read(text)
         facts = {"tokens_in": use.get("prompt_tokens"), "tokens_out": use.get("completion_tokens"), "schema": bool(req.response_schema),
                  "cut": info.get("finish_reason") == "length" or bool(answer and answer["cut"]),
+                 **({"served_model": info["served_model"]} if info.get("served_model") else {}),
                  "simulated": cand.provider.cfg.kind == "simulated", "verdicts": answer["verdicts"] if answer else []}
         self.db.execute("UPDATE workflow_steps SET status='completed', output_text=?, findings_json=?, finished_at=?,"
                         " info_json=?, model=COALESCE(model, ?) WHERE id=?",
                         (text[:200_000], dumps(answer["findings"]) if answer else None, now(), dumps(facts), cand.model,
                          step["id"]))
         return "completed"
+
+    def _unreadable(self, run_id: str) -> str:
+        n = self.db.scalar("SELECT COUNT(*) FROM workflow_steps WHERE run_id=? AND status='completed' AND findings_json IS NULL AND role != 'final_synthesizer'", (run_id,), 0)
+        return f" in a form that can be read. {n} answered in another form: read that below" if n else ""
 
     def _give_back_request(self, run_id: str) -> None:
         """A request that was counted, and then not sent."""

@@ -149,6 +149,13 @@ def _memory_block(entries: list[dict[str, Any]], budget: int) -> tuple[list[dict
     return out, used if out else 0
 
 
+LEAST_ANSWER = 300  # tokens; the coding agent and reviews ask for as much
+
+
+class TooLong(ValueError):
+    """The question itself, with the instructions, does not fit. Everything else can be left out; this cannot be cut without a word."""
+
+
 def build_prompt(*, system: str, history: list[dict[str, Any]], question: str, attachments: list[dict[str, Any]],
                  hits: list[Hit], window: int, params: GenerationParams, vision: bool, context_budget: int,
                  load: Loader, max_prompt_tokens: int | None = None, grounding: str = GENERAL,
@@ -176,7 +183,10 @@ def build_prompt(*, system: str, history: list[dict[str, Any]], question: str, a
     if max_prompt_tokens is not None:
         free = min(free, max_prompt_tokens)
     tokens = {"system": estimate_tokens(system), "question": estimate_tokens(question)}
-    free -= tokens["system"] + tokens["question"] + 8
+    fixed = tokens["system"] + tokens["question"] + 8
+    if fixed + LEAST_ANSWER > window:
+        raise TooLong(f"the question and the instructions have about {fixed} tokens, and the model takes {window} together with its answer")
+    free -= fixed
     recorded, tokens["memory"] = _memory_block(memory or [], min(free // 6, MEMORY_BUDGET))
     if recorded:
         system = f"{system}\n\n{MEMORY_HEAD}\n" + "\n".join(map(_memory_line, recorded))

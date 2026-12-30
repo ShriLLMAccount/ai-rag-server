@@ -82,25 +82,25 @@ Still possible in the check of statements: exchanged roles ("A calls B" and "B c
 
 | | Severity | What was wrong | State |
 |---|---|---|---|
-| R4-1 | medium | A worker of a notebook still got a waiting question after the approval had been withdrawn | open |
-| R4-2 | medium | Requests to a worker or to another own machine that may have been processed were repeated by themselves | open |
-| R4-3 | medium | The tokens and the model name of a provider that failed were shown for the fallback | open |
-| R4-4 | medium | An empty answer of a cloud provider, which was worked on, started the fallback by itself | open |
-| R4-5 | medium | A question larger than the window of the model was sent anyway | open |
-| R4-6 | medium | A fallback without a chosen model was asked without naming one | open |
-| R4-7 | medium | Different defects quoted from one line were merged, which made an agreement that nobody had expressed | open |
-| R4-8 | medium | An invented quotation passed if another field held a real line | open |
-| R4-9 | medium | In reviews of a patch, true quotations of deleted lines were reported as not existing | open |
-| R4-10 | medium | A review in which every reviewer returned nothing was "completed" | open |
-| R4-11 | low | Limits of an OpenRouter key never went out of date | open |
-| R4-12 | low | The size of the context, set by the owner, was shown as assumed; one setting had no effect | open |
-| R4-13 | low | Rate limits of one model were shown for another | open |
-| R4-14 | low | Reviews dropped the name of the model that really answered | open |
-| R4-15 | low | A cancelled review sent requests after a restart | open |
-| R4-16 | low | The last check before a fallback did not repeat the rule "free first" | open |
-| R4-17 | low | A context error within a cloud answer was followed by a second request | open |
-| R4-18 | low | A byte order mark lost the first event; a very long `Retry-After` counted as none | open |
-| R4-19 | low | Two sizes of a model at one provider gave a false warning about different providers | open |
+| R4-1 | medium | A worker of a notebook still got a waiting question after the approval had been withdrawn | corrected |
+| R4-2 | medium | Requests to a worker or to another own machine that may have been processed were repeated by themselves | corrected for workers. Rejected for an own machine: RC8 repeats there on purpose and tests it. It costs nothing, and the named fallback is not asked |
+| R4-3 | medium | The tokens and the model name of a provider that failed were shown for the fallback | corrected |
+| R4-4 | medium | An empty answer of a cloud provider, which was worked on, started the fallback by itself | corrected |
+| R4-5 | medium | A question larger than the window of the model was sent anyway | corrected |
+| R4-6 | medium | A fallback without a chosen model was asked without naming one | corrected |
+| R4-7 | medium | Different defects quoted from one line were merged, which made an agreement that nobody had expressed | corrected |
+| R4-8 | medium | An invented quotation passed if another field held a real line | corrected |
+| R4-9 | medium | In reviews of a patch, true quotations of deleted lines were reported as not existing | corrected |
+| R4-10 | medium | A review in which every reviewer returned nothing was "completed" | corrected |
+| R4-11 | low | Limits of an OpenRouter key never went out of date | corrected |
+| R4-12 | low | The size of the context, set by the owner, was shown as assumed; one setting had no effect | corrected |
+| R4-13 | low | Rate limits of one model were shown for another | corrected |
+| R4-14 | low | Reviews dropped the name of the model that really answered | corrected |
+| R4-15 | low | A cancelled review sent requests after a restart | corrected |
+| R4-16 | low | The last check before a fallback did not repeat the rule "free first" | corrected |
+| R4-17 | low | A context error within a cloud answer was followed by a second request | corrected |
+| R4-18 | low | A byte order mark lost the first event; a very long `Retry-After` counted as none | corrected |
+| R4-19 | low | Two sizes of a model at one provider gave a false warning about different providers | corrected |
 
 ## 5. Evaluation and grading
 

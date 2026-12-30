@@ -144,6 +144,15 @@ class OllamaProvider(OpenAICompatibleProvider):
         known = self.listed(model)
         return min(default, known.context_length) if known and known.context_length else default
 
+    def window_source(self, model: str) -> str:
+        ms = self.cfg.model_settings(model)
+        if ms.get("num_ctx") or (ms.get("generation") or {}).get("num_ctx") or ms.get("context_length") or self.cfg.config.get("num_ctx"):
+            return "you"
+        caps, known = self.capabilities(), self.listed(model)
+        if known and known.context_length and known.context_length <= caps.max_context:
+            return "provider"
+        return "you" if caps.sources.get("max_context") == "configured" else "assumed"
+
     # -- discovery ------------------------------------------------------------------
     async def _discover(self) -> list[ModelInfo]:
         status, data = await self._get_json(f"{self.base_url}/api/tags")

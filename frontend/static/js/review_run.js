@@ -11,10 +11,11 @@ export const SEV_KIND = { critical: "error", high: "error", medium: "warn", low:
 const CHECK = {
   found: ["quoted text is there", "ok", "AIRAG found the quoted text in the reviewed files. That shows the place, not that the finding is right."],
   elsewhere: ["quoted text is in another file", "warn", "The reviewer named another file than the one in which the quoted text stands."],
-  no_quote: ["nothing quoted", "muted", "The reviewer gave no code that could be looked up."],
+  no_quote: ["nothing quoted", "muted", "The reviewer gave no code, or too little to look it up."],
   not_found: ["quoted text does not exist", "error", "The quoted text stands nowhere in the reviewed files. The finding is probably invented."],
   no_files: ["cannot be looked up", "muted", "What was reviewed did not consist of files."],
 };
+const SAYS = { quote: "Code", observed: "Observed", expected: "Expected", evidence: "Evidence", reproduction: "To reproduce", test: "Proposed test", remediation: "Correction" };
 const DECISION = { open: ["open", "muted"], confirmed: ["confirmed by you", "error"], rejected: ["rejected by you", "muted"], fixed: ["marked as corrected", "ok"] };
 const ACTIVE = ["pending", "running"];
 const FILTERS = [["all", "All", () => true], ["open", "Open", (f) => f.status === "open"], ["confirmed", "Confirmed", (f) => f.status === "confirmed"],
@@ -22,7 +23,10 @@ const FILTERS = [["all", "All", () => true], ["open", "Open", (f) => f.status ==
 
 const seconds = (s) => (s < 90 ? `${Math.round(s)} s` : `${Math.round(s / 60)} min`);
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
-const model = (x) => `${x.provider_id}/${x.model || "default"}`;
+const model = (x) => {
+  const served = x.served || (x.info || {}).served_model; // what the provider says it has really run
+  return `${x.provider_id}/${x.model || "default"}${served ? `, answered by ${served}` : ""}`;
+};
 
 function cost(c) {
   if (!c || !c.requests) return "no request that can cost money";
@@ -114,14 +118,15 @@ export async function viewRun(body, runId) {
       criteria: f.expected, relevant: f.file });
     return h("details", keep(f.id, { class: `finding-row ${f.status}` }),
       h("summary", {}, badge(f.severity, SEV_KIND[f.severity]), " ", h("strong", {}, `F${f.number} ${f.title}`), " ", f.file ? h("code", {}, f.file + (f.line ? `:${f.line}` : "")) : null, " ",
-        h("span", { title: why }, badge(checked, kind)), f.models > 1 ? badge(`${f.models} models`, "info") : null, f.simulated ? badge("simulated", "warn") : null,
+        h("span", { title: why }, badge(f.check.before ? "quoted text is in the version before the change" : checked, kind)), f.models > 1 ? badge(`${f.models} models`, "info") : null, f.simulated ? badge("simulated", "warn") : null,
         f.disputed_by ? badge(`disputed by ${f.disputed_by}`, "warn") : null, f.confirmed_by ? badge(`confirmed by ${plural(f.confirmed_by, "other model")}`, "info") : null,
         f.status === "open" ? null : badge(...DECISION[f.status])),
       f.quote ? h("pre", { class: "console" }, f.quote) : null,
       h("dl", { class: "kv" }, text("observed", "Observed"), text("expected", "Expected"), f.evidence && f.evidence !== f.quote ? text("evidence", "Evidence") : null, text("reproduction", "To reproduce"),
         text("test", "Proposed test"), text("remediation", "Correction"), f.confidence ? [h("dt", {}, "Confidence"), h("dd", {}, `${f.confidence}, says the model itself`)] : null,
-        h("dt", {}, f.members.every((m) => m.cross) ? "Second look by" : "Reported by"), h("dd", {}, f.members.map((m) => h("div", {}, `${plainKey(m.reviewer)} (${model(m)}), as ${m.severity}`))),
-        f.verdicts.length ? [h("dt", {}, "Second look"), h("dd", {}, f.verdicts.map((v) => h("div", {}, badge(v.verdict, { confirmed: "info", disputed: "warn" }[v.verdict] || "muted"),
+        h("dt", {}, f.members.every((m) => m.cross) ? "Second look by" : "Reported by"), h("dd", {}, f.members.map((m) => h("div", {}, `${plainKey(m.reviewer)} (${model(m)}), as ${m.severity}`,
+          Object.keys(m.says || {}).length ? h("details", keep(`${f.id}.${m.reviewer}.${m.ref}`), h("summary", { class: "small" }, "In its own words"), h("dl", { class: "kv" }, Object.entries(m.says).map(([k, t]) => [h("dt", {}, SAYS[k] || k), h("dd", {}, t)]))) : ""))),
+        f.verdicts.length ? [h("dt", {}, "Second look"), h("dd", {}, f.verdicts.map((v) => h("div", {}, badge(v.verdict, { confirmed: "info", disputed: "warn" }[v.verdict] || "muted"), " ",
           `${plainKey(v.reviewer)} (${model(v)})${v.own ? ", the same model as the reporter" : ""}${v.reason ? `: ${v.reason}` : ""}`)))] : null,
         f.disagreement.length ? [h("dt", {}, "Disagreement"), h("dd", {}, `about ${f.disagreement.join("; ")}`)] : null,
         f.note ? [h("dt", {}, "Your note"), h("dd", {}, f.note)] : null),
