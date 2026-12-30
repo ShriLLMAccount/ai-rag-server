@@ -375,3 +375,5 @@ progress { accent-color: var(--accent); }
 .evaluation .table-wrap { margin: 8px 0; } .evaluation details > summary { cursor: pointer; padding: 3px 0; } .eval-item > div { margin: 8px 0 4px; }
 .eval-item pre.code { max-height: 340px; overflow: auto; background: var(--code-bg); padding: 8px; }
 .evaluation .task label.inline { margin: 0; } a.button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+.research section, .research > details { margin-top: 14px; } .research h3 { margin: 0 0 4px; } .research .ask { display: grid; gap: 8px; margin: 8px 0; } .research .ask textarea { width: 100%; }
+.research .outgoing { font-size: 15px; margin: 8px 0; overflow-wrap: anywhere; } .research .excerpt-text { margin: 4px 0; white-space: pre-line; overflow-wrap: anywhere; } .research .past { margin: 8px 0; } .research .past > .results > button { margin-top: 8px; }

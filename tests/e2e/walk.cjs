@@ -24,10 +24,11 @@ exports.walk = async (expected, body) => {
   };
   w.must = (ok, what) => { if (!ok) throw new Error(what); };
   w.shot = (name) => page.screenshot({ path: `${OUT}/${name}.png` });
-  /** The page in the four sizes of the assignment. Nothing may be wider than the window. */
-  w.sizes = async (name) => {
+  /** The page in the four sizes of the assignment. Nothing may be wider than the window. ``at``: what the picture is to show. */
+  w.sizes = async (name, at = '') => {
     for (const [width, height] of [[1440, 900], [1366, 768], [1024, 768], [390, 844]]) {
       await page.setViewportSize({ width, height });
+      if (at) await page.locator(at).first().scrollIntoViewIfNeeded();
       await page.waitForTimeout(120);
       const over = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       await w.shot(`${name}-${width}`);

@@ -108,3 +108,14 @@ tests that need it are marked. This one is marked now too. It runs in the Python
   that. One test of RC8 used a 500 to look at the message of a fallback; it uses a 503 now, and new tests cover both cases.
 * A server that has no list of models is "there" and not offline.
 * See [PROVIDER_ROUTING.md](PROVIDER_ROUTING.md).
+* Suite of step 9 (`caf3f2f`, development container, Python 3.13, shared with a running model): 3,369 passed, 16 skipped, 2 expected failures, browser walks not included.
+
+## 2026-12-30 — step 10: web research
+
+* `backend/airag/research/`, migration 17, dialog *From the web*, *Web search* in the administration. Off by default; one approval for one request; only public data; no page is opened; no fallback. Adapters for MediaWiki and Tavily, both
+  tested against imitations only. Excerpts by hand work without any service.
+* Excerpts are a kind of source of their own (`web`) from the prompt to the export. An answer in general chat that was given web excerpts is checked against them.
+* Two more deterministic situations: `research-provenance`, and `passing-tests-wrong-code` (tests pass, but do not look at what was asked for).
+* See [WEB_RESEARCH.md](WEB_RESEARCH.md).
+* All 15 browser walks ran after the change of the bar at the top (step 8), which had not been done before. Three walks were wrong, not the application: two looked for the only menu of the page, or counted 27 situations, and one looked at a
+  page while it was being drawn again.

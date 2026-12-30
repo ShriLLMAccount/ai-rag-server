@@ -13,7 +13,7 @@ Where: **Evaluation** in the navigation (administrators), `airag eval …` in a 
 
 ## Part A: the application
 
-27 situations (`scenarios.py`). Each one has an installation of its own in a temporary directory, scripted providers, a controlled clock, and a list of checks with what was observed and what was expected.
+29 situations (`scenarios.py`). Each one has an installation of its own in a temporary directory, scripted providers, a controlled clock, and a list of checks with what was observed and what was expected.
 
 | Area | Situations |
 |---|---|
@@ -22,7 +22,8 @@ Where: **Evaluation** in the navigation (administrators), `airag eval …` in a 
 | providers | switching, fallbacks, request of unknown completion, daily limit, unexpected cost |
 | privacy | classes of data with a permission that is taken back, offline mode |
 | notebooks | export and import, the same result twice and too late |
-| code | approvals of the agent, rejection, tests that fail after a change, proposal from an answer, rejected and outdated proposal, crash of the server, crash during a cloud request |
+| code | approvals of the agent, rejection, tests that fail after a change, tests that pass although the code is wrong, proposal from an answer, rejected and outdated proposal, crash of the server, crash during a cloud request |
+| research | approval of a question word for word, origin of excerpts, instructions of strangers, private text, daily limit |
 
 * **No waiting for time.** Situations are built with events (a request *is there*, half an answer *was sent*) and with a clock that is moved. Nothing is repeated until it passes.
 * **The same twice.** Everything that was observed has a fingerprint. Two runs must have the same one; the page and the test suite compare them.

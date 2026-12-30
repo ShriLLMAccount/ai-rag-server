@@ -291,3 +291,18 @@ def test_routing_walkthrough(tmp_path: Path) -> None:
     for code in (ErrorCode.RATE_LIMITED, ErrorCode.TIMEOUT):
         ctx.providers.record_result("two", False, error=ProviderError(code, "x", provider_id="two", maybe_processed=code == ErrorCode.TIMEOUT), model="m")
     _walk(ctx, SCRIPT.with_name("routing_walk.cjs"), tmp_path / "screenshots")
+
+
+def test_research_walkthrough(tmp_path: Path) -> None:
+    """The wiki is an imitation inside the process; no service outside is asked."""
+    import httpx
+
+    from fixtures.scripted_provider import install
+
+    ctx = build_context(make_settings(tmp_path))
+    ctx.auth.create_user("admin", TEST_PASSWORD, is_admin=True)
+    install(ctx, "model", ["fastest falcon speed", "The peregrine falcon reaches 389 km/h in a dive [1]. Mira hunts at dawn [2]."])
+    found = [{"title": "Peregrine falcon", "timestamp": "2026-11-02T10:00:00Z", "snippet": 'The <span class="searchmatch">peregrine</span> falcon reaches 389 km/h in a dive.'},
+             {"title": "Gyrfalcon", "timestamp": "2025-01-05T08:00:00Z", "snippet": "The largest of the falcons."}]
+    ctx.research.transport = httpx.MockTransport(lambda r: httpx.Response(200, json={"query": {"search": found}}))
+    _walk(ctx, SCRIPT.with_name("research_walk.cjs"), tmp_path / "screenshots")

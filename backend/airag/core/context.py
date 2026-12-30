@@ -62,6 +62,7 @@ class AppContext:
     agent: Any = None
     operations: Any = None
     evaluations: Any = None
+    research: Any = None
     started_at: float = field(default_factory=time.time)
     _housekeeper: asyncio.Task[None] | None = None
 
@@ -89,6 +90,8 @@ class AppContext:
             self.agent.recover_on_startup()      # after patches and executions: it reads what became of them
         if self.evaluations is not None:
             self.evaluations.recover_on_startup()
+        if self.research is not None:
+            self.research.recover_on_startup()
         restored.hold(self.db)  # after a restore nothing continues without a person
         if background:
             self.broker.start_reaper()
@@ -225,3 +228,6 @@ def _wire_optional(ctx: AppContext) -> None:
                              executions=ctx.executions, retrieval=ctx.retrieval, orchestrator=ctx.orchestrator)
     ctx.chat.notes = ctx.agent.briefing
     ctx.chat.workspace = ctx.workspace
+    from ..research.service import Research
+
+    ctx.research = ctx.chat.research = Research(ctx.db, ctx.connections)

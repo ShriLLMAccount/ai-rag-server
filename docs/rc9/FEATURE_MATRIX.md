@@ -90,7 +90,9 @@
 |---|---|---|---|
 | Keywords, meaning, both; consent before text leaves; no mixing of models | validated | unchanged | `test_rc8_embeddings`, `test_rc3_embedding_consistency` |
 | Reranking | absent | step 11 | |
-| Web research | absent (design only) | step 10 | |
+| Web research with a search service | absent (design only) | **Implemented but partially validated**: off by default, each question approved word for word, only public data; no request to a real service was made | `test_rc9_research.py`, walk `research`, scenario `research-provenance`, [WEB_RESEARCH.md](WEB_RESEARCH.md) |
+| Excerpts from the web by hand | absent | **Fully implemented and validated** | the same |
+| Opening web pages | absent | **Intentionally unsupported** | needs a process of its own; [WEB_RESEARCH.md](WEB_RESEARCH.md) |
 | Evaluation | partial: scripts, no interface | implemented and validated with scripted providers: 27 deterministic situations, six data sets, quality runs with preview, approval, stop and go on, comparison, export, page and command line | `test_rc9_evaluation.py`, `evaluation_walk.cjs`; real models: see [EVALUATION_RESULTS.md](EVALUATION_RESULTS.md) |
 
 ## Operation

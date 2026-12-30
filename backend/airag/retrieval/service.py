@@ -837,7 +837,7 @@ class RetrievalService:
             return docs[key]
 
         for c in citations:
-            if c.get("kind") == "attachment":
+            if c.get("kind") in ("attachment", "web"):
                 continue
             d = document(c)
             if d is None:

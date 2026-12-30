@@ -176,10 +176,10 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAIAAAACUFjqAAAAEklEQVR
     await page.waitForTimeout(300);
     must(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'sideways');
     await page.locator('.chat-header .menu-button').click();
-    const box = await page.locator('.menu').boundingBox();
+    const box = await page.locator('.menu[role=menu]').boundingBox();
     must(box.x >= 0 && box.x + box.width <= 390, `menu at ${JSON.stringify(box)}`);
     await page.keyboard.press('Escape');
-    must(await page.locator('.menu').count() === 0, 'closed by Escape');
+    must(await page.locator('.menu[role=menu]').count() === 0, 'closed by Escape');
     await page.screenshot({ path: `${OUT}/chat-phone.png` });
   });
   const unexpected = problems.filter((p) => !EXPECTED.some((re) => re.test(p)));

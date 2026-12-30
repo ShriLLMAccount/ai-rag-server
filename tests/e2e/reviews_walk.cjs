@@ -104,7 +104,7 @@ walk([/HTTP 400 PUT .*\/api\/workflows\//, /ApiError: reviewer c: choose the pro
     await page.waitForSelector('.toast:has-text("Workflow saved")');
     await mine.locator('button:has-text("Delete")').click();
     await page.click('.modal button:has-text("Delete")');
-    await page.waitForFunction(() => !/Ann and Bob/.test(document.querySelector('.page').textContent));
+    await page.waitForFunction(() => { const p = document.querySelector('.page'); return p && /independent-review/.test(p.textContent) && !/Ann and Bob/.test(p.textContent); });
   });
   await step('a finding becomes the draft of a task, and nothing starts', async () => {
     await page.click('.tab-link:has-text("Reviews")');

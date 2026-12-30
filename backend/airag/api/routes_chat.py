@@ -7,6 +7,7 @@ import json
 import re
 import shlex
 import shutil
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
@@ -236,7 +237,7 @@ def _clean_conv_settings(s: dict[str, Any], mode: str) -> dict[str, Any]:
                          if k in s["params"]}
     if "use_retrieval" in s:
         out["use_retrieval"] = bool(s["use_retrieval"])
-    for k in ("local_only", "use_memory"):
+    for k in ("local_only", "use_memory", "web_research"):
         if k in s:
             out[k] = bool(s[k])
     return out
@@ -374,6 +375,10 @@ def export_conversation(conversation_id: str, request: Request, format: str = "m
         if m["basis"]:
             lines += [f"_{basis_in_words(m['basis'])}_", ""]
         for c in m.get("citations") or []:
+            if c.get("kind") == "web":
+                seen = datetime.fromtimestamp(c["retrieved_at"], UTC).strftime("%Y-%m-%d")
+                lines.append(f"- [{c.get('n')}] from the web: {c.get('path')}, <{c.get('url')}>, seen {seen}")
+                continue
             lines.append(f"- [{c.get('n')}] {c.get('path')} {c.get('start_line') or ''}-{c.get('end_line') or ''}")
         if m["status"] != "complete":
             lines.append(f"_(status: {m['status']})_")
@@ -406,6 +411,7 @@ class SendBody(BaseModel):
     local_only: bool = False
     attachment_ids: list[str] = Field(default_factory=list, max_length=10)  # for a changed question: left out means the ones it had
     files: list[GivenFile] = Field(default_factory=list, max_length=8)  # of the project; the same holds for them
+    web: list[str] = Field(default_factory=list, max_length=8)  # excerpts from web pages that the user has chosen; the same holds for them
     stream: bool = True
 
 
@@ -432,7 +438,8 @@ def _opts(body: SendBody, *, keep_files: bool = False) -> SendOptions:
                        grounding=body.grounding, use_retrieval=body.use_retrieval, retrieval_mode=body.retrieval_mode, top_k=body.top_k,
                        params=body.params, local_only=body.local_only,
                        attachment_ids=None if keep_files and "attachment_ids" not in body.model_fields_set else body.attachment_ids,
-                       files=None if keep_files and "files" not in body.model_fields_set else [f.model_dump() for f in body.files])
+                       files=None if keep_files and "files" not in body.model_fields_set else [f.model_dump() for f in body.files],
+                       web=None if keep_files and "web" not in body.model_fields_set else body.web)
 
 
 @router.post("/conversations/{conversation_id}/messages")

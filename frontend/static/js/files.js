@@ -19,7 +19,7 @@ export async function lookAt(f) {
 
 /** What a request says about attached files: uploaded ones by their id, files of the project by path and lines. */
 export function along(files) {
-  return { attachment_ids: files.filter((f) => !f.workspace).map((f) => f.id),
+  return { attachment_ids: files.filter((f) => !f.workspace && !f.web).map((f) => f.id), web: files.filter((f) => f.web).map((f) => f.id),
     files: files.filter((f) => f.workspace).map((f) => ({ path: f.filename, start: f.start || null, end: f.end || null })) };
 }
 
@@ -29,6 +29,10 @@ export function fileChip(f, onRemove = null, onOpen = null) {
     const name = `${f.filename.split("/").pop()}${f.start ? `:${f.start}-${f.end}` : ""}`;
     return h("span", { class: "chip file" }, onOpen ? h("button", { class: "link", title: `${f.filename}: open it`, onclick: () => onOpen(f) }, name) : h("span", { title: f.filename }, name),
       onRemove ? h("button", { class: "link", "aria-label": `Remove ${name}`, onclick: onRemove }, "×") : null);
+  }
+  if (f.web) {
+    return h("span", { class: "chip web", title: f.url }, badge("web", "info"), f.filename,
+      onRemove ? h("button", { class: "link", "aria-label": `Remove ${f.filename}`, onclick: onRemove }, "×") : null);
   }
   return h("span", { class: `chip ${isImage(f) ? "picture" : ""}` },
     h("button", { class: "link", title: `Look at ${f.filename}`, onclick: () => lookAt(f).catch((e) => modal(f.filename, h("p", {}, e.message))) },

@@ -20,7 +20,7 @@ walk([], async ({ page, step, must, sizes, shot, api, BASE }) => {
     await page.selectOption('.modal select', '2');
     await page.click('.modal button:has-text("Start")');
     await done();
-    must(/54passed/.test(await text()) && /yesthe same every time/.test(await text()) && /No model took part/.test(await text()), await text());
+    must(/58passed/.test(await text()) && /yesthe same every time/.test(await text()) && /No model took part/.test(await text()), await text());
     await page.click('summary:has-text("An answer that is stopped")').catch(() => page.locator('.eval-item summary').first().click());
     await page.waitForSelector('table[aria-label=Checks] td:has-text("✓")');
   });

@@ -6,6 +6,7 @@ import { MODES, basisLine, citationStates, renderEvidence, roomView, summary } f
 import { along, fileChip, isImage, sendFiles } from "./files.js";
 import { renderMarkdown } from "./markdown.js";
 import { destination, modelIds, nextStep, providerBadge } from "./providers.js";
+import { openResearch } from "./research.js";
 import { CLASSIFICATIONS, badge, clear, confirmDialog, drawing, errorToast, fmtTime, h, menu, modal, prompt, select, statusBadge, toast } from "./ui.js";
 
 function providerOptions(classification) {
@@ -175,6 +176,7 @@ export class ChatPanel {
       ondragleave: () => composer.classList.remove("drop"), ondrop: (e) => { composer.classList.remove("drop"); if (e.dataTransfer.files.length) { e.preventDefault(); this.attachFiles([...e.dataTransfer.files]); } } },
       this.sending, this.attachList, this.fits, input,
       h("div", { class: "row" }, h("button", { onclick: () => fileInput.click(), title: "Attach files or screenshots. You can also drop files here or paste a picture." }, "Attach"), fileInput,
+        h("button", { onclick: () => openResearch(this), title: "Excerpts from web pages: enter one yourself, or approve a question to a search service" }, "From the web"),
         h("span", { class: "spacer" }), this.cancelBtn, this.sendBtn));
     root.append(h("div", { class: "chat" }, header, h("div", { class: "chat-body" }, this.list, this.sources), composer));
     const draft = this.drafts.get(c.id) || readDraft(c.id) || { text: "", files: [] };
@@ -457,6 +459,16 @@ export class ChatPanel {
     const t = this.conv.target, pictures = this.pendingAttachments.some(isImage);
     clear(this.fits);
     if (pictures && t && !t.vision) this.fits.append(h("p", { class: "warn-box" }, `${t.model || "The model of this provider"} is not known to accept pictures, so this message would be refused. Choose another model, or remove the picture. The application itself does not read what is in it.`));
+  }
+
+  /** An excerpt from the web goes along with the next question, or no longer does. */
+  webExcerpt(x, along = true) {
+    const others = this.pendingAttachments.filter((a) => !(a.web && a.id === x.id));
+    if (along && others.filter((a) => a.web).length >= 8) { toast("At most 8 excerpts go along with a message.", "warn"); return false; }
+    this.pendingAttachments = along ? [...others, { web: true, id: x.id, filename: x.title, url: x.url, size: x.text.length }] : others;
+    this.renderAttachments();
+    this.keep();
+    return true;
   }
 
   /** Lines of a file of the project, or all of it, that the next questions are about. */

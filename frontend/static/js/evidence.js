@@ -1,5 +1,5 @@
 // How an answer relates to its sources: summary line, statement check, retrieved passages, diagnostics.
-import { badge, clear, h } from "./ui.js";
+import { badge, clear, fmtTime, h } from "./ui.js";
 
 export const MODES = [
   { value: "general", label: "General chat", hint: "Your documents are not used." },
@@ -30,6 +30,12 @@ export function citationStates(g) {
   return states && states.every((s) => s.length === 4) ? states : undefined;
 }
 
+/** What the answer was checked against: with excerpts from the web, "your documents" would be wrong. */
+function checkedAgainst(m) {
+  const web = (m.citations || []).some((c) => c.kind === "web"), own = (m.citations || []).some((c) => c.kind !== "web");
+  return !web ? "your documents" : own ? "your documents or the web excerpts" : "the web excerpts";
+}
+
 /** One line under an answer. `null` when there is nothing to say (general chat, user messages, old answers). */
 export function summary(m, onOpen) {
   const g = m.grounding;
@@ -38,14 +44,14 @@ export function summary(m, onOpen) {
   const total = ok + count(g, "uncertain") + count(g, "unsupported");
   const held = (g.withheld || []).length;
   const old = (g.notices || []).some((n) => n.kind === "outdated" && n.used);
-  const why = REASONS[g.reason] || "";
+  const why = REASONS[g.reason] || "", from = checkedAgainst(m);
   const states = {
     answered: ["ok", "Confirmed", "every statement was found in your documents"],
     partial: ["warn", "Partly confirmed", held ? `${held} statement${held > 1 ? "s" : ""} withheld` : "part of the question is not covered"],
     quoted: ["warn", "Closest passage", why], abstained: ["muted", "Not answered", why],
-    supported: [ok === total ? "ok" : "info", "Checked", `${ok} of ${total} statements found in your documents`],
-    mixed: ["warn", "Checked", `${ok} of ${total} statements found in your documents`],
-    unsupported: ["warn", "Not from your documents", total ? "no statement could be confirmed" : "there was nothing to check"],
+    supported: [ok === total ? "ok" : "info", "Checked", `${ok} of ${total} statements found in ${from}`],
+    mixed: ["warn", "Checked", `${ok} of ${total} statements found in ${from}`],
+    unsupported: ["warn", `Not from ${from}`, total ? "no statement could be confirmed" : "there was nothing to check"],
     no_sources: ["warn", "Not from your documents", "nothing related was found"],
     pending: ["muted", "Not checked yet", "the answer is checked when the result is imported"],
     check_failed: ["warn", "Not checked", "the check failed"], not_checked: ["muted", "Not checked", "the answer did not finish"],
@@ -53,7 +59,7 @@ export function summary(m, onOpen) {
   const [kind, label, detail] = states[g.outcome] || ["muted", g.outcome, ""];
   const disagree = (g.conflicts || []).length > 0;
   return h("div", { class: "grounding small", dataset: { outcome: g.outcome } },
-    badge(`${g.mode === "strict" ? "Strict (experimental)" : "Assisted"}: ${label}`, disagree && kind === "ok" ? "warn" : kind), h("span", { class: "muted" }, detail),
+    badge(`${g.mode === "strict" ? "Strict (experimental)" : g.mode === "web" ? "From the web" : "Assisted"}: ${label}`, disagree && kind === "ok" ? "warn" : kind), h("span", { class: "muted" }, detail),
     disagree ? badge("documents disagree", "warn") : null,
     old ? badge("uses an outdated document", "warn") : null,
     h("button", { class: "link", onclick: onOpen }, "Details"));
@@ -80,6 +86,14 @@ function where(c) {
   return [h("code", {}, c.path), " ", h("span", { class: "muted small" }, at)];
 }
 
+/** A date as the service gives it, without a time of day that says nothing. */
+export const dated = (x) => x.published.replace(/^(\d{4}-\d\d-\d\d)T[\d:.]+(Z|[+-]\d\d:?\d\d)?$/, "$1");
+
+/** Where an excerpt from the web comes from, as far as anybody knows. The date of a page is what the service or the page says. */
+export function webOrigin(x) {
+  return [x.url, x.service ? `excerpt from ${x.service}` : "copied out of the page by you", `${x.service ? "found" : "entered"} ${fmtTime(x.retrieved_at)}`, x.published ? `dated ${dated(x)}` : null].filter(Boolean).join(" · ");
+}
+
 function claimEl(c) {
   const [kind, label] = CLAIM[c.status] || CLAIM.not_a_claim;
   return h("div", { class: "claim" }, h("div", {}, badge(label, kind), " ", c.text),
@@ -98,10 +112,11 @@ function sourceEl(c, g, highlighted) {
   const notices = ((g && g.notices) || []).filter((x) => x.n === c.n);
   const state = STATE[c.state];
   return h("div", { class: `source ${highlighted ? "highlight" : ""}`, dataset: { n: c.n } },
-    h("div", {}, badge(`[${c.n}]`), " ", ...where(c), " ",
+    h("div", {}, badge(`[${c.n}]`), " ", ...(c.kind === "web" ? [badge("web", "info"), " ", h("a", { href: c.url, target: "_blank", rel: "noopener noreferrer" }, c.path)] : where(c)), " ",
       g ? (confirms ? badge("confirms a statement", "ok") : (cited ? badge("named by the model, not confirmed", "warn") : badge("found, not used", "muted"))) : null,
       state ? badge(state[1], state[0]) : null),
     c.kind === "attachment" ? h("div", { class: "muted small" }, "attached file") : null,
+    c.kind === "web" ? h("div", { class: "muted small wrap-any" }, webOrigin(c)) : null,
     c.symbol ? h("div", { class: "muted small" }, `section or symbol: ${c.symbol}`) : null,
     c.now ? h("div", { class: "muted small" }, "now at ", ...where(c.now)) : null,
     notices.map((x) => h("div", { class: "warn-box small" }, x.kind === "outdated"
@@ -167,7 +182,7 @@ export function renderEvidence(box, m, n) {
     + (g ? " The check compares words, names and numbers. It finds invented details, but it does not prove that a statement is right." : "")));
   if (g) {
     for (const c of g.conflicts || []) {
-      box.append(h("div", { class: "warn-box small" }, "Your documents disagree: ",
+      box.append(h("div", { class: "warn-box small" }, m.citations.some((c) => c.kind === "web") ? "The sources disagree: " : "Your documents disagree: ",
         c.sources.map((s, i) => [i ? " / " : "", `[${s.n}] “${s.quote}”`])));
     }
     const invalid = (g.markers && g.markers.invalid) || [];
@@ -176,7 +191,7 @@ export function renderEvidence(box, m, n) {
     if (claims.length) box.append(section(`Statements (${claims.length})`, n === null, claims.map(claimEl)));
     if ((g.withheld || []).length) {
       box.append(section(`Withheld from the answer (${g.withheld.length})`, false,
-        h("p", { class: "muted small" }, "The model wrote these statements, but your documents do not confirm them. Do not rely on them."),
+        h("p", { class: "muted small" }, "The model wrote these statements, but the sources do not confirm them. Do not rely on them."),
         g.withheld.map(claimEl)));
     }
     if ((g.closest || []).length) {
