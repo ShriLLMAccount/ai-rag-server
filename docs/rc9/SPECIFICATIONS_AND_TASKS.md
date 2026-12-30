@@ -24,6 +24,7 @@ the change and passes on exactly the approved version, by a check of the applica
 | left out | your decision |
 
 If a later run changes a file of a finished milestone, the milestone says so: its tests ran on the earlier text. If you correct the text of a milestone after its run, it is not called shown any more.
+The same holds for the files: if the change of the run was reverted, the milestone is "taken back" and open again; if its files were changed since by hand or by another patch, it is "changed since".
 **What a model says about its own work changes none of this** (`test_what_a_model_claims_does_not_finish_a_milestone`).
 
 ## Tasks

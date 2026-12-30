@@ -16,9 +16,11 @@ If folding or several cursors turn out to be needed, `frontend/static/js/editor.
 ## What it can do
 
 * **Files:** tree, find a file by name, create, rename, move, upload, import and export a ZIP archive, delete with a way back (a deletion is kept as an applied patch; what is too large for that is only deleted after an extra confirmation).
-* **Editor:** several files in tabs, colours (up to 300,000 characters), line numbers, find and replace with patterns, go to a line, undo and redo for typing *and* buttons, indenting, comments.
+  *New file* and *Upload* never replace a file by themselves: the page asks, or the request ends with 409. An import is unpacked beside the project first. If it is damaged, or a file
+  cannot be written, the project is as it was. "Keep existing files" imports the others and lists what was kept.
+* **Editor:** several files in tabs, colours (up to 300,000 characters), line numbers, find and replace with patterns, go to a line, undo and redo for typing *and* buttons, indenting, comments. Windows line ends are kept.
 * **Comparing:** with the saved file, with the last commit, between commits; below each other or side by side.
-* **Git:** branch and number of changes in the bar; status, commit of ticked files, branches, history of the project and of a file, what a commit changed.
+* **Git:** branch and number of changes in the bar; status, commit of exactly the ticked files (names, not patterns), branches, history of the project and of a file, what a commit changed.
 * **Patches:** a proposal of a model can be accepted whole or for some of its files; the others wait as a proposal of their own. An applied patch can be reverted as long as nobody changed the files since.
 * **Commands:** a command is shown with its image, network and limits, runs in the sandbox only after an approval of exactly this command on exactly this content, can be ended, and stays in the history. Paths with lines in its output open the file there.
 * **Questions:** "Ask" gives the assistant the selected lines or the file. The answer shows them as a source.

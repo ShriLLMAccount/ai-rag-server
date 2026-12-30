@@ -41,6 +41,8 @@ def fill(ctx: Any, pid: str) -> None:
     ctx.db.execute("INSERT INTO messages(id, conversation_id, role, status, error, created_at, updated_at) VALUES ('m1','c1','assistant','interrupted','the server was restarted',?,?)", (t, t))
     ctx.db.execute("INSERT INTO patches(id, project_id, title, status, files_json, diff_text, origin, created_at) VALUES ('t1',?,'Rename','proposed','[]','','assistant',?)", (pid, t))
     ctx.db.execute("INSERT INTO patches(id, project_id, title, status, files_json, diff_text, origin, created_at) VALUES ('t2',?,'Of a run','proposed','[]','','agent',?)", (pid, t))
+    ctx.db.execute("INSERT INTO projects(id, owner_id, name, kind, created_at, updated_at) VALUES ('p_copy',?,'copy','agent_copy',?,?)", (me, t, t))
+    ctx.db.execute("INSERT INTO patches(id, project_id, title, status, files_json, diff_text, origin, created_at) VALUES ('t3','p_copy','Step of a run','proposed','[]','','agent',?)", (t,))
     for i, status, origin in (("x1", "pending_approval", "model"), ("x2", "running", "user"), ("x3", "failed", "user"), ("x4", "pending_approval", "agent")):
         ctx.db.execute("INSERT INTO executions(id, project_id, command_json, status, origin, exit_code, created_at, started_at, finished_at) VALUES (?,?,?,?,?,?,?,?,?)",
                        (i, pid, dumps({"display": f"make {i}"}), status, origin, 2 if status == "failed" else None, t, t, t + 3 if status == "failed" else None))
@@ -58,14 +60,14 @@ def test_every_part_of_the_application_is_in_one_list(client: TestClient, ctx: A
     fill(ctx, pid)
     found = by_id(client)
     groups = {k: e["group"] for k, e in found.items()}
-    assert groups == {"answer:m1": "finished", "patch:t1": "waiting", "command:x1": "waiting", "command:x2": "active", "command:x3": "finished", "notebook:b1": "waiting", f"index:{pid}": "active"}
+    assert groups == {"answer:m1": "finished", "patch:t1": "waiting", "patch:t2": "waiting", "command:x1": "waiting", "command:x2": "active", "command:x3": "finished", "notebook:b1": "waiting", f"index:{pid}": "active"}
     assert found["answer:m1"]["bad"] and found["answer:m1"]["detail"] == "the server was restarted" and found["command:x3"]["detail"] == "exit code 2"
     index = found[f"index:{pid}"]
     assert index["progress"] == {"done": 3, "total": 12, "unit": "files"} and index["detail"] == "a.py" and 5 <= index["elapsed_s"] < 60
     assert all(e["project"] == "Shop" for e in found.values())
     order = [e["group"] for e in client.get("/api/activity").json()["entries"]]
     assert order == sorted(order, key=activity.GROUPS.index)
-    assert client.get("/api/activity/waiting").json() == {"agent": 0, "all": 3}
+    assert client.get("/api/activity/waiting").json() == {"agent": 0, "all": 4}
 
 
 def test_an_approval_is_never_offered_in_the_list(client: TestClient, ctx: Any) -> None:

@@ -374,8 +374,9 @@ class GitService:
         root = self._repo(project_id)
         out = self._git(root, ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=normal"])
         branch, upstream, ahead, behind, head = None, None, 0, 0, None
-        files = []
-        for rec in out.split("\x00"):
+        files: list[dict[str, Any]] = []
+        records = iter(out.split("\x00"))
+        for rec in records:  # fields are divided by one blank each, and the path at the end can have some of its own
             if rec.startswith("# branch.head "):
                 branch = rec[len("# branch.head "):]
             elif rec.startswith("# branch.oid "):
@@ -386,9 +387,12 @@ class GitService:
                 m = re.match(r"# branch.ab \+(\d+) -(\d+)", rec)
                 if m:
                     ahead, behind = int(m.group(1)), int(m.group(2))
-            elif rec[:2] in ("1 ", "2 "):
-                parts = rec.split(" ")
+            elif rec.startswith(("1 ", "u ")):
+                parts = rec.split(" ", 8 if rec[0] == "1" else 10)
                 files.append({"path": parts[-1], "xy": parts[1]})
+            elif rec.startswith("2 "):  # renamed: the old name is a record of its own
+                parts = rec.split(" ", 9)
+                files.append({"path": parts[-1], "xy": parts[1], "from": next(records, "")})
             elif rec.startswith("? "):
                 files.append({"path": rec[2:], "xy": "??"})
         return {"branch": branch, "head": head, "upstream": upstream, "ahead": ahead, "behind": behind,
@@ -475,23 +479,38 @@ class GitService:
         self._git(root, ["switch", "--no-guess", name])
         return self.status(project_id)
 
+    def _there_or_known(self, root: str, path: str) -> bool:
+        """The old name of a renamed file can be out of both the folder and the index; naming it to ``git add`` would be an error."""
+        return os.path.lexists(os.path.join(root, path)) or bool(self._git(root, ["--literal-pathspecs", "ls-files", "-z", "--", path], check=False))
+
     def commit(self, project_id: str, message: str, *, paths: list[str] | None = None, author_name: str = "",
                author_email: str = "") -> dict[str, Any]:
         self._writable(project_id)
         root = self._repo(project_id)
         if not message.strip() or len(message) > 10000:
             raise GitError("commit message required (max 10000 chars)")
-        from ..workspace.safefs import normalize_rel
+        from ..workspace.safefs import PathError, normalize_rel
 
-        if paths:
-            self._git(root, ["add", "--", *[normalize_rel(p) for p in paths]])
+        only: list[str] = []
+        if paths is not None:
+            if not paths:
+                raise GitError("choose the files that belong to the commit")
+            try:
+                named = [normalize_rel(p, exact=True) for p in paths]
+            except PathError as exc:
+                raise GitError(str(exc)) from exc
+            named += [f["from"] for f in self.status(project_id)["files"] if f.get("from") and f["path"] in named]
+            # Names are names here and no patterns: "[ab].py" is one file. And what an earlier attempt has left staged does not come along.
+            self._git(root, ["--literal-pathspecs", "add", "--", *[p for p in named if self._there_or_known(root, p)]])
+            if not os.path.exists(os.path.join(root, ".git", "MERGE_HEAD")):  # a merge can only be committed as a whole
+                only = ["--", *named]
         else:
             self._git(root, ["add", "-A"])
         name = author_name or "airag user"
         email = author_email or "airag@localhost.invalid"
         env = {"GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": email, "GIT_COMMITTER_NAME": name,
                "GIT_COMMITTER_EMAIL": email}
-        self._git(root, ["commit", "-q", "--no-verify", "-m", message], extra_env=env)
+        self._git(root, [*(["--literal-pathspecs"] if only else []), "commit", "-q", "--no-verify", "-m", message, *only], extra_env=env)
         return {"commit": self.log(project_id, 1)[0], "status": self.status(project_id)}
 
     def push(self, project_id: str, branch: str, *, confirm: bool, remote: str = "origin") -> dict[str, Any]:

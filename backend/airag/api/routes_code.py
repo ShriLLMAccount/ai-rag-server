@@ -44,7 +44,8 @@ def _proj(request: Request, user: User, project_id: str) -> Any:
 def tree(project_id: str, request: Request, path: str = "", user: User = Depends(current_user)) -> dict:
     ctx = _proj(request, user, project_id)
     try:
-        return {"entries": ctx.workspace.tree(project_id, path), "usage": ctx.workspace.usage(project_id)}
+        entries = ctx.workspace.tree(project_id, path, 5001)
+        return {"entries": entries[:5000], "more": len(entries) > 5000, "usage": ctx.workspace.usage(project_id)}
     except WorkspaceError as exc:
         raise _err(exc) from exc
 
@@ -63,6 +64,7 @@ class WriteBody(BaseModel):
     content: str = Field(max_length=5 * 1024 * 1024)
     expected_sha256: str | None = Field(default=None, max_length=64)
     create: bool = True
+    new: bool = False  # refuse if the file exists
 
 
 @router.put("/files/content")
@@ -70,7 +72,7 @@ def write_file(project_id: str, body: WriteBody, request: Request, user: User = 
     ctx = _proj(request, user, project_id)
     try:
         res = ctx.workspace.write(project_id, body.path, body.content, expected_sha256=body.expected_sha256,
-                                  create=body.create)
+                                  create=body.create, new=body.new)
     except WorkspaceError as exc:
         raise _err(exc) from exc
     audit(ctx.db, user.id, "file_written", "project", project_id, path=res["path"], size=res["size"])
@@ -128,9 +130,9 @@ def rename(project_id: str, body: RenameBody, request: Request, user: User = Dep
 
 
 @router.post("/files/upload")
-def upload(project_id: str, request: Request, file: UploadFile = File(...), path: str = Form(""),
+def upload(project_id: str, request: Request, file: UploadFile = File(...), path: str = Form(""), replace: bool = Form(False),
            user: User = Depends(current_user)) -> dict:
-    """Upload a single file into the workspace at ``path`` (directory) / original name."""
+    """Upload a single file into the workspace at ``path`` (directory) / original name. 409: there is one, and ``replace`` was not said."""
     ctx = _proj(request, user, project_id)
     from ..core.files import sanitize_filename
 
@@ -141,7 +143,7 @@ def upload(project_id: str, request: Request, file: UploadFile = File(...), path
     if len(data) > limit:
         raise HTTPException(status_code=413, detail="file too large")
     try:
-        res = ctx.workspace.put_bytes(project_id, target, data, limit)
+        res = ctx.workspace.put_bytes(project_id, target, data, limit, replace=replace)
     except WorkspaceError as exc:
         raise _err(exc) from exc
     rel = res["path"]

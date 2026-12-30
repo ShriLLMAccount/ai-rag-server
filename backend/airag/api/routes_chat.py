@@ -190,6 +190,7 @@ def delete_project(project_id: str, request: Request, user: User = Depends(curre
     owned_project(ctx, user.id, project_id)
     files = ctx.db.query("SELECT storage_name FROM files WHERE project_id = ?", (project_id,))
     patches = ctx.db.query("SELECT id FROM patches WHERE project_id = ?", (project_id,))
+    _end_answers(ctx, "conversation_id IN (SELECT id FROM conversations WHERE project_id = ?)", project_id)
     ctx.agent.remove_project_runs(project_id)
     ctx.db.execute("DELETE FROM projects WHERE id = ?", (project_id,))
     for f in files:
@@ -352,11 +353,25 @@ def update_conversation(conversation_id: str, body: ConversationPatch, request: 
 
 @router.delete("/conversations/{conversation_id}")
 def delete_conversation(conversation_id: str, request: Request, user: User = Depends(current_user)) -> dict:
+    """The conversation, what was attached to it, and an answer that is being written: nobody would read it, and it can cost money."""
     ctx = get_ctx(request)
-    cur = ctx.db.execute("DELETE FROM conversations WHERE id = ? AND owner_id = ?", (conversation_id, user.id))
-    if cur.rowcount == 0:
+    if ctx.db.one("SELECT 1 FROM conversations WHERE id = ? AND owner_id = ?", (conversation_id, user.id)) is None:
         raise HTTPException(status_code=404, detail="conversation not found")
-    return {"ok": True}
+    _end_answers(ctx, "conversation_id = ?", conversation_id)
+    store = FileStore(ctx.db, ctx.settings.uploads_dir, 0)
+    with ctx.db.tx():
+        alone, elsewhere = store.of_conversation(conversation_id)
+        for fid, other in elsewhere.items():
+            ctx.db.execute("UPDATE files SET conversation_id = ? WHERE id = ?", (other, fid))
+        ctx.db.execute("DELETE FROM conversations WHERE id = ?", (conversation_id,))
+    for f in alone:
+        store.delete(user.id, f["id"])
+    return {"ok": True, "attachments": len(alone)}
+
+
+def _end_answers(ctx: Any, where: str, value: str) -> None:
+    for r in ctx.db.query(f"SELECT id FROM messages WHERE status = 'streaming' AND {where}", (value,)):  # noqa: S608 - fixed texts
+        ctx.generations.cancel(r["id"])
 
 
 @router.get("/conversations/{conversation_id}/export")
@@ -420,6 +435,7 @@ class SendBody(BaseModel):
     files: list[GivenFile] = Field(default_factory=list, max_length=8)  # of the project; the same holds for them
     web: list[str] = Field(default_factory=list, max_length=8)  # excerpts from web pages that the user has chosen; the same holds for them
     stream: bool = True
+    request_id: str = Field(default="", max_length=64)  # chosen by the page, to stop the request before it has an answer
 
 
 def _sse(ev: dict[str, Any]) -> bytes:
@@ -443,7 +459,7 @@ async def _stream_generation(ctx: Any, message_id: str, from_event: int = 0) -> 
 def _opts(body: SendBody, *, keep_files: bool = False) -> SendOptions:
     return SendOptions(provider_id=body.provider_id, model=body.model, fallbacks=body.fallbacks,
                        grounding=body.grounding, use_retrieval=body.use_retrieval, retrieval_mode=body.retrieval_mode, top_k=body.top_k,
-                       params=body.params, local_only=body.local_only,
+                       params=body.params, local_only=body.local_only, request_id=body.request_id,
                        attachment_ids=None if keep_files and "attachment_ids" not in body.model_fields_set else body.attachment_ids,
                        files=None if keep_files and "files" not in body.model_fields_set else [f.model_dump() for f in body.files],
                        web=None if keep_files and "web" not in body.model_fields_set else body.web)
@@ -480,6 +496,21 @@ async def regenerate(conversation_id: str, body: SendBody, request: Request, use
     except ChatError as exc:
         raise HTTPException(status_code=exc.status, detail={"message": exc.message, **exc.details}) from exc
     return await _respond(ctx, res, body.stream)
+
+
+class WithdrawBody(BaseModel):
+    request_id: str = Field(min_length=1, max_length=64)
+
+
+@router.post("/conversations/{conversation_id}/withdraw")
+async def withdraw_request(conversation_id: str, body: WithdrawBody, request: Request, user: User = Depends(current_user)) -> dict:
+    """Stop a question that was sent a moment ago. The page knows no message to stop until the search in the documents is over."""
+    ctx = get_ctx(request)
+    try:
+        ctx.chat.get_conversation(user.id, conversation_id)
+    except ChatError as exc:
+        raise _refused(exc) from exc
+    return {"ok": True, "cancelled": ctx.generations.withdraw(user.id, body.request_id)}
 
 
 @router.post("/conversations/{conversation_id}/preview")

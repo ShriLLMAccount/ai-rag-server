@@ -6,6 +6,7 @@ import { levelBadge } from "./requirements.js";
 import { badge, clear, confirmDialog, errorToast, fill, fmtTime, h, menu, modal, select, toast } from "./ui.js";
 
 const STATES = { shown: ["shown", "ok", "Every requirement of it is shown by a test or was confirmed by you."], applied: ["applied, look at it", "warn", "The change is in the project, but not every requirement is shown."],
+  changed: ["changed since", "warn", "Its requirements were shown, but its files are not the ones any more for which that is true."], undone: ["taken back", "warn", "The change of its run was reverted."],
   done: ["done, says you", "ok", "You declared it done. That is not evidence of a test."], skipped: ["left out", "", "You left it out."], waiting: ["waits for you", "warn", "Its run waits for a decision."],
   working: ["working", "info", "Its run is working."], stopped: ["stopped", "warn", "Its run is paused or blocked."], tried: ["tried", "", "Its runs ended without a change in the project."], open: ["open", "", "Nothing was started."] };
 const mark = (s) => { const b = badge(STATES[s][0], STATES[s][1]); b.title = STATES[s][2]; return b; };
@@ -122,12 +123,13 @@ async function one(body, id) {
       p.note ? h("p", { class: "small" }, h("strong", {}, "Your note: "), p.note) : null,
       e ? h("div", {}, h("p", { class: "small" }, levelBadge(e), ` ${e.text}`), e.not_shown.length ? h("details", {}, h("summary", { class: "small" }, `${plural(e.not_shown.length, "requirement")} not shown`), h("ul", { class: "small" }, e.not_shown.map((x) => h("li", {}, h("code", {}, x.key), ` ${x.text} `, h("span", { class: "muted" }, `(${x.state})`))))) : null) : null,
       p.changed_later.length ? h("p", { class: "warn-box small" }, "Later runs changed files of this milestone: ", p.changed_later.join(", "), ". Its tests passed for the earlier text. Run the tests of the project again to be sure.") : null,
+      p.changed_by_hand.length ? h("p", { class: "warn-box small" }, "Changed since, outside of a run: ", p.changed_by_hand.join(", "), ". What was shown was shown for the earlier text of these files.") : null,
       p.text_changed_after ? h("p", { class: "warn-box small" }, "The text of this milestone was changed after its run.") : null,
-      over || p.state === "applied" ? null : lookView(p.look),
+      over || ["applied", "changed"].includes(p.state) ? null : lookView(p.look),
       p.runs.length ? h("table", { class: "grid small" }, h("tbody", {}, p.runs.map((r) => h("tr", {}, h("td", {}, h("a", { href: `#/agent/run/${r.id}` }, r.title), h("div", { class: "muted" }, r.group === "finished" ? r.reason : r.next)), h("td", {}, stateBadge(r)),
         h("td", {}, r.result.tests_text), h("td", { class: "muted" }, fmtTime(r.updated_at)))))) : null,
       h("details", {}, h("summary", { class: "small" }, "The text"), h("pre", { class: "console" }, p.text)),
-      h("div", { class: "row wrap" }, busy ? h("a", { class: "button", href: `#/agent/run/${p.runs.find((r) => r.group !== "finished").id}` }, "Open its run") : p.state === "skipped" ? null : h("button", { class: over || p.state === "applied" ? "" : "primary", onclick: () => begin(p) }, p.runs.length ? "Start another run…" : "Prepare a run…"),
+      h("div", { class: "row wrap" }, busy ? h("a", { class: "button", href: `#/agent/run/${p.runs.find((r) => r.group !== "finished").id}` }, "Open its run") : p.state === "skipped" ? null : h("button", { class: over || ["applied", "changed"].includes(p.state) ? "" : "primary", onclick: () => begin(p) }, p.runs.length ? "Start another run…" : "Prepare a run…"),
         p.status === "open" ? [h("button", { onclick: () => decide(p, "done", "Declare it done", "This is your decision. It is shown as yours, not as shown by tests.") }, "Declare done…"), h("button", { onclick: () => decide(p, "skipped", "Leave it out", "The milestone stays in the list and can be taken up again.") }, "Leave out…")]
           : h("button", { onclick: () => change(p, { status: "open" }) }, "Take it up again"),
         h("button", { onclick: () => correct(p) }, "Correct the text…")));

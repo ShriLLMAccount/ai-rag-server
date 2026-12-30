@@ -30,11 +30,16 @@ function openFiles(pid) {
   }
   return OPEN.get(pid);
 }
+/** The text field of a browser knows one kind of line end. A file with the others (Windows) gets them back when it is saved. */
+const lines = (content) => ({ text: content.replace(/\r\n?/g, "\n"), ends: content.includes("\r\n") ? (/(^|[^\r])\n|\r(?!\n)/.test(content) ? "mixed" : "\r\n") : "\n" });
+const asStored = (f, text) => (f.ends === "\r\n" ? text.replace(/\n/g, "\r\n") : text);
+const about = (f) => `${fmtBytes(f.size)} · ${langOf(f.path) || "text"}${f.ends === "\r\n" ? " · Windows line ends" : f.ends === "mixed" ? " · mixed line ends: saving makes them alike" : ""}`;
+
 /** Text that was not saved survives a reload of the page, in this tab only. */
 function keepText(pid, f) {
   const key = `unsaved:${pid}:${f.path}`;
   try {
-    if (f.dirty) sessionStorage.setItem(key, JSON.stringify({ path: f.path, sha256: f.sha256, saved: f.saved, text: f.text, size: f.size })); else sessionStorage.removeItem(key);
+    if (f.dirty) sessionStorage.setItem(key, JSON.stringify({ path: f.path, sha256: f.sha256, saved: f.saved, text: f.text, size: f.size, ends: f.ends })); else sessionStorage.removeItem(key);
   } catch { sessionStorage.removeItem(key); /* too long for the browser: the question before leaving the page remains */ }
 }
 window.addEventListener("beforeunload", (e) => {
@@ -155,7 +160,7 @@ class CodeView {
     try {
       const t = await get(this.base("/files/tree"));
       this.entries = t.entries;
-      this.usageEl.textContent = `${fmtBytes(t.usage.bytes)} of ${fmtBytes(t.usage.quota_bytes)}`;
+      this.usageEl.textContent = `${fmtBytes(t.usage.bytes)} of ${fmtBytes(t.usage.quota_bytes)}${t.more ? " · only the first 5,000 entries are shown" : ""}`;
       this.renderTree();
     } catch (e) { errorToast(e); }
   }
@@ -231,7 +236,9 @@ class CodeView {
 
   async deletePath(path) {
     const inside = this.entries.filter((e) => e.type !== "dir" && e.path.startsWith(`${path}/`)).length;
-    if (!(await confirmDialog("Delete", `Delete ${path}${inside ? ` with ${inside} file${inside > 1 ? "s" : ""}` : ""}? It can be brought back under Patches.`, "Delete", true))) return;
+    const unsaved = [...this.open.files.values()].filter((f) => f.dirty && (f.path === path || f.path.startsWith(`${path}/`))).map((f) => f.path);
+    const typed = unsaved.length ? ` What you typed in ${unsaved.slice(0, 5).join(", ")}${unsaved.length > 5 ? " and others" : ""} was not saved and cannot be brought back.` : "";
+    if (!(await confirmDialog("Delete", `Delete ${path}${inside ? ` with ${inside} file${inside > 1 ? "s" : ""}` : ""}? It can be brought back under Patches.${typed}`, "Delete", true))) return;
     try {
       try { await post(this.base("/files/delete"), { path }); toast(`Deleted ${path}. Patches → Revert brings it back.`); } catch (e) {
         if (e.status !== 422) throw e;
@@ -247,7 +254,7 @@ class CodeView {
   async newFile() {
     const path = await prompt("New file", "Path (e.g. src/main.py)");
     if (!path) return;
-    try { await put(this.base("/files/content"), { path, content: "" }); await this.loadTree(); await this.openFile(path); } catch (e) { errorToast(e); }
+    try { await put(this.base("/files/content"), { path, content: "", new: true }); await this.loadTree(); await this.openFile(path); } catch (e) { errorToast(e); }
   }
 
   async newFolder() {
@@ -262,10 +269,18 @@ class CodeView {
       const fd = new FormData();
       fd.append("file", f);
       fd.append("path", dir);
-      try { await post(this.base("/files/upload"), fd); } catch (e) { errorToast(e); }
+      try {
+        try { await post(this.base("/files/upload"), fd); } catch (e) {
+          if (e.status !== 409) throw e;
+          if (!(await confirmDialog("Replace the file?", `${dir ? `${dir}/` : ""}${f.name} exists already. The file that is there now cannot be brought back, except from a commit.`, "Replace", true))) continue;
+          fd.append("replace", "true");
+          await post(this.base("/files/upload"), fd);
+        }
+      } catch (e) { errorToast(e); }
     }
     input.value = "";
     await this.loadTree();
+    this.reloadFiles();
   }
 
   async importArchive(input) {
@@ -281,8 +296,9 @@ class CodeView {
     try {
       const rep = await post(this.base("/archive/import"), fd);
       toast(`Imported ${rep.files} file(s); skipped ${rep.skipped_count}.`, rep.skipped_count ? "warn" : "ok");
-      if (rep.skipped_count) console.info("skipped entries", rep.skipped);
       await this.loadTree();
+      this.reloadFiles();
+      if (rep.skipped_count) await modal("Not imported", h("div", {}, h("ul", { class: "small" }, ...rep.skipped.map((x) => h("li", {}, h("code", {}, x.path), ` ${x.reason}`))), rep.skipped_count > rep.skipped.length ? h("p", { class: "muted small" }, `And ${rep.skipped_count - rep.skipped.length} more.`) : ""));
     } catch (e) { errorToast(e); }
   }
 
@@ -291,7 +307,8 @@ class CodeView {
     try {
       if (!this.open.files.has(path)) {
         const f = await get(this.base(`/files/content?path=${encodeURIComponent(path)}`));
-        this.open.files.set(path, { path: f.path, sha256: f.sha256, saved: f.content, text: f.content, size: f.size, binary: f.binary, dirty: false, top: 0, left: 0 });
+        const { text, ends } = lines(f.content || "");
+        this.open.files.set(path, { path: f.path, sha256: f.sha256, saved: text, text, ends, size: f.size, binary: f.binary, dirty: false, top: 0, left: 0 });
       }
       this.activate(path);
       if (line && this.editor) this.editor.goto(line);
@@ -333,7 +350,8 @@ class CodeView {
       try {
         const now = await get(this.base(`/files/content?path=${encodeURIComponent(f.path)}`));
         if (now.sha256 === f.sha256 || f.dirty) continue;
-        Object.assign(f, { sha256: now.sha256, saved: now.content, text: now.content, size: now.size, binary: now.binary, history: null });
+        const { text, ends } = lines(now.content || "");
+        Object.assign(f, { sha256: now.sha256, saved: text, text, ends, size: now.size, binary: now.binary, history: null });
       } catch (e) { if (e.status !== 404) continue; this.drop(key); }
       shown = true;
     }
@@ -365,7 +383,7 @@ class CodeView {
       return;
     }
     const f = this.file;
-    const status = this.statusEl = h("span", { class: "muted small" }, f.binary ? "binary" : `${fmtBytes(f.size)} · ${langOf(f.path) || "text"}`);
+    const status = this.statusEl = h("span", { class: "muted small" }, f.binary ? "binary" : about(f));
     this.saveBtn = h("button", { class: "primary", disabled: f.binary || this.readOnly, onclick: () => this.save() }, "Save");
     const bar = h("div", { class: "editor-bar" }, h("code", { title: f.path }, f.path), this.dirtyEl = h("span", { class: "dirty" }, f.dirty ? "● unsaved" : ""), h("span", { class: "spacer" }));
     w.append(bar);
@@ -443,18 +461,25 @@ class CodeView {
     } catch (e) { errorToast(e); }
   }
 
-  async save(force = false) {
-    const f = this.file;
+  async save(force = false, f = this.file) {
     if (!f || f.binary || this.readOnly) return;
+    if (f.saving) { f.again = true; return; } // two at once would take each other for a change by somebody else
+    f.saving = true;
+    try { await this.store(f, force); } finally { f.saving = false; }
+    if (f.again) { f.again = false; if (f.dirty && this.open.files.get(f.path) === f) await this.save(false, f); }
+  }
+
+  async store(f, force) {
     const content = f.text;
     try {
-      const r = await put(this.base("/files/content"), { path: f.path, content, expected_sha256: force ? null : f.sha256 });
+      const r = await put(this.base("/files/content"), { path: f.path, content: asStored(f, content), expected_sha256: force ? null : f.sha256 });
+      if (f.ends === "mixed") f.ends = "\n";
       Object.assign(f, { sha256: r.sha256, saved: content, size: r.size, dirty: f.text !== content }); // typed on while it was being saved
       keepText(this.pid, f);
       this.renderFileTabs();
       if (this.file === f) {
         this.dirtyEl.textContent = f.dirty ? "● unsaved" : "";
-        this.statusEl.textContent = `${fmtBytes(r.size)} · ${langOf(f.path) || "text"}`;
+        this.statusEl.textContent = about(f);
       }
       toast("Saved", "ok", 1500);
       this.loadTree();
@@ -463,9 +488,9 @@ class CodeView {
       if (e instanceof ApiError && e.status === 409) {
         const now = await get(this.base(`/files/content?path=${encodeURIComponent(f.path)}`)).catch(() => null);
         const choice = await modal("File changed on the server", h("div", {}, h("p", {}, now ? "This file changed since you opened it (another tab, an applied patch or a sandbox run). This is what your text would change in it now:" : "This file is no longer there. Saving creates it again."),
-          now && !now.binary ? diffView(textDiff(f.path, now.content, content)) : null),
+          now && !now.binary ? diffView(textDiff(f.path, lines(now.content).text, content)) : null),
         [{ label: "Save mine over it", value: "overwrite", class: "danger" }, { label: "Take the other one (discard mine)", value: "reload" }]);
-        if (choice === "overwrite") return this.save(true);
+        if (choice === "overwrite") return this.store(f, true);
         if (choice === "reload") { this.drop(f.path); return this.openFile(f.path); }
       } else errorToast(e);
     }
@@ -718,7 +743,7 @@ class CodeView {
           if (!msg.value.trim()) return toast("Enter a commit message", "warn");
           const take = [...ticks].filter(([, t]) => t.checked).map(([path]) => path);
           if (!take.length) return toast("Tick the files that belong to the commit", "warn");
-          try { await post(this.base("/git/commit"), { message: msg.value, paths: take.length < ticks.size ? take : undefined }); toast("Committed", "ok"); this.showBranch(); this.renderPanel(); } catch (e) { errorToast(e); }
+          try { await post(this.base("/git/commit"), { message: msg.value, paths: take }); toast("Committed", "ok"); this.showBranch(); this.renderPanel(); } catch (e) { errorToast(e); }
         } }, "Commit"),
         h("button", { onclick: async () => {
           const ok = await confirmDialog("Push branch", `Push "${st.branch}" to origin? Protected branches (e.g. main) are refused; nothing is merged.`, "Push");

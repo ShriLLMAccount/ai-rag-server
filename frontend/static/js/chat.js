@@ -26,9 +26,17 @@ const DRAFT = "draft:";
 const readDraft = (id) => { try { return JSON.parse(sessionStorage.getItem(DRAFT + id)) || null; } catch { return null; } };
 function keepDraft(id, draft) {
   try {
-    if (draft.text || draft.files.length) sessionStorage.setItem(DRAFT + id, JSON.stringify({ text: draft.text, files: draft.files }));
+    if (draft.text || draft.files.length || draft.sending || draft.edit) sessionStorage.setItem(DRAFT + id, JSON.stringify({ ...draft, at: undefined }));
     else sessionStorage.removeItem(DRAFT + id);
   } catch { /* full or not allowed: then it lives as long as the page */ }
+}
+
+/** What stands in the field. A message that was sent, but whose arrival nobody has confirmed (``sending``), is either in the conversation by
+ * now, or it is text that was typed and goes back into the field. */
+function draftOf(draft, conv) {
+  const { text = "", files = [], sending = null } = draft || {};
+  if (!sending || isStored(conv, sending)) return { ...draft, text, files, sending: null };
+  return { ...draft, text: [sending.content, text].filter((x) => x.trim()).join("\n\n"), files: [...sending.files, ...files], at: null, sending: null };
 }
 
 const pause = (ms) => new Promise((done) => { const t = setTimeout(end, ms); function end() { clearTimeout(t); window.removeEventListener("online", end); done(); } window.addEventListener("online", end); });
@@ -49,6 +57,7 @@ export class ChatPanel {
     this.pendingAttachments = [];
     this.drafts = new Map(); // what is typed and attached, per conversation: drawing it again must not lose that
     this.updating = null;
+    this.unsent = null; // what was sent and not yet confirmed: {id: of the conversation, content, files, before}
   }
 
   async open(conversationId) {
@@ -59,6 +68,7 @@ export class ChatPanel {
     this.conv = conv;
     const layout = this.root.closest(".layout");
     if (layout) layout.classList.toggle("open", !!conv); // on a phone: either the list or the conversation
+    if (!conv && this.unsent) { this.keep(); this.unsent = null; }
     this.render();
     // Recover a response that was still streaming (e.g. after a page reload).
     const live = this.conv && this.conv.messages.find((m) => m.status === "streaming");
@@ -187,7 +197,9 @@ export class ChatPanel {
         h("button", { onclick: () => openResearch(this), title: "Excerpts from web pages: enter one yourself, or approve a question to a search service" }, "From the web"),
         h("span", { class: "spacer" }), this.cancelBtn, this.sendBtn));
     root.append(h("div", { class: "chat" }, header, h("div", { class: "chat-body" }, this.list, this.sources), composer));
-    const draft = this.drafts.get(c.id) || readDraft(c.id) || { text: "", files: [] };
+    this.unsent = null; // it stands in the draft of its conversation, which was kept above
+    const draft = draftOf(this.drafts.get(c.id) || readDraft(c.id), c);
+    this.changing = draft.edit || null;
     input.value = draft.text;
     this.pendingAttachments = draft.files;
     this.renderAttachments();
@@ -196,8 +208,9 @@ export class ChatPanel {
       if (again) again.focus({ preventScroll: true });
       if (again === input && draft.at) input.setSelectionRange(...draft.at);
     }
-    if (this.changing && this.changing.id && c.messages.some((m) => m.id === this.changing.id)) this.edit(c.messages.find((m) => m.id === this.changing.id), this.changing.text);
-    else this.changing = null;
+    const old = this.changing && c.messages.find((m) => m.id === this.changing.id);
+    if (old) this.edit(old, this.changing.text, this.changing.files); else this.changing = null;
+    this.keep();
     if (this.lost) this.setBusy(false);
     this.scroll();
   }
@@ -205,7 +218,8 @@ export class ChatPanel {
   /** What is typed now, for the next drawing and for a reload. */
   keep() {
     if (!this.drawn || !this.input) return;
-    const draft = { text: this.input.value, files: this.pendingAttachments, at: [this.input.selectionStart, this.input.selectionEnd] };
+    const draft = { text: this.input.value, files: this.pendingAttachments, at: [this.input.selectionStart, this.input.selectionEnd],
+      sending: this.unsent && this.unsent.id === this.drawn ? this.unsent : null, edit: this.changing };
     this.drafts.set(this.drawn, draft);
     keepDraft(this.drawn, draft);
   }
@@ -272,23 +286,26 @@ export class ChatPanel {
 
   showSources(m, n) { renderEvidence(this.sources, m, n); }
 
-  /** Change an earlier question in its place. ``text``: what was typed before, if sending it did not work. */
-  edit(m, text = m.content) {
+  /** Change an earlier question in its place. ``text`` and ``given``: what was typed and attached before the conversation was drawn again. */
+  edit(m, text = m.content, given = m.attachments || []) {
     const node = [...this.list.children].find((x) => x.dataset.id === m.id);
     if (!node || this.abort) return;
     const at = this.conv.messages.indexOf(m), after = this.conv.messages.length - at - 1;
     const field = h("textarea", { rows: Math.min(12, text.split("\n").length + 1), "aria-label": "Change the message", value: text });
-    let files = [...(m.attachments || [])];
+    let files = [...given], later = 0;
+    const note = () => { this.changing = { id: m.id, text: field.value, files }; clearTimeout(later); later = setTimeout(() => this.keep(), 400); };
     const chips = h("div", { class: "attachments" });
-    const draw = () => clear(chips).append(...files.map((f) => fileChip(f, () => { files = files.filter((x) => x !== f); draw(); }, this.onOpenFile)));
+    const draw = () => clear(chips).append(...files.map((f) => fileChip(f, () => { files = files.filter((x) => x !== f); draw(); note(); }, this.onOpenFile)));
     draw();
-    const close = () => { this.changing = null; node.replaceWith(this.messageEl(m)); };
+    field.addEventListener("input", note);
+    this.changing = { id: m.id, text, files };
+    const close = () => { this.changing = null; this.keep(); node.replaceWith(this.messageEl(m)); };
     const send = async () => {
       const content = field.value.trim();
       if (!content || this.abort) return;
       if (this.updating && !(await this.updating)) return;
       if (!(await this.mayAskAgain())) return;
-      this.changing = { id: m.id, text: content };
+      this.changing = { id: m.id, text: content, files };
       for (const x of [...this.list.children]) if (x === node || node.compareDocumentPosition(x) & Node.DOCUMENT_POSITION_FOLLOWING) x.remove();
       this.list.append(this.messageEl({ ...m, id: "pending-user", content, attachments: files }));
       if (await this.runStream("POST", `/api/messages/${m.id}/edit`, { content, ...along(files), ...this.requestOptions() })) this.changing = null;
@@ -437,9 +454,14 @@ export class ChatPanel {
   }
 
   async remove() {
-    if (!(await confirmDialog("Delete conversation", `Delete "${this.conv.title}" and all its messages?`, "Delete", true))) return;
+    if (!(await confirmDialog("Delete conversation", `Delete "${this.conv.title}" and all its messages? What was attached to it goes as well. An answer that is being written is stopped.`, "Delete", true))) return;
     try {
       await del(`/api/conversations/${this.conv.id}`);
+      this.drafts.delete(this.conv.id);
+      this.drawn = null;
+      sessionStorage.removeItem(DRAFT + this.conv.id);
+      this.wanted = {};
+      if (this.abort) this.abort.abort();
       this.conv = null;
       this.render();
       this.root.dispatchEvent(new CustomEvent("conversations-changed", { bubbles: true }));
@@ -507,18 +529,12 @@ export class ChatPanel {
       attachments: this.pendingAttachments };
     this.list.append(this.messageEl(userMsg));
     const body = { content, ...along(this.pendingAttachments), ...this.requestOptions() };
+    // Refused, stopped, or no answer: what the server has not stored goes back into the field when the conversation is drawn again.
+    this.unsent = { id: c.id, content, files: this.pendingAttachments.filter((a) => !a.workspace), before: c.messages.map((m) => ({ id: m.id })) };
     this.pendingAttachments = this.pendingAttachments.filter((a) => a.workspace); // the next question is probably about the same lines
     this.renderAttachments();
     this.keep();
-    const files = userMsg.attachments.filter((a) => !a.workspace);
-    if (await this.runStream("POST", `/api/conversations/${c.id}/messages`, body)) return;
-    // Refused, or the server did not answer. What it has not stored goes back into the field.
-    if (!this.conv || this.conv.id !== c.id || isStored(this.conv, { content, before: c.messages })) return;
-    // Whoever has begun the next message meanwhile keeps both.
-    this.input.value = this.input.value.trim() ? `${content}\n\n${this.input.value}` : content;
-    this.pendingAttachments = [...files, ...this.pendingAttachments];
-    this.renderAttachments();
-    this.keep();
+    await this.runStream("POST", `/api/conversations/${c.id}/messages`, body);
   }
 
   // Per-request options from the conversation settings; shared by Send and Retry so they cannot drift apart.
@@ -544,8 +560,9 @@ export class ChatPanel {
 
   /** True if the server took the request. */
   async runStream(method, path, body) {
-    const id = this.conv.id, before = this.conv.messages;
+    const id = this.conv.id, before = this.conv.messages, wanted = this.wanted;
     let taken = false;
+    this.requestId = body ? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}` : null;
     this.refused = null;
     const assistant = { id: "pending", role: "assistant", content: "", status: "streaming", created_at: Date.now() / 1000, citations: [] };
     const node = this.messageEl(assistant);
@@ -562,7 +579,8 @@ export class ChatPanel {
       this.scroll();
     };
     try {
-      await stream(method, path, body, (ev) => {
+      await stream(method, path, body && { ...body, request_id: this.requestId }, (ev) => {
+        if (!taken && this.unsent) { this.unsent = null; this.keep(); } // the server has stored it
         taken = true;
         if (ev.type === "meta") {
           assistant.id = ev.message_id;
@@ -590,19 +608,18 @@ export class ChatPanel {
         }
       }, this.abort.signal);
     } catch (e) {
-      if (e.name === "AbortError") taken = true;
-      else {
+      if (e.name !== "AbortError") {
         // A message that was not taken is shown with its reason in the conversation; a second notice would only cover something.
         if (e instanceof ApiError && !(!taken && path.endsWith("/messages") && this.conv && this.conv.id === id)) errorToast(e);
         if (!taken) this.refused = { id, why: e.message.replace(/\.$/, ""), content: body && body.content, before };
       }
     } finally {
       this.abort = null;
-      this.streamingId = null;
+      this.streamingId = this.requestId = null;
       this.setBusy(false);
       if (raf) cancelAnimationFrame(raf);
       await refreshProviders(); // what has just been seen of the provider is shown above the conversation
-      if (this.conv) await this.reopen(this.conv.id);
+      if (this.conv && this.wanted === wanted) await this.reopen(this.conv.id); // otherwise another conversation was chosen
       this.root.dispatchEvent(new CustomEvent("conversations-changed", { bubbles: true }));
     }
     return taken;
@@ -627,7 +644,10 @@ export class ChatPanel {
 
   async cancel() {
     const id = this.streamingId;
-    try { if (id) await post(`/api/messages/${id}/cancel`); } catch (e) { errorToast(e); }
+    try {
+      if (id) await post(`/api/messages/${id}/cancel`);
+      else if (this.requestId && this.conv) await post(`/api/conversations/${this.conv.id}/withdraw`, { request_id: this.requestId }); // it has no answer yet that could be stopped
+    } catch (e) { errorToast(e); }
     if (this.abort) this.abort.abort();
   }
 
@@ -695,12 +715,12 @@ export async function mount(view) {
   await loadList();
 }
 
-// Called by the router for hash changes within the chat view (e.g. #/chat/<id>) instead of a full remount,
-// so an in-flight response is not interrupted by navigation inside the view.
+// Called by the router for hash changes within the chat view (e.g. #/chat/<id>) instead of a full remount. An answer that is arriving goes on
+// being written on the server when another conversation is chosen, and is shown again when one comes back.
 export async function onRoute(hash) {
   if (!panel) return false;
   const id = hash.split("/")[2] || null;
-  if ((panel.conv && panel.conv.id) !== id && !panel.abort) await panel.open(id).catch(errorToast);
+  if ((panel.conv && panel.conv.id) !== id) await panel.open(id).catch(errorToast);
   if (reloadList) await reloadList();
   return true;
 }

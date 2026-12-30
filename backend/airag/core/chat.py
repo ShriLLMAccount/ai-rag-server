@@ -115,6 +115,7 @@ class SendOptions:
     attachment_ids: list[str] | None = None
     files: list[dict[str, Any]] | None = None  # of the project's workspace: path, and start and end line if not all of it
     web: list[str] | None = None  # excerpts from web pages that the user has chosen (ids)
+    request_id: str = ""  # the name that the page gave this request, so that it can be stopped before it has an answer
 
 
 @dataclass
@@ -541,10 +542,12 @@ class ChatService:
 
         def refused(attachments: list[dict[str, Any]]) -> None:
             # Persist the user message so nothing typed is lost, then report clearly.
-            if not replaced:  # (what would have been replaced is still there)
+            if not replaced and not self.generations.withdrawn(owner_id, opts.request_id):  # (what would have been replaced is still there)
                 self._insert_user_message(conversation_id, content, attachments)
 
         turn, prompt, refusal = await self._prepare(conv, content, opts, history, refused=refused)
+        if self.generations.withdrawn(owner_id, opts.request_id):  # nothing is stored, and no model is asked
+            raise ChatError("stopped before a model was asked", 409)
         assistant_id = new_id("m_")
         first, classification, mode = turn.candidates[0], turn.classification, turn.grounding
         provider_id, model = (first.provider.id, first.model) if refusal is None else (None, None)
@@ -566,12 +569,14 @@ class ChatService:
         title_update = None
         if conv["title"] in ("", "New conversation"):
             title_update = (content.strip().splitlines() or ["New conversation"])[0][:80] or "New conversation"
-        self.db.execute("UPDATE conversations SET updated_at = ?, title = COALESCE(?, title) WHERE id = ?",
-                        (t, title_update, conversation_id))
+        # Who has renamed it since the question was sent keeps that name.
+        self.db.execute("UPDATE conversations SET updated_at = ?, title = CASE WHEN title = ? THEN COALESCE(?, title) ELSE title END WHERE id = ?",
+                        (t, conv["title"], title_update, conversation_id))
         if turn.routing["memory"] and self.notes is not None:
             self.notes.memory.given([e["id"] for e in turn.routing["memory"]])
 
         gen = self.generations.create(assistant_id, owner_id)
+        self.generations.begun(owner_id, opts.request_id, assistant_id)
         await gen.emit({"type": "meta", "message_id": assistant_id, "user_message_id": user_id,
                         "provider_id": provider_id, "model": model, "citations": _stored(prompt.citations),
                         "classification": classification, "grounding": mode, "passed_over": turn.routing["passed_over"]})

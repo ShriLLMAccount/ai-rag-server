@@ -105,6 +105,14 @@ def detect_language(path: str) -> str:
 
 
 def looks_binary(data: bytes) -> bool:
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")) and not data.startswith(b"\xff\xfe\x00\x00"):  # UTF-16 says so at its beginning, and is full of zeros
+        try:
+            data[:8192 - 8192 % 2].decode("utf-16")
+            return False
+        except UnicodeDecodeError as exc:
+            if exc.start < min(len(data), 8192) - 4:  # not only a character that was cut in two
+                return True
+            return False
     sample = data[:8192]
     if b"\x00" in sample:
         return True

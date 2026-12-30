@@ -623,10 +623,10 @@ class Evaluations:
             s = {**measures.summary(items, r["dataset"]["kind"]), "cost": self.ctx.providers.costs.of(f"eval:{eid}"), "graded_by": "rules"}
         self.db.execute("UPDATE evaluations SET summary_json = ? WHERE id = ?", (dumps(s), eid))
 
-    def list(self, user_id: str, *, kind: str = "", dataset: str = "", limit: int = 100) -> list[dict[str, Any]]:
+    def list(self, user_id: str, *, kind: str = "", dataset: str = "", limit: int = 100, open_first: bool = False) -> list[dict[str, Any]]:
         out = []
         for r in self.db.query("SELECT e.id, (SELECT COUNT(*) FROM evaluation_items i WHERE i.evaluation_id = e.id) AS total, (SELECT COUNT(*) FROM evaluation_items i WHERE i.evaluation_id = e.id AND"
-                               " i.status = 'done') AS done FROM evaluations e WHERE e.owner_id = ? AND (?2 = '' OR e.kind = ?2) ORDER BY e.created_at DESC LIMIT ?3", (user_id, kind, limit)):
+                               " i.status = 'done') AS done FROM evaluations e WHERE e.owner_id = ? AND (?2 = '' OR e.kind = ?2) ORDER BY ?4 AND e.status IN ('completed','cancelled'), e.created_at DESC LIMIT ?3", (user_id, kind, limit, open_first)):
             row = self._row(r["id"])
             if not dataset or row["dataset"].get("id") == dataset:
                 out.append({**{k: v for k, v in row.items() if k not in ("environment", "owner_id")}, "progress": {"done": r["done"], "total": r["total"]}})

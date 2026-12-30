@@ -29,28 +29,29 @@ Tests: `tests/integration/test_rc9_review_costs.py`; 31 of its 34 cases fail wit
 
 | | Severity | What was wrong | State |
 |---|---|---|---|
-| A1 | high | A failed import with "overwrite" deleted files that had been there before | open |
-| W20 | high | "+ File" with the name of an existing file emptied it | open |
-| W21 | high | An upload replaced a file of the same name without a question or a copy | open |
-| W6 | medium | Two that save at the same moment could both succeed, one lost its text | open |
-| C1 | high | The kept draft was deleted when Enter was pressed, not when the server had the message | open |
-| C2 | medium | Text typed while changing an earlier question was lost when a setting changed or the page was loaded again | open |
-| W23 | medium | Deleting a file did not mention text in the open tab that was not saved | open |
-| W22 | medium | Changing one line of a file with Windows line ends changed all of them | open |
-| W1 | medium | Of two differences for one file in one answer, the first was silently lost | open |
-| R1 | high | A milestone stayed "shown" after its change was taken back | open |
-| V1 | high | A restriction of two halves counted as verified when only the first was looked at | open |
-| T2, T3 | medium, low | Tasks did not show a proposal that a run left behind, nor waiting things behind 40 newer ones | open |
-| G2 | high | "Commit the ticked files" with all ticked also committed files that were never shown | open |
-| G1, G3 | medium, low | Names with blanks were cut, and names were read as patterns, so another file could be committed | open |
-| C4 | medium | *Stop* before the first word did not end the request | open |
-| C5 | medium | Deleting a conversation did not end its running answer | open |
-| C3 | medium | While an answer arrives, choosing another conversation changed only the address | open |
-| C6 | medium | Attachments outlive their conversation without a word | open |
-| T1 | medium | A TAR with a file name that is not UTF-8 made the project unusable | open |
-| D1 | medium | UTF-16 text was refused as binary, against the documents | open |
-| W24, A2, W5, W7, W2, W4 | low | Conflict dialog about one's own save; "keep existing" refused the archive; odd names; moving a folder into itself; a difference that renames; `a.py` and `./a.py` | open |
-| – | unconfirmed | Automatic title over a rename; search and umlauts; export without earlier versions; tree cut at 5,000; files left staged by a failed commit | open |
+| A1 | high | A failed import with "overwrite" deleted files that had been there before | corrected |
+| W20 | high | "+ File" with the name of an existing file emptied it | corrected |
+| W21 | high | An upload replaced a file of the same name without a question or a copy | corrected |
+| W6 | medium | Two that save at the same moment could both succeed, one lost its text | corrected |
+| C1 | high | The kept draft was deleted when Enter was pressed, not when the server had the message | corrected |
+| C2 | medium | Text typed while changing an earlier question was lost when a setting changed or the page was loaded again | corrected |
+| W23 | medium | Deleting a file did not mention text in the open tab that was not saved | corrected |
+| W22 | medium | Changing one line of a file with Windows line ends changed all of them | corrected |
+| W1 | medium | Of two differences for one file in one answer, the first was silently lost | corrected |
+| R1 | high | A milestone stayed "shown" after its change was taken back | corrected |
+| V1 | high | A restriction of two halves counted as verified when only the first was looked at | corrected |
+| T2, T3 | medium, low | Tasks did not show a proposal that a run left behind, nor waiting things behind 40 newer ones | corrected |
+| G2 | high | "Commit the ticked files" with all ticked also committed files that were never shown | corrected |
+| G1, G3 | medium, low | Names with blanks were cut, and names were read as patterns, so another file could be committed | corrected |
+| C4 | medium | *Stop* before the first word did not end the request | corrected |
+| C5 | medium | Deleting a conversation did not end its running answer | corrected |
+| C3 | medium | While an answer arrives, choosing another conversation changed only the address | corrected |
+| C6 | medium | Attachments outlive their conversation without a word | corrected |
+| T1 | medium | A TAR with a file name that is not UTF-8 made the project unusable | corrected |
+| D1 | medium | UTF-16 text was refused as binary, against the documents | corrected |
+| W24, A2, W5, W7, W2, W4 | low | Conflict dialog about one's own save; "keep existing" refused the archive; odd names; moving a folder into itself; a difference that renames; `a.py` and `./a.py` | corrected |
+| – | unconfirmed | Automatic title over a rename; files left staged by a failed commit; the tree of files ended at 5,000 entries without a word | corrected |
+| – | unconfirmed | Search ignores case only for ASCII letters; the export leaves out earlier versions | limit, see KNOWN_LIMITATIONS |
 
 ## 3. Memory, search, web research
 
@@ -71,13 +72,56 @@ Tests: `tests/integration/test_rc9_review_costs.py`; 31 of its 34 cases fail wit
 | R3-13 | low | The text of an attachment could close its own frame | open |
 | R3-14 | low | Passages that did not fit were left out without a note | open |
 
+## 4. Routing, compatibility, several models
+
+| | Severity | What was wrong | State |
+|---|---|---|---|
+| R4-1 | medium | A worker of a notebook still got a waiting question after the approval had been withdrawn | open |
+| R4-2 | medium | Requests to a worker or to another own machine that may have been processed were repeated by themselves | open |
+| R4-3 | medium | The tokens and the model name of a provider that failed were shown for the fallback | open |
+| R4-4 | medium | An empty answer of a cloud provider, which was worked on, started the fallback by itself | open |
+| R4-5 | medium | A question larger than the window of the model was sent anyway | open |
+| R4-6 | medium | A fallback without a chosen model was asked without naming one | open |
+| R4-7 | medium | Different defects quoted from one line were merged, which made an agreement that nobody had expressed | open |
+| R4-8 | medium | An invented quotation passed if another field held a real line | open |
+| R4-9 | medium | In reviews of a patch, true quotations of deleted lines were reported as not existing | open |
+| R4-10 | medium | A review in which every reviewer returned nothing was "completed" | open |
+| R4-11 | low | Limits of an OpenRouter key never went out of date | open |
+| R4-12 | low | The size of the context, set by the owner, was shown as assumed; one setting had no effect | open |
+| R4-13 | low | Rate limits of one model were shown for another | open |
+| R4-14 | low | Reviews dropped the name of the model that really answered | open |
+| R4-15 | low | A cancelled review sent requests after a restart | open |
+| R4-16 | low | The last check before a fallback did not repeat the rule "free first" | open |
+| R4-17 | low | A context error within a cloud answer was followed by a second request | open |
+| R4-18 | low | A byte order mark lost the first event; a very long `Retry-After` counted as none | open |
+| R4-19 | low | Two sizes of a model at one provider gave a false warning about different providers | open |
+
+## 5. Evaluation and grading
+
+| | Severity | What was wrong | State |
+|---|---|---|---|
+| E1 (D1) | high | Stopping the server or the evaluation marked a question on its way as not asked; going on sent it twice | open |
+| E2 | high | Going on after the entry of the provider was changed sent the rest to the new address without a new preview | open |
+| E3 (D2) | high | An evaluation of the command could not be stopped on the page; a start of the server took it over | open |
+| E4 | high | Runs that cannot be compared were compared without a warning: failed, unfinished, other questions, another computer | open |
+| E5 | high | "Within chance" counted repetitions as independent questions, and failed for small numbers | open |
+| E6 | high | Words in the solutions had no right border: "no" was found in "North", so wrong answers passed | open |
+| E7 | medium | The embedding model was not recorded, nor that a search had to do without it | open |
+| E8 | medium | A changed price did not need a new preview | open |
+| E9, E10 | medium | A question left by a killed command stayed "running"; an evaluation could end with open questions, or hang | open |
+| E11 | medium | The export contained paths and addresses of the installation, and private notes | open |
+| E12 | medium | "Requests at most" ignored the automatic repetition | open |
+| E13 | low | One faulty set broke every page; empty cells of the CSV; a damaged report file; the longest block of code; the solutions of the held-out set could be read | open |
+| E14 | low | Wrong statements in two documents and on the page | open |
+| – | unconfirmed | Version after an upgrade; an own second machine is called an outside provider | open |
+
 ## 6. Privacy and security
 
 No access to the data of another user was found.
 
 | | Severity | What was wrong | State |
 |---|---|---|---|
-| S1 | high | Deleting a folder with more than 5,000 folders in it kept no copy, against the promise | open |
+| S1 | high | Deleting a folder with more than 5,000 folders in it kept no copy, against the promise | corrected |
 | S2 | high | Blacking out private keys took quadratic time: one normal user could stop the server for everybody | open |
 | S3 | high | A question with thousands of invented codes did the same through one search per code | open |
 | S4 | medium | A workbook of 2 KB could become 250 MB of text | open |
@@ -91,3 +135,22 @@ No access to the data of another user was found.
 | S12 | low | Wrong types gave an internal error instead of a refusal | open |
 | S13 | low | A number with 309 digits ended the check of an answer | open |
 | – | unconfirmed | Specifications are read again at each call; the daily limit of a search service is shared by all users; no limit of reviews per user | open |
+
+## 8. Deployment, upgrade, regression
+
+Nothing that RC8 could do is gone: no route, option, command or setting. No test was weakened.
+
+| | Severity | What was wrong | State |
+|---|---|---|---|
+| D1 | high | A normal stop of the server marked the question of an evaluation that was on its way to a cloud provider as not yet asked. Going on sent it twice without a word | open |
+| D2 | high | An evaluation started with the command beside a running server could not be cancelled on the page, and a restart of the server made both work on it | open |
+| D3 | high | Restoring an older backup took back a stricter connection mode, cost rules and budgets without a word | open |
+| D4 | medium | Reviews made by RC8 were repeated without their pasted text, and listed with 0 findings until opened | open |
+| D5 | medium | The index page said that search works by meaning while every such request was refused (no cost decision, offline mode, stopped account) | open |
+| D6 | low | The real upgrade, the log of the start and `airag status` did not name providers without a cost decision | open |
+| D7 | low | Admin, Status did not know evaluations, neither running nor waiting | open |
+| D8 | low | Keys of research services were missing in the list "set these credentials again" | open |
+| D9 | low | A cancelled application test left its temporary directories | open |
+| D10 | low | Two wrong sentences in the demonstration guide | open |
+| D11 | low | A budget scanned all cost records of the account for each request | open |
+| – | unconfirmed | The commit is unknown to evaluations in a container; after a restore a paused evaluation has lost its index | open |

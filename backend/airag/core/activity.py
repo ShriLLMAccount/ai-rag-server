@@ -41,7 +41,7 @@ def _answers(ctx: AppContext, uid: str, limit: int) -> list[dict[str, Any]]:
     out, live = [], {g.message_id for g in ctx.generations.active() if g.owner_id == uid}
     rows = ctx.db.query(
         "SELECT m.id, m.status, m.error, m.created_at, m.updated_at, m.provider_id, c.id AS cid, c.title, c.project_id FROM messages m JOIN conversations c"
-        " ON c.id=m.conversation_id WHERE c.owner_id=? AND m.role='assistant' AND m.status IN ('streaming','error','interrupted') ORDER BY m.created_at DESC LIMIT ?", (uid, limit))
+        " ON c.id=m.conversation_id WHERE c.owner_id=? AND m.role='assistant' AND m.status IN ('streaming','error','interrupted') ORDER BY m.status='streaming' DESC, m.created_at DESC LIMIT ?", (uid, limit))
     for r in rows:
         working = r["id"] in live
         out.append(_entry("answer", r["id"], r["title"], "active" if working else "finished", r["status"], f"#/chat/{r['cid']}", project_id=r["project_id"],
@@ -54,7 +54,8 @@ def _answers(ctx: AppContext, uid: str, limit: int) -> list[dict[str, Any]]:
 def _agent(ctx: AppContext, uid: str, limit: int) -> list[dict[str, Any]]:
     out = []
     for r in ctx.db.query("SELECT r.*, (SELECT COUNT(*) FROM agent_items i WHERE i.run_id=r.id) AS n, (SELECT COUNT(*) FROM agent_items i WHERE i.run_id=r.id AND"
-                          " i.status IN ('verified','unverified','skipped')) AS done FROM agent_runs r WHERE r.owner_id=? ORDER BY r.updated_at DESC LIMIT ?", (uid, limit)):
+                          " i.status IN ('verified','unverified','skipped')) AS done FROM agent_runs r WHERE r.owner_id=?"
+                          " ORDER BY r.state IN ('COMPLETED','FAILED','CANCELLED'), r.updated_at DESC LIMIT ?", (uid, limit)):
         d, url = ctx.agent.describe(dict(r)), f"/api/agent/runs/{r['id']}"
         state = State(d["state"])
         actions = []
@@ -76,7 +77,8 @@ def _agent(ctx: AppContext, uid: str, limit: int) -> list[dict[str, Any]]:
 def _reviews(ctx: AppContext, uid: str, limit: int) -> list[dict[str, Any]]:
     out = []
     for r in ctx.db.query("SELECT r.*, (SELECT COUNT(*) FROM workflow_steps s WHERE s.run_id=r.id) AS n, (SELECT COUNT(*) FROM workflow_steps s WHERE s.run_id=r.id AND"
-                          " s.status NOT IN ('pending','running')) AS done FROM workflow_runs r WHERE r.owner_id=? ORDER BY r.updated_at DESC LIMIT ?", (uid, limit)):
+                          " s.status NOT IN ('pending','running')) AS done FROM workflow_runs r WHERE r.owner_id=?"
+                          " ORDER BY r.status IN ('pending','running','paused','budget_exhausted') DESC, r.updated_at DESC LIMIT ?", (uid, limit)):
         group = _REVIEW.get(r["status"], "finished")
         ask = "Stop this review? What has been found so far is kept."
         out.append(_entry("review", r["id"], r["title"], group, r["status"], f"#/reviews/runs/{r['id']}", project_id=r["project_id"], detail=r["error"] or "",
@@ -107,7 +109,8 @@ def _indexes(ctx: AppContext, uid: str) -> list[dict[str, Any]]:
 def _commands(ctx: AppContext, uid: str, limit: int) -> list[dict[str, Any]]:
     out = []
     # Commands and changes of the agent belong to its run and are decided there.
-    for r in ctx.db.query("SELECT x.* FROM executions x JOIN projects p ON p.id=x.project_id WHERE p.owner_id=? AND x.origin NOT IN ('agent','evaluation') ORDER BY x.created_at DESC LIMIT ?", (uid, limit)):
+    for r in ctx.db.query("SELECT x.* FROM executions x JOIN projects p ON p.id=x.project_id WHERE p.owner_id=? AND x.origin NOT IN ('agent','evaluation')"
+                          " ORDER BY x.status IN ('pending_approval','queued','running') DESC, x.created_at DESC LIMIT ?", (uid, limit)):
         group = _COMMAND.get(r["status"], "finished")
         url = f"/api/projects/{r['project_id']}/executions/{r['id']}"
         out.append(_entry("command", r["id"], str(loads(r["command_json"], {}).get("display", ""))[:200], group, r["status"], "#/code", project_id=r["project_id"],
@@ -120,14 +123,14 @@ def _commands(ctx: AppContext, uid: str, limit: int) -> list[dict[str, Any]]:
 
 def _patches(ctx: AppContext, uid: str) -> list[dict[str, Any]]:
     rows = ctx.db.query("SELECT t.id, t.title, t.project_id, t.created_at FROM patches t JOIN projects p ON p.id=t.project_id WHERE p.owner_id=? AND t.status='proposed'"
-                        " AND t.origin<>'agent' ORDER BY t.created_at DESC LIMIT 100", (uid,))
+                        " AND p.kind='user' ORDER BY t.created_at DESC LIMIT 100", (uid,))  # those of a run that still works belong to its own copy of the project
     return [_entry("patch", r["id"], r["title"], "waiting", "proposed", "#/code", project_id=r["project_id"], open={"project": r["project_id"], "tab": "patches"},
                    started_at=r["created_at"], updated_at=r["created_at"], kept="Nothing is written before you approve it.") for r in rows]
 
 
 def _notebooks(ctx: AppContext, uid: str, limit: int) -> list[dict[str, Any]]:
     out = []
-    for r in ctx.db.query("SELECT b.*, c.title, c.project_id FROM batch_jobs b JOIN conversations c ON c.id=b.conversation_id WHERE b.owner_id=? ORDER BY b.created_at DESC LIMIT ?", (uid, limit)):
+    for r in ctx.db.query("SELECT b.*, c.title, c.project_id FROM batch_jobs b JOIN conversations c ON c.id=b.conversation_id WHERE b.owner_id=? ORDER BY b.status='exported' DESC, b.created_at DESC LIMIT ?", (uid, limit)):
         v = batch.public_view(r)
         waits = v["status"] == "exported"
         out.append(_entry("notebook", v["id"], r["title"], "waiting" if waits else "finished", v["status"], f"#/chat/{v['conversation_id']}", project_id=r["project_id"], detail=v["model"],
@@ -139,7 +142,7 @@ def _notebooks(ctx: AppContext, uid: str, limit: int) -> list[dict[str, Any]]:
 
 def _evaluations(ctx: AppContext, uid: str, limit: int) -> list[dict[str, Any]]:
     out, groups = [], {"queued": "active", "running": "active", "waiting": "waiting", "paused": "stopped"}
-    for r in ctx.evaluations.list(uid, limit=limit):
+    for r in ctx.evaluations.list(uid, limit=limit, open_first=True):
         url, group = f"/api/evaluations/{r['id']}", groups.get(r["status"], "finished")
         actions = [_action("Go on", f"{url}/resume", body={"repeat_uncertain": False})] if group == "stopped" else []
         if group in ("active", "stopped"):
@@ -162,7 +165,7 @@ def _operations(ctx: AppContext) -> list[dict[str, Any]]:
 
 
 def entries(ctx: AppContext, user: Any, *, project_id: str | None = None, kind: str | None = None, limit: int = 40) -> list[dict[str, Any]]:
-    """The newest ``limit`` of each kind. What works or waits comes first."""
+    """Of each kind what works or waits, and then the newest, ``limit`` together."""
     uid = user.id
     parts = {
         "answer": lambda: _answers(ctx, uid, limit), "agent": lambda: _agent(ctx, uid, limit), "review": lambda: _reviews(ctx, uid, limit), "index": lambda: _indexes(ctx, uid),
@@ -184,6 +187,6 @@ def waiting(ctx: AppContext, uid: str) -> dict[str, int]:
     agent = ctx.agent.waiting(uid)
     return {"agent": agent, "all": agent
             + count("SELECT COUNT(*) FROM executions x JOIN projects p ON p.id=x.project_id WHERE p.owner_id=? AND x.status='pending_approval' AND x.origin NOT IN ('agent','evaluation')")
-            + count("SELECT COUNT(*) FROM patches t JOIN projects p ON p.id=t.project_id WHERE p.owner_id=? AND t.status='proposed' AND t.origin<>'agent'")
+            + count("SELECT COUNT(*) FROM patches t JOIN projects p ON p.id=t.project_id WHERE p.owner_id=? AND t.status='proposed' AND p.kind='user'")
             + count("SELECT COUNT(*) FROM evaluations WHERE owner_id=? AND status='waiting'")
             + count("SELECT COUNT(*) FROM batch_jobs WHERE owner_id=? AND status='exported' AND expires_at>?", now())}

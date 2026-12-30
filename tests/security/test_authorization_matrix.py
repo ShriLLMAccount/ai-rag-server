@@ -39,6 +39,7 @@ BODIES: dict[tuple[str, str], dict] = {
     ("POST", "/api/projects/{project_id}/git/branches"): {"name": "pwned"},
     ("POST", "/api/projects/{project_id}/git/clone"): {"url": "https://example.invalid/r.git"},
     ("POST", "/api/projects/{project_id}/git/checkout"): {"name": "main"},
+    ("POST", "/api/conversations/{conversation_id}/withdraw"): {"request_id": "x"},
     ("POST", "/api/projects/{project_id}/git/commit"): {"message": "pwned"},
     ("POST", "/api/projects/{project_id}/git/push"): {"branch": "main", "confirm": True},
     ("POST", "/api/workflow-runs/{run_id}/resume"): {},

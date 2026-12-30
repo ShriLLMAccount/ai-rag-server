@@ -138,6 +138,18 @@ class FileStore:
         (self.dir / f["storage_name"]).unlink(missing_ok=True)
         return True
 
+    def of_conversation(self, conversation_id: str) -> tuple[list[dict[str, Any]], dict[str, str]]:
+        """The attachments of a conversation that nobody else needs, and those that a conversation continued from it needs (id: that one)."""
+        alone, elsewhere = [], {}
+        for f in self.db.query("SELECT * FROM files WHERE conversation_id = ? AND kind = 'attachment'", (conversation_id,)):
+            other = self.db.scalar("SELECT m.conversation_id FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE c.owner_id = ? AND c.id != ?"
+                                   " AND m.attachments_json != '[]' AND instr(m.attachments_json, ?) LIMIT 1", (f["owner_id"], conversation_id, f["id"]))
+            if other:
+                elsewhere[f["id"]] = other
+            else:
+                alone.append(dict(f))
+        return alone, elsewhere
+
     def same_as(self, project_id: str, file_id: str, sha256: str) -> dict[str, Any] | None:
         """Another document of the project with exactly this content."""
         r = self.db.one("SELECT id, filename FROM files WHERE project_id = ? AND kind = 'document' AND sha256 = ? AND id != ? ORDER BY created_at LIMIT 1",

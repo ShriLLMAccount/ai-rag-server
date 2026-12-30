@@ -37,21 +37,22 @@ installation and backup in [../rc7/KNOWN_LIMITATIONS.md](../rc7/KNOWN_LIMITATION
 20. "Verified" means: a named test that failed before the change passes after it. Tests can be wrong, and tests and change often come from the same model. The page says so.
 21. Reviews: nothing is known about the quality of findings with real models. Agreement between models proves nothing.
 22. An answer of a remote worker or notebook that arrives after the application ended is not collected later.
+23. The search in conversations ignores upper and lower case only for the letters A to Z. The export of a conversation holds what is valid now, without earlier versions of a question.
 
 ## Search
 
-23. Reranking is experimental and off. On the invented test set it brought little ([EMBEDDING_AND_RERANKING.md](EMBEDDING_AND_RERANKING.md)).
-24. No text recognition in pictures and scanned pages; such a document is listed as *no text found*.
+24. Reranking is experimental and off. On the invented test set it brought little ([EMBEDDING_AND_RERANKING.md](EMBEDDING_AND_RERANKING.md)).
+25. No text recognition in pictures and scanned pages; such a document is listed as *no text found*.
 
 ## Evaluation
 
-25. 14 questions with documents and 29 scenarios are few. Intervals are wide, and the page shows them.
-26. All sets that come with AIRAG have been looked at and used during development. None of them is unseen.
-27. Grading works with rules and makes mistakes. A person can overrule it; both grades are kept.
-28. A server of your own that gives prepared answers is shown as a real model, because AIRAG cannot see the difference.
+26. 14 questions with documents and 29 scenarios are few. Intervals are wide, and the page shows them.
+27. All sets that come with AIRAG have been looked at and used during development. None of them is unseen.
+28. Grading works with rules and makes mistakes. A person can overrule it; both grades are kept.
+29. A server of your own that gives prepared answers is shown as a real model, because AIRAG cannot see the difference.
 
 ## Operation
 
-29. One process, one computer, SQLite. Users are separated from each other, but there are no groups and no shared projects.
-30. There is no way back to RC8 with data of RC9 except the backup from before the upgrade. `./airagctl upgrade` makes it.
-31. Providers in the cloud that were set up with RC8 get no request until an administrator has decided about costs once. `airag upgrade --dry-run`, `airag preflight` and the page of the provider say so.
+30. One process, one computer, SQLite. Users are separated from each other, but there are no groups and no shared projects.
+31. There is no way back to RC8 with data of RC9 except the backup from before the upgrade. `./airagctl upgrade` makes it.
+32. Providers in the cloud that were set up with RC8 get no request until an administrator has decided about costs once. `airag upgrade --dry-run`, `airag preflight` and the page of the provider say so.

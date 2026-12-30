@@ -32,13 +32,17 @@ class PathError(ValueError):
     """Invalid or unsafe path."""
 
 
-def normalize_rel(path: str, *, allow_git: bool = False, allow_empty: bool = False) -> str:
-    """Validate a workspace-relative path and return its normalized POSIX form."""
+def normalize_rel(path: str, *, allow_git: bool = False, allow_empty: bool = False, exact: bool = False) -> str:
+    """Validate a workspace-relative path and return its normalized POSIX form.
+
+    ``exact``: the name of a file that exists, as the file system gave it. The same checks, but blanks at its ends, backslashes and
+    decomposed letters stay: otherwise a file with such a name could be seen, and neither opened nor deleted.
+    """
     if not isinstance(path, str):
         raise PathError("path must be a string")
     if "\x00" in path:
         raise PathError("path contains NUL byte")
-    p = unicodedata.normalize("NFC", path.replace("\\", "/")).strip()
+    p = path if exact else unicodedata.normalize("NFC", path.replace("\\", "/")).strip()
     if len(p) > MAX_PATH_LEN:
         raise PathError("path is too long")
     if p.startswith("/") or (len(p) >= 2 and p[1] == ":" and p[0].isalpha()):
@@ -83,6 +87,16 @@ def open_dir(root: str, rel_dir: str, *, create: bool = False, mode: int = 0o755
         yield fd
     finally:
         os.close(fd)
+
+
+def existing(root: str, path: str) -> str:
+    """The path of a file that is there. A name that would be written in another way today is found as well."""
+    rel = normalize_rel(path)
+    if path != rel and not exists(root, rel):
+        same = normalize_rel(path, exact=True)
+        if exists(root, same):
+            return same
+    return rel
 
 
 def split(rel: str) -> tuple[str, str]:
@@ -261,6 +275,13 @@ def walk(root: str, rel: str = "", *, max_entries: int = 20000, skip_dirs: set[s
             continue
         for name, st in entries:
             child = f"{cur}/{name}" if cur else name
+            if not name.isascii() and name != name.encode("utf-8", "replace").decode():
+                # Not UTF-8: such a name can neither be stored nor sent. It is mentioned, and nobody opens it.
+                count += 1
+                if count > max_entries:
+                    return
+                yield child.encode("utf-8", "replace").decode(), "other", st
+                continue
             if prune is not None and (stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode)) \
                     and prune(child, stat.S_ISDIR(st.st_mode)):
                 continue

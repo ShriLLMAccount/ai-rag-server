@@ -61,6 +61,7 @@ class Generation:
 class GenerationRegistry:
     def __init__(self) -> None:
         self._gens: dict[str, Generation] = {}
+        self._asked: dict[tuple[str, str], str] = {}  # user and the name that the page gave its request: the message, or "" if it was stopped before there was one
 
     def create(self, message_id: str, owner_id: str) -> Generation:
         g = Generation(message_id=message_id, owner_id=owner_id)
@@ -69,6 +70,25 @@ class GenerationRegistry:
 
     def get(self, message_id: str) -> Generation | None:
         return self._gens.get(message_id)
+
+    def begun(self, owner_id: str, request_id: str, message_id: str) -> None:
+        if request_id:
+            self._note(owner_id, request_id, message_id)
+
+    def withdrawn(self, owner_id: str, request_id: str) -> bool:
+        return bool(request_id) and self._asked.get((owner_id, request_id)) == ""
+
+    def withdraw(self, owner_id: str, request_id: str) -> bool:
+        """Stop a question whose answer has no name yet: the search in the documents comes first, and can take a while."""
+        if message_id := self._asked.get((owner_id, request_id)):
+            return self.cancel(message_id)
+        self._note(owner_id, request_id, "")
+        return True
+
+    def _note(self, owner_id: str, request_id: str, message_id: str) -> None:
+        self._asked[(owner_id, request_id)] = message_id
+        while len(self._asked) > 2000:
+            self._asked.pop(next(iter(self._asked)))
 
     def active(self) -> list[Generation]:
         return [g for g in self._gens.values() if not g.done]

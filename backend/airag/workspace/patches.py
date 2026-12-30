@@ -34,6 +34,7 @@ from .safefs import PathError
 from .service import MAX_EDIT_BYTES, WorkspaceError, WorkspaceService, sha256
 
 MAX_PATCH_FILES = 200
+MOST = 5000  # entries of a folder that is deleted so that it can be brought back
 
 
 class PatchError(Exception):
@@ -79,9 +80,10 @@ def parse_unified_diff(text: str) -> list[dict[str, Any]]:
         if ln.startswith("--- ") and i + 1 < len(lines) and lines[i + 1].startswith("+++ "):
             old = ln[4:].split("\t")[0].strip()
             new = lines[i + 1][4:].split("\t")[0].strip()
-            cur = {"old": None if old == "/dev/null" else re.sub(r"^a/", "", old),
-                   "new": None if new == "/dev/null" else re.sub(r"^b/", "", new), "hunks": []}
-            files.append(cur)
+            name = {"old": None if old == "/dev/null" else re.sub(r"^a/", "", old), "new": None if new == "/dev/null" else re.sub(r"^b/", "", new)}
+            if cur is None or not cur.get("renamed") or cur["hunks"] or {k: cur[k] for k in name} != name:
+                cur = {**name, "hunks": []}
+                files.append(cur)
             hunk = None
             i += 2
             continue
@@ -89,6 +91,11 @@ def parse_unified_diff(text: str) -> list[dict[str, Any]]:
         if m and cur is not None:
             hunk = {"old_start": int(m.group(1)), "lines": []}
             cur["hunks"].append(hunk)
+        elif ln.startswith("rename from ") and i + 1 < len(lines) and lines[i + 1].startswith("rename to "):
+            # Git writes the two lines above the changes, and nothing else if only the name changes.
+            cur, hunk = {"old": ln[12:].strip(), "new": lines[i + 1][10:].strip(), "hunks": [], "renamed": True}, None
+            files.append(cur)
+            i += 1
         elif hunk is not None and ln[:1] in (" ", "+", "-"):
             hunk["lines"].append(ln)
         elif hunk is not None and ln in ("", "\r"):
@@ -592,34 +599,35 @@ class PatchService:
         """The present text of a file, ``None`` if it does not exist. Raises ``PatchError`` for files that are not UTF-8 text."""
         return self._current_text(project_id, rel)[0]
 
+    @staticmethod
+    def _name(path: str) -> str:
+        try:
+            return safefs.normalize_rel(path)
+        except PathError as exc:
+            raise PatchError(f"invalid path {path!r}: {exc}") from exc
+
     def propose(self, project_id: str, edits: dict[str, str | None], *, title: str, description: str = "",
                 origin: str = "user", created_by: str = "", conversation_id: str | None = None,
                 diffs: list[dict[str, Any]] | None = None) -> dict[str, Any]:
         files: list[dict[str, Any]] = []
         diff_parts: list[str] = []
-        all_edits = dict(edits)
+        # One name for each file, however it was written: "a.py" and "./a.py" twice in one patch could not be taken back.
+        all_edits = {self._name(p): new for p, new in edits.items()}
         for d in diffs or []:
-            path = d["new"] or d["old"]
-            if path is None:
-                continue
+            path, src = self._name(d["new"] or d["old"] or ""), self._name(d["old"]) if d["old"] else None
             if d["new"] is None:
                 all_edits[path] = None
                 continue
-            try:
-                src = safefs.normalize_rel(d["old"]) if d["old"] else None
-            except PathError as exc:
-                raise PatchError(f"invalid path {d['old']!r}: {exc}") from exc
-            cur, _ = self._current_text(project_id, src) if src else (None, None)
+            # Another difference for the same file before this one: this one goes on from there, or it does not fit and is refused.
+            cur = all_edits[src] if src in all_edits else self._current_text(project_id, src)[0] if src else None
             all_edits[path] = apply_hunks(cur or "", d["hunks"])
+            if d.get("renamed") and src and src != path:
+                all_edits[src] = None
         if not all_edits:
             raise PatchError("no file changes found")
         if len(all_edits) > MAX_PATCH_FILES:
             raise PatchError("too many files in one patch")
-        for raw_path, new in all_edits.items():
-            try:
-                rel = safefs.normalize_rel(raw_path)
-            except PathError as exc:
-                raise PatchError(f"invalid path {raw_path!r}: {exc}") from exc
+        for rel, new in all_edits.items():
             if new is not None and len(new.encode()) > MAX_EDIT_BYTES:
                 raise PatchError(f"{rel} is too large")
             old, base = self._current_text(project_id, rel)
@@ -679,10 +687,12 @@ class PatchService:
         root = self.ws.ensure(project_id)
         self._writable(project_id)
         try:
-            rel = safefs.normalize_rel(path)
+            rel = safefs.existing(root, path)
             files, total = [], 0
             mode = safefs.lstat(root, rel).st_mode
-            entries = list(safefs.walk(root, rel, max_entries=5000)) if stat.S_ISDIR(mode) else [(rel, "file" if stat.S_ISREG(mode) else "other", None)]
+            entries = list(safefs.walk(root, rel, max_entries=MOST + 1)) if stat.S_ISDIR(mode) else [(rel, "file" if stat.S_ISREG(mode) else "other", None)]
+            if len(entries) > MOST:  # the walk ends there without a word: what comes after would be lost
+                raise PatchError(f"this folder has more than {MOST} entries, so it could not be brought back", 422)
             for p, typ, _ in entries:
                 if typ == "dir":
                     continue
@@ -714,8 +724,11 @@ class PatchService:
                 (pid, project_id, f"Deleted {rel}"[:200], dumps([{"path": p, "op": "delete", "base_sha256": sha256(d), "new_content": None} for p, d in files]),
                  "".join(shown(p, d) for p, d in files), user_id, now()))
             self.apply(project_id, pid, user_id)
-        if safefs.exists(root, rel):  # the folder itself
-            self.ws.delete(project_id, rel)
+        with self.ws.lock(project_id):
+            if safefs.exists(root, rel):  # the folder itself
+                if left := [p for p, typ, _ in safefs.walk(root, rel, max_entries=MOST + 1) if typ != "dir"]:
+                    raise PatchError(f"{left[0]} was written while the folder was being deleted. The folder stays; what was deleted is under Patches", 409)
+                self.ws.delete(project_id, rel)
         return {"path": rel, "files": len(files), "patch_id": pid}
 
     def _writable(self, project_id: str) -> None:
@@ -775,7 +788,8 @@ class PatchService:
         try:
             if self.db.scalar("SELECT status FROM patches WHERE id=? AND project_id=?", (patch_id, project_id)) == "applying":
                 self.recover(patch_id)  # nobody is at work on it: the end of an earlier attempt could not be written down
-            return self._apply(project_id, patch_id, user_id)
+            with self.ws.lock(project_id):
+                return self._apply(project_id, patch_id, user_id)
         finally:
             with self._at_work_lock:
                 self._at_work.discard(patch_id)
@@ -923,6 +937,10 @@ class PatchService:
         return failed
 
     def revert(self, project_id: str, patch_id: str, user_id: str) -> dict[str, Any]:
+        with self.ws.lock(project_id):
+            return self._revert(project_id, patch_id, user_id)
+
+    def _revert(self, project_id: str, patch_id: str, user_id: str) -> dict[str, Any]:
         """Undo an applied patch if the files still match what the patch wrote. A file that already is as it was before the patch stays so:
         an undo that was interrupted half way can be repeated."""
         r = self.db.one("SELECT * FROM patches WHERE id=? AND project_id=?", (patch_id, project_id))

@@ -176,7 +176,8 @@ class Roadmaps:
         spent = [self.ledger.of(f"agent:{r['id']}") for r in runs]
         count = {s: sum(p["state"] == s for p in parts) for s in ("shown", "done", "skipped", "applied")}
         # What moves or waits comes first, then what has not been applied yet, then what is applied but not shown completely.
-        order = (("waiting", "working", "stopped"), ("open", "tried"), ("applied",))
+        count["applied"] += sum(p["state"] == "changed" for p in parts)
+        order = (("waiting", "working", "stopped"), ("open", "tried", "undone"), ("applied", "changed"))
         now_at = next((p for states in order for p in parts if p["state"] in states), None)
         last = max(runs, key=lambda r: r["updated_at"], default=None)
         return {
@@ -196,17 +197,22 @@ class Roadmaps:
         moving = next((r for r in runs if r["group"] != "finished"), None)
         shown = applied["evidence"] if applied else None
         later = self._changed_later(applied) if applied else []
+        undone, now_other = self._present(applied, p["roadmap_id"]) if applied else (False, [])
         changed_after = bool(applied and p["changed_at"] and p["changed_at"] > applied["created_at"])
         if p["status"] != "open":
             state = p["status"]
         elif moving:
             state = {"waiting": "waiting", "active": "working", "stopped": "stopped"}[moving["group"]]
+        elif undone:
+            state = "undone"
+        elif now_other and shown and shown["level"] == "verified":
+            state = "changed"  # what was shown was shown for other files than those that are there
         elif applied:
             state = "shown" if shown and shown["level"] == "verified" and not changed_after else "applied"
         else:
             state = "tried" if runs else "open"
         return {**{k: p[k] for k in ("id", "seq", "title", "text", "line", "status", "note", "decided_at")}, "state": state, "runs": runs, "evidence": shown,
-                "changed_later": later, "text_changed_after": changed_after, "look": look(p["text"])}
+                "changed_later": later, "changed_by_hand": now_other, "text_changed_after": changed_after, "look": look(p["text"])}
 
     def _run(self, r: dict[str, Any]) -> dict[str, Any]:
         state, result = State(r["state"]), loads(r["result_json"], {})
@@ -224,6 +230,21 @@ class Roadmaps:
                 "failed": [x["key"] for x in must if x["state"] == "failed"],
                 "not_shown": [{"key": x["key"], "text": x["text"][:300], "state": evidence.STATES[x["state"]]} for x in must if x["state"] not in evidence.SHOWN]}
         return out
+
+    def _present(self, run: dict[str, Any], rid: str) -> tuple[bool, list[str]]:
+        """Is the change of this run still in the project? (it was taken back, files that are neither as this run nor as a later one has left them)"""
+        project = self.db.scalar("SELECT project_id FROM roadmaps WHERE id=?", (rid,))
+        of = "SELECT p.status, p.files_json FROM agent_runs r JOIN patches p ON p.id=json_extract(r.result_json,'$.patch_id') WHERE "
+        mine = self.db.one(of + "r.id=?", (run["id"],))
+        if mine is None:
+            return False, []
+        if mine["status"] != "applied":
+            return True, []
+        want = {f["path"]: f["new_content"] for f in loads(mine["files_json"], [])}
+        for r in self.db.query(of + "r.project_id=? AND r.state='COMPLETED' AND p.status='applied' AND r.finished_at>? ORDER BY r.finished_at",
+                               (project, run["finished_at"])):
+            want.update({f["path"]: f["new_content"] for f in loads(r["files_json"], []) if f["path"] in want})
+        return False, sorted(p for p, text in want.items() if self.agent.ws.current_hash(project, p) != (None if text is None else hashlib.sha256(text.encode()).hexdigest()))[:20]
 
     def _changed_later(self, run: dict[str, Any]) -> list[str]:
         """Files of this milestone that a later run changed. What was shown then was shown for the earlier text of these files."""
@@ -268,14 +289,15 @@ class Roadmaps:
         commands = specs.parse(p["text"]).test_commands or specs.parse(m["text"]).test_commands
         return {"part_id": part_id, "project_id": m["project_id"], "request": "Implement this specification.", "title": f"{p['title']} ({m['title']})"[:200], "spec": text,
                 "command": commands[0] if commands else "", "relevant": list(dict.fromkeys([*seen["files"], *ranked]))[:8],
-                "earlier_open": [f"{x['seq']}. {x['title']}" for x in whole["parts"] if x["seq"] < p["seq"] and x["state"] not in ("shown", "done", "skipped", "applied")], "look": seen}
+                "earlier_open": [f"{x['seq']}. {x['title']}" for x in whole["parts"] if x["seq"] < p["seq"] and x["state"] not in ("shown", "done", "skipped", "applied", "changed")], "look": seen}
 
     def report(self, user_id: str, rid: str) -> str:
         return markdown(self.get(user_id, rid))
 
 
 STATE_WORDS = {"shown": "every requirement is shown by a test or confirmed", "applied": "applied, not everything is shown", "done": "declared done by the owner", "skipped": "left out by the owner",
-               "waiting": "waits for the owner", "working": "in progress", "stopped": "stopped", "tried": "tried, nothing applied", "open": "not started"}
+               "waiting": "waits for the owner", "working": "in progress", "stopped": "stopped", "tried": "tried, nothing applied", "open": "not started",
+               "undone": "its change was taken back", "changed": "shown for an earlier state of its files"}
 
 
 def markdown(m: dict[str, Any]) -> str:
@@ -297,6 +319,8 @@ def markdown(m: dict[str, Any]) -> str:
             notes += [f"Not shown: {x['key']} {one(x['text'])} ({x['state']})" for x in p["evidence"]["not_shown"]]
         if p["changed_later"]:
             notes.append("Later runs changed " + ", ".join(f"`{x}`" for x in p["changed_later"]) + ". What was shown was shown for the earlier text of these files.")
+        if p["changed_by_hand"]:
+            notes.append("Changed since, outside of a run: " + ", ".join(f"`{x}`" for x in p["changed_by_hand"]) + ". What was shown was shown for the earlier text of these files.")
         if p["text_changed_after"]:
             notes.append("The text of this milestone was changed after its last run.")
         if p["state"] in ("open", "tried", "stopped") and p["look"]["unclear"]:
