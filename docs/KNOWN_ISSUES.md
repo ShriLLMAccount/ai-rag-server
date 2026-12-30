@@ -63,7 +63,7 @@ Status: experimental release candidate. Ordered roughly by impact. "Security" it
 17. Image/screenshot attachments are sent (as data URLs) only to providers that declare `vision`; others
     are refused up front. Tested with a mocked provider; whether a given real model interprets the
     images well is unverified.
-18. PDF extraction uses `pypdf` text extraction only: no OCR, tables or layout.
+18. PDF extraction uses `pypdf` text extraction only: no OCR, tables or layout. *(Since RC9 it runs in a process of its own with limits, and says which pages had no text.)*
 19. Repository settings: secret scanning and push protection are **enabled**; Dependabot security
     updates are **disabled** pending the owner's decision.
 
@@ -141,3 +141,8 @@ Status: experimental release candidate. Ordered roughly by impact. "Security" it
 
 42. Limits of providers, models, notebooks and embeddings: [rc8/KNOWN_LIMITATIONS.md](rc8/KNOWN_LIMITATIONS.md). The most important ones: Gemini, OpenRouter, Kaggle and Colab were never
     contacted, no GPU or TPU was ever used, and the small models that were tried show that the parts work together, not that the answers are good.
+
+## Added by RC9
+
+43. Limits of costs, conversations, workspace, files, research, evaluation and operation: [rc9/KNOWN_LIMITATIONS.md](rc9/KNOWN_LIMITATIONS.md). The most important ones: **nobody can guarantee that a provider charges nothing**, no provider outside was ever contacted,
+    the sets of questions are small, only Chromium was tested, and there is no way back to RC8 except the backup that the upgrade makes.

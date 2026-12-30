@@ -5,7 +5,7 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased] — 0.1.0rc9 (conversations, development workspace, costs, evaluation)
 
-Ninth release candidate, built on the exact RC8 commit `a2778e1`. Focus: use it every day for conversations and for development, know what a request may cost, and measure what it does. The database schema goes from 9 to 17; an upgrade
+Ninth release candidate, built on the exact RC8 commit `a2778e1`. Focus: use it every day for conversations and for development, know what a request may cost, and measure what it does. The database schema goes from 9 to 18; an upgrade
 migrates it after its backup. Evidence and limits: `docs/rc9/`. **Not production-ready.** No request was sent to a provider outside, and nothing ran on the owner's computer.
 
 ### Changed: what an operator has to know
@@ -35,6 +35,9 @@ migrates it after its backup. Evidence and limits: `docs/rc9/`. **Not production
 - A command with a setting that does not exist was accepted, and the setting ignored.
 - A new answer deleted the old one.
 - Later passages of a long table did not have the names of its columns; DOCX lost headings and tables.
+- Eight internal reviews found about 135 mistakes, some of them older than this version: among others, a private key in a file given along could be sent in part, two people saving the same file could lose a text, a folder was deleted
+  without a copy, an older backup took back stricter rules, and one user could stop the server for all. Each with its test: `docs/rc9/REVIEW_FINDINGS.md`.
+- In a low window (a phone on its side, 200 % zoom) a conversation showed no message. The keyboard focus survives lists that are drawn again.
 - The check of statements against sources took some wrong statements for confirmed and some right ones for wrong; the corrections are in `docs/rc9/EVALUATION_RESULTS.md`.
 
 ## 0.1.0rc8 (providers, local models and notebooks)

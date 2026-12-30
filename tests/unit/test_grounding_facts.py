@@ -201,6 +201,21 @@ def test_a_title_that_no_source_gives_to_anybody_is_not_confirmed(question: str,
     assert (Verifier(question, build_sources([cite(1, MANAGER)])).check(answer).claims[0].status == SUPPORTED) is fine
 
 
+SAFETY = "# Safety rules\n\nWork on the quay stops when the wind is stronger than 17 metres per second. The barrier boat Kestrel leaves within 15 minutes. Stallholders pay 350 crowns for a pitch.\n"
+
+
+@pytest.mark.parametrize(("question", "answer", "fine"), [
+    ("What is the name of the restaurant at the quay?", "The restaurant at the quay stops when the wind is stronger than 17 metres per second [1].", False),
+    ("How is the restaurant at the quay called?", "The restaurant at the quay stops when the wind is stronger than 17 metres per second [1].", False),
+    ("What is the name of the boat?", "The barrier boat Kestrel leaves within 15 minutes [1].", True),
+    ("What is the name of the vessel that leaves within 15 minutes?", "The barrier vessel Kestrel leaves within 15 minutes [1].", True),
+    ("What do traders pay for a pitch?", "Traders pay 350 crowns for a pitch [1].", True),   # another word for the same: must not be withheld
+])
+def test_no_name_is_given_for_something_that_no_source_mentions(question: str, answer: str, fine: bool) -> None:
+    """The first two are from the answer of a real model (RC9, 1.7 billion parameters), which strict mode had let through."""
+    assert (Verifier(question, build_sources([cite(1, SAFETY)])).check(answer).claims[0].status == SUPPORTED) is fine
+
+
 FARES = "# Fares\n\nPrices in crowns.\n\n| Passenger | Price |\n|---|---|\n| Adult | 12.50 |\n| Child | 6 |\n\nGroups of 10 passengers or more get 15 percent off their tickets.\n"
 
 

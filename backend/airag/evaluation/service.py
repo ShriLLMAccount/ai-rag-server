@@ -62,15 +62,29 @@ class EvaluationError(Exception):
         self.message, self.status = message, status
 
 
+def commit_of(root: Path) -> str:
+    """The commit that is checked out there, read from Git's own files, or nothing."""
+    with contextlib.suppress(OSError, ValueError):
+        git = root / ".git"
+        if git.is_file():  # a further working copy of the same repository (git worktree)
+            git = (root / git.read_text(encoding="utf-8").removeprefix("gitdir:").strip()).resolve()
+        shared = (git / (git / "commondir").read_text(encoding="utf-8").strip()).resolve() if (git / "commondir").exists() else git
+        text = (git / "HEAD").read_text(encoding="utf-8").strip()
+        if text.startswith("ref: "):
+            name, packed = text[5:], shared / "packed-refs"
+            if (shared / name).exists():
+                text = (shared / name).read_text(encoding="utf-8").strip()
+            else:
+                text = next((x.split(" ")[0] for x in packed.read_text(encoding="utf-8").splitlines() if x.endswith(f" {name}")), "")
+        if re.fullmatch(r"[0-9a-f]{40}", text):
+            return text
+    return ""
+
+
 def sources(ctx: Any) -> list[str]:
     """The commit of the source code, if it can be told without running anything."""
-    head = Path(__file__).resolve().parents[3] / ".git" / "HEAD"
-    with contextlib.suppress(OSError, ValueError):
-        text = head.read_text(encoding="ascii").strip()
-        if text.startswith("ref: "):
-            text = (head.parent / text[5:]).read_text(encoding="ascii").strip()
-        if re.fullmatch(r"[0-9a-f]{40}", text):
-            return [text]
+    if found := commit_of(Path(__file__).resolve().parents[3]):
+        return [found]
     return [os.environ["AIRAG_COMMIT"][:40]] if os.environ.get("AIRAG_COMMIT") else []
 
 

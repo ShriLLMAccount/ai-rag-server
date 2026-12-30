@@ -28,7 +28,9 @@ installation and backup in [../rc7/KNOWN_LIMITATIONS.md](../rc7/KNOWN_LIMITATION
 14. Whoever types an excerpt from the web decides that it is right. AIRAG names the source; it does not open pages and cannot check them.
 15. Text from documents or the web can contain instructions for the model. It is marked as data, which lowers the risk and does not remove it. A model can do nothing without an approval; a wrong answer is possible.
 16. The check of statements against sources (*Strict*) compares words, names and numbers. It is experimental, withholds many right answers and does not prove that an answer is right. It does not notice
-   exchanged roles ("A calls B" for "B calls A"), a condition that is left out ("unless", "if"), MB for Mb, or 1.500 read as one and a half. The usual words for "not" of German, French, Spanish, Italian, Portuguese, Dutch, Polish, Russian and the
+   exchanged roles ("A calls B" for "B calls A"), a condition that is left out ("unless", "if"), MB for Mb, or 1.500 read as one and a half. Nor does it notice a thing from the question that is put in the place of what the source speaks of, if the
+   rest of the sentence matches: a small real model answered "The restaurant at the quay stops when the wind is stronger than 17 metres per second". For questions that ask for a name this is refused now; in general it cannot be told from another word for
+   the same thing. The usual words for "not" of German, French, Spanish, Italian, Portuguese, Dutch, Polish, Russian and the
    Scandinavian languages are known; other denials in these languages, and all other languages, are not.
 
 ## Development

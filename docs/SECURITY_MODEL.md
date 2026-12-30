@@ -2,7 +2,7 @@
 
 This describes what the application defends against, how, and where the defences stop. It was
 written for version `0.1.0rc2` (after a second, fresh-context AI-assisted audit, see `docs/audit/`); the sections at the end say what later versions
-changed, up to `0.1.0rc7`. Both reviews
+changed, up to `0.1.0rc9`. Both reviews
 are internal to the AI-assisted process; no independent external review has been done. Report vulnerabilities as described in [../SECURITY.md](../SECURITY.md).
 
 ## Assets
@@ -181,6 +181,19 @@ are internal to the AI-assisted process; no independent external review has been
   patterns).
 * **Model supply chain (development tooling only):** `scripts/fetch_oci_model.py` verifies every download against the
   registry's content digest and an optional pinned digest and never executes anything it downloads; weights are git-ignored.
+
+## RC9 additions (evidence and findings: [rc9/SECURITY_REVIEW.md](rc9/SECURITY_REVIEW.md))
+
+* **Costs:** no request to a cloud provider without a decision of an administrator; one gate writes a record in the same transaction as the check, before the request leaves; the HTTP client refuses a request without a record. Unknown is never zero.
+  No promise that nothing is charged: [rc9/COST_CONTROLS.md](rc9/COST_CONTROLS.md).
+* **Connections:** three modes (everything, own network, this computer only), asked again wherever a connection is opened, also after waiting. Tests run behind a guard that refuses every address outside the machine.
+* **Files:** PDF and Office files, and every other binary format, are read in a process of its own with limits for time, memory and output, two at a time. XML with a document type is refused. Place, time and device are removed from pictures before a model gets
+  them; a picture that cannot be cleaned for sure is refused.
+* **Web research:** off by default, public conversations only, one approval for one exact request, no page is opened, no redirect, excerpts are data. A search service with an account needs the confirmation of an administrator that it cannot be charged.
+* **Evaluation:** a preview with a token for every start, public sets only, a limit of costs; programs written by a model wait until a person has read them, and then run in the sandbox.
+* **Reranking** goes only to a server on this computer. **Project memory** holds only what a person wrote or confirmed.
+* **Work of users:** switching off an account ends its running work; budgets, prices and use of the installation are shown to administrators only.
+* **Restore:** an older backup does not loosen the connection mode, the rules about costs or the budgets that hold now.
 
 ## Known gaps (see [KNOWN_ISSUES.md](KNOWN_ISSUES.md))
 

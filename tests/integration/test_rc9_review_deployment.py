@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import subprocess
 import time
 from pathlib import Path
 from typing import Any
@@ -16,10 +17,11 @@ import pytest
 from airag.config import unknown_variables
 from airag.core.connections import Connections
 from airag.db import Database, migrate
+from airag.evaluation.service import commit_of
 from airag.ops import restored
 from airag.ops.backup import create_backup
 from airag.providers.base import ProviderConfig
-from conftest import TEST_PASSWORD
+from conftest import TEST_PASSWORD, requires_git
 from fixtures.acceptance_world import unpack_as_installation
 from integration.test_rc7_data_safety import Server, airag
 
@@ -169,3 +171,20 @@ def test_the_budget_of_an_account_is_counted_with_an_index(ctx: Any) -> None:
     """It is counted before every request."""
     plan = " ".join(r["detail"] for r in ctx.db.query("EXPLAIN QUERY PLAN SELECT SUM(cost_usd) FROM provider_requests WHERE account = ? AND started_at >= ?", ("a", 1)))
     assert "idx_provider_requests_account" in plan
+
+
+@requires_git
+def test_the_commit_is_known_in_a_second_working_copy_and_with_packed_names(tmp_path: Path) -> None:
+    """Found when real models were measured from such a copy: the report said "unknown"."""
+    def git(*a: str, at: Path = tmp_path / "one") -> str:
+        return subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@example.invalid", *a], cwd=at, check=True, capture_output=True, text=True).stdout.strip()
+    (tmp_path / "one").mkdir()
+    git("init", "-q", "-b", "main")
+    assert commit_of(tmp_path / "one") == "" and commit_of(tmp_path / "none") == ""
+    git("commit", "-q", "--allow-empty", "-m", "x")
+    sha = git("rev-parse", "HEAD")
+    assert commit_of(tmp_path / "one") == sha
+    git("worktree", "add", "-q", "-b", "other", str(tmp_path / "two"))
+    assert commit_of(tmp_path / "two") == sha
+    git("pack-refs", "--all")
+    assert commit_of(tmp_path / "one") == sha == commit_of(tmp_path / "two")

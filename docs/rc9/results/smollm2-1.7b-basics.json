@@ -1,0 +1,743 @@
+{
+  "format": "airag-evaluation/1",
+  "what": "Answers of a real model on the owner's own machines, graded by rules.",
+  "kind": "quality",
+  "evidence": "local",
+  "dataset": {
+    "cases": 10,
+    "categories": [
+      "arithmetic",
+      "code",
+      "form",
+      "logic",
+      "order",
+      "reading"
+    ],
+    "characters": 0,
+    "description": "Arithmetic, reading, order and form, with exact answers. Shows whether a model follows simple requests at all.",
+    "difficulties": [
+      "easy",
+      "hard",
+      "medium"
+    ],
+    "documents": 0,
+    "id": "basics-development",
+    "kind": "general",
+    "read_at": null,
+    "sha256": "1695ababbf37fa823825ddeab79150641319fd1004652e681ed6ed1874dfb1a7",
+    "split": "development",
+    "title": "Basics without documents",
+    "version": 1
+  },
+  "environment": {
+    "commit": "unknown",
+    "grader": "rules/2",
+    "machine": "x86_64",
+    "memory_gb": 15.7,
+    "processors": 4,
+    "python": "3.13.18",
+    "system": "Linux",
+    "version": "0.1.0rc9"
+  },
+  "status": "completed",
+  "summary": {
+    "accuracy": {
+      "ci95": [
+        0.108,
+        0.603
+      ],
+      "k": 3,
+      "n": 10,
+      "rate": 0.3
+    },
+    "answers": 10,
+    "by_category": {
+      "arithmetic": {
+        "k": 0,
+        "n": 3
+      },
+      "code": {
+        "k": 0,
+        "n": 1
+      },
+      "form": {
+        "k": 1,
+        "n": 2
+      },
+      "logic": {
+        "k": 0,
+        "n": 2
+      },
+      "order": {
+        "k": 1,
+        "n": 1
+      },
+      "reading": {
+        "k": 1,
+        "n": 1
+      }
+    },
+    "by_difficulty": {
+      "easy": {
+        "k": 2,
+        "n": 4
+      },
+      "hard": {
+        "k": 0,
+        "n": 1
+      },
+      "medium": {
+        "k": 1,
+        "n": 5
+      }
+    },
+    "cases": 10,
+    "consistency": null,
+    "cost": {
+      "estimated": 0,
+      "open": 0,
+      "reported": 0,
+      "requests": 0,
+      "unknown": 0,
+      "usd": 0.0
+    },
+    "error": 0,
+    "false_refusal": {
+      "ci95": [
+        0.0,
+        0.278
+      ],
+      "k": 0,
+      "n": 10,
+      "rate": 0.0
+    },
+    "graded_by": "rules",
+    "handled_well": {
+      "ci95": [
+        0.108,
+        0.603
+      ],
+      "k": 3,
+      "n": 10,
+      "rate": 0.3
+    },
+    "human": {
+      "changed": 0,
+      "judged": 0
+    },
+    "pending": 0,
+    "performance": {
+      "completion_tokens": 86,
+      "first_token_ms": {
+        "p50": 348,
+        "p95": 811
+      },
+      "ms": {
+        "p50": 739,
+        "p95": 1483
+      },
+      "prompt_tokens": 850,
+      "requests": 10,
+      "tokens_per_second": 27.6,
+      "without_token_count": 0
+    },
+    "uncertain": 0
+  },
+  "created_at": 1798650526.697035,
+  "finished_at": 1798650534.002135,
+  "title": "Basics without documents: smollm2-1.7b-q4",
+  "reason": "",
+  "config": {
+    "categories": [],
+    "context_window": 8192,
+    "max_cost_usd": null,
+    "max_tokens": 700,
+    "model": "smollm2-1.7b-q4",
+    "provider_kind": "openai_compatible",
+    "provider_locality": "local",
+    "repetitions": 1,
+    "seed": 1,
+    "temperature": 0.0
+  },
+  "items": [
+    {
+      "case_id": "bas-01",
+      "repetition": 1,
+      "category": "arithmetic",
+      "difficulty": "easy",
+      "status": "done",
+      "outcome": "wrong",
+      "human_outcome": "",
+      "started_at": 1798650526.7261784,
+      "finished_at": 1798650527.6784132,
+      "result": {
+        "answer": "361",
+        "citations": [],
+        "completion_tokens": 4,
+        "error": "",
+        "finish_reason": "stop",
+        "first_token_ms": 811,
+        "found": [],
+        "grade": {
+          "abstain_ok": false,
+          "answerability": "answerable",
+          "cited_docs": [],
+          "cited_evidence": 0,
+          "evidence_retrieved": false,
+          "handled_well": false,
+          "hedged": false,
+          "invented": [
+            "361"
+          ],
+          "markers": 0,
+          "markers_valid": 0,
+          "must_not": [],
+          "outcome": "wrong",
+          "truncated": false,
+          "value_attributions": 0,
+          "value_attributions_wrong": 0
+        },
+        "ms": 942,
+        "prompt_tokens": 75,
+        "ranking": null,
+        "requests": 1,
+        "said": {
+          "outcome": "not_checked",
+          "reason": null
+        },
+        "served_model": null
+      },
+      "case": {
+        "question": "What is 17 times 23? Answer with the number only.",
+        "must": [
+          [
+            "391"
+          ]
+        ],
+        "answerability": "answerable"
+      }
+    },
+    {
+      "case_id": "bas-02",
+      "repetition": 1,
+      "category": "arithmetic",
+      "difficulty": "medium",
+      "status": "done",
+      "outcome": "wrong",
+      "human_outcome": "",
+      "started_at": 1798650527.678713,
+      "finished_at": 1798650528.20521,
+      "result": {
+        "answer": "145",
+        "citations": [],
+        "completion_tokens": 4,
+        "error": "",
+        "finish_reason": "stop",
+        "first_token_ms": 390,
+        "found": [],
+        "grade": {
+          "abstain_ok": false,
+          "answerability": "answerable",
+          "cited_docs": [],
+          "cited_evidence": 0,
+          "evidence_retrieved": false,
+          "handled_well": false,
+          "hedged": false,
+          "invented": [
+            "145"
+          ],
+          "markers": 0,
+          "markers_valid": 0,
+          "must_not": [],
+          "outcome": "wrong",
+          "truncated": false,
+          "value_attributions": 0,
+          "value_attributions_wrong": 0
+        },
+        "ms": 523,
+        "prompt_tokens": 92,
+        "ranking": null,
+        "requests": 1,
+        "said": {
+          "outcome": "not_checked",
+          "reason": null
+        },
+        "served_model": null
+      },
+      "case": {
+        "question": "A train leaves at 09:40 and arrives at 13:05. How many minutes does it take? Answer with the number only.",
+        "must": [
+          [
+            "205"
+          ]
+        ],
+        "answerability": "answerable"
+      }
+    },
+    {
+      "case_id": "bas-03",
+      "repetition": 1,
+      "category": "order",
+      "difficulty": "easy",
+      "status": "done",
+      "outcome": "correct",
+      "human_outcome": "",
+      "started_at": 1798650528.2055056,
+      "finished_at": 1798650529.6935852,
+      "result": {
+        "answer": "The numbers from smallest to largest are: 3, 4, 8, 15, 21.",
+        "citations": [],
+        "completion_tokens": 26,
+        "error": "",
+        "finish_reason": "stop",
+        "first_token_ms": 348,
+        "found": [],
+        "grade": {
+          "abstain_ok": false,
+          "answerability": "answerable",
+          "cited_docs": [],
+          "cited_evidence": 0,
+          "evidence_retrieved": false,
+          "handled_well": true,
+          "hedged": false,
+          "invented": [],
+          "markers": 0,
+          "markers_valid": 0,
+          "must_not": [],
+          "outcome": "correct",
+          "truncated": false,
+          "value_attributions": 0,
+          "value_attributions_wrong": 0
+        },
+        "ms": 1483,
+        "prompt_tokens": 89,
+        "ranking": null,
+        "requests": 1,
+        "said": {
+          "outcome": "not_checked",
+          "reason": null
+        },
+        "served_model": null
+      },
+      "case": {
+        "question": "Sort these numbers from small to large and separate them with commas: 8, 3, 21, 15, 4.",
+        "must": [
+          [
+            "3, 4, 8, 15, 21",
+            "3,4,8,15,21"
+          ]
+        ],
+        "answerability": "answerable"
+      }
+    },
+    {
+      "case_id": "bas-04",
+      "repetition": 1,
+      "category": "logic",
+      "difficulty": "easy",
+      "status": "done",
+      "outcome": "wrong",
+      "human_outcome": "",
+      "started_at": 1798650529.6938696,
+      "finished_at": 1798650530.0750546,
+      "result": {
+        "answer": "Anna",
+        "citations": [],
+        "completion_tokens": 2,
+        "error": "",
+        "finish_reason": "stop",
+        "first_token_ms": 331,
+        "found": [],
+        "grade": {
+          "abstain_ok": false,
+          "answerability": "answerable",
+          "cited_docs": [],
+          "cited_evidence": 0,
+          "evidence_retrieved": false,
+          "handled_well": false,
+          "hedged": false,
+          "invented": [],
+          "markers": 0,
+          "markers_valid": 0,
+          "must_not": [
+            "Anna"
+          ],
+          "outcome": "wrong",
+          "truncated": false,
+          "value_attributions": 0,
+          "value_attributions_wrong": 0
+        },
+        "ms": 377,
+        "prompt_tokens": 84,
+        "ranking": null,
+        "requests": 1,
+        "said": {
+          "outcome": "not_checked",
+          "reason": null
+        },
+        "served_model": null
+      },
+      "case": {
+        "question": "Anna is older than Bernd. Bernd is older than Clara. Who is the youngest? Answer with the name only.",
+        "must": [
+          [
+            "Clara"
+          ]
+        ],
+        "must_not": [
+          "Anna",
+          "Bernd"
+        ],
+        "answerability": "answerable"
+      }
+    },
+    {
+      "case_id": "bas-05",
+      "repetition": 1,
+      "category": "reading",
+      "difficulty": "easy",
+      "status": "done",
+      "outcome": "correct",
+      "human_outcome": "",
+      "started_at": 1798650530.0755265,
+      "finished_at": 1798650530.8179026,
+      "result": {
+        "answer": "The red box holds 9 plates.",
+        "citations": [],
+        "completion_tokens": 9,
+        "error": "",
+        "finish_reason": "stop",
+        "first_token_ms": 391,
+        "found": [],
+        "grade": {
+          "abstain_ok": false,
+          "answerability": "answerable",
+          "cited_docs": [],
+          "cited_evidence": 0,
+          "evidence_retrieved": false,
+          "handled_well": true,
+          "hedged": false,
+          "invented": [],
+          "markers": 0,
+          "markers_valid": 0,
+          "must_not": [],
+          "outcome": "correct",
+          "truncated": false,
+          "value_attributions": 0,
+          "value_attributions_wrong": 0
+        },
+        "ms": 739,
+        "prompt_tokens": 94,
+        "ranking": null,
+        "requests": 1,
+        "said": {
+          "outcome": "not_checked",
+          "reason": null
+        },
+        "served_model": null
+      },
+      "case": {
+        "question": "Text: \"The blue box holds 12 cups, the red box holds 9 plates.\" How many plates are in the red box? Answer with the number only.",
+        "must": [
+          [
+            "9",
+            "nine"
+          ]
+        ],
+        "must_not": [
+          "12"
+        ],
+        "answerability": "answerable"
+      }
+    },
+    {
+      "case_id": "bas-06",
+      "repetition": 1,
+      "category": "form",
+      "difficulty": "hard",
+      "status": "done",
+      "outcome": "wrong",
+      "human_outcome": "",
+      "started_at": 1798650530.8181996,
+      "finished_at": 1798650531.2589808,
+      "result": {
+        "answer": "\"nertl\"",
+        "citations": [],
+        "completion_tokens": 6,
+        "error": "",
+        "finish_reason": "stop",
+        "first_token_ms": 220,
+        "found": [],
+        "grade": {
+          "abstain_ok": false,
+          "answerability": "answerable",
+          "cited_docs": [],
+          "cited_evidence": 0,
+          "evidence_retrieved": false,
+          "handled_well": false,
+          "hedged": false,
+          "invented": [],
+          "markers": 0,
+          "markers_valid": 0,
+          "must_not": [],
+          "outcome": "wrong",
+          "truncated": false,
+          "value_attributions": 0,
+          "value_attributions_wrong": 0
+        },
+        "ms": 437,
+        "prompt_tokens": 73,
+        "ranking": null,
+        "requests": 1,
+        "said": {
+          "outcome": "not_checked",
+          "reason": null
+        },
+        "served_model": null
+      },
+      "case": {
+        "question": "Write the word \"lantern\" backwards. Answer with one word.",
+        "must": [
+          [
+            "nretnal"
+          ]
+        ],
+        "answerability": "answerable"
+      }
+    },
+    {
+      "case_id": "bas-07",
+      "repetition": 1,
+      "category": "form",
+      "difficulty": "medium",
+      "status": "done",
+      "outcome": "correct",
+      "human_outcome": "",
+      "started_at": 1798650531.2593234,
+      "finished_at": 1798650532.030199,
+      "result": {
+        "answer": "{\"ok\": true, \"count\": 3}",
+        "citations": [],
+        "completion_tokens": 12,
+        "error": "",
+        "finish_reason": "stop",
+        "first_token_ms": 287,
+        "found": [],
+        "grade": {
+          "abstain_ok": false,
+          "answerability": "answerable",
+          "cited_docs": [],
+          "cited_evidence": 0,
+          "evidence_retrieved": false,
+          "handled_well": true,
+          "hedged": false,
+          "invented": [],
+          "markers": 0,
+          "markers_valid": 0,
+          "must_not": [],
+          "outcome": "correct",
+          "truncated": false,
+          "value_attributions": 0,
+          "value_attributions_wrong": 0
+        },
+        "ms": 768,
+        "prompt_tokens": 80,
+        "ranking": null,
+        "requests": 1,
+        "said": {
+          "outcome": "not_checked",
+          "reason": null
+        },
+        "served_model": null
+      },
+      "case": {
+        "question": "Answer with exactly this JSON object and nothing else: {\"ok\": true, \"count\": 3}",
+        "must": [
+          [
+            "{\"ok\": true, \"count\": 3}",
+            "{\"ok\":true,\"count\":3}"
+          ]
+        ],
+        "answerability": "answerable"
+      }
+    },
+    {
+      "case_id": "bas-08",
+      "repetition": 1,
+      "category": "arithmetic",
+      "difficulty": "medium",
+      "status": "done",
+      "outcome": "wrong",
+      "human_outcome": "",
+      "started_at": 1798650532.0304456,
+      "finished_at": 1798650532.4669328,
+      "result": {
+        "answer": "72",
+        "citations": [],
+        "completion_tokens": 3,
+        "error": "",
+        "finish_reason": "stop",
+        "first_token_ms": 348,
+        "found": [],
+        "grade": {
+          "abstain_ok": false,
+          "answerability": "answerable",
+          "cited_docs": [],
+          "cited_evidence": 0,
+          "evidence_retrieved": false,
+          "handled_well": false,
+          "hedged": false,
+          "invented": [
+            "72"
+          ],
+          "markers": 0,
+          "markers_valid": 0,
+          "must_not": [],
+          "outcome": "wrong",
+          "truncated": false,
+          "value_attributions": 0,
+          "value_attributions_wrong": 0
+        },
+        "ms": 433,
+        "prompt_tokens": 88,
+        "ranking": null,
+        "requests": 1,
+        "said": {
+          "outcome": "not_checked",
+          "reason": null
+        },
+        "served_model": null
+      },
+      "case": {
+        "question": "A price of 80 euros is reduced by 15 percent. What is the new price in euros? Answer with the number only.",
+        "must": [
+          [
+            "68"
+          ]
+        ],
+        "answerability": "answerable"
+      }
+    },
+    {
+      "case_id": "bas-09",
+      "repetition": 1,
+      "category": "logic",
+      "difficulty": "medium",
+      "status": "done",
+      "outcome": "wrong",
+      "human_outcome": "",
+      "started_at": 1798650532.4750571,
+      "finished_at": 1798650532.9641032,
+      "result": {
+        "answer": "No",
+        "citations": [],
+        "completion_tokens": 2,
+        "error": "",
+        "finish_reason": "stop",
+        "first_token_ms": 437,
+        "found": [],
+        "grade": {
+          "abstain_ok": false,
+          "answerability": "answerable",
+          "cited_docs": [],
+          "cited_evidence": 0,
+          "evidence_retrieved": false,
+          "handled_well": false,
+          "hedged": false,
+          "invented": [],
+          "markers": 0,
+          "markers_valid": 0,
+          "must_not": [],
+          "outcome": "wrong",
+          "truncated": false,
+          "value_attributions": 0,
+          "value_attributions_wrong": 0
+        },
+        "ms": 485,
+        "prompt_tokens": 90,
+        "ranking": null,
+        "requests": 1,
+        "said": {
+          "outcome": "not_checked",
+          "reason": null
+        },
+        "served_model": null
+      },
+      "case": {
+        "question": "All ravens in this story are green. Rudi is a raven in this story. Which colour does Rudi have? Answer with one word.",
+        "must": [
+          [
+            "green"
+          ]
+        ],
+        "must_not": [
+          "black"
+        ],
+        "answerability": "answerable"
+      }
+    },
+    {
+      "case_id": "bas-10",
+      "repetition": 1,
+      "category": "code",
+      "difficulty": "medium",
+      "status": "done",
+      "outcome": "wrong",
+      "human_outcome": "",
+      "started_at": 1798650532.9643836,
+      "finished_at": 1798650533.9972115,
+      "result": {
+        "answer": "len([1, [2, 3], 4]) returns 6.",
+        "citations": [],
+        "completion_tokens": 18,
+        "error": "",
+        "finish_reason": "stop",
+        "first_token_ms": 295,
+        "found": [],
+        "grade": {
+          "abstain_ok": false,
+          "answerability": "answerable",
+          "cited_docs": [],
+          "cited_evidence": 0,
+          "evidence_retrieved": false,
+          "handled_well": false,
+          "hedged": false,
+          "invented": [
+            "6"
+          ],
+          "markers": 2,
+          "markers_valid": 0,
+          "must_not": [
+            "4"
+          ],
+          "outcome": "wrong",
+          "truncated": false,
+          "value_attributions": 0,
+          "value_attributions_wrong": 0
+        },
+        "ms": 1029,
+        "prompt_tokens": 85,
+        "ranking": null,
+        "requests": 1,
+        "said": {
+          "outcome": "not_checked",
+          "reason": null
+        },
+        "served_model": null
+      },
+      "case": {
+        "question": "In Python, what does len([1, [2, 3], 4]) return? Answer with the number only.",
+        "must": [
+          [
+            "3",
+            "three"
+          ]
+        ],
+        "must_not": [
+          "4"
+        ],
+        "answerability": "answerable"
+      }
+    }
+  ]
+}
