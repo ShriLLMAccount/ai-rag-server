@@ -605,7 +605,7 @@ Branch `claude/quirky-babbage-8603mm`, from RC8 commit `a2778e1`. The detailed l
 acceptance and history; more kinds of documents; web research with excerpts by hand or approved questions; reviews, specifications and tasks over several runs; Groq and Cloudflare as presets; routing and usage; an evaluation of the application and of
 models; first steps and a demonstration. Database schema 18.
 
-**Validation:** journeys A to T with a real application and a real browser, 29 fixed situations of the application, two small real models, upgrade and move drills from RC8, ten internal reviews with about 155 findings:
+**Validation:** journeys A to T with a real application and a real browser, 29 fixed situations of the application, two small real models, upgrade and move drills from RC8, twelve internal reviews with about 180 findings:
 [rc9/ACCEPTANCE_TEST_REPORT.md](rc9/ACCEPTANCE_TEST_REPORT.md), [rc9/EVALUATION_RESULTS.md](rc9/EVALUATION_RESULTS.md), [rc9/REVIEW_FINDINGS.md](rc9/REVIEW_FINDINGS.md).
 
 **Limits:** no key was used, no outside provider and no search service was asked, nothing ran on the computer of the owner or on a GPU: [rc9/KNOWN_LIMITATIONS.md](rc9/KNOWN_LIMITATIONS.md).

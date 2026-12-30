@@ -35,7 +35,7 @@ migrates it after its backup. Evidence and limits: `docs/rc9/`. **Not production
 - A command with a setting that does not exist was accepted, and the setting ignored.
 - A new answer deleted the old one.
 - Later passages of a long table did not have the names of its columns; DOCX lost headings and tables.
-- Eight internal reviews, and two more of the corrections themselves, found about 155 mistakes, some of them older than this version: among others, a private key in a file given along could be sent in part, two people saving the same file could lose a text, a folder was deleted
+- Eight internal reviews, and four more of the corrections themselves, found about 180 mistakes, some of them older than this version: among others, a private key in a file given along could be sent in part, two people saving the same file could lose a text, a folder was deleted
   without a copy, an older backup took back stricter rules, and one user could stop the server for all. Each with its test: `docs/rc9/REVIEW_FINDINGS.md`.
 - In a low window (a phone on its side, 200 % zoom) a conversation showed no message. The keyboard focus survives lists that are drawn again.
 - The check of statements against sources took some wrong statements for confirmed and some right ones for wrong; the corrections are in `docs/rc9/EVALUATION_RESULTS.md`.
