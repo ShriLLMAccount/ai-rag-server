@@ -143,23 +143,29 @@ def carry_over(present: Path, coming: Path) -> list[str]:
             same = "account, model, started_at"
             # A cost that nobody has looked at yet is the reason why a provider with "only free" stands still, however old it is.
             matters = "(started_at > ? OR acknowledged_at IS NULL AND free_only = 1 AND cost_kind IN ('reported', 'unknown'))"
-            found = old.execute(f"SELECT {', '.join(use or ['id'])}, cost_kind != 'unknown', {same}, cost_kind = 'refused' FROM provider_requests WHERE {matters}", (since,)).fetchall()  # noqa: S608 - names of columns
-            rows = [r[:-1] for r in found if not r[-1]]
+            found = old.execute(f"SELECT {same}, state, cost_kind FROM provider_requests WHERE {matters}", (since,)).fetchall()  # noqa: S608 - names of columns
             if not there:
-                if rows:
-                    out.append(f"the backup is from a version without a record of costs: the {len(rows)} request(s) to cloud providers of the last two months count in no budget any more")
+                if rows := sum(r[4] != "refused" for r in found):
+                    out.append(f"the backup is from a version without a record of costs: the {rows} request(s) to cloud providers of the last two months count in no budget any more")
             else:
                 # What was on its way at the time of the backup has ended since, a cost that was unknown may have been learned, and the present record knows it.
-                there_as = {tuple(r[:3]): r[3:] for r in new.execute(f"SELECT {same}, state, cost_kind FROM provider_requests")}  # noqa: S608
-                on_its_way = {k for k, (state, _) in there_as.items() if state == "in_flight"}
-                unknown = {k for k, (_, kind) in there_as.items() if kind == "unknown"}
-                missing = [r for r in rows if (k := tuple(r[-3:])) not in there_as or k in on_its_way or (k in unknown and r[-4])]
-                refused = [r[:-1] for r in found if r[-1] and tuple(r[-4:-1]) in on_its_way | unknown]
-                new.executemany("DELETE FROM provider_requests WHERE account = ? AND model = ? AND started_at = ? AND (state = 'in_flight' OR cost_kind = 'unknown')",
-                                [r[-3:] for r in [*missing, *refused]])
-                new.executemany(f"INSERT INTO provider_requests({', '.join(use)}) VALUES ({', '.join('?' * len(use))})", [r[:-4] for r in [*missing, *refused]])  # noqa: S608
+                there_as: dict[tuple[Any, ...], set[tuple[str, str]]] = {}
+                for r in new.execute(f"SELECT {same}, state, cost_kind FROM provider_requests"):  # noqa: S608
+                    there_as.setdefault(tuple(r[:3]), set()).add((r[3], r[4]))
+                missing, newer = 0, {}
+                for *k, state, kind in found:
+                    was = there_as.get(tuple(k), set())
+                    learned = state != "in_flight" and kind != "unknown" and any(x == "unknown" for _, x in was)
+                    if learned or any(x == "in_flight" for x, _ in was) or (not was and kind != "refused"):
+                        newer[tuple(k)] = True
+                        missing += kind != "refused"
+                this = "account = ? AND model = ? AND started_at = ?"
+                for k in newer:  # all rows of such a request as they are now, so that none is lost and none is there twice
+                    new.execute(f"DELETE FROM provider_requests WHERE {this}", k)  # noqa: S608
+                    new.executemany(f"INSERT INTO provider_requests({', '.join(use)}) VALUES ({', '.join('?' * len(use))})",  # noqa: S608
+                                    old.execute(f"SELECT {', '.join(use)} FROM provider_requests WHERE {this}", k).fetchall())  # noqa: S608
                 if missing:
-                    out.append(f"{len(missing)} request(s) to cloud providers since the backup still count in the budgets")
+                    out.append(f"{missing} request(s) to cloud providers since the backup still count in the budgets")
         new.execute("COMMIT")
     except (sqlite3.Error, ValueError) as exc:  # the present data may be damaged; that is why one restores
         log.warning("nothing was carried over from the present data: %s", exc)

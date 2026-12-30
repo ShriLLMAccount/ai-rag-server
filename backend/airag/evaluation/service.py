@@ -105,7 +105,10 @@ def code_in(text: str, given: str = "") -> str:
     """The content of the file in an answer: the last code block that defines what the file that was ``given`` defines (the old version may be quoted before it,
     an example of its use may follow); without such a block the longest one; or everything if there is none and it looks like code."""
     if blocks := _BLOCK.findall(text):
-        blocks = [b for b in blocks if b.split() != given.split()] or blocks  # the old file, quoted before the new one that gives something another name
+        # The old file, quoted before a new one that gives something another name. (A new indentation is a new file.)
+        old = [x.rstrip() for x in given.strip("\n").splitlines()]
+        blocks = [b for b in blocks if [x.rstrip() for x in b.strip("\n").splitlines()] != old] or blocks
+
         def defined(code: str) -> int:
             return len(names & {a or b for a, b in _DEFINES.findall(code)})
         names = {a or b for a, b in _DEFINES.findall(given)}

@@ -31,7 +31,8 @@ installation and backup in [../rc7/KNOWN_LIMITATIONS.md](../rc7/KNOWN_LIMITATION
    exchanged roles ("A calls B" for "B calls A"), a condition that is left out ("unless", "if"), MB for Mb, or 1.500 read as one and a half. Nor does it notice a thing from the question that is put in the place of what the source speaks of, if the
    rest of the sentence matches: a small real model answered "The restaurant at the quay stops when the wind is stronger than 17 metres per second". For questions that ask for a name this is refused now; in general it cannot be told from another word for
    the same thing. The usual words for "not" of German, French, Spanish, Italian, Portuguese, Dutch, Polish, Russian and the
-   Scandinavian languages are known; other denials in these languages, and all other languages, are not.
+   Scandinavian languages are known; other denials in these languages, and all other languages, are not. "sans", "sin" and "sem" are also names and abbreviations ("Open Sans", "SEM images"): if only the source or only the answer has such a word, the answer
+   is withheld outside of plain English, even if it is right.
 
 ## Development
 

@@ -1,7 +1,7 @@
 // What the last look at the corrections found in the page: a key pressed twice, a question that is asked while one is away, text that goes into another field.
 const { walk } = require('./walk.cjs');
 const { PROJECT } = process.env;
-walk([/ERR_FAILED/, /No connection to AIRAG/, /HTTP 409 POST .*\/messages$/, /status of 409/, /HTTP 50[24] POST .*\/messages$/, /status of 50[24]/], async (w) => {
+walk([/ERR_FAILED/, /No connection to AIRAG/, /HTTP 409 POST .*\/messages$/, /status of 409/, /HTTP 50[24] (POST|GET) .*\/conversations\/c_[fijk]/, /status of 50[24]/], async (w) => {
   const { page, step, must, api, BASE } = w;
   page.on('dialog', (d) => d.accept());
   const field = '.composer textarea', stop = '.composer button.danger';
@@ -75,6 +75,28 @@ walk([/ERR_FAILED/, /No connection to AIRAG/, /HTTP 409 POST .*\/messages$/, /st
     await page.waitForSelector('.messages .warn-box:has-text("It is in the field below")');
     await page.unroute('**/api/conversations/c_i/messages');
     must(await page.inputValue(field) === 'nobody hears this' && (await messages('c_i')).length === 0, 'the text is there, and the server has nothing');
+  });
+  await step('a question that is sent while the server starts again behind a proxy is not lost', async () => {
+    await show('c_j');
+    await page.route(/\/api\/conversations\/c_j(\/messages)?$/, (r) => r.fulfill({ status: 502, contentType: 'text/html', body: '<html>Bad Gateway</html>' }));
+    await send('sent during a restart');
+    await page.waitForSelector('.messages [role=status]:has-text("No connection to AIRAG")');
+    await page.unrouteAll({ behavior: 'wait' });
+    await page.waitForFunction(() => document.querySelector('.composer textarea').value === 'sent during a restart', null, { timeout: 20000 });
+    must(!(await page.innerText('.messages')).includes('<html') && (await page.innerText('.messages .warn-box')).includes('HTTP 502'), `the reason is said in words: ${await page.innerText('.messages')}`);
+    must((await messages('c_j')).length === 0, 'the server has nothing');
+  });
+  await step('whoever stops a question after the proxy gave up is not told that it was not taken', async () => {
+    await show('c_k');
+    await page.route('**/api/conversations/c_k/messages', async (r) => { r.fetch().catch(() => {}); await new Promise((f) => setTimeout(f, 500)); await r.fulfill({ status: 504, contentType: 'text/html', body: '<html>Gateway Time-out</html>' }); });
+    await send('search slowly, then stop');
+    await page.waitForSelector('.messages [role=status]:has-text("Your question has arrived")');
+    await page.click(stop);
+    await page.waitForFunction(() => document.querySelector('.composer textarea').value === 'search slowly, then stop');
+    must(await page.locator('.messages .warn-box').count() === 0, 'no complaint about what the person wanted');
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+    await page.waitForTimeout(3000);
+    must((await messages('c_k')).length === 0, 'nothing was stored');
   });
   await step('a slow look at one conversation does not keep a question from another one', async () => {
     await show('c_g');

@@ -50,21 +50,41 @@ def contains(hay: str, needle: str) -> bool:
     return re.search(left + re.escape(n) + right, hay) is not None
 
 
-# "€ 9", "€9", "EUR 9". Between two numbers the sign belongs to the one that it touches ("2024 €9"), else to the first one if the second counts something
-# ("9 € 2 children free"), else to the second one ("since 2024 € 9"). Lines are read one by one: "adults: 9 €", and on the next line "2. children: 4 €".
-_COUNTS = r"(?![\w.,]*\d)(?!\s+(?!(?:per|for|each|and|or|an?|in|on|if|to|from|until|with|plus|extra|only|now|is|was)\b)[a-z])"
-_MONEY = re.compile(rf"(?<!\d)(?:€(?=\d)|(?<!\d )(?:€|\beur))\s*(\d+(?:[.,]\d+)*)|(?<=\d )(?:€|\beur) (\d+(?:[.,]\d+)*){_COUNTS}")
+_SIGN = re.compile(r"€|\beur(?=\b|\d)")
+_LEFT, _RIGHT = re.compile(r"(\d+(?:[.,]\d+)*)(\s*)$"), re.compile(r"(\s*)(\d+(?:[.,]\d+)*)")
+_SINCE = re.compile(r"(?:\b(?:19|20)\d\d|(?:\b(?:from|to|until|aged?|over|under|above|below|up to)|\d ?-) ?\d+)$")  # "since 2024", "from 15", "6-14": no amount
+_YEAR = re.compile(r"\s*(?:19|20)\d\d\b")
+# "2 children", "6 to 14", "10%", "2. children"
+_COUNTS = re.compile(r"\s*\d++(?:[.,]\d+)*+(?:[\w:)]| ?%|\. [a-z]| ?(?:-|to) ?\d|\s+(?!(?:per|for|each|and(?! (?:over|under|older|younger|up)\b)|or|an?|in|on|if|to|from|until|with|plus|extra|only|now|is|was)\b)[a-z])")
+_WRAPPED = re.compile(r"(?<!\d)(?<!\d )(€|\bEUR)[ \t]*\n\s*(?=\d)", re.IGNORECASE)
 _EURO = re.compile(r"\s*(?:€|\beur(?:os?)?\b)")
 _DENIED = r"(?<!\bnot )(?<!n't )(?<!\bno )(?<!\bnever )"
 
 
 def _euros(s: str) -> str:
-    return _EURO.sub(" euro", _MONEY.sub(lambda m: f"{m[1] or m[2]} euro", s))
+    """Every amount of a line as "9 euro". Between two numbers ("9 € 2 children", "since 2024 € 9") the sign belongs to the one that it touches; else as at the
+    other signs of the line; else what is a year or an age is no amount, nor what counts something; else it belongs to the number behind it."""
+    if not _SIGN.search(s):
+        return _EURO.sub(" euro", s)
+    signs = []
+    for m in _SIGN.finditer(s):
+        left, right = _LEFT.search(s, max(0, m.start() - 24), m.start()), _RIGHT.match(s, m.end())
+        touches = (bool(left and not left[2]), bool(right and not right[1]))
+        signs.append((m, right, "before" if left and (not right or touches == (True, False)) else "behind" if right and (not left or touches == (False, True)) else ""))
+    usual = {where for _, _, where in signs if where}
+    out, at = "", 0
+    for m, right, where in signs:
+        if not where and right:
+            where = min(usual) if len(usual) == 1 else "before" if _YEAR.match(s, m.end()) else "behind" if _SINCE.search(s[max(0, m.start() - 40):m.start()].rstrip()) else "before" if _COUNTS.match(s, m.end()) else "behind"
+        end = right.end() if right and where == "behind" else m.end()
+        out += s[at:m.start()] + (f"{right[2]} euro" if right and where == "behind" else " euro")
+        at = end
+    return _EURO.sub(" euro", out + s[at:])
 
 
 def _read(text: str) -> str:
     """An answer as ``finds`` reads it: like ``norm``, but amounts of money line by line."""
-    return " ".join(x for line in text.splitlines() if (x := _euros(norm(line))))
+    return " ".join(x for line in _WRAPPED.sub(r"\1 ", text).splitlines() if (x := _euros(norm(line))))
 
 
 def finds(hay: str, needle: str, *, claimed: bool = False) -> bool:

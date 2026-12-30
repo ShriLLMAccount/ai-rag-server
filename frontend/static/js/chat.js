@@ -686,7 +686,8 @@ export class ChatPanel {
     let note = null;
     for (let wait = 1000; ; wait = Math.min(wait * 2, 15_000)) {
       try { this.lost = false; await this.open(id); return; } catch (e) {
-        if (e instanceof ApiError || this.gone) { if (!this.gone) errorToast(e); return; }
+        // 502 and up: a proxy whose server is away, for example while it starts again. That is no answer either.
+        if ((e instanceof ApiError && e.status < 502) || this.gone) { if (!this.gone) errorToast(e); return; }
         this.lost = true;
         this.setBusy(false);
         if (!note && this.list) { note = h("div", { class: "msg warn-box small", role: "status" }, "No connection to AIRAG. An answer that was begun goes on being written there; this page shows it as soon as the connection is back."); this.list.append(note); this.scroll(); }
@@ -698,6 +699,7 @@ export class ChatPanel {
 
   async cancel() {
     const id = this.streamingId;
+    this.refused = null; // whoever stops it knows why there is no answer
     try {
       if (id) await post(`/api/messages/${id}/cancel`);
       else if (this.requestId && this.conv) await post(`/api/conversations/${this.conv.id}/withdraw`, { request_id: this.requestId }); // it has no answer yet that could be stopped

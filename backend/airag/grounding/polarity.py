@@ -8,6 +8,7 @@ Two reversals cancel each other: "Files over 10 MB are rejected" and "Files up t
 from __future__ import annotations
 
 import re
+import unicodedata
 
 from .binding import Slot, beaten, segments, tokens
 from .quantities import quantities, same
@@ -89,6 +90,43 @@ def _denied(text: str) -> bool:
     return (len(NEGATION.findall(t)) + len(_DENIES.findall(t))) % 2 == 1
 
 
+# "sans", "sin" and "sem" mean "without", and also "the sans font", "a sin", "SEM images" (in every language), "Café Sans Souci". Which of these it is cannot
+# be told from the words around it: three attempts have each confirmed the opposite of some source. So nothing is guessed here. The two texts are compared
+# for the word itself, and if only one of them has it, the statement is not confirmed, unless both are plainly English.
+_WITHOUT = r"\b(?:sans(?![- ]serif)(?! doute)|sin(?! embargo| duda)|sem(?! dúvida))\b(?! ?[(²^])"
+_THING = r"[\s\"“«]+(?:(?:le|la|les|un|une|des|de|du|el|los|las|una|o|a|os|as|um|uma)\s+|[ld]['’])*(\w{2,})"
+_SANS, _SANS_THING = (re.compile(x, re.IGNORECASE) for x in (_WITHOUT, _WITHOUT + _THING))
+_AVEC_THING = re.compile(r"(?<![\w.@])(?:avec|con|com)\b" + _THING, re.IGNORECASE)
+_SMALL_ENGLISH = re.compile(r"\b(?:the|is|are|was|were|of|and|with|this|that|be|by|from|has|have|does|do|not|must|can|will|for|to|it)\b", re.IGNORECASE)
+_SMALL_OTHER = re.compile(r"\b(?:le|la|les|des|est|un|une|dans|du|et|pour|avec|sont|doit|peut|au|aux|ce|cette|il|elle|qui|que|sur|el|los|las|es|una|para|del|se|debe|puede|está|con"
+                          r"|por|su|sus|al|lo|fue|más|o|os|um|uma|da|dos|das|deve|pode|com|é|que|não|ao|na|nos|pelo|foi|são|seu|sua)\b", re.IGNORECASE)
+
+
+def _things(rx: re.Pattern[str], text: str) -> set[str]:
+    """What is there, or is not: the word behind "avec" or "sans", without accents, which capitals often leave out."""
+    plain = (unicodedata.normalize("NFKD", w.lower()) for w in rx.findall(text))
+    return {"".join(c for c in w if not unicodedata.combining(c)).rstrip("s") for w in plain}
+
+
+def _with_and_without(said: str, other: str) -> set[str]:
+    """ "avec batterie" and "sans batterie", in either order."""
+    with_, without = ((_things(rx, said), _things(rx, other)) for rx in (_AVEC_THING, _SANS_THING))
+    return ((with_[0] & without[1]) - with_[1]) | ((without[0] & with_[1]) - without[1])
+
+
+def against(said: str, other: str) -> bool | None:
+    """Does one of two clauses about the same thing deny what the other one says? ``None``: that cannot be told."""
+    differ = _denied(said) != _denied(other)
+    one, two = len(_SANS.findall(said)), len(_SANS.findall(other))
+    if not one and not two:
+        return differ
+    if _with_and_without(said, other):
+        return not differ
+    if one == two or (_SMALL_ENGLISH.search(f"{said} {other}") and not _SMALL_OTHER.search(f"{said} {other}")):
+        return differ
+    return None
+
+
 def _opposites(said: str, other: str) -> list[str]:
     said, other = (_AT_NUMBER.sub(" ", _plain(_CROSSES.sub(" ", x))) for x in (said, other))
     out = []
@@ -145,7 +183,7 @@ def cell_disagrees(claim: str, header: str, cell: str) -> bool:
 
 def reversals(said: str, other: str) -> int:
     """In how many ways two clauses about the same thing say the opposite of each other; an even number is agreement."""
-    return (_denied(said) != _denied(other)) + len(_opposites(said, other))
+    return (against(said, other) is not False) + len(_opposites(said, other))
 
 
 def _other_limit(claim: str, source: str) -> str:
@@ -169,6 +207,8 @@ def contradiction(claim: str, source: str) -> str:
     if mixed := _excepted(claim, source) or _mixed_up(claim, source):
         return mixed
     claim, source = (_NEITHER.sub(lambda m: f"not{m.group(1)}, not", x) for x in (claim, source))
+    if (what := _with_and_without(claim, source)) and not _denied(claim) and not _denied(source):
+        return f"with or without “{min(what)}”: the passage says otherwise"
     parts = _parts(source)
     for a, b in clauses(claim):
         said = claim[a:b]
@@ -181,7 +221,10 @@ def contradiction(claim: str, source: str) -> str:
         # "covers the hull but not the batteries": the clause about the batteries counts, too.
         related = [x for u, x in parts if len(t & u) == top or (t & u) - known]
         here = limit if re.search(r"\d", said) else ""
-        denied = 2 * top >= len(t) and all(_denied(x) != _denied(said) for x in related)
+        ways = [against(said, x) for x in related] if 2 * top >= len(t) else [False]
+        if None in ways and False not in ways:
+            return "only one of the two says “sans”, “sin” or “sem”"
+        denied = all(ways)
         opposite = [_opposites(said, x) for x in best]
         reasons = [here] if here else []
         if denied:

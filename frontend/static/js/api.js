@@ -4,7 +4,8 @@ let csrfToken = "";
 export function setCsrf(token) { csrfToken = token || ""; }
 
 function describe(status, detail) {
-  if (typeof detail === "string" && detail) return detail;
+  // A proxy answers with a page of its own: its code says as much, and in one line.
+  if (typeof detail === "string" && detail) return /^\s*</.test(detail) ? `Request failed (HTTP ${status})` : detail;
   // FastAPI validation errors: [{loc: ["body", "field"], msg: "..."}]
   if (Array.isArray(detail)) {
     return detail.slice(0, 3).map((d) => {

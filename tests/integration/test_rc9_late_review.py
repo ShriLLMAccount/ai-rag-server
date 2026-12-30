@@ -25,7 +25,6 @@ import pytest
 from airag.evaluation import command, datasets
 from airag.evaluation.service import Evaluations, code_in
 from airag.grounding.answer import ground
-from airag.grounding.text import english_not
 from airag.ops import restored
 from airag.providers.base import ProviderError
 from airag.workspace.patches import PatchError, parse_unified_diff
@@ -54,6 +53,12 @@ def test_a_part_that_is_shown_again_to_explain_it_is_not_the_file() -> None:
     assert code_in(f"```python\n{whole}```\nWhat changed:\n```python\ndef f(x):\n```", "def f(x):\n    return x\n") == whole
 
 
+def test_a_line_that_only_moves_makes_another_file() -> None:
+    old = "def total(xs):\n    s = 0\n    for x in xs:\n        s += x\n        return s\n"
+    new = old.replace("        return s", "    return s")
+    assert code_in(f"```python\n{new}```\nExample:\n```python\nfrom total import total\nprint(total([1, 2, 3]))\n```\n", old) == new
+
+
 def test_the_old_file_that_is_quoted_first_is_not_the_answer_when_names_change() -> None:
     old, new = "SEP = ','\n\ndef old_name(x):\n    return x.split(SEP)\n", "def new_name(x):\n    return x.split(',')\n"
     assert code_in(f"The old file:\n```python\n{old}```\nNow:\n```python\n{new}```\n", old) == new
@@ -62,7 +67,8 @@ def test_the_old_file_that_is_quoted_first_is_not_the_answer_when_names_change()
 
 # ---- amounts of money ------------------------------------------------------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("answer", ["1. Adults: 9 €\n2. Children from 6 to 14: 4 €", "Adults 9 € [1]\n2 children are free.", "Adult ticket: 9 EUR\n14 and under: 4 EUR", "Adults: €9\n2 children: €8",
-                                    "Since 2024 €9.", "Since 2024 € 9.", "Since 2024 EUR 9 per adult.", "Adults aged 15-64 € 9, children € 4.", "Adults from 15 € 9 [1]"])
+                                    "Since 2024 €9.", "Since 2024 € 9.", "Since 2024 EUR 9 per adult.", "Adults aged 15-64 € 9, children € 4.", "Adults from 15 € 9 [1]", "Since 2024 € 9 were due.",
+                                    "From age 15 € 9 | from age 6 € 4", "Adults: 9 EUR 14 or under: 4 EUR", "Adults 9 € 6 to 14 years 4 €", "Adults 9 € 10% off online", "An adult pays €\n9 a day.", "It rose from 9 € 2023 to 11 € 2024"])
 def test_the_sign_of_an_amount_does_not_take_the_number_of_the_next_line(answer: str) -> None:
     assert judged("obs-04", answer)["outcome"] == "correct"
 
@@ -132,11 +138,20 @@ async def test_a_cost_that_was_learned_after_the_backup_is_not_unknown_again(ctx
     shutil.copy(old, now)
     ctx.db.execute("UPDATE provider_requests SET cost_kind = 'reported', cost_usd = 0.25 WHERE model = 'learned'")
     ctx.db.execute("UPDATE provider_requests SET cost_kind = 'refused' WHERE model = 'refused'")
+    for other, kind in ((now, "unknown"), (old, "unknown")):  # two requests in the same moment: one of them was learned
+        with sqlite3.connect(other) as db:
+            db.executemany(SQL, [("twice", "settled", kind, None, t - 60, t)] * 2)
+            if other is old:
+                db.execute("UPDATE provider_requests SET cost_kind = 'reported', cost_usd = 1 WHERE id = (SELECT max(id) FROM provider_requests)")
+            else:
+                db.execute(SQL, ("ended there", "settled", "unknown", None, t - 40, t))
+    ctx.db.execute(SQL, ("ended there", "in_flight", "reserved", None, t - 40, t + 100))
     restored.carry_over(old, now)
     db = sqlite3.connect(now)
-    there = [tuple(r) for r in db.execute("SELECT model, cost_kind, cost_usd FROM provider_requests WHERE model != 'm' ORDER BY model")]
+    there = [tuple(r) for r in db.execute("SELECT model, cost_kind, cost_usd FROM provider_requests WHERE model != 'm' ORDER BY model, cost_kind")]
     db.close()
-    assert there == [("learned", "reported", 0.25), ("refused", "refused", None), ("still unknown", "unknown", None)]  # each once: nothing is counted twice
+    assert there == [("ended there", "unknown", None), ("learned", "reported", 0.25), ("refused", "refused", None), ("still unknown", "unknown", None),
+                     ("twice", "reported", 1.0), ("twice", "unknown", None)]  # each as often as it was asked
 
 
 # ---- evaluations that are stopped --------------------------------------------------------------------------------------------------------------------------------
@@ -213,9 +228,34 @@ def test_to_call_somebody_is_not_to_ask_for_a_name() -> None:
     assert ground("strict", "Is the plumber called when the pump stops?", json.dumps({"quote": "", "answer": answer}), cite)[1]["outcome"] == "answered"
 
 
-@pytest.mark.parametrize("text", ["O serviço funciona sem rede.", "El servicio funciona sin red.", "Le service fonctionne sans réseau."])
-def test_without_in_another_language_is_still_counted(text: str) -> None:
-    assert " not " in english_not(text)
+CONFIRMED = [("Sin embargo, el servicio funciona con red.", "El servicio funciona con red."), ("O serviço, sem dúvida, funciona com rede.", "O serviço funciona com rede."),
+             ("L'appareil est livré SANS batterie.", "L'appareil est livré sans batterie."),
+             ("La souris Sans Fil coûte 20 euros.", "La souris sans fil coûte 20 euros."), ("The café menu uses sans-serif fonts.", "The menu uses sans-serif fonts."),
+             ("The El Niño model computes sin(x) for 12 months.", "The model computes sin(x) for 12 months."), ("As imagens SEM da peça mostram 3 defeitos.", "As imagens SEM mostram 3 defeitos."),
+             ("The SEM images show cracks in the alloy.", "The images show cracks in the alloy."), ("The page is set in Open Sans, by a team in La Paz.", "The page is set in Open Sans.")]
+REFUSED = [("O serviço funciona sem rede.", "O serviço funciona com rede."), ("El servicio funciona sin red.", "El servicio funciona con red."), ("Le service fonctionne sans réseau.", "Le service fonctionne avec réseau."),
+           ("Le Forfait Sans Engagement coûte 10 euros par mois.", "Le forfait avec engagement coûte 10 euros par mois."), ("El menú Sin Gluten cuesta 12 euros.", "El menú con gluten cuesta 12 euros."),
+           ("PRODUIT SANS GLUTEN", "Produit avec gluten."), ("Livraison sans batterie.", "Livraison avec une batterie."), ("L'appareil est livré avec batterie.", "L'appareil est livré sans batterie."),
+           ('The contract is titled "Contrat sans engagement".', 'The contract is titled "Contrat avec engagement".'), ("Le menu est servi sans réglisse.", "LE MENU EST SERVI AVEC REGLISSE."),
+           ("The résumé template uses sans-serif fonts of 11 points.", "The résumé template does not use fonts of 11 points."), ("The El Niño model computes sin(x) for 12 months.", "The model does not compute values for 12 months."),
+           ("As imagens SEM da peça mostram defeitos.", "As imagens da peça não mostram defeitos."), ("El SIN del contribuyente está en la tarjeta.", "El número del contribuyente no está en la tarjeta.")]
+
+
+@pytest.mark.parametrize(("source", "answer", "outcome"), [(*x, "answered") for x in CONFIRMED] + [(*x, "abstained") for x in REFUSED])
+def test_without_in_another_language_is_compared_and_never_guessed(source: str, answer: str, outcome: str) -> None:
+    cite = [{"n": 1, "path": "lab.md", "text": f"# Info\n\n{source}\n", "start_line": 1, "end_line": 3, "heading": "", "outdated": ""}]
+    assert ground("strict", "Is that so?", json.dumps({"quote": "", "answer": answer}), cite)[1]["outcome"] == outcome
+
+
+@pytest.mark.parametrize(("question", "source", "answer"), [
+    ("What are the names of the ingredients?", "The bread contains flour, water, salt and yeast.", "The bread has the ingredients flour, water, salt and yeast."),
+    ("What are the names of the colours?", "The paint is sold in red, blue and green.", "The paint is sold in the colours red, blue and green."),
+    ("What is the name of the cheese?", "The dairy makes gouda and sells it on Fridays.", "The dairy makes a cheese called gouda and sells it on Fridays."),
+    ("Which characters are allowed in the names of branches?", "Letters, digits and dashes are allowed.", "For branches, letters, digits and dashes are allowed."),
+    ("What's the customer called about?", "The client gets a phone call about late payments.", "The customer gets a phone call about late payments.")])
+def test_a_word_that_only_says_what_the_names_belong_to_is_no_invention(question: str, source: str, answer: str) -> None:
+    cite = [{"n": 1, "path": "lab.md", "text": f"# Info\n\n{source}\n", "start_line": 1, "end_line": 3, "heading": "", "outdated": ""}]
+    assert ground("strict", question, json.dumps({"quote": "", "answer": answer}), cite)[1]["outcome"] == "answered"
 
 
 # ---- files -------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -242,6 +282,14 @@ def test_a_line_end_that_was_copied_with_a_name_does_no_harm(app_ctx: Any, name:
     pid = project(client, {"x.txt": "one"})
     assert text(client, pid, name) == "one"
     assert client.post(f"/api/projects/{pid}/files/delete", json={"path": name}).status_code == 200 and paths(client, pid) == []
+
+
+def test_of_two_names_the_one_with_the_blank_is_found_with_a_line_end_too(app_ctx: Any) -> None:
+    client, ctx = app_ctx
+    login(client)
+    pid = project(client, {"x.txt": "one"})
+    Path(ctx.workspace.root(pid), "x.txt ").write_text("two")
+    assert text(client, pid, "x.txt \n") == "two" and text(client, pid, "x.txt\n") == "one"
 
 
 @pytest.mark.parametrize(("diff", "expected"), [

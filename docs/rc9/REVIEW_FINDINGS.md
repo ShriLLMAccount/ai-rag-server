@@ -237,7 +237,7 @@ One more context looked at these corrections (`ddb537d..e330e5e`). It reproduced
 
 | | Severity | What was wrong | State |
 |---|---|---|---|
-| L25 | high | Strict mode confirmed the opposite of a French, Spanish or Portuguese source ("livré avec batterie" against "livré SANS batterie") if the word for "without" was in capitals, or if an English name such as "proof of concept" stood in the sentence: the correction of L2 looked for one English word only | corrected: the words of both languages are counted |
+| L25 | high | Strict mode confirmed the opposite of a French, Spanish or Portuguese source ("livré avec batterie" against "livré SANS batterie") if the word for "without" was in capitals, or if an English name such as "proof of concept" stood in the sentence: the correction of L2 looked for one English word only | corrected twice, see L35 |
 | L26 | medium | In *Documents*, "Stop" lost the keyboard focus every second while an index was made, because the text of its card changes | corrected: rows and cards are known by their name, not by their first words |
 | L27 | medium | A proxy that answered 502 to 524 during the search put the question back into the field while the server went on with it: sent again, it was asked twice (the other half of L4) | corrected: the page asks the server, as after a lost connection |
 | L28 | medium | A restore dropped a cost that was unknown at the time of the backup and was learned afterwards, and with it the stop of a provider for which only free requests are allowed (the other half of L7) | corrected |
@@ -248,5 +248,20 @@ One more context looked at these corrections (`ddb537d..e330e5e`). It reproduced
 | L33 | low | "What is the name of the restaurant?": a restaurant that no source mentions was noticed only as the first word of the answer; "Is the plumber called when …?" was taken for a question for a name | corrected. "What are the names of the lorries?" stays without an answer if the sources only say "trucks" |
 | L34 | low | If a model quoted the old file first and gave a function another name, the old file was graded | corrected. No task of the present sets asks for that |
 
-Tests: 23 new cases in `test_rc9_late_review.py` (22 fail without the corrections, one holds what was right) and four steps in `late_walk.cjs` (three fail without them). The 48 stored answers of the real models get the same grades with `rules/4`,
-and the check of documents gives the same verdict for all 2,599 stored statements.
+A last context looked at the corrections of L25 to L34 (`e330e5e..de94918`), with 246 sentences, 2,200 answers and 381 differences of its own. It found eight more; L41 and L42 are older:
+
+| | Severity | What was wrong | State |
+|---|---|---|---|
+| L35 | high | To count the words of both languages (L25) was wrong as well: "Le Forfait Sans Engagement" or "The résumé template uses sans-serif fonts" now confirmed their opposite, as did short headings such as "PRODUIT SANS GLUTEN" before | corrected in another way: which language it is, is **not guessed any more**. The two texts are compared for "sans", "sin" and "sem"; if only one has the word, the statement is not confirmed. Of 130 opposites in that collection the first version confirmed 31, the second 47, this one none |
+| L36 | medium | "The bread has the ingredients flour, water and salt" was withheld for "What are the names of the ingredients?" (correction of L33) | corrected |
+| L37 | medium | A model that corrected only the indentation of a file got the example after it graded (correction of L34) | corrected |
+| L38 | low | "Adults 9 € 6 to 14 years 4 €" and similar lines were read as 6 euros, and "Since 2024 € 9 were due" still as 2024 (correction of L29) | corrected: the other signs of a line, years and ages decide |
+| L39 | low | Of "x.txt" and "x.txt ", the wrong one was taken if a line end followed the name (correction of L31) | corrected |
+| L40 | low | Of two requests in the same moment, one with an unknown cost could be lost at a restore; from a backup that is newer than the present data, a finished request counted as under way again (correction of L28) | corrected |
+| L41 | medium | A question sent while the server starts again behind a proxy stood nowhere any more, and the page did not look again (older; the other half of L27) | corrected: 502 and up are treated as a lost connection |
+| L42 | low | The error page of a proxy was shown as text, also to a person who had pressed "Stop" (older) | corrected |
+
+**Tests for L25 to L42:** 57 new cases in `test_rc9_late_review.py` and six steps in `late_walk.cjs`. 28 of the cases fail on `e330e5e`, 26 on `de94918`; the others hold what was right in one of them. The 48 stored answers of the real models get the same
+grades with `rules/4`, and the check of documents gives the same verdict for all 2,599 stored statements.
+
+**What this says:** the check of statements and the grading by rules are patterns for language, and every correction of a pattern has had a gap so far. Independent reviews should look there first, with sentences of their own.

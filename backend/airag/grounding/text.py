@@ -26,8 +26,8 @@ non cannot anymore together altogether roughly approximately currently normally 
 according answer based context document documents information mentioned question source sources states stated provided
 """.split())
 NEGATION = re.compile(r"\b(?:not|no|never|none|neither|nor|without|cannot|\w+n[’']t|nobody|nothing)\b", re.IGNORECASE)
-# "Not" in other languages. First what takes two words to say it once ("ne … pas"), then single words that mean nothing else in English, then
-# words that do ("sans", "sin"), which count only where the text looks like that language.
+# "Not" in other languages. First what takes two words to say it once ("ne … pas"), then single words that mean nothing else in English. For
+# "sans", "sin" and "sem", which do, see ``polarity.against``.
 _NOT_TWICE = re.compile(
     r"\b(?:ne\s+|n[’'])(?:\w+[\s’'-]+){0,4}?(?:pas|jamais|plus|rien|personne|aucune?|guère)\b"
     r"|\bnon\s+(?:\w+\s+){0,3}?(?:mai|nessun\w*|niente|nulla|più)\b|\b(?:nunca|jamás|ningun[oa]?|ningún|nadie|nada|tampoco)\s+no\b"
@@ -37,36 +37,13 @@ _NOT_ELSEWHERE = re.compile(
     r"\b(?:nicht|nichts|kein(?:e[mnrs]?|erlei)?|nie|niemals|niemand(?:e[mn])?|nirgend\w*|ohne|weder|jamais|aucune?|senza|nunca|jamás|ningún|ninguna?|nadie|tampoco"
     r"|não|nenhum\w*|ninguém|niet|geen|nooit|zonder|nergens|niemand|inte|ingen|aldrig|ikke|aldri|uden|uten|bez|nigdy|żaden|не|нет|нельзя|никогда|никто|без"
     r")\b|\bnon\b(?!-)", re.IGNORECASE)
-# "sans", "sin" and "sem" are words or abbreviations of English too ("it is a sin", "the sans font", "The SEM images do not …"), and a sentence of another
-# language can hold English names ("proof of concept", "Sign in with Google"). So the words of both languages are counted, without those that both have.
-_ENGLISH = re.compile(r"\b(?:the|is|are|was|were|of|and|with|not|this|that|be|by|from|have|has|does|should|must|can|will|when|which|without|to|for|in|at|it|its|if|but|they|we|you|your)\b", re.IGNORECASE)
-_ENGLISH_BEFORE = re.compile(r"\b(?:the|an?|no|of|is|was|this|that|his|her|our|their|my|your|its|every|each|any|mortal|deadly|original)\W*$", re.IGNORECASE)
-_NOT_THERE = {word: (re.compile(rf"\b(?:{few})\b|{more}", re.IGNORECASE), re.compile(rf"\b{word}\b", re.IGNORECASE)) for word, few, more in (
-    ("sans", "le|la|les|des|est|un|une|dans|du|et|pour|avec|sont|doit|peut|peuvent|au|aux|ce|cette|il|elle|qui|que|sur|ses|être", r"\b(?:qu|[ldnscj])['’]|[éèêçùâîôûœ]"),
-    ("sin", "el|la|los|las|es|un|una|para|del|se|debe|puede|está|con|que|por|su|sus|al|lo|fue|más", r"[áéíóúñ¿¡]"),
-    ("sem", "o|os|um|uma|para|da|dos|das|deve|pode|está|com|é|que|não|ao|na|nos|pelo|se|foi|são|seu|sua", r"[ãõáâçéêíóôú]"))}
 
 
 def english_not(text: str) -> str:
     """The usual words for "not" of other languages as "not", so that they are counted."""
-    if text.isascii() and not _NOT_ELSEWHERE.search(text) and not re.search(r"\b(?:sans|sin|sem|ne|n')", text, re.IGNORECASE):
+    if text.isascii() and not _NOT_ELSEWHERE.search(text) and not re.search(r"\bn(?:e\b|')", text, re.IGNORECASE):
         return text
-    before, english = text, len({w.lower() for w in _ENGLISH.findall(text)})
-    text = _NOT_ELSEWHERE.sub(" not ", _NOT_TWICE.sub(" not ", text))
-    for language, word in _NOT_THERE.values():
-        if not word.search(before) or not (own := len({w.lower() for w in language.findall(before)})):
-            continue
-
-        def replaced(m: re.Match[str], own: int = own) -> str:
-            around = m.string[max(0, m.start() - 40):m.start()]  # only the word before it is looked at
-            if m[0].isupper():  # an abbreviation, or a word that somebody wants to be seen: only where the sentence clearly is of that language
-                return " not " if own > max(english, 1) else m[0]
-            if m[0][0].isupper() and re.search(r"\w[ \t]*$", around):  # "Open Sans", "Comic Sans"
-                return m[0]
-            return m[0] if _ENGLISH_BEFORE.search(around) and own <= english else " not "
-
-        text = word.sub(replaced, text)
-    return text
+    return _NOT_ELSEWHERE.sub(" not ", _NOT_TWICE.sub(" not ", text))
 
 
 _ONES = {w: i for i, w in enumerate(
