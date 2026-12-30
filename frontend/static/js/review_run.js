@@ -50,8 +50,9 @@ export async function viewRun(body, runId) {
     if (ended) return;
     const mark = JSON.stringify([run.status, run.error, run.steps.map((s) => [s.status, s.attempts]), run.joined.map((f) => [f.id, f.status, f.note])]);
     if (mark !== seen) { seen = mark; draw(run); }
-    if (ACTIVE.includes(run.status)) timer = setTimeout(() => load().catch(errorToast), 2500);
+    if (ACTIVE.includes(run.status)) timer = setTimeout(look, 2500);
   };
+  const look = () => load().catch((e) => { console.warn(e); if (!ended) timer = setTimeout(look, 8000); }); // one look that failed must not be the last one
   const act = (fn) => async () => { try { await fn(); await load(); } catch (e) { errorToast(e); } };
 
   const cancel = act(async () => {

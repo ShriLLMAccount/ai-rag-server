@@ -23,7 +23,7 @@ export async function mount(view) {
   const remember = () => sessionStorage.setItem("tasks.filter", JSON.stringify({ group, project: project.value, kind: kind.value }));
 
   const act = (a) => async (e) => {
-    if (a.ask && !(await confirmDialog(a.label, a.ask, a.label, a.danger))) return;
+    if (a.ask && !(await confirmDialog(`${a.label}?`, a.ask, a.label, a.danger))) return;
     e.target.disabled = true;
     // Updating an index answers only when it is finished, so the list is asked for at the same time.
     const sent = api(a.method, a.url, a.body === null ? undefined : a.body);

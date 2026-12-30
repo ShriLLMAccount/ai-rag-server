@@ -1,27 +1,27 @@
 /* ai-rag-server UI. No external fonts or assets; follows the light/dark preference of the system unless a theme was chosen. */
 :root {
-  --bg: #f6f7f9; --panel: #ffffff; --panel-2: #eef0f4; --text: #1d2330; --muted: #5b6478; --border: #d6dae1;
-  --accent: #2f5bd3; --accent-text: #ffffff; --ok: #1f7a43; --warn: #a15c00; --warn-text: #8a4e00; --error: #b42318; --info: #1d5fa8;
+  --bg: #f6f7f9; --panel: #ffffff; --panel-2: #eef0f4; --text: #1d2330; --muted: #5b6478; --border: #d6dae1; --field: #7b8393;
+  --accent: #2f5bd3; --accent-text: #ffffff; --ok: #1f7a43; --warn: #a15c00; --warn-text: #8a4e00; --error: #b42318; --error-text: #ffffff; --info: #1d5fa8;
   --code-bg: #f1f3f7; --add: #e6f4ea; --del: #fde8e7; --hunk: #e8eefc;
-  --tok-kw: #8a2bb3; --tok-str: #1f7a43; --tok-com: #7a8494; --tok-num: #b35a00; --tok-fn: #1d5fa8;
+  --tok-kw: #8a2bb3; --tok-str: #1f7a43; --tok-com: #5f6b7d; --tok-num: #a04f00; --tok-fn: #1d5fa8;
   --radius: 6px; --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
   color-scheme: light dark;
 }
 /* The dark colours stand twice: for a system that prefers them, and for a person who chose them. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #14171c; --panel: #1b1f26; --panel-2: #232833; --text: #e3e7ee; --muted: #98a2b3; --border: #343b48;
-    --accent: #6d8ff0; --accent-text: #0d1117; --ok: #5cc28a; --warn: #e0a045; --warn-text: #e0a045; --error: #f07167; --info: #7fb0ec;
+    --bg: #14171c; --panel: #1b1f26; --panel-2: #232833; --text: #e3e7ee; --muted: #98a2b3; --border: #343b48; --field: #6f7a8d;
+    --accent: #6d8ff0; --accent-text: #0d1117; --ok: #5cc28a; --warn: #e0a045; --warn-text: #e0a045; --error: #f07167; --error-text: #0d1117; --info: #7fb0ec;
     --code-bg: #161a21; --add: #183424; --del: #3b1d1d; --hunk: #1d2840;
-    --tok-kw: #d39cf2; --tok-str: #8fd19e; --tok-com: #7f8896; --tok-num: #f0b072; --tok-fn: #8cb8f2;
+    --tok-kw: #d39cf2; --tok-str: #8fd19e; --tok-com: #929cab; --tok-num: #f0b072; --tok-fn: #8cb8f2;
     color-scheme: dark;
   }
 }
 :root[data-theme="dark"] {
-  --bg: #14171c; --panel: #1b1f26; --panel-2: #232833; --text: #e3e7ee; --muted: #98a2b3; --border: #343b48;
-  --accent: #6d8ff0; --accent-text: #0d1117; --ok: #5cc28a; --warn: #e0a045; --warn-text: #e0a045; --error: #f07167; --info: #7fb0ec;
+  --bg: #14171c; --panel: #1b1f26; --panel-2: #232833; --text: #e3e7ee; --muted: #98a2b3; --border: #343b48; --field: #6f7a8d;
+  --accent: #6d8ff0; --accent-text: #0d1117; --ok: #5cc28a; --warn: #e0a045; --warn-text: #e0a045; --error: #f07167; --error-text: #0d1117; --info: #7fb0ec;
   --code-bg: #161a21; --add: #183424; --del: #3b1d1d; --hunk: #1d2840;
-  --tok-kw: #d39cf2; --tok-str: #8fd19e; --tok-com: #7f8896; --tok-num: #f0b072; --tok-fn: #8cb8f2;
+  --tok-kw: #d39cf2; --tok-str: #8fd19e; --tok-com: #929cab; --tok-num: #f0b072; --tok-fn: #8cb8f2;
   color-scheme: dark;
 }
 :root[data-theme="light"] { color-scheme: light; }
@@ -41,15 +41,20 @@ button:hover:not(:disabled, [aria-disabled="true"]) { border-color: var(--accent
 button:disabled, button[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
 button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
 button.danger { color: var(--error); }
-button.primary.danger, .modal-actions button.danger { background: var(--error); border-color: var(--error); color: #fff; }
+button.primary.danger, .modal-actions button.danger { background: var(--error); border-color: var(--error); color: var(--error-text); }
 button.link { background: none; border: none; color: var(--accent); padding: 2px 4px; }
 button.link.danger { color: var(--error); }
 button.block { width: 100%; }
 a.button { display: inline-block; background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--radius); padding: 5px 10px; color: inherit; text-decoration: none; }
 a.button:hover { border-color: var(--accent); }
-button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, .node:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-input, select, textarea { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 5px 8px; min-width: 0; }
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, .node:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.node:focus-visible { outline-offset: -2px; }
+input, select, textarea { background: var(--panel); border: 1px solid var(--field); border-radius: var(--radius); padding: 5px 8px; min-width: 0; }
 textarea { width: 100%; resize: vertical; }
+::placeholder { color: var(--muted); opacity: 1; }
+input[type=checkbox], input[type=radio] { flex: none; }
+[aria-invalid="true"] { border-color: var(--error); outline: 1px solid var(--error); }
+[tabindex="-1"]:focus { outline: none; } .node[tabindex="-1"]:focus-visible { outline: 2px solid var(--accent); }
 label { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; font-weight: 500; }
 label > input, label > select, label > textarea { font-weight: 400; }
 label.inline { flex-direction: row; align-items: center; gap: 6px; margin: 4px 12px 4px 0; display: inline-flex; font-weight: 400; }
@@ -129,7 +134,8 @@ input[type=file] { max-width: 100%; }
 .conv-list { list-style: none; padding: 0; margin: 0; overflow: auto; flex: 1; }
 .conv-list li { padding: 6px 8px; border-radius: var(--radius); cursor: pointer; }
 .conv-list li:hover, .conv-list li.active { background: var(--panel-2); }
-.conv-title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.conv-title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 18px; margin: 0 0 8px; }
+.conv-title button { border: 0; padding: 0; margin: 0; background: none; font: inherit; max-width: 100%; overflow: hidden; text-overflow: ellipsis; } .conv-title button:hover { text-decoration: underline; }
 .chat-main, .chat { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .chat-header { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--border); background: var(--panel); }
 .chat-header select { max-width: 200px; } .chat-header .fold, .chat-header .back { display: none; } .chat-header details.info-box { margin: 0; padding: 4px 10px; }
@@ -194,6 +200,8 @@ input[type=file] { max-width: 100%; }
 .editor-stack .highlight-layer, .editor-stack textarea.editor { position: absolute; inset: 0; margin: 0; padding: 8px 10px; font: 13px/1.5 var(--mono); white-space: pre; overflow: auto; tab-size: 4; border: 0; border-radius: 0; }
 .highlight-layer { pointer-events: none; color: var(--text); overflow: hidden !important; }
 textarea.editor { background: transparent; color: transparent; caret-color: var(--text); resize: none; outline: none; }
+/* The text field covers the coloured text and has no frame of its own. */
+.editor-grid:focus-within { outline: 2px solid var(--accent); outline-offset: -2px; }
 textarea.editor::selection { background: color-mix(in srgb, var(--accent) 35%, transparent); color: transparent; }
 .side-panel { background: var(--panel); display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .tabs { display: flex; flex-wrap: wrap; gap: 2px; border-bottom: 1px solid var(--border); padding: 4px 6px 0; flex: none; }
@@ -283,8 +291,8 @@ textarea.editor::selection { background: color-mix(in srgb, var(--accent) 35%, t
   .side-panel { grid-column: 1 / -1; border-left: none; border-top: 1px solid var(--border); max-height: 55vh; }
   .sidebar { width: 210px; }
 }
-@media (max-width: 680px) {
-  .two { grid-template-columns: 1fr; } .timeline li { grid-template-columns: 1fr; gap: 0; }
+/* Narrow, or low: a phone held upright or sideways, or a page enlarged to 200 %. */
+@media (max-width: 680px), (max-height: 560px) {
   /* One page that scrolls: a phone has no room for a list, settings, messages and the text field that scroll by themselves. */
   .layout.open .sidebar { display: none; } .layout.open .chat-header .back { display: block; flex-basis: 100%; } .plan-step .row { flex-wrap: wrap; } .plan-step .row input[aria-label^="Title"] { flex: 1 1 80%; }
   .layout { display: block; overflow: auto; } .sidebar { width: auto; max-height: 30vh; border-right: none; border-bottom: 1px solid var(--border); }
@@ -295,6 +303,11 @@ textarea.editor::selection { background: color-mix(in srgb, var(--accent) 35%, t
   .chat-header select { max-width: none; width: 100%; } .chat-header .row.wrap > button { justify-self: start; }
   .code-layout { grid-template-columns: minmax(0, 1fr); } .explorer { max-height: 30vh; } .code-layout > .explorer, .code-layout > .explorer.sized:not(.collapsed), .code-layout > .explorer.collapsed { width: auto; }
   .code-area { display: block; overflow: auto; } .code-layout { display: block; } .editor-bar { flex-wrap: wrap; } .editor-wrap .editor-grid { height: 50vh; flex: none; } .code-layout > .side-panel { max-height: none; min-height: 70vh; }
+}
+@media (max-height: 560px) { .explorer { max-height: none; } .tree { flex: none; min-height: 90px; max-height: 45vh; } }
+@media (max-height: 560px) and (min-width: 681px) { #topbar { padding: 2px 10px; } .composer textarea { min-height: 38px; height: 38px; } .chat-header .row.wrap { grid-template-columns: repeat(4, 1fr); } }
+@media (max-width: 680px) {
+  .two { grid-template-columns: 1fr; } .timeline li { grid-template-columns: 1fr; gap: 0; }
   /* Two rows: who and where at the top, the parts of the application below, to be moved sideways. */
   #topbar { flex-wrap: wrap; gap: 4px 10px; padding: 6px 10px 0; } #nav { order: 1; flex: 1 0 100%; overflow-x: auto; scrollbar-width: none; } #nav a { white-space: nowrap; }
   #toasts { left: 14px; }

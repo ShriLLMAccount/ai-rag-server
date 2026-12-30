@@ -79,7 +79,7 @@ const SECRET = 'ghp_' + 'aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3zA5'; // synthetic, ha
     await box.fill(text);
     await page.mouse.click(5, 5);
     await page.waitForSelector('.modal >> text=Discard your text?');
-    await page.click('.modal >> nth=1 >> button:has-text("Close")');
+    await page.click('.modal >> nth=1 >> button:has-text("Go back")');
     is('text', await page.inputValue('.modal textarea'), text);
     await page.click('.modal button:has-text("Use my version")');
     await page.waitForSelector('.badge:has-text("your version")');

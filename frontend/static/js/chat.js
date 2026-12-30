@@ -7,7 +7,7 @@ import { along, fileChip, isImage, sendFiles } from "./files.js";
 import { renderMarkdown } from "./markdown.js";
 import { destination, modelIds, nextStep, providerBadge } from "./providers.js";
 import { openResearch } from "./research.js";
-import { CLASSIFICATIONS, badge, clear, confirmDialog, drawing, errorToast, fmtTime, h, menu, modal, prompt, select, statusBadge, toast } from "./ui.js";
+import { CLASSIFICATIONS, announce, badge, clear, confirmDialog, copyText, drawing, errorToast, fmtTime, h, menu, modal, prompt, select, statusBadge, toast } from "./ui.js";
 
 function providerOptions(classification) {
   return state.providers.filter((p) => p.enabled).map((p) => {
@@ -87,6 +87,7 @@ export class ChatPanel {
   }
 
   render() {
+    const place = this.list && this.list.isConnected && !this.atEnd() ? [this.list.scrollTop, (this.root.closest(".layout") || {}).scrollTop] : null; // somebody reads further up
     const focus = this.root.contains(document.activeElement) ? document.activeElement.getAttribute("aria-label") : null;
     const same = this.conv && this.drawn === this.conv.id;
     if (this.drawn && this.input) this.keep();
@@ -116,7 +117,7 @@ export class ChatPanel {
       const t = await prompt("Rename conversation", "Title", c.title);
       if (t) await this.update({ title: t });
     };
-    const title = h("h2", { class: "conv-title", title: "Click to rename", tabindex: 0, onclick: rename, onkeydown: (e) => { if (e.key === "Enter") rename(); } }, c.title);
+    const title = h(this.compact ? "h2" : "h1", { class: "conv-title" }, h("button", { title: "Rename", onclick: rename }, c.title));
     const project = c.project_id && state.projects.find((p) => p.id === c.project_id);
     const more = menu("⋯", [
       { label: c.pinned_at ? "Unpin" : "Pin to the top of the list", run: () => this.update({ pinned: !c.pinned_at }) },
@@ -161,7 +162,8 @@ export class ChatPanel {
     if (prov && prov.kind === "simulated") {
       header.append(h("p", { class: "info-box" }, "Simulated provider: responses are generated offline and are not real model output."));
     }
-    this.list = h("div", { class: "messages", role: "log", "aria-live": "polite" });
+    // Not read out by itself: an answer comes in hundreds of pieces. It is said once, when it is complete (see runStream).
+    this.list = h("div", { class: "messages", role: "log", "aria-live": "off", "aria-label": "Messages" });
     for (const m of c.messages) this.list.append(this.messageEl(m));
     this.sources = h("aside", { class: "sources", hidden: true });
     const last = c.messages.at(-1), no = this.refused && this.refused.id === c.id ? this.refused : null;
@@ -212,7 +214,7 @@ export class ChatPanel {
     if (old) this.edit(old, this.changing.text, this.changing.files); else this.changing = null;
     this.keep();
     if (this.lost) this.setBusy(false);
-    this.scroll();
+    if (same && place) { this.list.scrollTop = place[0]; if (place[1]) this.root.closest(".layout").scrollTop = place[1]; } else this.scroll();
   }
 
   /** What is typed now, for the next drawing and for a reload. */
@@ -222,6 +224,12 @@ export class ChatPanel {
       sending: this.unsent && this.unsent.id === this.drawn ? this.unsent : null, edit: this.changing };
     this.drafts.set(this.drawn, draft);
     keepDraft(this.drawn, draft);
+  }
+
+  /** Is the end of the conversation in sight? Only then the page follows an answer that is being written. */
+  atEnd() {
+    const near = (e) => !e || e.scrollHeight - e.scrollTop - e.clientHeight < 60;
+    return near(this.list) && near(this.root.closest(".layout"));
   }
 
   scroll() {
@@ -245,7 +253,7 @@ export class ChatPanel {
       h("span", { class: "muted small" }, fmtTime(m.created_at)));
     const stored = !String(m.id).startsWith("pending");
     const actions = h("div", { class: "msg-actions" },
-      h("button", { class: "link", onclick: () => navigator.clipboard.writeText(m.content || "").then(() => toast("Copied")) }, "Copy"));
+      h("button", { class: "link", onclick: () => copyText(m.content || "") }, "Copy"));
     if (m.role === "assistant") {
       if ((m.citations || []).length || (m.grounding && m.grounding.mode !== "general")) actions.append(h("button", { class: "link", onclick: () => showSources(null) }, `Sources (${(m.citations || []).length})`));
       if (["interrupted", "error", "cancelled", "complete"].includes(m.status) && this.conv.messages.findLast((x) => x.role === "assistant") === m) {
@@ -514,7 +522,10 @@ export class ChatPanel {
 
   setBusy(busy) {
     if (this.sendBtn) { this.sendBtn.hidden = busy; this.sendBtn.disabled = !!this.lost; }
-    if (this.cancelBtn) this.cancelBtn.hidden = !busy;
+    if (this.cancelBtn) {
+      if (!busy && document.activeElement === this.cancelBtn) this.input.focus({ preventScroll: true });
+      this.cancelBtn.hidden = !busy;
+    }
   }
 
   async send() {
@@ -576,8 +587,9 @@ export class ChatPanel {
     let raf = 0;
     const rerender = () => {
       raf = 0;
+      const follow = this.atEnd();
       clear(node._body).append(renderMarkdown(assistant.content, { onCitation: (n) => this.showSources(assistant, n) }));
-      this.scroll();
+      if (follow) this.scroll();
     };
     try {
       await stream(method, path, body && { ...body, request_id: this.requestId }, (ev) => {
@@ -620,7 +632,11 @@ export class ChatPanel {
       this.setBusy(false);
       if (raf) cancelAnimationFrame(raf);
       await refreshProviders(); // what has just been seen of the provider is shown above the conversation
-      if (this.conv && this.wanted === wanted) await this.reopen(this.conv.id); // otherwise another conversation was chosen
+      if (this.conv && this.wanted === wanted) { // otherwise another conversation was chosen
+        await this.reopen(this.conv.id);
+        const said = this.list && [...this.list.querySelectorAll(".msg.assistant .msg-body")].at(-1);
+        if (taken && said) announce(`Answer${assistant.status === "complete" ? "" : ", not complete"}: ${said.textContent}`);
+      }
       this.root.dispatchEvent(new CustomEvent("conversations-changed", { bubbles: true }));
     }
     return taken;
@@ -664,7 +680,7 @@ export async function mount(view) {
   await Promise.all([refreshProviders(), refreshProjects()]);
   if (!current()) return;
   const projSel = select([{ value: "", label: "All conversations" }, { value: "none", label: "No project" },
-    ...state.projects.map((p) => ({ value: p.id, label: `Project: ${p.name}` }))], sessionStorage.getItem("chat.project") || "");
+    ...state.projects.map((p) => ({ value: p.id, label: `Project: ${p.name}` }))], sessionStorage.getItem("chat.project") || "", { "aria-label": "Conversations of" });
   const search = h("input", { type: "search", placeholder: "Search titles and messages…", "aria-label": "Search conversations" });
   const list = h("ul", { class: "conv-list" });
   const main = h("section", { class: "chat-main" });
@@ -721,7 +737,11 @@ export async function mount(view) {
 export async function onRoute(hash) {
   if (!panel) return false;
   const id = hash.split("/")[2] || null;
-  if ((panel.conv && panel.conv.id) !== id) await panel.open(id).catch(errorToast);
+  if ((panel.conv && panel.conv.id) !== id) {
+    await panel.open(id).catch(errorToast);
+    // Whoever opened a conversation wants to read or to write; on a touch screen the keyboard would cover it.
+    if (panel && panel.input && id && !window.matchMedia("(pointer: coarse)").matches) panel.input.focus({ preventScroll: true });
+  }
   if (reloadList) await reloadList();
   return true;
 }

@@ -6,7 +6,8 @@ import { fileDiffs } from "./diff.js";
 import { modelPicker } from "./models.js";
 import { allShown, completionBox, levelBadge, requirementsTable, testsToApprove } from "./requirements.js";
 import { commandText } from "./routing.js";
-import { badge, clear, confirmDialog, drawing, errorToast, fill, fmtTime, h, modal, select, toast } from "./ui.js";
+import { badge, clear, complaint, confirmDialog, drawing, errorToast, fill, fmtTime, h, kept, modal, select, toast } from "./ui.js";
+import { tabKeys } from "./focus.js";
 
 const STATES = {
   CREATED: "Created", ANALYZING: "Reading the project", PLANNING: "Planning", AWAITING_PLAN_APPROVAL: "Plan ready for you", READY: "Next step",
@@ -163,7 +164,9 @@ export async function newRunForm(box, { projectId = "", onCreated, files = [] })
   const key = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
   const submit = async (e) => {
     e.preventDefault();
-    if (!proj.value) { toast("Choose a project.", "warn"); return; }
+    if (!proj.value) { wrong.say("Choose a project.", proj); return; }
+    if (!request.value.trim() && !spec.value.trim() && !part) { wrong.say("Say what should be done: describe the task, or import a specification.", request); return; }
+    wrong.clear();
     btn.disabled = true;
     try {
       const run = await post(`/api/projects/${proj.value}/agent/runs`, {
@@ -174,9 +177,9 @@ export async function newRunForm(box, { projectId = "", onCreated, files = [] })
       });
       draft = null;
       onCreated(run);
-    } catch (ex) { errorToast(ex); } finally { btn.disabled = false; }
+    } catch (ex) { wrong.say(ex.message); } finally { btn.disabled = false; }
   };
-  const btn = h("button", { class: "primary", type: "submit" }, "Start");
+  const btn = h("button", { class: "primary", type: "submit" }, "Start"), wrong = complaint();
   box.append(h("form", { class: "form", onsubmit: submit, oninput: remember, onchange: remember },
     config.enabled ? null : h("p", { class: "warn-box" }, "Coding agents are switched off on this server (agent.enabled)."),
     h("p", { class: "muted" }, "The agent works in a copy of the project. You see the plan, every change and every command before it is used; your files change only when you apply the result."),
@@ -197,7 +200,7 @@ export async function newRunForm(box, { projectId = "", onCreated, files = [] })
     h("details", {}, h("summary", {}, "Limits and format"), h("p", { class: "muted small" }, "A run stops safely when a limit is reached. You can raise it and continue."), limits.el,
       h("label", {}, "Format of the changes", format), h("label", {}, "Ask a model for a plan", plan), h("label", {}, "Write tests from the task before the change", fromTask),
       h("label", { class: "inline" }, addTests, "Without such tests: add a step that writes tests after the change")),
-    h("div", { class: "row" }, btn)));
+    wrong.el, h("div", { class: "row" }, btn)));
 }
 
 // ---- one run ------------------------------------------------------------------------------------------------------------
@@ -212,8 +215,8 @@ export class RunPanel {
     this.now = h("div", { "aria-live": "polite" });
     this.decision = h("div");
     this.side = h("div");
-    this.tabsEl = h("div", { class: "tabs", role: "tablist" });
-    this.detail = h("div", { class: "tab-page" });
+    this.tabsEl = tabKeys(h("div", { class: "tabs", role: "tablist", "aria-label": "Details" }));
+    this.detail = h("div", { class: "tab-page", role: "tabpanel", "aria-label": "Details" });
     root.append(h("div", { class: `run-panel ${compact ? "compact" : ""}` }, this.head, h("div", { class: "run-layout" },
       h("div", {}, this.now, this.decision, this.tabsEl, this.detail), this.side)));
   }
@@ -371,9 +374,15 @@ export class RunPanel {
     else if (r.group === "finished") box.append(this.finishedCard());
   }
 
+  /** A text beside this decision. It stays while somebody looks at another page, and belongs to no other decision. */
+  remark(name, attrs) {
+    const a = this.run.approval;
+    return kept(`agent|${this.id}|${a ? a.id : `${this.run.state} ${this.run.updated_at}`}|${name}`, area("", attrs));
+  }
+
   /** "Not like this" with a reason, the same for a plan, a change and the result. */
   refuse(kind, label, extra = () => ({})) {
-    const note = area("", { rows: 2, "aria-label": REJECTABLE[kind], placeholder: REJECTABLE[kind] });
+    const note = this.remark("refuse", { rows: 2, "aria-label": REJECTABLE[kind], placeholder: REJECTABLE[kind] });
     return h("details", {}, h("summary", {}, label), note, h("div", { class: "row" }, h("button", { onclick: () => {
       if (!note.value.trim()) { toast("Describe it in a sentence, so that the next attempt can be better.", "warn"); note.focus(); return; }
       this.decide("reject", { note: note.value, ...extra() });
@@ -415,7 +424,7 @@ export class RunPanel {
     const assumptions = r.notes.filter((n) => n.kind === "assumption");
     const [command, commandHint] = commandInput(a, "Test command");
     const baseline = h("input", { type: "checkbox", disabled: !a.data.can_execute });
-    const note = area("", { rows: 2, "aria-label": "Remark", placeholder: "Remark for the model (optional)" });
+    const note = this.remark("note", { rows: 2, "aria-label": "Remark", placeholder: "Remark for the model (optional)" });
     if (r.kind === "review") {
       return h("section", { class: "card decision" }, h("h3", {}, "Start this review?"), h("p", {}, p.understanding),
         h("div", { class: "row" }, h("button", { class: "primary", onclick: () => this.decide("approve", { command: "" }) }, "Start the review")), h("p", { class: "muted small" }, "To review other files, cancel this run and name them in a new one."));
@@ -471,7 +480,7 @@ export class RunPanel {
     const seen = h("input", { type: "checkbox" });
     const asked = () => this.run.approval.needs_confirmation || [];
     const [command, commandHint] = commandInput(a, "Test command");
-    const note = area("", { rows: 2, "aria-label": "Remark", placeholder: "Remark for the next steps (optional)" });
+    const note = this.remark("note", { rows: 2, "aria-label": "Remark", placeholder: "Remark for the next steps (optional)" });
     const accept = (run) => {
       const all = [...boxes].every(([, b]) => b.checked);
       if (asked().length && !seen.checked) { toast("Confirm that you have seen the warnings.", "warn"); return; }
@@ -497,7 +506,7 @@ export class RunPanel {
     if (a.data.aside) { // a yes or no question of the application about tests that nobody can confirm
       const fixed = (a.data.corrected || []).length;
       const all = fixed === a.data.warnings.length;
-      const why = area("", { rows: 2, "aria-label": "Why these tests are right", placeholder: "If you keep them: why are they right? (optional, helps the correction)" });
+      const why = this.remark("why", { rows: 2, "aria-label": "Why these tests are right", placeholder: "If you keep them: why are they right? (optional, helps the correction)" });
       return h("section", { class: "card decision" }, h("h3", {}, all ? "Correct these tests?" : fixed ? "Correct or leave out these tests?" : "Leave these tests out?"), h("p", {}, a.data.summary),
         h("ul", { class: "warnings" }, ...a.data.warnings.map((w) => h("li", { class: "serious" }, w.text))), fileDiffs(a.patch.files, { open: !this.compact }),
         this.lastTest("The last test run"),
@@ -596,8 +605,8 @@ export class RunPanel {
     const r = this.run;
     const code = r.reason_code;
     const question = [...r.notes].reverse().find((n) => n.kind === "question" && !n.answer && n.status === "open");
-    const answer = area("", { rows: 2, "aria-label": "Answer" });
-    const hint = area("", { rows: 2, "aria-label": "Hint", placeholder: "Hint for the model (optional)" });
+    const answer = this.remark("answer", { rows: 2, "aria-label": "Answer" });
+    const hint = this.remark("hint", { rows: 2, "aria-label": "Hint", placeholder: "Hint for the model (optional)" });
     const limits = limitsEditor(r.budget, r.usage);
     const roles = rolesEditor(r.classification, r.options.roles);
     const withStep = r.can_leave_step;
@@ -648,7 +657,7 @@ export class RunPanel {
   // -- details ----------------------------------------------------------------------------------------------------------
   drawTabs() {
     const tabs = [...(this.run.requirements.length ? [["requirements", "Requirements"]] : []), ["changes", "Changes"], ["tests", "Tests"], ["timeline", "History"], ["requests", "Requests"], ["task", "Task"]];
-    fill(this.tabsEl, tabs.map(([k, label]) => h("button", { role: "tab", class: this.tab === k ? "active" : "", "aria-selected": String(this.tab === k), onclick: () => { this.tab = k; this.drawTabs(); } }, label)));
+    fill(this.tabsEl, tabs.map(([k, label]) => h("button", { role: "tab", class: this.tab === k ? "active" : "", tabindex: this.tab === k ? 0 : -1, "aria-selected": String(this.tab === k), onclick: () => { this.tab = k; this.drawTabs(); } }, label)));
     const el = h("div"); // of this drawing alone: an answer that arrives after another tab was chosen has no place to appear
     fill(this.detail, el);
     this[`tab_${this.tab}`](el).catch(errorToast);

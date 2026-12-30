@@ -1,4 +1,7 @@
 // Small DOM helpers. All text is inserted with textContent unless explicitly rendered by markdown.js.
+import { ConnectionError } from "./api.js";
+import { comeBack, describe } from "./focus.js";
+
 export function h(tag, attrs = {}, ...children) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
@@ -45,18 +48,71 @@ export function errorToast(e) {
   toast(e && e.message ? e.message : String(e), "error", 8000);
 }
 
+/** What a screen reader says once, without anything being shown: for example an answer that is complete. */
+export function announce(text) {
+  const el = document.getElementById("said");
+  el.textContent = "";
+  setTimeout(() => { el.textContent = text.length > 3000 ? `${text.slice(0, 3000)} …` : text; }, 100);
+}
+
+/** Something could not be loaded: say so where it would stand, with a way to try again. It must not look as if there were nothing. Without a
+ * connection it is tried again by itself. */
+export function failed(el, e, again, what = "This page") {
+  console.error(e);
+  let timer = 0;
+  const go = () => { clearTimeout(timer); window.removeEventListener("online", go); if (box.isConnected) again(); };
+  const box = h("div", { class: "warn-box failed", role: "alert" }, h("p", {}, `${what} could not be loaded. ${e && e.message ? e.message : e}`), h("button", { onclick: go }, "Try again"));
+  fill(el, box);
+  if (e instanceof ConnectionError) { timer = setTimeout(go, 5000); window.addEventListener("online", go); }
+}
+
+/** What is wrong with a form stands under the field that is meant, which gets the focus, or else beside the button, until the form is sent again. */
+export function complaint() {
+  const home = h("div"), box = h("div", { class: "complaint", role: "alert", id: `c${Math.random().toString(36).slice(2)}` });
+  let marked = null;
+  const say = (message, field = null) => {
+    if (marked) { marked.removeAttribute("aria-invalid"); marked.removeAttribute("aria-describedby"); marked = null; }
+    fill(box, message ? h("p", { class: "warn-box error" }, message) : null);
+    if (!message) return;
+    if (field) (field.closest("label") || field).after(box); else home.append(box);
+    if (field) { marked = field; field.setAttribute("aria-invalid", "true"); field.setAttribute("aria-describedby", box.id); field.focus(); }
+    else box.scrollIntoView({ block: "nearest" });
+  };
+  home.append(box);
+  return { el: home, say, clear: () => say("") };
+}
+
+const typed = new Map();
+/** A field whose text is still there when somebody comes back to the page, until it was sent or the page is loaded anew. */
+export function kept(key, el) {
+  if (typed.has(key)) el.value = typed.get(key);
+  el.addEventListener("input", () => typed.set(key, el.value));
+  return el;
+}
+/** Sent, or another person signs in: everything whose key begins like this is gone. */
+export function drop(prefix = "") { for (const k of [...typed.keys()]) if (k.startsWith(prefix)) typed.delete(k); }
+
+/** Copy text. A browser allows that only on a safe address; over plain http the text is shown, chosen, for the person to copy. */
+export async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); toast("Copied"); return true; } catch { /* no safe address, or not allowed */ }
+  const area = h("textarea", { rows: 10, readonly: true, class: "mono", "aria-label": "Text to copy", value: text });
+  setTimeout(() => { area.focus(); area.select(); });
+  await modal("Copy this text", h("div", {}, h("p", { class: "muted small" }, "The browser does not let this page copy, because its address is not a safe one (https or this computer). The text is chosen: press Ctrl+C, or ⌘C on a Mac."), area));
+  return false;
+}
+
 /** ``actions``: buttons with a label. One with ``run`` does something first; the dialog, with everything typed into it, stays open until that
  * succeeded (it returns true). */
-export function modal(title, body, actions = []) {
+export function modal(title, body, actions = [], { close: leaveLabel = "Close" } = {}) {
   return new Promise((resolve) => {
     const root = document.getElementById("modal-root");
-    const opener = document.activeElement;
+    const opener = document.activeElement === document.body ? null : describe(document.activeElement);
     const gone = () => close(null); // the page behind has changed: Back, or another address
     const close = (v) => {
       window.removeEventListener("hashchange", gone);
       const inside = overlay.contains(document.activeElement) || document.activeElement === document.body;
       overlay.remove();
-      if (inside && opener && opener.isConnected) opener.focus(); // somebody who uses the keyboard goes on where they were
+      if (inside) comeBack(opener); // somebody who uses the keyboard goes on where they were
       resolve(v);
     };
     const press = async (a, button) => {
@@ -79,12 +135,13 @@ export function modal(title, body, actions = []) {
         h("div", { class: "modal-body" }, body),
         h("div", { class: "modal-actions" },
           ...actions.map((a) => h("button", { class: a.class || "", onclick: (e) => press(a, e.currentTarget) }, a.label)),
-          h("button", { onclick: leave }, "Close"))));
+          h("button", { class: "leave", onclick: leave }, leaveLabel))));
     const texts = actions.length ? "textarea, input:not([type=checkbox], [type=radio], [type=file], [type=password])" : "textarea";
     const before = new Map([...overlay.querySelectorAll(texts)].map((t) => [t, t.value]));
     overlay.addEventListener("input", (e) => { if (before.has(e.target)) typed.add(e.target); });
     overlay.addEventListener("keydown", (e) => {
       if (e.key === "Escape") leave();
+      if (e.repeat && ["Enter", " "].includes(e.key) && e.target.localName === "button") e.preventDefault(); // the key that opened the dialog is still held down
       if (e.key !== "Tab") return;
       // The page behind is covered: the keyboard stays in the dialog.
       const all = [...overlay.querySelectorAll("a[href], button, input, select, textarea, summary")].filter((x) => !x.disabled && x.getClientRects().length);
@@ -93,8 +150,9 @@ export function modal(title, body, actions = []) {
     });
     root.append(overlay);
     window.addEventListener("hashchange", gone);
-    const focusable = overlay.querySelector("input, textarea, select, button");
-    if (focusable) focusable.focus();
+    // What cannot be undone must not be one careless key away: there the way back is chosen first.
+    const first = overlay.querySelector("input, textarea, select") || (actions.some((a) => (a.class || "").includes("danger")) ? overlay.querySelector(".leave") : overlay.querySelector("button"));
+    first.focus();
   });
 }
 
@@ -130,7 +188,7 @@ export function menu(label, items, { title = "More actions", align = "left" } = 
 }
 
 export async function confirmDialog(title, message, okLabel = "Confirm", danger = false) {
-  const r = await modal(title, h("p", {}, message), [{ label: okLabel, value: true, class: danger ? "danger" : "primary" }]);
+  const r = await modal(title, h("p", {}, message), [{ label: okLabel, value: true, class: danger ? "danger" : "primary" }], { close: danger ? "Go back" : "Close" });
   return r === true;
 }
 

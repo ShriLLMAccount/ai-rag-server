@@ -7,7 +7,7 @@ const FACTS = JSON.parse(process.env.FACTS);
 const outside = async (url, method = 'GET') => (await fetch(url, { method })).json();
 const seen = (server) => outside(`${server}/seen`);
 // While the application is dead the page hears nothing, and refusals are part of several journeys.
-const EXPECTED = [/ERR_CONNECTION_REFUSED|ERR_CONNECTION_RESET|ERR_EMPTY_RESPONSE|ERR_INCOMPLETE_CHUNKED/, /Failed to load resource/, /HTTP (400|403|409|415|422|429) /, /HTTP 404 GET .*\/git\/status$/, /TypeError: (network error|Failed to fetch)/, /ApiError/, /skipped entries/];
+const EXPECTED = [/ERR_CONNECTION_REFUSED|ERR_CONNECTION_RESET|ERR_EMPTY_RESPONSE|ERR_INCOMPLETE_CHUNKED/, /Failed to load resource/, /HTTP (400|403|409|415|422|429) /, /HTTP 404 GET .*\/git\/status$/, /TypeError: (network error|Failed to fetch)/, /ConnectionError: No connection to AIRAG/, /ApiError/, /skipped entries/];
 
 walk(EXPECTED, async ({ page, step, must, shot, sizes, api, BASE }) => {
   const field = '.composer textarea';
@@ -142,7 +142,7 @@ walk(EXPECTED, async ({ page, step, must, shot, sizes, api, BASE }) => {
     await page.click('button:has-text("New project")');
     await page.fill('.modal input', 'Boats');
     await page.keyboard.press('Enter');
-    await page.waitForSelector('text=No documents yet');
+    await page.waitForSelector('text=No document has been read yet');
     await page.setInputFiles('.drop-zone input', ['boats.md', 'crew.docx'].map((f) => `${FILES}/${f}`));
     await page.waitForFunction(() => document.querySelectorAll('ul.doc-list > li').length === 2 && !/waiting/.test(document.querySelector('ul.doc-list').textContent));
     boats = (await api('get', '/api/projects')).find((p) => p.name === 'Boats').id;

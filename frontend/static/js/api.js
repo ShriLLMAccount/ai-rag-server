@@ -27,6 +27,15 @@ export class ApiError extends Error {
   }
 }
 
+/** The server did not answer at all. Nothing is known about what was asked for. */
+export class ConnectionError extends Error {
+  constructor() { super("No connection to AIRAG."); }
+}
+
+const reach = async (path, options) => {
+  try { return await fetch(path, options); } catch (e) { throw e.name === "AbortError" ? e : new ConnectionError(); }
+};
+
 async function parse(resp) {
   const ct = resp.headers.get("content-type") || "";
   if (ct.includes("application/json")) return resp.json();
@@ -43,7 +52,7 @@ export async function api(method, path, body, opts = {}) {
     payload = JSON.stringify(body);
   }
   if (method !== "GET" && method !== "HEAD") headers["X-CSRF-Token"] = csrfToken;
-  const resp = await fetch(path, { method, headers, body: payload, credentials: "same-origin", signal: opts.signal });
+  const resp = await reach(path, { method, headers, body: payload, credentials: "same-origin", signal: opts.signal });
   if (resp.status === 401 && !opts.allow401) {
     window.dispatchEvent(new CustomEvent("airag:unauthorized"));
   }
@@ -60,7 +69,7 @@ export async function api(method, path, body, opts = {}) {
 // POST a file's exact bytes as JSON text (batch results): re-serialising could change number formatting that a
 // digest in the file covers, so the text is sent untouched.
 export async function postText(path, text) {
-  const resp = await fetch(path, { method: "POST", credentials: "same-origin", body: text,
+  const resp = await reach(path, { method: "POST", credentials: "same-origin", body: text,
     headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken } });
   if (!resp.ok) {
     let detail;
@@ -84,7 +93,7 @@ export function upload(path, form, onProgress, signal) {
       if (x.status === 401) window.dispatchEvent(new CustomEvent("airag:unauthorized"));
       return reject(new ApiError(x.status, body && body.detail !== undefined ? body.detail : body));
     };
-    x.onerror = () => reject(new TypeError("No connection to AIRAG"));
+    x.onerror = () => reject(new ConnectionError());
     x.onabort = () => reject(new DOMException("cancelled", "AbortError"));
     if (signal) signal.addEventListener("abort", () => x.abort());
     x.send(form);

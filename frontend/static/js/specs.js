@@ -95,8 +95,9 @@ async function one(body, id) {
     if (!body.isConnected) return;
     const key = JSON.stringify(now);
     if (key !== seen) { seen = key; draw(now); }
-    if (now.parts.some((p) => p.state === "working")) timer = setTimeout(() => load().catch(errorToast), 5000);
+    if (now.parts.some((p) => p.state === "working")) timer = setTimeout(look, 5000);
   };
+  const look = () => load().catch((e) => { console.warn(e); if (body.isConnected) timer = setTimeout(look, 8000); });
   const change = (p, what) => patch(`${url}/milestones/${p.id}`, what).then(load).catch(errorToast);
 
   const begin = async (p) => {

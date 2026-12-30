@@ -3,7 +3,7 @@ import { del, get, post } from "./api.js";
 import { refreshProjects, state } from "./app.js";
 import { lookAt, sendFiles } from "./files.js";
 import { indexState, updateIndex } from "./indexing.js";
-import { badge, clear, confirmDialog, errorToast, fill, fmtBytes, fmtTime, h, menu, modal, prompt, select, toast } from "./ui.js";
+import { badge, clear, confirmDialog, errorToast, failed, fill, fmtBytes, fmtTime, h, menu, modal, prompt, select, toast } from "./ui.js";
 
 const STATES = [["all", "All"], ["partly", "Read in part"], ["not_read", "Not read"], ["waiting", "Waiting"], ["same", "Same content"]];
 const MARK = { indexed: ["read", "ok"], skipped: ["not read", "warn"], error: ["not read", "error"], waiting: ["waiting", "info"], pending: ["waiting", "info"] };
@@ -61,7 +61,10 @@ async function index() {
   const mine = pid;
   clearTimeout(timer);
   let st;
-  try { st = await get(`/api/projects/${pid}/index`); } catch (e) { errorToast(e); return; }
+  try { st = await get(`/api/projects/${pid}/index`); } catch (e) {
+    if (view && mine === pid) failed(parts.index, e, index, "The state of the index");
+    return;
+  }
   if (!view || mine !== pid) return;
   const p = st.progress || {}, busy = st.status === "indexing";
   const update = async (options) => { if (options !== null) await run(() => updateIndex(pid, options)); else index(); };
@@ -116,7 +119,10 @@ let asked = 0;
 async function list() {
   const mine = ++asked;
   let r;
-  try { r = await get(`/api/projects/${pid}/documents?${new URLSearchParams({ ...filter, limit: PAGE })}`); } catch (e) { errorToast(e); return; }
+  try { r = await get(`/api/projects/${pid}/documents?${new URLSearchParams({ ...filter, limit: PAGE })}`); } catch (e) {
+    if (view && mine === asked) failed(parts.list, e, list, "The list of documents");
+    return;
+  }
   if (!view || mine !== asked) return;
   fill(parts.counts, STATES.filter(([s]) => s === "all" || s === filter.state || r.counts[s]).map(([s, label]) => h("button", { class: `chip-button ${filter.state === s ? "active" : ""}`, "aria-pressed": String(filter.state === s),
     onclick: () => { filter.state = s; filter.offset = 0; list(); } }, `${label} ${r.counts[s] ?? 0}`)));
@@ -128,7 +134,8 @@ async function list() {
   }
   clear(parts.list);
   if (!r.items.length) {
-    parts.list.append(h("p", { class: "muted" }, r.counts.all ? "Nothing here for this choice." : "No documents yet. Add some above: a conversation in this project can then answer from them and show where it says so."));
+    parts.list.append(h("p", { class: "muted" }, r.counts.all ? "Nothing here for this choice."
+      : "No document has been read yet. Add some above. If the project has files already, for example under Code, press “Update index”. A conversation in this project can then answer from them and show where it says so."));
     return;
   }
   parts.list.append(h("ul", { class: "doc-list" }, r.items.map(row)));

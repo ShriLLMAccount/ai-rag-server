@@ -59,6 +59,23 @@ Unpacked sizes are limited, declarations of XML entities are refused, macros and
 (no text recognition is built in: it would need a large extra program that reads untrusted pictures; save a scan with a text layer instead). Place, time and device that a phone writes into a photo
 are removed before the picture is sent to a model; the orientation stays. A picture that is damaged or built in an unusual way is not sent, because nothing could be removed from it for sure.
 
+## With the keyboard, in small windows, without a connection
+
+The internal review of the interface used it only with the keyboard, at 200 % zoom, and with a connection that breaks. What holds since then:
+
+* **The place is kept.** Many parts of a page are drawn again when something changes. The control that had the focus gets it back in the new drawing (`focus.js`), but only if it is certainly the same one: a key pressed again
+  must not hit "Delete" of the next row. If it is gone, the part around it gets the focus. After a dialog the focus is back at what opened it, and a link to another page leads to the heading of that page.
+* **Arrow keys** move in the tree of files (left and right close and open folders) and in tabs; each is one stop for the Tab key.
+* **A question before something is lost** begins at "Go back", and an Enter key that is still held down does not answer it.
+* **Low windows** (a laptop at 200 %, a phone on its side) become one page that scrolls, like narrow ones, with the text field at the bottom.
+* **An answer that is being written** moves the page only if its end is in sight. A screen reader hears the complete answer once, not every piece of it.
+* **What could not be loaded** is said in its place, with *Try again*; without a connection it is tried again by itself. A page never says "No project yet" because the server did not answer.
+* **Forms** say what is wrong beside the field. A review that was begun, and a remark beside a decision of the agent, are there again after a look at another page (until the page is loaded anew).
+* **Contrast**: every pair of text and background has at least 4.5 to 1 in both themes, borders of fields 3 to 1. A test calculates it from the colours.
+* **Copy** works over plain http too, where browsers forbid it to a page: the text is shown, chosen, for Ctrl+C.
+
+Not tested: real screen readers, Firefox and Safari, touch screens. `tests/e2e/usability_walk.cjs` repeats all of the above in Chromium.
+
 ## Looked at in a browser
 
 `tests/e2e/documents_walk.cjs` goes through the documents, `tests/e2e/chat_walk.cjs` goes through all of the above in Chromium, including a phone (390×844). See [ACCEPTANCE_TEST_REPORT.md](ACCEPTANCE_TEST_REPORT.md).

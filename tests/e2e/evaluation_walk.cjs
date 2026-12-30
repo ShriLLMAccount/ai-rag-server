@@ -79,7 +79,8 @@ walk([], async ({ page, step, must, sizes, shot, api, BASE }) => {
     await page.click('section[aria-label=Preview] button:has-text("Start")');
     await done();
     await page.locator('.eval-item summary').first().click();
-    must(/Not shown: the set is held out/.test(await text()) && !/rye/.test(await text()), 'the questions are closed');
+    await page.waitForSelector('.eval-item >> text=Not shown: the set is held out');
+    must(!/rye/.test(await text()), 'the questions are closed');
   });
   await sizes('evaluation-held-out');
   await step('reading them is remembered', async () => {

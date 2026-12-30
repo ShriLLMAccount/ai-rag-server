@@ -64,7 +64,7 @@ def _agent(ctx: AppContext, uid: str, limit: int) -> list[dict[str, Any]]:
         if state is State.PAUSED:
             actions.append(_action("Continue", f"{url}/resume", body={"action": "continue"}))
         if d["group"] != "finished":
-            actions.append(_action("Cancel", f"{url}/cancel", ask="Stop this run for good? Your project is not changed. The history is kept.", danger=True))
+            actions.append(_action("Stop this run", f"{url}/cancel", ask="It ends for good. Your project is not changed. The history is kept.", danger=True))
         # What is blocked goes on only when the owner says how, so it waits just like an approval.
         group = "waiting" if state is State.BLOCKED or state in WAITING else "stopped" if state in STOPPED else d["group"]
         out.append(_entry("agent", d["id"], d["title"], group, d["state"], f"#/agent/run/{d['id']}", project_id=d["project_id"], bad=state is State.FAILED,
@@ -80,11 +80,11 @@ def _reviews(ctx: AppContext, uid: str, limit: int) -> list[dict[str, Any]]:
                           " s.status NOT IN ('pending','running')) AS done FROM workflow_runs r WHERE r.owner_id=?"
                           " ORDER BY r.status IN ('pending','running','paused','budget_exhausted') DESC, r.updated_at DESC LIMIT ?", (uid, limit)):
         group = _REVIEW.get(r["status"], "finished")
-        ask = "Stop this review? What has been found so far is kept."
+        ask = "What has been found so far is kept."
         out.append(_entry("review", r["id"], r["title"], group, r["status"], f"#/reviews/runs/{r['id']}", project_id=r["project_id"], detail=r["error"] or "",
                           started_at=r["created_at"], updated_at=r["updated_at"], finished_at=r["finished_at"], work_s=loads(r["usage_json"], {}).get("runtime_s"),
                           progress={"done": r["done"], "total": r["n"], "unit": "answers"} if r["n"] else None, kept="Every answer that arrived is stored and is not asked for again.",
-                          actions=[_action("Cancel", f"/api/workflow-runs/{r['id']}/cancel", ask=ask, danger=True)] if group != "finished" else []))
+                          actions=[_action("Stop this review", f"/api/workflow-runs/{r['id']}/cancel", ask=ask, danger=True)] if group != "finished" else []))
     return out
 
 
@@ -136,7 +136,7 @@ def _notebooks(ctx: AppContext, uid: str, limit: int) -> list[dict[str, Any]]:
         out.append(_entry("notebook", v["id"], r["title"], "waiting" if waits else "finished", v["status"], f"#/chat/{v['conversation_id']}", project_id=r["project_id"], detail=v["model"],
                           started_at=v["created_at"], updated_at=v["imported_at"] or v["created_at"], finished_at=v["imported_at"], bad=v["status"] == "expired",
                           kept="The answer comes with the file that you bring back from the notebook.",
-                          actions=[_action("Cancel", f"/api/batch/jobs/{v['id']}/cancel", ask="Cancel this request? A result for it is then no longer accepted.", danger=True)] if waits else []))
+                          actions=[_action("Withdraw this request", f"/api/batch/jobs/{v['id']}/cancel", ask="A result for it is then no longer accepted.", danger=True)] if waits else []))
     return out
 
 
@@ -146,7 +146,7 @@ def _evaluations(ctx: AppContext, uid: str, limit: int) -> list[dict[str, Any]]:
         url, group = f"/api/evaluations/{r['id']}", groups.get(r["status"], "finished")
         actions = [_action("Go on", f"{url}/resume", body={"repeat_uncertain": False})] if group == "stopped" else []
         if group in ("active", "stopped"):
-            actions.append(_action("Cancel", f"{url}/cancel", ask="Stop this evaluation? The answers that arrived are kept.", danger=True))
+            actions.append(_action("Stop this evaluation", f"{url}/cancel", ask="The answers that arrived are kept.", danger=True))
         out.append(_entry("evaluation", r["id"], r["title"], group, r["status"], f"#/evaluation/{r['id']}", detail=r["reason"], started_at=r["started_at"] or r["created_at"],
                           updated_at=r["finished_at"] or r["started_at"] or r["created_at"], finished_at=r["finished_at"], actions=actions,
                           progress={**r["progress"], "unit": "situations" if r["kind"] == "app" else "answers"}, kept="Every answer that arrived is stored and is not asked for again."))

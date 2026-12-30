@@ -2,6 +2,7 @@
 // retrieved documents cannot inject markup or scripts. Supports the common subset used by LLMs.
 import { highlightInto } from "./highlight.js";
 import { formula } from "./math.js";
+import { copyText } from "./ui.js";
 
 const SAFE_URL = /^(https?:\/\/|mailto:|#)/i;
 
@@ -269,7 +270,7 @@ function codeBlock(code, lang, ctx) {
   copy.type = "button";
   copy.textContent = "Copy";
   copy.addEventListener("click", async () => {
-    try { await navigator.clipboard.writeText(code); copy.textContent = "Copied"; } catch { copy.textContent = "Copy failed"; }
+    if (await copyText(code)) copy.textContent = "Copied";
     setTimeout(() => { copy.textContent = "Copy"; }, 1500);
   });
   bar.append(label, copy);

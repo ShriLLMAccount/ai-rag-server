@@ -1,6 +1,7 @@
 // Application shell: authentication, routing and the provider availability indicator.
 import { get, post, setCsrf } from "./api.js";
-import { clear, errorToast, h, modal, toast } from "./ui.js";
+import { forget } from "./focus.js";
+import { clear, drop, errorToast, failed, h, modal, toast } from "./ui.js";
 
 const routes = {
   start: () => import("./start.js"),
@@ -13,6 +14,7 @@ const routes = {
   evaluation: () => import("./evaluation.js"),
   admin: () => import("./admin.js"),
 };
+const NAMES = { start: "First steps", chat: "Chat", documents: "Documents", code: "Code", agent: "Agent", reviews: "Reviews", tasks: "Tasks", evaluation: "Evaluation", admin: "Administration" };
 
 export const state = { user: null, providers: [], projects: [] };
 let currentView = null;
@@ -95,8 +97,9 @@ export async function refreshConnections() {
   el.title = state.connections.label;
 }
 
+/** Throws without a connection: a page that then said "No project yet" would be wrong. */
 export async function refreshProjects() {
-  try { state.projects = await get("/api/projects"); } catch { state.projects = []; }
+  state.projects = await get("/api/projects");
   return state.projects;
 }
 
@@ -136,8 +139,9 @@ let navigation = 0;
 async function route() {
   if (!state.user) return;
   const mine = ++navigation;
-  const name = (location.hash.replace(/^#\/?/, "").split("/")[0]) || "chat";
-  const loader = routes[name] || routes.chat;
+  const asked = (location.hash.replace(/^#\/?/, "").split("/")[0]) || "chat", name = routes[asked] ? asked : "chat";
+  const loader = routes[name];
+  document.title = `${NAMES[name]} · ai-rag-server`;
   for (const a of document.querySelectorAll("#nav a")) {
     a.classList.toggle("active", a.dataset.route === name);
     if (a.dataset.route === name) { a.setAttribute("aria-current", "page"); a.scrollIntoView({ block: "nearest", inline: "nearest" }); } else a.removeAttribute("aria-current");
@@ -148,6 +152,7 @@ async function route() {
   }
   if (currentView && currentView.unmount) currentView.unmount();
   currentView = null;
+  forget();
   const view = h("div", { class: "view" });
   clear(document.getElementById("view")).append(view);
   try {
@@ -157,8 +162,22 @@ async function route() {
     currentRoute = name;
     await mod.mount(view, location.hash);
   } catch (e) {
-    if (view.isConnected) errorToast(e);
+    if (mine !== navigation || !view.isConnected) return;
+    if (currentView && currentView.unmount) currentView.unmount();
+    currentView = null;
+    failed(view, e, route);
   }
+  if (mine === navigation && view.isConnected) arrive(view, name, mine);
+}
+
+/** Every page has a heading, and somebody who came by a link goes on reading there: the link that had the focus belongs to another page. */
+function arrive(view, name, mine) {
+  let head = view.querySelector("h1");
+  if (!head) { head = h("h1", { class: "sr-only" }, NAMES[name]); view.prepend(head); }
+  const at = document.activeElement;
+  if (mine === 1 || (at && view.contains(at)) || (at && at.closest(".modal"))) return;
+  head.setAttribute("tabindex", "-1");
+  head.focus({ preventScroll: true });
 }
 
 async function changePassword() {
@@ -216,6 +235,7 @@ function init() {
     try { await post("/api/auth/logout"); } catch { /* ignore */ }
     state.user = null; state.providers = [];
     for (const k of Object.keys(sessionStorage)) if (/^(draft|unsaved):/.test(k)) sessionStorage.removeItem(k); // what was typed belongs to this user
+    drop();
     location.hash = "";
     enter();
   });

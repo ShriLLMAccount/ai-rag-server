@@ -119,7 +119,10 @@ Still possible in the check of statements: exchanged roles ("A calls B" and "B c
 | E12 | medium | "Requests at most" ignored the automatic repetition | corrected |
 | E13 | low | One faulty set broke every page; empty cells of the CSV; a damaged report file; the longest block of code; the solutions of the held-out set could be read | corrected |
 | E14 | low | Wrong statements in two documents and on the page | corrected |
-| – | unconfirmed | Version after an upgrade; an own second machine is called an outside provider | open |
+| – | unconfirmed | Version after an upgrade; an own second machine is called an outside provider | corrected |
+
+Tests: `tests/integration/test_rc9_review_evaluation.py`; 44 of its 86 cases fail without the corrections. The others are controls, most of them right answers that the older rules graded well too. The numbers in
+[EVALUATION_RESULTS.md](EVALUATION_RESULTS.md) were measured again with the corrected rules.
 
 ## 6. Privacy and security
 
@@ -150,21 +153,23 @@ In order: no sideways scrolling on 19 pages from 1440 to 320 pixels, text contra
 
 | | Severity | What was wrong | State |
 |---|---|---|---|
-| U1 | high | In a low window (a laptop at 200 % zoom, a phone on its side) the conversation showed no message and the code page no files. Older than RC9 | open |
-| U2 | medium | When loading failed, pages said that there are no projects, or stayed empty | open |
-| U3 | medium | A dialog that asks before deleting had the focus on the red button: holding Enter down deleted | open |
-| U4 | medium | The dialog "Cancel" on Tasks had the buttons "Cancel" (ends the run) and "Close" | open |
-| U5 | medium | Lists that redraw themselves threw the keyboard focus away | open |
-| U6 | medium | While an answer arrives, the page jumped to its end again and again, and a screen reader got the whole text each time. Older than RC9 | open |
-| U7 | medium | First steps without the sample project gave the reason only at the last of three steps | open |
-| U8 | medium | Contrast too low: red button in dark mode, comments and numbers in code, placeholders, borders of fields | open |
-| U9 | medium | The tree of files and the tabs did not react to arrow keys, and the editor did not show that it has the focus | open |
-| U10 | medium | The form for a review lost its text when one looked at another page | open |
-| U11 | low | One title for all pages, no focus after a change of page, pages without a main heading, choices without a name | open |
-| U12 | low | Errors in forms were only a notice that disappears | open |
-| U13 | low | "No documents yet" although files were waiting to be read | open |
-| U14 | low | "Copy" did nothing over plain http under another name than localhost | open |
-| U15 | low | Boxes to tick shrank beside long labels on a phone | open |
+| U1 | high | In a low window (a laptop at 200 % zoom, a phone on its side) the conversation showed no message and the code page no files. Older than RC9 | corrected |
+| U2 | medium | When loading failed, pages said that there are no projects, or stayed empty | corrected |
+| U3 | medium | A dialog that asks before deleting had the focus on the red button: holding Enter down deleted | corrected |
+| U4 | medium | The dialog "Cancel" on Tasks had the buttons "Cancel" (ends the run) and "Close" | corrected |
+| U5 | medium | Lists that redraw themselves threw the keyboard focus away | corrected |
+| U6 | medium | While an answer arrives, the page jumped to its end again and again, and a screen reader got the whole text each time. Older than RC9 | corrected |
+| U7 | medium | First steps without the sample project gave the reason only at the last of three steps | corrected |
+| U8 | medium | Contrast too low: red button in dark mode, comments and numbers in code, placeholders, borders of fields | corrected |
+| U9 | medium | The tree of files and the tabs did not react to arrow keys, and the editor did not show that it has the focus | corrected |
+| U10 | medium | The form for a review lost its text when one looked at another page | corrected |
+| U11 | low | One title for all pages, no focus after a change of page, pages without a main heading, choices without a name | corrected |
+| U12 | low | Errors in forms were only a notice that disappears | corrected |
+| U13 | low | "No documents yet" although files were waiting to be read | corrected |
+| U14 | low | "Copy" did nothing over plain http under another name than localhost | corrected |
+| U15 | low | Boxes to tick shrank beside long labels on a phone | corrected |
+
+Test: `tests/e2e/usability_walk.cjs`. What holds now is described in [USER_EXPERIENCE.md](USER_EXPERIENCE.md).
 
 ## 8. Deployment, upgrade, regression
 
@@ -183,4 +188,7 @@ Nothing that RC8 could do is gone: no route, option, command or setting. No test
 | D9 | low | A cancelled application test left its temporary directories | corrected |
 | D10 | low | Two wrong sentences in the demonstration guide | corrected |
 | D11 | low | A budget scanned all cost records of the account for each request | corrected |
-| – | unconfirmed | The commit is unknown to evaluations in a container; after a restore a paused evaluation has lost its index | open |
+| – | unconfirmed | The commit is unknown to evaluations in a container | corrected: `airagctl build` hands it over |
+| – | unconfirmed | After a restore a paused evaluation has lost its index | limit: it is made again when the evaluation goes on; with an outside embedding model that is paid once more, within the limit of the evaluation |
+
+Tests: `tests/integration/test_rc9_review_deployment.py`; all 10 fail without the corrections.

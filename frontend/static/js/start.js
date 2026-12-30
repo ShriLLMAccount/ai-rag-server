@@ -52,7 +52,7 @@ function review() {
 }
 
 function steps(view) {
-  const admin = state.user.is_admin, sample = data.sample, first = h("span", { class: "muted small" }, "Needs the sample project.");
+  const admin = state.user.is_admin, sample = data.sample, first = () => h("span", { class: "muted small" }, "Needs the sample project.");
   return {
     provider: ["Choose who answers", "A model on this computer or one of a provider outside. The application comes with none. A provider that can cost money is not asked before you have allowed that.",
       admin ? link("Add a provider", "#/admin/providers") : h("span", { class: "muted small" }, "An administrator does this.")],
@@ -60,10 +60,10 @@ function steps(view) {
       sample ? link("Open the sample project", "#/code") : button("Create the sample project", () => prepare(view, { demo: false })), link("Own project", "#/code")],
     documents: ["Let it read documents", "Texts, PDF, Office files and programs are divided into passages that can be searched. They stay on this computer.", link("Documents", "#/documents")],
     answer: ["Ask the documents", "An answer names the passages it rests on. What cannot be confirmed there is withheld. Try a question that the documents do not answer as well.",
-      ...(sample ? [button(`Ask: ${data.ask}`, () => ask(data.ask)), button(`Ask: ${data.ask_wrong}`, () => ask(data.ask_wrong))] : [first])],
+      ...(sample ? [button(`Ask: ${data.ask}`, () => ask(data.ask)), button(`Ask: ${data.ask_wrong}`, () => ask(data.ask_wrong))] : [first()])],
     coding: ["Let the coding agent correct a defect", "It plans, changes a copy, runs the tests in a sandbox, and shows what it wants to change. Your files change only after you have approved it.",
-      sample ? button("Prepare the task", correct) : first],
-    review: ["Have code examined by several models", "They look at it independently, then judge each other's findings. You decide what is right: that they agree proves nothing.", sample ? button("Prepare the review", review) : first],
+      sample ? button("Prepare the task", correct) : first()],
+    review: ["Have code examined by several models", "They look at it independently, then judge each other's findings. You decide what is right: that they agree proves nothing.", sample ? button("Prepare the review", review) : first()],
     evaluation: ["Measure instead of believing", "Test the application itself, or compare models with questions whose answers are known.", link("New evaluation", "#/evaluation/new")],
     backup: ["Make a backup", "One file with everything. Restoring it was tested; try it on a second computer before you rely on it.", link("System status and backups", "#/admin/status")],
   };

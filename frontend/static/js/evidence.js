@@ -175,7 +175,7 @@ export function renderEvidence(box, m, n) {
   box.hidden = false;
   const g = m.grounding && m.grounding.mode !== "general" ? m.grounding : null;
   const cites = m.citations || [];
-  const onPhone = window.matchMedia("(max-width: 680px)").matches; // there the page scrolls, and the panel is below what is seen
+  const onPhone = window.matchMedia("(max-width: 680px), (max-height: 560px)").matches; // there the page scrolls, and the panel is below what is seen
   box.append(h("div", { class: "row" }, h("strong", {}, "Sources and evidence"), h("span", { class: "spacer" }),
     h("button", { class: "link", onclick: () => {
       box.hidden = true;

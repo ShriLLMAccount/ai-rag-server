@@ -11,7 +11,7 @@ walk([], async ({ page, step, must, sizes, shot, BASE }) => {
     await page.click('.card button:has-text("New project")');
     await page.fill('.modal input', 'Harbour');
     await page.keyboard.press('Enter');
-    await page.waitForSelector('text=No documents yet');
+    await page.waitForSelector('text=No document has been read yet');
   });
   await step('several files are added, read and listed with reasons', async () => {
     await page.setInputFiles('.drop-zone input', ['tides.md', 'prices.xlsx', 'plan.docx', 'half.pdf', 'photo.png'].map((f) => `${FILES}/${f}`));

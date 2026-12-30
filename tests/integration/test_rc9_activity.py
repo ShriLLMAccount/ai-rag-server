@@ -114,7 +114,7 @@ def test_the_actions_of_a_review_and_a_run_do_what_they_say(client: TestClient, 
     mine = found[f"agent:{run['id']}"]
     assert mine["group"] == "waiting" and mine["link"] == f"#/agent/run/{run['id']}"
     for e in (mine, found[f"review:{review['id']}"]):
-        cancel = next(a for a in e["actions"] if a["label"] == "Cancel")
+        cancel = next(a for a in e["actions"] if a["label"].startswith("Stop this "))
         assert cancel["ask"] and cancel["danger"]
         assert client.request(cancel["method"], cancel["url"], json=cancel["body"]).status_code == 200
     found = by_id(client)

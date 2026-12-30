@@ -3,10 +3,11 @@ import { del, download, get, post, put } from "./api.js";
 import { refreshProjects, refreshProviders, state } from "./app.js";
 import { ROLES, checkResult, definitionEditor, plainKey } from "./review_edit.js";
 import { viewRun } from "./review_run.js";
-import { CLASSIFICATIONS, badge, clear, confirmDialog, drawing, errorToast, fill, fmtTime, h, modal, select, statusBadge, toast } from "./ui.js";
+import { CLASSIFICATIONS, badge, clear, complaint, confirmDialog, drawing, errorToast, failed, fill, fmtTime, h, modal, select, statusBadge, toast } from "./ui.js";
 
 let timer = null;
 let leave = null; // ends what the page of one review does in the background
+let draft = null; // a new review that was begun, while another page is looked at
 
 function stopPolling() {
   if (timer) clearTimeout(timer);
@@ -37,7 +38,7 @@ export function unmount() { stopPolling(); }
 function mountAgain() {
   stopPolling();
   const view = clear(document.getElementById("view"));
-  mount(view).catch(errorToast);
+  mount(view).catch((e) => failed(view, e, mountAgain));
 }
 
 // -- list -------------------------------------------------------------------------------------------
@@ -50,8 +51,10 @@ async function viewRuns(body) {
     if (!box.isConnected) return;
     const mark = JSON.stringify(runs.map((r) => [r.id, r.status, r.usage.model_requests, r.findings]));
     if (mark !== seen) { seen = mark; draw(runs); }
-    if (runs.some((r) => ["pending", "running"].includes(r.status))) timer = setTimeout(() => load().catch(errorToast), 4000);
+    if (runs.some((r) => ["pending", "running"].includes(r.status))) timer = setTimeout(again, 4000);
   };
+  // One look that failed, for example while the server starts again, must not be the last one.
+  const again = () => load().catch((e) => { console.warn(e); if (box.isConnected) timer = setTimeout(again, 8000); });
   const draw = (runs) => {
     if (!runs.length) {
       fill(box, h("div", { class: "empty" }, h("p", {}, "No reviews yet."), h("p", {}, "Several models look at the same code or text without seeing each other, then judge each other's findings. You decide what is right."),
@@ -73,17 +76,19 @@ async function viewRuns(body) {
 // -- new --------------------------------------------------------------------------------------------
 async function viewNew(body) {
   const wfs = await get("/api/workflows");
-  const from = JSON.parse(sessionStorage.getItem("review.start") || "{}"); // another page sent the user here, for example with a patch
+  const sent = sessionStorage.getItem("review.start"); // another page sent the user here, for example with a patch
   sessionStorage.removeItem("review.start");
-  const wfSel = select(wfs.map((w) => ({ value: w.id, label: w.name + (w.builtin ? " (built-in, simulated)" : "") })), (wfs.find((w) => !w.builtin) || wfs[0]).id);
+  const owner = state.user && state.user.username;
+  const from = sent ? JSON.parse(sent) : draft && draft.owner === owner ? draft : {}; // or what was begun before a look at another page
+  const wfSel = select(wfs.map((w) => ({ value: w.id, label: w.name + (w.builtin ? " (built-in, simulated)" : "") })), (wfs.find((w) => w.id === from.workflow) || wfs.find((w) => !w.builtin) || wfs[0]).id);
   const projSel = select([{ value: "", label: "— none, paste text —" }, ...state.projects.map((p) => ({ value: p.id, label: p.name }))], from.project || "");
   const title = h("input", { value: from.title || "Review", maxlength: 200 });
   const paths = h("textarea", { rows: 3, placeholder: "One path per line, for example src/app.py", value: (from.paths || []).join("\n") });
   const choose = h("button", { type: "button", onclick: () => chooseFiles(projSel.value, paths).catch(errorToast) }, "Choose files…");
   const patchSel = select([{ value: "", label: "— no patch —" }], "");
-  const text = h("textarea", { rows: 6, placeholder: "Code or text to review (treated as untrusted data)" });
-  const instructions = h("textarea", { rows: 3, placeholder: "What to look at, for example input validation and error handling" });
-  const cls = select([{ value: "", label: "as the project, or private" }, ...CLASSIFICATIONS.map((c) => ({ value: c, label: c }))], "");
+  const text = h("textarea", { rows: 6, placeholder: "Code or text to review (treated as untrusted data)", value: from.text || "" });
+  const instructions = h("textarea", { rows: 3, placeholder: "What to look at, for example input validation and error handling", value: from.instructions || "" });
+  const cls = select([{ value: "", label: "as the project, or private" }, ...CLASSIFICATIONS.map((c) => ({ value: c, label: c }))], from.classification || "");
   const project = () => state.projects.find((p) => p.id === projSel.value);
   const effective = () => {
     const wanted = cls.value || (project() ? "public" : "private");
@@ -92,13 +97,13 @@ async function viewNew(body) {
   const box = h("div");
   const about = h("p", { class: "muted small" });
   let editor = null;
-  const showWf = () => {
+  const showWf = (definition = null) => {
     const w = wfs.find((x) => x.id === wfSel.value);
     about.textContent = w.description || "";
-    editor = definitionEditor(w.definition, effective());
+    editor = definitionEditor(definition || w.definition, effective());
     fill(box, editor.el);
   };
-  wfSel.addEventListener("change", showWf);
+  wfSel.addEventListener("change", () => showWf());
   cls.addEventListener("change", () => editor.setClassification(effective()));
   const showProject = async () => {
     for (const el of [paths, choose, patchSel]) el.disabled = !projSel.value;
@@ -111,18 +116,24 @@ async function viewNew(body) {
     } catch (e) { errorToast(e); }
   };
   projSel.addEventListener("change", showProject);
-  showWf();
+  showWf(from.definition);
   const payload = () => ({ workflow_id: wfSel.value, definition: editor.get(), project_id: projSel.value || null, title: title.value, text: text.value, patch_id: patchSel.value || null,
     paths: projSel.value ? paths.value.split("\n").map((x) => x.trim()).filter(Boolean) : [], instructions: instructions.value, classification: effective() });
+  const wrong = complaint();
   const start = async (e) => {
     e.preventDefault();
+    wrong.clear();
+    if (!text.value.trim() && !(projSel.value && (paths.value.trim() || patchSel.value))) { wrong.say("Say what is to be reviewed: files or a patch of a project, or a text.", projSel.value ? paths : text); return; }
     try {
       const wanted = payload();
       const found = checkResult(await post("/api/workflow-runs/check", wanted));
       const ok = await modal("What will happen", found.el, found.blocked ? [] : [{ label: "Start review", value: "ok", class: "primary" }]);
       if (ok !== "ok") return;
-      location.hash = `#/reviews/runs/${(await post("/api/workflow-runs", wanted)).id}`;
-    } catch (ex) { errorToast(ex); }
+      const run = await post("/api/workflow-runs", wanted);
+      draft = null;
+      forgotten = true;
+      location.hash = `#/reviews/runs/${run.id}`;
+    } catch (ex) { wrong.say(ex.message); }
   };
   const store = async () => {
     const name = h("input", { value: "my reviewers", maxlength: 100 });
@@ -132,6 +143,12 @@ async function viewNew(body) {
       await post("/api/workflows", { name: name.value.trim() || "my reviewers", description: "", definition });
       toast("Saved. You find it under Workflows.", "ok");
     } catch (ex) { errorToast(ex); }
+  };
+  let forgotten = false;
+  leave = () => { // what was typed is there again when somebody comes back
+    let definition = null;
+    try { definition = editor.get(); } catch { /* not complete yet: the workflow as it is stored then */ }
+    if (!forgotten) draft = { owner, project: projSel.value, title: title.value, paths: paths.value.split("\n"), patch: patchSel.value, text: text.value, instructions: instructions.value, classification: cls.value, workflow: wfSel.value, definition };
   };
   body.append(h("form", { class: "card form", onsubmit: start },
     h("h2", {}, "Start a review by several models"),
@@ -145,7 +162,7 @@ async function viewNew(body) {
     h("label", {}, "Data classification", cls),
     h("h3", {}, "Who"),
     h("label", {}, "Begin with the workflow", wfSel), about, box,
-    h("p", { class: "muted small" }, "The next step shows who gets what. Nothing is sent before you confirm it there."),
+    h("p", { class: "muted small" }, "The next step shows who gets what. Nothing is sent before you confirm it there."), wrong.el,
     h("div", { class: "row wrap" }, h("button", { class: "primary", type: "submit" }, "Check and start…"), h("button", { type: "button", onclick: store }, "Keep these reviewers…"))));
   await showProject();
 }

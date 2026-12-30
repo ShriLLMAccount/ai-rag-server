@@ -38,7 +38,7 @@ jobs:
   test:
     name: Lint and tests (Python 3.12, Docker sandbox)
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - name: Check out ${{ github.sha }}
         env:
@@ -81,7 +81,7 @@ jobs:
   compat-py311:
     name: Tests on Python 3.11 (minimum supported)
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - name: Check out ${{ github.sha }}
         env:

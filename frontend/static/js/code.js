@@ -8,6 +8,7 @@ import { Editor, textDiff } from "./editor.js";
 import { createSample, indexState, indexStatus, sampleAgain, showSample, updateIndex } from "./indexing.js";
 import { projectSettings } from "./routing.js";
 import { badge, clear, confirmDialog, drawing, errorToast, fmtBytes, fmtTime, h, menu, modal, prompt, select, statusBadge, toast } from "./ui.js";
+import { tabKeys } from "./focus.js";
 
 let ctx = null;
 
@@ -66,7 +67,7 @@ class CodeView {
 
   async mount() {
     const r = this.root;
-    this.treeEl = h("div", { class: "tree", role: "tree" });
+    this.treeEl = h("div", { class: "tree", role: "tree", "aria-label": "Files", onkeydown: (e) => this.treeKey(e) });
     this.editorWrap = h("div", { class: "editor-wrap" });
     this.panelEl = h("div", { class: "side-panel" });
     this.usageEl = h("span", { class: "muted small" });
@@ -97,7 +98,7 @@ class CodeView {
     this.outputEl = h("pre", { class: "console", "aria-live": "polite" });
     this.outputBox = h("div", { class: "output-panel closed" }, h("div", { class: "bar" }, h("strong", {}, "Output"), this.outputTitle, h("span", { class: "spacer" }),
       h("button", { class: "link", onclick: () => this.outputBox.classList.toggle("closed") }, "Show / hide")), this.outputEl);
-    this.centerEl = h("div", { class: "editor-wrap" }, this.tabsEl = h("div", { class: "file-tabs", role: "tablist", "aria-label": "Open files" }), this.editorWrap, this.outputBox);
+    this.centerEl = h("div", { class: "editor-wrap" }, this.tabsEl = tabKeys(h("div", { class: "file-tabs", role: "tablist", "aria-label": "Open files" })), this.editorWrap, this.outputBox);
     this.editorWrap.style.flex = "1";
     layout.append(explorer, this.divider("explorer", explorer, 1), this.centerEl, this.divider("panel", this.panelEl, -1), this.panelEl);
     r.append(layout);
@@ -180,8 +181,9 @@ class CodeView {
         const name = e.path.split("/").pop();
         const isDir = e.type === "dir";
         const open = this.expanded.has(e.path);
-        const row = h("div", { class: `node ${this.file && this.file.path === e.path ? "active" : ""} ${e.readonly ? "muted" : ""}`,
-          role: "treeitem", tabindex: 0, style: `padding-left:${depth * 14 + 4}px`, title: e.path,
+        const chosen = Boolean(this.file && this.file.path === e.path);
+        const row = h("div", { class: `node ${chosen ? "active" : ""} ${e.readonly ? "muted" : ""}`, "data-key": e.path, "aria-label": name, "aria-level": depth + 1, "aria-selected": String(chosen),
+          "aria-expanded": isDir ? String(open) : null, role: "treeitem", tabindex: -1, style: `padding-left:${depth * 14 + 4}px`, title: e.path,
           onclick: () => {
             if (isDir) {
               if (open) this.expanded.delete(e.path); else this.expanded.add(e.path);
@@ -191,7 +193,7 @@ class CodeView {
           },
           oncontextmenu: (ev) => { ev.preventDefault(); if (!e.readonly) this.nodeMenu(e); } },
         isDir ? (open ? "▾ " : "▸ ") : "  ", name);
-        row.addEventListener("keydown", (ev) => { if (ev.key === "Enter") row.click(); if (ev.key === "Delete" && !e.readonly) this.deletePath(e.path); });
+        row.addEventListener("keydown", (ev) => { if (ev.key === "Delete" && !e.readonly) this.deletePath(e.path); });
         root.append(row);
         if (isDir && open && !e.readonly) build(e.path, depth + 1);
       }
@@ -201,12 +203,41 @@ class CodeView {
       const name = (p) => p.split("/").pop().toLowerCase();
       const hits = this.entries.filter((e) => e.type !== "dir" && e.path.toLowerCase().includes(want))
         .sort((a, b) => (name(b.path).startsWith(want) - name(a.path).startsWith(want)) || (name(b.path).includes(want) - name(a.path).includes(want)) || a.path.length - b.path.length);
-      for (const e of hits.slice(0, 200)) root.append(h("div", { class: "node", role: "treeitem", tabindex: 0, title: e.path, onclick: () => this.openFile(e.path), onkeydown: (ev) => { if (ev.key === "Enter") this.openFile(e.path); } }, e.path));
+      for (const e of hits.slice(0, 200)) root.append(h("div", { class: "node", role: "treeitem", tabindex: -1, "data-key": e.path, "aria-selected": "false", title: e.path, onclick: () => this.openFile(e.path) }, e.path));
       if (!hits.length) root.append(h("p", { class: "muted small" }, "No file has this in its path."));
+      this.treeStop();
       return;
     }
     build("", 0);
+    this.treeStop();
     if (!this.entries.length) root.append(h("p", { class: "muted small" }, "Empty workspace. Create, upload or import files, or clone a repository from the Git tab."));
+  }
+
+  /** One row of the tree can be reached with the Tab key: the one that was used last, or the open file. The arrow keys do the rest. */
+  treeStop(row = null) {
+    const rows = [...this.treeEl.querySelectorAll(".node")];
+    const to = row || rows.find((r) => r.dataset.key === this.treeAt) || rows.find((r) => r.classList.contains("active")) || rows[0];
+    for (const r of rows) r.tabIndex = r === to ? 0 : -1;
+    if (row) this.treeAt = row.dataset.key;
+    return to;
+  }
+
+  treeKey(e) {
+    const rows = [...this.treeEl.querySelectorAll(".node")], at = rows.indexOf(e.target), row = rows[at];
+    if (at < 0 || e.ctrlKey || e.metaKey || e.altKey) return;
+    const open = row.getAttribute("aria-expanded"), level = Number(row.getAttribute("aria-level"));
+    let to = null;
+    if (e.key === "Enter" || e.key === " ") { this.treeAt = row.dataset.key; row.click(); }
+    else if (e.key === "ArrowDown") to = rows[at + 1];
+    else if (e.key === "ArrowUp") to = rows[at - 1];
+    else if (e.key === "Home") to = rows[0];
+    else if (e.key === "End") to = rows.at(-1);
+    else if (e.key === "ArrowRight" && open !== null) { if (open === "true") to = rows[at + 1]; else { this.treeAt = row.dataset.key; row.click(); } }
+    else if (e.key === "ArrowLeft" && open === "true") { this.treeAt = row.dataset.key; row.click(); }
+    else if (e.key === "ArrowLeft") to = rows.slice(0, at).reverse().find((r) => Number(r.getAttribute("aria-level")) < level);
+    else return;
+    e.preventDefault();
+    if (to) { this.treeStop(to); to.focus(); to.scrollIntoView({ block: "nearest" }); }
   }
 
   async nodeMenu(e) {
@@ -362,7 +393,7 @@ class CodeView {
     clear(this.tabsEl).append(...[...this.open.files].map(([key, f]) => {
       const active = key === this.open.active;
       return h("div", { class: `file-tab ${active ? "active" : ""}` },
-        h("button", { role: "tab", "aria-selected": String(active), title: f.title || f.path, onclick: () => this.activate(key), onauxclick: (e) => { if (e.button === 1) this.closeTab(key); } }, f.dirty ? "● " : "", f.title || f.path.split("/").pop()),
+        h("button", { role: "tab", "data-key": key, tabindex: active ? 0 : -1, "aria-selected": String(active), title: f.title || f.path, onclick: () => this.activate(key), onauxclick: (e) => { if (e.button === 1) this.closeTab(key); } }, f.dirty ? "● " : "", f.title || f.path.split("/").pop()),
         h("button", { class: "close", title: "Close", "aria-label": `Close ${f.title || f.path}`, onclick: () => this.closeTab(key) }, "×"));
     }));
     this.tabsEl.hidden = !this.open.files.size;
@@ -502,11 +533,11 @@ class CodeView {
     this.runPanel = null;
     const p = clear(this.panelEl);
     const tabs = [["agent", "Agent"], ["assistant", "Assistant"], ["patches", "Patches"], ["run", "Run"], ["git", "Git"], ["search", "Search"]];
-    p.append(h("div", { class: "tabs", role: "tablist" }, ...tabs.map(([k, label]) =>
-      h("button", { role: "tab", class: this.tab === k ? "active" : "", "aria-selected": String(this.tab === k), onclick: () => {
+    p.append(tabKeys(h("div", { class: "tabs", role: "tablist", "aria-label": "Tools" }, ...tabs.map(([k, label]) =>
+      h("button", { role: "tab", class: this.tab === k ? "active" : "", tabindex: this.tab === k ? 0 : -1, "aria-selected": String(this.tab === k), onclick: () => {
         this.tab = k; sessionStorage.setItem("code.tab", k); this.renderPanel();
-      } }, label))));
-    const body = h("div", { class: "tab-body" });
+      } }, label)))));
+    const body = h("div", { class: "tab-body", role: "tabpanel", "aria-label": Object.fromEntries(tabs)[this.tab] || "Tools" });
     p.append(body);
     const fn = { agent: this.tabAgent, assistant: this.tabAssistant, patches: this.tabPatches, run: this.tabRun, git: this.tabGit, search: this.tabSearch }[this.tab] || this.tabAssistant;
     fn.call(this, body).catch(errorToast);
@@ -540,7 +571,7 @@ class CodeView {
     if (this.chat) this.chat.destroy();
     const convs = await get(`/api/conversations?project_id=${this.pid}&mode=code`);
     const sel = select([{ value: "", label: "— new session —" }, ...convs.map((c) => ({ value: c.id, label: `${c.title} (${fmtTime(c.updated_at)})` }))],
-      sessionStorage.getItem(`code.conv.${this.pid}`) || (convs[0] && convs[0].id) || "");
+      sessionStorage.getItem(`code.conv.${this.pid}`) || (convs[0] && convs[0].id) || "", { "aria-label": "Session with the assistant" });
     const holder = h("div", { class: "assistant-pane" });
     body.append(h("div", { class: "row" }, sel), holder);
     this.chat = new ChatPanel(holder, { mode: "code", projectId: this.pid, compact: true, onOpenFile: (a) => this.openFile(a.filename, a.start || 1),
@@ -725,7 +756,7 @@ class CodeView {
     const msg = h("textarea", { rows: 3, placeholder: "Commit message" });
     const diffBox = h("div");
     const branches = await get(this.base("/git/branches")).catch(() => []);
-    const brSel = select(branches.map((b) => ({ value: b.name, label: b.name + (b.current ? " (current)" : "") })), st.branch);
+    const brSel = select(branches.map((b) => ({ value: b.name, label: b.name + (b.current ? " (current)" : "") })), st.branch, { "aria-label": "Branch" });
     body.append(
       h("p", {}, "Branch ", h("strong", {}, st.branch || "(detached)"), st.upstream ? ` → ${st.upstream} (+${st.ahead}/−${st.behind})` : "", " ", st.clean ? badge("clean", "ok") : badge(`${st.files.length} changed`, "warn")),
       files,
@@ -783,7 +814,7 @@ class CodeView {
     text.addEventListener("keydown", (e) => { if (e.key === "Enter") find(); });
     body.append(h("h4", {}, "Find text"), h("div", { class: "row" }, text, h("button", { onclick: find }, "Find")), hits, h("h4", {}, "Search the index"));
     const q = h("input", { type: "search", placeholder: "Search code and documents", "aria-label": "Search" });
-    const mode = select([{ value: "hybrid", label: "hybrid" }, { value: "keyword", label: "keyword" }, { value: "vector", label: "vector" }], "hybrid");
+    const mode = select([{ value: "hybrid", label: "hybrid" }, { value: "keyword", label: "keyword" }, { value: "vector", label: "vector" }], "hybrid", { "aria-label": "Way of searching" });
     // An index that is ready draws this part again. What was typed meanwhile stays.
     text.value = this.typed.text; q.value = this.typed.q;
     text.addEventListener("input", () => { this.typed.text = text.value; });

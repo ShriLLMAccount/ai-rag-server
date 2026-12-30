@@ -200,15 +200,15 @@ async function viewWorkers(body) {
   body.append(h("p", { class: "muted" }, "Remote GPU/TPU notebooks connect outbound to the worker API with a single-use enrollment token. Launch notebooks manually and follow each provider's terms; nothing here keeps notebooks alive. Google forbids workers in Colab sessions that are free of charge, and no rule of Kaggle that permits them was found (read on 2026-12-29). Jobs that you carry by hand need no worker: provider \"Notebook, by hand\"."));
   if (!poolIds.length) body.append(h("p", { class: "warn-box" }, "No worker_pool providers are configured. Add one under Providers (kind worker_pool)."));
   else {
-    const poolSel = select(poolIds.map((x) => ({ value: x, label: x })), poolIds[0]);
-    const label = h("input", { placeholder: "label, e.g. kaggle-gpu-session", maxlength: 100 });
+    const poolSel = select(poolIds.map((x) => ({ value: x, label: x })), poolIds[0], { "aria-label": "Pool" });
+    const label = h("input", { placeholder: "label, e.g. kaggle-gpu-session", maxlength: 100, "aria-label": "Label" });
     const ttl = h("input", { type: "number", min: 1, max: 168, value: 12 });
     body.append(h("section", { class: "card" }, h("h3", {}, "Create enrollment token"),
       h("div", { class: "row wrap" }, poolSel, label, h("label", { class: "inline" }, "TTL (h) ", ttl),
         h("button", { class: "primary", onclick: async () => {
           try {
             const r = await post("/api/workers/enrollments", { pool_id: poolSel.value, label: label.value, ttl_hours: Number(ttl.value), max_uses: 1 });
-            const tok = h("input", { value: r.token, readonly: true, class: "mono", onfocus: (e) => e.target.select() });
+            const tok = h("input", { value: r.token, readonly: true, class: "mono", "aria-label": "Token", onfocus: (e) => e.target.select() });
             await modal("Enrollment token (shown once)", h("div", {}, h("p", {}, r.note), tok,
               h("button", { onclick: async () => { try { await navigator.clipboard.writeText(r.token); toast("Copied", "ok"); } catch { tok.select(); } } }, "Copy"),
               h("p", { class: "muted small" }, `Expires ${fmtTime(r.expires_at)}. Revoke it if it is exposed.`)));

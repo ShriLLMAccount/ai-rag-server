@@ -127,6 +127,26 @@ def test_what_the_review_found_in_the_page(tmp_path: Path) -> None:
 
 
 @pytest.mark.skipif(not _playwright_available(), reason="Node.js Playwright is not available")
+def test_the_page_with_the_keyboard_in_low_windows_and_without_a_connection(tmp_path: Path) -> None:
+    ctx = build_context(make_settings(tmp_path))
+    user = ctx.auth.create_user("admin", TEST_PASSWORD, is_admin=True)
+    ctx.providers.upsert(ProviderConfig(id="slow", kind="simulated", display_name="slow", locality="local", approved_classifications=["public", "private"],
+                                        config={"token_delay_ms": 60}))
+    ctx.db.execute("INSERT INTO projects(id, owner_id, name, classification, created_at, updated_at) VALUES ('p_1', ?, 'Shop', 'public', 1, 1)", (user.id,))
+    for path in ("src/app.py", "src/lib/util.py", "README.md"):
+        ctx.workspace.write("p_1", path, "x = 1\n")
+    paragraph = "The quay is open from six to ten. " * 12
+    texts = {"c_a": 6, "c_b": 1, "c_long": 8}
+    for c in (*texts, "c_quotes"):
+        ctx.db.execute("INSERT INTO conversations(id, owner_id, title, provider_id, created_at, updated_at) VALUES (?, ?, ?, 'slow', 1, 1)", (c, user.id, f"conv {c}"))
+        for i in range(texts.get(c, 0)):
+            for role in ("user", "assistant"):
+                ctx.db.execute("INSERT INTO messages(id, conversation_id, role, content, status, created_at, updated_at) VALUES (?,?,?,?,'complete',?,1)", (f"{c}{i}{role}", c, role, paragraph, 2 + 2 * i + (role == "assistant")))
+    ctx.db.execute("INSERT INTO messages(id, conversation_id, role, content, status, created_at, updated_at) VALUES ('q', 'c_quotes', 'user', ?, 'complete', 2, 2)", (">" * 3000 + " deep",))
+    _walk(ctx, SCRIPT.with_name("usability_walk.cjs"), tmp_path / "screenshots", PROJECT="p_1")
+
+
+@pytest.mark.skipif(not _playwright_available(), reason="Node.js Playwright is not available")
 def test_first_steps_walkthrough(tmp_path: Path) -> None:
     """A new installation and the demonstration. The tests of the sample project run in the stand-in for the sandbox."""
     ctx = build_context(make_settings(tmp_path))
