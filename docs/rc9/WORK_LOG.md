@@ -103,7 +103,7 @@ tests that need it are marked. This one is marked now too. It runs in the Python
 * Page *Usage and routing*: who would be asked for a project, a use and a class of data, and why not the others; limits with their source; the last 14 days; failures by kind (migration 16).
 * Settings of a project had no page at all (a gap of RC8): name, class, provider and fallbacks for conversations and for code, test command, exclusions from the index.
 * Limits that a provider states in its headers are kept and shown; OpenRouter is asked for the limits of a key when a person presses the button.
-* Presets for Groq and Cloudflare Workers AI, tested against imitations. Their documentation could only be read in excerpts: [PROVIDER_COMPATIBILITY.md](PROVIDER_COMPATIBILITY.md).
+* Presets for Groq and Cloudflare Workers AI, tested against imitations. Their documentation could only be read in excerpts at that time; see the last entry of this log.
 * **Behaviour changed on purpose:** after an answer of a provider outside this computer that may have been worked on (500, 502, 504, broken off, too late), the named fallback is not asked by itself any more. RC8 did
   that. One test of RC8 used a 500 to look at the message of a fallback; it uses a 503 now, and new tests cover both cases.
 * A server that has no list of models is "there" and not offline.
@@ -172,3 +172,12 @@ tests that need it are marked. This one is marked now too. It runs in the Python
 * GitHub Actions on `0cb8ee5`: all seven jobs passed, [run 52852752876](https://github.com/ShriLLMAccount/ai-rag-server/actions/runs/52852752876): 3,846 passed on x86-64, 3,846 on ARM64, 3,770 on Python 3.11, 20 in the browser.
 * Compared with RC8: [PERFORMANCE_COMPARISON.md](PERFORMANCE_COMPARISON.md). The scripts needed two corrections to run with RC8.
 * Written: readiness report, handoff, text of the pull request (not opened), list for a later optimization.
+
+## 2026-12-30 — Groq and Cloudflare compared with their own pages
+
+* The owner allowed the two sites of the vendors ([ENVIRONMENT_CHANGES.md](ENVIRONMENT_CHANGES.md)). The presets had been written from excerpts of a search engine. The pages confirm the addresses, the limits, the refused fields and the errors.
+* **One thing was wrong:** Groq does not stream an answer for which a schema is sent, and AIRAG streams every answer. Each strict answer, review or step of the coding agent would have begun with a refused request, and gone on only if the wording of the refusal, which is
+  not documented, had one of the words that AIRAG looks for. Groq is asked in words from the start now.
+* Two messages are better: a spending limit of a Groq account that is used up (400) is named as one, and a model that Cloudflare no longer has (410) is a request that cannot work.
+* The form for Cloudflare warns that names without `@cf/` go to other companies, cost credits, and are kept in a log. Five more tests, in `test_rc9_routing.py`; three of them fail without the corrections.
+* Neither service was asked. All of this is after documentation and against imitations.

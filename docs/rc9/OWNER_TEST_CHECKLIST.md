@@ -62,7 +62,7 @@ AIRAG cannot guarantee that a provider charges nothing ([COST_CONTROLS.md](COST_
 | ☐ E2 | Ask ten questions; compare Admin → *Costs and connections* with the page of the provider | the same number of requests, cost 0. **If not, stop and write it down**: this comparison was never made |
 | ☐ E3 | OpenRouter with *only free*: ask for a paid model by name | refused before it leaves; nothing on the activity page |
 | ☐ E4 | Use up a daily limit, or put in a wrong key | the reason and the time to wait; no other provider steps in by itself |
-| ☐ E5 | Groq or Cloudflare: the same as E1. These two were written from the documentation without seeing the pages themselves | it works, or the message says what was different |
+| ☐ E5 | Groq or Cloudflare: the same as E1. These two were written after the documentation and never asked | it works, or the message says what was different |
 | ☐ E6 | Web research with Wikipedia: Admin → Providers → *Web search*, then in a public conversation *From the web* | you see what would be sent; the sources are marked *web* |
 
 ## F. Other devices (15 minutes)

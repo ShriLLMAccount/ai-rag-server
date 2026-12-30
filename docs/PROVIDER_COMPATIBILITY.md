@@ -47,7 +47,7 @@ bounded retries only before any output, and image parts only for providers decla
 | `vllm` | `http://127.0.0.1:8000/v1` | OpenAI-compatible server. | Live-unverified |
 | `openrouter` | `https://openrouter.ai/api/v1` | Cloud. Optional attribution headers via `extra_headers` (non-secret). Free-model availability and rate limits change; check before relying on them. Data policy differs per upstream model; approve only `public` unless you have checked. | Live-unverified |
 | `gemini` | `https://generativelanguage.googleapis.com/v1beta/openai` | Cloud, Google AI Studio key. The compatibility layer does not cover every Gemini feature. Free-tier terms may allow use of submitted data for product improvement; check the current terms and approve only `public` unless you have a plan whose terms you have checked. | Live-unverified |
-| `groq` | `https://api.groq.com/openai/v1` | Cloud. RC9; written from excerpts of its documentation. Limits per model come with every answer and are shown. | Live-unverified |
+| `groq` | `https://api.groq.com/openai/v1` | Cloud. RC9; written after its documentation. No schema is sent, because Groq cannot stream such answers. Limits per model come with every answer and are shown. | Live-unverified |
 | `cloudflare` | `https://api.cloudflare.com/client/v4/accounts/ACCOUNT_ID/ai/v1` | Cloud, Workers AI. RC9; the address holds the number of your account. | Live-unverified |
 | `openai` | `https://api.openai.com/v1` | Cloud. Not used by the project (no paid resources). | Live-unverified |
 

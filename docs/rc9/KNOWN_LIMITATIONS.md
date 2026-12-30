@@ -5,8 +5,8 @@ installation and backup in [../rc7/KNOWN_LIMITATIONS.md](../rc7/KNOWN_LIMITATION
 
 ## Never tried for real
 
-1. **No provider outside was ever contacted**: Gemini, OpenRouter, Groq, Cloudflare, search services. Their adapters follow the documentation and were tested with servers that imitate it. For Groq and Cloudflare only excerpts of a search engine could be read, not
-   the pages themselves ([PROVIDER_COMPATIBILITY.md](PROVIDER_COMPATIBILITY.md)).
+1. **No provider outside was ever contacted**: Gemini, OpenRouter, Groq, Cloudflare, search services. Their adapters follow the documentation and were tested with servers that imitate it. What was read, and when:
+   [PROVIDER_COMPATIBILITY.md](PROVIDER_COMPATIBILITY.md).
 2. **The computer of the owner.** Everything ran on rented machines. Speed, memory under load, heat and days of operation there are unknown.
 3. **Real models above 2 billion parameters** in this version. Two small ones were measured ([EVALUATION_RESULTS.md](EVALUATION_RESULTS.md)). No graphics card and no TPU was used; the numbers of `airag_fit.py` are estimates.
 4. **Screen readers, browsers other than Chromium, a real phone.**

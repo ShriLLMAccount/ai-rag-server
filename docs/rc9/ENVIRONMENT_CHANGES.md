@@ -1,6 +1,6 @@
 # Changes to the development environment
 
-Nothing here concerns an installation of AIRAG. No permission or account was changed, and nothing was bought or put into operation outside.
+Nothing here concerns an installation of AIRAG. No account was changed, and nothing was bought or put into operation outside. One permission was added, with the owner's approval: see *Network*.
 
 | Change | Why | Keep? |
 |---|---|---|
@@ -15,5 +15,11 @@ Nothing here concerns an installation of AIRAG. No permission or account was cha
 
 ## Network
 
-The rules of the development environment were not changed. Two pages of vendors could not be read, because the environment allows only some hosts: `console.groq.com` and `developers.cloudflare.com`. What the presets for Groq and Cloudflare know comes from
-excerpts of these pages that a search engine returned ([PROVIDER_COMPATIBILITY.md](PROVIDER_COMPATIBILITY.md)). To compare them with the vendors' own pages, these two hosts would have to be allowed; reading them needs no account and no key.
+| | |
+|---|---|
+| **What** | two hosts added to those that the cloud environment "Default" of the owner allows: `console.groq.com` and `developers.cloudflare.com`. Nothing was removed; access stays limited to a list of hosts |
+| **When, by whom** | 2026-12-30, after the work was finished otherwise; proposed by the assistant, approved by the owner |
+| **Why** | the presets for Groq and Cloudflare were written from excerpts of a search engine. The pages themselves could not be opened |
+| **What for** | public documentation, read with `curl`, without an account or a key. The services themselves (`api.groq.com`, `api.cloudflare.com`) were not allowed and not asked |
+| **What came of it** | three corrections and two warnings: [PROVIDER_COMPATIBILITY.md](PROVIDER_COMPATIBILITY.md) |
+| **Keep?** | harmless, and useful when the presets are looked at again. Not needed by AIRAG: it can be removed in the settings of the environment. The environment is shared by all projects of the owner that use "Default" |

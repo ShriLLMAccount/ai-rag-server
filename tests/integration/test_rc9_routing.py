@@ -1,7 +1,7 @@
 """RC9: who would be asked, what is known about limits, what a project prefers, and the presets for Groq and Cloudflare.
 
 EVIDENCE LEVEL: simulated HTTP. The imitations of Groq and Cloudflare are written after their documentation (docs/rc9/PROVIDER_COMPATIBILITY.md says which
-part of it); no request was made to either of them, so nothing here proves that the real services behave like this.
+pages, read on 2026-12-30); no request was made to either of them, so nothing here proves that the real services behave like this.
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ from airag.providers.base import ChatRequest, ErrorCode, GenerationParams, Provi
 from airag.providers.openai_compatible import PRESETS, OpenAICompatibleProvider
 from airag.providers.registry import RoutingError, RoutingPolicy
 from conftest import login
+from integration.test_grounding_modes import project
 from integration.test_rc8_provider_protocols import DONE, chunk, stream, text
 from integration.test_rc9_connections import add
 from integration.test_rc9_costs import ask
@@ -46,7 +47,7 @@ class Groq:
                "x-ratelimit-limit-tokens": "18000", "x-ratelimit-remaining-tokens": "17997", "x-ratelimit-reset-tokens": "7.66s"}
 
     def __init__(self) -> None:
-        self.busy, self.bodies = False, []
+        self.busy, self.bodies, self.says = False, [], ""
 
     def __call__(self, r: httpx.Request) -> httpx.Response:
         assert r.url.host == "api.groq.com" and r.url.path.startswith("/openai/v1/") and r.headers["authorization"] == "Bearer " + "k" * 20
@@ -56,9 +57,11 @@ class Groq:
         self.bodies.append(body)
         if {"logprobs", "logit_bias", "top_logprobs"} & set(body) or any("name" in m for m in body["messages"]) or body.get("n", 1) != 1:
             return httpx.Response(400, json={"error": {"message": "this field is not supported", "type": "invalid_request_error"}})
+        if body.get("stream") and "response_format" in body:  # the documentation says so, but not in which words the service does
+            return httpx.Response(400, json={"error": {"message": "this combination is not supported", "type": "invalid_request_error"}})
         if self.busy:
             return httpx.Response(429, headers={**self.HEADERS, "retry-after": "7"}, json={"error": {"message": "Rate limit reached for model `example-8b`", "type": "tokens", "code": "rate_limit_exceeded"}})
-        answer = stream(chunk("Hel"), chunk("lo", "stop"), {"choices": [], "usage": {"prompt_tokens": 9, "completion_tokens": 2, "total_tokens": 11}}, DONE)(r)
+        answer = stream(*([chunk(self.says, "stop")] if self.says else [chunk("Hel"), chunk("lo", "stop")]), {"choices": [], "usage": {"prompt_tokens": 9, "completion_tokens": 2, "total_tokens": 11}}, DONE)(r)
         answer.headers.update(self.HEADERS)
         return answer
 
@@ -82,6 +85,33 @@ async def test_a_full_groq_account_says_how_long_to_wait_and_nobody_steps_in(mon
     with pytest.raises(ProviderError) as e:
         await run(outside("groq", groq, monkeypatch), "example-8b")
     assert e.value.code == ErrorCode.RATE_LIMITED and e.value.retry_after_s == 7 and len(groq.bodies) == 1
+
+
+async def test_the_spending_limit_of_a_groq_account_is_named_as_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    p = outside("groq", lambda r: httpx.Response(400, json={"error": {"message": "API access is blocked for this organization", "type": "invalid_request_error", "code": "blocked_api_access"}}), monkeypatch)
+    with pytest.raises(ProviderError) as e:
+        await run(p, "example-8b")
+    assert e.value.code == ErrorCode.POLICY and not e.value.retryable and "a spending limit of the account (quota) is reached (400)" in e.value.message
+
+
+def test_a_strict_answer_of_groq_is_asked_for_in_words_and_needs_no_refused_request(app_ctx: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    client, ctx = app_ctx
+    monkeypatch.setenv("SOME_KEY", "k" * 20)
+    groq = Groq()
+    groq.says = json.dumps({"quote": "The Skerry 14 weighs 84 kg", "answer": "The Skerry 14 weighs 84 kg."})
+    ctx.providers.upsert(ProviderConfig(id="gq", kind="openai_compatible", display_name="gq", locality="cloud", base_url=PRESETS["groq"]["base_url"], approved_classifications=["public"],
+                                        config={"preset": "groq", "api_key_ref": "env:SOME_KEY", "trust_env_proxy": False, "max_retries": 0, "may_cost": True, "models": ["example-8b"]}))
+    p = ctx.providers.get("gq")
+    p._transport = httpx.MockTransport(groq)
+    assert not p.accepts_schema("example-8b") and outside("openai", groq, monkeypatch).accepts_schema("example-8b"), "the others are asked as before"
+    pid = project(client)
+    client.patch(f"/api/projects/{pid}", json={"classification": "public"}).raise_for_status()
+    conv = client.post("/api/conversations", json={"project_id": pid, "classification": "public", "provider_id": "gq", "model": "example-8b", "settings": {"grounding": "strict"}}).json()
+    client.post(f"/api/conversations/{conv['id']}/messages", json={"content": "How heavy is the Skerry 14?", "stream": False}).raise_for_status()
+    m = client.get(f"/api/conversations/{conv['id']}").json()["messages"][-1]
+    assert m["status"] == "complete" and m["grounding"]["outcome"] == "answered", m
+    assert len(groq.bodies) == 1 and "response_format" not in groq.bodies[0]
+    assert "quote" in str(groq.bodies[0]["messages"]), "the form is described in the text"
 
 
 async def test_only_free_cannot_be_shown_where_a_list_has_no_prices(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -117,9 +147,21 @@ async def test_the_cloudflare_preset_answers_without_a_list_of_models(monkeypatc
     assert seen[-1] == f"/client/v4/accounts/{'0' * 32}/ai/v1/embeddings"
 
 
+@pytest.mark.parametrize("status, code, message, kind, again", [
+    (429, 3040, "Capacity temporarily exceeded, please try again.", ErrorCode.RATE_LIMITED, True),
+    (410, 5028, "@cf/example/model-8b was deprecated on 2026-10-01. See the model catalog for alternatives.", ErrorCode.BAD_REQUEST, False),
+    (400, 5007, "No such model @cf/example/model-8b or task", ErrorCode.BAD_REQUEST, False),
+])
+async def test_other_errors_of_cloudflare_say_what_is_wrong(monkeypatch: pytest.MonkeyPatch, status: int, code: int, message: str, kind: ErrorCode, again: bool) -> None:
+    p = outside("cloudflare", lambda r: httpx.Response(status, json={"success": False, "errors": [{"code": code, "message": message}], "result": None}), monkeypatch)
+    with pytest.raises(ProviderError) as e:
+        await run(p, "@cf/example/model-8b")
+    assert e.value.code == kind and e.value.retryable is again and message[:40] in e.value.message
+
+
 @pytest.mark.parametrize("status, code, message", [
-    (429, 3036, "you have used up your daily free allocation of 10,000 neurons, please upgrade to Cloudflare's Workers Paid plan"),
-    (403, 5035, "This model requires a Workers Paid plan"),
+    (429, 3036, "You have used up your daily free allocation of 10,000 neurons. Please upgrade to Cloudflare's Workers Paid plan if you would like to continue usage."),
+    (403, 5035, "This model requires a Workers Paid plan. See pricing for details."),
 ])
 async def test_what_the_free_plan_does_not_cover_is_a_matter_of_quota_and_not_of_the_key(monkeypatch: pytest.MonkeyPatch, status: int, code: int, message: str) -> None:
     p = outside("cloudflare", lambda r: httpx.Response(status, json={"success": False, "errors": [{"code": code, "message": message}], "result": None}), monkeypatch)

@@ -191,9 +191,9 @@ def _map_status(status: int, body: str, provider_id: str, started: bool = False,
     source = str(meta.get("limit_source")) if isinstance(meta, dict) else ""
     if status == 402 and "in_flight" in source:  # OpenRouter: too much is being answered at the moment; the balance is not empty
         return ProviderError(ErrorCode.RATE_LIMITED, f"rate limited: {snippet}", provider_id=provider_id, retry_after_s=hint)
-    if status == 403 and re.search(r"budget|key_limit", source):
-        # OpenRouter: a limit that the owner of the account has set. The key is a good one.
-        return ProviderError(ErrorCode.POLICY, f"a spending limit of the account (quota) is reached (403): {snippet}", provider_id=provider_id,
+    if status == 403 and re.search(r"budget|key_limit", source) or status == 400 and "blocked_api_access" in low:
+        # OpenRouter, and with 400 Groq: a limit that the owner of the account has set. The key is a good one.
+        return ProviderError(ErrorCode.POLICY, f"a spending limit of the account (quota) is reached ({status}): {snippet}", provider_id=provider_id,
                              retryable=False)
     if status in (403, 429) and _USED_UP.search(body):  # Cloudflare: the free share of the day, or a model that is not part of the free plan
         return ProviderError(ErrorCode.POLICY, f"the plan of the account (quota) does not allow this ({status}): {snippet}", provider_id=provider_id,
@@ -224,7 +224,7 @@ def _map_status(status: int, body: str, provider_id: str, started: bool = False,
         # llama.cpp answers so if it was started without what the request needs: asking again would end the same way.
         return ProviderError(ErrorCode.BAD_REQUEST, f"not supported by this server as it was started ({status}): {snippet}",
                              provider_id=provider_id)
-    if status in (400, 404, 413, 422):
+    if status in (400, 404, 410, 413, 422):  # 410: Cloudflare for a model that it no longer has
         return ProviderError(ErrorCode.BAD_REQUEST, f"bad request ({status}): {snippet}", provider_id=provider_id)
     if status in (502, 503, 504, 529):
         # 503 and 529 refuse the request; behind 502 and 504 is a gateway that lost sight of it.
@@ -411,6 +411,10 @@ class OpenAICompatibleProvider(Provider):
 
     def __init__(self, cfg: ProviderConfig, *, transport: httpx.AsyncBaseTransport | None = None) -> None:
         super().__init__(cfg)
+        if cfg.config.get("preset") == "groq":
+            # Its documentation: no "structured outputs" for an answer that is streamed, and here every one is. So the form is described in words from
+            # the start, instead of a request that is refused each time.
+            self.SCHEMA_REQUESTS = False
         self.base_url = validate_base_url(cfg.base_url, cfg.locality)
         self._transport = transport
         self._client: httpx.AsyncClient | None = None
