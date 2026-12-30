@@ -60,3 +60,6 @@ installation and backup in [../rc7/KNOWN_LIMITATIONS.md](../rc7/KNOWN_LIMITATION
 30. One process, one computer, SQLite. Users are separated from each other, but there are no groups and no shared projects.
 31. There is no way back to RC8 with data of RC9 except the backup from before the upgrade. `./airagctl upgrade` makes it.
 32. Providers in the cloud that were set up with RC8 get no request until an administrator has decided about costs once. `airag upgrade --dry-run`, `airag preflight` and the page of the provider say so.
+33. The daily limit for questions to a search service holds for the whole installation, not for each user. There is no limit on how many reviews a user can start; each has its own budget.
+34. Two places are slow with very large input: the list of specifications reads every text again, and a single paragraph of about 80 KB takes the page noticeable time to draw.
+35. A file whose name is not UTF-8 or has a control character is listed by *Git*, but cannot be committed there. Rename it, or use git on the server.

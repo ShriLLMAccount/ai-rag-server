@@ -85,7 +85,7 @@ def test_the_rules_of_the_older_releases_are_unchanged() -> None:
 
 def test_the_new_version_of_a_file_is_taken_and_not_the_quoted_old_one() -> None:
     old, new, use = "def f():\n    # a comment of the old version\n    return 1\n", "def f():\n    return 2\n    # end\n", "f()\n"
-    assert code_in(f"Before:\n```python\n{old}```\nAfter:\n```python\n{new}```\nUse it:\n```python\n{use}```") == new
+    assert code_in(f"Before:\n```python\n{old}```\nAfter:\n```python\n{new}```\nUse it:\n```python\n{use}```", old) == new
 
 
 # ---- stopping and going on -------------------------------------------------------------------------------------------------------------------------------

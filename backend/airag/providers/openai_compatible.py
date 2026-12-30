@@ -546,7 +546,10 @@ class OpenAICompatibleProvider(Provider):
             except ProviderError:
                 return  # it stays unknown
             found = data.get("data") if status == 200 and isinstance(data, dict) else None
-            if not isinstance(found, dict) or (cost := cost_of({"cost": found.get("total_cost")})) is None:
+            if not isinstance(found, dict):
+                continue
+            usage = {"cost": found.get("total_cost"), "is_byok": found.get("is_byok"), "cost_details": {"upstream_inference_cost": found.get("upstream_inference_cost")}}
+            if (cost := cost_of(usage)) is None:  # nothing that can be read, or a key of another company and not what that one charges
                 continue
             tokens = [v if isinstance(v := found.get(k), int) and not isinstance(v, bool) else None for k in ("native_tokens_prompt", "native_tokens_completion")]
             self.ledger.settle(row, "reported" if cost > 0 else "confirmed_zero", cost, tuple(tokens), "asked for afterwards")

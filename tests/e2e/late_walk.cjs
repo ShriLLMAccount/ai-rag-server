@@ -1,0 +1,110 @@
+// What the last look at the corrections found in the page: a key pressed twice, a question that is asked while one is away, text that goes into another field.
+const { walk } = require('./walk.cjs');
+const { PROJECT } = process.env;
+walk([/ERR_FAILED/, /No connection to AIRAG/, /HTTP 409 POST .*\/messages$/, /status of 409/], async (w) => {
+  const { page, step, must, api, BASE } = w;
+  page.on('dialog', (d) => d.accept());
+  const field = '.composer textarea', stop = '.composer button.danger';
+  const messages = async (id) => (await api('get', `/api/conversations/${id}`)).messages;
+  const show = async (id) => { await page.goto(`${BASE}/#/chat/${id}`); await titled(id); };
+  const titled = (id) => page.waitForFunction((t) => (document.querySelector('.conv-title') || {}).textContent === t, `conv ${id}`);
+  const choose = async (id) => { await page.click(`.conv-list a:has-text("conv ${id}")`); await titled(id); };
+  const send = async (text) => { await page.fill(field, text); await page.keyboard.press('Enter'); };
+  const finished = (n) => page.waitForFunction((k) => document.querySelectorAll('.msg.assistant').length === k && document.querySelector('.composer button.danger').hidden, n, { timeout: 15000 });
+
+  await step('the next question is written into its own field, although an earlier one is being changed', async () => {
+    await show('c_a');
+    await page.click('.msg.user button:has-text("Edit")');
+    await page.keyboard.type(' (later)');
+    await page.click(field);
+    await page.keyboard.type('a new question');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector(stop, { state: 'visible' });
+    await page.focus(field);
+    await page.keyboard.type('and the ');
+    await finished(2);
+    await page.waitForTimeout(400);
+    await page.keyboard.type('next one');
+    must(await page.inputValue(field) === 'and the next one', `the field for the next question has: ${await page.inputValue(field)}`);
+    must(await page.inputValue('textarea[aria-label="Change the message"]') === 'earlier text (later)', 'what was changed is still there, and nothing else');
+  });
+  for (const [id, how] of [['c_b', 'to another conversation and back'], ['c_d', 'by loading the page again']]) {
+    await step(`a question whose passages are looked for is not asked twice by going ${how}`, async () => {
+      await show(id);
+      await send('please search slowly for this');
+      await page.waitForTimeout(400);
+      if (id === 'c_b') { await choose('c_c'); await choose('c_b'); } else { await page.reload(); await titled(id); }
+      await page.waitForSelector('.messages [role=status]:has-text("Your question has arrived")');
+      must(await page.inputValue(field) === '' && await page.isVisible(stop) && await page.locator('.msg.user:has-text("slowly")').count() === 1, 'the question is shown as asked, and the field is empty');
+      await finished(1);
+      const there = await messages(id);
+      must(there.length === 2 && there[1].status === 'complete', `on the server: ${there.map((m) => `${m.role} ${m.status}`)}`);
+      must(await page.inputValue(field) === '', 'the field stays empty');
+    });
+  }
+  await step('such a question can be stopped after coming back, and then stands in the field again', async () => {
+    await show('c_e');
+    await send('search slowly and stop');
+    await page.waitForTimeout(300);
+    await page.reload();
+    await titled('c_e');
+    await page.click(stop);
+    await page.waitForFunction(() => document.querySelector('.composer textarea').value === 'search slowly and stop');
+    await page.waitForTimeout(3000);
+    must((await messages('c_e')).length === 0, 'nothing was stored, and no model was asked');
+  });
+  await step('a conversation that cannot be loaded does not leave a dead piece of an answer', async () => {
+    await show('c_c');
+    await send('a question with a longer answer');
+    await page.waitForSelector('.msg.assistant .msg-body:has-text("Simulated")');
+    await page.route('**/api/conversations/c_a', (r) => r.abort());
+    await page.click('.conv-list a:has-text("conv c_a")');
+    await page.waitForTimeout(500);
+    await page.unroute('**/api/conversations/c_a');
+    await finished(1);
+    const words = (t) => t.match(/[a-z]+/gi), answer = words((await messages('c_c'))[1].content), shown = words(await page.innerText('.msg.assistant .msg-body'));
+    must(answer.at(-1) === shown.at(-1) && await page.innerText('.conv-title') === 'conv c_c', `the whole answer is shown, up to "${answer.at(-1)}": it ends with "${shown.at(-1)}"`);
+    must(page.url().endsWith('#/chat/c_c'), `the address belongs to what is shown: ${page.url()}`);
+    await choose('c_a');
+  });
+  await step('"Reject" pressed twice refuses one command', async () => {
+    await page.evaluate(() => sessionStorage.setItem('code.tab', 'run'));
+    await page.goto(`${BASE}/#/code/${PROJECT}`);
+    await page.locator('.exec-row button:has-text("Reject")').first().focus();
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.querySelectorAll('.exec-row').length === 3 && [...document.querySelectorAll('.exec-row button')].filter((b) => b.textContent === 'Reject').length === 2);
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(500);
+    const states = (await api('get', `/api/projects/${PROJECT}/executions`)).items.map((x) => x.status);
+    must(states.filter((x) => x === 'pending_approval').length === 2, `the others still wait: ${states}`);
+  });
+  await step('a button of the next decision is not the button that was pressed', async () => {
+    const at = await page.evaluate(async () => {
+      const box = document.createElement('div');
+      document.querySelector('#view').append(box);
+      const draw = (id, text) => { box.innerHTML = '<section class="card"><h3>Accept this change?</h3><p></p><button>Accept without running</button></section>'; box.firstChild.dataset.row = id; box.querySelector('p').textContent = text; };
+      const found = [];
+      for (const [first, second] of [[['a1', 'one'], ['a2', 'one']], [['a3', 'x'], ['a3', 'y']]]) {
+        draw(...first); box.querySelector('button').focus();
+        draw(...second); await new Promise((r) => setTimeout(r, 60));
+        found.push(document.activeElement === box.querySelector('button'));
+        document.activeElement.blur();
+      }
+      box.remove();
+      return found;
+    });
+    must(!at[0] && at[1], `another decision, the same decision drawn again: ${at}`);
+  });
+  await step('a file whose lines end in another way says so', async () => {
+    await page.click('.tree .node:has-text("cr.txt")');
+    await page.waitForSelector('text=mixed line ends');
+  });
+  await step('a file that git cannot be told about is not ticked, and the others are committed', async () => {
+    await page.click('.side-panel [role=tab]:has-text("Git")');
+    await page.waitForSelector('text=cannot be committed here');
+    must(await page.locator('.side-panel li input:disabled:not(:checked)').count() === 1, 'it cannot be ticked');
+    await page.fill('.side-panel textarea', 'all that can be');
+    await page.click('.side-panel button:has-text("Commit")');
+    await page.waitForFunction(() => document.querySelectorAll('.side-panel li input[type=checkbox]').length === 1);
+  });
+});

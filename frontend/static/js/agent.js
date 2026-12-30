@@ -372,6 +372,7 @@ export class RunPanel {
     if (r.group === "stopped") box.append(this.stoppedCard());
     else if (r.approval && r.group === "waiting") box.append({ plan: () => this.planCard(), patch: () => this.patchCard(), execution: () => this.runCard(), final: () => this.finalCard() }[r.approval.kind]());
     else if (r.group === "finished") box.append(this.finishedCard());
+    if (box.firstChild && r.approval) box.firstChild.dataset.row = r.approval.id; // the next decision can look the same, and is another one
   }
 
   /** A text beside this decision. It stays while somebody looks at another page, and belongs to no other decision. */

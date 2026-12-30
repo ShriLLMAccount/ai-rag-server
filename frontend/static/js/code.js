@@ -32,7 +32,7 @@ function openFiles(pid) {
   return OPEN.get(pid);
 }
 /** The text field of a browser knows one kind of line end. A file with the others (Windows) gets them back when it is saved. */
-const lines = (content) => ({ text: content.replace(/\r\n?/g, "\n"), ends: content.includes("\r\n") ? (/(^|[^\r])\n|\r(?!\n)/.test(content) ? "mixed" : "\r\n") : "\n" });
+const lines = (content) => ({ text: content.replace(/\r\n?/g, "\n"), ends: /\r(?!\n)/.test(content) ? "mixed" : content.includes("\r\n") ? (/(^|[^\r])\n/.test(content) ? "mixed" : "\r\n") : "\n" });
 const asStored = (f, text) => (f.ends === "\r\n" ? text.replace(/\n/g, "\r\n") : text);
 const about = (f) => `${fmtBytes(f.size)} · ${langOf(f.path) || "text"}${f.ends === "\r\n" ? " · Windows line ends" : f.ends === "mixed" ? " · mixed line ends: saving makes them alike" : ""}`;
 
@@ -683,7 +683,7 @@ class CodeView {
     items = items || (await get(this.base("/executions"))).items;
     clear(el).append(h("h4", {}, "History"));
     for (const x of items) {
-      const row = h("div", { class: "exec-row" }, statusBadge(x.status), " ", h("code", {}, x.command.display || ""),
+      const row = h("div", { class: "exec-row", dataset: { row: x.id } }, statusBadge(x.status), " ", h("code", {}, x.command.display || ""),
         x.exit_code !== null && x.exit_code !== undefined ? h("span", { class: "muted small" }, ` exit ${x.exit_code}`) : null,
         h("span", { class: "muted small" }, ` · ${x.origin} · ${fmtTime(x.created_at)}`));
       if (x.status === "pending_approval") {
@@ -749,10 +749,11 @@ class CodeView {
     }
     const ticks = new Map();
     const files = h("ul", { class: "plain small" }, ...st.files.map((f) => {
-      const tick = h("input", { type: "checkbox", checked: true, "aria-label": `Commit ${f.path}` });
+      const tick = h("input", { type: "checkbox", checked: !f.unusable, disabled: !!f.unusable, "aria-label": `Commit ${f.path}` });
       ticks.set(f.path, tick);
-      return h("li", {}, tick, " ", h("code", { title: "What git says about it" }, f.xy), " ", h("button", { class: "link", title: "Open", onclick: () => (f.path.endsWith("/") ? null : this.openFile(f.path)) }, f.path));
-    }));
+      return h("li", {}, tick, " ", h("code", { title: "What git says about it" }, f.xy), " ", h("button", { class: "link", title: "Open", onclick: () => (f.path.endsWith("/") ? null : this.openFile(f.path)) }, f.path),
+        f.unusable ? h("span", { class: "warn small" }, ` cannot be committed here (${f.unusable}). Rename the file, or commit it with git on the server.`) : null);
+    }), st.more ? h("li", { class: "warn" }, `${st.more} more changed file(s) are not listed and do not belong to this commit. Commit these first, then the next ones appear.`) : "");
     const msg = h("textarea", { rows: 3, placeholder: "Commit message" });
     const diffBox = h("div");
     const branches = await get(this.base("/git/branches")).catch(() => []);

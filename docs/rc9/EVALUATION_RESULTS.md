@@ -16,7 +16,7 @@ Everything here was measured by the application itself with `airag eval run`, wi
 | Models | A: `ai/granite4.1:3b-q4_K_M` (2.0 GB file, server used up to 5.1 GiB); B: `ai/smollm2:1.7b-q4_K_M` (1.0 GB file). Both fetched from Docker Hub with a checked digest |
 | Settings | temperature 0, seed 1, one repetition, strict answers, hybrid search with the built-in embedder |
 | Code | commit `ddb537d` of this branch (the reports say "unknown" because they were made in a second working copy; since corrected) |
-| Grading | by rules (`rules/2`), no model as a judge, no human review |
+| Grading | by rules (`rules/2`), no model as a judge, no human review. Graded again with `rules/3`: the same grade for every answer |
 | Data | the development sets `basics-development` (10 questions) and `harbour-development` version 2 (14 questions about 8 invented documents). The held-out sets were not touched |
 | Evidence | [results/](results/): the four complete reports with every answer and its grade |
 

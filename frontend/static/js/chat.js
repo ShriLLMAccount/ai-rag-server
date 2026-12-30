@@ -31,15 +31,20 @@ function keepDraft(id, draft) {
   } catch { /* full or not allowed: then it lives as long as the page */ }
 }
 
-/** What stands in the field. A message that was sent, but whose arrival nobody has confirmed (``sending``), is either in the conversation by
- * now, or it is text that was typed and goes back into the field. */
+/** What stands in the field. A message that was sent, but whose arrival nobody has confirmed (``sending``), is in the conversation by now, or the
+ * server is still looking for passages for it, or it is text that was typed and goes back into the field. */
 function draftOf(draft, conv) {
   const { text = "", files = [], sending = null } = draft || {};
   if (!sending || isStored(conv, sending)) return { ...draft, text, files, sending: null };
+  if ((conv.searching || []).includes(sending.request)) return { ...draft, text, files };
+  // Were it still on its way to the server, it would be answered there while it can be changed here.
+  if (sending.request) post(`/api/conversations/${conv.id}/withdraw`, { request_id: sending.request }).catch(() => {});
   return { ...draft, text: [sending.content, text].filter((x) => x.trim()).join("\n\n"), files: [...sending.files, ...files], at: null, sending: null };
 }
 
 const pause = (ms) => new Promise((done) => { const t = setTimeout(end, ms); function end() { clearTimeout(t); window.removeEventListener("online", end); done(); } window.addEventListener("online", end); });
+
+const nameRequest = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 
 const waiting = (m) => ((m.grounding || {}).outcome === "pending" && m.status === "complete" && m.grounding.job_id) || null;
 
@@ -61,9 +66,15 @@ export class ChatPanel {
   }
 
   async open(conversationId) {
+    const left = this.abort && this.conv && this.conv.id !== conversationId ? this.conv.id : null;
     if (this.abort) this.abort.abort();
     const wanted = this.wanted = {}; // of two that overlap, the later one is shown, whichever arrives first
-    const conv = conversationId ? await get(`/api/conversations/${conversationId}`) : null;
+    let conv = null;
+    try { if (conversationId) conv = await get(`/api/conversations/${conversationId}`); } catch (e) {
+      // The one that is still shown was left in the middle of an answer: it goes on there, and its address stands above again.
+      if (left && this.wanted === wanted && !this.gone) { if (!this.compact) history.replaceState(null, "", `#/chat/${left}`); this.reopen(left); }
+      throw e;
+    }
     if (this.wanted !== wanted) return;
     this.conv = conv;
     const layout = this.root.closest(".layout");
@@ -72,7 +83,26 @@ export class ChatPanel {
     this.render();
     // Recover a response that was still streaming (e.g. after a page reload).
     const live = this.conv && this.conv.messages.find((m) => m.status === "streaming");
-    if (live) this.attach(live.id);
+    if (live) this.attach(live.id); else if (conv && (conv.searching || []).length) this.follow(conv.searching[0]);
+  }
+
+  /** A question was asked before this page was left or loaded again, and the server is still looking for passages: there is no answer to follow yet. */
+  async follow(request) {
+    const id = this.conv.id, wanted = this.wanted, asked = this.unsent && this.unsent.request === request ? this.unsent : null, stop = this.abort = new AbortController();
+    this.requestId = request;
+    if (asked) this.list.append(this.messageEl({ id: "pending-user", role: "user", content: asked.content, created_at: Date.now() / 1000, status: "complete", attachments: asked.files }));
+    this.list.append(h("div", { class: "muted small", role: "status" }, "Your question has arrived. Passages for it are still being looked for…"));
+    this.setBusy(true);
+    this.list.scrollTop = this.list.scrollHeight;
+    while (!stop.signal.aborted) {
+      await new Promise((done) => { const t = setTimeout(done, 700); stop.signal.addEventListener("abort", () => { clearTimeout(t); done(); }, { once: true }); });
+      const now = stop.signal.aborted ? null : await get(`/api/conversations/${id}`).catch(() => null);
+      if (now && !(now.searching || []).includes(request)) break;
+    }
+    if (this.abort !== stop) return;
+    this.abort = this.requestId = null;
+    this.setBusy(false);
+    if (!this.gone && this.wanted === wanted) await this.reopen(id);
   }
 
   async newConversation() {
@@ -88,7 +118,8 @@ export class ChatPanel {
 
   render() {
     const place = this.list && this.list.isConnected && !this.atEnd() ? [this.list.scrollTop, (this.root.closest(".layout") || {}).scrollTop] : null; // somebody reads further up
-    const focus = this.root.contains(document.activeElement) ? document.activeElement.getAttribute("aria-label") : null;
+    const active = this.root.contains(document.activeElement) ? document.activeElement : null, focus = active && active.getAttribute("aria-label");
+    const caret = active && active.localName === "textarea" ? [active.selectionStart, active.selectionEnd] : null;
     const same = this.conv && this.drawn === this.conv.id;
     if (this.drawn && this.input) this.keep();
     this.drawn = this.conv ? this.conv.id : null;
@@ -199,19 +230,19 @@ export class ChatPanel {
         h("button", { onclick: () => openResearch(this), title: "Excerpts from web pages: enter one yourself, or approve a question to a search service" }, "From the web"),
         h("span", { class: "spacer" }), this.cancelBtn, this.sendBtn));
     root.append(h("div", { class: "chat" }, header, h("div", { class: "chat-body" }, this.list, this.sources), composer));
-    this.unsent = null; // it stands in the draft of its conversation, which was kept above
-    const draft = draftOf(this.drafts.get(c.id) || readDraft(c.id), c);
+    const draft = draftOf(this.drafts.get(c.id) || readDraft(c.id), c); // what was sent from another conversation stands in the draft of that one
+    this.unsent = draft.sending;
     this.changing = draft.edit || null;
     input.value = draft.text;
     this.pendingAttachments = draft.files;
     this.renderAttachments();
-    if (same && focus) {
+    const old = this.changing && c.messages.find((m) => m.id === this.changing.id);
+    if (!old) this.changing = null; else if (!(c.searching || []).includes(this.changing.request)) this.edit(old, this.changing.text, this.changing.files, false);
+    if (same && focus) { // after the field for changing a question was opened again: whoever writes the next question goes on writing that
       const again = [...root.querySelectorAll("[aria-label]")].find((e) => e.getAttribute("aria-label") === focus);
       if (again) again.focus({ preventScroll: true });
-      if (again === input && draft.at) input.setSelectionRange(...draft.at);
+      if (again && caret && again.localName === "textarea") again.setSelectionRange(...(again === input && draft.at) || caret);
     }
-    const old = this.changing && c.messages.find((m) => m.id === this.changing.id);
-    if (old) this.edit(old, this.changing.text, this.changing.files); else this.changing = null;
     this.keep();
     if (this.lost) this.setBusy(false);
     if (same && place) { this.list.scrollTop = place[0]; if (place[1]) this.root.closest(".layout").scrollTop = place[1]; } else this.scroll();
@@ -276,7 +307,8 @@ export class ChatPanel {
     const err = m.error ? h("div", { class: "error small" }, m.error) : null;
     const attach = (m.attachments || []).length ? h("div", { class: "attachments" }, m.attachments.map((a) => fileChip(a, null, this.onOpenFile))) : null;
     const cut = (m.routing || {}).finish_reason === "length"
-      ? h("div", { class: "warn-box small" }, "This answer was cut off at the output limit. Raise \"Max output tokens\" in Settings to get all of it.") : /filter|safety|recitation|prohibit|blocklist|abort/.test((m.routing || {}).finish_reason || "")
+      ? h("div", { class: "warn-box small" }, ((m.routing || {}).prompt || {}).answer_cut_to ? "This answer was cut off because the window of the model is full: the question, its passages and the conversation left no more room. Ask in a new conversation, or choose a model with a larger window."
+        : "This answer was cut off at the output limit. Raise \"Max output tokens\" in Settings to get all of it.") : /filter|safety|recitation|prohibit|blocklist|abort/.test((m.routing || {}).finish_reason || "")
         ? h("div", { class: "warn-box small" }, `The provider ended this answer itself and gives "${m.routing.finish_reason}" as the reason. It may be incomplete.`) : null;
     const brought = (m.routing || {}).imported_batch;
     const imported = !brought ? null : brought.other_model
@@ -295,8 +327,9 @@ export class ChatPanel {
 
   showSources(m, n) { renderEvidence(this.sources, m, n); }
 
-  /** Change an earlier question in its place. ``text`` and ``given``: what was typed and attached before the conversation was drawn again. */
-  edit(m, text = m.content, given = m.attachments || []) {
+  /** Change an earlier question in its place. ``text`` and ``given``: what was typed and attached before the conversation was drawn again.
+   * ``now``: somebody has just pressed Edit and wants to write here. */
+  edit(m, text = m.content, given = m.attachments || [], now = true) {
     const node = [...this.list.children].find((x) => x.dataset.id === m.id);
     if (!node || this.abort) return;
     const at = this.conv.messages.indexOf(m), after = this.conv.messages.length - at - 1;
@@ -314,16 +347,17 @@ export class ChatPanel {
       if (!content || this.abort) return;
       if (this.updating && !(await this.updating)) return;
       if (!(await this.mayAskAgain())) return;
-      this.changing = { id: m.id, text: content, files };
+      this.changing = { id: m.id, text: content, files, request: nameRequest() };
+      this.keep();
       for (const x of [...this.list.children]) if (x === node || node.compareDocumentPosition(x) & Node.DOCUMENT_POSITION_FOLLOWING) x.remove();
       this.list.append(this.messageEl({ ...m, id: "pending-user", content, attachments: files }));
-      if (await this.runStream("POST", `/api/messages/${m.id}/edit`, { content, ...along(files), ...this.requestOptions() })) this.changing = null;
+      if (await this.runStream("POST", `/api/messages/${m.id}/edit`, { content, ...along(files), ...this.requestOptions(), request_id: this.changing.request })) this.changing = null;
     };
     field.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) send(); });
     clear(node).append(chips, field,
       h("p", { class: "small muted" }, `${after ? `What follows (${after} message${after > 1 ? "s" : ""}) was an answer to the old text. It is set aside together with it` : "The old text is kept"} and can be read under "Earlier versions". To keep both, continue in a new conversation instead.`),
       h("div", { class: "row" }, h("button", { class: "primary", onclick: send }, "Send again"), h("button", { onclick: close }, "Cancel")));
-    field.focus();
+    if (now) field.focus();
   }
 
   async versions(m) {
@@ -540,9 +574,9 @@ export class ChatPanel {
     const userMsg = { id: "pending-user", role: "user", content, created_at: Date.now() / 1000, status: "complete",
       attachments: this.pendingAttachments };
     this.list.append(this.messageEl(userMsg));
-    const body = { content, ...along(this.pendingAttachments), ...this.requestOptions() };
+    const body = { content, ...along(this.pendingAttachments), ...this.requestOptions(), request_id: nameRequest() };
     // Refused, stopped, or no answer: what the server has not stored goes back into the field when the conversation is drawn again.
-    this.unsent = { id: c.id, content, files: this.pendingAttachments.filter((a) => !a.workspace), before: c.messages.map((m) => ({ id: m.id })) };
+    this.unsent = { id: c.id, request: body.request_id, content, files: this.pendingAttachments.filter((a) => !a.workspace), before: c.messages.map((m) => ({ id: m.id })) };
     this.pendingAttachments = this.pendingAttachments.filter((a) => a.workspace); // the next question is probably about the same lines
     this.renderAttachments();
     this.keep();
@@ -574,7 +608,7 @@ export class ChatPanel {
   async runStream(method, path, body) {
     const id = this.conv.id, before = this.conv.messages, wanted = this.wanted;
     let taken = false;
-    this.requestId = body ? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}` : null;
+    this.requestId = body ? body.request_id || nameRequest() : null;
     this.refused = null;
     const assistant = { id: "pending", role: "assistant", content: "", status: "streaming", created_at: Date.now() / 1000, citations: [] };
     const node = this.messageEl(assistant);
@@ -593,7 +627,7 @@ export class ChatPanel {
     };
     try {
       await stream(method, path, body && { ...body, request_id: this.requestId }, (ev) => {
-        if (!taken && this.unsent) { this.unsent = null; this.keep(); } // the server has stored it
+        if (!taken && this.unsent && this.unsent.request === this.requestId) { this.unsent = null; this.keep(); } // the server has stored it
         taken = true;
         if (ev.type === "meta") {
           assistant.id = ev.message_id;
@@ -624,6 +658,7 @@ export class ChatPanel {
       if (e.name !== "AbortError") {
         // A message that was not taken is shown with its reason in the conversation; a second notice would only cover something.
         if (e instanceof ApiError && !(!taken && path.endsWith("/messages") && this.conv && this.conv.id === id)) errorToast(e);
+        if (!taken && e instanceof ApiError && this.unsent) this.unsent.request = null; // answered: it is not on its way any more
         if (!taken) this.refused = { id, why: e.message.replace(/\.$/, ""), content: body && body.content, before };
       }
     } finally {

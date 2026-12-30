@@ -305,6 +305,7 @@ def get_conversation(conversation_id: str, request: Request, user: User = Depend
         conv = ctx.chat.get_conversation(user.id, conversation_id)
     except ChatError as exc:
         raise HTTPException(status_code=exc.status, detail=exc.message) from exc
+    conv["searching"] = ctx.generations.asked(user.id, conversation_id)  # before the messages: what is no longer in here has been stored by then, or refused
     conv["messages"] = ctx.chat.history(conversation_id)
     versions = ctx.chat.conversations.version_counts(conversation_id)
     for m in conv["messages"]:

@@ -816,7 +816,7 @@ class Verifier:
                         got_n.append(q)
                     elif why:
                         problems.append(why)
-                for w in words:
+                for w in sorted(words):  # the reasons are the same words every time
                     if (why := self._states_word(s, p, w, said)) == "":
                         got_w.add(w)
                     elif why:

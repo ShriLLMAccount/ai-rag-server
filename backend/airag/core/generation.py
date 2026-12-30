@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -61,6 +61,7 @@ class Generation:
 class GenerationRegistry:
     def __init__(self) -> None:
         self._gens: dict[str, Generation] = {}
+        self._searching: list[tuple[str, str, str]] = []  # user, conversation and name of the requests that are not stored yet
         self._asked: dict[tuple[str, str], str] = {}  # user and the name that the page gave its request: the message, or "" if it was stopped before there was one
 
     def create(self, message_id: str, owner_id: str) -> Generation:
@@ -74,6 +75,20 @@ class GenerationRegistry:
     def begun(self, owner_id: str, request_id: str, message_id: str) -> None:
         if request_id:
             self._note(owner_id, request_id, message_id)
+
+    @contextlib.contextmanager
+    def searching(self, owner_id: str, conversation_id: str, request_id: str) -> Iterator[None]:
+        """While the passages for a question are looked for, only this knows of it: the message is stored afterwards."""
+        entry = (owner_id, conversation_id, request_id)
+        self._searching.append(entry)
+        try:
+            yield
+        finally:
+            self._searching.remove(entry)
+
+    def asked(self, owner_id: str, conversation_id: str) -> list[str]:
+        """The questions of a conversation that will be stored in a moment, by the names that the page gave them."""
+        return [r for u, c, r in self._searching if r and (u, c) == (owner_id, conversation_id) and not self.withdrawn(u, r)]
 
     def withdrawn(self, owner_id: str, request_id: str) -> bool:
         return bool(request_id) and self._asked.get((owner_id, request_id)) == ""

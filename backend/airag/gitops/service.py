@@ -395,8 +395,19 @@ class GitService:
                 files.append({"path": parts[-1], "xy": parts[1], "from": next(records, "")})
             elif rec.startswith("? "):
                 files.append({"path": rec[2:], "xy": "??"})
+        from ..workspace.safefs import PathError, normalize_rel
+
+        for f in files:  # such a file is there, but nobody could name it to this server
+            try:
+                if "\ufffd" in f["path"] + f.get("from", ""):
+                    raise PathError("its name is not UTF-8")
+                for name in (f["path"], f.get("from")):
+                    if name:
+                        normalize_rel(name, exact=True)
+            except PathError as exc:
+                f["unusable"] = str(exc)
         return {"branch": branch, "head": head, "upstream": upstream, "ahead": ahead, "behind": behind,
-                "files": files[:2000], "clean": not files}
+                "files": files[:2000], "more": max(0, len(files) - 2000), "clean": not files}
 
     def log(self, project_id: str, limit: int = 50, path: str | None = None) -> list[dict[str, Any]]:
         """``path``: only commits that changed this file, also under the names it had before."""
@@ -499,7 +510,9 @@ class GitService:
                 named = [normalize_rel(p, exact=True) for p in paths]
             except PathError as exc:
                 raise GitError(str(exc)) from exc
-            named += [f["from"] for f in self.status(project_id)["files"] if f.get("from") and f["path"] in named]
+            changed = self.status(project_id)["files"]
+            own = {f["path"] for f in changed}  # a new file with the old name of a renamed one is a change of its own, and may not have been chosen
+            named += [f["from"] for f in changed if f.get("from") and f["path"] in named and f["from"] not in own]
             # Names are names here and no patterns: "[ab].py" is one file. And what an earlier attempt has left staged does not come along.
             self._git(root, ["--literal-pathspecs", "add", "--", *[p for p in named if self._there_or_known(root, p)]])
             if not os.path.exists(os.path.join(root, ".git", "MERGE_HEAD")):  # a merge can only be committed as a whole

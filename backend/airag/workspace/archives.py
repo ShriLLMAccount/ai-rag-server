@@ -104,11 +104,18 @@ class _BoundedStream:
     def _refuse(self) -> ArchiveError:
         return ArchiveError("archive expands beyond the allowed size (possible compression bomb)")
 
+    def _as_damage(self, exc: OSError) -> Exception:
+        """``bz2`` says with a plain ``OSError`` that the data are damaged, as if the disk were."""
+        return EOFError(str(exc)) if isinstance(self.raw, bz2.BZ2File) and exc.errno is None else exc
+
     def read(self, n: int = -1) -> bytes:
         room = self.limit - self.raw.tell() + 1
         if room <= 0:
             raise self._refuse()
-        data = self.raw.read(room if n is None or n < 0 else min(n, room))
+        try:
+            data = self.raw.read(room if n is None or n < 0 else min(n, room))
+        except OSError as exc:
+            raise self._as_damage(exc) from exc
         if self.raw.tell() > self.limit:
             raise self._refuse()
         return data
@@ -119,7 +126,10 @@ class _BoundedStream:
         target = offset if whence == 0 else (self.raw.tell() + offset if whence == 1 else None)
         if target is not None and target > self.limit:
             raise self._refuse()
-        pos = self.raw.seek(offset, whence)
+        try:
+            pos = self.raw.seek(offset, whence)
+        except OSError as exc:
+            raise self._as_damage(exc) from exc
         if pos > self.limit:
             raise self._refuse()
         return pos
@@ -176,7 +186,17 @@ def _tar_entries(tf: tarfile.TarFile) -> list[_Entry]:
         if not (m.isfile() or m.isdir()):
             raise ArchiveError(f"archive contains a special file: {m.name!r}")
         out.append(_Entry(m.name, m.isdir(), m.size, m.size, m.mode, m))
+    # ``tarfile`` takes a damaged header for the end of the archive, and what comes after it would be missing without a word. The end is a block of zeros.
+    assert tf.fileobj is not None
+    tf.fileobj.seek(tf.offset)
+    if tf.fileobj.read(tarfile.BLOCKSIZE).strip(b"\0"):
+        raise tarfile.ReadError("a damaged header")
     return out
+
+
+def _printable(name: str) -> str:
+    """A name for the report. One that is no UTF-8 could not be sent to the page."""
+    return name.encode("utf-8", "replace").decode("utf-8")
 
 
 def import_archive(root: str, archive_path: Path, *, prefix: str = "", overwrite: bool = False,
@@ -210,7 +230,7 @@ def import_archive(root: str, archive_path: Path, *, prefix: str = "", overwrite
         for e in entries:
             dest = _clean_name(e.name, prefix)
             if dest is None:
-                report.skipped.append((e.name, ".git internals are not imported"))
+                report.skipped.append((_printable(e.name), ".git internals are not imported"))
                 continue
             if dest in seen:
                 raise ArchiveError(f"duplicate entry: {e.name!r}")
@@ -227,7 +247,7 @@ def import_archive(root: str, archive_path: Path, *, prefix: str = "", overwrite
                 if declared > limits.max_total_bytes:
                     raise ArchiveError("archive exceeds the total uncompressed size limit")
                 if not overwrite and safefs.exists(root, dest):
-                    report.skipped.append((e.name, "a file with this name is there already and was kept"))
+                    report.skipped.append((_printable(e.name), "a file with this name is there already and was kept"))
                     continue
             plan.append((e, dest))
         # Directory/file conflicts within the plan (e.g. "a" file and "a/b").
@@ -250,6 +270,9 @@ def import_archive(root: str, archive_path: Path, *, prefix: str = "", overwrite
                         if size > limits.max_file_bytes or total > limits.max_total_bytes:
                             raise ArchiveError("decompressed data exceeds limits (possible zip bomb)")
                         out.write(chunk)
+            if isinstance(container, tarfile.TarFile) and container.fileobj is not None:
+                while container.fileobj.read(1 << 20):  # the checksum of a compressed archive stands behind its last byte
+                    pass
             _put_all(root, plan, Path(beside), overwrite, report)
         report.total_bytes = total
         return report

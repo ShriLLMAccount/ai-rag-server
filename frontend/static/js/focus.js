@@ -11,8 +11,8 @@ const kindOf = (el) => `${el.localName} ${el.type || ""} ${el.getAttribute("role
 const shown = (el) => el.getClientRects().length > 0;
 const usable = (el) => shown(el) && !el.disabled;
 
-/** The words that tell the row of a list from its neighbours, and the named parts that a control is in. */
-const rowOf = (el) => { const r = el.closest("tr, li, article, details, .provider-card, .card"); return r ? (r.textContent || "").trim().slice(0, 40) : ""; };
+/** What tells the row of a list from its neighbours: the name of what it shows, or else its first words. And the named parts that a control is in. */
+const rowOf = (el) => { const r = el.closest("[data-row], tr, li, article, details, .provider-card, .card"); return r ? r.dataset.row || r.dataset.provider || r.dataset.service || r.dataset.id || (r.textContent || "").trim().slice(0, 40) : ""; };
 function partsOf(el, root) {
   const names = [];
   for (let e = el.parentElement; e && e !== root; e = e.parentElement) if (e.hasAttribute("aria-label")) names.push(e.getAttribute("aria-label"));
@@ -25,18 +25,17 @@ export function describe(el) {
   if (!root) return null;
   const d = { el, root, tag: el.localName, kind: kindOf(el), name: nameOf(el), parts: partsOf(el, root), row: rowOf(el), chain: [], since: 0 };
   for (let e = el.parentElement; e && e !== root; e = e.parentElement) d.chain.push(e);
-  const same = alike(root, d);
-  return Object.assign(d, { nth: same.indexOf(el), count: same.length });
+  const same = alike(root, d), near = same.filter((x) => rowOf(x) === d.row);
+  return Object.assign(d, { nth: near.indexOf(el), near: near.length, count: same.length });
 }
 
-/** The same control in the new drawing. If that is not certain, none: a key pressed again must not hit "Delete" of another row. */
+/** The same control in the new drawing. If that is not certain, none: a key pressed again must not hit "Reject" of another row, also not if it is
+ * the only one that is left. A field or a link does nothing by itself, so for them the only one of its kind is enough. */
 function find(d) {
   if (!d.root.isConnected || !d.name) return null;
-  const all = alike(d.root, d);
-  if (all.length < 2) return d.count < 2 || (all[0] && rowOf(all[0]) === d.row) ? all[0] : null;
-  const near = all.filter((x) => rowOf(x) === d.row);
-  if (near.length === 1) return near[0];
-  return near.length === d.count ? near[d.nth] : null;
+  const all = alike(d.root, d), near = all.filter((x) => rowOf(x) === d.row);
+  if (near.length === d.near) return near[d.nth] || null;
+  return d.tag !== "button" && all.length === 1 && d.count < 2 ? all[0] : null;
 }
 
 function put(el, from) {

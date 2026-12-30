@@ -2,11 +2,10 @@
 
 Branch `claude/quirky-babbage-8603mm`, based on RC8 `a2778e1c2ae1a0524bec107c8b2054464c0174dd`. Target version `0.1.0rc9`.
 
-* **Objective now:** step 12 of [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) (first use, demonstration, interface). The demonstration and the page *First steps* work; the review of the interface at four sizes and `DEMONSTRATION_GUIDE.md` remain.
-* **Done:** audit of RC8; step 1 (costs, connections, offline mode, guard for the tests); steps 2 and 3 (conversations, project memory); step 4 (workspace); step 5 (files); step 6 (reviews); step 7 (specifications with milestones, page of tasks);
-  step 8 (evaluation, with two real models); step 9 (providers, routing, usage); step 10 (web research); step 11 (reranking, estimates for hardware).
-* **Remaining:** the rest of step 12, step 13 (acceptance journeys, internal reviews, regression, performance, final documents).
-* **Findings of reviews that are open:** none yet; the internal reviews come after the steps.
+* **Objective now:** the end of step 13 of [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md): full regression on the last commit with code, comparison of speed with RC8, final documents.
+* **Done:** steps 1 to 12; the acceptance journeys A to T; eight internal reviews and two of the corrections ([REVIEW_FINDINGS.md](REVIEW_FINDINGS.md)); two real models measured.
+* **Remaining:** `PERFORMANCE_COMPARISON.md`, `FUTURE_OPTIMIZATION.md`, `RC9_READINESS_REPORT.md`, `HANDOFF.md`, `PULL_REQUEST_DRAFT.md`, the status documents in `docs/`, GitHub Actions on the last commit.
+* **Findings of reviews that are open:** none. What was left on purpose is in [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md).
 * **Blockers:** none.
 * **Latest verified commit:** see the end of [WORK_LOG.md](WORK_LOG.md).
 

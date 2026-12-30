@@ -144,3 +144,21 @@ tests that need it are marked. This one is marked now too. It runs in the Python
   what was typed into the search of the workspace was lost when an index was ready; the menu broke into two lines at 1024 px; on phones the list of conversations took half of the screen.
 * Upgrade drill from the RC8 image to this version with migrations 0010 to 0017: 92 of 92 checks (development container, AMD64).
 * Whole suite without browser at `8f26317` (development container, Python 3.13): 3,467 passed, 16 skipped, 2 expected failures.
+
+## 2026-12-30 — internal reviews 1 to 8
+
+* Eight separate contexts, one subject each, against `587336d`; all findings with their state in [REVIEW_FINDINGS.md](REVIEW_FINDINGS.md). Commits: `532c75d` (4), `706756e` (5 and 8), `ddb537d` (7), and those before them.
+* For each review there is a file of tests, and it was run against the state before: 31 of 34 (costs), 29 of 34 (workspace), 25 of 34 (memory), 21 of 22 (routing), 44 of 86 (evaluation), 10 of 10 (deployment) fail without the corrections.
+* CI on `532c75d` failed twice for reasons of its own: a hand-made PNG in a test was damaged, and the job for Python 3.11 reached its limit of 20 minutes at 85 %. The limits are 40 minutes now. CI on `ddb537d`: all seven jobs passed.
+* Whole suite of `706756e` (development container, Python 3.13, without browser): 3,709 passed, 16 skipped, 2 expected failures.
+
+## 2026-12-30 — two real models measured again
+
+* With the rules and data sets after review 5: [EVALUATION_RESULTS.md](EVALUATION_RESULTS.md). It showed that a name was given for something that no source mentions; that is now "uncertain". Replayed on 796 stored answers of real
+  models (2,599 statements): exactly one verdict changed, the wrong one.
+
+## 2026-12-30 — review of the corrections
+
+* Two fresh contexts looked only at the difference since the first reviews: 21 findings, four of them high, most made by the corrections. All corrected, section 9 of [REVIEW_FINDINGS.md](REVIEW_FINDINGS.md).
+* The rules of grading are `rules/3` now. The 48 stored answers of the two real models get the same grades as with `rules/2`; the check of documents gives the same verdict for all 2,599 stored statements.
+* The reasons that the check of documents gives were in a changing order from one start of the server to the next. They are sorted now.

@@ -50,7 +50,8 @@ def contains(hay: str, needle: str) -> bool:
     return re.search(left + re.escape(n) + right, hay) is not None
 
 
-_MONEY = re.compile(r"(?:€|\beur)\s*(\d+(?:[.,]\d+)*)")
+# "€ 9", "€9", "EUR 9". After a number, the sign belongs to that: "adults: 9 €", and on the next line "2. children: 4 €".
+_MONEY = re.compile(r"(?<!\d)(?:€(?=\d)|(?<!\d )(?:€|\beur))\s*(\d+(?:[.,]\d+)*)")
 _EURO = re.compile(r"\s*(?:€|\beur(?:os?)?\b)")
 _DENIED = r"(?<!\bnot )(?<!n't )(?<!\bno )(?<!\bnever )"
 

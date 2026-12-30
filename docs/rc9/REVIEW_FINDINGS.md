@@ -1,6 +1,6 @@
 # Findings of the internal reviews
 
-Eight separate review contexts look at commit `587336d`, each with one subject. They are part of the same AI-assisted development, and no audit by an outside party. State of each finding: **open**, **corrected** (with a test), **rejected** (with the reason), **limit** (written down).
+Eight separate review contexts look at commit `587336d`, each with one subject; two more at the corrections (section 9). They are part of the same AI-assisted development, and no audit by an outside party. State of each finding: **open**, **corrected** (with a test), **rejected** (with the reason), **limit** (written down).
 
 ## 1. Costs and connections
 
@@ -192,3 +192,37 @@ Nothing that RC8 could do is gone: no route, option, command or setting. No test
 | – | unconfirmed | After a restore a paused evaluation has lost its index | limit: it is made again when the evaluation goes on; with an outside embedding model that is paid once more, within the limit of the evaluation |
 
 Tests: `tests/integration/test_rc9_review_deployment.py`; all 10 fail without the corrections.
+
+## 9. The corrections themselves
+
+Two more contexts, which had seen none of the reviews before, looked only at what had changed since `587336d` (`587336d..ddb537d`). Every finding below was reproduced before it was corrected. Most of them had been **made by a
+correction**; L12, L15 and L16 are older.
+
+| | Severity | What was wrong | State |
+|---|---|---|---|
+| L1 | high | Right code of a model was graded as failed when an example of its use followed it: the last long block was taken for the file | corrected: the block that defines what the given file defines |
+| L2 | high | Strict mode confirmed "The SEM images do not show cracks" against a source that says they do: "SEM" was read as the Portuguese "without" and took back the "not" | corrected |
+| L3 | high | After "Reject" with the keyboard the focus went to "Reject" of the next command: Enter pressed twice refused both | corrected: only a button of the same item gets the focus back |
+| L4 | high | Leaving a conversation, or loading the page again, while passages are looked for put the question back into the field although the server went on with it: sent again, it was asked twice | corrected: the page asks the server which questions are on their way, and follows them |
+| L5 | medium | The later question about a cost at OpenRouter ignored what another company charges for one's own key: "unknown" became "zero" | corrected |
+| L6 | medium | "9 €" before a line that begins with a number was read as the amount "€ 2" | corrected (`rules/3`) |
+| L7 | medium | A restore dropped an unconfirmed cost older than two months, and with it the stop of a provider for which only free requests are allowed | corrected |
+| L8 | medium | Text for the next question went into the field of an earlier question that was open for a change | corrected |
+| L9 | medium | Of two files whose names differ only in a blank at the end, one was read, deleted and brought back as the other | corrected |
+| L10 | medium | Committing a renamed file also committed a new, unticked file with the old name | corrected |
+| L11 | medium | One file name that is not UTF-8, or has a tab, made the commit of all ticked files fail; more than 2,000 changes were cut without a word | corrected: such a file cannot be ticked and the reason is shown, the number of the others is named |
+| L12 | medium | A damaged `.tar.gz` was imported as good: the checksum at its end was never read, and a damaged header counted as the end | corrected |
+| L13 | medium | A difference that renames `a` to `b` and `b` to `c`, or swaps two names, lost a text; a renamed file could not be executed any more; renaming a missing file proposed an empty one | corrected |
+| L14 | medium | Another display name for a provider ended a paused evaluation | corrected |
+| L15 | low | Names in a TAR that are not UTF-8 broke the report of the import | corrected |
+| L16 | low | Work of a disabled account that waits was "cancelled" again every five seconds | corrected |
+| L17 | low | "Stop" was forgotten if the command that worked on the evaluation was already dead | corrected |
+| L18 | low | A request that was refused after the backup counted as unknown after a restore | corrected |
+| L19 | low | The longest answer was cut to a window size that nobody had named, and the page then advised a setting without effect | corrected |
+| L20 | low | If another conversation could not be loaded, a dead piece of an answer stayed on the page | corrected |
+| L21 | low | Single carriage returns were changed when a file was saved, without the notice about line ends | corrected |
+
+Tests: `tests/integration/test_rc9_late_review.py` (37 of 49 cases fail without the corrections, the others hold what was right before) and `tests/e2e/late_walk.cjs`. Tried by both contexts without a finding: reservations of
+costs under 120 random requests that end in every way, twenty that save one file at once, eight approvals of one change at once, pictures of 20 kinds, private keys in 60,000 random texts.
+
+**These corrections were not reviewed again by another context.** They are the first thing that an independent review should look at.

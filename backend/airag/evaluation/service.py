@@ -48,7 +48,7 @@ if TYPE_CHECKING:
 log = logging.getLogger("airag.evaluation")
 FORMAT = "airag-evaluation/1"
 PACKAGE = str(Path(__file__).resolve().parents[2])
-GRADER = "rules/2"
+GRADER = "rules/3"
 MAX_REPETITIONS, MAX_REQUESTS = 5, 1000
 OPEN = ("queued", "running")
 ALIVE_S, SAY_S, LOOK_S = 60.0, 10.0, 2.0  # somebody works on it, as long as the last word is not older; how often that is said, and how often the wish to stop is looked for
@@ -98,12 +98,20 @@ def environment(ctx: Any) -> dict[str, Any]:
             "processors": os.cpu_count(), "memory_gb": memory, "grader": GRADER}
 
 
-def code_in(text: str) -> str:
-    """The content of the file in an answer: the last code block that is not much shorter than the longest one (the old version may be quoted before it, an example
-    of its use may follow), or everything if there is none and it looks like code."""
+_DEFINES = re.compile(r"^(?:async\s+)?(?:def|class)\s+(\w+)|^([A-Za-z_]\w*)\s*(?::[^=\n]+)?=(?!=)", re.MULTILINE)
+
+
+def code_in(text: str, given: str = "") -> str:
+    """The content of the file in an answer: the last code block that defines what the file that was ``given`` defines (the old version may be quoted before it,
+    an example of its use may follow); without such a block the longest one; or everything if there is none and it looks like code."""
     if blocks := _BLOCK.findall(text):
-        most = max(map(len, blocks))
-        return str(next(b for b in reversed(blocks) if len(b) * 2 >= most)).strip("\n") + "\n"
+        def defined(code: str) -> int:
+            return len(names & {a or b for a, b in _DEFINES.findall(code)})
+        names = {a or b for a, b in _DEFINES.findall(given)}
+        best = max(map(defined, blocks))
+        fitting = [b for b in blocks if defined(b) == best]
+        most = max(map(len, fitting))  # a part of the file, shown again to explain it, is not the file
+        return str(next(b for b in reversed(fitting) if len(b) * 2 >= most) if best else max(blocks, key=len)).strip("\n") + "\n"
     return text.strip("\n") + "\n" if re.search(r"^(?:def|class|import|from) ", text, re.MULTILINE) else ""
 
 
@@ -176,8 +184,8 @@ class Evaluations:
         return found
 
     def _agreed(self, config: dict[str, Any]) -> str:
-        """What the person who started it agreed to: where the text goes, and what holds for the costs there."""
-        return hashlib.sha256(dumps(self._places(config)).encode()).hexdigest()[:16]
+        """What the person who started it agreed to: where the text goes, and what holds for the costs there. How the entry is called there changes nothing."""
+        return hashlib.sha256(dumps([{k: v for k, v in p.items() if k != "name"} for p in self._places(config)]).encode()).hexdigest()[:16]
 
     def _cost(self, place: dict[str, Any], prompt: int, out: int, limit: float | None) -> dict[str, Any]:
         cfg, model = self.ctx.providers.get_config(place["provider"]), place["model"]
@@ -371,7 +379,8 @@ class Evaluations:
         for eid in ids:
             self._unfinished(eid)
             self._sum_up(eid)
-            self._set(eid, "paused", reason)
+            stop = self.db.one("SELECT stop_requested FROM evaluations WHERE id = ?", (eid,))
+            self._set(eid, *(("cancelled", "") if stop and stop["stop_requested"] else ("paused", reason)))  # nobody was left to hear the wish to stop
         return len(ids)
 
     def _orphans(self) -> None:
@@ -603,7 +612,7 @@ class Evaluations:
         except ProviderError as exc:
             unsure = exc.maybe_processed and cand.provider.cfg.locality == "cloud"
             return ("uncertain" if unsure else "error"), "", {"error": in_words(exc.code, exc.message), "requests": 1}
-        code = code_in(text)
+        code = code_in(text, case["files"].get(case["answer_file"], ""))
         result = {"answer": text[:20_000], "code": code[:100_000], "requests": 1, "prompt_tokens": usage.get("prompt_tokens"), "completion_tokens": usage.get("completion_tokens"),
                   "ms": round((loop.time() - t0) * 1000), "first_token_ms": round((first[0] - t0) * 1000) if first[0] else None, "finish_reason": info.get("finish_reason"), "error": "",
                   "grade": {"passed": None if code else False}}

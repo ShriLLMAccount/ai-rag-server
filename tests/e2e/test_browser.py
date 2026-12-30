@@ -7,6 +7,7 @@ available. Only simulated and scripted providers are used: no inference happens 
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
@@ -144,6 +145,35 @@ def test_the_page_with_the_keyboard_in_low_windows_and_without_a_connection(tmp_
                 ctx.db.execute("INSERT INTO messages(id, conversation_id, role, content, status, created_at, updated_at) VALUES (?,?,?,?,'complete',?,1)", (f"{c}{i}{role}", c, role, paragraph, 2 + 2 * i + (role == "assistant")))
     ctx.db.execute("INSERT INTO messages(id, conversation_id, role, content, status, created_at, updated_at) VALUES ('q', 'c_quotes', 'user', ?, 'complete', 2, 2)", (">" * 3000 + " deep",))
     _walk(ctx, SCRIPT.with_name("usability_walk.cjs"), tmp_path / "screenshots", PROJECT="p_1")
+
+
+@pytest.mark.skipif(not _playwright_available(), reason="Node.js Playwright is not available")
+def test_what_the_last_look_at_the_corrections_found(tmp_path: Path) -> None:
+    ctx = build_context(make_settings(tmp_path))
+    user = ctx.auth.create_user("admin", TEST_PASSWORD, is_admin=True)
+    ctx.providers.upsert(ProviderConfig(id="slow", kind="simulated", display_name="slow", locality="local", approved_classifications=["public", "private"],
+                                        config={"token_delay_ms": 60}))
+    for c in ("c_a", "c_b", "c_c", "c_d", "c_e"):
+        ctx.db.execute("INSERT INTO conversations(id, owner_id, title, provider_id, created_at, updated_at) VALUES (?, ?, ?, 'slow', 1, 1)", (c, user.id, f"conv {c}"))
+    for i, role in enumerate(("user", "assistant")):
+        ctx.db.execute("INSERT INTO messages(id, conversation_id, role, content, status, created_at, updated_at) VALUES (?,'c_a',?,'earlier text','complete',?,1)", (f"m_{role}", role, 2 + i))
+    ctx.db.execute("INSERT INTO projects(id, owner_id, name, classification, created_at, updated_at) VALUES ('p_1', ?, 'Shop', 'public', 1, 1)", (user.id,))
+    for i, command in enumerate(("rm -rf build", "python publish.py", "python publish.py")):
+        ctx.db.execute("INSERT INTO executions(id, project_id, command_json, status, origin, limits_json, created_at) VALUES (?, 'p_1', ?, 'pending_approval', 'model', '{}', ?)",
+                       (f"x_{i}", json.dumps({"display": command}), 10 - i))
+    ctx.git.init("p_1")
+    ctx.workspace.write("p_1", "cr.txt", b"progress 1\rprogress 2\rdone\nnext line\n")
+    ctx.workspace.write("p_1", "a.py", "a\n")
+    Path(os.fsdecode(os.fsencode(ctx.workspace.root("p_1")) + b"/caf\xe9.txt")).write_text("x")  # as an old archive would leave it
+    prepare = ctx.chat._prepare
+
+    async def slowly(conv: Any, content: str, *a: Any, **k: Any) -> Any:
+        if "slowly" in content:
+            await asyncio.sleep(3)
+        return await prepare(conv, content, *a, **k)
+
+    ctx.chat._prepare = slowly  # type: ignore[method-assign]
+    _walk(ctx, SCRIPT.with_name("late_walk.cjs"), tmp_path / "screenshots", PROJECT="p_1")
 
 
 @pytest.mark.skipif(not _playwright_available(), reason="Node.js Playwright is not available")

@@ -16,6 +16,7 @@ Model-generated content is never applied without an explicit approval call.
 
 from __future__ import annotations
 
+import contextlib
 import difflib
 import json
 import re
@@ -613,16 +614,25 @@ class PatchService:
         diff_parts: list[str] = []
         # One name for each file, however it was written: "a.py" and "./a.py" twice in one patch could not be taken back.
         all_edits = {self._name(p): new for p, new in edits.items()}
+        arrived: set[str] = set()  # the new names of renamed files, whose old names mean the files that were there before the patch: a -> b, b -> c
+        modes: dict[str, int] = {}
         for d in diffs or []:
             path, src = self._name(d["new"] or d["old"] or ""), self._name(d["old"]) if d["old"] else None
             if d["new"] is None:
                 all_edits[path] = None
                 continue
             # Another difference for the same file before this one: this one goes on from there, or it does not fit and is refused.
-            cur = all_edits[src] if src in all_edits else self._current_text(project_id, src)[0] if src else None
+            moved = bool(d.get("renamed") and src and src != path)
+            cur = all_edits[src] if src in all_edits and not (moved and src in arrived) else self._current_text(project_id, src)[0] if src else None
+            if moved and cur is None:
+                raise PatchError(f"{src} does not exist, so it cannot be renamed to {path}")
             all_edits[path] = apply_hunks(cur or "", d["hunks"])
-            if d.get("renamed") and src and src != path:
-                all_edits[src] = None
+            if moved and src:
+                arrived.add(path)
+                if src not in arrived:
+                    all_edits[src] = None
+                with contextlib.suppress(FileNotFoundError, NotADirectoryError):
+                    modes[path] = safefs.mode_of(self.ws.root(project_id), src)
         if not all_edits:
             raise PatchError("no file changes found")
         if len(all_edits) > MAX_PATCH_FILES:
@@ -636,7 +646,7 @@ class PatchService:
             if old == new:
                 continue
             op = "create" if old is None else ("delete" if new is None else "modify")
-            files.append({"path": rel, "op": op, "base_sha256": base, "new_content": new})
+            files.append({"path": rel, "op": op, "base_sha256": base, "new_content": new, **({"mode": modes[rel]} if new is not None and rel in modes else {})})
             diff_parts.append(unified_diff(rel, old, new))
         if not files:
             raise PatchError("proposed changes are identical to the current files")
@@ -850,7 +860,7 @@ class PatchService:
                 else:
                     # A file that appeared after the base check must not be silently replaced when creating.
                     safefs.write_file(root, f["path"], f["new_content"].encode("utf-8"),
-                                      overwrite=f["op"] != "create")
+                                      mode=f.get("mode"), overwrite=f["op"] != "create")
                 done.append({"i": i, **f})
             with self.db.tx():  # if this cannot be written, the files go back too: both or nothing
                 self.db.execute("UPDATE patches SET status='applied', applied_at=?, backup_ref=? WHERE id=?",

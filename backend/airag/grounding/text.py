@@ -37,6 +37,7 @@ _NOT_ELSEWHERE = re.compile(
     r"\b(?:nicht|nichts|kein(?:e[mnrs]?|erlei)?|nie|niemals|niemand(?:e[mn])?|nirgend\w*|ohne|weder|jamais|aucune?|senza|nunca|jamás|ningún|ninguna?|nadie|tampoco"
     r"|não|nenhum\w*|ninguém|niet|geen|nooit|zonder|nergens|niemand|inte|ingen|aldrig|ikke|aldri|uden|uten|bez|nigdy|żaden|не|нет|нельзя|никогда|никто|без"
     r")\b|\bnon\b(?!-)", re.IGNORECASE)
+_ENGLISH = re.compile(r"\b(?:the|is|are|was|were|of|and|with|not|this|that|be|by|from|have|does|should|must|can|when|without)\b", re.IGNORECASE)
 _NOT_THERE = {re.compile(r"\b(?:le|la|les|des|est|une|dans|du|et|pour|avec|sont|doit|peut|peuvent)\b", re.IGNORECASE): re.compile(r"\bsans\b", re.IGNORECASE),
               re.compile(r"\b(?:el|la|los|las|es|una|para|del|se|debe|puede|está|con)\b", re.IGNORECASE): re.compile(r"\bsin\b", re.IGNORECASE),
               re.compile(r"\b(?:o|os|as|uma|para|do|da|deve|pode|está|com|é)\b", re.IGNORECASE): re.compile(r"\bsem\b", re.IGNORECASE)}
@@ -46,10 +47,13 @@ def english_not(text: str) -> str:
     """The usual words for "not" of other languages as "not", so that they are counted."""
     if text.isascii() and not _NOT_ELSEWHERE.search(text) and not re.search(r"\b(?:sans|sin|sem|ne|n')", text, re.IGNORECASE):
         return text
+    english = _ENGLISH.search(text)  # "The SEM images do not …", "it is a sin", "the sans font": a word of English, or an abbreviation
     text = _NOT_ELSEWHERE.sub(" not ", _NOT_TWICE.sub(" not ", text))
+    if english:
+        return text
     for language, word in _NOT_THERE.items():
-        if len({m.lower() for m in language.findall(text)}) >= 1:
-            text = word.sub(" not ", text)
+        if language.search(text):
+            text = word.sub(lambda m: m[0] if m[0].isupper() else " not ", text)
     return text
 
 

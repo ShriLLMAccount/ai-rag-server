@@ -129,7 +129,7 @@ class AppContext:
             for table, service, end in (("workflow_runs", self.orchestrator, "cancel"), ("agent_runs", self.agent, "pause"), ("evaluations", self.evaluations, "cancel")):
                 if service is None:
                     continue
-                going = {"workflow_runs": "status IN ('pending','running') AND cancel_requested = 0", "evaluations": "status IN ('queued','running')",
+                going = {"workflow_runs": "status IN ('pending','running') AND cancel_requested = 0", "evaluations": "status IN ('queued','running') AND stop_requested = 0",
                          "agent_runs": f"state IN ({', '.join(repr(str(s.value)) for s in sorted(ACTIVE))}) AND pause_requested = 0"}[table]
                 for r in self.db.query(f"SELECT id FROM {table} WHERE owner_id = ? AND {going}", (u,)):  # noqa: S608 - fixed text from here
                     more = {"immediately": True} if end == "pause" else {}

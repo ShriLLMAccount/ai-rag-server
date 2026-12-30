@@ -572,6 +572,10 @@ class ChatService:
                    replace_message_ids: list[str] | None = None) -> dict[str, Any]:
         """Send a user turn. ``replace_message_ids`` (asking again, or a changed question) are set aside atomically with the insertion of
         the new turn, and only after routing succeeded, so a rejected request never loses anything."""
+        with self.generations.searching(owner_id, conversation_id, opts.request_id):
+            return await self._send(owner_id, conversation_id, content, opts, replace_message_ids)
+
+    async def _send(self, owner_id: str, conversation_id: str, content: str, opts: SendOptions, replace_message_ids: list[str] | None) -> dict[str, Any]:
         conv = self.get_conversation(owner_id, conversation_id)
         replaced = set(replace_message_ids or [])
         history = [m for m in self.history(conversation_id) if m["id"] not in replaced]
@@ -839,13 +843,17 @@ class ChatService:
 
     async def _generate(self, gen: Generation, turn: Turn, cand: Candidate, prompt: Prompt, draft: _Draft) -> None:
         """Collect one candidate's answer in ``draft``, with the provider's bounded retries before any output."""
-        turn.routing.update({"provider_id": cand.provider.id, "model": cand.model, "prompt": prompt.info, **self._shown(turn, cand, prompt)})
+        # The question alone can leave less room for the answer than was set. A server that adds both up would refuse. Where nobody has said how large
+        # the window is, the assumed size is no reason to cut an answer short.
+        left = max(int(prompt.info["window"]) - int(prompt.info["estimated_tokens"]), LEAST_ANSWER)
+        if cand.provider.window_source(cand.model) == "assumed" or left >= turn.params.max_tokens:
+            left = 0
+        info = {**prompt.info, **({"answer_cut_to": left} if left else {})}
+        turn.routing.update({"provider_id": cand.provider.id, "model": cand.model, "prompt": info, **self._shown(turn, cand, prompt)})
         self.db.execute("UPDATE messages SET provider_id = ?, model = ?, citations_json = ?, routing_json = ?"
                         " WHERE id = ?", (cand.provider.id, cand.model, dumps(_stored(prompt.citations)), dumps(turn.routing),
                                           gen.message_id))
-        # The question alone can leave less room for the answer than was set. A server that adds both up would refuse.
-        left = max(int(prompt.info["window"]) - int(prompt.info["estimated_tokens"]), LEAST_ANSWER)
-        req = ChatRequest(messages=prompt.messages, model=cand.model, params=turn.params if turn.params.max_tokens <= left else replace(turn.params, max_tokens=left),
+        req = ChatRequest(messages=prompt.messages, model=cand.model, params=replace(turn.params, max_tokens=left) if left else turn.params,
                           classification=turn.classification, request_id=gen.message_id, ref=self.ref or f"chat:{turn.conv['id']}",
                           purpose=self.purpose, max_cost_usd=self.max_cost_usd)
         if draft.hidden and cand.provider.accepts_schema(cand.model):
