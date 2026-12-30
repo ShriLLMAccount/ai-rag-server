@@ -99,6 +99,21 @@ walk([/ERR_FAILED/, /No connection to AIRAG/, /HTTP 409 POST .*\/messages$/, /st
     await page.click('.tree .node:has-text("cr.txt")');
     await page.waitForSelector('text=mixed line ends');
   });
+  await step('what is typed while a new index is shown is not lost', async () => {
+    await page.click('.side-panel [role=tab]:has-text("Search")');
+    await page.waitForSelector('.side-panel input[aria-label="Search"]');
+    let asked = 0;
+    await page.route(/\/api\/projects\/[^/]+\/index$/, async (r) => { if (r.request().method() === 'GET') { asked += 1; await new Promise((f) => setTimeout(f, 900)); } await r.continue(); }); // a slow connection
+    await page.click('.side-panel button:has-text("Update index")');
+    await page.focus('.side-panel input[aria-label="Search"]');
+    await page.waitForSelector('.toast.ok:has-text("Index updated")');
+    await page.keyboard.type('one two', { delay: 40 });
+    must(asked > 0 && await page.inputValue('.side-panel input[aria-label="Search"]') === 'one two', `every letter is there: ${await page.inputValue('.side-panel input[aria-label="Search"]').catch(() => 'no field')}`);
+    const answer = page.waitForResponse(/\/search$/, { timeout: 5000 });
+    await page.keyboard.press('Enter');
+    must((await answer).ok(), 'Enter searches');
+    await page.unrouteAll({ behavior: 'wait' });
+  });
   await step('a file that git cannot be told about is not ticked, and the others are committed', async () => {
     await page.click('.side-panel [role=tab]:has-text("Git")');
     await page.waitForSelector('text=cannot be committed here');

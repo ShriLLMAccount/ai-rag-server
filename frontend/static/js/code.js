@@ -528,7 +528,7 @@ class CodeView {
   }
 
   // -- side panel ---------------------------------------------------------------------------
-  renderPanel() {
+  renderPanel(given) {
     if (this.runPanel) this.runPanel.stop();
     this.runPanel = null;
     const p = clear(this.panelEl);
@@ -540,7 +540,7 @@ class CodeView {
     const body = h("div", { class: "tab-body", role: "tabpanel", "aria-label": Object.fromEntries(tabs)[this.tab] || "Tools" });
     p.append(body);
     const fn = { agent: this.tabAgent, assistant: this.tabAssistant, patches: this.tabPatches, run: this.tabRun, git: this.tabGit, search: this.tabSearch }[this.tab] || this.tabAssistant;
-    fn.call(this, body).catch(errorToast);
+    fn.call(this, body, given).catch(errorToast);
   }
 
   /** Runs of this project next to the editor: the same view as under "Agent", with differences in the middle. */
@@ -800,8 +800,8 @@ class CodeView {
     this.showBranch(st);
   }
 
-  async tabSearch(body) {
-    const st = await indexStatus(this.pid);
+  async tabSearch(body, given) {
+    const st = given || await indexStatus(this.pid);
     const text = h("input", { type: "search", placeholder: "Exact text in all files", "aria-label": "Text in files" });
     const hits = h("div");
     const find = async () => {
@@ -841,7 +841,14 @@ class CodeView {
     // Not asked again by itself: the question may go to an embedding model elsewhere, and nobody has sent it a second time.
     if (this.typed.found) show(this.typed.found, true);
     // Without options that are asked for, only what is shown is brought up to date.
-    const update = async (options) => { try { if (options !== null) await updateIndex(this.pid, options); this.renderPanel(); } catch (e) { errorToast(e); } };
+    // The state is fetched first and the part drawn in one go: with an empty part in between, a key pressed in that moment was lost.
+    const update = async (options) => {
+      try {
+        if (options !== null) await updateIndex(this.pid, options);
+        const now = await indexStatus(this.pid);
+        if (this.tab === "search") this.renderPanel(now);
+      } catch (e) { errorToast(e); }
+    };
     const again = (st.embedding || {}).outside ? " The text of the whole project is sent to the embedding model again." : "";
     body.append(...h("div", {}, indexState(st, update, this.pid),
       st.outdated_documents ? h("p", { class: "warn-box small" }, `${st.outdated_documents} documents were indexed by an older version or with other settings. Search still works; "Update index" rebuilds them.`) : null,

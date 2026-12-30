@@ -27,29 +27,26 @@ from bench_server import PASSWORD, Tree
 
 ROOT = Path(__file__).resolve().parents[1]
 PAGES = {"conversations": ("#/chat", ".conv-item, .conversation, .sidebar a"), "a conversation with 60 questions": ("#/chat/{long}", ".msg.assistant"),
-         "files of a project": ("#/code", ".tree"), "administration": ("#/admin", "main h1, main h2")}
+         "files of a project": ("#/code", ".tree"), "administration": ("#/admin", "#view .page .overall")}
 WALK = r"""
 const { chromium } = require('playwright');
 const { BASE, PASSWORD, PAGES, PROJECT } = process.env;
 (async () => {
   const browser = await chromium.launch(), out = {};
   for (const [name, [path, wanted]] of Object.entries(JSON.parse(PAGES))) {
-    const first = [], again = []; let bytes = 0, files = 0;
+    const first = [], again = []; let size = [];
     for (let i = 0; i < 5; i++) {
       const context = await browser.newContext({ viewport: { width: 1366, height: 768 } }), page = await context.newPage();
       const s = await (await context.request.post(BASE + '/api/auth/login', { data: { username: 'bench', password: PASSWORD } })).json();
       if (!s.csrf_token) throw new Error('no session');
       await page.addInitScript((p) => sessionStorage.setItem('code.project', p), PROJECT);
-      bytes = files = 0;
-      page.on('response', async (r) => { if (!r.url().includes('/api/')) { files++; bytes += (await r.body().catch(() => '')).length; } });
       const open = async (list) => { const t = performance.now(); await page.goto(BASE + '/' + path); await page.locator(wanted).last().waitFor({ timeout: 20000 }); list.push(performance.now() - t); };
-      await open(first); await page.waitForTimeout(150);
-      const seen = [files, bytes];
+      await open(first);
+      size = await page.evaluate(() => { const all = performance.getEntriesByType('resource').filter((r) => !r.name.includes('/api/')); return [all.length, all.reduce((n, r) => n + r.encodedBodySize, 0)]; });
       await page.goto('about:blank'); await open(again);
-      [files, bytes] = seen;
       await context.close();
     }
-    out[name] = { first, again, files, bytes };
+    out[name] = { first, again, files: size[0], bytes: size[1] };
   }
   await browser.close();
   console.log(JSON.stringify(out));
