@@ -12,7 +12,7 @@ from typing import Any
 import httpx
 import pytest
 
-from airag.providers import base, http_common
+from airag.providers import costs, http_common
 from airag.providers.base import ErrorCode, ProviderConfig, may_repeat
 from airag.providers.openai_compatible import OpenAICompatibleProvider
 from conftest import login, sse_events
@@ -100,9 +100,9 @@ async def test_requests_for_embeddings_count(ctx: Any) -> None:
 
 # --- free only -------------------------------------------------------------------------------------------------------------
 @pytest.mark.parametrize(("usage", "cost"), [({"cost": 0.42}, 0.42), ({"cost": "0.1"}, 0.1), ({"cost": 0}, 0), ({"cost": True}, 0), ({"cost": "x"}, 0),
-                                             ({"cost": float("nan")}, 0), ({}, 0), (None, 0)])
+                                             ({"cost": float("nan")}, 0), ({"cost": 10**400}, 0), ({}, 0), (None, 0)])
 def test_the_cost_that_a_provider_reports(usage: Any, cost: float) -> None:
-    assert base.reported_cost(usage) == cost
+    assert (costs.cost_of(usage) or 0) == cost
 
 
 def test_a_reported_cost_stops_a_provider_that_may_only_be_free(app_ctx: Any) -> None:
@@ -127,7 +127,9 @@ def test_a_reported_cost_stops_a_provider_that_may_only_be_free(app_ctx: Any) ->
     assert shown()["status"]["state"] == "charged"
     p = shown()
     body = {k: p[k] for k in ("id", "kind", "display_name", "locality", "base_url", "approved_classifications", "enabled", "priority", "config")}
-    assert client.put("/api/providers/srv", json=body).status_code == 200  # the owner has looked, and saves it again
+    # Until RC9, saving the entry ended the stop. Now only the explicit word does: an entry is saved for many reasons.
+    assert client.put("/api/providers/srv", json={**body, "display_name": "Other"}).status_code == 200 and shown()["status"]["state"] == "charged"
+    assert client.post("/api/providers/srv/costs/acknowledge").status_code == 200
     assert shown()["status"]["state"] != "charged"
 
 

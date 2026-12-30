@@ -104,8 +104,8 @@ def run(args: argparse.Namespace, ctx: Context) -> int:
         if p["refused"]:
             print(f"error: nothing can be sent there: {p['refused']}", file=sys.stderr)
             return 2
-        if p["evidence"] == "external" and not args.yes:
-            print("Run this again with --yes to do it.")
+        if p["outside"] and not args.yes:
+            print(f"Text is sent to {' and '.join(p['outside'])}. Run this again with --yes to do it.")
             return 3
 
         async def work() -> dict[str, Any]:

@@ -375,8 +375,13 @@ def validate_provider_config(cfg: ProviderConfig) -> ProviderConfig:
 def _dearer(cfg: ProviderConfig) -> str | None:
     """Nobody who chose a free provider has agreed to pay because it fails."""
     if cfg.locality == "cloud" and not cfg.config.get("free_only"):
-        return "it may cost money, and the provider that you chose may only be used for free"
+        return "it may cost money, and the provider that you chose may only be used for free, or does not exist any more"
     return None
+
+
+def _wants_free(policy: RoutingPolicy, chosen: ProviderConfig | None) -> bool:
+    """Of a chosen provider that was deleted, nobody can say any more whether it was free. Then nothing that costs money takes its place."""
+    return bool(policy.provider_id) and (chosen is None or bool(chosen.config.get("free_only")))
 
 
 class ProviderRegistry:
@@ -547,8 +552,10 @@ class ProviderRegistry:
 
     async def _may_connect(self, cfg: ProviderConfig, host: str = "") -> None:
         """Asked by the HTTP client before every request, also for a list of models. ``host``: where this request goes."""
-        cfg = self.get_config(cfg.id) or cfg
-        why = self.no_connection(cfg)
+        now_ = self.get_config(cfg.id)
+        why = "" if now_ is not None and now_.enabled else "the provider was switched off or deleted before the request left"
+        cfg = now_ or cfg
+        why = why or self.no_connection(cfg)
         if not why and host and cfg.locality == "private_remote" and self.connections.mode() != "normal" and (public := await netpolicy.outside_own_network(host)):
             why = f"offline mode is on, and {public}: it is not in your own network"
         if why:
@@ -579,7 +586,7 @@ class ProviderRegistry:
         self._use(provider_id, requests=n)
 
     def forgive(self, provider_id: str) -> int:
-        """The owner has saved the provider again, or confirmed that they looked at their account, knowing that it reported a cost."""
+        """The owner has confirmed that they looked at their account. Nothing else ends a stop: saving an entry can have any reason."""
         self._unsaved_charges.pop(provider_id, None)
         self.checks.forgive(provider_id)
         cfg = self.get_config(provider_id)
@@ -905,7 +912,7 @@ class ProviderRegistry:
             ordered += [(f, "fallback") for f in policy.fallbacks]
         seen: set[str] = set()
         chosen = self.get_config(policy.provider_id) if policy.provider_id else None
-        only_free = chosen is not None and bool(chosen.config.get("free_only"))
+        only_free = _wants_free(policy, chosen)
         for pid, why in ordered:
             if pid in seen:
                 continue
@@ -937,7 +944,7 @@ class ProviderRegistry:
         except RoutingError:
             order = {}
         chosen = self.get_config(policy.provider_id) if policy.provider_id else None
-        only_free = chosen is not None and bool(chosen.config.get("free_only"))
+        only_free = _wants_free(policy, chosen)
         out = []
         for cfg in self.list_configs():
             role = "first" if cfg.id == policy.provider_id else "fallback" if cfg.id in policy.fallbacks else "none"

@@ -21,7 +21,7 @@ import sqlite3
 import time
 from collections.abc import Iterator
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
@@ -98,46 +98,97 @@ def check_settings(c: dict[str, Any]) -> None:
                              " may have request (US dollars for each request)")
 
 
+def tokens_in(text: str) -> int:
+    """More tokens than ``text`` has, nearly always. Latin letters need less than one for every two characters; Chinese or Japanese can need two for one."""
+    plain = len(text.encode("ascii", "ignore"))
+    return plain // 2 + 2 * (len(text.encode("utf-8", "replace")) - plain) // 3
+
+
 def size_of(req: ChatRequest) -> int:
-    """More tokens than a prompt will have, nearly always: no usual language needs one for every two characters."""
     n = 0
     for m in req.messages:
         content = m.get("content")
         for part in content if isinstance(content, list) else [{"type": "text", "text": content}]:
-            n += 3000 if isinstance(part, dict) and part.get("type") != "text" else len(str((part or {}).get("text") or "")) // 2
+            n += 3000 if isinstance(part, dict) and part.get("type") != "text" else tokens_in(str((part or {}).get("text") or ""))
         n += 16
     return n + len(dumps(req.tools or [])) // 2 + len(dumps(req.response_schema or {})) // 2
 
 
+def _amount(v: Any) -> float | None:
+    if isinstance(v, bool) or not isinstance(v, int | float | str):
+        return None
+    try:
+        x = float(v)
+    except (ValueError, OverflowError):
+        return None
+    return x if 0 <= x < float("inf") else None  # also false for "not a number"
+
+
 def cost_of(usage: Any) -> float | None:
-    """What the provider says that the request cost. ``None``: it says nothing, which is something else than zero."""
-    v = usage.get("cost") if isinstance(usage, dict) else None
-    if isinstance(v, str):
-        try:
-            v = float(v)
-        except ValueError:
-            return None
-    return float(v) if isinstance(v, int | float) and not isinstance(v, bool) and 0 <= v < float("inf") else None
+    """What the provider says that the request cost. ``None``: it says nothing, which is something else than zero, or nothing that can be read.
+
+    With a key of your own at another company (``is_byok``), OpenRouter's ``cost`` is only its fee, often zero. The other company charges
+    ``upstream_inference_cost``."""
+    if not isinstance(usage, dict) or (cost := _amount(usage.get("cost"))) is None:
+        return None
+    if usage.get("is_byok") is True:
+        details = usage.get("cost_details")
+        above = _amount(details.get("upstream_inference_cost")) if isinstance(details, dict) else None
+        return None if above is None else cost + above
+    return cost
+
+
+def cost_unreadable(usage: Any) -> bool:
+    """A cost is named, but nobody can say how much it is. That is not the same as an answer without one."""
+    return isinstance(usage, dict) and usage.get("cost") is not None and cost_of(usage) is None
+
+
+def tokens_of(usage: Any, *, answers: bool = True) -> tuple[int | None, int | None]:
+    """(tokens of the prompt, tokens of the answer) as the provider names them. ``None``: it names none, which is not zero.
+
+    A total that is larger than both together counts for the answer: thinking is charged like one. ``answers``: false for embeddings, which have none."""
+    def number(k: str) -> int | None:
+        v = usage.get(k) if isinstance(usage, dict) else None
+        return int(v) if isinstance(v, int | float) and not isinstance(v, bool) and 0 <= v < 10**12 else None
+
+    asked, said, both = number("prompt_tokens"), number("completion_tokens"), number("total_tokens")
+    if not answers:
+        return (both if asked is None else asked), said or 0
+    if both is not None:
+        if asked is not None and both > asked + (said or 0):
+            said = both - asked
+        elif asked is None and said is not None and both >= said:
+            asked = both - said
+    return asked, said
+
+
+@dataclass(frozen=True)
+class Task:
+    """What requests belong to that nobody hands a ``ChatRequest``: for a document, for the search that a question needs."""
+
+    purpose: str = "embeddings"
+    ref: str = ""
+    limit: float | None = None  # the most that all requests with this ``ref`` may cost together
 
 
 #: The record of the request that is being sent at this moment. The HTTP client refuses to send one that has no record.
 TICKET: ContextVar[Ticket | None] = ContextVar("ticket", default=None)
-#: What an embedding request is for, if not for a document or a question.
-PURPOSE: ContextVar[str] = ContextVar("purpose", default="embeddings")
+TASK: ContextVar[Task] = ContextVar("task", default=Task())  # noqa: B039 - it cannot be changed
 
 
 @contextlib.contextmanager
-def purpose(name: str) -> Iterator[None]:
-    token = PURPOSE.set(name)
+def purpose(name: str, ref: str | None = None, limit: float | None = None) -> Iterator[None]:
+    """``ref`` and ``limit`` hold for everything inside, also if that has a purpose of its own."""
+    token = TASK.set(replace(TASK.get(), purpose=name) if ref is None else Task(name, ref, limit))
     try:
         yield
     finally:
-        PURPOSE.reset(token)
+        TASK.reset(token)
 
 
 @dataclass
 class Ticket:
-    """One request on its way. Without ``end`` it stays in flight, and is unknown after ``expires_at``."""
+    """One request on its way. Without ``end`` it stays in flight as long as this process lives, and is unknown after ``expires_at``."""
 
     ledger: CostLedger
     row: int
@@ -147,6 +198,8 @@ class Ticket:
     sent: int = 0        # HTTP requests that left with this record: embedding a document can take several
     ended: bool = False
     most: float | None = None
+    answers: bool = True  # false: embeddings, which have no tokens of an answer
+    beat: asyncio.Task[None] | None = None
 
     def named(self, remote_id: Any) -> None:
         """The provider's name for this answer. Stored at once: after a crash it is the only way to its cost."""
@@ -161,6 +214,8 @@ class Ticket:
     def add(self, usage: Any) -> None:
         """The same for one of several requests: tokens and costs add up. One that says nothing makes the sum unknown."""
         new = usage if isinstance(usage, dict) else {}
+        if new.get("cost") is not None:  # in one number, which can be added up
+            new = {**{k: v for k, v in new.items() if k not in ("is_byok", "cost_details")}, "cost": float("nan") if (c := cost_of(new)) is None else c}
         if self.sent > 1:
             keys = self.usage.keys() & new.keys()
             number = {k for k in keys if all(isinstance(u[k], int | float) and not isinstance(u[k], bool) for u in (self.usage, new))}
@@ -172,14 +227,17 @@ class Ticket:
         if self.ended:
             return
         self.ended = True
+        self.ledger.open.discard(self.row)
+        if self.beat is not None:
+            with contextlib.suppress(RuntimeError):  # the loop has ended already
+                self.beat.cancel()
         if how == "not_sent":
             self.ledger.write("DELETE FROM provider_requests WHERE id = ?", (self.row,))
             return
-        from .base import clean_usage
-
-        u, cost = clean_usage(self.usage), cost_of(self.usage)
-        tokens = (u.get("prompt_tokens"), u.get("completion_tokens"))
-        if cost is not None:  # whatever became of the answer
+        tokens, cost = tokens_of(self.usage, answers=self.answers), cost_of(self.usage)
+        if cost_unreadable(self.usage):
+            kind, detail = "unknown", "the provider named a cost that cannot be read"
+        elif cost is not None and (cost > 0 or how == "complete"):  # a zero in the middle of an answer says nothing about its end
             kind = "reported" if cost > 0 else "confirmed_zero"
             if self.most is not None and cost > self.most > 0:
                 detail = f"more than the price that is known allows (at most {self.most:.4f} was expected)"
@@ -187,13 +245,13 @@ class Ticket:
         elif how == "refused":
             kind, cost = "refused", 0.0
         elif how != "complete":
-            kind, detail = "unknown", detail or "the answer was cut off before the provider said what it used"
-        elif tokens == (None, None):
-            kind, detail = "unknown", "the provider did not say what the request used"
+            kind, cost, detail = "unknown", None, detail or "the answer was cut off before the provider said what it used"
+        elif tokens[0] is None or tokens[1] is None:
+            kind, detail = "unknown", "the provider did not say what the request used" if tokens == (None, None) else "the provider named only a part of the tokens"
         elif self.price is None:
             kind, detail = "unknown", "no price is known for this model"
         else:
-            cost = self.price.of(tokens[0] or 0, tokens[1] or 0)
+            cost = self.price.of(tokens[0], tokens[1])
             kind = "advertised_zero" if self.price.zero and self.price.source == "list" else "estimated"
         self.ledger.settle(self.row, kind, cost, tokens, detail)
 
@@ -205,6 +263,7 @@ class CostLedger:
         self.db = db
         self.holder = holder
         self.purpose = purpose  # instead of the one that the request names: everything that a trial does is a trial
+        self.open: set[int] = set()  # what this process has sent and still listens to
 
     def write(self, sql: str, params: tuple[Any, ...]) -> None:
         """A record that cannot be completed stays in flight, and counts as unknown later. That is the careful side."""
@@ -217,6 +276,12 @@ class CostLedger:
         self.write("UPDATE provider_requests SET state = 'settled', cost_kind = ?, cost_usd = ?, prompt_tokens = COALESCE(?, prompt_tokens),"
                    " completion_tokens = COALESCE(?, completion_tokens), detail = ?, ended_at = ? WHERE id = ?",
                    (kind, cost, *tokens, detail[:300], now(), row))
+
+    async def _alive(self, row: int, timeout_s: float) -> None:
+        """An answer can take longer than any limit for a single piece of it. Other processes learn here that somebody still listens to it."""
+        while True:
+            await asyncio.sleep(GRACE_S / 3)
+            self.write("UPDATE provider_requests SET expires_at = ? WHERE id = ? AND state = 'in_flight'", (now() + timeout_s + GRACE_S, row))
 
     # -- before a request ------------------------------------------------------------------------------------------------
     async def reserve(self, cfg: ProviderConfig, model: str, purpose: str, *, price: Price | None, prompt_tokens: int, max_tokens: int,
@@ -232,6 +297,7 @@ class CostLedger:
                 raise ProviderError(ErrorCode.UNAVAILABLE, f"the request could not be recorded ({type(exc).__name__}), and without a record of what it"
                                     f" may cost nothing is sent to {cfg.id}. {NOT_SENT}", provider_id=cfg.id, retryable=False) from exc
             if ticket is not None:
+                ticket.beat = asyncio.create_task(self._alive(ticket.row, timeout_s))
                 return ticket
             if time.monotonic() > deadline:
                 raise ProviderError(ErrorCode.CAPACITY, "another request to this account is still on its way. As long as nobody knows what it costs, no"
@@ -246,8 +312,10 @@ class CostLedger:
         rule, account, t = rule_of(cfg), account_of(cfg), now()
         most = price.of(prompt_tokens, max_tokens) if price else None
         with self.db.tx() as c:  # BEGIN IMMEDIATE: two that ask at the same time get their answers one after the other
-            c.execute("UPDATE provider_requests SET state = 'settled', cost_kind = 'unknown', ended_at = ?, detail = 'nothing was heard of it any more'"
-                      " WHERE state = 'in_flight' AND expires_at < ?", (t, t))
+            for r in c.execute("SELECT id FROM provider_requests WHERE state = 'in_flight' AND expires_at < ?", (t,)).fetchall():
+                if r["id"] not in self.open:  # the clock may have jumped; what this process still listens to has not ended
+                    c.execute("UPDATE provider_requests SET state = 'settled', cost_kind = 'unknown', ended_at = ?, detail = 'nothing was heard of it any more'"
+                              " WHERE id = ?", (t, r["id"]))
             if rule == "free_only":
                 if c.execute("SELECT 1 FROM provider_requests WHERE account = ? AND free_only = 1 AND state = 'in_flight'", (account,)).fetchone():
                     return None
@@ -262,7 +330,8 @@ class CostLedger:
                             (cfg.id, account, model[:200], self.purpose or purpose, int(rule == "free_only"), most, self.holder, t, t + timeout_s + GRACE_S,
                              ref[:100])).lastrowid
         assert row is not None
-        return Ticket(self, row, price, most=most)
+        self.open.add(row)
+        return Ticket(self, row, price, most=most, answers=max_tokens > 0)
 
     @staticmethod
     def _over_budget(c: sqlite3.Connection, cfg: ProviderConfig, account: str, model: str, most: float | None) -> str:
@@ -278,7 +347,7 @@ class CostLedger:
                 return (f"{open_} request(s) of this {word} have an unknown cost, and no price to guess it from. Look at your account there, and confirm"
                         " that under Admin, Costs")
             if used + most > float(limit):
-                return (f"your budget of ${float(limit):g} a {word} would be exceeded: ${used:.4f} are used or reserved, and this request may cost up to"
+                return (f"your budget of ${float(limit):g} a {word} would be exceeded: ${used:.4f} are used or reserved, and this request may cost about"
                         f" ${most:.4f}. The budget begins again at 00:00 UTC" + (" of the first day of the month" if word == "month" else ""))
         return ""
 
@@ -291,7 +360,7 @@ class CostLedger:
         if open_:
             return f"{open_} request(s) of this task have an unknown cost, and no price to guess it from, so nobody can say whether its limit would be kept"
         if used + most > limit + 1e-9:
-            return f"the cost limit of ${limit:g} for this task would be exceeded: ${used:.4f} are used or reserved, and this request may cost up to ${most:.4f}"
+            return f"the cost limit of ${limit:g} for this task would be exceeded: ${used:.4f} are used or reserved, and this request may cost about ${most:.4f}"
         return ""
 
     # -- reasons to stop ---------------------------------------------------------------------------------------------------
@@ -331,7 +400,9 @@ class CostLedger:
             " AND acknowledged_at IS NULL ORDER BY id DESC LIMIT ?", (account_of(cfg), now() - 30 * 86400, limit))]
 
     def prune(self) -> int:
-        return self.db.execute("DELETE FROM provider_requests WHERE started_at < ? AND state = 'settled'", (now() - KEEP_DAYS * 86400,)).rowcount
+        """What nobody has looked at yet stays, whatever the clock says: it may be the reason of a stop."""
+        return self.db.execute("DELETE FROM provider_requests WHERE started_at < ? AND state = 'settled' AND NOT (acknowledged_at IS NULL AND free_only = 1"
+                               " AND cost_kind IN ('reported', 'unknown'))", (now() - KEEP_DAYS * 86400,)).rowcount
 
     # -- for people --------------------------------------------------------------------------------------------------------
     def of(self, ref: str) -> dict[str, Any]:

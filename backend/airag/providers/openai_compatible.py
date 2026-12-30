@@ -45,9 +45,8 @@ from .base import (
     ProviderError,
     StreamEvent,
     clean_retry_after,
-    reported_cost,
 )
-from .costs import PURPOSE, TICKET, UNDECIDED, Price, Ticket, cost_of, owner_price, rule_of, size_of
+from .costs import TASK, TICKET, UNDECIDED, Price, Ticket, cost_of, owner_price, rule_of, size_of, tokens_in
 from .http_common import (
     MAX_BODY_BYTES,
     MAX_ERROR_BYTES,
@@ -518,13 +517,19 @@ class OpenAICompatibleProvider(Provider):
         return ticket
 
     async def _list_price(self, model: str, *, wanted: bool = False) -> Price | None:
-        """Asks for the list only if a budget or a limit depends on it."""
-        budget = wanted or any(self.cfg.config.get(k) is not None for k in ("daily_budget_usd", "monthly_budget_usd"))
-        if budget and (self._known_at is None or clock() - self._known_at > PRICE_MAX_AGE_S):
-            with contextlib.suppress(ProviderError):  # without a price the budget refuses the request
+        """Asks for the list only if a budget or a limit depends on it. A price that was right an hour ago vouches for nothing."""
+        if (wanted or self._has_budget) and (self._known_at is None or clock() - self._known_at > PRICE_MAX_AGE_S):
+            try:
                 await self.discover_models()
+            except ProviderError as exc:
+                log.info("provider %s: no fresh price: %s", self.id, exc.message)
+                return None  # and without a price the budget refuses the request
         known = self.listed(model)
         return known.price if known else None
+
+    @property
+    def _has_budget(self) -> bool:
+        return any(self.cfg.config.get(k) is not None for k in ("daily_budget_usd", "monthly_budget_usd"))
 
     async def _look_up_costs(self) -> None:
         """An answer that was cut off brought no cost with it. OpenRouter tells it afterwards, if one asks with the name of the answer."""
@@ -543,12 +548,15 @@ class OpenAICompatibleProvider(Provider):
             self._charge({"cost": cost}, model)
 
     def _answer_room(self, req: ChatRequest) -> int:
-        """The longest answer that will be paid for."""
+        """The longest answer that will be paid for, or answers: settings of the owner can ask for several, or for a longer one."""
         settings, length = self.cfg.model_settings(req.model), req.params.max_tokens
+        more = settings.get("generation") or {}
         if self.cfg.config.get("preset") == "gemini":
             from .gemini import thinking_room
-            length += thinking_room(req.model, settings.get("generation") or {})
-        return min(length, int(settings.get("max_output_tokens", 32768)))
+            length += thinking_room(req.model, more)
+        number = {k: int(v) for k in ("max_completion_tokens", "n", "best_of", "candidateCount") if isinstance(v := more.get(k), int | float) and 0 < v < 10**8}
+        length = max(min(length, int(settings.get("max_output_tokens", 32768))), number.pop("max_completion_tokens", 0))
+        return length * max(number.values(), default=1)
 
     @staticmethod
     def _end(ticket: Ticket | None, exc: ProviderError | None = None, *, before_sending: bool = False) -> None:
@@ -564,7 +572,7 @@ class OpenAICompatibleProvider(Provider):
 
     def _charge(self, usage: Any, model: str) -> None:
         """The list said that the model is free, and the provider says that it charged for it. Then the list is not to be trusted."""
-        if self.free_only and (cost := reported_cost(usage)) and not self.charged:
+        if self.free_only and (cost := cost_of(usage)) and not self.charged:
             self._charged = f"the provider reported a cost of {cost:g} for {model!r}, although its list gave no price"
             log.warning("provider %s: %s; free_only is set, so nothing more is sent", self.id, self._charged)
             if self.on_charge is not None:
@@ -681,8 +689,8 @@ class OpenAICompatibleProvider(Provider):
         A name that ends in ``:free`` proves nothing alone. Without such a list nothing is sent: no other model is taken instead."""
         why = ""
         if self.charged:
-            raise ProviderError(ErrorCode.POLICY, f"free_only is set, and {self.charged}. The request was not sent. Look at your account there;"
-                                " after that, save the provider again to go on using it", provider_id=self.id, retryable=False)
+            raise ProviderError(ErrorCode.POLICY, f"free_only is set, and {self.charged}. The request was not sent. Look at your account there,"
+                                " and confirm that under Admin, Costs, to go on using it", provider_id=self.id, retryable=False)
         if self._known_at is None or clock() - self._known_at > PRICE_MAX_AGE_S:
             try:
                 await self.discover_models()
@@ -829,6 +837,12 @@ class OpenAICompatibleProvider(Provider):
             # Its documentation: this "prevents your request from running when no endpoint is within your price limits". So the last check of
             # the price is made there, at the moment that counts, and not only by the list that was read here a moment ago.
             payload["provider"] = {"max_price": {"prompt": 0, "completion": 0, "request": 0, "image": 0}}
+        elif self._is_openrouter and (t := TICKET.get()) is not None and t.price is not None and (self._has_budget or req.max_cost_usd is not None):
+            # One name can stand for several companies with different prices. What was held against the budget is the price of the list.
+            own = payload.get("provider") if isinstance(payload.get("provider"), dict) else {}
+            most = {"prompt": round(t.price.prompt * 1e6, 9), "completion": round(t.price.completion * 1e6, 9), "request": t.price.request}  # per million tokens
+            asked = own["max_price"] if isinstance(own.get("max_price"), dict) else {}
+            payload["provider"] = {**own, "max_price": {**asked, **{k: min(v, asked[k]) if isinstance(asked.get(k), int | float) else v for k, v in most.items()}}}
         for k in model_settings.get("omit_params") or []:
             if k in OMITTABLE and (v := payload.pop(k, None)) is not None and k == "max_tokens":
                 payload.setdefault("max_completion_tokens", v)  # the newer name; an answer is never left without a limit
@@ -966,14 +980,14 @@ class OpenAICompatibleProvider(Provider):
                              retryable=False, maybe_processed=True)
 
     async def embed(self, texts: list[str], model: str) -> list[list[float]]:
-        vectors = await self._scored(model, sum(map(len, texts)) // 2 + len(texts), lambda: self._embed(texts, model), "embedding")
+        vectors = await self._scored(model, sum(map(tokens_in, texts)) + len(texts), lambda: self._embed(texts, model), "embedding")
         if len(vectors) != len(texts):
             raise ProviderError(ErrorCode.INTERNAL, "embedding count mismatch", provider_id=self.id)
         return vectors
 
     async def rerank(self, question: str, passages: list[str], model: str) -> list[float]:
         """How well each passage fits the question, in the order of ``passages``. ``POST /rerank`` is no part of OpenAI's interface; llama.cpp, vLLM and others have it."""
-        size = (sum(map(len, passages)) + len(question) * len(passages)) // 2 + len(passages)
+        size = sum(map(tokens_in, passages)) + (tokens_in(question) + 1) * len(passages)
         return await self._scored(model, size, lambda: self._rerank(question, passages, model), "reranking")
 
     async def _rerank(self, question: str, passages: list[str], model: str) -> list[float]:
@@ -989,7 +1003,8 @@ class OpenAICompatibleProvider(Provider):
         ticket, token = None, None
         try:
             await self._check_model(model)
-            ticket = await self._reserve(model, PURPOSE.get(), tokens, 0)
+            task = TASK.get()
+            ticket = await self._reserve(model, task.purpose, tokens, 0, ref=task.ref, limit=task.limit)
             if self.free_only:
                 await self._check_free(model)
             token = TICKET.set(ticket)

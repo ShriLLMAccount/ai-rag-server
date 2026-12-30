@@ -15,7 +15,7 @@ Nothing is sent to a cloud provider before an administrator has chosen one of th
 |---|---|---|
 | Only what is listed as free | `free_only = true` | refuses every model that the provider's own list, not older than **60 seconds**, does not give as free; sends **one request of an account at a time**; stops after a reported cost, or after three requests of unknown cost |
 | Requests may cost money | `may_cost = true` | sends them; refuses those that could exceed a budget, if you set one |
-| nothing chosen | – | sends nothing, and says so ("Decide about costs") |
+| nothing chosen | – | sends no text, and says so ("Decide about costs"). *Check* and *Test* still ask for the list of models, with the key, when somebody presses them |
 
 Entries from RC8 with `free_only` go on as before. **Entries from RC8 without it are "nothing chosen"**: choose once after the upgrade.
 Models on this computer or in your own network, and jobs that you carry by hand, need no decision. AIRAG assumes that a server that you run yourself does not charge you.
@@ -24,12 +24,12 @@ Models on this computer or in your own network, and jobs that you carry by hand,
 
 | Word | Meaning |
 |---|---|
-| free, says the provider | *confirmed zero*: the answer came with a cost of zero |
+| free, says the provider | *confirmed zero*: the complete answer came with a cost of zero |
 | free, says its price list | *advertised zero*: the list gives zero, and the answer said nothing about cost |
 | estimated | counted tokens times the price from the list, or from you (`prices`) |
 | reported | the provider said what the request cost |
-| on the way | *reserved*: the request has left. The most that it can cost is held against the budget |
-| **unknown** | the answer was cancelled or cut off, or came without usage numbers, or no price is known. **Never shown or added up as zero.** In a budget it counts as the most that it can have cost |
+| on the way | *reserved*: the request has left. What it is expected to cost, if the answer is as long as allowed, is held against the budget |
+| **unknown** | the answer was cancelled or cut off, or came without a number of tokens for the question or for the answer, or named a cost that cannot be read, or no price is known. **Never shown or added up as zero.** In a budget it counts with what was held for it |
 
 Admin → *Costs and connections* shows them for today, for the month, and for the last requests, with the purpose (conversation, review, coding agent, documents, test, evaluation, research). Only numbers are kept.
 
@@ -37,14 +37,18 @@ Admin → *Costs and connections* shows them for today, for the month, and for t
 
 1. **The record is written before the request leaves**, in one transaction of the database (`provider_requests`). So requests that begin at the same moment know of each other, also those of a command beside the server.
    If the record cannot be written (a full disk), nothing is sent. The HTTP client itself refuses a request without a record: a new part of the program cannot forget it.
-2. **One at a time.** With `free_only`, the next request of the same account (same host and same key, also under another entry) waits until it is known what the one before has cost. The price is looked up again when it is its turn.
+2. **One at a time.** With `free_only`, the next request of the same account waits until it is known what the one before has cost, however long that answer takes. The same account means: the same host, and the same **name** of the variable with the key, also under another entry. AIRAG does not compare the values of keys. The price is looked up again when it is its turn.
 3. **A cancelled answer** has no cost in it. OpenRouter tells it afterwards; AIRAG asks for it before the next request (`GET /generation`). Until then, and at every other provider, it is unknown.
 4. **After a restart**, whatever was on its way is unknown.
-5. **OpenRouter gets the limit too**: with `free_only`, every request says `max_price` zero. Its documentation says that this "prevents your request from running when no endpoint is within your price limits".
-6. **Budgets** (`daily_budget_usd`, `monthly_budget_usd`) hold for all requests of the account from this installation. Without a known price nothing is sent against a budget. The size of a prompt is estimated high.
-7. **A stop ends when you say so**: *I have looked at my account*, or saving the provider again.
+5. **OpenRouter gets the limit too**: with `free_only`, every request says `max_price` zero, and with a budget or a limit the price that was counted on. Its documentation says that this "prevents your request from running when no endpoint is within your price limits".
+6. **Budgets** (`daily_budget_usd`, `monthly_budget_usd`) stop requests of the entry that has them, and count what all entries with the same account have used. Set them in every entry of an account. Without a known price, or with a list
+   that cannot be fetched, nothing is sent against a budget. The size of a prompt is estimated high, but it is an estimate: a budget can be exceeded by a little.
+7. **A stop ends only when you say so**: *I have looked at my account*, under Costs. Saving an entry, or adding another one with the same key, changes nothing about it (in RC8 it did).
+8. **Your own prices** (`prices`) replace those of the list, also if they are lower. If they are too low, the budget counts too little.
+9. **A key of your own at another company** (OpenRouter calls it BYOK): the cost of the answer is only the fee of OpenRouter. AIRAG adds what the other company charges, if the answer says it, and calls the cost unknown if not.
 
-No fallback begins by itself, and none is allowed because the first provider was: every destination is checked again, with its own rule, right before the request.
+No fallback begins by itself, and none is allowed because the first provider was: every destination is checked again, with its own rule, right before the request. If the provider that was chosen does not exist any more, nothing that may cost
+money takes its place. A request that still waits when a provider is switched off or deleted is not sent.
 
 ### What is left
 
@@ -53,6 +57,7 @@ No fallback begins by itself, and none is allowed because the first provider was
 * Gemini tells neither prices nor whether billing is on. `free_only` therefore refuses every Gemini model. Use `may_cost`, and a key of a project without billing.
 * AIRAG counts only its own requests. Another program with the same key is not seen. A second installation is not seen either.
 * A provider that reports zero and charges all the same cannot be recognised.
+* A server that you declare as your own (`private_remote`) needs no decision about costs, also if its address is a public one: AIRAG believes you that it is yours. The well-known services cannot be declared like that.
 
 ## Which connections AIRAG opens
 
@@ -101,9 +106,9 @@ The switch is about the application. It is no firewall: the operating system, Do
 
 ## Evidence
 
-`tests/integration/test_rc9_costs.py`, `tests/integration/test_rc9_connections.py`: simulated servers inside the test, with the order of events fixed. No request to a real provider was made during the development of RC9.
+`tests/integration/test_rc9_costs.py`, `tests/integration/test_rc9_connections.py`, `tests/integration/test_rc9_review_costs.py`: simulated servers inside the test, with the order of events fixed. No request to a real provider was made during the development of RC9.
 
 ## Limit of one piece of work
 
 Every record says what the request belonged to (`ref`: a review, a run of the agent, a conversation). A review can have a limit of its own (`max_cost_usd`). It is checked in the same transaction that writes the
-record: what is spent, estimated or held for the review, plus the most that the next request can cost, must stay within it. Without a known price nothing is sent. See [MULTI_MODEL_REVIEW.md](MULTI_MODEL_REVIEW.md).
+record: what is spent, estimated or held for the review, plus what the next request is expected to cost at most, must stay within it. An evaluation has such a limit too; it covers the embeddings of its documents and questions. Without a known price nothing is sent. See [MULTI_MODEL_REVIEW.md](MULTI_MODEL_REVIEW.md).

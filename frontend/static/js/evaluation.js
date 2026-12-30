@@ -196,6 +196,8 @@ async function detail(page, id, current) {
   }
   function facts() {
     const d = { ...(r.kind === "quality" ? { "data set": `${r.dataset.id}, version ${r.dataset.version}, ${r.dataset.split}, sha256 ${r.dataset.sha256.slice(0, 16)}` } : {}), ...r.config, ...r.environment };
+    delete d.agreed;  // a fingerprint for the server
+    delete d.outside;
     return h("dl", { class: "kv small" }, Object.entries(d).filter(([, v]) => v !== null && v !== undefined && v !== "" && String(v) !== "").map(([k, v]) => [h("dt", {}, k.replaceAll("_", " ")), h("dd", { class: "wrap-any" }, String(v))]));
   }
 

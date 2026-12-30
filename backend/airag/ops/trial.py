@@ -31,9 +31,10 @@ import uvicorn
 
 from .. import __version__, sample
 from ..config import RetrievalSettings, SandboxSettings, Settings
-from ..providers.base import ProviderConfig
-from ..providers.costs import CostLedger
+from ..providers.base import NOT_SENT, ErrorCode, ProviderConfig, ProviderError
+from ..providers.costs import CostLedger, rule_of
 from ..providers.diagnostics import diagnose
+from ..providers.registry import ProviderRegistry
 from .checks import without_private_things
 
 USER = "sample"
@@ -68,6 +69,8 @@ async def _application(settings: Settings, configs: list[ProviderConfig], used: 
     ctx = build_context(settings)
     if ledger is not None:
         ctx.providers.costs = ledger  # the records of the installation: it is the same account, and the trial may be killed
+        ctx.connections.db = ledger.db  # and its switches: whoever turns the outside off means this command, too
+        _still_allowed(ctx.providers, ProviderRegistry(ledger.db), {c.id for c in configs if c.enabled})
     sock = _loopback()
     for cfg in configs:
         # It is a test with invented text, so the classification of that text is approved here whatever the installation says.
@@ -98,6 +101,20 @@ async def _application(settings: Settings, configs: list[ProviderConfig], used: 
         made.update({c.id: int(ctx.providers.usage_today(c.id)["requests"]) - used.get(c.id, 0) for c in configs})
         charged.update({c.id: why for c in configs if (cfg := ctx.providers.get_config(c.id)) and (why := ctx.providers.stopped(cfg))})
         await ctx.shutdown()
+
+
+def _still_allowed(mine: ProviderRegistry, installed: ProviderRegistry, enabled: set[str]) -> None:
+    """The trial has its own copy of the entries. What the owner changes in the real ones while it works has to hold for it as well."""
+    before = mine._may_connect
+
+    async def may_connect(cfg: ProviderConfig, host: str = "") -> None:
+        real = installed.get_config(cfg.id)
+        if cfg.id in enabled and (real is None or not real.enabled) or real is not None and rule_of(real) != rule_of(cfg):
+            raise ProviderError(ErrorCode.POLICY, f"the provider was switched off, or its rule about costs was changed, while the trial was running. {NOT_SENT}",
+                                provider_id=cfg.id, retryable=False)
+        await before(cfg, host)
+
+    mine._may_connect = may_connect  # type: ignore[method-assign]
 
 
 async def _ask(http: httpx.AsyncClient, cid: str, question: str, cancel_after: int = 0, **body: Any) -> dict[str, Any]:

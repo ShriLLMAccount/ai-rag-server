@@ -234,7 +234,8 @@ async def test_after_a_restart_a_cloud_request_is_not_repeated_by_itself(ev: Eva
     from airag.providers.base import ProviderConfig
 
     install(ev.ctx, "m", [calculator()])
-    e = ev._insert(me(ev), "quality", "t", "external", datasets.built_in()["basics-development"].about(), {**ev._config(BASICS)[0]}, [("bas-01", "arithmetic", "easy"), ("bas-02", "x", "easy")], 1)
+    config = ev._config(BASICS)[0]
+    e = ev._insert(me(ev), "quality", "t", "external", datasets.built_in()["basics-development"].about(), {**config, "agreed": ev._agreed(config)}, [("bas-01", "arithmetic", "easy"), ("bas-02", "x", "easy")], 1)
     ev.db.execute("UPDATE evaluations SET status='running' WHERE id=?", (e,))
     ev.db.execute("UPDATE evaluation_items SET status='running' WHERE evaluation_id=? AND case_id='bas-01'", (e,))
     ctx2 = build_context(settings)

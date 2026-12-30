@@ -102,7 +102,6 @@ def upsert_provider(provider_id: str, body: ProviderBody, request: Request, user
         cfg = ctx.providers.upsert(cfg)
     except (ValueError, privacy.ClassificationError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    ctx.providers.forgive(cfg.id)
     ctx.retrieval.settle_consent()  # another address is another place for the text of the projects
     audit(ctx.db, user.id, "provider_upserted", "provider", cfg.id, approved=cfg.approved_classifications,
           locality=cfg.locality, enabled=cfg.enabled)
@@ -149,7 +148,7 @@ async def diagnose_provider(provider_id: str, request: Request, body: DiagnoseBo
     if provider is None:
         raise HTTPException(status_code=409, detail=f"the settings of this provider cannot be used: {ctx.providers.unusable.get(provider_id, 'unknown reason')}")
     if provider.charged and (body.generate or body.embed_model):
-        raise HTTPException(status_code=409, detail=f"nothing is sent: {provider.charged}. Look at your account there, then save the provider again")
+        raise HTTPException(status_code=409, detail=f"nothing is sent: {provider.charged}. Look at your account there, and confirm that under Costs")
     if provider.deferred and body.generate:  # it would create a job file that nobody asked for
         raise HTTPException(status_code=409, detail="this provider makes no requests: prepare a job in a conversation and import its result")
     steps = await diagnose(provider, model=body.model, generate=body.generate, extended=body.extended, embed_model=body.embed_model)

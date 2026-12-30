@@ -322,7 +322,7 @@ def cmd_try(args: argparse.Namespace) -> int:
                 print(f"error: {name} makes no direct requests. See docs/rc8/BATCH_WORKFLOW.md", file=sys.stderr)
                 return 2
             if why := ctx.providers.stopped(cfg):
-                print(f"error: nothing is sent to {name}: {why}. Look at your account there, then save the provider again", file=sys.stderr)
+                print(f"error: nothing is sent to {name}: {why}. Look at your account there, and confirm that under Admin, Costs", file=sys.stderr)
                 return 2
             if why := ctx.providers.no_connection(cfg) or (costs.UNDECIDED if costs.rule_of(cfg) == "undecided" else ""):
                 print(f"error: nothing is sent to {name}: {why}", file=sys.stderr)

@@ -4,7 +4,7 @@ import { refreshConnections } from "./app.js";
 import { costWords } from "./providers.js";
 import { badge, confirmDialog, errorToast, fmtTime, h, select, toast } from "./ui.js";
 
-const RULES = { free_only: ["only what is listed as free", "ok"], may_cost: ["requests may cost money", "warn"], undecided: ["not decided: nothing is sent", "error"] };
+const RULES = { free_only: ["only what is listed as free", "ok"], may_cost: ["requests may cost money", "warn"], undecided: ["not decided: no text is sent", "error"] };
 const KINDS = { confirmed_zero: ["free, says the provider", "ok"], advertised_zero: ["free, says its price list", "info"], estimated: ["estimated from prices", "info"],
   reported: ["reported by the provider", "warn"], refused: ["refused", "muted"], unknown: ["unknown", "error"], reserved: ["on the way", "muted"] };
 const PURPOSES = { chat: "conversation", embeddings: "documents and search", review: "review", agent: "coding agent", test: "test", evaluation: "evaluation", research: "research", reranking: "order of passages", trial: "airag try" };

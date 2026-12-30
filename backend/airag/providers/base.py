@@ -503,17 +503,6 @@ class Provider(abc.ABC):
         await self.aclose()
 
 
-def reported_cost(usage: Any) -> float:
-    """What the provider says that the request cost (OpenRouter does), else 0."""
-    v = usage.get("cost") if isinstance(usage, dict) else None
-    if isinstance(v, str):
-        try:
-            v = float(v)
-        except ValueError:
-            return 0.0
-    return float(v) if isinstance(v, int | float) and not isinstance(v, bool) and 0 < v < float("inf") else 0.0
-
-
 USAGE_KEYS = ("prompt_tokens", "completion_tokens", "total_tokens")
 
 

@@ -43,7 +43,7 @@ export function nextStep(p) {
     case "offline": return `${((s.levels || {}).reachable || {}).detail || p.availability.last_error || "It does not answer."} Other providers are not affected.`;
     case "rate_limited": return `The provider asked to wait${s.retry_in_s ? `: about ${pause(s.retry_in_s)}` : ""}. Ask again after that; no other provider is used instead.`;
     case "quota": return `${p.availability.last_error || "The quota is used up."} No other provider is used instead.`;
-    case "charged": return `${s.last_error || "It reported a cost, although only free models may be used."} Nothing more is sent to it. Look at your account there first; saving the provider again under Edit lets it go on.`;
+    case "charged": return `${s.last_error || "It reported a cost, although only free models may be used."} Nothing more is sent to it. Look at your account there, and confirm that under Costs; saving the entry again changes nothing about it.`;
     case "unusable": return `${s.last_error || "Its settings are wrong."} Correct them ${p.managed_by === "config" ? "in the configuration file" : "under Edit"}. Other providers are not affected.`;
     case "undecided": return `Nothing is sent to it yet. ${p.managed_by === "config" ? "Set free_only or may_cost for it in the configuration file" : "Choose under Edit"} whether requests may cost money.`;
     case "blocked": return `${s.last_error || "It is not connected."}`;

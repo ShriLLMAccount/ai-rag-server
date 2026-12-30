@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..db.database import Database, dumps, now
 from .base import Capabilities, ErrorCode, Provider, ProviderConfig, ProviderError
+from .costs import account_of
 
 if TYPE_CHECKING:
     from .registry import Availability
@@ -38,7 +39,7 @@ def setup_of(cfg: ProviderConfig, model: str = "") -> str:
 
 
 def _all_of(cfg: ProviderConfig) -> str:
-    """Any change of the entry, for a provider from the configuration file as well."""
+    """How RC8 marked the entry that had reported a cost."""
     return hashlib.sha256(dumps([cfg.kind, cfg.base_url, cfg.config]).encode()).hexdigest()[:32]
 
 
@@ -79,16 +80,16 @@ class ProviderChecks:
             self.note(cfg, "authentication", "failed", detail=error.message, origin="use")
 
     def note_charge(self, cfg: ProviderConfig, why: str) -> None:
-        """A provider that may only be used for free has reported a cost. Holds until its settings are saved again."""
+        """A provider that may only be used for free has reported a cost. Holds until its owner confirms to have looked at the account, or enters another one."""
         self.db.execute(
             "INSERT INTO provider_checks(provider_id, model, subject, outcome, detail, origin, setup, checked_at)"
             " SELECT ?,'','charged','failed',?,'use',?,? WHERE EXISTS (SELECT 1 FROM providers WHERE id = ?)"
             " ON CONFLICT(provider_id, model, subject) DO UPDATE SET detail=excluded.detail, setup=excluded.setup, checked_at=excluded.checked_at",
-            (cfg.id, why[:300], _all_of(cfg), now(), cfg.id))
+            (cfg.id, why[:300], account_of(cfg), now(), cfg.id))
 
     def charged(self, cfg: ProviderConfig) -> str:
         r = self.db.one("SELECT detail, setup FROM provider_checks WHERE provider_id = ? AND subject = 'charged'", (cfg.id,))
-        return str(r["detail"]) if r and cfg.config.get("free_only") and r["setup"] == _all_of(cfg) else ""
+        return str(r["detail"]) if r and cfg.config.get("free_only") and r["setup"] in (account_of(cfg), _all_of(cfg)) else ""
 
     def forgive(self, provider_id: str) -> None:
         self.db.execute("DELETE FROM provider_checks WHERE provider_id = ? AND subject = 'charged'", (provider_id,))

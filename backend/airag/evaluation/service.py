@@ -86,6 +86,10 @@ def code_in(text: str) -> str:
     return text.strip("\n") + "\n" if re.search(r"^(?:def|class|import|from) ", text, re.MULTILINE) else ""
 
 
+OTHERWISE = ("what holds for the provider has changed since you started this: its address, its key, its price, or whether requests may cost money. Start a new evaluation: its preview"
+             " says what holds now")
+
+
 class Evaluations:
     def __init__(self, ctx: AppContext) -> None:
         self.ctx, self.db = ctx, ctx.db
@@ -122,6 +126,38 @@ class Evaluations:
     @staticmethod
     def evidence(cfg: Any) -> str:
         return "simulated" if cfg.kind == "simulated" else "local" if cfg.locality == "local" else "external"
+
+    def _places(self, config: dict[str, Any]) -> list[dict[str, Any]]:
+        """Everything that an evaluation sends text to: the model that answers, and the embedding model if it has a provider. Reranking stays on this computer."""
+        asked = [("answers", config["provider_id"], config["model"])]
+        if config.get("embedder") == "installation" and (pid := getattr(self.ctx.retrieval.embedder, "provider_id", "")):
+            asked.append(("embeddings", pid, self.ctx.retrieval.embedder.model))
+        found = []
+        for what, pid, model in asked:
+            cfg = self.ctx.providers.get_config(pid)
+            found.append({"what": what, "provider": pid, "model": model, "name": (cfg.display_name or cfg.id) if cfg else pid, "evidence": self.evidence(cfg) if cfg else "missing",
+                          "address": cfg.base_url if cfg else "", "key": str(cfg.config.get("api_key_ref") or "") if cfg else "", "rule": costs.rule_of(cfg) if cfg else "",
+                          "price": repr(costs.owner_price(cfg, model)) if cfg else ""})
+        return found
+
+    def _agreed(self, config: dict[str, Any]) -> str:
+        """What the person who started it agreed to: where the text goes, and what holds for the costs there."""
+        return hashlib.sha256(dumps(self._places(config)).encode()).hexdigest()[:16]
+
+    def _cost(self, place: dict[str, Any], prompt: int, out: int, limit: float | None) -> dict[str, Any]:
+        cfg, model = self.ctx.providers.get_config(place["provider"]), place["model"]
+        if cfg is None or place["evidence"] != "external" or place["rule"] == "none":
+            return {"kind": "none", "text": ""}
+        if place["rule"] == "free_only":
+            return {"kind": "free_only", "text": "Only requests are sent whose listed price is zero. A price list is no guarantee; limits of a free plan still count."}
+        p = self.ctx.providers.get(cfg.id)
+        known = p.listed(model) if p is not None else None
+        price = costs.owner_price(cfg, model) or (known.price if known else None)
+        if price is not None:
+            usd = price.of(prompt, out)
+            return {"kind": "estimated", "usd": round(usd, 4), "text": f"About ${usd:.4f}, if every answer is as long as allowed, at the price that is entered or listed. It is an estimate."}
+        return {"kind": "unknown", "text": "Nobody can say what this costs: no price is entered for this model. " + (
+            "Because you set a limit, nothing is sent unless the provider lists a price." if limit is not None else "Set a limit at the provider.")}
 
     # -- before anything is sent -----------------------------------------------------------------------------------------------------------------
     def _config(self, body: dict[str, Any]) -> tuple[dict[str, Any], datasets.Dataset, list[dict[str, Any]], Any]:
@@ -175,8 +211,7 @@ class Evaluations:
         per = {"documents": min(budget, size) + 400, "general": 120, "coding": 500}[data.kind]
         questions = sum(estimate_tokens(str(c.get("question") or c.get("task"))) + sum(estimate_tokens(t) for t in c.get("files", {}).values()) for c in cases) * config["repetitions"]
         prompt, most_out = n * per + questions, n * config["max_tokens"]
-        price = costs.owner_price(cfg, config["model"])
-        rule, evidence = costs.rule_of(cfg), self.evidence(cfg)
+        evidence, places = self.evidence(cfg), self._places(config)
         refused, notes = "", []
         try:
             self.ctx.providers.route("public", RoutingPolicy(provider_id=cfg.id, model=config["model"]))
@@ -195,21 +230,25 @@ class Evaluations:
             notes.append(f"The {len(data.docs)} documents and every question also go to the embedding model {e['model']}{' of ' + e['provider'] if e['provider'] else ''}.")
         if config.get("reranker"):
             notes.append(f"The passages are put into order by {config['reranker']['by']}. If it does not answer in time, the order of the search is used; the result says how often.")
+        for x in places[1:]:
+            e = self.ctx.providers.get_config(x["provider"])
+            why = self.ctx.retrieval.embedder.unusable() or (self.ctx.providers.eligibility(e, "public", RoutingPolicy(), x["model"]) if e else "")
+            refused = refused or (f"the embedding model cannot be used: {why}" if why else "")
         used, daily = int(self.ctx.providers.usage_today(cfg.id)["requests"]), cfg.config.get("daily_request_limit")
         if daily and used + n > int(daily):
             notes.append(f"Your daily limit for this provider is {daily} requests, and {used} are used. The evaluation pauses when it is reached and can go on tomorrow.")
-        if evidence != "external":
-            cost: dict[str, Any] = {"kind": "none", "text": "No request costs money, except electricity."}
-        elif rule == "free_only":
-            cost = {"kind": "free_only", "text": "Only requests are sent whose listed price is zero. A price list is no guarantee; limits of a free plan still count."}
-        elif price is not None:
-            usd = price.of(prompt, most_out)
-            cost = {"kind": "estimated", "usd": round(usd, 4), "text": f"At most about ${usd:.4f} at the price that is entered or listed. It is an estimate."}
-        else:
-            cost = {"kind": "unknown", "text": "Nobody can say what this costs: no price is entered for this model. Set a limit at the provider."}
-        shown = {"config": config, "dataset": data.sha256, "evidence": evidence, "address": cfg.base_url, "rule": rule, "cost": cost["kind"]}
+        found = [self._cost(x, *((prompt, most_out) if x["what"] == "answers" else (size + questions + n, 0)), config["max_cost_usd"]) for x in places]
+        paid = [(x, c) for x, c in zip(places, found, strict=True) if c["kind"] != "none"]
+        cost: dict[str, Any] = {"kind": next((k for k in ("unknown", "estimated", "free_only") if any(c["kind"] == k for _, c in paid)), "none"),
+                                "text": " ".join((f"{x['name']} ({x['what']}): " if len(places) > 1 else "") + c["text"] for x, c in paid) or "No request costs money, except electricity."}
+        if cost["kind"] == "estimated":
+            cost["usd"] = round(sum(c.get("usd", 0) for _, c in paid), 4)
+        if len(paid) == 1 < len(places):
+            cost["text"] += " The other requests cost nothing, except electricity."
+        outside = [x["name"] for x in places if x["evidence"] == "external"]
+        shown = {"config": config, "dataset": data.sha256, "places": places, "cost": cost["kind"]}
         return {"dataset": data.about(), "config": config, "evidence": evidence, "provider": cfg.display_name or cfg.id, "cases": len(cases), "requests": n, "embedding_requests": embedding,
-                "prompt_tokens": prompt, "completion_tokens": most_out, "cost": cost, "notes": notes, "refused": refused,
+                "prompt_tokens": prompt, "completion_tokens": most_out, "cost": cost, "notes": notes, "refused": refused, "outside": outside,
                 "token": hashlib.sha256(dumps(shown).encode()).hexdigest()[:24]}
 
     # -- starting and stopping -------------------------------------------------------------------------------------------------------------------
@@ -221,6 +260,7 @@ class Evaluations:
         if p["refused"]:
             raise EvaluationError(f"nothing can be sent to this provider: {p['refused']}", 409)
         config, data, cases, _ = self._config(body)
+        config |= {"agreed": self._agreed(config), "outside": bool(p["outside"])}
         eid = self._insert(user_id, "quality", str(body.get("title") or f"{data.title}: {config['model']}")[:200], p["evidence"], data.about(), config,
                            [(c["id"], c["category"], c.get("difficulty", "medium")) for c in cases], config["repetitions"])
         audit(self.db, user_id, "evaluation_started", "evaluation", eid, dataset=data.id, provider=config["provider_id"], requests=p["requests"], evidence=p["evidence"])
@@ -301,6 +341,8 @@ class Evaluations:
             raise EvaluationError(f"this evaluation is {r['status']} and cannot go on", 409)
         if r["kind"] == "quality" and (data := datasets.built_in().get(r["dataset"]["id"])) is None or (r["kind"] == "quality" and data.sha256 != r["dataset"]["sha256"]):
             raise EvaluationError("the data set is another one than at the start, so the answers would not belong together. Start a new evaluation", 409)
+        if r["kind"] == "quality" and r["config"].get("agreed") != self._agreed(r["config"]):
+            raise EvaluationError(OTHERWISE, 409)
         self.db.execute("UPDATE evaluation_items SET status = 'pending', outcome = '', result_json = '{}' WHERE evaluation_id = ? AND (status = 'error' OR ? AND status = 'uncertain')",
                         (eid, repeat_uncertain))
         self._set(eid, "queued")
@@ -309,7 +351,8 @@ class Evaluations:
 
     def recover_on_startup(self) -> int:
         """A question that was on its way to a cloud provider may have been answered, and charged. It is repeated only if its owner says so."""
-        self.db.execute("UPDATE evaluation_items SET status = 'uncertain' WHERE status = 'running' AND evaluation_id IN (SELECT id FROM evaluations WHERE evidence = 'external')")
+        self.db.execute("UPDATE evaluation_items SET status = 'uncertain' WHERE status = 'running' AND evaluation_id IN"
+                        " (SELECT id FROM evaluations WHERE evidence = 'external' OR json_extract(config_json, '$.outside'))")
         self.db.execute("UPDATE evaluation_items SET status = 'pending' WHERE status = 'running'")
         n = self.db.execute("UPDATE evaluations SET status = 'paused', reason = 'the server was stopped' WHERE status IN ('queued','running')").rowcount
         known = {r["id"] for r in self.db.query("SELECT id FROM evaluations WHERE status IN ('paused','waiting')")}
@@ -372,14 +415,16 @@ class Evaluations:
         errors = 0
         try:
             if data.kind != "coding":
-                with costs.purpose("evaluation"):
+                with costs.purpose("evaluation", store.chat.ref, config.get("max_cost_usd")):
                     await store.prepare(data)
             for item in self._items(eid, "pending"):
                 if cancel.is_set():
                     return "cancelled", ""
+                if config.get("agreed") != self._agreed(config):
+                    return "paused", OTHERWISE
                 self.db.execute("UPDATE evaluation_items SET status = 'running', started_at = ? WHERE id = ?", (now(), item["id"]))
                 try:
-                    with costs.purpose("evaluation"):
+                    with costs.purpose("evaluation", store.chat.ref, config.get("max_cost_usd")):
                         status, outcome, result = await (self._code if data.kind == "coding" else self._question)(store, data, cases[item["case_id"]], config, cancel)
                 except (ChatError, RoutingError) as exc:  # refused before anything was sent
                     reasons = (exc.details.get("reasons") if isinstance(exc, ChatError) else exc.reasons) or {}
@@ -628,7 +673,7 @@ class Evaluations:
         names = [x for c in self.ctx.providers.list_configs() for x in (c.id, c.display_name) if x]
         def clean(t: str) -> str:
             return without_private_things(t, names)
-        config = {k: v for k, v in r["config"].items() if k != "provider_id"}
+        config = {k: v for k, v in r["config"].items() if k not in ("provider_id", "agreed", "outside")}
         if cfg is not None:
             config |= {"provider_kind": cfg.kind, "provider_locality": cfg.locality, "context_window": self._window(cfg, r["config"].get("model", ""))}
         for i in r["items"]:

@@ -132,7 +132,7 @@ def compare(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
         notes.append(f"The first is {NAMES[a['evidence']]}, the second is {NAMES[b['evidence']]}.")
     if "simulated" in (a["evidence"], b["evidence"]):
         notes.append("A simulated provider takes part. Its numbers say nothing about the quality of any model.")
-    settings = {k: [a["config"].get(k), b["config"].get(k)] for k in sorted(a["config"].keys() | b["config"].keys()) if a["config"].get(k) != b["config"].get(k)}
+    settings = {k: [a["config"].get(k), b["config"].get(k)] for k in sorted((a["config"].keys() | b["config"].keys()) - {"agreed", "outside"}) if a["config"].get(k) != b["config"].get(k)}
     ga, gb = _cases(a), _cases(b)
     common = [c for c in ga if c in gb]
     change = {"better": [c for c in common if gb[c] > ga[c]], "worse": [c for c in common if gb[c] < ga[c]]}
