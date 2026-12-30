@@ -252,7 +252,7 @@ A last context looked at the corrections of L25 to L34 (`e330e5e..de94918`), wit
 
 | | Severity | What was wrong | State |
 |---|---|---|---|
-| L35 | high | To count the words of both languages (L25) was wrong as well: "Le Forfait Sans Engagement" or "The résumé template uses sans-serif fonts" now confirmed their opposite, as did short headings such as "PRODUIT SANS GLUTEN" before | corrected in another way: which language it is, is **not guessed any more**. The two texts are compared for "sans", "sin" and "sem"; if only one has the word, the statement is not confirmed. Of 130 opposites in that collection the first version confirmed 31, the second 47, this one none |
+| L35 | high | To count the words of both languages (L25) was wrong as well: "Le Forfait Sans Engagement" or "The résumé template uses sans-serif fonts" now confirmed their opposite, as did short headings such as "PRODUIT SANS GLUTEN" before | corrected in another way: which language it is, is **not guessed any more**. The two texts are compared for "sans", "sin" and "sem"; if only one has the word, the statement is not confirmed. Of 130 opposites in that collection the first version confirmed 31, the second 47, this one none; see also L43 |
 | L36 | medium | "The bread has the ingredients flour, water and salt" was withheld for "What are the names of the ingredients?" (correction of L33) | corrected |
 | L37 | medium | A model that corrected only the indentation of a file got the example after it graded (correction of L34) | corrected |
 | L38 | low | "Adults 9 € 6 to 14 years 4 €" and similar lines were read as 6 euros, and "Since 2024 € 9 were due" still as 2024 (correction of L29) | corrected: the other signs of a line, years and ages decide |
@@ -261,7 +261,20 @@ A last context looked at the corrections of L25 to L34 (`e330e5e..de94918`), wit
 | L41 | medium | A question sent while the server starts again behind a proxy stood nowhere any more, and the page did not look again (older; the other half of L27) | corrected: 502 and up are treated as a lost connection |
 | L42 | low | The error page of a proxy was shown as text, also to a person who had pressed "Stop" (older) | corrected |
 
-**Tests for L25 to L42:** 57 new cases in `test_rc9_late_review.py` and six steps in `late_walk.cjs`. 28 of the cases fail on `e330e5e`, 26 on `de94918`; the others hold what was right in one of them. The 48 stored answers of the real models get the same
-grades with `rules/4`, and the check of documents gives the same verdict for all 2,599 stored statements.
+The same context looked once more at what was made of its findings (`de94918..ba2b8af`), with 1,000 new rows. All six points are about the corrections above:
+
+| | Severity | What was wrong | State |
+|---|---|---|---|
+| L43 | high | Two gaps in the comparison of L35: a passage that names both cases ("Avec badge la porte s'ouvre, sans badge elle reste fermée") confirmed the exchanged one, and Portuguese with the word "do" was taken for English | corrected. Of 689 opposites `e330e5e` confirms 156, this version 25; each of these 25 was confirmed before as well, most exchange two cases of one sentence ([KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md), 16) |
+| L44 | high | While one conversation waited for a server behind a proxy, "Send" did nothing in all others (correction of L41) | corrected |
+| L45 | medium | A reason that AIRAG gives itself with 503, such as a full disk, was shown as a lost connection (correction of L41) | corrected: only an answer that does not come from AIRAG counts as one |
+| L46 | medium | Asked in other words ("Name of the restaurant?"), or with "is called when", an invented restaurant was confirmed (correction of L36) | corrected |
+| L47 | low | "Tickets from 9 € 2 days in advance" was read as 2 euros (correction of L38) | corrected |
+| L48 | low | In English without small words ("SEM images show 3 cracks") a right answer that leaves out "SEM" is withheld | left on purpose, on the safe side |
+
+**Tests for L25 to L48:** 79 new cases in `test_rc9_late_review.py` and eight steps in `late_walk.cjs`. 31 of the cases fail on `e330e5e` and 21 on `ba2b8af`; the others hold what one of the versions had right. The collections of this context (3,274 rows)
+were run again on the last state. The 48 stored answers of the real models get the same grades with `rules/4`, and the check of documents gives the same verdict for all 2,599 stored statements.
+
+**These last corrections, from L43 on, were not looked at again.**
 
 **What this says:** the check of statements and the grading by rules are patterns for language, and every correction of a pattern has had a gap so far. Independent reviews should look there first, with sentences of their own.

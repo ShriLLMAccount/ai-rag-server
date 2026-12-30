@@ -1,7 +1,7 @@
 // What the last look at the corrections found in the page: a key pressed twice, a question that is asked while one is away, text that goes into another field.
 const { walk } = require('./walk.cjs');
 const { PROJECT } = process.env;
-walk([/ERR_FAILED/, /No connection to AIRAG/, /HTTP 409 POST .*\/messages$/, /status of 409/, /HTTP 50[24] (POST|GET) .*\/conversations\/c_[fijk]/, /status of 50[24]/], async (w) => {
+walk([/ERR_FAILED/, /No connection to AIRAG/, /HTTP 409 POST .*\/messages$/, /status of 409/, /HTTP 50[234] (POST|GET) .*\/conversations\/c_[fijkln]/, /status of 50[234]/, /the disk of the server is full/], async (w) => {
   const { page, step, must, api, BASE } = w;
   page.on('dialog', (d) => d.accept());
   const field = '.composer textarea', stop = '.composer button.danger';
@@ -85,6 +85,29 @@ walk([/ERR_FAILED/, /No connection to AIRAG/, /HTTP 409 POST .*\/messages$/, /st
     await page.waitForFunction(() => document.querySelector('.composer textarea').value === 'sent during a restart', null, { timeout: 20000 });
     must(!(await page.innerText('.messages')).includes('<html') && (await page.innerText('.messages .warn-box')).includes('HTTP 502'), `the reason is said in words: ${await page.innerText('.messages')}`);
     must((await messages('c_j')).length === 0, 'the server has nothing');
+  });
+  await step('a conversation whose server is away does not keep questions from another one', async () => {
+    await show('c_l');
+    await page.route(/\/api\/conversations\/c_l(\/messages)?$/, (r) => r.fulfill({ status: 503, contentType: 'text/plain', body: 'Service Unavailable' }));
+    await send('nobody answers here');
+    await page.waitForSelector('.messages [role=status]:has-text("No connection to AIRAG")');
+    await choose('c_m');
+    must(await page.isEnabled('.composer button.primary'), '"Send" can be pressed');
+    await send('and here somebody does');
+    await finished(1);
+    must((await messages('c_m')).length === 2, 'the question was asked and answered');
+    await page.unrouteAll({ behavior: 'wait' });
+  });
+  await step('a reason that AIRAG itself gives is shown, and is no lost connection', async () => {
+    await show('c_n');
+    await page.route(/\/api\/conversations\/c_n(\/messages)?$/, (r) => r.fulfill({ status: 503, json: { detail: 'the disk of the server is full' } }));
+    await send('is there room?');
+    await page.waitForSelector('.toast:has-text("the disk of the server is full")');
+    must(await page.locator('.messages [role=status]:has-text("No connection to AIRAG")').count() === 0, 'nothing says that the connection is lost');
+    await page.unrouteAll({ behavior: 'wait' });
+    await page.reload();
+    await titled('c_n');
+    must(await page.inputValue(field) === 'is there room?', `the question stands in the field again: ${await page.inputValue(field)}`);
   });
   await step('whoever stops a question after the proxy gave up is not told that it was not taken', async () => {
     await show('c_k');

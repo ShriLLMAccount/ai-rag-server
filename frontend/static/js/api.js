@@ -4,8 +4,7 @@ let csrfToken = "";
 export function setCsrf(token) { csrfToken = token || ""; }
 
 function describe(status, detail) {
-  // A proxy answers with a page of its own: its code says as much, and in one line.
-  if (typeof detail === "string" && detail) return /^\s*</.test(detail) ? `Request failed (HTTP ${status})` : detail;
+  if (typeof detail === "string" && detail) return detail;
   // FastAPI validation errors: [{loc: ["body", "field"], msg: "..."}]
   if (Array.isArray(detail)) {
     return detail.slice(0, 3).map((d) => {
@@ -21,11 +20,21 @@ function describe(status, detail) {
 }
 
 export class ApiError extends Error {
-  constructor(status, detail) {
-    super(describe(status, detail));
+  /** ``away``: it was not AIRAG that answered, but a proxy that did not get an answer from it (502, 503, 504, 520 and up). */
+  constructor(status, detail, away = false) {
+    super(describe(status, away ? null : detail));
     this.status = status;
     this.detail = detail;
+    this.away = away;
   }
+}
+
+/** What a response that is no success says. AIRAG answers in JSON with a reason; a proxy sends a page or a line of its own. */
+async function refusal(resp) {
+  let said = null;
+  try { said = await parse(resp); } catch { /* no JSON, although it says so */ }
+  const own = Boolean(said) && said.detail !== undefined;
+  return new ApiError(resp.status, own ? said.detail : said || resp.statusText, resp.status >= 502 && !own);
 }
 
 /** The server did not answer at all. Nothing is known about what was asked for. */
@@ -57,11 +66,7 @@ export async function api(method, path, body, opts = {}) {
   if (resp.status === 401 && !opts.allow401) {
     window.dispatchEvent(new CustomEvent("airag:unauthorized"));
   }
-  if (!resp.ok) {
-    let detail;
-    try { detail = (await parse(resp)); detail = detail && detail.detail !== undefined ? detail.detail : detail; } catch { detail = resp.statusText; }
-    throw new ApiError(resp.status, detail);
-  }
+  if (!resp.ok) throw await refusal(resp);
   if (opts.raw) return resp;
   if (resp.status === 204) return null;
   return parse(resp);
@@ -72,11 +77,7 @@ export async function api(method, path, body, opts = {}) {
 export async function postText(path, text) {
   const resp = await reach(path, { method: "POST", credentials: "same-origin", body: text,
     headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken } });
-  if (!resp.ok) {
-    let detail;
-    try { const d = await parse(resp); detail = d && d.detail !== undefined ? d.detail : d; } catch { detail = resp.statusText; }
-    throw new ApiError(resp.status, detail);
-  }
+  if (!resp.ok) throw await refusal(resp);
   return parse(resp);
 }
 

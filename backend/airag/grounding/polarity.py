@@ -93,11 +93,13 @@ def _denied(text: str) -> bool:
 # "sans", "sin" and "sem" mean "without", and also "the sans font", "a sin", "SEM images" (in every language), "Café Sans Souci". Which of these it is cannot
 # be told from the words around it: three attempts have each confirmed the opposite of some source. So nothing is guessed here. The two texts are compared
 # for the word itself, and if only one of them has it, the statement is not confirmed, unless both are plainly English.
-_WITHOUT = r"\b(?:sans(?![- ]serif)(?! doute)|sin(?! embargo| duda)|sem(?! dúvida))\b(?! ?[(²^])"
+_WITHOUT = r"\b(?:sans(?![- ]serif)(?! doute)|sin(?! embargo| duda|\(| ?[²^])|sem(?! dúvida))\b"
 _THING = r"[\s\"“«]+(?:(?:le|la|les|un|une|des|de|du|el|los|las|una|o|a|os|as|um|uma)\s+|[ld]['’])*(\w{2,})"
 _SANS, _SANS_THING = (re.compile(x, re.IGNORECASE) for x in (_WITHOUT, _WITHOUT + _THING))
 _AVEC_THING = re.compile(r"(?<![\w.@])(?:avec|con|com)\b" + _THING, re.IGNORECASE)
-_SMALL_ENGLISH = re.compile(r"\b(?:the|is|are|was|were|of|and|with|this|that|be|by|from|has|have|does|do|not|must|can|will|for|to|it)\b", re.IGNORECASE)
+_LINKS = terms("sans sin sem avec con com")  # two clauses that share one of these need not speak of the same thing
+# No "of", "for" and "by", which stand in names ("Out of Office"), and no "do" and "a", which are Portuguese.
+_SMALL_ENGLISH = re.compile(r"\b(?:the|is|are|was|were|and|this|that|be|have|does|not|must|can|will|it)\b", re.IGNORECASE)
 _SMALL_OTHER = re.compile(r"\b(?:le|la|les|des|est|un|une|dans|du|et|pour|avec|sont|doit|peut|au|aux|ce|cette|il|elle|qui|que|sur|el|los|las|es|una|para|del|se|debe|puede|está|con"
                           r"|por|su|sus|al|lo|fue|más|o|os|um|uma|da|dos|das|deve|pode|com|é|que|não|ao|na|nos|pelo|foi|são|seu|sua)\b", re.IGNORECASE)
 
@@ -212,7 +214,7 @@ def contradiction(claim: str, source: str) -> str:
     parts = _parts(source)
     for a, b in clauses(claim):
         said = claim[a:b]
-        t = terms(said) - _UNTOLD
+        t = terms(said) - _UNTOLD - (_LINKS if _SANS.search(said) or _AVEC_THING.search(said) else frozenset())
         top = max((len(t & u) for u, _ in parts), default=0)
         if not top:
             continue

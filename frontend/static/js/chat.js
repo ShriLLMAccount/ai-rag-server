@@ -76,6 +76,7 @@ export class ChatPanel {
       throw e;
     }
     if (this.wanted !== wanted) return;
+    this.lost = false; // whatever was waited for in another conversation: there is a connection
     this.conv = conv;
     const layout = this.root.closest(".layout");
     if (layout) layout.classList.toggle("open", !!conv); // on a phone: either the list or the conversation
@@ -659,8 +660,8 @@ export class ChatPanel {
       if (e.name !== "AbortError") {
         // A message that was not taken is shown with its reason in the conversation; a second notice would only cover something.
         if (e instanceof ApiError && !(!taken && path.endsWith("/messages") && this.conv && this.conv.id === id)) errorToast(e);
-        // Answered: it is not on its way any more. But a proxy that lost patience (502, 503, 504, 520 and up) knows nothing about that.
-        if (!taken && e instanceof ApiError && e.status < 502 && this.unsent) this.unsent.request = null;
+        // Answered: it is not on its way any more. But a proxy that lost patience knows nothing about that.
+        if (!taken && e instanceof ApiError && !e.away && this.unsent) this.unsent.request = null;
         if (!taken) this.refused = { id, why: e.message.replace(/\.$/, ""), content: body && body.content, before, request: this.requestId };
       }
     } finally {
@@ -686,8 +687,8 @@ export class ChatPanel {
     let note = null;
     for (let wait = 1000; ; wait = Math.min(wait * 2, 15_000)) {
       try { this.lost = false; await this.open(id); return; } catch (e) {
-        // 502 and up: a proxy whose server is away, for example while it starts again. That is no answer either.
-        if ((e instanceof ApiError && e.status < 502) || this.gone) { if (!this.gone) errorToast(e); return; }
+        // A proxy whose server is away, for example while it starts again, is no answer either.
+        if ((e instanceof ApiError && !e.away) || this.gone) { if (!this.gone) errorToast(e); return; }
         this.lost = true;
         this.setBusy(false);
         if (!note && this.list) { note = h("div", { class: "msg warn-box small", role: "status" }, "No connection to AIRAG. An answer that was begun goes on being written there; this page shows it as soon as the connection is back."); this.list.append(note); this.scroll(); }

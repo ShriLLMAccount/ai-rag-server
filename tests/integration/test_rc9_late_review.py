@@ -68,7 +68,8 @@ def test_the_old_file_that_is_quoted_first_is_not_the_answer_when_names_change()
 # ---- amounts of money ------------------------------------------------------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("answer", ["1. Adults: 9 €\n2. Children from 6 to 14: 4 €", "Adults 9 € [1]\n2 children are free.", "Adult ticket: 9 EUR\n14 and under: 4 EUR", "Adults: €9\n2 children: €8",
                                     "Since 2024 €9.", "Since 2024 € 9.", "Since 2024 EUR 9 per adult.", "Adults aged 15-64 € 9, children € 4.", "Adults from 15 € 9 [1]", "Since 2024 € 9 were due.",
-                                    "From age 15 € 9 | from age 6 € 4", "Adults: 9 EUR 14 or under: 4 EUR", "Adults 9 € 6 to 14 years 4 €", "Adults 9 € 10% off online", "An adult pays €\n9 a day.", "It rose from 9 € 2023 to 11 € 2024"])
+                                    "From age 15 € 9 | from age 6 € 4", "Adults: 9 EUR 14 or under: 4 EUR", "Adults 9 € 6 to 14 years 4 €", "Adults 9 € 10% off online", "An adult pays €\n9 a day.", "It rose from 9 € 2023 to 11 € 2024",
+                                    "Tickets from 9 € 2 days in advance.", "Tickets from 9 € 2 children go free.", "9 € 24/7", "9 € 12.05.2024", "Since 2024 € 9 (was 8 €)", "Under 9 € 10+ people", "Room 12 € 9/night"])
 def test_the_sign_of_an_amount_does_not_take_the_number_of_the_next_line(answer: str) -> None:
     assert judged("obs-04", answer)["outcome"] == "correct"
 
@@ -222,6 +223,20 @@ def test_a_thing_that_no_source_mentions_is_noticed_wherever_it_stands_in_the_se
     assert ground("strict", "What is the name of the restaurant?", json.dumps({"quote": "", "answer": answer}), cite)[1]["outcome"] != "answered"
 
 
+RESTAURANT = "The restaurant stops when the wind is stronger than 17 metres per second."
+
+
+@pytest.mark.parametrize(("question", "source", "answer"), [
+    *((q, RESTAURANT.replace("The restaurant", "Work on the quay"), RESTAURANT) for q in (
+        "Name of the restaurant?", "Tell me names of restaurants here.", "Which names of restaurants are known?", "How can I find the name of the restaurant?", "What is the restaurant called if it rains?")),
+    ("What is the name of the restaurant?", "The harbour office opens and closes with the tide, at 8:30 and 20:15.", "The restaurant opens and closes with the tide, at 8:30 and 20:15."),
+    ("What is the name of the restaurant?", "The technician is called when the pump stops for 10 minutes.", "The restaurant is called when the pump stops for 10 minutes."),
+    ("What is the name of the restaurant?", "Notes: work stops when the wind is stronger than 17 metres per second.", "Restaurant: work stops when the wind is stronger than 17 metres per second.")])
+def test_no_way_to_ask_for_a_name_confirms_a_thing_that_no_source_mentions(question: str, source: str, answer: str) -> None:
+    cite = [{"n": 1, "path": "quay.md", "text": f"# Quay\n\n{source}\n", "start_line": 1, "end_line": 3, "heading": "", "outdated": ""}]
+    assert ground("strict", question, json.dumps({"quote": "", "answer": answer}), cite)[1]["outcome"] != "answered"
+
+
 def test_to_call_somebody_is_not_to_ask_for_a_name() -> None:
     cite = [{"n": 1, "path": "pump.md", "text": "# Pump\n\nThe technician is called when the pump stops for 10 minutes.\n", "start_line": 1, "end_line": 3, "heading": "", "outdated": ""}]
     answer = "The plumber is called when the pump stops for 10 minutes."
@@ -238,6 +253,10 @@ REFUSED = [("O serviço funciona sem rede.", "O serviço funciona com rede."), (
            ("PRODUIT SANS GLUTEN", "Produit avec gluten."), ("Livraison sans batterie.", "Livraison avec une batterie."), ("L'appareil est livré avec batterie.", "L'appareil est livré sans batterie."),
            ('The contract is titled "Contrat sans engagement".', 'The contract is titled "Contrat avec engagement".'), ("Le menu est servi sans réglisse.", "LE MENU EST SERVI AVEC REGLISSE."),
            ("The résumé template uses sans-serif fonts of 11 points.", "The résumé template does not use fonts of 11 points."), ("The El Niño model computes sin(x) for 12 months.", "The model does not compute values for 12 months."),
+           ("Con abono el museo es gratis, sin abono cuesta 9 euros.", "Sin abono el museo es gratis."), ("Avec badge la porte s'ouvre, sans badge elle reste fermée.", "Sans badge la porte s'ouvre."),
+           ("Com assinatura o museu é grátis, sem assinatura custa 9 euros.", "Sem assinatura o museu é grátis."), ("Entrega do produto sem taxa.", "Entrega do produto tem taxa."),
+           ("Uso do laboratório sem luvas proibido.", "Uso do laboratório proibido."), ("Service « Out of Office » sans réseau.", "Service « Out of Office » demande réseau."),
+           ("Le jouet est vendu sans (2 piles LR6 nécessaires).", "Le jouet est vendu avec 2 piles LR6."),
            ("As imagens SEM da peça mostram defeitos.", "As imagens da peça não mostram defeitos."), ("El SIN del contribuyente está en la tarjeta.", "El número del contribuyente no está en la tarjeta.")]
 
 

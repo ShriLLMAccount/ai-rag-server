@@ -52,10 +52,12 @@ def contains(hay: str, needle: str) -> bool:
 
 _SIGN = re.compile(r"€|\beur(?=\b|\d)")
 _LEFT, _RIGHT = re.compile(r"(\d+(?:[.,]\d+)*)(\s*)$"), re.compile(r"(\s*)(\d+(?:[.,]\d+)*)")
-_SINCE = re.compile(r"(?:\b(?:19|20)\d\d|(?:\b(?:from|to|until|aged?|over|under|above|below|up to)|\d ?-) ?\d+)$")  # "since 2024", "from 15", "6-14": no amount
+_NO_AMOUNT = re.compile(r"(?:\b(?:19|20)\d\d|(?:\b(?:aged?)|\d ?-) ?\d+)$")  # "since 2024", "from age 15", "6-14"
+_SINCE = re.compile(r"\b(?:from|to|until|over|under|above|below|up to) ?\d+$")  # "from 15": an age or an amount
+_UNIT = re.compile(r"\s*\d++(?: ?%| ?x\b|\+|/\d|(?:\.\d+){2}| (?:days?|nights?|hours?|weeks?|months?|years?|minutes?|persons?|people|child(?:ren)?|adults?|times?)\b)")
 _YEAR = re.compile(r"\s*(?:19|20)\d\d\b")
 # "2 children", "6 to 14", "10%", "2. children"
-_COUNTS = re.compile(r"\s*\d++(?:[.,]\d+)*+(?:[\w:)]| ?%|\. [a-z]| ?(?:-|to) ?\d|\s+(?!(?:per|for|each|and(?! (?:over|under|older|younger|up)\b)|or|an?|in|on|if|to|from|until|with|plus|extra|only|now|is|was)\b)[a-z])")
+_COUNTS = re.compile(r"\s*\d++(?:[.,]\d+)*+(?:[\w:)]| ?%|\. [a-z]| ?(?:-|to) ?\d|\s+(?!(?:per|for|each|and(?! (?:over|under|older|younger|up)\b)|or(?! (?:over|under|older|younger)\b)|an?|in|on|if|to|from|until|with|plus|extra|only|now|is|was)\b)[a-z])")
 _WRAPPED = re.compile(r"(?<!\d)(?<!\d )(€|\bEUR)[ \t]*\n\s*(?=\d)", re.IGNORECASE)
 _EURO = re.compile(r"\s*(?:€|\beur(?:os?)?\b)")
 _DENIED = r"(?<!\bnot )(?<!n't )(?<!\bno )(?<!\bnever )"
@@ -63,7 +65,7 @@ _DENIED = r"(?<!\bnot )(?<!n't )(?<!\bno )(?<!\bnever )"
 
 def _euros(s: str) -> str:
     """Every amount of a line as "9 euro". Between two numbers ("9 € 2 children", "since 2024 € 9") the sign belongs to the one that it touches; else as at the
-    other signs of the line; else what is a year or an age is no amount, nor what counts something; else it belongs to the number behind it."""
+    other signs of the line; else what is an age is no amount, nor what counts something; else it belongs to the number behind it. A year is never an amount."""
     if not _SIGN.search(s):
         return _EURO.sub(" euro", s)
     signs = []
@@ -75,7 +77,9 @@ def _euros(s: str) -> str:
     out, at = "", 0
     for m, right, where in signs:
         if not where and right:
-            where = min(usual) if len(usual) == 1 else "before" if _YEAR.match(s, m.end()) else "behind" if _SINCE.search(s[max(0, m.start() - 40):m.start()].rstrip()) else "before" if _COUNTS.match(s, m.end()) else "behind"
+            left = s[max(0, m.start() - 40):m.start()].rstrip()
+            where = ("before" if _YEAR.match(s, m.end()) else "behind" if _NO_AMOUNT.search(left) else min(usual) if len(usual) == 1 else "before" if _UNIT.match(s, m.end())
+                     else "behind" if _SINCE.search(left) else "before" if _COUNTS.match(s, m.end()) else "behind")
         end = right.end() if right and where == "behind" else m.end()
         out += s[at:m.start()] + (f"{right[2]} euro" if right and where == "behind" else " euro")
         at = end

@@ -113,13 +113,15 @@ _DESCRIBED = re.compile(r"\b(?:[Tt]he|[Aa]n?|[Oo]ur|[Tt]heir|[Ii]ts)\s+((?:[a-z]
 _TITLE = r"((?:[a-z][\w-]*\s+){0,2}[a-z][\w-]*)"
 _TITLES = (re.compile(rf"\b(?:[Tt]he|[Oo]ur|[Tt]heir|[Ii]ts)\s+{_TITLE}\s+(?:(?:of|for|at|in|on)\s+[^.;:]{{1,60}}?\s+)?(?:is|was)\s+(?:called\s+|named\s+)?[A-Z][a-zà-öø-ÿ]"),
            re.compile(rf"[A-Z][\w'’-]+\s+(?:is|was)\s+(?:the|our|their|its|an?)\s+{_TITLE}(?=\s+(?:of|for|at|in|on)\b|\W*$|[,.;])"))
-# Not "Is the plumber called when …?", "What was she called about?" and "Which signs are allowed in the names of branches?"
-_ASKS_NAME = re.compile(r"^(?!\W*how\b)[^\n]*?(?<!\bin )(?<!\bfor )(?<!\bwith )(?<!\bfrom )\bthe names? of\b|\b(?:what|how)(?:\s+(?:is|are|was|were)|['’]s)\b[^.?!]{1,80}\b(?:called|named)\b(?!\s+(?:about|for|if|out|off|up)\b)", re.IGNORECASE)
+# Not "Is the plumber called when …?", "What was she called about?", "How are the names of the copies made up?" and "Which signs are allowed in the names of branches?"
+_ASKS_NAME = re.compile(r"^(?!\W*how\s+(?:is|are|was|were)\b)[^\n]*?(?<!\bin )(?<!\bfor )(?<!\bwith )(?<!\bfrom )(?<!\bin the )(?<!\bfor the )(?<!\bwith the )(?<!\bfrom the )\bnames? of\b"
+                        r"|\b(?:what|how)(?:\s+(?:is|are|was|were)|['’]s)\b[^.?!]{1,80}\b(?:called|named)\b(?!\s+(?:about|out|off|upon)\b|\s+(?:for|up)\W*$)", re.IGNORECASE)
 
 
 def _gives_names(plain: str, things: list[str]) -> bool:
     """ "The dairy makes a cheese called gouda", "sold in the colours red, blue and green": the word that no source has only says what the names belong to."""
-    return all(re.search(rf"\bas (?:the |its |their )?{re.escape(w)}|\b{re.escape(w)}\w*(?:\s+(?:is |are |was |were )?(?:called|named)\b|\s*:|\s+\w+(?:, \w+)*,? (?:and|or) \w)", plain, re.IGNORECASE) for w in things)
+    no_name = r"when|if|for|by|to|at|in|on|after|before|until|because|as|out|about|up|off|and|or|only|every|each|once|the|an?"
+    return all(re.search(rf"\b{re.escape(w)}\w*(?:\s+(?:is |are |was |were )?(?:called|named)\s+(?!(?:{no_name})\b)\w|:?\s+\w+(?:, \w+)+,? (?:and|or) \w)", plain, re.IGNORECASE) for w in things)
 
 
 _TIME_WORDS = frozenset(stem(w) for w in "hour hourly day daily week weekly month monthly year yearly annual annually annum".split())
