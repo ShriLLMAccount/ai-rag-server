@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from airag.evaluation import datasets
 from airag.grounding.answer import ground
 from airag.grounding.conflicts import find_conflicts
 from airag.grounding.draft import read_draft
@@ -175,6 +176,51 @@ def test_a_negative_statement_is_not_a_refusal(text: str, declines: bool) -> Non
 ])
 def test_different_things_are_no_conflict(question: str, texts: list[str], found: int) -> None:
     assert len(find_conflicts(question, build_sources([cite(i, t) for i, t in enumerate(texts, 1)]))) == found
+
+
+@pytest.mark.parametrize(("question", "row"), [("How deep is the water at berth East 1?", ""), ("How deep is berth East 2 according to the documents?", "| East 2 |")])
+def test_two_things_that_a_number_tells_apart_are_not_compared(question: str, row: str) -> None:
+    """Seen with a real model in RC9: a note about the depth of East 2 was shown as contradicting the table's row for East 1, for both questions."""
+    docs = datasets.built_in()["harbour-development"].docs
+    found = find_conflicts(question, build_sources([cite(i, docs[p], p) | {"title": p} for i, p in enumerate(("berths.md", "minutes-2025-04.md"), 1)]))
+    assert len(found) == bool(row) and all(any(s["quote"].startswith(row) for s in f["sources"]) for f in found)
+
+
+MANAGER = "The harbour office reports the wind every hour. From 14 metres per second the Petrel stays in port; the Marlin sails up to 18. The duty manager, Oddny Falk, decides."
+
+
+@pytest.mark.parametrize(("question", "answer", "fine"), [
+    ("What is the name of the captain of the Marlin?", "The captain of the Marlin is Oddny Falk [1].", False),
+    ("Who is the captain of the Marlin?", "Oddny Falk is the captain of the Marlin [1].", False),
+    ("Who is the harbour master?", "The harbour master is Oddny Falk [1].", False),
+    ("Who is the duty manager?", "The duty manager is Oddny Falk [1].", True),
+    ("Who decides about the Petrel?", "Oddny Falk is the manager who decides [1].", True),
+])
+def test_a_title_that_no_source_gives_to_anybody_is_not_confirmed(question: str, answer: str, fine: bool) -> None:
+    """Seen in RC9 with a wrong answer that was prepared for the demonstration: the name is in the documents, and that alone was enough."""
+    assert (Verifier(question, build_sources([cite(1, MANAGER)])).check(answer).claims[0].status == SUPPORTED) is fine
+
+
+FARES = "# Fares\n\nPrices in crowns.\n\n| Passenger | Price |\n|---|---|\n| Adult | 12.50 |\n| Child | 6 |\n\nGroups of 10 passengers or more get 15 percent off their tickets.\n"
+
+
+@pytest.mark.parametrize(("question", "answer"), [
+    ("How much does a ticket for an adult cost?", "A ticket for an adult costs 12.50 crowns [1]."),   # a currency that was not known as one
+    ("How large must a group be to get a discount today?", "Groups of 10 passengers or more get 15 percent off their tickets [1]."),  # no document says "today" of itself
+])
+def test_a_confirmed_answer_is_not_withheld_as_being_about_something_else(question: str, answer: str) -> None:
+    text, report = ground("strict", question, answer, [cite(1, FARES, "docs/fares.md")])
+    assert report["outcome"] == "answered" and answer[:20] in text
+
+
+def test_a_calculation_in_a_program_contradicts_no_document() -> None:
+    """"tickets -= tickets * share / 100" was shown as a value that disagrees with the 15 percent of the settings."""
+    code = 'def total(ages, fares):\n    """Groups get a discount on their tickets."""\n    if len(ages) >= fares["group_from"]:\n        tickets -= tickets * fares["group_discount"] / 100\n'
+    settings = "[fares]\ngroup_from = 10\ngroup_discount = 15  # percent, on the tickets of all passengers\n"
+    q = "How large must a group be to get a discount?"
+    text, report = ground("strict", q, "Groups of 10 passengers or more get 15 percent off their tickets [3].",
+                          [cite(1, code, "ferrydesk/fares.py"), cite(2, settings, "config/desk.toml"), cite(3, FARES, "docs/fares.md")])
+    assert report["outcome"] == "answered" and "disagree" not in text
 
 
 def test_text_that_cannot_be_stored_is_made_storable() -> None:

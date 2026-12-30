@@ -30,6 +30,7 @@ def add(sub: Any, ctx: Context) -> None:
     r.add_argument("--seed", type=int)
     r.add_argument("--grounding", choices=["strict", "assisted"], default="strict")
     r.add_argument("--retrieval", choices=["hybrid", "keyword", "vector"], default="hybrid")
+    r.add_argument("--rerank", dest="reranker", action="store_true", help="order the passages again, as it was chosen under Admin, Embeddings")
     r.add_argument("--embedder", choices=["words", "installation"], default="words", help="words: built-in; installation: the embedding model that was chosen under Admin")
     r.add_argument("--max-cost", type=float, dest="max_cost_usd", help="pause before a request could exceed this amount in US dollars")
     r.add_argument("--user", help="whose evaluation it is (default: the first administrator)")
@@ -87,7 +88,7 @@ def _user(ctx: Any, name: str | None) -> str:
 def run(args: argparse.Namespace, ctx: Context) -> int:
     from .service import EvaluationError
 
-    body = {k: getattr(args, k) for k in ("dataset", "provider_id", "model", "temperature", "max_tokens", "seed", "grounding", "retrieval", "embedder", "max_cost_usd")} | {"repetitions": args.times}
+    body = {k: getattr(args, k) for k in ("dataset", "provider_id", "model", "temperature", "max_tokens", "seed", "grounding", "retrieval", "embedder", "reranker", "max_cost_usd")} | {"repetitions": args.times}
     with ctx(args) as c:
         user = _user(c, args.user)
         try:

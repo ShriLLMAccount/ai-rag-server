@@ -22,7 +22,7 @@ import json
 import logging
 import re
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import replace
 from typing import Any
 from urllib.parse import quote, urlparse, urlsplit
@@ -966,23 +966,40 @@ class OpenAICompatibleProvider(Provider):
                              retryable=False, maybe_processed=True)
 
     async def embed(self, texts: list[str], model: str) -> list[list[float]]:
-        """As for ``stream_chat``: the same checks for every adapter, an embedding model can be paid or remote too."""
+        vectors = await self._scored(model, sum(map(len, texts)) // 2 + len(texts), lambda: self._embed(texts, model), "embedding")
+        if len(vectors) != len(texts):
+            raise ProviderError(ErrorCode.INTERNAL, "embedding count mismatch", provider_id=self.id)
+        return vectors
+
+    async def rerank(self, question: str, passages: list[str], model: str) -> list[float]:
+        """How well each passage fits the question, in the order of ``passages``. ``POST /rerank`` is no part of OpenAI's interface; llama.cpp, vLLM and others have it."""
+        size = (sum(map(len, passages)) + len(question) * len(passages)) // 2 + len(passages)
+        return await self._scored(model, size, lambda: self._rerank(question, passages, model), "reranking")
+
+    async def _rerank(self, question: str, passages: list[str], model: str) -> list[float]:
+        body = {"model": model, "query": question, "documents": passages, "top_n": len(passages)}
+        payload = await self._numbers("/rerank", body, model)
+        scores: dict[int, float] = {int(x["index"]): float(x["relevance_score"]) for x in payload["results"]}
+        if sorted(scores) != list(range(len(passages))):
+            raise ProviderError(ErrorCode.INTERNAL, "the answer does not say something about every passage", provider_id=self.id)
+        return [scores[i] for i in range(len(passages))]
+
+    async def _scored(self, model: str, tokens: int, call: Callable[[], Awaitable[Any]], what: str) -> Any:
+        """As for ``stream_chat``: the same checks for every adapter, a model for numbers can be paid or remote too."""
         ticket, token = None, None
         try:
             await self._check_model(model)
-            ticket = await self._reserve(model, PURPOSE.get(), sum(map(len, texts)) // 2 + len(texts), 0)
+            ticket = await self._reserve(model, PURPOSE.get(), tokens, 0)
             if self.free_only:
                 await self._check_free(model)
             token = TICKET.set(ticket)
             async with self._busy():
-                vectors = await self._embed(texts, model)
+                found = await call()
             if ticket is not None:
                 ticket.end("complete")
-            if len(vectors) != len(texts):
-                raise ProviderError(ErrorCode.INTERNAL, "embedding count mismatch", provider_id=self.id)
-            return [[float(x) for x in v] for v in vectors]
+            return [[float(x) for x in v] for v in found] if what == "embedding" else found
         except httpx.HTTPError as exc:
-            err = transport_error(exc, self.id, "embedding request")
+            err = transport_error(exc, self.id, f"{what} request")
             self._end(ticket, err, before_sending=not err.maybe_processed)
             raise err from exc
         except ProviderError as exc:
@@ -990,7 +1007,7 @@ class OpenAICompatibleProvider(Provider):
             self._end(ticket, exc)
             raise
         except (ValueError, KeyError, TypeError, AttributeError) as exc:
-            raise ProviderError(ErrorCode.INTERNAL, "malformed embeddings response", provider_id=self.id) from exc
+            raise ProviderError(ErrorCode.INTERNAL, f"malformed {'embeddings' if what == 'embedding' else what} response", provider_id=self.id) from exc
         finally:
             if token is not None:
                 TICKET.reset(token)
@@ -999,8 +1016,11 @@ class OpenAICompatibleProvider(Provider):
     async def _embed(self, texts: list[str], model: str) -> list[list[float]]:
         if self.is_ollama and (vectors := await self._embed_whole(texts, model)) is not None:
             return vectors
-        async with self.client.stream("POST", "/embeddings", json={"model": model, "input": texts},
-                                      headers=self._headers()) as r:
+        payload = await self._numbers("/embeddings", {"model": model, "input": texts}, model)
+        return [d["embedding"] for d in sorted(payload.get("data", []), key=lambda d: d.get("index", 0))]
+
+    async def _numbers(self, path: str, content: dict[str, Any], model: str) -> dict[str, Any]:
+        async with self.client.stream("POST", path, json=content, headers=self._headers()) as r:
             body = await _read_limited(r, MAX_BODY_BYTES if r.status_code == 200 else MAX_ERROR_BYTES,
                                        strict=r.status_code == 200, provider_id=self.id)
         if r.status_code != 200:
@@ -1011,7 +1031,7 @@ class OpenAICompatibleProvider(Provider):
         self._charge(payload.get("usage"), model)
         if payload.get("error"):  # OpenRouter answers 200 and puts the error of the model's host inside
             raise self._stream_error(payload["error"])
-        return [d["embedding"] for d in sorted(payload.get("data", []), key=lambda d: d.get("index", 0))]
+        return dict(payload)
 
     async def _embed_whole(self, texts: list[str], model: str) -> list[list[float]] | None:
         """Ollama's own interface refuses a text that is too long for the model. Its imitation of OpenAI's cuts it and says nothing,

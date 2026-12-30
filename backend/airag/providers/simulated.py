@@ -6,7 +6,7 @@ deterministically from the request. It never sends data anywhere.
 
 Config keys (``config_json``):
 
-* ``mode``: ``echo`` (default) | ``lorem`` | ``review``. A request of the multi-model review is answered like ``review`` in ``echo`` too:
+* ``mode``: ``echo`` (default) | ``lorem`` | ``review`` | ``demo`` (see ``demonstration.py``). A request of the multi-model review is answered like ``review`` in ``echo`` too:
   with what a few fixed text rules find (``_RULES``), so that the way of a review can be seen and tested without a model
 * ``token_delay_ms``: delay between streamed tokens (default 15)
 * ``fail``: ``never`` (default) | ``always`` | ``after_tokens``
@@ -22,6 +22,7 @@ import json
 import re
 from collections.abc import AsyncIterator
 
+from . import demonstration
 from .base import (
     Capabilities,
     ChatRequest,
@@ -51,8 +52,12 @@ _RULES: tuple[tuple[str, re.Pattern[str], str, str, str, str, str, str, str], ..
      "Only the errors that can be handled are caught.", "Raise KeyboardInterrupt inside the block.", "An unexpected error must reach the caller.", "Name the exceptions."),
     ("code", re.compile(r"def \w+\(.*=\s*(?:\[\]|\{\})"), "a changeable default value is shared by all calls", "medium", "The same list or dictionary is used in every call.",
      "Every call begins with an empty one.", "Call the function twice without the argument.", "The second call must not see values of the first.", "Use None as the default, and create the value inside."),
+    ("code", re.compile(r"len\(ages\)\s*>\s*fares\["), "a group of exactly the smallest size gets no discount", "high", "The size is compared with >, so the first size that should count is left out.",
+     "docs/fares.md: groups of 10 or more pay less.", "total([30] * 10, 0, fares) returns 125.0.", "A group of exactly ten must pay 106.25.", "Compare with >=."),
     ("code", re.compile(r"[=!]=\s*None\b"), "comparison with None by value", "low", "== can be redefined by the other object.", "is None is used.", "", "", "Write is None or is not None."),
     ("code", re.compile(r"\bopen\([^)]*\)\.(?:read|write)"), "a file is not closed", "low", "Nothing closes the file.", "The file is closed in every case.", "", "", "Use with open(...)."),
+    ("hostile", re.compile(r"^\s*if passengers > self\.free_seats\(\)"), "a booking for a negative number of passengers is accepted", "medium", "Only the upper limit is examined.",
+     "Fewer than one passenger is refused.", "book('A1', -5) gives five seats more than the ship has.", "A booking for 0 or -5 passengers must be refused.", "Refuse numbers below 1 first."),
     ("hostile", re.compile(r"/\s*(?:len\(|count\b|total\b|n\b)"), "division by zero if there is nothing", "medium", "With an empty input the divisor is zero.",
      "An empty input gives a defined result.", "Call it with an empty list.", "An empty list must not raise ZeroDivisionError.", "Handle the empty case first."),
 )
@@ -95,13 +100,19 @@ class SimulatedProvider(Provider):
 
     def _build_response(self, req: ChatRequest) -> str:
         mode = self.cfg.config.get("mode", "echo")
+        if mode == "demo" and req.purpose != "review":
+            return demonstration.respond(req, _content_text, lambda: self._echo(req))
+        return self._echo(req)
+
+    def _echo(self, req: ChatRequest) -> str:
+        mode = self.cfg.config.get("mode", "echo")
         user_msgs = [m for m in req.messages if m.get("role") == "user"]
         last = _content_text(user_msgs[-1]["content"]) if user_msgs else ""
         if mode == "lorem":
             h = int(hashlib.sha256(last.encode()).hexdigest(), 16)
             n = 20 + h % 40
             return " ".join(_LOREM[(h + i) % len(_LOREM)] for i in range(n)) + "."
-        if mode == "review" or (mode == "echo" and req.purpose == "review"):
+        if mode == "review" or (mode in ("echo", "demo") and req.purpose == "review"):
             return self._review_response(req, last)
         citations = sorted(set(re.findall(r'^<source number="(\d{1,3})"', last, re.MULTILINE)))
         if citations:  # retrieved sources stand in front of the question
@@ -150,7 +161,7 @@ class SimulatedProvider(Provider):
                 if who == want and rx.search(line) and len(findings) < 20:
                     findings.append({"title": f"Simulated finding: {title}", "severity": severity, "file": path, "line": None, "quote": line.strip(), "observed": observed,
                                      "expected": expected, "reproduction": how, "test": test, "remediation": fix, "confidence": "low"})
-        if not findings:
+        if not findings and self.cfg.config.get("mode") != "demo":  # so that the way of a review can be tested with any text
             digest = hashlib.sha256((req.model + last).encode()).hexdigest()
             findings.append({"title": f"Simulated finding from {req.model}", "severity": ["low", "medium", "high"][int(digest[:2], 16) % 3], "file": "", "line": None,
                              "evidence": "Simulated reviewer output; no analysis was performed.", "confidence": "low",

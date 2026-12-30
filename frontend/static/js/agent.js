@@ -126,13 +126,15 @@ export async function newRunForm(box, { projectId = "", onCreated, files = [] })
   spec.addEventListener("input", () => { clearTimeout(again); again = setTimeout(preview, 600); });
   const typed = { request, spec, criteria, restrictions, relevant, allowed, guarded, command, kind };
   let part = null; // the milestone of a longer specification
+  let named = null; // the model that the page which opened this form suggests
   const owner = `${state.user && state.user.username}|${projectId}`;
   if (draft && draft.owner === owner) {
     for (const [k, el] of Object.entries(typed)) if (draft[k]) el.value = draft[k];
     if (spec.value) preview();
+    named = draft.model || null;
     if (draft.part_id) part = { part_id: draft.part_id, title: draft.title };
   }
-  const remember = () => { draft = { owner, ...part, ...Object.fromEntries(Object.entries(typed).map(([k, el]) => [k, el.value])) }; };
+  const remember = () => { draft = { owner, ...part, model: named, ...Object.fromEntries(Object.entries(typed).map(([k, el]) => [k, el.value])) }; };
 
   const modelBox = h("div");
   let roles = null, begun = null, suggested = "";
@@ -141,7 +143,7 @@ export async function newRunForm(box, { projectId = "", onCreated, files = [] })
   const reviewBox = h("div", { hidden: true });
   const drawModels = () => {
     const cls = project().classification || "private";
-    const s = project().settings || {}, begins = s.for_code || (s.default_provider ? { provider_id: s.default_provider, model: s.default_model } : null);
+    const s = project().settings || {}, begins = named || s.for_code || (s.default_provider ? { provider_id: s.default_provider, model: s.default_model } : null);
     const usual = commandText(s.test_command), chosen = roles ? roles.get() : {};
     if (!command.value || command.value === suggested) command.value = suggested = usual;
     // What the project names is only a suggestion here: a choice in this form stays when the project is changed.

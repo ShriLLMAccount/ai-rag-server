@@ -119,3 +119,19 @@ tests that need it are marked. This one is marked now too. It runs in the Python
 * See [WEB_RESEARCH.md](WEB_RESEARCH.md).
 * All 15 browser walks ran after the change of the bar at the top (step 8), which had not been done before. Three walks were wrong, not the application: two looked for the only menu of the page, or counted 27 situations, and one looked at a
   page while it was being drawn again.
+
+## 2026-12-30 — step 11: reranking and hardware
+
+* `backend/airag/retrieval/reranking.py`: a third slot of its own, off by default and labelled experimental: built-in words, or a reranking model of a server on this computer. A search never fails because of it. Settings under
+  Administration → Embeddings, with a preview on invented passages.
+* Measured with real models on two frozen question sets: the built-in order made more questions worse than better; a model of 0.6 billion parameters made 15 cases better and 3 worse, for 2 to 8 seconds per question; a small embedding model alone
+  already does most of that in 35 ms. See [EMBEDDING_AND_RERANKING.md](EMBEDDING_AND_RERANKING.md).
+* `workers/common/airag_fit.py`: which model fits which machine, calculated; each line names what it rests on.
+* Two small real models were measured with the evaluation of step 8: [EVALUATION_RESULTS.md](EVALUATION_RESULTS.md). This showed a **defect of RC8 in the check of answers**: "East 1" and "East 2" were compared as if one contradicted the other.
+
+## 2026-12-30 — step 12, first part: demonstration and first steps
+
+* The simulated provider can play prepared answers for the sample project (`providers/demonstration.py`), one of them wrong on purpose, and one prepared coding task. The search, the check, the approvals, the tests and the record are the real ones.
+* The wrong answer showed a **second defect of the check of answers**: "The captain of the Marlin is Oddny Falk" was confirmed, because the name stands in the documents (as the duty manager). A title that no source gives to anybody is not
+  confirmed any more. Three smaller ones: prices in currencies other than the usual ones, the word "today" in a question, and a line of a program that calculates was shown as a contradiction to a document. Each has a test that failed before.
+* Page *First steps*: opens by itself when nothing exists yet; what is ticked is read from the database, and answers of the simulated provider are marked as such.

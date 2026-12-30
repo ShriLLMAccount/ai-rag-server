@@ -82,7 +82,7 @@ export class ChatPanel {
     const root = clear(this.root);
     if (!this.conv) {
       root.append(h("div", { class: "empty" }, h("p", {}, "Select a conversation or start a new one."),
-        h("button", { class: "primary", onclick: () => this.newConversation().catch(errorToast) }, "New conversation")));
+        h("button", { class: "primary", onclick: () => this.newConversation().catch(errorToast) }, "New conversation"), h("p", { class: "small" }, "New here? ", h("a", { href: "#/start" }, "First steps"))));
       return;
     }
     const c = this.conv;
@@ -116,10 +116,16 @@ export class ChatPanel {
       { label: "Export as JSON", run: () => download(`/api/conversations/${c.id}/export?format=json`, `${c.title}.json`) },
       { label: "Delete conversation", danger: true, run: () => this.remove() },
     ], { title: "More about this conversation" });
+    // On a phone the choices are behind one line that says what is chosen; elsewhere they are always there.
+    const chosen = [prov ? prov.display_name.replace(/ \(.*/, "") : "no provider", c.model || standard || null, c.classification, (MODES.find((x) => x.value === c.grounding) || {}).label].filter(Boolean).join(" · ");
+    const fold = h("button", { class: "fold", "aria-expanded": String(!!this.unfolded || !prov), onclick: () => {
+      this.unfolded = fold.getAttribute("aria-expanded") !== "true";
+      fold.setAttribute("aria-expanded", String(this.unfolded));
+    } }, chosen);
     const header = h("div", { class: "chat-header" }, h("div", { class: "row title-row" }, title, c.pinned_at ? badge("pinned", "muted") : null,
       project && !this.compact ? badge(project.name, "info") : null,
       c.forked_from ? h("span", { class: "muted small" }, "continued from ", c.forked_from_title ? h("a", { href: `#/chat/${c.forked_from}` }, c.forked_from_title) : "a deleted conversation") : null),
-      h("div", { class: "row wrap" },
+      fold, h("div", { class: "row wrap" },
         h("label", { class: "inline" }, "Provider ", provSel),
         h("label", { class: "inline" }, "Model ", modelSel),
         h("label", { class: "inline" }, "Data ", clsSel),
@@ -138,7 +144,7 @@ export class ChatPanel {
       header.append(h("p", { class: "info-box small" }, `Treated as ${known}: the project, a document or an attachment that this conversation is based on needs that protection.`));
     }
     if (c.grounding === "strict") {
-      header.append(h("p", { class: "info-box" }, h("strong", {}, "Strict answers are experimental. "), MODES.find((x) => x.value === "strict").hint));
+      header.append(h("details", { class: "info-box", open: !c.messages.length }, h("summary", {}, h("strong", {}, "Strict answers are experimental.")), MODES.find((x) => x.value === "strict").hint));
     }
     if (prov && prov.kind === "simulated") {
       header.append(h("p", { class: "info-box" }, "Simulated provider: responses are generated offline and are not real model output."));

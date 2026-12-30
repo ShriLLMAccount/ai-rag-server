@@ -74,7 +74,8 @@ def summary(items: list[dict[str, Any]], kind: str) -> dict[str, Any]:
                     "citation_accuracy": rate(sum(g["cited_evidence"] for g in about), sum(g["markers_valid"] for g in about)),
                     "attribution_right": rate(pairs - sum(g["value_attributions_wrong"] for g in gs), pairs)}
             firsts = [i["result"]["ranking"] for i in done if i["repetition"] == 1 and i["result"].get("ranking")]
-            out["retrieval"] = {"questions": len(firsts), **{k: mean([r[k] for r in firsts]) for k in ("mrr", *(f"{w}_at_{k}" for w in ("recall", "precision") for k in KS))}}
+            again = [i["result"]["reranked"] for i in done if "reranked" in i["result"]]
+            out["retrieval"] = ({"reranked": sum(again), "asked_to_rerank": len(again)} if again else {}) | {"questions": len(firsts), **{k: mean([r[k] for r in firsts]) for k in ("mrr", *(f"{w}_at_{k}" for w in ("recall", "precision") for k in KS))}}
     out["by_category"] = _by(graded, "category")
     out["by_difficulty"] = _by(graded, "difficulty")
     out["performance"] = performance(done)

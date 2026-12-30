@@ -35,6 +35,7 @@ from ..workspace import safefs
 from .chunking import Chunk, chunk_document, estimate_tokens
 from .embeddings import INDEX_FORMAT, Embedder, EmbeddingConsistencyError, HashEmbedder, to_blob
 from .parsers import ParsedDocument, ParseError, ParseSkip, detect_language, read_document
+from .reranking import Reranker, reorder
 from .search import (
     Hit,
     VectorCache,
@@ -198,6 +199,7 @@ class RetrievalService:
         self.workspaces_dir = workspaces_dir
         self.embedder: Embedder | None = embedder if embedder is not None else (
             HashEmbedder(settings.hash_dim) if settings.embedder == "hash" else None)
+        self.reranker: Reranker | None = None  # chosen by an administrator, see core/context.py
         self.embedder_classifications: list[str] = list(privacy.CLASSIFICATIONS)
         self.cache = VectorCache(max_bytes=max(16, settings.vector_cache_mb) * 1024 * 1024)
         self._indexing: set[str] = set()  # projects that are being indexed or wait for their turn
@@ -693,8 +695,8 @@ class RetrievalService:
     # -- retrieval --------------------------------------------------------------------
     async def search(self, project_ids: list[str], query: str, *, top_k: int | None = None,
                      classification: str = "private", mode: str = "hybrid",
-                     local_only: bool = False) -> tuple[list[Hit], dict[str, Any]]:
-        """``local_only``: do not send the question to an embedding provider outside this computer either."""
+                     local_only: bool = False, rerank: bool = True) -> tuple[list[Hit], dict[str, Any]]:
+        """``local_only``: do not send the question to an embedding provider outside this computer either. ``rerank``: use the reranker, if one is chosen."""
         top_k = top_k or self.settings.top_k
         info: dict[str, Any] = {"mode": mode, "vector": False, "keyword": False}
         keyword: list[Hit] = []
@@ -759,14 +761,20 @@ class RetrievalService:
                 if left and to.get("address") and (error is None or error.answered or error.maybe_processed or error.code == ErrorCode.TIMEOUT):
                     info["sent_to"] = to.get("name") or to["address"]
         semantic = bool(getattr(embedder, "semantic", False))
+        reranker, more = self.reranker if rerank else None, top_k * 2 if st.path_boost > 0 else top_k
+        if reranker is not None:
+            more = max(more, reranker.choice.passages)
         if keyword and vector:
-            hits = rrf_fuse([keyword, vector], limit=top_k * 2 if st.path_boost > 0 else top_k,
+            hits = rrf_fuse([keyword, vector], limit=more,
                             weights=[st.keyword_weight, st.vector_weight * (1.0 if semantic else LEXICAL_FILL)])
         else:
-            hits = (keyword or vector)[:top_k * 2 if st.path_boost > 0 else top_k]
+            hits = (keyword or vector)[:more]
         if st.path_boost > 0:
-            hits = path_symbol_boost(hits, query, st.path_boost)[:top_k]
+            hits = path_symbol_boost(hits, query, st.path_boost)[:top_k if reranker is None else more]
         await asyncio.to_thread(self._describe, hits)
+        if reranker is not None:
+            hits, about = await reorder(reranker, query, hits, classification)
+            hits, info = hits[:top_k], info | about
         info["embedder"] = getattr(embedder, "key", None)
         info["embedder_semantic"] = semantic
         if n := self.outdated_documents(project_ids):

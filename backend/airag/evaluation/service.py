@@ -104,7 +104,7 @@ class Evaluations:
             out.append({"id": cfg.id, "name": cfg.display_name or cfg.id, "evidence": self.evidence(cfg), "models": self._models(cfg), "refused": why or ""})
         return {"datasets": [d.about() for d in datasets.built_in().values()], "providers": out, "sandbox": bool(self.ctx.executions and self.ctx.executions.enabled),
                 "scenarios": [{"id": s.id, "area": s.area, "title": s.title} for s in SCENARIOS], "limits": {"repetitions": MAX_REPETITIONS, "requests": MAX_REQUESTS},
-                "embedder": self._embedder()}
+                "embedder": self._embedder(), "reranker": self.ctx.retrieval.reranker.name if self.ctx.retrieval.reranker else ""}
 
     def _models(self, cfg: Any) -> list[str]:
         listed = [m if isinstance(m, str) else m.get("id", "") for m in cfg.config.get("models", [])]
@@ -159,6 +159,10 @@ class Evaluations:
             r = self.ctx.settings.retrieval
             config |= {"grounding": grounding, "retrieval": retrieval, "top_k": int(body.get("top_k") or r.top_k), "chunk_chars": r.chunk_chars,
                        "embedder": "installation" if body.get("embedder") == "installation" and self.ctx.retrieval.embedder is not None else "words"}
+            if body.get("reranker"):
+                if self.ctx.retrieval.reranker is None:
+                    raise EvaluationError("no reranking is chosen under Admin, Embeddings")
+                config["reranker"] = {"by": self.ctx.retrieval.reranker.name, "passages": self.ctx.retrieval.reranker.choice.passages}
         if len(cases) * times > MAX_REQUESTS:
             raise EvaluationError(f"that would be more than {MAX_REQUESTS} requests")
         return config, data, cases, cfg
@@ -189,6 +193,8 @@ class Evaluations:
         if config.get("embedder") == "installation" and (e := self._embedder())["semantic"]:
             embedding = len(data.docs) + n
             notes.append(f"The {len(data.docs)} documents and every question also go to the embedding model {e['model']}{' of ' + e['provider'] if e['provider'] else ''}.")
+        if config.get("reranker"):
+            notes.append(f"The passages are put into order by {config['reranker']['by']}. If it does not answer in time, the order of the search is used; the result says how often.")
         used, daily = int(self.ctx.providers.usage_today(cfg.id)["requests"]), cfg.config.get("daily_request_limit")
         if daily and used + n > int(daily):
             notes.append(f"Your daily limit for this provider is {daily} requests, and {used} are used. The evaluation pauses when it is reached and can go on tomorrow.")
@@ -430,6 +436,8 @@ class Evaluations:
         result["grade"]["handled_well"] = handled_well(g)
         result["ranking"] = measures.ranking(found, case["expected_docs"]) if documents else None
         result["found"] = found[:10]
+        if config.get("reranker"):
+            result["reranked"] = "reranked" in (a["routing"].get("retrieval") or {})
         return "done", g["outcome"], result
 
     async def _code(self, store: Store, data: datasets.Dataset, case: dict[str, Any], config: dict[str, Any], cancel: asyncio.Event) -> tuple[str, str, dict[str, Any]]:

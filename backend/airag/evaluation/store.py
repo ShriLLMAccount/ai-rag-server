@@ -46,6 +46,7 @@ class Store:
         embedder = ctx.retrieval.embedder if config.get("embedder") == "installation" else build(EmbeddingChoice(), ctx.providers, s.retrieval)
         self.retrieval = Remembering(self.db, s.retrieval, directory / "uploads", directory / "workspaces")
         self.retrieval.embedder = embedder
+        self.retrieval.reranker = ctx.retrieval.reranker if config.get("reranker") else None
         self.generations = GenerationRegistry()
         self.chat = ChatService(self.db, ctx.providers, self.retrieval, self.generations, directory / "uploads", context_token_budget=s.retrieval.context_token_budget,
                                 log_prompts=False, max_output_chars=min(200_000, s.chat_max_output_chars))

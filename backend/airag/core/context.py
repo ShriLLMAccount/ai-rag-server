@@ -19,6 +19,7 @@ from ..ops import datadir, restored
 from ..providers.base import ProviderConfig
 from ..providers.registry import ProviderRegistry
 from ..providers.worker_pool import WorkerPoolProvider
+from ..retrieval import reranking
 from ..retrieval.service import RetrievalService
 from ..workers.broker import JobBroker
 from . import embedding
@@ -175,6 +176,7 @@ def build_context(settings: Settings) -> AppContext:
         providers.load_file(settings.providers_file)
 
     retrieval = RetrievalService(db, settings.retrieval, settings.uploads_dir, settings.workspaces_dir)
+    retrieval.reranker = reranking.build(reranking.chosen(db), providers)
     retrieval.embedder = embedding.build(embedding.chosen(db) or embedding.configured(settings.retrieval), providers, settings.retrieval)
 
     generations = GenerationRegistry()

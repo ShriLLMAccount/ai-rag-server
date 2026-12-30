@@ -37,7 +37,8 @@ export async function updateIndex(pid, { force = false, retryRefused = false } =
     if (r.status === "already_running") { busy(); return r; }
     e = r.embedding || {};
   }
-  toast(`Indexed ${first.indexed}, unchanged ${first.unchanged}, skipped ${first.skipped}, errors ${first.errors}`, first.errors ? "warn" : "ok");
+  const n = [["read", first.indexed], ["unchanged", first.unchanged], ["left out", first.skipped], ["with errors", first.errors]].filter(([, x]) => x).map(([w, x]) => `${x} ${w}`);
+  toast(`Index updated: ${n.join(", ") || "there are no files"}.`, first.errors ? "warn" : "ok");
   if (e.error) toast(`Found by keywords, but not all by meaning: ${e.error}`, "warn", 10000);
   return r;
 }

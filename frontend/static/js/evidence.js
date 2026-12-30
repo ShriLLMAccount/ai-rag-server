@@ -138,6 +138,7 @@ function diagnostics(m) {
     ["Imported from a notebook", r.imported_batch ? `the file says that it was written by ${r.imported_batch.model || "an unnamed model"}` : null],
     ["Search", s.mode ? `${s.mode}, ${s.found ?? "?"} passages found${s.with_previous_question ? ", together with your previous question" : ""}` : "not used"],
     ["Meaning-based search", s.mode ? (s.vector_skipped || (s.embedder_semantic ? "yes" : "no: the built-in embedder only compares words")) : null],
+    ["Order of the passages", s.reranked ? `looked at again by ${s.reranked.by}: ${s.reranked.moved} of ${s.reranked.passages} moved, ${ms(s.reranked.ms)}` : s.rerank_skipped ? `as the search found them; the second look was left out: ${s.rerank_skipped}` : null],
     ["Found by keyword only", s.keyword_only_documents ? `${s.keyword_only_documents} documents, because the embedding model has not seen them; the code view says why` : null],
     ["Index", s.outdated_documents ? `${s.outdated_documents} documents were indexed by an older version; update the index in the code view` : null],
     ["Project memory given to the model", (r.memory || []).map((e) => e.text).join(" · ") || null],

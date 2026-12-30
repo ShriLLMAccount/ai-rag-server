@@ -714,10 +714,13 @@ class ProviderRegistry:
 
     def record_result(self, provider_id: str, ok: bool, *, error: ProviderError | None = None, latency_ms: float = 0.0,
                       usage: dict[str, Any] | None = None, model: str = "", subject: str = "chat") -> None:
-        """``model``: which one was asked, if it is certain that a real one answered. ``subject``: chat or embeddings."""
+        """``model``: which one was asked, if it is certain that a real one answered. ``subject``: chat, embeddings or
+        reranking. The last one keeps its own count of failures: a server that cannot do it can still answer."""
         a = self.avail(provider_id)
         if subject == "embeddings":
             self._embedded(a, None if ok else error)
+        elif subject == "reranking":
+            pass
         elif ok:
             a.consecutive_failures = 0
             a.circuit_open_until = a.limited_until = 0.0
@@ -733,7 +736,7 @@ class ProviderRegistry:
                     a.circuit_open_until = time.time() + self.circuit_cooldown_s
                     if not error.answered:  # a server that answers with an error can be reached
                         a.healthy = False
-        if model and (ok or error is not None) and (cfg := self.get_config(provider_id)):
+        if model and subject != "reranking" and (ok or error is not None) and (cfg := self.get_config(provider_id)):
             try:
                 self.checks.note_use(cfg, model, subject, None if ok else error)
             except sqlite3.Error as exc:

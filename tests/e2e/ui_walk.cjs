@@ -33,6 +33,8 @@ const EXPECTED = [/HTTP 401 GET .*\/api\/auth\/me$/, /HTTP 404 GET .*\/git\/stat
     await page.waitForSelector('#topbar:not([hidden])', { timeout: 5000 });
   });
   await step('chat: new conversation + stream', async () => {
+    await page.waitForSelector('h1:has-text("First steps")'); // nothing exists yet
+    await page.click('#nav a[data-route=chat]');
     await page.click('text=New conversation');
     await page.waitForSelector('.chat textarea');
     await page.fill('.chat textarea', 'Hello **world**, show me `code`');
@@ -115,7 +117,7 @@ const EXPECTED = [/HTTP 401 GET .*\/api\/auth\/me$/, /HTTP 404 GET .*\/git\/stat
   await step('code: index + search', async () => {
     await page.click('.tabs button:has-text("Search")');
     await page.click('.side-panel button:has-text("Update index")');
-    await page.waitForSelector('.toast.ok >> text=Indexed', { timeout: 10000 });
+    await page.waitForSelector('.toast.ok >> text=Index updated', { timeout: 10000 });
     await page.waitForSelector('.side-panel >> text=/[1-9][0-9]* passages/', { timeout: 5000 });
     await page.waitForTimeout(300);
     await page.fill('.side-panel input[aria-label="Search"]', 'add');

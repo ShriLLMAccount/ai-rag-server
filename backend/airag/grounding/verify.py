@@ -109,6 +109,10 @@ _SAYS_LITTLE = frozenset(stem(w) for w in """maximum minimum limit size amount n
 sum time cost costs price take takes last lasts set equal equals allow allowed require required need needed available possible default
 """.split())
 _DESCRIBED = re.compile(r"\b(?:[Tt]he|[Aa]n?|[Oo]ur|[Tt]heir|[Ii]ts)\s+((?:[a-z][\w-]*\s+){1,3})(?=[A-Z][a-z])")
+# "The captain of the Marlin is Oddny Falk", "Oddny Falk is the captain": the word that says who somebody is.
+_TITLE = r"((?:[a-z][\w-]*\s+){0,2}[a-z][\w-]*)"
+_TITLES = (re.compile(rf"\b(?:[Tt]he|[Oo]ur|[Tt]heir|[Ii]ts)\s+{_TITLE}\s+(?:(?:of|for|at|in|on)\s+[^.;:]{{1,60}}?\s+)?(?:is|was)\s+(?:called\s+|named\s+)?[A-Z][a-zà-öø-ÿ]"),
+           re.compile(rf"[A-Z][\w'’-]+\s+(?:is|was)\s+(?:the|our|their|its|an?)\s+{_TITLE}(?=\s+(?:of|for|at|in|on)\b|\W*$|[,.;])"))
 _TIME_WORDS = frozenset(stem(w) for w in "hour hourly day daily week weekly month monthly year yearly annual annually annum".split())
 _PHRASE = re.compile(r"(?<![\w.])[A-Z][\w'’&-]*(?:[ \t]+(?:[A-Z][\w'’&-]*|\d{1,4}[A-Za-z]?\b(?![.,:]\d)))*")
 _RULE = re.compile(r"\|?[\s:|-]*-[\s:|-]*")  # |---|---|
@@ -928,6 +932,8 @@ class Verifier:
                          if not same_topic(w, self._all_terms) and not any(_alike(w, x) for x in here))
         if assumed and cover < COVER_ASSUMED and len(assumed) >= 0.2 * size:
             from_question += assumed
+        elif invented := [w for w in assumed if any(w in terms(t.split()[-1]) for rx in _TITLES for t in rx.findall(plain))]:
+            from_question += invented  # a name that the sources do have, with a title that they do not give to anybody
         else:  # "Which plan is the cheapest?": that needs a comparison, which is not made here
             from_question += [w for w in assumed if re.search(rf"\b{w}\w*est\b|\b{w}\b(?<=est)", said.low)]
         days = weekdays(plain) - frozenset().union(*(weekdays(f"{p.text} {p.head} {p.header}") for _, p in used))

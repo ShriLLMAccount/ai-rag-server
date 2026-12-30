@@ -175,6 +175,8 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAIAAAACUFjqAAAAEklEQVR
     await page.setViewportSize({ width: 390, height: 844 });
     await page.waitForTimeout(300);
     must(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'sideways');
+    must(await page.locator('.chat-header .menu-button').isHidden(), 'the choices are folded away');
+    await page.click('.chat-header .fold');
     await page.locator('.chat-header .menu-button').click();
     const box = await page.locator('.menu[role=menu]').boundingBox();
     must(box.x >= 0 && box.x + box.width <= 390, `menu at ${JSON.stringify(box)}`);

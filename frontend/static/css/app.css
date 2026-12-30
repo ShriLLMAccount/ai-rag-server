@@ -114,7 +114,7 @@ input[type=file] { max-width: 100%; }
 .tab-link { text-decoration: none; padding: 4px 10px; border-radius: var(--radius); color: var(--text); }
 .tab-link.active { background: var(--panel-2); font-weight: 600; }
 /* Away from the buttons that send, in the chat and in a dialog; and what lies under a message can still be used. */
-#toasts { position: fixed; left: 14px; bottom: 14px; pointer-events: none; display: flex; flex-direction: column; gap: 6px; z-index: 50; max-width: 420px; }
+#toasts { position: fixed; right: 14px; top: 52px; pointer-events: none; display: flex; flex-direction: column; gap: 6px; z-index: 50; max-width: 420px; }
 .toast { background: var(--panel); border: 1px solid var(--border); border-left: 4px solid var(--info); padding: 8px 12px; border-radius: var(--radius); box-shadow: 0 2px 8px rgb(0 0 0 / 15%); word-break: break-word; }
 .toast.ok { border-left-color: var(--ok); } .toast.warn { border-left-color: var(--warn); } .toast.error { border-left-color: var(--error); }
 .modal-overlay { position: fixed; inset: 0; background: rgb(0 0 0 / 45%); display: flex; align-items: flex-start; justify-content: center; padding: 6vh 12px; z-index: 40; overflow: auto; }
@@ -132,7 +132,7 @@ input[type=file] { max-width: 100%; }
 .conv-title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-main, .chat { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .chat-header { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--border); background: var(--panel); }
-.chat-header select { max-width: 200px; }
+.chat-header select { max-width: 200px; } .chat-header .fold { display: none; } .chat-header details.info-box { margin: 0; padding: 4px 10px; }
 .chat-body { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .messages { flex: 1; overflow: auto; padding: 12px 16px; }
 .msg { margin: 0 auto 14px; max-width: 900px; }
@@ -285,13 +285,17 @@ textarea.editor::selection { background: color-mix(in srgb, var(--accent) 35%, t
   /* One page that scrolls: a phone has no room for a list, settings, messages and the text field that scroll by themselves. */
   .layout { display: block; overflow: auto; } .sidebar { width: auto; max-height: 30vh; border-right: none; border-bottom: 1px solid var(--border); }
   .layout .chat { min-height: 100%; } .layout .messages, .layout .chat-body { overflow: visible; min-height: auto; } .layout .composer { position: sticky; bottom: 0; }
+  .chat-header .fold { display: block; width: 100%; text-align: left; padding: 6px 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .chat-header .fold::after { content: " ▾"; } .chat-header .fold[aria-expanded="true"]::after { content: " ▴"; }
+  .chat-header .fold[aria-expanded="false"] + .row.wrap { display: none; }
   .chat-header .row.wrap { display: grid; grid-template-columns: 1fr 1fr; width: 100%; gap: 4px 10px; } .chat-header label.inline { display: flex; flex-direction: column; align-items: stretch; margin: 0; gap: 1px; font-size: 12px; }
   .chat-header select { max-width: none; width: 100%; } .chat-header .row.wrap > button { justify-self: start; }
   .code-layout { grid-template-columns: minmax(0, 1fr); } .explorer { max-height: 30vh; } .code-layout > .explorer, .code-layout > .explorer.sized:not(.collapsed), .code-layout > .explorer.collapsed { width: auto; }
   .code-area { display: block; overflow: auto; } .code-layout { display: block; } .editor-bar { flex-wrap: wrap; } .editor-wrap .editor-grid { height: 50vh; flex: none; } .code-layout > .side-panel { max-height: none; min-height: 70vh; }
   /* Two rows: who and where at the top, the parts of the application below, to be moved sideways. */
   #topbar { flex-wrap: wrap; gap: 4px 10px; padding: 6px 10px 0; } #nav { order: 1; flex: 1 0 100%; overflow-x: auto; scrollbar-width: none; } #nav a { white-space: nowrap; }
-  #toasts { top: 8px; bottom: auto; right: 14px; }
+  #toasts { left: 14px; }
+  .filters h1 { flex: 1 0 100%; } .filters .spacer { display: none; } .filters select { flex: 1 1 40%; max-width: none; }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; } .stat { min-width: 0; }
 }
 
 /* requirements of a run */
@@ -377,3 +381,14 @@ progress { accent-color: var(--accent); }
 .evaluation .task label.inline { margin: 0; } a.button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
 .research section, .research > details { margin-top: 14px; } .research h3 { margin: 0 0 4px; } .research .ask { display: grid; gap: 8px; margin: 8px 0; } .research .ask textarea { width: 100%; }
 .research .outgoing { font-size: 15px; margin: 8px 0; overflow-wrap: anywhere; } .research .excerpt-text { margin: 4px 0; white-space: pre-line; overflow-wrap: anywhere; } .research .past { margin: 8px 0; } .research .past > .results > button { margin-top: 8px; }
+/* First steps */
+.menu a.button { border: none; background: none; padding: 6px 10px; border-radius: 4px; } .menu a.button:hover, .menu a.button:focus-visible { background: var(--panel-2); }
+.start { max-width: 900px; } .start .cards { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+.start .cards .card { display: flex; flex-direction: column; align-items: flex-start; } .start .cards .card p { flex: 1; margin: 0 0 10px; }
+.steps-list { list-style: none; margin: 10px 0; padding: 0; counter-reset: step; }
+.steps-list > li { counter-increment: step; position: relative; padding: 12px 14px 12px 50px; border: 1px solid var(--border); border-bottom: none; background: var(--panel); }
+.steps-list > li:first-child { border-radius: var(--radius) var(--radius) 0 0; } .steps-list > li:last-child { border-bottom: 1px solid var(--border); border-radius: 0 0 var(--radius) var(--radius); }
+.steps-list > li::before { content: counter(step); position: absolute; left: 14px; top: 12px; width: 24px; height: 24px; line-height: 22px; text-align: center; border: 1px solid var(--border); border-radius: 50%; font-size: 12px; font-weight: 600; }
+.steps-list > li.done::before { content: "✓"; color: var(--ok); border-color: currentColor; }
+.steps-list h3 { margin: 0 0 4px; } .steps-list p { margin: 0 0 8px; max-width: 70ch; } .steps-list .row { margin: 0; } .steps-list button { white-space: normal; text-align: left; }
+.title-row .badge { white-space: nowrap; flex-shrink: 0; max-width: 40%; overflow: hidden; text-overflow: ellipsis; }

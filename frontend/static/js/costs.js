@@ -7,7 +7,7 @@ import { badge, confirmDialog, errorToast, fmtTime, h, select, toast } from "./u
 const RULES = { free_only: ["only what is listed as free", "ok"], may_cost: ["requests may cost money", "warn"], undecided: ["not decided: nothing is sent", "error"] };
 const KINDS = { confirmed_zero: ["free, says the provider", "ok"], advertised_zero: ["free, says its price list", "info"], estimated: ["estimated from prices", "info"],
   reported: ["reported by the provider", "warn"], refused: ["refused", "muted"], unknown: ["unknown", "error"], reserved: ["on the way", "muted"] };
-const PURPOSES = { chat: "conversation", embeddings: "documents and search", review: "review", agent: "coding agent", test: "test", evaluation: "evaluation", research: "research", trial: "airag try" };
+const PURPOSES = { chat: "conversation", embeddings: "documents and search", review: "review", agent: "coding agent", test: "test", evaluation: "evaluation", research: "research", reranking: "order of passages", trial: "airag try" };
 const usd = (v) => (v === null || v === undefined ? "?" : v === 0 ? "$0" : `$${v < 0.01 ? v.toFixed(6) : v < 1 ? v.toFixed(4) : v.toFixed(2)}`);
 
 function table(head, rows) {
@@ -49,5 +49,5 @@ export async function viewCosts(body, again) {
       h("td", {}, p.stopped ? h("p", { class: "error wrap-any" }, `Stopped: ${p.stopped}.`) : null, p.stopped || open(p) ? confirm(p, open(p)) : null))))
       : h("p", {}, "No provider outside your network is set up, so nothing here can cost money.")),
   o.recent.length ? h("section", { class: "card" }, h("h3", {}, "The last requests"), h("p", { class: "muted small" }, "Only numbers are kept, never what was asked or answered."),
-    table(["When", "Provider", "Model", "For", "Cost", "", "Tokens in + out", ""], o.recent.map(row))) : null);
+    table(["When", "Provider", "Model", "For", "Cost", "", "Tokens in + out", ""], o.recent.map(row))) : "");
 }

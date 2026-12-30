@@ -114,9 +114,10 @@ async function create(page, current) {
   const grounding = select([{ value: "strict", label: "Strict: only from the documents" }, { value: "assisted", label: "Assisted: own knowledge is marked" }], "strict");
   const retrieval = select([{ value: "hybrid", label: "Words and meaning" }, { value: "keyword", label: "Words only" }, { value: "vector", label: "Meaning only" }], "hybrid");
   const embedder = select([{ value: "words", label: "Built-in, nothing is sent" }, ...(o.embedder.semantic ? [{ value: "installation", label: `${o.embedder.model}${o.embedder.provider ? ` (${o.embedder.provider})` : ""}` }] : [])], "words");
-  const limit = h("input", { type: "number", min: 0, step: "any", placeholder: "none" });
+  const rerank = h("input", { type: "checkbox" }), limit = h("input", { type: "number", min: 0, step: "any", placeholder: "none" });
   const about = h("p", { class: "muted small" }), result = h("div", { "aria-live": "polite" });
-  const docs = h("div", { class: "form-grid" }, h("label", {}, "How strictly", grounding), h("label", {}, "Search", retrieval), h("label", {}, "Embedding model", embedder));
+  const docs = h("div", { class: "form-grid" }, h("label", {}, "How strictly", grounding), h("label", {}, "Search", retrieval), h("label", {}, "Embedding model", embedder),
+    o.reranker ? h("label", { class: "inline" }, rerank, ` Order the passages again: ${o.reranker}`) : null);
   const cost = h("label", {}, "Stop at (US dollars)", limit);
   let shown = null;
 
@@ -124,7 +125,7 @@ async function create(page, current) {
   const body = () => {
     const d = o.datasets.find((x) => x.id === data.value);
     return { dataset: data.value, provider_id: provider.value, model: model.value.trim(), repetitions: Number(times.value), temperature: number(temp), max_tokens: number(tokens), seed: number(seed), max_cost_usd: number(limit),
-      ...(d.kind === "documents" ? { grounding: grounding.value, retrieval: retrieval.value, embedder: embedder.value } : {}) };
+      ...(d.kind === "documents" ? { grounding: grounding.value, retrieval: retrieval.value, embedder: embedder.value, reranker: rerank.checked } : {}) };
   };
   const adapt = (e) => {
     const d = o.datasets.find((x) => x.id === data.value), p = o.providers.find((x) => x.id === provider.value);
@@ -212,7 +213,7 @@ async function detail(page, id, current) {
     h("details", { open: true }, h("summary", {}, "Numbers"), table(["What", "Share", "Counted", "95 % interval"], Object.entries(METRICS).map(rate), "Shares"),
       h("p", { class: "muted small" }, "Graded by fixed rules, which can be wrong: look at the single answers. With few questions the intervals are wide", r.config.repetitions > 1 ? ", and with repetitions wider than shown" : "", "."),
       x && x.questions ? table(["Search", "first 1", "first 3", "first 5"], [["Share of the evidence found", "recall"], ["Share of the documents with evidence", "precision"]].map(([t, k]) => h("tr", {}, h("th", { scope: "row" }, t), [1, 3, 5].map((n) => h("td", {}, percent(x[`${k}_at_${n}`]))))), "Search") : null,
-      x && x.questions ? h("p", { class: "muted small" }, `Mean reciprocal rank ${x.mrr} over ${x.questions} questions. Most questions have their evidence in one document, so the second line can hardly be more than 100, 33 and 20 %.`) : null,
+      x && x.questions ? h("p", { class: "muted small" }, `Mean reciprocal rank ${x.mrr} over ${x.questions} questions. Most questions have their evidence in one document, so the second line can hardly be more than 100, 33 and 20 %.${x.asked_to_rerank ? ` The passages were ordered again for ${x.reranked} of ${x.asked_to_rerank} questions.` : ""}`) : null,
       h("details", {}, h("summary", {}, "By kind and difficulty of the question"), h("div", { class: "form-grid" }, groups("Category", s.by_category), groups("Difficulty", s.by_difficulty))),
       h("p", { class: "muted small" }, `${p.requests} requests, ${p.prompt_tokens.toLocaleString()} tokens to the model, ${p.completion_tokens.toLocaleString()} tokens back`, p.without_token_count ? ` (${p.without_token_count} answers without a count)` : "",
         s.cost && r.evidence === "external" ? `. ${costText(s.cost)}` : ".", s.human.judged ? ` You judged ${s.human.judged} answer(s) and changed the grade of ${s.human.changed}.` : "")));

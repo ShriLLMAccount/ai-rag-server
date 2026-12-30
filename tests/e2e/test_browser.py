@@ -110,6 +110,15 @@ def test_workspace_walkthrough(tmp_path: Path) -> None:
     _walk(ctx, SCRIPT.with_name("code_walk.cjs"), tmp_path / "screenshots", PROJECT="p_1")
 
 
+@pytest.mark.skipif(not _playwright_available(), reason="Node.js Playwright is not available")
+def test_first_steps_walkthrough(tmp_path: Path) -> None:
+    """A new installation and the demonstration. The tests of the sample project run in the stand-in for the sandbox."""
+    ctx = build_context(make_settings(tmp_path))
+    ctx.auth.create_user("admin", TEST_PASSWORD, is_admin=True)
+    Harness(ctx)
+    _walk(ctx, SCRIPT.with_name("start_walk.cjs"), tmp_path / "screenshots")
+
+
 DOCS = {
     "boats.md": "# Boats\n\nThe Skerry 14 weighs 84 kg and takes five people.\n\nThe Skerry 11 weighs 58 kg.\n",
     "hours.md": "# Workshop hours\n\nThe workshop opens at 08:30 and closes at 17:00.\n",

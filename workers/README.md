@@ -16,6 +16,7 @@ AIRAG reaches models in three ways:
 |---|---|---|
 | `common/airag_batch.py` | Runs job files that you carry by hand; the usual way for notebooks | Tested with a real llama.cpp server on a computer without a GPU |
 | `common/airag_runtime.py` | What the notebooks need: memory estimate, download with checksums, build, start | The same |
+| `common/airag_fit.py` | Which model fits which machine: calculates before you download, see `docs/rc9/EMBEDDING_AND_RERANKING.md` | Estimates; nothing of them was checked on a GPU or TPU |
 | `common/airag_worker.py` | Worker client (Python standard library only) | Tested end-to-end over loopback HTTP against a fake OpenAI-compatible server (`tests/integration/test_worker_e2e.py`) |
 | `kaggle-gpu/` | Notebook: one or two GPUs, llama.cpp | **Never run on Kaggle or with a GPU** |
 | `kaggle-tpu/` | Notebook: TPU, vLLM for TPU. Experimental | **Never run on a TPU** |

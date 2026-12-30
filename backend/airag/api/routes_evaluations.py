@@ -28,6 +28,7 @@ class QualityBody(BaseModel):
     retrieval: str = Field("hybrid", max_length=20)
     top_k: int | None = Field(None, ge=1, le=50)
     embedder: str = Field("words", max_length=20)
+    reranker: bool = False
     max_cost_usd: float | None = Field(None, ge=0, le=1000)
     categories: list[str] = Field(default_factory=list, max_length=50)
     token: str = Field("", max_length=64)

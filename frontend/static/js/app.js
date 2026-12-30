@@ -3,6 +3,7 @@ import { get, post, setCsrf } from "./api.js";
 import { clear, errorToast, h, modal, toast } from "./ui.js";
 
 const routes = {
+  start: () => import("./start.js"),
   chat: () => import("./chat.js"),
   documents: () => import("./documents.js"),
   code: () => import("./code.js"),
@@ -172,13 +173,20 @@ async function changePassword() {
   } catch (e) { errorToast(e); }
 }
 
-function start() {
+/** Somebody who has nothing yet is shown where to begin, not an empty chat. An address that names a page is left alone. */
+async function firstVisit() {
+  if (location.hash.replace(/^#\/?/, "")) return;
+  try { if ((await get("/api/start")).fresh && !location.hash.replace(/^#\/?/, "")) history.replaceState(null, "", "#/start"); } catch { /* then the chat */ }
+}
+
+async function start() {
   document.getElementById("topbar").hidden = false;
   document.getElementById("whoami").textContent = state.user.username + (state.user.is_admin ? " (admin)" : "");
   for (const a of document.querySelectorAll("[data-admin-only]")) a.hidden = !state.user.is_admin;
   refreshProviders();
   refreshConnections();
   refreshAgentBadge();
+  await firstVisit();
   route();
 }
 
@@ -213,6 +221,7 @@ function init() {
   });
   document.getElementById("btn-password").addEventListener("click", () => { account.open = false; changePassword(); });
   const account = document.getElementById("account");
+  account.querySelector('a[href="#/start"]').addEventListener("click", () => { account.open = false; });
   document.addEventListener("pointerdown", (e) => { if (!account.contains(e.target)) account.open = false; }, true);
   account.addEventListener("keydown", (e) => { if (e.key === "Escape" && account.open) { account.open = false; account.firstElementChild.focus(); } });
   themeButton();

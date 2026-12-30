@@ -716,7 +716,8 @@ class AgentService:
             opts["hidden_values"] = True  # shown to the user: models get the task without them
         if not request:
             request = f"Carry out the imported specification{f': {title}' if title else ''}."
-        title = " ".join((title or request.splitlines()[0]).split())[:120]
+        title = " ".join((title or request.splitlines()[0]).split())
+        title = title if len(title) <= 120 else title[:118].rsplit(" ", 1)[0] + " …"  # ends with a whole word
         rid, t = new_id("ar_"), now()
         sha = hashlib.sha256(spec.encode()).hexdigest() if spec else ""
         points = extract(request, spec, _texts(criteria), opts["restrictions"], kind) if kind != "review" else []

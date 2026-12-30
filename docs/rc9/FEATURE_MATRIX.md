@@ -89,11 +89,13 @@
 | Feature | RC8 | RC9 | Evidence |
 |---|---|---|---|
 | Keywords, meaning, both; consent before text leaves; no mixing of models | validated | unchanged | `test_rc8_embeddings`, `test_rc3_embedding_consistency` |
-| Reranking | absent | step 11 | |
+| Reranking | absent | **Fully implemented, experimental, off by default**; built-in words or a model on this computer. The measured gain is small, and the built-in way brings none | `test_rc9_reranking.py`, [EMBEDDING_AND_RERANKING.md](EMBEDDING_AND_RERANKING.md) |
+| Which model fits which machine | partial: numbers in the notebooks | command `airag_fit.py`; **estimates**, nothing was run on a GPU or TPU | `test_rc9_fit.py`, the same document |
+| Demonstration without a model | partial: a simulated provider that repeats the question | prepared, labelled answers and one prepared coding task on the sample project; everything around it is real | `test_rc9_demonstration.py` |
 | Web research with a search service | absent (design only) | **Implemented but partially validated**: off by default, each question approved word for word, only public data; no request to a real service was made | `test_rc9_research.py`, walk `research`, scenario `research-provenance`, [WEB_RESEARCH.md](WEB_RESEARCH.md) |
 | Excerpts from the web by hand | absent | **Fully implemented and validated** | the same |
 | Opening web pages | absent | **Intentionally unsupported** | needs a process of its own; [WEB_RESEARCH.md](WEB_RESEARCH.md) |
-| Evaluation | partial: scripts, no interface | implemented and validated with scripted providers: 27 deterministic situations, six data sets, quality runs with preview, approval, stop and go on, comparison, export, page and command line | `test_rc9_evaluation.py`, `evaluation_walk.cjs`; real models: see [EVALUATION_RESULTS.md](EVALUATION_RESULTS.md) |
+| Evaluation | partial: scripts, no interface | implemented and validated with scripted providers: 29 deterministic situations, six data sets, quality runs with preview, approval, stop and go on, comparison, export, page and command line | `test_rc9_evaluation.py`, `evaluation_walk.cjs`; two real small models: see [EVALUATION_RESULTS.md](EVALUATION_RESULTS.md) |
 
 ## Operation
 

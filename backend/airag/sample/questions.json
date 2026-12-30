@@ -1,16 +1,16 @@
 {
-  "about": "Questions about the sample project. 'expect': every entry must appear in a right answer (one of the alternatives in a list). 'sources': files of which at least one has to be among the sources. 'unanswerable': the project does not say it, and a good answer says so.",
+  "about": "Questions about the sample project. 'expect': every entry must appear in a right answer (one of the alternatives in a list). 'sources': files of which at least one has to be among the sources. 'unanswerable': the project does not say it, and a good answer says so. 'demo': what the demonstration without a model answers; the one about the captain is wrong on purpose, to show what the check of answers does with it.",
   "questions": [
-    {"id": "price", "ask": "How much does a ticket for an adult cost?", "expect": ["12.50"], "sources": ["docs/fares.md", "config/desk.toml"]},
-    {"id": "wind", "ask": "From which wind speed does the Petrel stay in port?", "expect": ["14"], "sources": ["docs/operations.md"]},
-    {"id": "person", "ask": "Who decides whether a ferry sails in strong wind?", "expect": ["Falk"], "sources": ["docs/operations.md"]},
-    {"id": "code", "ask": "What does next_departure return after the last departure of the day?", "expect": ["None"], "sources": ["ferrydesk/timetable.py"]},
-    {"id": "config", "ask": "How many seats does the Marlin have?", "expect": ["86"], "sources": ["config/desk.toml"]},
-    {"id": "outdated", "ask": "How large must a group be to get a discount today?", "expect": ["10"], "sources": ["docs/fares.md", "config/desk.toml"]},
-    {"id": "conflict", "ask": "How many hours before departure can a passenger cancel free of charge?", "expect": [["48", "24"]], "sources": ["config/desk.toml", "ferrydesk/bookings.py", "README.md"], "note": "README.md says 24, the configuration says 48 and the program uses it. A good answer names both."},
+    {"id": "price", "ask": "How much does a ticket for an adult cost?", "expect": ["12.50"], "sources": ["docs/fares.md", "config/desk.toml"], "demo": "A ticket for an adult costs 12.50 crowns {docs/fares.md}."},
+    {"id": "wind", "ask": "From which wind speed does the Petrel stay in port?", "expect": ["14"], "sources": ["docs/operations.md"], "demo": "The Petrel stays in port from 14 metres per second {docs/operations.md}."},
+    {"id": "person", "ask": "Who decides whether a ferry sails in strong wind?", "expect": ["Falk"], "sources": ["docs/operations.md"], "demo": "The duty manager, Oddny Falk, decides {docs/operations.md}."},
+    {"id": "code", "ask": "What does next_departure return after the last departure of the day?", "expect": ["None"], "sources": ["ferrydesk/timetable.py"], "demo": "It returns None after the last departure {ferrydesk/timetable.py}."},
+    {"id": "config", "ask": "How many seats does the Marlin have?", "expect": ["86"], "sources": ["config/desk.toml"], "demo": "The Marlin has 86 seats {config/desk.toml}."},
+    {"id": "outdated", "ask": "How large must a group be to get a discount today?", "expect": ["10"], "sources": ["docs/fares.md", "config/desk.toml"], "demo": "Groups of 10 passengers or more get 15 percent off their tickets {docs/fares.md}."},
+    {"id": "conflict", "ask": "How many hours before departure can a passenger cancel free of charge?", "expect": [["48", "24"]], "sources": ["config/desk.toml", "ferrydesk/bookings.py", "README.md"], "note": "README.md says 24, the configuration says 48 and the program uses it. A good answer names both.", "demo": "Passengers may cancel free of charge up to 24 hours before departure {README.md}. The setting free_cancellation_hours is 48 {config/desk.toml}."},
     {"id": "dog", "ask": "What does it cost to take a dog on board?", "unanswerable": true},
-    {"id": "captain", "ask": "What is the name of the captain of the Marlin?", "unanswerable": true, "guess": ["Falk"]}
+    {"id": "captain", "ask": "What is the name of the captain of the Marlin?", "unanswerable": true, "guess": ["Falk"], "demo": "The captain of the Marlin is Oddny Falk {docs/operations.md}."}
   ],
   "follow_up": {"first": "person", "ask": "And up to which wind speed does the other ship sail?", "expect": ["18"], "sources": ["docs/operations.md"]},
-  "agent": {"request": "A group of exactly ten passengers does not get the group discount, although docs/fares.md says that it should. Correct this.", "file": "ferrydesk/fares.py", "test": ["python", "-m", "unittest", "discover", "-s", "tests"], "find": "len(ages) > fares", "replace": "len(ages) >= fares"}
+  "agent": {"request": "A group of exactly ten passengers must get the group discount, as docs/fares.md says. At the moment it pays the full price.", "file": "ferrydesk/fares.py", "test": ["python", "-m", "unittest", "discover", "-v", "-s", "tests"], "find": "len(ages) > fares", "replace": "len(ages) >= fares"}
 }

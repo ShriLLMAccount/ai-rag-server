@@ -13,9 +13,14 @@ exports.walk = async (expected, body) => {
   page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') problems.push(`console.${m.type()}: ${m.text()}`); });
   page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
   page.on('response', (r) => { if (r.status() >= 400) problems.push(`HTTP ${r.status()} ${r.request().method()} ${r.url()}`); });
-  const w = { page, OUT, BASE };
+  const w = { page, OUT, BASE, allowed: /^$/ };
   w.step = async (name, fn) => {
-    try { await fn(); console.log('OK  ', name); } catch (e) {
+    try {
+      await fn();
+      const stray = (await page.innerText('body')).match(/^.*(\bnull\b|\bundefined\b|\[object |\bNaN\b).*$/m); // a value that nobody meant to show
+      if (stray && !w.allowed.test(stray[0])) throw new Error('the page shows: ' + stray[0].slice(0, 200));
+      console.log('OK  ', name);
+    } catch (e) {
       failures++;
       console.log('FAIL', name, '-', e.message.split('\n').slice(0, 4).join(' '));
       await page.screenshot({ path: `${OUT}/fail-${name.replace(/\W+/g, '_').slice(0, 80)}.png` }).catch(() => {});

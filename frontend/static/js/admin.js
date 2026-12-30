@@ -4,6 +4,7 @@ import { state } from "./app.js";
 import { jobEl } from "./batch.js";
 import { viewCosts } from "./costs.js";
 import { providerBadge, viewEmbeddings, viewProviders } from "./providers.js";
+import { viewReranking } from "./reranking.js";
 import { viewServices } from "./research.js";
 import { viewUsage } from "./routing.js";
 import { badge, clear, confirmDialog, drawing, errorToast, fill, fmtBytes, fmtTime, h, modal, select, statusBadge, toast } from "./ui.js";
@@ -20,7 +21,7 @@ export async function mount(view) {
   view.append(h("div", { class: "toolbar" }, ...tabs.map(([k, l]) => h("a", { href: `#/admin/${k}`, class: `tab-link ${sub === k ? "active" : ""}` }, l))));
   const body = h("div", { class: "page" });
   view.append(body);
-  await ({ status: viewStatus, providers: async (el, redraw) => { await viewProviders(el, redraw); await viewServices(el, redraw); }, embeddings: viewEmbeddings, usage: viewUsage, costs: viewCosts, workers: viewWorkers, jobs: viewJobs, batch: viewBatch, audit: viewAudit }[sub] || viewStatus)(body, again);
+  await ({ status: viewStatus, providers: async (el, redraw) => { await viewProviders(el, redraw); await viewServices(el, redraw); }, embeddings: async (el, redraw) => { await viewEmbeddings(el, redraw); await viewReranking(el, redraw); }, usage: viewUsage, costs: viewCosts, workers: viewWorkers, jobs: viewJobs, batch: viewBatch, audit: viewAudit }[sub] || viewStatus)(body, again);
 }
 
 export function unmount() { if (timer) clearTimeout(timer); timer = null; }
@@ -254,6 +255,6 @@ async function viewJobs(body) {
 async function viewAudit(body) {
   const rows = await get("/api/admin/audit?limit=300");
   body.append(h("table", { class: "grid small" }, h("thead", {}, h("tr", {}, ...["Time", "Actor", "Action", "Target", "Details"].map((x) => h("th", {}, x)))),
-    h("tbody", {}, ...rows.map((r) => h("tr", {}, h("td", {}, fmtTime(r.ts)), h("td", {}, r.actor || ""), h("td", {}, r.action),
+    h("tbody", {}, ...rows.map((r) => h("tr", {}, h("td", {}, fmtTime(r.ts)), h("td", { title: r.actor || "" }, r.actor_name || r.actor || ""), h("td", {}, r.action),
       h("td", {}, `${r.target_type || ""} ${r.target_id || ""}`), h("td", {}, h("code", { class: "clip" }, JSON.stringify(r.details))))))));
 }

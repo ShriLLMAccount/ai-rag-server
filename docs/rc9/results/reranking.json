@@ -1,0 +1,674 @@
+{
+ "embed_model": "nomic-embed-text-v1.5",
+ "rerank_model": "qwen3-reranker-0.6b",
+ "passages": 12,
+ "datasets": {
+  "tideline": {
+   "questions": 34,
+   "configs": {
+    "keyword": {
+     "success@1": 0.875,
+     "success@3": 0.938,
+     "success@5": 0.969,
+     "mrr": 0.914,
+     "recall@5": 0.932,
+     "precision@5": 0.485,
+     "line_accuracy": 0.667,
+     "exclusion@3": 1.0,
+     "empty_on_irrelevant": 1.0,
+     "by_category_success@3": {
+      "exact keyword": 1.0,
+      "synonyms / paraphrase": 1.0,
+      "conceptual terminology": 1.0,
+      "natural-language description": 1.0,
+      "configuration lookup": 1.0,
+      "cross-file relationship": 1.0,
+      "code symbol identification": 0.33,
+      "citation accuracy": 1.0,
+      "unrelated documents": 1.0
+     },
+     "misses@5": [
+      "sym-hub"
+     ],
+     "latency_ms_p50": 1.5,
+     "latency_ms_p95": 1.9
+    },
+    "keyword + words": {
+     "success@1": 0.875,
+     "success@3": 0.938,
+     "success@5": 0.969,
+     "mrr": 0.914,
+     "recall@5": 0.932,
+     "precision@5": 0.482,
+     "line_accuracy": 0.667,
+     "exclusion@3": 1.0,
+     "empty_on_irrelevant": 1.0,
+     "by_category_success@3": {
+      "exact keyword": 1.0,
+      "synonyms / paraphrase": 1.0,
+      "conceptual terminology": 1.0,
+      "natural-language description": 1.0,
+      "configuration lookup": 1.0,
+      "cross-file relationship": 1.0,
+      "code symbol identification": 0.33,
+      "citation accuracy": 1.0,
+      "unrelated documents": 1.0
+     },
+     "misses@5": [
+      "sym-hub"
+     ],
+     "latency_ms_p50": 1.8,
+     "latency_ms_p95": 2.6,
+     "against_no_reranking": {
+      "better": [
+       "con-stops",
+       "cfg-hops"
+      ],
+      "worse": [
+       "cfg-days",
+       "cite-ttl"
+      ]
+     }
+    },
+    "keyword + model": {
+     "success@1": 0.938,
+     "success@3": 0.969,
+     "success@5": 0.969,
+     "mrr": 0.948,
+     "recall@5": 0.953,
+     "precision@5": 0.505,
+     "line_accuracy": 0.667,
+     "exclusion@3": 1.0,
+     "empty_on_irrelevant": 1.0,
+     "by_category_success@3": {
+      "exact keyword": 1.0,
+      "synonyms / paraphrase": 1.0,
+      "conceptual terminology": 1.0,
+      "natural-language description": 1.0,
+      "configuration lookup": 1.0,
+      "cross-file relationship": 1.0,
+      "code symbol identification": 0.67,
+      "citation accuracy": 1.0,
+      "unrelated documents": 1.0
+     },
+     "misses@5": [
+      "sym-hub"
+     ],
+     "latency_ms_p50": 2818.4,
+     "latency_ms_p95": 5558.1,
+     "against_no_reranking": {
+      "better": [
+       "con-stops",
+       "cfg-hops",
+       "sym-class"
+      ],
+      "worse": [
+       "x-stale"
+      ]
+     }
+    },
+    "built-in vectors": {
+     "success@1": 0.625,
+     "success@3": 0.781,
+     "success@5": 0.875,
+     "mrr": 0.716,
+     "recall@5": 0.839,
+     "precision@5": 0.237,
+     "line_accuracy": 0.667,
+     "exclusion@3": 0.333,
+     "empty_on_irrelevant": 0.0,
+     "by_category_success@3": {
+      "exact keyword": 1.0,
+      "synonyms / paraphrase": 0.67,
+      "conceptual terminology": 1.0,
+      "natural-language description": 0.67,
+      "configuration lookup": 0.75,
+      "cross-file relationship": 0.67,
+      "code symbol identification": 0.67,
+      "citation accuracy": 1.0,
+      "unrelated documents": 0.67
+     },
+     "misses@5": [
+      "syn-refund",
+      "x-stale",
+      "sym-class",
+      "excl-lunch"
+     ],
+     "latency_ms_p50": 1.4,
+     "latency_ms_p95": 1.6
+    },
+    "built-in hybrid": {
+     "success@1": 0.875,
+     "success@3": 0.969,
+     "success@5": 1.0,
+     "mrr": 0.924,
+     "recall@5": 0.964,
+     "precision@5": 0.29,
+     "line_accuracy": 0.667,
+     "exclusion@3": 0.667,
+     "empty_on_irrelevant": 0.0,
+     "by_category_success@3": {
+      "exact keyword": 1.0,
+      "synonyms / paraphrase": 1.0,
+      "conceptual terminology": 1.0,
+      "natural-language description": 1.0,
+      "configuration lookup": 1.0,
+      "cross-file relationship": 1.0,
+      "code symbol identification": 0.67,
+      "citation accuracy": 1.0,
+      "unrelated documents": 1.0
+     },
+     "misses@5": [],
+     "latency_ms_p50": 2.7,
+     "latency_ms_p95": 3.6
+    },
+    "built-in hybrid + words": {
+     "success@1": 0.844,
+     "success@3": 0.969,
+     "success@5": 1.0,
+     "mrr": 0.909,
+     "recall@5": 0.964,
+     "precision@5": 0.292,
+     "line_accuracy": 1.0,
+     "exclusion@3": 0.333,
+     "empty_on_irrelevant": 0.0,
+     "by_category_success@3": {
+      "exact keyword": 1.0,
+      "synonyms / paraphrase": 1.0,
+      "conceptual terminology": 1.0,
+      "natural-language description": 1.0,
+      "configuration lookup": 1.0,
+      "cross-file relationship": 1.0,
+      "code symbol identification": 0.67,
+      "citation accuracy": 1.0,
+      "unrelated documents": 1.0
+     },
+     "misses@5": [],
+     "latency_ms_p50": 3.5,
+     "latency_ms_p95": 4.2,
+     "against_no_reranking": {
+      "better": [
+       "cfg-hops",
+       "sym-hub"
+      ],
+      "worse": [
+       "con-stops",
+       "cfg-days",
+       "cite-ttl"
+      ]
+     }
+    },
+    "built-in hybrid + model": {
+     "success@1": 0.969,
+     "success@3": 1.0,
+     "success@5": 1.0,
+     "mrr": 0.979,
+     "recall@5": 0.984,
+     "precision@5": 0.314,
+     "line_accuracy": 1.0,
+     "exclusion@3": 0.667,
+     "empty_on_irrelevant": 0.0,
+     "by_category_success@3": {
+      "exact keyword": 1.0,
+      "synonyms / paraphrase": 1.0,
+      "conceptual terminology": 1.0,
+      "natural-language description": 1.0,
+      "configuration lookup": 1.0,
+      "cross-file relationship": 1.0,
+      "code symbol identification": 1.0,
+      "citation accuracy": 1.0,
+      "unrelated documents": 1.0
+     },
+     "misses@5": [],
+     "latency_ms_p50": 7514.6,
+     "latency_ms_p95": 12321.7,
+     "against_no_reranking": {
+      "better": [
+       "con-stops",
+       "cfg-hops",
+       "sym-class",
+       "sym-hub"
+      ],
+      "worse": [
+       "x-stale"
+      ]
+     }
+    },
+    "semantic vectors": {
+     "success@1": 1.0,
+     "success@3": 1.0,
+     "success@5": 1.0,
+     "mrr": 1.0,
+     "recall@5": 0.974,
+     "precision@5": 0.328,
+     "line_accuracy": 1.0,
+     "exclusion@3": 0.0,
+     "empty_on_irrelevant": 0.0,
+     "by_category_success@3": {
+      "exact keyword": 1.0,
+      "synonyms / paraphrase": 1.0,
+      "conceptual terminology": 1.0,
+      "natural-language description": 1.0,
+      "configuration lookup": 1.0,
+      "cross-file relationship": 1.0,
+      "code symbol identification": 1.0,
+      "citation accuracy": 1.0,
+      "unrelated documents": 1.0
+     },
+     "misses@5": [],
+     "latency_ms_p50": 33.3,
+     "latency_ms_p95": 40.4
+    },
+    "semantic hybrid": {
+     "success@1": 0.906,
+     "success@3": 1.0,
+     "success@5": 1.0,
+     "mrr": 0.953,
+     "recall@5": 0.984,
+     "precision@5": 0.318,
+     "line_accuracy": 1.0,
+     "exclusion@3": 0.0,
+     "empty_on_irrelevant": 0.0,
+     "by_category_success@3": {
+      "exact keyword": 1.0,
+      "synonyms / paraphrase": 1.0,
+      "conceptual terminology": 1.0,
+      "natural-language description": 1.0,
+      "configuration lookup": 1.0,
+      "cross-file relationship": 1.0,
+      "code symbol identification": 1.0,
+      "citation accuracy": 1.0,
+      "unrelated documents": 1.0
+     },
+     "misses@5": [],
+     "latency_ms_p50": 35.1,
+     "latency_ms_p95": 40.8
+    },
+    "semantic hybrid + words": {
+     "success@1": 0.844,
+     "success@3": 1.0,
+     "success@5": 1.0,
+     "mrr": 0.917,
+     "recall@5": 0.964,
+     "precision@5": 0.295,
+     "line_accuracy": 1.0,
+     "exclusion@3": 0.0,
+     "empty_on_irrelevant": 0.0,
+     "by_category_success@3": {
+      "exact keyword": 1.0,
+      "synonyms / paraphrase": 1.0,
+      "conceptual terminology": 1.0,
+      "natural-language description": 1.0,
+      "configuration lookup": 1.0,
+      "cross-file relationship": 1.0,
+      "code symbol identification": 1.0,
+      "citation accuracy": 1.0,
+      "unrelated documents": 1.0
+     },
+     "misses@5": [],
+     "latency_ms_p50": 38.1,
+     "latency_ms_p95": 55.2,
+     "against_no_reranking": {
+      "better": [],
+      "worse": [
+       "con-stops",
+       "sym-class",
+       "cite-ttl"
+      ]
+     }
+    },
+    "semantic hybrid + model": {
+     "success@1": 0.969,
+     "success@3": 1.0,
+     "success@5": 1.0,
+     "mrr": 0.979,
+     "recall@5": 0.984,
+     "precision@5": 0.322,
+     "line_accuracy": 1.0,
+     "exclusion@3": 0.667,
+     "empty_on_irrelevant": 0.0,
+     "by_category_success@3": {
+      "exact keyword": 1.0,
+      "synonyms / paraphrase": 1.0,
+      "conceptual terminology": 1.0,
+      "natural-language description": 1.0,
+      "configuration lookup": 1.0,
+      "cross-file relationship": 1.0,
+      "code symbol identification": 1.0,
+      "citation accuracy": 1.0,
+      "unrelated documents": 1.0
+     },
+     "misses@5": [],
+     "latency_ms_p50": 7741.4,
+     "latency_ms_p95": 17329.1,
+     "against_no_reranking": {
+      "better": [
+       "cfg-days",
+       "sym-class",
+       "sym-hub"
+      ],
+      "worse": [
+       "x-stale"
+      ]
+     }
+    }
+   }
+  },
+  "fleetdesk": {
+   "questions": 19,
+   "configs": {
+    "keyword": {
+     "success@1": 0.833,
+     "success@3": 0.889,
+     "success@5": 0.889,
+     "mrr": 0.861,
+     "recall@5": 0.852,
+     "precision@5": 0.462,
+     "line_accuracy": 1.0,
+     "exclusion@3": 1.0,
+     "empty_on_irrelevant": 1.0,
+     "by_category_success@3": {
+      "exact keyword": 1.0,
+      "configuration lookup": 1.0,
+      "function identification": 1.0,
+      "cross-file reasoning": 1.0,
+      "conceptual (no shared words)": 0.33,
+      "unrelated documents": 1.0
+     },
+     "misses@5": [
+      "sem-refund",
+      "sem-logout"
+     ],
+     "latency_ms_p50": 1.5,
+     "latency_ms_p95": 2.2
+    },
+    "keyword + words": {
+     "success@1": 0.833,
+     "success@3": 0.889,
+     "success@5": 0.889,
+     "mrr": 0.861,
+     "recall@5": 0.87,
+     "precision@5": 0.461,
+     "line_accuracy": 1.0,
+     "exclusion@3": 1.0,
+     "empty_on_irrelevant": 1.0,
+     "by_category_success@3": {
+      "exact keyword": 1.0,
+      "configuration lookup": 1.0,
+      "function identification": 1.0,
+      "cross-file reasoning": 1.0,
+      "conceptual (no shared words)": 0.33,
+      "unrelated documents": 1.0
+     },
+     "misses@5": [
+      "sem-refund",
+      "sem-logout"
+     ],
+     "latency_ms_p50": 1.6,
+     "latency_ms_p95": 2.2,
+     "against_no_reranking": {
+      "better": [
+       "fn-nl-split"
+      ],
+      "worse": [
+       "cls-nl-refund"
+      ]
+     }
+    },
+    "keyword + model": {
+     "success@1": 0.889,
+     "success@3": 0.889,
+     "success@5": 0.889,
+     "mrr": 0.889,
+     "recall@5": 0.87,
+     "precision@5": 0.486,
+     "line_accuracy": 1.0,
+     "exclusion@3": 1.0,
+     "empty_on_irrelevant": 1.0,
+     "by_category_success@3": {
+      "exact keyword": 1.0,
+      "configuration lookup": 1.0,
+      "function identification": 1.0,
+      "cross-file reasoning": 1.0,
+      "conceptual (no shared words)": 0.33,
+      "unrelated documents": 1.0
+     },
+     "misses@5": [
+      "sem-refund",
+      "sem-logout"
+     ],
+     "latency_ms_p50": 2022.8,
+     "latency_ms_p95": 5212.0,
+     "against_no_reranking": {
+      "better": [
+       "fn-nl-split"
+      ],
+      "worse": []
+     }
+    },
+    "built-in vectors": {
+     "success@1": 0.722,
+     "success@3": 0.889,
+     "success@5": 0.889,
+     "mrr": 0.796,
+     "recall@5": 0.87,
+     "precision@5": 0.296,
+     "line_accuracy": 1.0,
+     "exclusion@3": 1.0,
+     "empty_on_irrelevant": 0.0,
+     "by_category_success@3": {
+      "exact keyword": 1.0,
+      "configuration lookup": 1.0,
+      "function identification": 1.0,
+      "cross-file reasoning": 1.0,
+      "conceptual (no shared words)": 0.33,
+      "unrelated documents": 1.0
+     },
+     "misses@5": [
+      "sem-refund",
+      "sem-logout"
+     ],
+     "latency_ms_p50": 1.5,
+     "latency_ms_p95": 1.8
+    },
+    "built-in hybrid": {
+     "success@1": 0.833,
+     "success@3": 0.889,
+     "success@5": 0.889,
+     "mrr": 0.861,
+     "recall@5": 0.852,
+     "precision@5": 0.285,
+     "line_accuracy": 1.0,
+     "exclusion@3": 1.0,
+     "empty_on_irrelevant": 0.0,
+     "by_category_success@3": {
+      "exact keyword": 1.0,
+      "configuration lookup": 1.0,
+      "function identification": 1.0,
+      "cross-file reasoning": 1.0,
+      "conceptual (no shared words)": 0.33,
+      "unrelated documents": 1.0
+     },
+     "misses@5": [
+      "sem-refund",
+      "sem-logout"
+     ],
+     "latency_ms_p50": 2.8,
+     "latency_ms_p95": 3.1
+    },
+    "built-in hybrid + words": {
+     "success@1": 0.833,
+     "success@3": 0.889,
+     "success@5": 0.889,
+     "mrr": 0.861,
+     "recall@5": 0.87,
+     "precision@5": 0.281,
+     "line_accuracy": 1.0,
+     "exclusion@3": 1.0,
+     "empty_on_irrelevant": 0.0,
+     "by_category_success@3": {
+      "exact keyword": 1.0,
+      "configuration lookup": 1.0,
+      "function identification": 1.0,
+      "cross-file reasoning": 1.0,
+      "conceptual (no shared words)": 0.33,
+      "unrelated documents": 1.0
+     },
+     "misses@5": [
+      "sem-refund",
+      "sem-logout"
+     ],
+     "latency_ms_p50": 3.1,
+     "latency_ms_p95": 3.6,
+     "against_no_reranking": {
+      "better": [
+       "fn-nl-split"
+      ],
+      "worse": [
+       "cls-nl-refund"
+      ]
+     }
+    },
+    "built-in hybrid + model": {
+     "success@1": 0.944,
+     "success@3": 0.944,
+     "success@5": 0.944,
+     "mrr": 0.944,
+     "recall@5": 0.926,
+     "precision@5": 0.318,
+     "line_accuracy": 1.0,
+     "exclusion@3": 1.0,
+     "empty_on_irrelevant": 0.0,
+     "by_category_success@3": {
+      "exact keyword": 1.0,
+      "configuration lookup": 1.0,
+      "function identification": 1.0,
+      "cross-file reasoning": 1.0,
+      "conceptual (no shared words)": 0.67,
+      "unrelated documents": 1.0
+     },
+     "misses@5": [
+      "sem-logout"
+     ],
+     "latency_ms_p50": 7518.0,
+     "latency_ms_p95": 25958.3,
+     "against_no_reranking": {
+      "better": [
+       "fn-nl-split",
+       "sem-refund"
+      ],
+      "worse": []
+     }
+    },
+    "semantic vectors": {
+     "success@1": 0.944,
+     "success@3": 0.944,
+     "success@5": 1.0,
+     "mrr": 0.958,
+     "recall@5": 0.954,
+     "precision@5": 0.332,
+     "line_accuracy": 1.0,
+     "exclusion@3": 1.0,
+     "empty_on_irrelevant": 0.0,
+     "by_category_success@3": {
+      "exact keyword": 1.0,
+      "configuration lookup": 1.0,
+      "function identification": 1.0,
+      "cross-file reasoning": 1.0,
+      "conceptual (no shared words)": 0.67,
+      "unrelated documents": 1.0
+     },
+     "misses@5": [],
+     "latency_ms_p50": 35.2,
+     "latency_ms_p95": 41.8
+    },
+    "semantic hybrid": {
+     "success@1": 0.889,
+     "success@3": 0.889,
+     "success@5": 0.944,
+     "mrr": 0.9,
+     "recall@5": 0.898,
+     "precision@5": 0.319,
+     "line_accuracy": 1.0,
+     "exclusion@3": 1.0,
+     "empty_on_irrelevant": 0.0,
+     "by_category_success@3": {
+      "exact keyword": 1.0,
+      "configuration lookup": 1.0,
+      "function identification": 1.0,
+      "cross-file reasoning": 1.0,
+      "conceptual (no shared words)": 0.33,
+      "unrelated documents": 1.0
+     },
+     "misses@5": [
+      "sem-refund"
+     ],
+     "latency_ms_p50": 35.7,
+     "latency_ms_p95": 43.8
+    },
+    "semantic hybrid + words": {
+     "success@1": 0.833,
+     "success@3": 0.889,
+     "success@5": 0.944,
+     "mrr": 0.872,
+     "recall@5": 0.898,
+     "precision@5": 0.291,
+     "line_accuracy": 1.0,
+     "exclusion@3": 1.0,
+     "empty_on_irrelevant": 0.0,
+     "by_category_success@3": {
+      "exact keyword": 1.0,
+      "configuration lookup": 1.0,
+      "function identification": 1.0,
+      "cross-file reasoning": 1.0,
+      "conceptual (no shared words)": 0.33,
+      "unrelated documents": 1.0
+     },
+     "misses@5": [
+      "sem-refund"
+     ],
+     "latency_ms_p50": 37.0,
+     "latency_ms_p95": 44.0,
+     "against_no_reranking": {
+      "better": [],
+      "worse": [
+       "cls-nl-refund"
+      ]
+     }
+    },
+    "semantic hybrid + model": {
+     "success@1": 1.0,
+     "success@3": 1.0,
+     "success@5": 1.0,
+     "mrr": 1.0,
+     "recall@5": 0.954,
+     "precision@5": 0.336,
+     "line_accuracy": 1.0,
+     "exclusion@3": 1.0,
+     "empty_on_irrelevant": 0.0,
+     "by_category_success@3": {
+      "exact keyword": 1.0,
+      "configuration lookup": 1.0,
+      "function identification": 1.0,
+      "cross-file reasoning": 1.0,
+      "conceptual (no shared words)": 1.0,
+      "unrelated documents": 1.0
+     },
+     "misses@5": [],
+     "latency_ms_p50": 7280.8,
+     "latency_ms_p95": 10257.5,
+     "against_no_reranking": {
+      "better": [
+       "sem-refund",
+       "sem-logout"
+      ],
+      "worse": []
+     }
+    }
+   }
+  }
+ },
+ "started_utc": "2026-12-30T01:11:17Z",
+ "rerank_server_peak_mb": 1668.2,
+ "finished_utc": "2026-12-30T01:30:13Z"
+}

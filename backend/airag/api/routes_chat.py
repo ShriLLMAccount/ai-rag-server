@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 
 from .. import privacy, sample
 from ..auth.service import User
+from ..core import start
 from ..core.audit import audit
 from ..core.basis import in_words as basis_in_words
 from ..core.chat import ChatError, SendOptions
@@ -133,6 +134,12 @@ def create_sample_project(request: Request, user: User = Depends(current_user)) 
     p["settings"] = {**p["settings"], "sample": True}  # so that its questions can be shown again
     ctx.db.execute("UPDATE projects SET settings_json = ? WHERE id = ?", (dumps(p["settings"]), p["id"]))
     return {**p, **sample_project(user)}
+
+
+@router.get("/start")
+def first_steps(request: Request, user: User = Depends(current_user)) -> dict:
+    """What this user has already tried, for the page "First steps"."""
+    return start.state(get_ctx(request), user)
 
 
 @router.get("/projects/sample")
