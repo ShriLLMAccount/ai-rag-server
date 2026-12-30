@@ -103,7 +103,7 @@ jobs:
                      && python --version && python -m pytest -q -ra -p no:cacheprovider -m "not docker and not browser"'
 
   e2e:
-    name: Browser end-to-end (headless Chromium, simulated provider)
+    name: Browser end-to-end and acceptance journeys (headless Chromium, no real model)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -132,6 +132,9 @@ jobs:
           node --version
           npm ci --ignore-scripts --no-audit --no-fund
           npx --no-install playwright install --with-deps chromium
+
+      - name: Build sandbox image (the acceptance journeys run commands in it)
+        run: docker build -q -t airag-sandbox:latest sandbox/
 
       - name: Browser walkthrough
         run: .venv/bin/python -m pytest -q -ra -s -m browser tests/e2e

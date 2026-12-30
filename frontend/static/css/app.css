@@ -98,8 +98,8 @@ input[type=file] { max-width: 100%; }
 
 /* Shell */
 #topbar { display: flex; align-items: center; gap: 14px; padding: 6px 14px; background: var(--panel); border-bottom: 1px solid var(--border); flex: none; }
-.brand { font-weight: 700; }
-#nav { display: flex; gap: 4px; }
+.brand { font-weight: 700; } .brand, #nav a, #account summary { white-space: nowrap; }
+#nav { display: flex; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; } #account summary { max-width: 15em; overflow: hidden; text-overflow: ellipsis; }
 #nav a { text-decoration: none; color: var(--text); padding: 5px 10px; border-radius: var(--radius); }
 #nav a.active { background: var(--panel-2); font-weight: 600; }
 .indicator { display: inline-flex; gap: 4px; }
@@ -132,7 +132,7 @@ input[type=file] { max-width: 100%; }
 .conv-title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-main, .chat { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .chat-header { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--border); background: var(--panel); }
-.chat-header select { max-width: 200px; } .chat-header .fold { display: none; } .chat-header details.info-box { margin: 0; padding: 4px 10px; }
+.chat-header select { max-width: 200px; } .chat-header .fold, .chat-header .back { display: none; } .chat-header details.info-box { margin: 0; padding: 4px 10px; }
 .chat-body { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .messages { flex: 1; overflow: auto; padding: 12px 16px; }
 .msg { margin: 0 auto 14px; max-width: 900px; }
@@ -273,6 +273,9 @@ textarea.editor::selection { background: color-mix(in srgb, var(--accent) 35%, t
 .tok-kw { color: var(--tok-kw); } .tok-str { color: var(--tok-str); } .tok-com { color: var(--tok-com); font-style: italic; }
 .tok-num { color: var(--tok-num); } .tok-fn { color: var(--tok-fn); }
 
+@media (max-width: 1150px) {
+  #topbar { gap: 8px; } #nav { gap: 0; } #nav a { padding: 5px 7px; } #provider-indicator { display: none; }
+}
 @media (max-width: 1000px) {
   .run-layout { display: block; }
   .code-layout { grid-template-columns: auto minmax(0, 1fr); } .divider { display: none; }
@@ -283,6 +286,7 @@ textarea.editor::selection { background: color-mix(in srgb, var(--accent) 35%, t
 @media (max-width: 680px) {
   .two { grid-template-columns: 1fr; } .timeline li { grid-template-columns: 1fr; gap: 0; }
   /* One page that scrolls: a phone has no room for a list, settings, messages and the text field that scroll by themselves. */
+  .layout.open .sidebar { display: none; } .layout.open .chat-header .back { display: block; flex-basis: 100%; } .plan-step .row { flex-wrap: wrap; } .plan-step .row input[aria-label^="Title"] { flex: 1 1 80%; }
   .layout { display: block; overflow: auto; } .sidebar { width: auto; max-height: 30vh; border-right: none; border-bottom: 1px solid var(--border); }
   .layout .chat { min-height: 100%; } .layout .messages, .layout .chat-body { overflow: visible; min-height: auto; } .layout .composer { position: sticky; bottom: 0; }
   .chat-header .fold { display: block; width: 100%; text-align: left; padding: 6px 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .chat-header .fold::after { content: " ▾"; } .chat-header .fold[aria-expanded="true"]::after { content: " ▴"; }

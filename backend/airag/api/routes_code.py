@@ -9,7 +9,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from ..auth.service import User
 from ..core.audit import audit
@@ -296,6 +296,8 @@ def revert_patch(project_id: str, patch_id: str, request: Request, user: User = 
 # Executions (sandboxed)
 # ---------------------------------------------------------------------------
 class ExecBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")  # who asks for another image, or misspells a limit, must hear that it does not count
+
     command: str | None = Field(default=None, max_length=8000)
     argv: list[str] | None = Field(default=None, max_length=128)
     timeout_s: int | None = Field(default=None, ge=1, le=86400)

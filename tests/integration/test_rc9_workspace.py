@@ -214,3 +214,31 @@ async def test_the_result_of_an_agent_does_not_change_a_read_only_project_but_ca
     assert run["state"] == "COMPLETED"
     assert h.ctx.workspace.read(run["project_id"], "calc/prices.py")["content"] == CALC["calc/prices.py"]
     assert h.ctx.db.scalar("SELECT COUNT(*) FROM patches WHERE project_id = ? AND status = 'proposed'", (run["project_id"],)) == 1
+
+
+async def test_a_run_can_be_looked_at_while_its_working_copy_is_taken_away(ctx: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The page asks for a run in the moment in which it ends: a file is gone between the list and the reading. That was an internal error."""
+    from airag.workspace import safefs
+
+    h = Harness(ctx)
+    h.model(PLAN, FIX)
+    run = await h.settle(h.create(h.project()))
+    ctx.agent.engine._content.clear()
+    copy, real = ctx.db.scalar("SELECT copy_id FROM agent_runs WHERE id = ?", (run["id"],)), safefs.read_file
+
+    def gone(root: str, rel: str, *a: Any, **kw: Any) -> bytes:
+        if copy in str(root) and rel == "README.md":
+            raise FileNotFoundError(rel)
+        return real(root, rel, *a, **kw)
+
+    monkeypatch.setattr(safefs, "read_file", gone)
+    seen = ctx.agent.get(h.user, run["id"])
+    assert seen["state"] == run["state"] and seen["content"] == ""
+
+
+def test_a_command_with_a_setting_that_does_not_exist_is_refused(app_ctx: Any) -> None:
+    """It was ignored before: whoever asked for another image got the configured one and was not told."""
+    client, _ = app_ctx
+    pid = client.post("/api/projects", json={"name": "p"}).json()["id"]
+    r = client.post(f"/api/projects/{pid}/executions", json={"command": "ls", "image": "somebody/else:latest"})
+    assert r.status_code == 422 and "image" in r.text

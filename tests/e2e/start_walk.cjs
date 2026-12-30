@@ -17,7 +17,7 @@ walk([], async ({ page, step, must, shot, sizes, api }) => {
         'admin/status', 'admin/providers', 'admin/embeddings', 'admin/usage', 'admin/costs', 'admin/workers', 'admin/jobs', 'admin/batch', 'admin/audit']) {
         await page.evaluate((x) => { location.hash = `#/${x}`; }, r);
         await page.waitForTimeout(350);
-        const stray = (await page.innerText('body')).match(/^.*(\bnull\b|\bundefined\b|\[object |\bNaN\b).*$/m);
+        const stray = (await page.innerText('body')).match(/^.*((?<!\/dev\/)\bnull\b|\bundefined\b|\[object |\bNaN\b).*$/m);
         must(!stray, `${r}: ${stray}`);
         const over = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
         must(over <= 1, `${r} is ${over} px too wide at ${width}`);

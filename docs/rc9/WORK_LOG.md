@@ -135,3 +135,12 @@ tests that need it are marked. This one is marked now too. It runs in the Python
 * The wrong answer showed a **second defect of the check of answers**: "The captain of the Marlin is Oddny Falk" was confirmed, because the name stands in the documents (as the duty manager). A title that no source gives to anybody is not
   confirmed any more. Three smaller ones: prices in currencies other than the usual ones, the word "today" in a question, and a line of a program that calculates was shown as a contradiction to a document. Each has a test that failed before.
 * Page *First steps*: opens by itself when nothing exists yet; what is ticked is read from the database, and answers of the simulated provider are marked as such.
+
+## 2026-12-30 — acceptance journeys A to T
+
+* `tests/e2e/test_acceptance.py` with `acceptance_walk.cjs`: one installation that begins with data written by RC8 itself (`tests/fixtures/rc8_data`, made by its own code), the application as a process that is killed and started again, the real sandbox,
+  three small servers that speak the protocol of models, and a real browser at four sizes. 23 steps, no model.
+* **Found by it and corrected:** reading a run in the moment in which it ends was an internal error (its working copy is cleared away meanwhile; RC8 had this as well); a command with a setting that does not exist was accepted and the setting ignored;
+  what was typed into the search of the workspace was lost when an index was ready; the menu broke into two lines at 1024 px; on phones the list of conversations took half of the screen.
+* Upgrade drill from the RC8 image to this version with migrations 0010 to 0017: 92 of 92 checks (development container, AMD64).
+* Whole suite without browser at `8f26317` (development container, Python 3.13): 3,467 passed, 16 skipped, 2 expected failures.

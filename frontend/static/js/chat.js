@@ -57,6 +57,8 @@ export class ChatPanel {
     const conv = conversationId ? await get(`/api/conversations/${conversationId}`) : null;
     if (this.wanted !== wanted) return;
     this.conv = conv;
+    const layout = this.root.closest(".layout");
+    if (layout) layout.classList.toggle("open", !!conv); // on a phone: either the list or the conversation
     this.render();
     // Recover a response that was still streaming (e.g. after a page reload).
     const live = this.conv && this.conv.messages.find((m) => m.status === "streaming");
@@ -122,7 +124,7 @@ export class ChatPanel {
       this.unfolded = fold.getAttribute("aria-expanded") !== "true";
       fold.setAttribute("aria-expanded", String(this.unfolded));
     } }, chosen);
-    const header = h("div", { class: "chat-header" }, h("div", { class: "row title-row" }, title, c.pinned_at ? badge("pinned", "muted") : null,
+    const header = h("div", { class: "chat-header" }, h("a", { class: "back small", href: "#/chat" }, "← All conversations"), h("div", { class: "row title-row" }, title, c.pinned_at ? badge("pinned", "muted") : null,
       project && !this.compact ? badge(project.name, "info") : null,
       c.forked_from ? h("span", { class: "muted small" }, "continued from ", c.forked_from_title ? h("a", { href: `#/chat/${c.forked_from}` }, c.forked_from_title) : "a deleted conversation") : null),
       fold, h("div", { class: "row wrap" },
@@ -589,7 +591,11 @@ export class ChatPanel {
       }, this.abort.signal);
     } catch (e) {
       if (e.name === "AbortError") taken = true;
-      else { if (e instanceof ApiError) errorToast(e); if (!taken) this.refused = { id, why: e.message.replace(/\.$/, ""), content: body && body.content, before }; }
+      else {
+        // A message that was not taken is shown with its reason in the conversation; a second notice would only cover something.
+        if (e instanceof ApiError && !(!taken && path.endsWith("/messages") && this.conv && this.conv.id === id)) errorToast(e);
+        if (!taken) this.refused = { id, why: e.message.replace(/\.$/, ""), content: body && body.content, before };
+      }
     } finally {
       this.abort = null;
       this.streamingId = null;

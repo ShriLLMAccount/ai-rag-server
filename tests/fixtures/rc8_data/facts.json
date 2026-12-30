@@ -1,0 +1,29 @@
+{
+ "version": "0.1.0rc8",
+ "username": "alice",
+ "runs": {
+  "patch": {
+   "run": "ar_00603f867c844745b15384643f409107",
+   "project": "p_e925a16943aa45ec97f7ca3cfb3757e2",
+   "state": "AWAITING_PATCH_APPROVAL"
+  },
+  "completed": {
+   "run": "ar_87d1cf721219490d9a94c16be580bd85",
+   "project": "p_cca983db2945445e9200104e546541cf",
+   "state": "COMPLETED"
+  }
+ },
+ "sample": "p_14d416baa94a4ec1ade104a26b3034a1",
+ "plain": "c_a3b447af497d4b34bdeed9e8151e34d9",
+ "asked": "c_b41b83d732c0406abdd4b265d7cda69c",
+ "schema": 9,
+ "counts": {
+  "projects": 6,
+  "conversations": 2,
+  "messages": 4,
+  "chunks": 31,
+  "patches": 3,
+  "agent_runs": 2,
+  "providers": 4
+ }
+}

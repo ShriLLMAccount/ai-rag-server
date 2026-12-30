@@ -17,7 +17,7 @@ exports.walk = async (expected, body) => {
   w.step = async (name, fn) => {
     try {
       await fn();
-      const stray = (await page.innerText('body')).match(/^.*(\bnull\b|\bundefined\b|\[object |\bNaN\b).*$/m); // a value that nobody meant to show
+      const stray = (await page.innerText('body')).match(/^.*((?<!\/dev\/)\bnull\b|\bundefined\b|\[object |\bNaN\b).*$/m); // a value that nobody meant to show
       if (stray && !w.allowed.test(stray[0])) throw new Error('the page shows: ' + stray[0].slice(0, 200));
       console.log('OK  ', name);
     } catch (e) {

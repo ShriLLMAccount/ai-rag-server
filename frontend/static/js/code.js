@@ -49,6 +49,7 @@ class CodeView {
     this.expanded = new Set(JSON.parse(sessionStorage.getItem(`code.expanded.${projectId}`) || "[]"));
     this.tab = { index: "search" }[sessionStorage.getItem("code.tab")] || sessionStorage.getItem("code.tab") || "assistant";
     this.execAbort = null;
+    this.typed = { text: "", q: "" }; // in the two search fields
   }
 
   get readOnly() { return !!((state.projects.find((p) => p.id === this.pid) || {}).settings || {}).read_only; }
@@ -163,6 +164,7 @@ class CodeView {
     const root = clear(this.treeEl);
     const children = new Map();
     for (const e of this.entries) {
+      if (e.path === ".git") continue; // nothing in it can be opened; the branch stands beside the name of the project
       const parent = e.path.includes("/") ? e.path.slice(0, e.path.lastIndexOf("/")) : "";
       if (!children.has(parent)) children.set(parent, []);
       children.get(parent).push(e);
@@ -757,9 +759,14 @@ class CodeView {
     body.append(h("h4", {}, "Find text"), h("div", { class: "row" }, text, h("button", { onclick: find }, "Find")), hits, h("h4", {}, "Search the index"));
     const q = h("input", { type: "search", placeholder: "Search code and documents", "aria-label": "Search" });
     const mode = select([{ value: "hybrid", label: "hybrid" }, { value: "keyword", label: "keyword" }, { value: "vector", label: "vector" }], "hybrid");
+    // An index that is ready draws this part again. What was typed meanwhile stays.
+    text.value = this.typed.text; q.value = this.typed.q;
+    text.addEventListener("input", () => { this.typed.text = text.value; });
+    q.addEventListener("input", () => { this.typed.q = q.value; });
     const results = h("div");
     const doSearch = async () => {
       if (!q.value.trim()) { q.focus(); return; }
+      this.typed.searched = q.value;
       try {
         const r = await post(`/api/projects/${this.pid}/search`, { query: q.value, mode: mode.value });
         clear(results);
@@ -774,6 +781,7 @@ class CodeView {
       } catch (e) { errorToast(e); }
     };
     q.addEventListener("keydown", (e) => { if (e.key === "Enter") doSearch(); });
+    if (q.value && q.value === this.typed.searched) doSearch(); // with the index as it is now
     // Without options that are asked for, only what is shown is brought up to date.
     const update = async (options) => { try { if (options !== null) await updateIndex(this.pid, options); this.renderPanel(); } catch (e) { errorToast(e); } };
     const again = (st.embedding || {}).outside ? " The text of the whole project is sent to the embedding model again." : "";
