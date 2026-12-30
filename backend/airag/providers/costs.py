@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from ..db import Database, dumps, now
-from .base import NOT_SENT, ErrorCode, ProviderConfig, ProviderError
+from .base import NOT_SENT, CostLimit, ErrorCode, ProviderConfig, ProviderError
 
 if TYPE_CHECKING:
     from .base import ChatRequest
@@ -220,12 +220,14 @@ class CostLedger:
 
     # -- before a request ------------------------------------------------------------------------------------------------
     async def reserve(self, cfg: ProviderConfig, model: str, purpose: str, *, price: Price | None, prompt_tokens: int, max_tokens: int,
-                      cancel: asyncio.Event | None = None, timeout_s: float = 120.0) -> Ticket:
-        """Write the record of a request that is about to leave. Waits for its turn, or raises ``ProviderError``: then nothing may be sent."""
+                      cancel: asyncio.Event | None = None, timeout_s: float = 120.0, ref: str = "", limit: float | None = None) -> Ticket:
+        """Write the record of a request that is about to leave. Waits for its turn, or raises ``ProviderError``: then nothing may be sent.
+
+        ``limit``: the most that all requests with the same ``ref`` may cost together."""
         deadline, pause = time.monotonic() + min(max(timeout_s, WAIT_S[0]), WAIT_S[1]), 0.02
         while True:
             try:
-                ticket = self._reserve(cfg, model, purpose, price, prompt_tokens, max_tokens, timeout_s)
+                ticket = self._reserve(cfg, model, purpose, price, prompt_tokens, max_tokens, timeout_s, ref, limit)
             except sqlite3.Error as exc:
                 raise ProviderError(ErrorCode.UNAVAILABLE, f"the request could not be recorded ({type(exc).__name__}), and without a record of what it"
                                     f" may cost nothing is sent to {cfg.id}. {NOT_SENT}", provider_id=cfg.id, retryable=False) from exc
@@ -240,7 +242,7 @@ class CostLedger:
             pause = min(pause * 1.5, 0.5)
 
     def _reserve(self, cfg: ProviderConfig, model: str, purpose: str, price: Price | None, prompt_tokens: int, max_tokens: int,
-                 timeout_s: float) -> Ticket | None:
+                 timeout_s: float, ref: str = "", limit: float | None = None) -> Ticket | None:
         rule, account, t = rule_of(cfg), account_of(cfg), now()
         most = price.of(prompt_tokens, max_tokens) if price else None
         with self.db.tx() as c:  # BEGIN IMMEDIATE: two that ask at the same time get their answers one after the other
@@ -253,9 +255,12 @@ class CostLedger:
                     raise ProviderError(ErrorCode.POLICY, f"{why}. {NOT_SENT}", provider_id=cfg.id, retryable=False)
             elif why := self._over_budget(c, cfg, account, model, most):
                 raise ProviderError(ErrorCode.POLICY, f"{why}. {NOT_SENT}", provider_id=cfg.id, retryable=False)
+            if ref and limit is not None and (why := self._over_limit(c, ref, model, most, limit)):
+                raise CostLimit(f"{why}. {NOT_SENT}", provider_id=cfg.id)
             row = c.execute("INSERT INTO provider_requests(provider_id, account, model, purpose, free_only, state, cost_kind, reserved_usd, holder,"
-                            " started_at, expires_at) VALUES (?,?,?,?,?,'in_flight','reserved',?,?,?,?)",
-                            (cfg.id, account, model[:200], self.purpose or purpose, int(rule == "free_only"), most, self.holder, t, t + timeout_s + GRACE_S)).lastrowid
+                            " started_at, expires_at, ref) VALUES (?,?,?,?,?,'in_flight','reserved',?,?,?,?,?)",
+                            (cfg.id, account, model[:200], self.purpose or purpose, int(rule == "free_only"), most, self.holder, t, t + timeout_s + GRACE_S,
+                             ref[:100])).lastrowid
         assert row is not None
         return Ticket(self, row, price, most=most)
 
@@ -275,6 +280,18 @@ class CostLedger:
             if used + most > float(limit):
                 return (f"your budget of ${float(limit):g} a {word} would be exceeded: ${used:.4f} are used or reserved, and this request may cost up to"
                         f" ${most:.4f}. The budget begins again at 00:00 UTC" + (" of the first day of the month" if word == "month" else ""))
+        return ""
+
+    @staticmethod
+    def _over_limit(c: sqlite3.Connection, ref: str, model: str, most: float | None, limit: float) -> str:
+        """The limit of one piece of work, in the same transaction as the record, so that two requests at once cannot both pass."""
+        if most is None:
+            return f"a cost limit is set for this task, but no price is known for {model!r}. Enter the price at the provider (prices), or remove the limit"
+        used, open_ = _sum(c, "ref = ?", (ref,))
+        if open_:
+            return f"{open_} request(s) of this task have an unknown cost, and no price to guess it from, so nobody can say whether its limit would be kept"
+        if used + most > limit + 1e-9:
+            return f"the cost limit of ${limit:g} for this task would be exceeded: ${used:.4f} are used or reserved, and this request may cost up to ${most:.4f}"
         return ""
 
     # -- reasons to stop ---------------------------------------------------------------------------------------------------
@@ -317,6 +334,14 @@ class CostLedger:
         return self.db.execute("DELETE FROM provider_requests WHERE started_at < ? AND state = 'settled'", (now() - KEEP_DAYS * 86400,)).rowcount
 
     # -- for people --------------------------------------------------------------------------------------------------------
+    def of(self, ref: str) -> dict[str, Any]:
+        """What the requests of one piece of work cost, as far as it is known. Requests to a server that cannot cost money are not in it."""
+        r = self.db.one("SELECT COUNT(*) AS requests, SUM(cost_kind = 'unknown') AS unknown, SUM(cost_kind = 'estimated') AS estimated,"
+                        " SUM(cost_kind = 'reported') AS reported, SUM(CASE WHEN cost_kind <> 'unknown' THEN COALESCE(cost_usd, 0) END) AS usd,"
+                        " SUM(state = 'in_flight') AS open FROM provider_requests WHERE ref = ?", (ref,))
+        d = {k: int(r[k] or 0) for k in ("requests", "unknown", "estimated", "reported", "open")} if r else {}
+        return {**d, "usd": round(float(r["usd"] or 0.0), 6) if r else 0.0}
+
     def summary(self, provider_id: str | None = None, *, since: float | None = None) -> dict[str, Any]:
         """Amounts by kind. ``unknown`` is a number of requests, never an amount."""
         out: dict[str, Any] = {k: {"requests": 0, "usd": None if k == "unknown" else 0.0} for k in KINDS}
@@ -338,10 +363,14 @@ class CostLedger:
 
 
 def _used(c: sqlite3.Connection, account: str, since: float) -> tuple[float, int]:
+    return _sum(c, "account = ? AND started_at >= ?", (account, since))
+
+
+def _sum(c: sqlite3.Connection, where: str, params: tuple[Any, ...]) -> tuple[float, int]:
     """(dollars that are spent, estimated or held, requests whose cost cannot even be guessed)"""
-    r = c.execute("SELECT SUM(CASE WHEN cost_kind IN ('reserved', 'unknown') THEN COALESCE(reserved_usd, 0) ELSE COALESCE(cost_usd, 0) END) AS usd,"
-                  " SUM(cost_kind = 'unknown' AND reserved_usd IS NULL AND acknowledged_at IS NULL) AS open"
-                  " FROM provider_requests WHERE account = ? AND started_at >= ?", (account, since)).fetchone()
+    sql = ("SELECT SUM(CASE WHEN cost_kind IN ('reserved', 'unknown') THEN COALESCE(reserved_usd, 0) ELSE COALESCE(cost_usd, 0) END) AS usd,"
+           " SUM(cost_kind = 'unknown' AND reserved_usd IS NULL AND acknowledged_at IS NULL) AS open FROM provider_requests WHERE ")
+    r = c.execute(sql + where, params).fetchone()  # ``where`` is one of the fixed conditions of this module
     return float(r["usd"] or 0.0), int(r["open"] or 0)
 
 

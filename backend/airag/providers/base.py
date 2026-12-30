@@ -74,6 +74,13 @@ class ProviderError(Exception):
         return d
 
 
+class CostLimit(ProviderError):
+    """The limit that the user set for this piece of work would be exceeded. Says nothing about the provider, and nothing was sent."""
+
+    def __init__(self, message: str, *, provider_id: str = "") -> None:
+        super().__init__(ErrorCode.POLICY, message, provider_id=provider_id, retryable=False)
+
+
 class Withdrawn(ProviderError):
     """The provider was chosen, but may no longer get this text. Says nothing about the provider."""
 
@@ -251,6 +258,8 @@ class ChatRequest:
     # the adapter then returns it as text in the same way, otherwise the answer would be empty.
     described_tools: bool = False
     purpose: str = "chat"  # chat | review | agent | test | evaluation: for the record of what it cost
+    ref: str = ""          # what the request belongs to, for example ``review:run_…``: its costs are added up for that
+    max_cost_usd: float | None = None  # the most that all requests with this ``ref`` may cost together
     ticket: Any = None     # that record (``costs.Ticket``); set by the adapter
 
 

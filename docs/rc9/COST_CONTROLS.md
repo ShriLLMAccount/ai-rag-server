@@ -102,3 +102,8 @@ The switch is about the application. It is no firewall: the operating system, Do
 ## Evidence
 
 `tests/integration/test_rc9_costs.py`, `tests/integration/test_rc9_connections.py`: simulated servers inside the test, with the order of events fixed. No request to a real provider was made during the development of RC9.
+
+## Limit of one piece of work
+
+Every record says what the request belonged to (`ref`: a review, a run of the agent, a conversation). A review can have a limit of its own (`max_cost_usd`). It is checked in the same transaction that writes the
+record: what is spent, estimated or held for the review, plus the most that the next request can cost, must stay within it. Without a known price nothing is sent. See [MULTI_MODEL_REVIEW.md](MULTI_MODEL_REVIEW.md).

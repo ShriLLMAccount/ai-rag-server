@@ -15,7 +15,9 @@ from typing import TYPE_CHECKING, Any
 
 from ..core.redaction import redact
 from ..db import loads, now
-from ..orchestration.runner import SEVERITIES, Orchestrator, WorkflowError, stage_types
+from ..orchestration import findings as F
+from ..orchestration.findings import SEVERITIES
+from ..orchestration.runner import Orchestrator, WorkflowError
 from ..providers.registry import RoutingPolicy
 from ..workspace.patches import unified_diff
 from .context import ContextTooSmall, Part, build, room_for_input
@@ -42,7 +44,6 @@ _KIND = (
     ("assumption", re.compile(r"\bassum", re.I)),
     ("maintainability", re.compile(r"\breadab|\bnaming\b|\bduplicat|\bmaintain|\bstyle\b|\bdocstring|\bcomment", re.I)),
 )
-_WORD = re.compile(r"[a-z0-9_]{3,}")
 
 
 class AgentReview:
@@ -108,7 +109,8 @@ class AgentReview:
         text = self._summary(steps, late)
         if step:
             engine.end(step, "failed" if late else "done", detail_json={"review_id": rid, "summary": text})
-        self._store(engine, run, rid, text, self.sort(steps, w, self._texts(engine, run, changes)), changes)
+        found = await asyncio.to_thread(self.sort, rid, loads(w["input_json"], {}), self._texts(engine, run, changes))
+        self._store(engine, run, rid, text, found, changes)
 
     async def _finished(self, rid: str) -> None:
         while self.orch.db.scalar("SELECT status FROM workflow_runs WHERE id=?", (rid,)) in ("pending", "running"):  # noqa: ASYNC110
@@ -156,6 +158,7 @@ class AgentReview:
                 "max_context_tokens": max(1000, room + 900),
                 "max_parallel": 2,
                 "max_attempts_per_step": 2,
+                "max_answer_tokens": 2048,
                 "max_cost_usd": None,
             },
         }
@@ -170,7 +173,7 @@ class AgentReview:
             self.orch.ensure_builtin(),
             project_id=run["project_id"],
             title=f"Agent: {run['title']}"[:200],
-            target={"text": built.text},
+            target={"text": built.text, "origin": "agent", "texts": {c["path"]: c["new"] for c in changes if c["new"] is not None}},
             classification=run["classification"],
             definition=definition,
             instructions=f"{what} Quote the exact line of code as evidence for every finding. Report only what you can show.{left_out}",
@@ -239,34 +242,18 @@ class AgentReview:
             end += ". Only one model took part, so this is not an independent confirmation"
         return "; ".join(parts) + end + "."
 
-    @staticmethod
-    def sort(steps: list[dict[str, Any]], review: Any, texts: dict[str, str]) -> list[dict[str, Any]]:
-        """Merge the same finding of several reviewers, and place each by what is established about it."""
-        types = stage_types(loads(review["input_json"], {}).get("definition", {}))
-        flat = {p: re.sub(r"\s+", "", t) for p, t in texts.items()}
-        merged: list[dict[str, Any]] = []
-        for s in steps:
-            cross = types.get(s["stage"]) == "cross_review"
-            model = f"{s['provider_id']} / {s['model'] or 'default'}"
-            for f in loads(s["findings_json"], None) or []:
-                if not f["title"].strip():
-                    continue
-                verdict = f["verdict"].lower()
-                same = next((m for m in merged if _same(m, f)), None)
-                if same is None:
-                    same = {**f, "by": [], "confirmed_by": [], "disputed_by": []}
-                    merged.append(same)
-                if cross and verdict.startswith(("confirm", "disput", "reject")):
-                    key = "confirmed_by" if verdict.startswith("confirm") else "disputed_by"
-                    if model not in same["by"] and model not in same[key]:  # a model cannot confirm itself
-                        same[key].append(model)
-                elif model not in same["by"]:
-                    same["by"].append(model)
-                if SEVERITIES.index(f["severity"]) < SEVERITIES.index(same["severity"]):
-                    same["severity"] = f["severity"]
-        for m in merged:
-            quotes = [q for q in re.split(r"[\n`]", m["evidence"]) if len(re.sub(r"\s+", "", q)) >= 8]
-            m["quoted"] = any(re.sub(r"\s+", "", q.lstrip("+- ")) in t for q in quotes for t in flat.values())
+    def sort(self, rid: str, inp: dict[str, Any], texts: dict[str, str]) -> list[dict[str, Any]]:
+        """The joined findings, each placed by what is established about it."""
+        joined = F.consolidate(self.orch.reports(rid, inp), F.Material(texts))
+        for m in joined:
+            def names(rows: list[dict[str, Any]]) -> list[str]:
+                return list(dict.fromkeys(f"{r['provider_id']} / {r['model'] or 'default'}" for r in rows))
+
+            others = [v for v in m["verdicts"] if not v["own"]]  # a model cannot confirm itself
+            m["by"] = names(m["members"])
+            m["confirmed_by"] = names([v for v in others if v["verdict"] == "confirmed"])
+            m["disputed_by"] = names([v for v in others if v["verdict"] == "disputed"])
+            m["quoted"] = m["check"]["state"] in ("found", "elsewhere")
             if m["disputed_by"]:
                 cat = "disputed"
             elif not m["quoted"] and m["severity"] not in ("info", "low"):
@@ -279,7 +266,7 @@ class AgentReview:
                 cat = cat or ("defect" if m["severity"] in ("critical", "high", "medium") else "suggestion")
             m["category"] = cat
         order = list(CATEGORIES)
-        return sorted(merged, key=lambda m: (order.index(m["category"]), SEVERITIES.index(m["severity"])))
+        return sorted(joined, key=lambda m: (order.index(m["category"]), SEVERITIES.index(m["severity"])))
 
     def _store(
         self,
@@ -304,7 +291,9 @@ class AgentReview:
                     category=f["category"],
                     label=CATEGORIES[f["category"]],
                     severity=f["severity"],
-                    evidence=redact(f["evidence"])[0][:1000],
+                    evidence=redact(f["quote"] or f["evidence"])[0][:1000],
+                    observed=redact(f["observed"])[0][:1000],
+                    test=redact(f["test"])[0][:1000],
                     quoted=f["quoted"],
                     by=f["by"],
                     confirmed_by=f["confirmed_by"],
@@ -320,14 +309,3 @@ class AgentReview:
             engine.set_result(run, result)
             engine.set_work(run)
 
-
-def _same(a: dict[str, Any], b: dict[str, Any]) -> bool:
-    """Two findings about the same place in similar words (or with the same quotation)."""
-    if a["file"] and b["file"] and a["file"].split("/")[-1] != b["file"].split("/")[-1]:
-        return False
-    ea, eb = (re.sub(r"\s+", "", x["evidence"]) for x in (a, b))
-    if len(ea) >= 12 and len(eb) >= 12 and (ea in eb or eb in ea):
-        return True
-    wa, wb = (set(_WORD.findall(x["title"].lower())) for x in (a, b))
-    near = not (a["line"] and b["line"]) or abs(a["line"] - b["line"]) <= 3
-    return near and bool(wa) and len(wa & wb) / len(wa | wb) >= 0.6

@@ -482,20 +482,20 @@ class OpenAICompatibleProvider(Provider):
             ticket.sent += 1
 
     async def _reserve(self, model: str, purpose: str, prompt_tokens: int, max_tokens: int, cancel: asyncio.Event | None = None,
-                       timeout_s: float | None = None) -> Ticket | None:
+                       timeout_s: float | None = None, ref: str = "", limit: float | None = None) -> Ticket | None:
         """The record of a request that is about to be made, with its rules (see ``costs``). None: nothing about it can cost money."""
         if self.ledger is None or rule_of(self.cfg) == "none":
             return None
         if self.free_only:
             await self._look_up_costs()
-        price = Price(0, 0) if self.free_only else owner_price(self.cfg, model) or await self._list_price(model)
+        price = Price(0, 0) if self.free_only else owner_price(self.cfg, model) or await self._list_price(model, wanted=limit is not None)
         ticket: Ticket = await self.ledger.reserve(self.cfg, model, purpose, price=price, prompt_tokens=prompt_tokens, max_tokens=max_tokens, cancel=cancel,
-                                                   timeout_s=timeout_s or self.cfg.timeout_s)
+                                                   timeout_s=timeout_s or self.cfg.timeout_s, ref=ref, limit=limit)
         return ticket
 
-    async def _list_price(self, model: str) -> Price | None:
-        """Asks for the list only if a budget depends on it."""
-        budget = any(self.cfg.config.get(k) is not None for k in ("daily_budget_usd", "monthly_budget_usd"))
+    async def _list_price(self, model: str, *, wanted: bool = False) -> Price | None:
+        """Asks for the list only if a budget or a limit depends on it."""
+        budget = wanted or any(self.cfg.config.get(k) is not None for k in ("daily_budget_usd", "monthly_budget_usd"))
         if budget and (self._known_at is None or clock() - self._known_at > PRICE_MAX_AGE_S):
             with contextlib.suppress(ProviderError):  # without a price the budget refuses the request
                 await self.discover_models()
@@ -819,7 +819,7 @@ class OpenAICompatibleProvider(Provider):
         ticket: Ticket | None = None
         try:
             await self._check_model(req.model)
-            ticket = await self._reserve(req.model, req.purpose, size_of(req), self._answer_room(req), cancel, req.timeout_s)
+            ticket = await self._reserve(req.model, req.purpose, size_of(req), self._answer_room(req), cancel, req.timeout_s, req.ref, req.max_cost_usd)
             if self.free_only:
                 await self._check_free(req.model)
             req = replace(req, ticket=ticket)

@@ -536,6 +536,7 @@ class Engine:
                 classification=cls,
                 request_id=step,
                 purpose="agent",
+                ref=f"agent:{run['id']}",
                 response_schema=use_schema,
                 tools=use_tools,
                 described_tools=True,

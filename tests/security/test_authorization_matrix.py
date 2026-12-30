@@ -42,6 +42,9 @@ BODIES: dict[tuple[str, str], dict] = {
     ("POST", "/api/projects/{project_id}/git/commit"): {"message": "pwned"},
     ("POST", "/api/projects/{project_id}/git/push"): {"branch": "main", "confirm": True},
     ("POST", "/api/workflow-runs/{run_id}/resume"): {},
+    ("PUT", "/api/workflow-runs/{run_id}/findings/{finding_id}"): {"status": "rejected"},
+    ("PUT", "/api/workflows/{workflow_id}"): {"name": "pwned", "definition": {"stages": [{"type": "independent", "reviewers": [
+        {"key": "a", "role": "code_reviewer", "provider_id": "simulated"}]}]}},
     ("PUT", "/api/tasks/{task_id}"): {"objective": "pwned"},
     ("POST", "/api/projects/{project_id}/agent/runs"): {"request": "pwned", "roles": {"default": {"provider_id": "simulated"}}},
     ("POST", "/api/agent/runs/{run_id}/decision"): {"approval_id": "aa_x", "digest": "x", "decision": "approve"},
@@ -103,6 +106,8 @@ def world(app_ctx):
     from airag.ops.backup import run_backup
 
     ids["name"] = Path(run_backup(ctx.settings)["path"]).name  # a backup that exists: the answer must not depend on that
+    own = client_a.post("/api/workflows", json={"name": "mine", "definition": builtin["definition"]}).json()
+    ids["workflow_id"], ids["finding_id"] = own["id"], "rf_x"
     ctx.auth.create_user("bob", TEST_PASSWORD, is_admin=False)
     return client_a, ctx, ids
 
@@ -169,6 +174,7 @@ def test_other_users_cannot_reach_any_identified_resource(world) -> None:
     assert ctx.db.one("SELECT status FROM workflow_runs WHERE id=?", (ids["run_id"],))["status"] == status_before["run"]
     assert ctx.db.one("SELECT objective FROM task_records WHERE id=?", (ids["task_id"],))["objective"] == "ship it"
     assert ctx.providers.get_config("simulated") is not None
+    assert "mine" in [w["name"] for w in client_a.get("/api/workflows").json()]
     agent = ctx.db.one("SELECT state, rev FROM agent_runs WHERE id=?", (ids["agent_run_id"],))
     assert (agent["state"], agent["rev"]) == ("CREATED", 0)
     assert ctx.db.scalar("SELECT COUNT(*) FROM agent_runs") == 1

@@ -1,51 +1,38 @@
-// Multi-model review workflows: start runs, follow progress, read findings and reports; agent handoff records.
-import { download, get, post, put } from "./api.js";
+// Reviews by several models: the list, a new one, stored workflows; records for a handoff between agents.
+import { del, download, get, post, put } from "./api.js";
 import { refreshProjects, refreshProviders, state } from "./app.js";
-import { renderMarkdown } from "./markdown.js";
-import { CLASSIFICATIONS, badge, clear, confirmDialog, drawing, errorToast, fmtTime, h, modal, select, statusBadge, toast } from "./ui.js";
+import { ROLES, checkResult, definitionEditor, plainKey } from "./review_edit.js";
+import { viewRun } from "./review_run.js";
+import { CLASSIFICATIONS, badge, clear, confirmDialog, drawing, errorToast, fill, fmtTime, h, modal, select, statusBadge, toast } from "./ui.js";
 
 let timer = null;
-const SEV_KIND = { critical: "error", high: "error", medium: "warn", low: "info", info: "muted" };
-const ROLES = ["planner", "implementer", "code_reviewer", "security_auditor", "test_generator", "adversarial_reviewer", "final_synthesizer"];
+let leave = null; // ends what the page of one review does in the background
 
-function stopPolling() { if (timer) clearTimeout(timer); timer = null; }
+function stopPolling() {
+  if (timer) clearTimeout(timer);
+  if (leave) leave();
+  timer = leave = null;
+}
 
 export async function mount(view) {
+  stopPolling();
   const current = drawing(view);
   await Promise.all([refreshProjects(), refreshProviders()]);
   if (!current()) return;
-  const sub = (location.hash.split("/")[2] || "runs");
-  const tabs = [["runs", "Review runs"], ["new", "Start review"], ["workflows", "Workflows"], ["tasks", "Handoff records"]];
+  const [, , sub = "runs", id] = location.hash.split("/");
+  const tabs = [["runs", "Reviews"], ["new", "Start review"], ["workflows", "Workflows"], ["tasks", "Handoff records"]];
   view.append(h("div", { class: "toolbar" }, ...tabs.map(([k, l]) => h("a", { href: `#/reviews/${k}`, class: `tab-link ${sub === k ? "active" : ""}` }, l))));
   const body = h("div", { class: "page" });
   view.append(body);
-  const fn = { runs: viewRuns, new: viewNew, workflows: viewWorkflows, tasks: viewTasks }[sub] || viewRuns;
-  await fn(body, location.hash.split("/")[3]);
+  if (sub === "runs" && id) {
+    const stop = await viewRun(body, id);
+    if (current()) leave = stop; else stop();
+    return;
+  }
+  await ({ runs: viewRuns, new: viewNew, workflows: viewWorkflows, tasks: viewTasks }[sub] || viewRuns)(body);
 }
 
 export function unmount() { stopPolling(); }
-
-// -- runs -------------------------------------------------------------------------------------------
-async function viewRuns(body, runId) {
-  if (runId) return viewRun(body, runId);
-  const runs = await get("/api/workflow-runs");
-  if (!runs.length) {
-    body.append(h("p", { class: "muted" }, "No review runs yet. ", h("a", { href: "#/reviews/new" }, "Start a review"), "."));
-    return;
-  }
-  body.append(h("table", { class: "grid" },
-    h("thead", {}, h("tr", {}, ...["Title", "Status", "Classification", "Requests", "Created", ""].map((x) => h("th", {}, x)))),
-    h("tbody", {}, ...runs.map((r) => h("tr", {},
-      h("td", {}, h("a", { href: `#/reviews/runs/${r.id}` }, r.title)),
-      h("td", {}, statusBadge(r.status), r.error ? h("div", { class: "error small" }, r.error) : null),
-      h("td", {}, badge(r.classification)),
-      h("td", {}, `${r.usage.model_requests || 0} / ${r.budget.max_model_requests || "?"}`),
-      h("td", {}, fmtTime(r.created_at)),
-      h("td", {}, h("a", { href: `#/reviews/runs/${r.id}` }, "Open")))))));
-  if (runs.some((r) => ["pending", "running"].includes(r.status))) {
-    timer = setTimeout(() => { if (location.hash.startsWith("#/reviews")) mountAgain(); }, 4000);
-  }
-}
 
 function mountAgain() {
   stopPolling();
@@ -53,168 +40,170 @@ function mountAgain() {
   mount(view).catch(errorToast);
 }
 
-async function viewRun(body, runId) {
-  const run = await get(`/api/workflow-runs/${runId}`);
-  const active = ["pending", "running"].includes(run.status);
-  const head = h("div", { class: "row wrap" },
-    h("a", { href: "#/reviews/runs" }, "← All runs"),
-    h("h2", {}, run.title), statusBadge(run.status), badge(run.classification),
-    h("span", { class: "spacer" }),
-    active ? h("button", { class: "danger", onclick: async () => {
-      if (!(await confirmDialog("Cancel run", "Stop this review run? Completed steps are kept.", "Cancel run", true))) return;
-      try { await post(`/api/workflow-runs/${runId}/cancel`); mountAgain(); } catch (e) { errorToast(e); }
-    } }, "Cancel") : null,
-    ["paused", "budget_exhausted", "failed"].includes(run.status) ? h("button", { class: "primary", onclick: () => resumeDialog(run) }, "Resume…") : null,
-    run.final_report ? h("button", { onclick: () => download(`/api/workflow-runs/${runId}/report`, `review-${runId}.md`) }, "Download report") : null);
-  body.append(head);
-  if (run.error) body.append(h("p", { class: "error" }, run.error));
-  const u = run.usage || {};
-  const b = run.budget || {};
-  body.append(h("p", { class: "muted small" },
-    `Model requests ${u.model_requests || 0}/${b.max_model_requests} · tokens in ${u.prompt_tokens || 0} / out ${u.completion_tokens || 0}`,
-    ` · runtime budget ${b.max_runtime_s}s · revision ${run.input && run.input.revision ? run.input.revision.slice(0, 12) : "(none)"}`,
-    run.input && run.input.files && run.input.files.length ? ` · files ${run.input.files.length}` : "",
-    ` · input ${run.input ? run.input.chars : 0} chars`));
-
-  // Steps grouped by stage.
-  const stages = new Map();
-  for (const s of run.steps) { if (!stages.has(s.stage)) stages.set(s.stage, []); stages.get(s.stage).push(s); }
-  for (const [stage, steps] of stages) {
-    const sec = h("section", { class: "card" }, h("h3", {}, stage));
-    for (const s of steps) {
-      const det = h("details", { class: "step" },
-        h("summary", {}, statusBadge(s.status), " ", h("strong", {}, s.reviewer_key), ` · ${s.role} · ${s.provider_id || "?"}/${s.model || "default"}`,
-          s.optional ? h("span", { class: "muted small" }, " (optional)") : null,
-          s.findings ? h("span", { class: "muted small" }, ` · ${s.findings.length} finding(s)`) : null,
-          s.attempts > 1 ? h("span", { class: "muted small" }, ` · ${s.attempts} attempts`) : null));
-      if (s.error) det.append(h("p", { class: "error small" }, s.error));
-      if (s.findings && s.findings.length) det.append(findingsTable(s.findings));
-      else if (s.findings) det.append(h("p", { class: "muted small" }, "No findings reported."));
-      if (s.output_text) det.append(h("details", {}, h("summary", { class: "small" }, "Raw output"), h("pre", { class: "console" }, s.output_text)));
-      sec.append(det);
+// -- list -------------------------------------------------------------------------------------------
+async function viewRuns(body) {
+  const box = h("div");
+  body.append(box);
+  let seen = "";
+  const load = async () => {
+    const runs = await get("/api/workflow-runs");
+    if (!box.isConnected) return;
+    const mark = JSON.stringify(runs.map((r) => [r.id, r.status, r.usage.model_requests, r.findings]));
+    if (mark !== seen) { seen = mark; draw(runs); }
+    if (runs.some((r) => ["pending", "running"].includes(r.status))) timer = setTimeout(() => load().catch(errorToast), 4000);
+  };
+  const draw = (runs) => {
+    if (!runs.length) {
+      fill(box, h("div", { class: "empty" }, h("p", {}, "No reviews yet."), h("p", {}, "Several models look at the same code or text without seeing each other, then judge each other's findings. You decide what is right."),
+        h("a", { href: "#/reviews/new" }, "Start the first review")));
+      return;
     }
-    body.append(sec);
-  }
-  if (run.final_report) {
-    body.append(h("section", { class: "card" }, h("h3", {}, "Final report"), renderMarkdown(run.final_report)));
-  }
-  body.append(h("p", { class: "muted small" }, "Reviewers in the independent stage receive the same input with no access to each other's output. Model output is advisory: verify findings before acting on them."));
-  if (active) timer = setTimeout(() => { if (location.hash.includes(runId)) mountAgain(); }, 2500);
+    fill(box, h("table", { class: "grid runs" },
+      h("thead", {}, h("tr", {}, ["Review", "Status", "Findings", "Requests", "Started"].map((x) => h("th", {}, x)))),
+      h("tbody", {}, runs.map((r) => h("tr", {},
+        h("td", {}, h("a", { href: `#/reviews/runs/${r.id}` }, r.title), h("div", { class: "muted small" }, (state.projects.find((p) => p.id === r.project_id) || { name: "no project" }).name, " · ", r.classification)),
+        h("td", {}, statusBadge(r.status), r.error ? h("div", { class: "error small" }, r.error) : null),
+        h("td", {}, r.findings ? `${r.findings}${r.open ? `, ${r.open} open` : ""}` : "none"),
+        h("td", {}, `${r.usage.model_requests || 0} / ${r.budget.max_model_requests || "?"}`),
+        h("td", {}, fmtTime(r.created_at)))))));
+  };
+  await load();
 }
 
-function findingsTable(findings) {
-  return h("table", { class: "grid small" },
-    h("thead", {}, h("tr", {}, ...["Severity", "Finding", "Location", "Evidence", "Remediation"].map((x) => h("th", {}, x)))),
-    h("tbody", {}, ...findings.map((f) => h("tr", {},
-      h("td", {}, badge(f.severity, SEV_KIND[f.severity] || "")),
-      h("td", {}, f.title, f.verdict ? h("div", { class: "muted" }, `verdict: ${f.verdict}`) : null),
-      h("td", {}, f.file ? h("code", {}, f.file + (f.line ? `:${f.line}` : "")) : ""),
-      h("td", {}, h("div", { class: "clip" }, f.evidence)),
-      h("td", {}, h("div", { class: "clip" }, f.remediation))))));
-}
-
-async function resumeDialog(run) {
-  const b = run.budget || {};
-  const req = h("input", { type: "number", min: 1, max: 200, value: Math.min(200, (b.max_model_requests || 12) + 6) });
-  const rt = h("input", { type: "number", min: 60, max: 86400, value: b.max_runtime_s || 3600 });
-  const r = await modal("Resume run", h("div", {},
-    h("p", {}, "Completed steps are kept; pending and failed steps run again."),
-    h("label", {}, "Max model requests", req), h("label", {}, "Max runtime (s)", rt)), [{ label: "Resume", value: "ok", class: "primary" }]);
-  if (r !== "ok") return;
-  try {
-    await post(`/api/workflow-runs/${run.id}/resume`, { budget: { max_model_requests: Number(req.value), max_runtime_s: Number(rt.value) } });
-    mountAgain();
-  } catch (e) { errorToast(e); }
-}
-
-// -- new run ----------------------------------------------------------------------------------------
+// -- new --------------------------------------------------------------------------------------------
 async function viewNew(body) {
   const wfs = await get("/api/workflows");
-  const wfSel = select(wfs.map((w) => ({ value: w.id, label: w.name + (w.builtin ? " (built-in)" : "") })), wfs[0] && wfs[0].id);
-  const projSel = select([{ value: "", label: "— none (paste text) —" }, ...state.projects.map((p) => ({ value: p.id, label: p.name }))], "");
-  const title = h("input", { value: "Review", maxlength: 200 });
-  const paths = h("textarea", { rows: 4, placeholder: "One workspace path per line (e.g. src/app.py)" });
+  const from = JSON.parse(sessionStorage.getItem("review.start") || "{}"); // another page sent the user here, for example with a patch
+  sessionStorage.removeItem("review.start");
+  const wfSel = select(wfs.map((w) => ({ value: w.id, label: w.name + (w.builtin ? " (built-in, simulated)" : "") })), (wfs.find((w) => !w.builtin) || wfs[0]).id);
+  const projSel = select([{ value: "", label: "— none, paste text —" }, ...state.projects.map((p) => ({ value: p.id, label: p.name }))], from.project || "");
+  const title = h("input", { value: from.title || "Review", maxlength: 200 });
+  const paths = h("textarea", { rows: 3, placeholder: "One path per line, for example src/app.py", value: (from.paths || []).join("\n") });
+  const choose = h("button", { type: "button", onclick: () => chooseFiles(projSel.value, paths).catch(errorToast) }, "Choose files…");
   const patchSel = select([{ value: "", label: "— no patch —" }], "");
-  const text = h("textarea", { rows: 8, placeholder: "Code or text to review (treated as untrusted data)" });
-  const instructions = h("textarea", { rows: 3, placeholder: "Focus areas, e.g. input validation and error handling" });
-  const cls = select([{ value: "", label: "(project default / private)" }, ...CLASSIFICATIONS.map((c) => ({ value: c, label: c }))], "");
-  const wfInfo = h("div", { class: "muted small" });
+  const text = h("textarea", { rows: 6, placeholder: "Code or text to review (treated as untrusted data)" });
+  const instructions = h("textarea", { rows: 3, placeholder: "What to look at, for example input validation and error handling" });
+  const cls = select([{ value: "", label: "as the project, or private" }, ...CLASSIFICATIONS.map((c) => ({ value: c, label: c }))], "");
+  const project = () => state.projects.find((p) => p.id === projSel.value);
+  const effective = () => {
+    const wanted = cls.value || (project() ? "public" : "private");
+    return CLASSIFICATIONS[Math.max(CLASSIFICATIONS.indexOf(wanted), project() ? CLASSIFICATIONS.indexOf(project().classification) : 0)];
+  };
+  const box = h("div");
+  const about = h("p", { class: "muted small" });
+  let editor = null;
   const showWf = () => {
     const w = wfs.find((x) => x.id === wfSel.value);
-    clear(wfInfo);
-    if (!w) return;
-    wfInfo.append(w.description || "", h("ul", { class: "plain" }, ...w.definition.stages.map((s) => h("li", {}, h("strong", {}, s.name), ` (${s.type}) `,
-      ...(s.reviewers || (s.reviewer ? [s.reviewer] : [])).map((r) => badge(`${r.key}: ${r.role} @ ${r.provider_id}${r.model ? "/" + r.model : ""}`))))));
-    const sim = JSON.stringify(w.definition).includes('"simulated"');
-    if (sim) wfInfo.append(h("p", { class: "warn-box" }, "This workflow uses the simulated provider: its output is deterministic test text, not a real review. Create a workflow that names real providers under Workflows."));
+    about.textContent = w.description || "";
+    editor = definitionEditor(w.definition, effective());
+    fill(box, editor.el);
   };
   wfSel.addEventListener("change", showWf);
-  projSel.addEventListener("change", async () => {
-    clear(patchSel).append(h("option", { value: "" }, "— no patch —"));
+  cls.addEventListener("change", () => editor.setClassification(effective()));
+  const showProject = async () => {
+    for (const el of [paths, choose, patchSel]) el.disabled = !projSel.value;
+    editor.setClassification(effective());
+    fill(patchSel, h("option", { value: "" }, "— no patch —"));
     if (!projSel.value) return;
     try {
       for (const p of await get(`/api/projects/${projSel.value}/patches`)) patchSel.append(h("option", { value: p.id }, `${p.title} (${p.status})`));
-    } catch { /* ignore */ }
-  });
+      patchSel.value = from.patch || "";
+    } catch (e) { errorToast(e); }
+  };
+  projSel.addEventListener("change", showProject);
   showWf();
-  body.append(h("form", { class: "card form", onsubmit: async (e) => {
+  const payload = () => ({ workflow_id: wfSel.value, definition: editor.get(), project_id: projSel.value || null, title: title.value, text: text.value, patch_id: patchSel.value || null,
+    paths: projSel.value ? paths.value.split("\n").map((x) => x.trim()).filter(Boolean) : [], instructions: instructions.value, classification: effective() });
+  const start = async (e) => {
     e.preventDefault();
     try {
-      const run = await post("/api/workflow-runs", {
-        workflow_id: wfSel.value, project_id: projSel.value || null, title: title.value,
-        paths: paths.value.split("\n").map((x) => x.trim()).filter(Boolean), text: text.value,
-        patch_id: patchSel.value || null, instructions: instructions.value, classification: cls.value || null });
-      toast("Review started", "ok");
-      location.hash = `#/reviews/runs/${run.id}`;
+      const wanted = payload();
+      const found = checkResult(await post("/api/workflow-runs/check", wanted));
+      const ok = await modal("What will happen", found.el, found.blocked ? [] : [{ label: "Start review", value: "ok", class: "primary" }]);
+      if (ok !== "ok") return;
+      location.hash = `#/reviews/runs/${(await post("/api/workflow-runs", wanted)).id}`;
     } catch (ex) { errorToast(ex); }
-  } },
-  h("h2", {}, "Start a multi-model review"),
-  h("label", {}, "Workflow", wfSel), wfInfo,
-  h("label", {}, "Title", title),
-  h("label", {}, "Project", projSel),
-  h("label", {}, "Files from the project workspace", paths),
-  h("label", {}, "Patch to review", patchSel),
-  h("label", {}, "Text", text),
-  h("label", {}, "Instructions", instructions),
-  h("label", {}, "Data classification", cls),
-  h("p", { class: "muted small" }, "Every reviewer's provider must be approved for the classification, or the run is refused before any data is sent."),
-  h("button", { class: "primary", type: "submit" }, "Start review")));
+  };
+  const store = async () => {
+    const name = h("input", { value: "my reviewers", maxlength: 100 });
+    try {
+      const definition = editor.get();
+      if ((await modal("Keep these reviewers", h("label", {}, "Name", name), [{ label: "Save", value: "ok", class: "primary" }])) !== "ok") return;
+      await post("/api/workflows", { name: name.value.trim() || "my reviewers", description: "", definition });
+      toast("Saved. You find it under Workflows.", "ok");
+    } catch (ex) { errorToast(ex); }
+  };
+  body.append(h("form", { class: "card form", onsubmit: start },
+    h("h2", {}, "Start a review by several models"),
+    h("h3", {}, "What"),
+    h("label", {}, "Title", title),
+    h("label", {}, "Project", projSel),
+    h("label", {}, "Files", paths), h("div", { class: "row" }, choose),
+    h("label", {}, "Patch", patchSel),
+    h("label", {}, "Text", text),
+    h("label", {}, "Instructions", instructions),
+    h("label", {}, "Data classification", cls),
+    h("h3", {}, "Who"),
+    h("label", {}, "Begin with the workflow", wfSel), about, box,
+    h("p", { class: "muted small" }, "The next step shows who gets what. Nothing is sent before you confirm it there."),
+    h("div", { class: "row wrap" }, h("button", { class: "primary", type: "submit" }, "Check and start…"), h("button", { type: "button", onclick: store }, "Keep these reviewers…"))));
+  await showProject();
+}
+
+async function chooseFiles(projectId, target) {
+  const tree = (await get(`/api/projects/${projectId}/files/tree`)).entries.filter((e) => e.type === "file").map((e) => e.path).sort();
+  const chosen = new Set(target.value.split("\n").map((x) => x.trim()).filter(Boolean));
+  const list = h("div", { class: "file-choice" });
+  const find = h("input", { type: "search", placeholder: "Part of the path", "aria-label": "Find a file" });
+  const count = h("p", { class: "muted small", role: "status" });
+  const draw = () => {
+    const words = find.value.toLowerCase();
+    const hits = tree.filter((p) => p.toLowerCase().includes(words));
+    fill(list, hits.slice(0, 300).map((p) => {
+      const box = h("input", { type: "checkbox", checked: chosen.has(p), onchange: () => { if (box.checked) chosen.add(p); else chosen.delete(p); say(); } });
+      return h("label", { class: "check" }, box, ` ${p}`);
+    }), hits.length > 300 ? h("p", { class: "muted small" }, `${hits.length - 300} more. Type a part of the path.`) : null);
+  };
+  const say = () => { count.textContent = `${chosen.size} chosen`; };
+  find.addEventListener("input", draw);
+  draw();
+  say();
+  if ((await modal("Choose files", h("div", {}, find, list, count), [{ label: "Use these", value: "ok", class: "primary" }])) === "ok") target.value = [...chosen].join("\n");
 }
 
 // -- workflows --------------------------------------------------------------------------------------
+const START = { stages: [
+  { name: "independent", type: "independent", reviewers: [{ key: "reviewer_a", role: "code_reviewer", provider_id: "", optional: false }, { key: "reviewer_b", role: "security_auditor", provider_id: "", optional: true }] },
+  { name: "cross_review", type: "cross_review", rounds: 1 }], budget: {} };
+
 async function viewWorkflows(body) {
   const wfs = await get("/api/workflows");
-  for (const w of wfs) {
-    body.append(h("section", { class: "card" },
-      h("h3", {}, w.name, " ", w.builtin ? badge("built-in") : null),
-      h("p", { class: "muted" }, w.description || ""),
-      h("details", {}, h("summary", {}, "Definition"), h("pre", { class: "console" }, JSON.stringify(w.definition, null, 2))),
-      h("button", { onclick: () => editWorkflow(w) }, "Duplicate & edit")));
-  }
-  body.append(h("button", { class: "primary", onclick: () => editWorkflow(null) }, "New workflow"));
+  const names = new Map(state.providers.map((p) => [p.id, p.display_name]));
+  const line = (st) => h("li", {}, h("strong", {}, plainKey(st.name)), ": ", (st.reviewers || (st.reviewer ? [st.reviewer] : [])).map((r) => badge(
+    `${ROLES[r.role] || plainKey(r.role)} · ${names.get(r.provider_id) || `${r.provider_id} (gone)`}${r.model ? ` / ${r.model}` : ""}`)), st.type === "cross_review" ? `each reviewer judges the others${st.rounds > 1 ? `, ${st.rounds} times` : ""}` : "");
+  const drop = async (w) => {
+    if (!(await confirmDialog("Delete workflow", `Delete “${w.name}”? Reviews that used it stay.`, "Delete", true))) return;
+    try { await del(`/api/workflows/${w.id}`); mountAgain(); } catch (e) { errorToast(e); }
+  };
+  fill(body, h("p", { class: "muted" }, "A workflow keeps a choice of reviewers and limits for the next review."),
+    h("button", { class: "primary", onclick: () => editWorkflow({ name: "my reviewers", description: "", definition: START }) }, "New workflow"),
+    wfs.map((w) => h("section", { class: "card" }, h("h3", {}, w.name, " ", w.builtin ? badge("built-in") : null), h("p", { class: "muted" }, w.description || ""),
+      h("ul", { class: "plain small" }, w.definition.stages.map(line)),
+      h("div", { class: "row wrap" }, w.builtin ? null : h("button", { onclick: () => editWorkflow(w, w.id) }, "Edit"), h("button", { onclick: () => editWorkflow({ ...w, name: `${w.name} copy` }) }, "Copy"),
+        w.builtin ? null : h("button", { class: "danger", onclick: () => drop(w) }, "Delete")))));
 }
 
-async function editWorkflow(base) {
-  const providers = state.providers.filter((p) => p.enabled);
-  const def = base ? structuredClone(base.definition) : {
-    stages: [
-      { name: "independent", type: "independent", reviewers: [
-        { key: "reviewer_a", role: "code_reviewer", provider_id: providers[0] ? providers[0].id : "simulated" },
-        { key: "reviewer_b", role: "security_auditor", provider_id: providers[1] ? providers[1].id : (providers[0] ? providers[0].id : "simulated") }] },
-      { name: "cross_review", type: "cross_review", rounds: 1 },
-      { name: "synthesis", type: "synthesize", reviewer: { key: "synthesizer", role: "final_synthesizer", provider_id: providers[0] ? providers[0].id : "simulated" } }],
-    budget: { max_model_requests: 12, max_runtime_s: 3600, max_context_tokens: 24000, max_parallel: 2, max_attempts_per_step: 2 } };
-  const name = h("input", { value: base ? `${base.name}-copy` : "my-review", maxlength: 100 });
-  const desc = h("input", { value: base ? base.description : "", maxlength: 2000 });
-  const json = h("textarea", { rows: 18, class: "mono", spellcheck: "false", value: JSON.stringify(def, null, 2) });
-  const r = await modal("Workflow", h("div", {},
-    h("label", {}, "Name", name), h("label", {}, "Description", desc), h("label", {}, "Definition (JSON)", json),
-    h("p", { class: "muted small" }, `Stage types: independent, cross_review, synthesize. Roles: ${ROLES.join(", ")}. Providers: ${providers.map((p) => p.id).join(", ") || "(none enabled)"}.`)),
-  [{ label: "Save", value: "ok", class: "primary" }]);
-  if (r !== "ok") return;
-  let parsed;
-  try { parsed = JSON.parse(json.value); } catch (e) { toast(`Invalid JSON: ${e.message}`, "error"); return; }
-  try { await post("/api/workflows", { name: name.value, description: desc.value, definition: parsed }); toast("Workflow saved", "ok"); mountAgain(); } catch (e) { errorToast(e); }
+async function editWorkflow(base, id = "") {
+  const name = h("input", { value: base.name, maxlength: 100 });
+  const desc = h("input", { value: base.description || "", maxlength: 2000 });
+  const editor = definitionEditor(base.definition);
+  const send = async () => {
+    const data = { name: name.value.trim(), description: desc.value, definition: editor.get() };
+    await (id ? put(`/api/workflows/${id}`, data) : post("/api/workflows", data));
+    return true;
+  };
+  const r = await modal(id ? "Edit workflow" : "New workflow", h("div", {}, h("label", {}, "Name", name), h("label", {}, "Description", desc), editor.el), [{ label: "Save", value: "ok", class: "primary", run: send }]);
+  if (r) { toast("Workflow saved", "ok"); mountAgain(); }
 }
 
 // -- handoff task records ---------------------------------------------------------------------------

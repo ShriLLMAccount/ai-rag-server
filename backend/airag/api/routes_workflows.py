@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
+from .. import __version__, privacy
 from ..auth.service import User
 from ..db import dumps, loads, new_id, now
 from ..orchestration.runner import WorkflowError, handoff_markdown, validate_definition
@@ -16,15 +17,15 @@ from .deps import current_user, get_ctx
 router = APIRouter(prefix="/api", tags=["workflows"])
 
 
-def _err(exc: WorkflowError) -> HTTPException:
-    return HTTPException(status_code=exc.status, detail=exc.message)
+def _err(exc: WorkflowError | ValueError) -> HTTPException:
+    return HTTPException(status_code=getattr(exc, "status", 400), detail=str(getattr(exc, "message", exc)))
 
 
 @router.get("/workflows")
 def list_workflows(request: Request, user: User = Depends(current_user)) -> list[dict]:
     ctx = get_ctx(request)
     ctx.orchestrator.ensure_builtin()
-    rows = ctx.db.query("SELECT * FROM workflows WHERE owner_id = ? OR builtin = 1 ORDER BY builtin DESC, name",
+    rows = ctx.db.query("SELECT * FROM workflows WHERE (owner_id = ? OR builtin = 1) AND hidden_at IS NULL ORDER BY builtin DESC, name",
                         (user.id,))
     out = []
     for r in rows:
@@ -40,13 +41,16 @@ class WorkflowBody(BaseModel):
     definition: dict[str, Any]
 
 
+def _definition(d: dict[str, Any]) -> dict[str, Any]:
+    try:
+        return validate_definition(d)
+    except (WorkflowError, KeyError, TypeError, ValueError, AttributeError) as exc:
+        raise HTTPException(status_code=400, detail=str(getattr(exc, "message", exc))) from exc
+
+
 @router.post("/workflows")
 def create_workflow(body: WorkflowBody, request: Request, user: User = Depends(current_user)) -> dict:
-    ctx = get_ctx(request)
-    try:
-        d = validate_definition(body.definition)
-    except (WorkflowError, KeyError, TypeError, ValueError) as exc:
-        raise HTTPException(status_code=400, detail=str(getattr(exc, "message", exc))) from exc
+    ctx, d = get_ctx(request), _definition(body.definition)
     wid = new_id("wf_")
     t = now()
     ctx.db.execute("INSERT INTO workflows(id, owner_id, name, description, definition_json, builtin, created_at,"
@@ -54,8 +58,28 @@ def create_workflow(body: WorkflowBody, request: Request, user: User = Depends(c
     return {"id": wid, "name": body.name, "definition": d}
 
 
+@router.put("/workflows/{workflow_id}")
+def update_workflow(workflow_id: str, body: WorkflowBody, request: Request, user: User = Depends(current_user)) -> dict:
+    """Reviews that were started with it keep the definition that they were started with."""
+    ctx, d = get_ctx(request), _definition(body.definition)
+    if ctx.db.execute("UPDATE workflows SET name=?, description=?, definition_json=?, updated_at=? WHERE id=? AND owner_id=? AND builtin=0 AND hidden_at IS NULL",
+                      (body.name, body.description, dumps(d), now(), workflow_id, user.id)).rowcount == 0:
+        raise HTTPException(status_code=404, detail="workflow not found")
+    return {"id": workflow_id, "name": body.name, "definition": d}
+
+
+@router.delete("/workflows/{workflow_id}")
+def delete_workflow(workflow_id: str, request: Request, user: User = Depends(current_user)) -> dict:
+    """It is not offered any more. The reviews that used it stay, so the row stays too."""
+    if get_ctx(request).db.execute("UPDATE workflows SET hidden_at=? WHERE id=? AND owner_id=? AND builtin=0 AND hidden_at IS NULL",
+                                   (now(), workflow_id, user.id)).rowcount == 0:
+        raise HTTPException(status_code=404, detail="workflow not found")
+    return {"ok": True}
+
+
 class RunBody(BaseModel):
-    workflow_id: str
+    workflow_id: str = ""  # empty: ``definition`` says all
+    definition: dict[str, Any] | None = None  # stages for this review only
     project_id: str | None = None
     title: str = Field(default="Review", max_length=200)
     paths: list[str] = Field(default_factory=list, max_length=200)
@@ -66,15 +90,30 @@ class RunBody(BaseModel):
     classification: str | None = None
 
 
+def _wanted(ctx: Any, body: RunBody) -> dict[str, Any]:
+    if not body.workflow_id and body.definition is None:
+        raise HTTPException(status_code=400, detail="choose a workflow or reviewers")
+    return {"workflow_id": body.workflow_id or ctx.orchestrator.ensure_builtin(), "project_id": body.project_id,
+            "target": {"paths": body.paths, "text": body.text, "patch_id": body.patch_id}, "budget": body.budget,
+            "classification": body.classification, "definition": _definition(body.definition) if body.definition is not None else None}
+
+
 @router.post("/workflow-runs")
 def create_run(body: RunBody, request: Request, user: User = Depends(current_user)) -> dict:
     ctx = get_ctx(request)
     try:
-        return ctx.orchestrator.create_run(
-            user.id, body.workflow_id, project_id=body.project_id, title=body.title,
-            target={"paths": body.paths, "text": body.text, "patch_id": body.patch_id},
-            instructions=body.instructions, budget=body.budget, classification=body.classification)
-    except WorkflowError as exc:
+        return ctx.orchestrator.create_run(user.id, title=body.title, instructions=body.instructions, **_wanted(ctx, body))
+    except (WorkflowError, privacy.ClassificationError) as exc:
+        raise _err(exc) from exc
+
+
+@router.post("/workflow-runs/check")
+def check_run(body: RunBody, request: Request, user: User = Depends(current_user)) -> dict:
+    """What would be sent to whom, before anything is sent."""
+    ctx = get_ctx(request)
+    try:
+        return ctx.orchestrator.check(user.id, **_wanted(ctx, body))
+    except (WorkflowError, privacy.ClassificationError) as exc:
         raise _err(exc) from exc
 
 
@@ -82,7 +121,8 @@ def create_run(body: RunBody, request: Request, user: User = Depends(current_use
 def list_runs(request: Request, project_id: str | None = None, user: User = Depends(current_user)) -> list[dict]:
     ctx = get_ctx(request)
     sql = ("SELECT id, workflow_id, project_id, title, status, classification, usage_json, budget_json, error,"
-           " created_at, finished_at FROM workflow_runs WHERE owner_id = ?")
+           " created_at, finished_at, (SELECT COUNT(*) FROM review_findings f WHERE f.run_id = workflow_runs.id) AS findings,"
+           " (SELECT COUNT(*) FROM review_findings f WHERE f.run_id = workflow_runs.id AND f.status = 'open') AS open FROM workflow_runs WHERE owner_id = ?")
     params: list[Any] = [user.id]
     if project_id:
         sql += " AND project_id = ?"
@@ -100,7 +140,7 @@ def list_runs(request: Request, project_id: str | None = None, user: User = Depe
 def get_run(run_id: str, request: Request, user: User = Depends(current_user)) -> dict:
     ctx = get_ctx(request)
     try:
-        return ctx.orchestrator.get_run(user.id, run_id)
+        return ctx.orchestrator.overview(user.id, run_id)
     except WorkflowError as exc:
         raise _err(exc) from exc
 
@@ -114,27 +154,63 @@ def cancel_run(run_id: str, request: Request, user: User = Depends(current_user)
         raise _err(exc) from exc
 
 
+class OtherReviewer(BaseModel):
+    provider_id: str = Field(min_length=1, max_length=100)
+    model: str = Field(default="", max_length=200)
+
+
 class ResumeBody(BaseModel):
     budget: dict[str, Any] | None = None
+    without: list[str] = Field(default_factory=list, max_length=10)              # reviewers to go on without
+    replace: dict[str, OtherReviewer] = Field(default_factory=dict, max_length=10)  # reviewers that another provider takes over
 
 
 @router.post("/workflow-runs/{run_id}/resume")
 def resume_run(run_id: str, body: ResumeBody, request: Request, user: User = Depends(current_user)) -> dict:
     ctx = get_ctx(request)
     try:
-        return ctx.orchestrator.resume(user.id, run_id, body.budget)
+        return ctx.orchestrator.resume(user.id, run_id, body.budget, body.without, {k: v.model_dump() for k, v in body.replace.items()})
+    except WorkflowError as exc:
+        raise _err(exc) from exc
+
+
+@router.post("/workflow-runs/{run_id}/again")
+def run_again(run_id: str, request: Request, user: User = Depends(current_user)) -> dict:
+    ctx = get_ctx(request)
+    try:
+        return ctx.orchestrator.again(user.id, run_id)
+    except WorkflowError as exc:
+        raise _err(exc) from exc
+
+
+class DecisionBody(BaseModel):
+    status: str = Field(pattern="^(open|confirmed|rejected|fixed)$")
+    note: str = Field(default="", max_length=2000)
+
+
+@router.put("/workflow-runs/{run_id}/findings/{finding_id}")
+def decide_finding(run_id: str, finding_id: str, body: DecisionBody, request: Request, user: User = Depends(current_user)) -> dict:
+    ctx = get_ctx(request)
+    try:
+        return ctx.orchestrator.decide(user.id, run_id, finding_id, body.status, body.note)
     except WorkflowError as exc:
         raise _err(exc) from exc
 
 
 @router.get("/workflow-runs/{run_id}/report")
-def run_report(run_id: str, request: Request, user: User = Depends(current_user)) -> PlainTextResponse:
+def run_report(run_id: str, request: Request, format: str = "markdown", user: User = Depends(current_user)) -> Any:
     ctx = get_ctx(request)
     try:
-        run = ctx.orchestrator.get_run(user.id, run_id)
+        if format == "json":  # without the material and the raw answers: what was found, by whom, and what became of it
+            run = ctx.orchestrator.overview(user.id, run_id)
+            keep = ("id", "title", "status", "classification", "created_at", "finished_at", "error", "usage", "budget", "cost", "independence", "joined", "earlier", "again_of")
+            return {"format": "airag-review/1", "app_version": __version__, **{k: run.get(k) for k in keep}, "revision": run["input"].get("revision", ""),
+                    "files": run["input"].get("files", []), "steps": [{k: st.get(k) for k in ("stage", "reviewer_key", "role", "provider_id", "model", "optional", "status", "error",
+                                                                                             "started_at", "finished_at", "info", "findings")} for st in run["steps"]]}
+        text = ctx.orchestrator.report(user.id, run_id)
     except WorkflowError as exc:
         raise _err(exc) from exc
-    return PlainTextResponse(run.get("final_report") or "(report not available yet)", media_type="text/markdown")
+    return PlainTextResponse(text or "(report not available yet)", media_type="text/markdown")
 
 
 # ---------------------------------------------------------------------------

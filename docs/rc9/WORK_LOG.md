@@ -67,3 +67,12 @@ The setup of 6 older test files now says that their cloud provider may cost mone
 
 CI of `d526f84`: both x86-64 jobs for the installation, the browser and the image passed. The Python 3.11 job failed in one test of step 4 that needs Git: that image has none, and the other
 tests that need it are marked. This one is marked now too. It runs in the Python 3.12 job, on ARM64 and here.
+
+## 2026-12-30 — step 6: reviews
+
+* Findings with quotation, observed, expected, reproduction, proposed test and confidence; the quotation is looked up by the application; duplicates are joined with everything that each reviewer said;
+  numbered second look; notices when reviewers share a model, a provider or a simulation; decisions of the user; the same review again with a comparison; export for programs. Migration 13.
+* **Defects of RC8 that were found and corrected on the way:** `max_cost_usd` was accepted and ignored; a paused review used up its time while it waited for its owner; a review in which no optional reviewer
+  answered was "completed" without findings; the built-in simulated workflow gave no findings at all, because the simulation answered with an echo; an unknown class of data in the request was an internal error.
+* A review can be limited in dollars. The limit is part of the record of costs, so it also holds for requests at the same time.
+* The coding agent's review uses the same code for joining and checking instead of its own.

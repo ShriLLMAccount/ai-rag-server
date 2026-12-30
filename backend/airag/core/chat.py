@@ -730,7 +730,7 @@ class ChatService:
                         " WHERE id = ?", (cand.provider.id, cand.model, dumps(_stored(prompt.citations)), dumps(turn.routing),
                                           gen.message_id))
         req = ChatRequest(messages=prompt.messages, model=cand.model, params=turn.params,
-                          classification=turn.classification, request_id=gen.message_id)
+                          classification=turn.classification, request_id=gen.message_id, ref=f"chat:{turn.conv['id']}")
         if draft.hidden and cand.provider.accepts_schema(cand.model):
             req.response_schema = STRICT_SCHEMA
         last_flush = time.monotonic()
@@ -867,7 +867,7 @@ class ChatService:
             prompt = await asyncio.to_thread(self._prompt, turn, cand)
         left_out = prompt.info["history_omitted"]
         req = ChatRequest(messages=prompt.messages, model=cand.model, params=turn.params, classification=turn.classification,
-                          request_id=f"summary-{conversation_id}", purpose="summary")
+                          request_id=f"summary-{conversation_id}", purpose="summary", ref=f"chat:{conversation_id}")
         try:
             text, _ = await self.providers.complete(cand, req, local_only=turn.local_only)
         except ProviderError as exc:

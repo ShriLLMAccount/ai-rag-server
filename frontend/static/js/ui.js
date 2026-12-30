@@ -173,7 +173,7 @@ export function statusBadge(status) {
     error: "error", failed: "error", interrupted: "warn", cancelled: "warn", stale: "warn", paused: "warn",
     budget_exhausted: "warn", streaming: "info", running: "info", proposed: "info", pending: "info",
     pending_approval: "warn", queued: "info", rejected: "muted", reverted: "muted", timeout: "error", oom: "error" }[status] || "";
-  return badge(status, kind);
+  return badge(String(status).replaceAll("_", " "), kind);
 }
 
 export const CLASSIFICATIONS = ["public", "private", "sensitive", "local_only"];

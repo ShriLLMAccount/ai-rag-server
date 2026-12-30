@@ -67,7 +67,7 @@
 | Coding agent: plan, patches, tests, approvals, recovery | validated with scripted models, measured with small real ones in RC6 | unchanged | `test_agent_*`, `docs/rc6` |
 | Specification with criteria | validated | step 7 | `test_rc6_flow`, `test_rc6_review_evidence` |
 | Project memory | agent only | agent and conversations | `test_rc9_conversations` |
-| Reviews by several models | partial | step 6 | `test_orchestration`, `test_rc7_reviews` |
+| Reviews by several models: complete findings, check of quotations, joining, disagreement, independence, decisions, comparison, cost limit | partial | validated | `test_rc9_reviews`, `reviews_walk`; quality with real models unknown |
 | One page with everything that runs or waits | absent | step 7 | |
 
 ## Providers

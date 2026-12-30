@@ -590,6 +590,10 @@ class CodeView {
         try { await post(this.base(`/patches/${id}/revert`)); toast("Reverted", "ok"); await this.loadTree(); this.reloadFiles(); this.renderPanel(); } catch (e) { errorToast(e); }
       } }, "Revert"));
     }
+    actions.append(h("button", { title: "Several models look at this change without seeing each other. Nothing is sent before you confirm it.", onclick: () => {
+      sessionStorage.setItem("review.start", JSON.stringify({ project: this.pid, patch: id, title: `Patch: ${p.title}`.slice(0, 200) }));
+      location.hash = "#/reviews/new";
+    } }, "Review by several models…"));
     box.append(actions, diffView(p.diff_text));
   }
 

@@ -28,6 +28,7 @@ from .base import (
     LAST_CHECK,
     NOT_SENT,
     ChatRequest,
+    CostLimit,
     ErrorCode,
     HealthStatus,
     Provider,
@@ -923,7 +924,7 @@ class ProviderRegistry:
                             usage = ev.usage
                         elif ev.type == "done" and info is not None:
                             info["finish_reason"] = ev.finish_reason or ""
-        except Withdrawn:
+        except (Withdrawn, CostLimit):
             raise  # says nothing about the provider
         except ProviderError as exc:
             self.record_result(candidate.provider.id, False, error=exc, latency_ms=(time.monotonic() - t0) * 1000, model=req.model)

@@ -347,3 +347,11 @@ mtable.math-aligned mtd:nth-child(odd), mtable.math-align mtd:nth-child(odd) { t
 ul.doc-list { list-style: none; margin: 8px 0 0; padding: 0; } ul.doc-list > li { position: relative; padding: 8px 34px 8px 0; border-top: 1px solid var(--border); } ul.doc-list p { margin: 2px 0 0; }
 .doc-name { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; } .doc-name .link { text-align: left; padding-left: 0; } ul.doc-list .menu-box { position: absolute; top: 6px; right: 0; }
 progress { accent-color: var(--accent); }
+
+/* Reviews by several models */
+.finding-row { border-top: 1px solid var(--border); padding: 7px 0; } .finding-row > summary { cursor: pointer; overflow-wrap: anywhere; line-height: 1.65; }
+.finding-row.rejected > summary strong, .finding-row.fixed > summary strong { color: var(--muted); font-weight: 500; }
+.finding-row > .console { max-height: 14em; white-space: pre-wrap; overflow-wrap: anywhere; } .finding-row .kv dd { white-space: pre-wrap; }
+.review-edit .reviewer { padding: 6px 10px; } .check { display: block; font-weight: 400; } .check input { width: auto; }
+.check-list li { border-top: 1px solid var(--border); padding: 6px 0; overflow-wrap: anywhere; } .check-list li:first-child { border-top: 0; }
+.file-choice { max-height: 45vh; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); padding: 4px 8px; margin: 6px 0; } .file-choice .check { overflow-wrap: anywhere; padding: 2px 0; }

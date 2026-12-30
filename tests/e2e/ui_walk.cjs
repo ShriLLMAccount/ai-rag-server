@@ -165,8 +165,11 @@ const EXPECTED = [/HTTP 401 GET .*\/api\/auth\/me$/, /HTTP 404 GET .*\/git\/stat
     await page.click('#nav a[data-route=reviews]');
     await page.click('text=Start review');
     await page.fill('textarea[placeholder^="Code or text"]', 'def f(x):\n    return eval(x)\n');
-    await page.click('button:has-text("Start review")');
-    await page.waitForSelector('h3:has-text("Final report")', { timeout: 20000 });
+    await page.click('button:has-text("Check and start")');
+    await page.waitForSelector('.modal .warn-box:has-text("All reviewers are simulated")');
+    await page.click('.modal button:has-text("Start review")');
+    await page.waitForSelector('.badge.ok:has-text("completed")', { timeout: 20000 });
+    await page.waitForSelector('section[aria-label=Findings] summary:has-text("eval() runs whatever text it gets")');
   });
   await step('reviews: handoff record', async () => {
     await page.goto(BASE + '/#/reviews/tasks');

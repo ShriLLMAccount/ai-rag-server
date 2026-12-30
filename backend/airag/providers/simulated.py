@@ -6,7 +6,8 @@ deterministically from the request. It never sends data anywhere.
 
 Config keys (``config_json``):
 
-* ``mode``: ``echo`` (default) | ``lorem`` | ``review``
+* ``mode``: ``echo`` (default) | ``lorem`` | ``review``. A request of the multi-model review is answered like ``review`` in ``echo`` too:
+  with what a few fixed text rules find (``_RULES``), so that the way of a review can be seen and tested without a model
 * ``token_delay_ms``: delay between streamed tokens (default 15)
 * ``fail``: ``never`` (default) | ``always`` | ``after_tokens``
 * ``fail_after_tokens``: token count before failure in ``after_tokens`` mode
@@ -36,6 +37,25 @@ _LOREM = (
     "Lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor incididunt ut labore "
     "et dolore magna aliqua"
 ).split()
+
+
+#: (who looks for it, pattern of one line, title, severity, observed, expected, reproduction, test, remediation). Text rules, no analysis.
+_RULES: tuple[tuple[str, re.Pattern[str], str, str, str, str, str, str, str], ...] = (
+    ("security", re.compile(r"\b(?:eval|exec)\(.*\w"), "eval() runs whatever text it gets", "critical", "The text is run as a program.",
+     "Only the expected values are accepted.", "Pass __import__('os').getcwd() as the text.", "A text with a function call must raise ValueError.", "Parse the value, for example with ast.literal_eval or int."),
+    ("security", re.compile(r"shell\s*=\s*True"), "a command goes through the shell", "high", "Characters such as ; and $ in an argument are read by the shell.",
+     "Arguments reach the program unchanged.", "Use a file name that contains '; echo x'.", "A name with ';' must not start a second command.", "Pass a list of arguments, without shell=True."),
+    ("security", re.compile(r"(?i)execute\(\s*(?:f[\"']|[\"'].*[\"']\s*(?:%|\+)|.*\+\s*\w)"), "SQL is put together from text", "high", "A value becomes part of the SQL statement.",
+     "Values are passed as parameters.", "Use a value that contains a quotation mark.", "A value with a quotation mark must be stored unchanged.", "Use placeholders (?) and pass the values separately."),
+    ("code", re.compile(r"^\s*except\s*:"), "every error is caught, also the ones nobody expects", "medium", "except: also catches KeyboardInterrupt and mistakes in the code.",
+     "Only the errors that can be handled are caught.", "Raise KeyboardInterrupt inside the block.", "An unexpected error must reach the caller.", "Name the exceptions."),
+    ("code", re.compile(r"def \w+\(.*=\s*(?:\[\]|\{\})"), "a changeable default value is shared by all calls", "medium", "The same list or dictionary is used in every call.",
+     "Every call begins with an empty one.", "Call the function twice without the argument.", "The second call must not see values of the first.", "Use None as the default, and create the value inside."),
+    ("code", re.compile(r"[=!]=\s*None\b"), "comparison with None by value", "low", "== can be redefined by the other object.", "is None is used.", "", "", "Write is None or is not None."),
+    ("code", re.compile(r"\bopen\([^)]*\)\.(?:read|write)"), "a file is not closed", "low", "Nothing closes the file.", "The file is closed in every case.", "", "", "Use with open(...)."),
+    ("hostile", re.compile(r"/\s*(?:len\(|count\b|total\b|n\b)"), "division by zero if there is nothing", "medium", "With an empty input the divisor is zero.",
+     "An empty input gives a defined result.", "Call it with an empty list.", "An empty list must not raise ZeroDivisionError.", "Handle the empty case first."),
+)
 
 
 def _content_text(content: object) -> str:
@@ -81,7 +101,7 @@ class SimulatedProvider(Provider):
             h = int(hashlib.sha256(last.encode()).hexdigest(), 16)
             n = 20 + h % 40
             return " ".join(_LOREM[(h + i) % len(_LOREM)] for i in range(n)) + "."
-        if mode == "review":
+        if mode == "review" or (mode == "echo" and req.purpose == "review"):
             return self._review_response(req, last)
         citations = sorted(set(re.findall(r'^<source number="(\d{1,3})"', last, re.MULTILINE)))
         if citations:  # retrieved sources stand in front of the question
@@ -105,19 +125,37 @@ class SimulatedProvider(Provider):
         return "\n".join(lines)
 
     def _review_response(self, req: ChatRequest, last: str) -> str:
-        digest = hashlib.sha256((req.model + last).encode()).hexdigest()
-        severity = ["low", "medium", "high"][int(digest[:2], 16) % 3]
-        findings = [
-            {
-                "title": f"Simulated finding from {req.model}",
-                "severity": severity,
-                "file": "",
-                "line": None,
-                "evidence": "Simulated reviewer output; no analysis was performed.",
-                "remediation": "Replace the simulated provider with a real model to obtain findings.",
-            }
-        ]
-        return "Simulated review (no real analysis).\n\n```json\n" + json.dumps({"findings": findings}, indent=2) + "\n```"
+        """What the fixed rules find, in the form that a reviewer is asked for. Every title says that it is simulated."""
+        asked = _content_text(req.messages[0]["content"]) if req.messages else ""
+        head = "Simulated review (no real analysis, only a few fixed text rules).\n\n"
+        if '"verdicts"' in asked:
+            shown, _, material = last.partition("<<<MATERIAL")
+            there = re.sub(r"\s+", "", material)
+            verdicts = []
+            for block in re.findall(r"findings:\n(\[.*?\n\])", shown, re.S):
+                for f in json.loads(block):
+                    ok = bool(quote := re.sub(r"\s+", "", str(f.get("quote", "")))) and quote in there
+                    verdicts.append({"id": f["id"], "verdict": "confirmed" if ok else "unclear",
+                                     "reason": "Simulated: the quoted line stands in the material." if ok else "Simulated: there is no quoted line to look at."})
+            return head + "```json\n" + json.dumps({"verdicts": verdicts, "findings": []}, indent=2) + "\n```"
+        if "short report in Markdown" in asked:
+            numbers = re.findall(r'"number": "(F\d+)", "title": "([^"]*)"', last)
+            return "**Simulated summary** (no model has read the findings).\n\n" + "\n".join(f"- {n}: {t}" for n, t in numbers[:10])
+        want = "security" if "security auditor" in asked else "hostile" if "adversarial" in asked else "code"
+        findings, path = [], ""
+        for line in last.split("\n"):
+            if m := re.match(r"<<<FILE (\S+)|\+\+\+ b/(\S+)", line):
+                path = m[1] or m[2]
+            for who, rx, title, severity, observed, expected, how, test, fix in _RULES:
+                if who == want and rx.search(line) and len(findings) < 20:
+                    findings.append({"title": f"Simulated finding: {title}", "severity": severity, "file": path, "line": None, "quote": line.strip(), "observed": observed,
+                                     "expected": expected, "reproduction": how, "test": test, "remediation": fix, "confidence": "low"})
+        if not findings:
+            digest = hashlib.sha256((req.model + last).encode()).hexdigest()
+            findings.append({"title": f"Simulated finding from {req.model}", "severity": ["low", "medium", "high"][int(digest[:2], 16) % 3], "file": "", "line": None,
+                             "evidence": "Simulated reviewer output; no analysis was performed.", "confidence": "low",
+                             "remediation": "Replace the simulated provider with a real model to obtain findings."})
+        return head + "```json\n" + json.dumps({"findings": findings, "summary": "Simulated"}, indent=2) + "\n```"
 
     async def stream_chat(self, req: ChatRequest, cancel: asyncio.Event) -> AsyncIterator[StreamEvent]:
         cfg = self.cfg.config

@@ -3,6 +3,7 @@ import { del, download, get, patch, post } from "./api.js";
 import { refreshAgentBadge, refreshProjects, refreshProviders, state } from "./app.js";
 import { jobActions } from "./batch.js";
 import { fileDiffs } from "./diff.js";
+import { modelPicker } from "./models.js";
 import { allShown, completionBox, levelBadge, requirementsTable, testsToApprove } from "./requirements.js";
 import { badge, clear, confirmDialog, drawing, errorToast, fill, fmtTime, h, modal, select, toast } from "./ui.js";
 
@@ -38,30 +39,6 @@ const commandInput = (a, label) => {
 const said = (by, text) => h("div", { class: "said", "data-by": by }, text);
 async function loadConfig() { config = config || (await get("/api/agent/config")); return config; }
 
-// ---- models and limits, used by the form for a new run and when a run is continued --------------------------------------
-function modelPicker(classification, value = {}, { empty = "" } = {}) {
-  const usable = state.providers.filter((p) => p.enabled);
-  const opts = usable.map((p) => {
-    const why = !p.approved_classifications.includes(classification) ? ` (not approved for ${classification})` : "";
-    return { value: p.id, label: `${p.display_name}${p.locality === "local" ? " · local" : ""}${why}`, disabled: !!why };
-  });
-  const prov = select([{ value: "", label: empty || "— choose a model —" }, ...opts], value.provider_id || "", { "aria-label": "Provider" });
-  const model = h("select", { "aria-label": "Model" });
-  const models = () => {
-    const p = usable.find((x) => x.id === prov.value);
-    const known = ((p && p.models) || []).map((m) => m.id);
-    // The model in use stays selectable while the provider cannot be asked for its list: nothing else is chosen silently.
-    const kept = p && p.id === value.provider_id && value.model && !known.includes(value.model) ? [value.model] : [];
-    fill(model, h("option", { value: "" }, "default model"), ...known.map((id) => h("option", { value: id }, id)),
-      ...kept.map((id) => h("option", { value: id }, `${id} (in use, not in the provider's list now)`)));
-    model.value = p && p.id === value.provider_id && value.model ? value.model : "";
-    model.disabled = !p;
-  };
-  prov.addEventListener("change", models);
-  models();
-  return { el: h("div", { class: "row" }, prov, model), get: () => (prov.value ? { provider_id: prov.value, model: model.value || null } : null) };
-}
-
 function rolesEditor(classification, roles = {}) {
   const first = modelPicker(classification, roles.default);
   const more = Object.entries(config.roles).filter(([k]) => k !== "default").map(([k, r]) => {
@@ -93,6 +70,12 @@ function limitsEditor(values, usage = null) {
 
 // ---- new run ------------------------------------------------------------------------------------------------------------
 let draft = null; // what was typed into the form, until it is sent: another page or a new sign-in does not lose it
+
+/** Opens the form with some fields filled in. The user reads it, changes it and sends it, or not. */
+export function startWith(projectId, values) {
+  draft = { owner: `${state.user && state.user.username}|${projectId || ""}`, ...values };
+  location.hash = `#/agent/new/${projectId || ""}`;
+}
 
 export async function newRunForm(box, { projectId = "", onCreated, files = [] }) {
   await loadConfig();

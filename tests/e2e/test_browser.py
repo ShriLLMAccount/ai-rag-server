@@ -229,3 +229,18 @@ def test_documents_walkthrough(tmp_path: Path) -> None:
                        "prices.xlsx": made.xlsx({"Prices": [(1, {"A": "Article", "B": "Price", "C": "Since"}), (2, {"A": "Rope", "B": 12.5, "C": (45352, 1)}), (3, {"A": "Anchor", "B": 80})]})}.items():
         (files / name).write_bytes(data)
     _walk(ctx, SCRIPT.with_name("documents_walk.cjs"), tmp_path / "screenshots", FILES=str(files))
+
+
+def test_reviews_walkthrough(tmp_path: Path) -> None:
+    """Scripted providers stand for the models; what they say is fixed here."""
+    from airag.providers.base import ErrorCode, ProviderError
+    from fixtures.scripted_provider import install
+    from integration.test_rc9_reviews import APP, DIVISION, INJECTION, INVENTED, answer
+
+    ctx = build_context(make_settings(tmp_path))
+    ctx.auth.create_user("admin", TEST_PASSWORD, is_admin=True)
+    install(ctx, "ann", [answer(DIVISION, INVENTED), answer(verdicts=[{"id": "B1", "verdict": "confirmed", "reason": "name is put into the statement"}]), answer(DIVISION)])
+    install(ctx, "bob", [answer(INJECTION), answer(verdicts=[{"id": "A2", "verdict": "disputed", "reason": "there is no such line"}]), answer(INJECTION)])
+    install(ctx, "gone", [ProviderError(ErrorCode.UNAVAILABLE, "switched off", retryable=False)])
+    install(ctx, "far", [answer()], locality="cloud", approved=["public"])
+    _walk(ctx, SCRIPT.with_name("reviews_walk.cjs"), tmp_path / "screenshots", APP=APP)
