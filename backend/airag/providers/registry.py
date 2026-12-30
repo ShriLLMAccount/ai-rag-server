@@ -249,6 +249,8 @@ def not_as_stored(db: sqlite3.Connection) -> dict[str, str]:
         try:
             _check_types(_stored(r).config)
             why = moved_away(r)
+            if not why and r["enabled"] and costs.rule_of(_stored(r)) == "undecided":
+                why = f"no request is sent to it: {costs.UNDECIDED}"
         except (ValueError, TypeError, AttributeError) as exc:
             why = f"its settings cannot be used: {exc}"[:400]
         if why:

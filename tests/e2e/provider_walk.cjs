@@ -325,7 +325,9 @@ const EXPECTED = [/ApiError: no approved provider is available/, /TypeError: Fai
     await page.waitForSelector('.modal dd:has-text("no document now")');
     await page.click('.modal button:has-text("Send it")');
     await page.waitForSelector('.side-panel button:has-text("Stop sending")');
-    must((await model('/seen')).embedded === before, 'documents that have vectors already were sent again');
+    await page.waitForSelector('.side-panel p:has-text("Found before this page was brought up to date")');
+    await page.waitForTimeout(300); // time for a request that must not come
+    must((await model('/seen')).embedded === before, 'documents that have vectors already, or the last question, were sent again and nobody asked for it');
     await page.click('.side-panel button:has-text("Rebuild")');
     await page.click('.modal button:has-text("Rebuild")');
     for (let i = 0; i < 50 && (await model('/seen')).embedded < before + 13; i++) await page.waitForTimeout(100);

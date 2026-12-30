@@ -764,24 +764,25 @@ class CodeView {
     text.addEventListener("input", () => { this.typed.text = text.value; });
     q.addEventListener("input", () => { this.typed.q = q.value; });
     const results = h("div");
+    const show = this.showFound = (r, old) => { // the field of the latest drawing, also if this part was drawn again during the search
+      clear(results);
+      if (old) results.append(h("p", { class: "muted small" }, "Found before this page was brought up to date. ", h("button", { class: "link", onclick: () => doSearch() }, "Search again")));
+      else if (mode.value !== "keyword" && r.info.vector_skipped) results.append(h("p", { class: "warn-box small wrap-any" }, `Searched by keywords only: ${r.info.vector_skipped}.`));
+      if (!r.results.length) results.append(h("p", { class: "muted" }, "No results."));
+      for (const x of r.results) {
+        results.append(h("div", { class: "source" },
+          h("a", { href: "#", onclick: (e) => { e.preventDefault(); if (x.path && !x.path.startsWith("upload:")) this.openFile(x.path, x.start_line); } }, h("code", {}, x.path)),
+          h("span", { class: "muted small" }, x.start_line ? ` lines ${x.start_line}-${x.end_line}` : "", x.symbol ? ` · ${x.symbol}` : ""),
+          h("pre", { class: "snippet" }, x.text.slice(0, 600))));
+      }
+    };
     const doSearch = async () => {
       if (!q.value.trim()) { q.focus(); return; }
-      this.typed.searched = q.value;
-      try {
-        const r = await post(`/api/projects/${this.pid}/search`, { query: q.value, mode: mode.value });
-        clear(results);
-        if (mode.value !== "keyword" && r.info.vector_skipped) results.append(h("p", { class: "warn-box small wrap-any" }, `Searched by keywords only: ${r.info.vector_skipped}.`));
-        if (!r.results.length) results.append(h("p", { class: "muted" }, "No results."));
-        for (const x of r.results) {
-          results.append(h("div", { class: "source" },
-            h("a", { href: "#", onclick: (e) => { e.preventDefault(); if (x.path && !x.path.startsWith("upload:")) this.openFile(x.path, x.start_line); } }, h("code", {}, x.path)),
-            h("span", { class: "muted small" }, x.start_line ? ` lines ${x.start_line}-${x.end_line}` : "", x.symbol ? ` · ${x.symbol}` : ""),
-            h("pre", { class: "snippet" }, x.text.slice(0, 600))));
-        }
-      } catch (e) { errorToast(e); }
+      try { this.showFound(this.typed.found = await post(`/api/projects/${this.pid}/search`, { query: q.value, mode: mode.value })); } catch (e) { errorToast(e); }
     };
     q.addEventListener("keydown", (e) => { if (e.key === "Enter") doSearch(); });
-    if (q.value && q.value === this.typed.searched) doSearch(); // with the index as it is now
+    // Not asked again by itself: the question may go to an embedding model elsewhere, and nobody has sent it a second time.
+    if (this.typed.found) show(this.typed.found, true);
     // Without options that are asked for, only what is shown is brought up to date.
     const update = async (options) => { try { if (options !== null) await updateIndex(this.pid, options); this.renderPanel(); } catch (e) { errorToast(e); } };
     const again = (st.embedding || {}).outside ? " The text of the whole project is sent to the embedding model again." : "";
