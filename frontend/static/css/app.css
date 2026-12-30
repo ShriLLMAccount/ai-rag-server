@@ -103,6 +103,8 @@ input[type=file] { max-width: 100%; }
 #nav a { text-decoration: none; color: var(--text); padding: 5px 10px; border-radius: var(--radius); }
 #nav a.active { background: var(--panel-2); font-weight: 600; }
 .indicator { display: inline-flex; gap: 4px; }
+#account > summary { cursor: pointer; list-style: none; color: var(--muted); padding: 5px 8px; border-radius: var(--radius); white-space: nowrap; } #account > summary::after { content: " ▾"; } #account > summary::-webkit-details-marker { display: none; }
+#account[open] > summary, #account > summary:hover { background: var(--panel-2); } #account .menu { min-width: 170px; }
 .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; background: var(--muted); }
 .dot.up { background: var(--ok); } .dot.down { background: var(--error); } .dot.wait { background: var(--warn); } .dot.reachable { background: none; border: 2px solid var(--ok); }
 #view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -287,7 +289,8 @@ textarea.editor::selection { background: color-mix(in srgb, var(--accent) 35%, t
   .chat-header select { max-width: none; width: 100%; } .chat-header .row.wrap > button { justify-self: start; }
   .code-layout { grid-template-columns: minmax(0, 1fr); } .explorer { max-height: 30vh; } .code-layout > .explorer, .code-layout > .explorer.sized:not(.collapsed), .code-layout > .explorer.collapsed { width: auto; }
   .code-area { display: block; overflow: auto; } .code-layout { display: block; } .editor-bar { flex-wrap: wrap; } .editor-wrap .editor-grid { height: 50vh; flex: none; } .code-layout > .side-panel { max-height: none; min-height: 70vh; }
-  #topbar, #nav { flex-wrap: wrap; }
+  /* Two rows: who and where at the top, the parts of the application below, to be moved sideways. */
+  #topbar { flex-wrap: wrap; gap: 4px 10px; padding: 6px 10px 0; } #nav { order: 1; flex: 1 0 100%; overflow-x: auto; scrollbar-width: none; } #nav a { white-space: nowrap; }
   #toasts { top: 8px; bottom: auto; right: 14px; }
 }
 
@@ -363,3 +366,12 @@ progress { accent-color: var(--accent); }
 .spec-bar { display: flex; height: 8px; border-radius: 4px; background: var(--panel-2); overflow: hidden; margin: 6px 0; } .spec-bar > i { display: block; height: 100%; }
 .spec-bar .shown { background: var(--ok); } .spec-bar .done { background: color-mix(in srgb, var(--ok) 50%, var(--panel-2)); } .spec-bar .applied { background: var(--warn); } .spec-bar .skipped { background: var(--muted); }
 .milestone > summary { cursor: pointer; overflow-wrap: anywhere; } .milestone.skipped > summary strong { color: var(--muted); }
+
+/* Evaluation: a share is a number first, the bar beside it only helps the eye */
+.form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0 14px; }
+.notice { border-left: 3px solid var(--info); background: var(--panel); padding: 6px 10px; margin: 8px 0; overflow-wrap: anywhere; } .notice.warn { border-color: var(--warn); color: inherit; }
+.nowrap { white-space: nowrap; } .pre-wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+.evaluation .meter { width: 110px; margin: 4px 0; } .evaluation .row > .meter { flex: none; } .evaluation .empty { height: auto; } .evaluation th[scope=row] { font-weight: 500; }
+.evaluation .table-wrap { margin: 8px 0; } .evaluation details > summary { cursor: pointer; padding: 3px 0; } .eval-item > div { margin: 8px 0 4px; }
+.eval-item pre.code { max-height: 340px; overflow: auto; background: var(--code-bg); padding: 8px; }
+.evaluation .task label.inline { margin: 0; } a.button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }

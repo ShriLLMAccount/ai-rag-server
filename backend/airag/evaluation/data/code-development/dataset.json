@@ -1,0 +1,77 @@
+{
+ "format": "airag-dataset/1",
+ "id": "code-development",
+ "version": 1,
+ "title": "Small programming tasks",
+ "description": "Four functions with hidden tests. The model sees the task and the file, not the tests.",
+ "kind": "coding",
+ "split": "development",
+ "seen": "",
+ "license": "Apache-2.0 as the rest of this repository; everything in it is invented",
+ "tasks": [
+  {
+   "id": "cod-01",
+   "title": "Percentage instead of subtraction",
+   "category": "bug",
+   "difficulty": "easy",
+   "task": "`discounted(price, percent)` has to return the price after a discount in percent. A percentage below 0 or above 100 raises `ValueError`. Correct the file.",
+   "files": {
+    "prices.py": "def discounted(price, percent):\n    \"\"\"Price after a discount in percent.\"\"\"\n    return price - percent\n"
+   },
+   "answer_file": "prices.py",
+   "tests": {
+    "test_check.py": "import pytest\n\nfrom prices import discounted\n\n\ndef test_ten_percent():\n    assert discounted(200, 10) == pytest.approx(180)\n\n\ndef test_limits():\n    assert discounted(50, 0) == pytest.approx(50)\n    assert discounted(50, 100) == pytest.approx(0)\n\n\n@pytest.mark.parametrize(\"percent\", [-1, 101])\ndef test_outside(percent):\n    with pytest.raises(ValueError):\n        discounted(50, percent)\n"
+   },
+   "command": "python -m pytest -q -p no:cacheprovider test_check.py",
+   "reference": "def discounted(price, percent):\n    \"\"\"Price after a discount in percent.\"\"\"\n    if not 0 <= percent <= 100:\n        raise ValueError(\"percent must be between 0 and 100\")\n    return price - price * percent / 100\n"
+  },
+  {
+   "id": "cod-02",
+   "title": "Longest common beginning",
+   "category": "function",
+   "difficulty": "easy",
+   "task": "Write `common_prefix(words)`: the longest text with which every word of the list begins. An empty list gives an empty text.",
+   "files": {
+    "prefix.py": "def common_prefix(words):\n    raise NotImplementedError\n"
+   },
+   "answer_file": "prefix.py",
+   "tests": {
+    "test_check.py": "from prefix import common_prefix\n\n\ndef test_usual():\n    assert common_prefix([\"harbour\", \"harness\", \"hard\"]) == \"har\"\n\n\ndef test_edges():\n    assert common_prefix([]) == \"\"\n    assert common_prefix([\"one\"]) == \"one\"\n    assert common_prefix([\"a\", \"\"]) == \"\"\n    assert common_prefix([\"ab\", \"cd\"]) == \"\"\n    assert common_prefix([\"ab\", \"ab\"]) == \"ab\"\n"
+   },
+   "command": "python -m pytest -q -p no:cacheprovider test_check.py",
+   "reference": "def common_prefix(words):\n    if not words:\n        return \"\"\n    first, last = min(words), max(words)\n    n = 0\n    while n < len(first) and n < len(last) and first[n] == last[n]:\n        n += 1\n    return first[:n]\n"
+  },
+  {
+   "id": "cod-03",
+   "title": "Merging periods",
+   "category": "function",
+   "difficulty": "medium",
+   "task": "Write `merge(periods)`: `periods` is a list of pairs `(start, end)` in any order. Return a new list, sorted by start, in which periods that overlap or touch are joined. The list that was given must not be changed.",
+   "files": {
+    "periods.py": "def merge(periods):\n    raise NotImplementedError\n"
+   },
+   "answer_file": "periods.py",
+   "tests": {
+    "test_check.py": "from periods import merge\n\n\ndef test_overlap_and_touch():\n    assert [tuple(p) for p in merge([(5, 8), (1, 3), (2, 4), (8, 9)])] == [(1, 4), (5, 9)]\n\n\ndef test_inside():\n    assert [tuple(p) for p in merge([(1, 10), (2, 3), (4, 5)])] == [(1, 10)]\n\n\ndef test_empty_and_untouched():\n    given = [(3, 4), (1, 2)]\n    assert merge([]) == []\n    merge(given)\n    assert given == [(3, 4), (1, 2)]\n"
+   },
+   "command": "python -m pytest -q -p no:cacheprovider test_check.py",
+   "reference": "def merge(periods):\n    out = []\n    for start, end in sorted(periods):\n        if out and start <= out[-1][1]:\n            out[-1] = (out[-1][0], max(out[-1][1], end))\n        else:\n            out.append((start, end))\n    return out\n"
+  },
+  {
+   "id": "cod-04",
+   "title": "The last page is missing",
+   "category": "bug",
+   "difficulty": "medium",
+   "task": "`pages(items, size)` divides a list into pages. The last page is missing when it is not full. A size below 1 has to raise `ValueError`. Correct the file and keep the name of the function.",
+   "files": {
+    "paging.py": "def pages(items, size):\n    \"\"\"Divide ``items`` into lists of ``size``.\"\"\"\n    out = []\n    for i in range(len(items) // size):\n        out.append(items[i * size:(i + 1) * size])\n    return out\n"
+   },
+   "answer_file": "paging.py",
+   "tests": {
+    "test_check.py": "import pytest\n\nfrom paging import pages\n\n\ndef test_last_page():\n    assert pages([1, 2, 3, 4, 5], 2) == [[1, 2], [3, 4], [5]]\n\n\ndef test_exact_and_empty():\n    assert pages([1, 2, 3, 4], 2) == [[1, 2], [3, 4]]\n    assert pages([], 3) == []\n\n\n@pytest.mark.parametrize(\"size\", [0, -2])\ndef test_size(size):\n    with pytest.raises(ValueError):\n        pages([1], size)\n"
+   },
+   "command": "python -m pytest -q -p no:cacheprovider test_check.py",
+   "reference": "def pages(items, size):\n    \"\"\"Divide ``items`` into lists of ``size``.\"\"\"\n    if size < 1:\n        raise ValueError(\"size must be at least 1\")\n    return [items[i:i + size] for i in range(0, len(items), size)]\n"
+  }
+ ]
+}

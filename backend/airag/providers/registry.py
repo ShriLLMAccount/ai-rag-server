@@ -744,7 +744,7 @@ class ProviderRegistry:
                     a.embeddings_open_until = time.time() + self.circuit_cooldown_s
 
     def _use(self, provider_id: str, *, requests: int = 0, errors: int = 0, prompt: int = 0, completion: int = 0, ms: int = 0) -> None:
-        day = datetime.now(UTC).strftime("%Y-%m-%d")
+        day = datetime.fromtimestamp(now(), UTC).strftime("%Y-%m-%d")
         try:
             self.db.execute(
                 "INSERT INTO provider_usage(provider_id, day, requests, errors, prompt_tokens, completion_tokens,"
@@ -773,7 +773,7 @@ class ProviderRegistry:
                 "capability_report": capability_report(p, model, tested) if p else None}
 
     def usage_today(self, provider_id: str) -> dict[str, Any]:
-        day = datetime.now(UTC).strftime("%Y-%m-%d")
+        day = datetime.fromtimestamp(now(), UTC).strftime("%Y-%m-%d")
         r = self.db.one("SELECT * FROM provider_usage WHERE provider_id = ? AND day = ?", (provider_id, day))
         return dict(r) if r else {"requests": 0, "errors": 0, "prompt_tokens": 0, "completion_tokens": 0}
 

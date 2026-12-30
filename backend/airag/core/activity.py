@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 
 KINDS = {
     "answer": "Answer in a conversation", "agent": "Run of the coding agent", "review": "Review by several models", "index": "Index of a project",
-    "command": "Command in the sandbox", "patch": "Proposed change", "notebook": "Request for a notebook", "backup": "Backup",
+    "command": "Command in the sandbox", "patch": "Proposed change", "notebook": "Request for a notebook", "backup": "Backup", "evaluation": "Evaluation",
 }
 GROUPS = ("waiting", "active", "stopped", "finished")
 _REVIEW = {"pending": "active", "running": "active", "paused": "stopped", "budget_exhausted": "stopped"}
@@ -107,7 +107,7 @@ def _indexes(ctx: AppContext, uid: str) -> list[dict[str, Any]]:
 def _commands(ctx: AppContext, uid: str, limit: int) -> list[dict[str, Any]]:
     out = []
     # Commands and changes of the agent belong to its run and are decided there.
-    for r in ctx.db.query("SELECT x.* FROM executions x JOIN projects p ON p.id=x.project_id WHERE p.owner_id=? AND x.origin<>'agent' ORDER BY x.created_at DESC LIMIT ?", (uid, limit)):
+    for r in ctx.db.query("SELECT x.* FROM executions x JOIN projects p ON p.id=x.project_id WHERE p.owner_id=? AND x.origin NOT IN ('agent','evaluation') ORDER BY x.created_at DESC LIMIT ?", (uid, limit)):
         group = _COMMAND.get(r["status"], "finished")
         url = f"/api/projects/{r['project_id']}/executions/{r['id']}"
         out.append(_entry("command", r["id"], str(loads(r["command_json"], {}).get("display", ""))[:200], group, r["status"], "#/code", project_id=r["project_id"],
@@ -137,6 +137,19 @@ def _notebooks(ctx: AppContext, uid: str, limit: int) -> list[dict[str, Any]]:
     return out
 
 
+def _evaluations(ctx: AppContext, uid: str, limit: int) -> list[dict[str, Any]]:
+    out, groups = [], {"queued": "active", "running": "active", "waiting": "waiting", "paused": "stopped"}
+    for r in ctx.evaluations.list(uid, limit=limit):
+        url, group = f"/api/evaluations/{r['id']}", groups.get(r["status"], "finished")
+        actions = [_action("Go on", f"{url}/resume", body={"repeat_uncertain": False})] if group == "stopped" else []
+        if group in ("active", "stopped"):
+            actions.append(_action("Cancel", f"{url}/cancel", ask="Stop this evaluation? The answers that arrived are kept.", danger=True))
+        out.append(_entry("evaluation", r["id"], r["title"], group, r["status"], f"#/evaluation/{r['id']}", detail=r["reason"], started_at=r["started_at"] or r["created_at"],
+                          updated_at=r["finished_at"] or r["started_at"] or r["created_at"], finished_at=r["finished_at"], actions=actions,
+                          progress={**r["progress"], "unit": "situations" if r["kind"] == "app" else "answers"}, kept="Every answer that arrived is stored and is not asked for again."))
+    return out
+
+
 def _operations(ctx: AppContext) -> list[dict[str, Any]]:
     running, last = ctx.operations.present()
     out = []
@@ -154,7 +167,7 @@ def entries(ctx: AppContext, user: Any, *, project_id: str | None = None, kind: 
     parts = {
         "answer": lambda: _answers(ctx, uid, limit), "agent": lambda: _agent(ctx, uid, limit), "review": lambda: _reviews(ctx, uid, limit), "index": lambda: _indexes(ctx, uid),
         "command": lambda: _commands(ctx, uid, limit), "patch": lambda: _patches(ctx, uid), "notebook": lambda: _notebooks(ctx, uid, limit),
-        "backup": lambda: _operations(ctx) if user.is_admin else [],
+        "backup": lambda: _operations(ctx) if user.is_admin else [], "evaluation": lambda: _evaluations(ctx, uid, limit) if user.is_admin else [],
     }
     found = [e for k, read in parts.items() if kind in (None, k) for e in read() if project_id is None or e["project_id"] == project_id]
     names = {r["id"]: r["name"] for r in ctx.db.query("SELECT id, name FROM projects WHERE owner_id=?", (uid,))}
@@ -170,6 +183,7 @@ def waiting(ctx: AppContext, uid: str) -> dict[str, int]:
     count = lambda sql, *args: int(ctx.db.scalar(sql, (uid, *args)) or 0)  # noqa: E731
     agent = ctx.agent.waiting(uid)
     return {"agent": agent, "all": agent
-            + count("SELECT COUNT(*) FROM executions x JOIN projects p ON p.id=x.project_id WHERE p.owner_id=? AND x.status='pending_approval' AND x.origin<>'agent'")
+            + count("SELECT COUNT(*) FROM executions x JOIN projects p ON p.id=x.project_id WHERE p.owner_id=? AND x.status='pending_approval' AND x.origin NOT IN ('agent','evaluation')")
             + count("SELECT COUNT(*) FROM patches t JOIN projects p ON p.id=t.project_id WHERE p.owner_id=? AND t.status='proposed' AND t.origin<>'agent'")
+            + count("SELECT COUNT(*) FROM evaluations WHERE owner_id=? AND status='waiting'")
             + count("SELECT COUNT(*) FROM batch_jobs WHERE owner_id=? AND status='exported' AND expires_at>?", now())}

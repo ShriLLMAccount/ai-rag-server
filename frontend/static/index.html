@@ -20,15 +20,20 @@
       <a href="#/agent" data-route="agent">Agent <span id="agent-waiting" class="badge warn" hidden></span></a>
       <a href="#/reviews" data-route="reviews">Reviews</a>
       <a href="#/tasks" data-route="tasks">Tasks <span id="tasks-waiting" class="badge warn" hidden></span></a>
+      <a href="#/evaluation" data-route="evaluation" data-admin-only hidden>Evaluation</a>
       <a href="#/admin" data-route="admin" data-admin-only hidden>Admin</a>
     </nav>
     <span class="spacer"></span>
     <a id="offline" class="badge warn" href="#/admin/costs" hidden>Offline mode</a>
     <span id="provider-indicator" class="indicator" title="Provider availability"></span>
-    <span id="whoami" class="muted"></span>
-    <button id="btn-theme" class="link" title="Light, dark, or as the system">Theme</button>
-    <button id="btn-password" class="link">Password</button>
-    <button id="btn-logout" class="link">Sign out</button>
+    <details id="account" class="menu-box">
+      <summary id="whoami" title="Your account"></summary>
+      <div class="menu right">
+        <button id="btn-theme" title="Light, dark, or as the system">Theme</button>
+        <button id="btn-password">Change password</button>
+        <button id="btn-logout">Sign out</button>
+      </div>
+    </details>
   </header>
   <main id="view" aria-live="polite"></main>
   <div id="toasts" role="status" aria-live="polite"></div>

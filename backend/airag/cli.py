@@ -635,6 +635,10 @@ def build_parser() -> argparse.ArgumentParser:
                                                                 " provider, if that is not on this computer")
     rp.set_defaults(func=cmd_reindex)
 
+    from .evaluation import command
+
+    command.add(sub, _ctx)
+
     sbp = sub.add_parser("sandbox-broker", help="run the sandbox execution broker (needs Docker access)")
     sbp.add_argument("--host", default=os.environ.get("AIRAG_BROKER_HOST", "0.0.0.0"))  # noqa: S104
     sbp.add_argument("--port", type=int, default=int(os.environ.get("AIRAG_BROKER_PORT", "8090")))

@@ -195,6 +195,8 @@ class ChatService:
         self._attachment_texts = _TextCache()
         self._later = Later()
         self.conversations = Conversations(db)
+        self.purpose, self.ref = "chat", ""  # an evaluation has a chat service of its own, and what it costs is added up for it
+        self.max_cost_usd: float | None = None
         self.notes: Briefing | None = None  # reads the project memory; set when the application is put together
         self.workspace: WorkspaceService | None = None  # the same
 
@@ -730,7 +732,8 @@ class ChatService:
                         " WHERE id = ?", (cand.provider.id, cand.model, dumps(_stored(prompt.citations)), dumps(turn.routing),
                                           gen.message_id))
         req = ChatRequest(messages=prompt.messages, model=cand.model, params=turn.params,
-                          classification=turn.classification, request_id=gen.message_id, ref=f"chat:{turn.conv['id']}")
+                          classification=turn.classification, request_id=gen.message_id, ref=self.ref or f"chat:{turn.conv['id']}",
+                          purpose=self.purpose, max_cost_usd=self.max_cost_usd)
         if draft.hidden and cand.provider.accepts_schema(cand.model):
             req.response_schema = STRICT_SCHEMA
         last_flush = time.monotonic()

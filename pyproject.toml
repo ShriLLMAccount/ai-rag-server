@@ -41,7 +41,7 @@ airag = "airag.cli:main"
 where = ["backend"]
 
 [tool.setuptools.package-data]
-airag = ["db/migrations/*.sql", "static/**/*", "sample/*.json", "sample/project/**/*"]
+airag = ["db/migrations/*.sql", "static/**/*", "sample/*.json", "sample/project/**/*", "evaluation/data/**/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -89,7 +89,7 @@
 | Keywords, meaning, both; consent before text leaves; no mixing of models | validated | unchanged | `test_rc8_embeddings`, `test_rc3_embedding_consistency` |
 | Reranking | absent | step 11 | |
 | Web research | absent (design only) | step 10 | |
-| Evaluation | partial: scripts, no interface | step 8 | |
+| Evaluation | partial: scripts, no interface | implemented and validated with scripted providers: 27 deterministic situations, six data sets, quality runs with preview, approval, stop and go on, comparison, export, page and command line | `test_rc9_evaluation.py`, `evaluation_walk.cjs`; real models: see [EVALUATION_RESULTS.md](EVALUATION_RESULTS.md) |
 
 ## Operation
 

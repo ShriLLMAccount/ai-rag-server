@@ -61,6 +61,7 @@ class AppContext:
     orchestrator: Any = None
     agent: Any = None
     operations: Any = None
+    evaluations: Any = None
     started_at: float = field(default_factory=time.time)
     _housekeeper: asyncio.Task[None] | None = None
 
@@ -86,6 +87,8 @@ class AppContext:
             self.orchestrator.recover_on_startup()
         if self.agent is not None:
             self.agent.recover_on_startup()      # after patches and executions: it reads what became of them
+        if self.evaluations is not None:
+            self.evaluations.recover_on_startup()
         restored.hold(self.db)  # after a restore nothing continues without a person
         if background:
             self.broker.start_reaper()
@@ -137,6 +140,8 @@ class AppContext:
             await self.agent.aclose()
         if self.orchestrator is not None:
             await self.orchestrator.aclose()
+        if self.evaluations is not None:
+            await self.evaluations.aclose()
         if self.executions is not None:
             await self.executions.aclose()
         await self.broker.aclose()
@@ -198,6 +203,9 @@ def _wire_optional(ctx: AppContext) -> None:
     from ..ops.overview import Operations
 
     ctx.operations = Operations(ctx)
+    from ..evaluation.service import Evaluations
+
+    ctx.evaluations = Evaluations(ctx)
     from ..agent.service import AgentService
     from ..gitops.service import GitService
     from ..orchestration.runner import Orchestrator

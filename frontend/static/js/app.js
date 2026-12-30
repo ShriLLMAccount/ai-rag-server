@@ -9,6 +9,7 @@ const routes = {
   agent: () => import("./agent.js"),
   reviews: () => import("./reviews.js"),
   tasks: () => import("./tasks.js"),
+  evaluation: () => import("./evaluation.js"),
   admin: () => import("./admin.js"),
 };
 
@@ -136,7 +137,10 @@ async function route() {
   const mine = ++navigation;
   const name = (location.hash.replace(/^#\/?/, "").split("/")[0]) || "chat";
   const loader = routes[name] || routes.chat;
-  for (const a of document.querySelectorAll("#nav a")) a.classList.toggle("active", a.dataset.route === name);
+  for (const a of document.querySelectorAll("#nav a")) {
+    a.classList.toggle("active", a.dataset.route === name);
+    if (a.dataset.route === name) { a.setAttribute("aria-current", "page"); a.scrollIntoView({ block: "nearest", inline: "nearest" }); } else a.removeAttribute("aria-current");
+  }
   if (currentView && currentRoute === name && currentView.onRoute) {
     try { if (await currentView.onRoute(location.hash)) return; } catch (e) { errorToast(e); return; }
     if (mine !== navigation) return;
@@ -200,13 +204,17 @@ function init() {
     try { await enter(); } finally { reentering = false; }
   });
   document.getElementById("btn-logout").addEventListener("click", async () => {
+    account.open = false;
     try { await post("/api/auth/logout"); } catch { /* ignore */ }
     state.user = null; state.providers = [];
     for (const k of Object.keys(sessionStorage)) if (/^(draft|unsaved):/.test(k)) sessionStorage.removeItem(k); // what was typed belongs to this user
     location.hash = "";
     enter();
   });
-  document.getElementById("btn-password").addEventListener("click", changePassword);
+  document.getElementById("btn-password").addEventListener("click", () => { account.open = false; changePassword(); });
+  const account = document.getElementById("account");
+  document.addEventListener("pointerdown", (e) => { if (!account.contains(e.target)) account.open = false; }, true);
+  account.addEventListener("keydown", (e) => { if (e.key === "Escape" && account.open) { account.open = false; account.firstElementChild.focus(); } });
   themeButton();
   setInterval(() => { if (state.user) { refreshProviders(); refreshConnections(); } }, 60_000);
   setInterval(() => { if (state.user && !document.hidden) refreshAgentBadge(); }, 20_000);

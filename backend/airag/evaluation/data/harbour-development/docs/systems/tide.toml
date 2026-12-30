@@ -1,0 +1,9 @@
+[service]
+interval_minutes = 5
+keep_days = 400
+port = 7070
+
+[alarm]
+low_water_cm = 180
+high_water_cm = 620
+receiver = "harbour-office"

@@ -85,3 +85,13 @@ tests that need it are marked. This one is marked now too. It runs in the Python
 * **Defect of RC8 that was found and corrected:** in a project that is tested with pytest, approved tests with `import pytest` broke the restriction "do not add dependencies". The program with which the approved command runs the tests
   is no new dependency.
 * See [SPECIFICATIONS_AND_TASKS.md](SPECIFICATIONS_AND_TASKS.md).
+* Suite of step 7 (`f14164b`, development container, Python 3.13): 3,282 passed, 16 skipped, 2 expected failures.
+
+## 2026-12-30 — step 8: evaluation
+
+* `backend/airag/evaluation/`: scripted stand-ins (moved from the tests into the package), 27 deterministic situations with a controlled clock, six data sets, grading (moved unchanged from the script of RC4 to RC6), numbers, comparison, and the
+  service with preview, approval, stopping, going on, restart, human judgement and export. Migration 15. Page **Evaluation**, `airag eval`.
+* Quality runs use the real chat with an index of their own and the providers of the installation, so that approvals, offline mode, prices and limits hold without a second implementation.
+* The clock of the daily limits is the same one as everywhere now (`db.now`), so that a test can move it.
+* The bar at the top was too wide at 1024 pixels with one more entry: theme, password and signing out are in a menu now, and on a phone the navigation is one row that moves sideways.
+* See [EVALUATION_FRAMEWORK.md](EVALUATION_FRAMEWORK.md).

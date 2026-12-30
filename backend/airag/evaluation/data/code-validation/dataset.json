@@ -1,0 +1,77 @@
+{
+ "format": "airag-dataset/1",
+ "id": "code-validation",
+ "version": 1,
+ "title": "Small programming tasks, second set",
+ "description": "Four more tasks with hidden tests, for decisions between settings or models.",
+ "kind": "coding",
+ "split": "validation",
+ "seen": "",
+ "license": "Apache-2.0 as the rest of this repository; everything in it is invented",
+ "tasks": [
+  {
+   "id": "cov-01",
+   "title": "Durations as text",
+   "category": "function",
+   "difficulty": "medium",
+   "task": "Write `duration(text)`: it returns the number of seconds of texts such as `1h30m`, `45s`, `2h`, `1h0m5s`. The units h, m and s appear at most once each and in this order. Everything else, also an empty text, raises `ValueError`.",
+   "files": {
+    "duration.py": "def duration(text):\n    raise NotImplementedError\n"
+   },
+   "answer_file": "duration.py",
+   "tests": {
+    "test_check.py": "import pytest\n\nfrom duration import duration\n\n\n@pytest.mark.parametrize((\"text\", \"seconds\"), [(\"1h30m\", 5400), (\"45s\", 45), (\"2h\", 7200), (\"1h0m5s\", 3605), (\"90m\", 5400)])\ndef test_right(text, seconds):\n    assert duration(text) == seconds\n\n\n@pytest.mark.parametrize(\"text\", [\"\", \"5\", \"h\", \"5m1h\", \"1h1h\", \"1h 5m\", \"-5s\", \"5x\"])\ndef test_wrong(text):\n    with pytest.raises(ValueError):\n        duration(text)\n"
+   },
+   "command": "python -m pytest -q -p no:cacheprovider test_check.py",
+   "reference": "import re\n\n\ndef duration(text):\n    m = re.fullmatch(r\"(?:(\\d+)h)?(?:(\\d+)m)?(?:(\\d+)s)?\", text)\n    if not text or not m:\n        raise ValueError(f\"not a duration: {text!r}\")\n    h, mi, s = (int(x or 0) for x in m.groups())\n    return h * 3600 + mi * 60 + s\n"
+  },
+  {
+   "id": "cov-02",
+   "title": "An account that may not go below its limit",
+   "category": "bug",
+   "difficulty": "medium",
+   "task": "`Account.withdraw` has to refuse an amount that would bring the balance below `-limit`, and an amount of zero or less, with `ValueError`. The balance must then be unchanged. `transfer` moves an amount to another account, or changes neither of them. Correct the file.",
+   "files": {
+    "account.py": "class Account:\n    def __init__(self, balance=0, limit=0):\n        self.balance = balance\n        self.limit = limit\n\n    def withdraw(self, amount):\n        self.balance -= amount\n        if self.balance < self.limit:\n            raise ValueError(\"not enough\")\n\n    def transfer(self, other, amount):\n        other.balance += amount\n        self.withdraw(amount)\n"
+   },
+   "answer_file": "account.py",
+   "tests": {
+    "test_check.py": "import pytest\n\nfrom account import Account\n\n\ndef test_limit():\n    a = Account(100, 50)\n    a.withdraw(150)\n    assert a.balance == -50\n\n\ndef test_refused_changes_nothing():\n    a, b = Account(10), Account(5)\n    for amount in (11, 0, -3):\n        with pytest.raises(ValueError):\n            a.withdraw(amount)\n        with pytest.raises(ValueError):\n            a.transfer(b, amount)\n    assert (a.balance, b.balance) == (10, 5)\n\n\ndef test_transfer():\n    a, b = Account(10), Account(5)\n    a.transfer(b, 4)\n    assert (a.balance, b.balance) == (6, 9)\n"
+   },
+   "command": "python -m pytest -q -p no:cacheprovider test_check.py",
+   "reference": "class Account:\n    def __init__(self, balance=0, limit=0):\n        self.balance = balance\n        self.limit = limit\n\n    def withdraw(self, amount):\n        if amount <= 0:\n            raise ValueError(\"the amount must be positive\")\n        if self.balance - amount < -self.limit:\n            raise ValueError(\"not enough\")\n        self.balance -= amount\n\n    def transfer(self, other, amount):\n        self.withdraw(amount)\n        other.balance += amount\n"
+  },
+  {
+   "id": "cov-03",
+   "title": "Words that appear most often",
+   "category": "function",
+   "difficulty": "easy",
+   "task": "Write `top(text, n)`: the `n` words that appear most often, as a list of pairs `(word, count)`. Upper and lower case count as the same, the words are returned in lower case. A word is a run of letters. With the same count the alphabet decides.",
+   "files": {
+    "words.py": "def top(text, n):\n    raise NotImplementedError\n"
+   },
+   "answer_file": "words.py",
+   "tests": {
+    "test_check.py": "from words import top\n\n\ndef test_usual():\n    assert [tuple(x) for x in top(\"The cat and the dog. The end, and THE dog!\", 3)] == [(\"the\", 4), (\"and\", 2), (\"dog\", 2)]\n\n\ndef test_edges():\n    assert top(\"\", 3) == []\n    assert [tuple(x) for x in top(\"b a\", 5)] == [(\"a\", 1), (\"b\", 1)]\n    assert top(\"a\", 0) == []\n"
+   },
+   "command": "python -m pytest -q -p no:cacheprovider test_check.py",
+   "reference": "import re\nfrom collections import Counter\n\n\ndef top(text, n):\n    counts = Counter(re.findall(r\"[^\\W\\d_]+\", text.lower()))\n    return sorted(counts.items(), key=lambda x: (-x[1], x[0]))[:n]\n"
+  },
+  {
+   "id": "cov-04",
+   "title": "A cache that forgets the oldest",
+   "category": "function",
+   "difficulty": "hard",
+   "task": "Write the class `Cache(size)` with `get(key, default=None)` and `put(key, value)`. When more than `size` entries are in it, the one that was not used for the longest time is removed. Reading and writing both count as use. `len(cache)` gives the number of entries.",
+   "files": {
+    "cache.py": "class Cache:\n    def __init__(self, size):\n        raise NotImplementedError\n"
+   },
+   "answer_file": "cache.py",
+   "tests": {
+    "test_check.py": "from cache import Cache\n\n\ndef test_oldest_goes():\n    c = Cache(2)\n    c.put(\"a\", 1)\n    c.put(\"b\", 2)\n    assert c.get(\"a\") == 1\n    c.put(\"c\", 3)\n    assert (c.get(\"a\"), c.get(\"b\"), c.get(\"c\"), len(c)) == (1, None, 3, 2)\n\n\ndef test_writing_again_counts_as_use():\n    c = Cache(2)\n    c.put(\"a\", 1)\n    c.put(\"b\", 2)\n    c.put(\"a\", 10)\n    c.put(\"c\", 3)\n    assert (c.get(\"a\"), c.get(\"b\", \"gone\"), len(c)) == (10, \"gone\", 2)\n\n\ndef test_none_is_a_value():\n    c = Cache(1)\n    c.put(\"a\", None)\n    assert c.get(\"a\", \"x\") is None\n"
+   },
+   "command": "python -m pytest -q -p no:cacheprovider test_check.py",
+   "reference": "from collections import OrderedDict\n\n\nclass Cache:\n    def __init__(self, size):\n        self.size = size\n        self.items = OrderedDict()\n\n    def get(self, key, default=None):\n        if key not in self.items:\n            return default\n        self.items.move_to_end(key)\n        return self.items[key]\n\n    def put(self, key, value):\n        self.items[key] = value\n        self.items.move_to_end(key)\n        while len(self.items) > self.size:\n            self.items.popitem(last=False)\n\n    def __len__(self):\n        return len(self.items)\n"
+  }
+ ]
+}

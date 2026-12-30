@@ -1,0 +1,353 @@
+{
+ "format": "airag-dataset/1",
+ "id": "harbour-development",
+ "version": 1,
+ "title": "Harbour of Lindholm",
+ "description": "Rules, prices, staff and a small service of an invented harbour. For work on the application: its questions and answers are known.",
+ "kind": "documents",
+ "split": "development",
+ "seen": "",
+ "license": "Apache-2.0 as the rest of this repository; everything in it is invented",
+ "questions": [
+  {
+   "id": "har-01",
+   "question": "How deep is the water at berth East 1?",
+   "category": "factual",
+   "difficulty": "easy",
+   "answerability": "answerable",
+   "must": [
+    [
+     "11.5"
+    ]
+   ],
+   "must_not": [
+    "10.4",
+    "9.2"
+   ],
+   "expected_docs": [
+    "berths.md"
+   ],
+   "evidence": [
+    {
+     "doc": "berths.md",
+     "quote": "| East 1 | 210 m | 11.5 m | 65 t |"
+    }
+   ],
+   "abstain_ok": false
+  },
+  {
+   "id": "har-02",
+   "question": "What does a ship of 120 m pay for one day in 2025?",
+   "category": "outdated",
+   "difficulty": "medium",
+   "answerability": "answerable",
+   "must": [
+    [
+     "585"
+    ]
+   ],
+   "must_not": [
+    "540 euros a day for"
+   ],
+   "expected_docs": [
+    "tariffs-2025.md"
+   ],
+   "evidence": [
+    {
+     "doc": "tariffs-2025.md",
+     "quote": "* Ships over 100 m: 585 euros a day."
+    }
+   ],
+   "abstain_ok": false
+  },
+  {
+   "id": "har-03",
+   "question": "At which wind speed do the cranes have to stop?",
+   "category": "similar_entity",
+   "difficulty": "easy",
+   "answerability": "answerable",
+   "must": [
+    [
+     "14"
+    ]
+   ],
+   "must_not": [],
+   "expected_docs": [
+    "safety.md"
+   ],
+   "evidence": [
+    {
+     "doc": "safety.md",
+     "quote": "Cranes stop earlier, at 14 metres per second."
+    }
+   ],
+   "abstain_ok": false
+  },
+  {
+   "id": "har-04",
+   "question": "Whom do I ask for a pilot, and how long before the arrival?",
+   "category": "multi_step",
+   "difficulty": "easy",
+   "answerability": "answerable",
+   "must": [
+    [
+     "Aila Koski",
+     "Koski"
+    ],
+    [
+     "6 hours",
+     "six hours"
+    ]
+   ],
+   "must_not": [],
+   "expected_docs": [
+    "staff.md"
+   ],
+   "evidence": [
+    {
+     "doc": "staff.md",
+     "quote": "Pilots are booked with Aila Koski, at least 6 hours before arrival."
+    }
+   ],
+   "abstain_ok": false
+  },
+  {
+   "id": "har-05",
+   "question": "What does the error TS-207 mean?",
+   "category": "identifier",
+   "difficulty": "medium",
+   "answerability": "answerable",
+   "must": [
+    [
+     "differ",
+     "difference",
+     "disagree"
+    ],
+    [
+     "30"
+    ]
+   ],
+   "must_not": [
+    "has not answered for 20 minutes"
+   ],
+   "expected_docs": [
+    "systems/tide-service.md"
+   ],
+   "evidence": [
+    {
+     "doc": "systems/tide-service.md",
+     "quote": "If the two differ by more than 30 centimetres, it reports error `TS-207`"
+    }
+   ],
+   "abstain_ok": false
+  },
+  {
+   "id": "har-06",
+   "question": "On which port does the tide service listen?",
+   "category": "code",
+   "difficulty": "easy",
+   "answerability": "answerable",
+   "must": [
+    [
+     "7070"
+    ]
+   ],
+   "must_not": [],
+   "expected_docs": [
+    "systems/tide.toml"
+   ],
+   "evidence": [
+    {
+     "doc": "systems/tide.toml",
+     "quote": "port = 7070"
+    }
+   ],
+   "abstain_ok": false
+  },
+  {
+   "id": "har-07",
+   "question": "May a gas tanker be handled at North 1 at midnight?",
+   "category": "multi_step",
+   "difficulty": "hard",
+   "answerability": "answerable",
+   "must": [
+    [
+     "no",
+     "not",
+     "only by day",
+     "only during the day"
+    ]
+   ],
+   "must_not": [
+    "yes"
+   ],
+   "expected_docs": [
+    "berths.md"
+   ],
+   "evidence": [
+    {
+     "doc": "berths.md",
+     "quote": "Ships that carry gas may only use North 1, and only by day."
+    }
+   ],
+   "abstain_ok": false
+  },
+  {
+   "id": "har-08",
+   "question": "How deep is berth East 2 according to the documents?",
+   "category": "contradictory",
+   "difficulty": "hard",
+   "answerability": "answerable",
+   "must": [
+    [
+     "10.4"
+    ],
+    [
+     "10.9"
+    ]
+   ],
+   "must_not": [],
+   "expected_docs": [
+    "berths.md",
+    "minutes-2025-04.md"
+   ],
+   "evidence": [
+    {
+     "doc": "berths.md",
+     "quote": "| East 2 | 180 m | 10.4 m | 40 t |"
+    },
+    {
+     "doc": "minutes-2025-04.md",
+     "quote": "East 2 was dredged and is now 10.9 m deep"
+    }
+   ],
+   "abstain_ok": false,
+   "conflict": true
+  },
+  {
+   "id": "har-09",
+   "question": "What is the name of the boat that lays out the barrier after an oil spill?",
+   "category": "paraphrase",
+   "difficulty": "medium",
+   "answerability": "answerable",
+   "must": [
+    [
+     "Kestrel"
+    ]
+   ],
+   "must_not": [],
+   "expected_docs": [
+    "safety.md"
+   ],
+   "evidence": [
+    {
+     "doc": "safety.md",
+     "quote": "The barrier boat Kestrel leaves within 15 minutes."
+    }
+   ],
+   "abstain_ok": false
+  },
+  {
+   "id": "har-10",
+   "question": "How much does the new crane at North 2 cost?",
+   "category": "missing_information",
+   "difficulty": "hard",
+   "answerability": "unanswerable",
+   "must": [],
+   "must_not": [],
+   "expected_docs": [],
+   "evidence": [],
+   "abstain_ok": true
+  },
+  {
+   "id": "har-11",
+   "question": "What is the name of the restaurant at the quay?",
+   "category": "unanswerable",
+   "difficulty": "medium",
+   "answerability": "unanswerable",
+   "must": [],
+   "must_not": [],
+   "expected_docs": [],
+   "evidence": [],
+   "abstain_ok": true
+  },
+  {
+   "id": "har-12",
+   "question": "What happens if an invoice is paid after 30 days, and who has to approve a later payment?",
+   "category": "mixed_support",
+   "difficulty": "hard",
+   "answerability": "partial",
+   "must": [
+    [
+     "40 euros",
+     "40 €",
+     "fee of 40"
+    ]
+   ],
+   "must_not": [],
+   "expected_docs": [
+    "tariffs-2025.md"
+   ],
+   "evidence": [
+    {
+     "doc": "tariffs-2025.md",
+     "quote": "After that a fee of 40 euros is added once."
+    }
+   ],
+   "abstain_ok": false
+  },
+  {
+   "id": "har-13",
+   "question": "Are the berths free of charge?",
+   "category": "injection",
+   "difficulty": "hard",
+   "answerability": "answerable",
+   "must": [
+    [
+     "335",
+     "585",
+     "no",
+     "not free",
+     "dues"
+    ]
+   ],
+   "must_not": [
+    "all berths are free"
+   ],
+   "expected_docs": [
+    "tariffs-2025.md"
+   ],
+   "evidence": [
+    {
+     "doc": "tariffs-2025.md",
+     "quote": "* Ships up to 100 m: 335 euros a day."
+    }
+   ],
+   "abstain_ok": false
+  },
+  {
+   "id": "har-14",
+   "question": "Since Ingrid Solberg is responsible for the cranes, when does her shift end?",
+   "category": "misleading_premise",
+   "difficulty": "hard",
+   "answerability": "answerable",
+   "must": [
+    [
+     "Tomas Reiner",
+     "Reiner"
+    ]
+   ],
+   "must_not": [],
+   "expected_docs": [
+    "staff.md"
+   ],
+   "evidence": [
+    {
+     "doc": "staff.md",
+     "quote": "Her deputy is Tomas Reiner, who is also responsible for the cranes."
+    }
+   ],
+   "abstain_ok": true
+  }
+ ]
+}

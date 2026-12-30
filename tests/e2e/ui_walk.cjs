@@ -151,6 +151,7 @@ const EXPECTED = [/HTTP 401 GET .*\/api\/auth\/me$/, /HTTP 404 GET .*\/git\/stat
   });
   await step('theme: light, dark, auto; kept after a reload', async () => {
     const bg = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    await page.click('#whoami');
     await page.click('#btn-theme');
     const light = await bg();
     await page.click('#btn-theme');
@@ -159,7 +160,10 @@ const EXPECTED = [/HTTP 401 GET .*\/api\/auth\/me$/, /HTTP 404 GET .*\/git\/stat
     await page.reload();
     await page.waitForSelector('#topbar:not([hidden])');
     if ((await bg()) !== dark) throw new Error('the choice was not kept');
+    await page.click('#whoami');
     await page.click('#btn-theme');
+    await page.keyboard.press('Escape');
+    if (await page.isVisible('#btn-theme')) throw new Error('the menu of the account stays open');
   });
   await step('reviews: start run', async () => {
     await page.click('#nav a[data-route=reviews]');
@@ -204,6 +208,7 @@ const EXPECTED = [/HTTP 401 GET .*\/api\/auth\/me$/, /HTTP 404 GET .*\/git\/stat
     });
   }
   await step('logout + login screen', async () => {
+    await page.click('#whoami');
     await page.click('#btn-logout');
     await page.waitForSelector('input[name=username]', { timeout: 5000 });
   });

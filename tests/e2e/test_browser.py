@@ -257,3 +257,18 @@ def test_tasks_walkthrough(tmp_path: Path) -> None:
     h = Harness(ctx)
     h.model(TESTS, RIGHT)
     _walk(ctx, SCRIPT.with_name("tasks_walk.cjs"), tmp_path / "screenshots", SPEC=SPEC, FILES=json.dumps(CALC))
+
+
+def test_evaluation_walkthrough(tmp_path: Path) -> None:
+    """What the "models" say is computed from the data sets. The tests of the invented code really run."""
+    from fixtures.agent_harness import LocalRunner
+    from fixtures.scripted_provider import install
+    from integration.test_rc9_evaluation import programmer, reader
+
+    ctx = build_context(make_settings(tmp_path))
+    ctx.auth.create_user("admin", TEST_PASSWORD, is_admin=True)
+    install(ctx, "reader", [reader])
+    install(ctx, "guesser", ["The answer is 12,345."])
+    install(ctx, "programmer", [programmer({"cod-01", "cod-02", "cod-04"})])
+    ctx.executions.backend = LocalRunner(ctx.settings.workspaces_dir)
+    _walk(ctx, SCRIPT.with_name("evaluation_walk.cjs"), tmp_path / "screenshots")

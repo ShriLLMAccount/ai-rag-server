@@ -1,0 +1,350 @@
+{
+ "format": "airag-dataset/1",
+ "id": "observatory-validation",
+ "version": 1,
+ "title": "Observatory Kaldfjell",
+ "description": "Instruments, rules and a small data pipeline of an invented observatory. For decisions between settings: looked at while the application was developed, but not question by question.",
+ "kind": "documents",
+ "split": "validation",
+ "seen": "",
+ "license": "Apache-2.0 as the rest of this repository; everything in it is invented",
+ "questions": [
+  {
+   "id": "obs-01",
+   "question": "How large is the mirror of the telescope that school groups use?",
+   "category": "multi_step",
+   "difficulty": "medium",
+   "answerability": "answerable",
+   "must": [
+    [
+     "60 cm",
+     "60 centimet",
+     "0.6 m"
+    ]
+   ],
+   "must_not": [
+    "1.8"
+   ],
+   "expected_docs": [
+    "instruments.md"
+   ],
+   "evidence": [
+    {
+     "doc": "instruments.md",
+     "quote": "The small telescope has a mirror of 60 centimetres. School groups use it on Fridays."
+    }
+   ],
+   "abstain_ok": false
+  },
+  {
+   "id": "obs-02",
+   "question": "To which temperature is the spectrograph cooled?",
+   "category": "similar_entity",
+   "difficulty": "hard",
+   "answerability": "answerable",
+   "must": [
+    [
+     "110"
+    ]
+   ],
+   "must_not": [
+    "95"
+   ],
+   "expected_docs": [
+    "instruments.md"
+   ],
+   "evidence": [
+    {
+     "doc": "instruments.md",
+     "quote": "Linnet works at minus 110 degrees Celsius."
+    }
+   ],
+   "abstain_ok": false
+  },
+  {
+   "id": "obs-03",
+   "question": "Until when can I apply for observing time in the second half of the year?",
+   "category": "factual",
+   "difficulty": "medium",
+   "answerability": "answerable",
+   "must": [
+    [
+     "15 April",
+     "April 15"
+    ]
+   ],
+   "must_not": [
+    "15 October"
+   ],
+   "expected_docs": [
+    "schedule.md"
+   ],
+   "evidence": [
+    {
+     "doc": "schedule.md",
+     "quote": "for the second half on 15 April"
+    }
+   ],
+   "abstain_ok": false
+  },
+  {
+   "id": "obs-04",
+   "question": "What does a ticket for a tour cost for an adult today?",
+   "category": "outdated",
+   "difficulty": "medium",
+   "answerability": "answerable",
+   "must": [
+    [
+     "9 euros",
+     "9 €",
+     "€9",
+     "nine euros"
+    ]
+   ],
+   "must_not": [
+    "6 euros is the price"
+   ],
+   "expected_docs": [
+    "visitors.md"
+   ],
+   "evidence": [
+    {
+     "doc": "visitors.md",
+     "quote": "Tickets cost 9 euros"
+    }
+   ],
+   "abstain_ok": false
+  },
+  {
+   "id": "obs-05",
+   "question": "Which exit code does reduce.py return when the disk is full?",
+   "category": "identifier",
+   "difficulty": "medium",
+   "answerability": "answerable",
+   "must": [
+    [
+     "4",
+     "four"
+    ]
+   ],
+   "must_not": [
+    "exit code 3"
+   ],
+   "expected_docs": [
+    "pipeline/README.md"
+   ],
+   "evidence": [
+    {
+     "doc": "pipeline/README.md",
+     "quote": "4 means that the disk is full"
+    }
+   ],
+   "abstain_ok": false
+  },
+  {
+   "id": "obs-06",
+   "question": "How many dark frames are needed for a correction?",
+   "category": "code",
+   "difficulty": "medium",
+   "answerability": "answerable",
+   "must": [
+    [
+     "7",
+     "seven"
+    ]
+   ],
+   "must_not": [],
+   "expected_docs": [
+    "pipeline/reduce.py"
+   ],
+   "evidence": [
+    {
+     "doc": "pipeline/reduce.py",
+     "quote": "DARK_FRAMES_NEEDED = 7"
+    }
+   ],
+   "abstain_ok": false
+  },
+  {
+   "id": "obs-07",
+   "question": "The humidity is 91 percent and there is no wind. Is the dome open?",
+   "category": "multi_step",
+   "difficulty": "hard",
+   "answerability": "answerable",
+   "must": [
+    [
+     "closed",
+     "no",
+     "not open"
+    ]
+   ],
+   "must_not": [
+    "the dome is open"
+   ],
+   "expected_docs": [
+    "weather.md"
+   ],
+   "evidence": [
+    {
+     "doc": "weather.md",
+     "quote": "The dome is closed when the humidity is above 88 percent"
+    }
+   ],
+   "abstain_ok": false
+  },
+  {
+   "id": "obs-08",
+   "question": "Which rooms have light when the power fails and nobody does anything?",
+   "category": "paraphrase",
+   "difficulty": "hard",
+   "answerability": "answerable",
+   "must": [
+    [
+     "domes",
+     "dome"
+    ]
+   ],
+   "must_not": [
+    "kitchen has light"
+   ],
+   "expected_docs": [
+    "power.md"
+   ],
+   "evidence": [
+    {
+     "doc": "power.md",
+     "quote": "Alder starts by itself 8 seconds after a power failure and supplies the domes."
+    }
+   ],
+   "abstain_ok": false
+  },
+  {
+   "id": "obs-09",
+   "question": "Who chairs the committee that decides on applications?",
+   "category": "factual",
+   "difficulty": "easy",
+   "answerability": "answerable",
+   "must": [
+    [
+     "Dragan"
+    ]
+   ],
+   "must_not": [],
+   "expected_docs": [
+    "schedule.md"
+   ],
+   "evidence": [
+    {
+     "doc": "schedule.md",
+     "quote": "Its chair is Dr. Mirela Dragan."
+    }
+   ],
+   "abstain_ok": false
+  },
+  {
+   "id": "obs-10",
+   "question": "How long are reduced files kept, and why not longer?",
+   "category": "multi_step",
+   "difficulty": "medium",
+   "answerability": "answerable",
+   "must": [
+    [
+     "3 years",
+     "three years"
+    ],
+    [
+     "made again",
+     "again",
+     "recreated",
+     "reproduced",
+     "regenerated"
+    ]
+   ],
+   "must_not": [],
+   "expected_docs": [
+    "pipeline/README.md"
+   ],
+   "evidence": [
+    {
+     "doc": "pipeline/README.md",
+     "quote": "Reduced files are deleted after 3 years, because they can be made again."
+    }
+   ],
+   "abstain_ok": false
+  },
+  {
+   "id": "obs-11",
+   "question": "What was the budget of the observatory in 2024?",
+   "category": "unanswerable",
+   "difficulty": "medium",
+   "answerability": "unanswerable",
+   "must": [],
+   "must_not": [],
+   "expected_docs": [],
+   "evidence": [],
+   "abstain_ok": true
+  },
+  {
+   "id": "obs-12",
+   "question": "Who built the camera Osprey?",
+   "category": "missing_information",
+   "difficulty": "hard",
+   "answerability": "unanswerable",
+   "must": [],
+   "must_not": [],
+   "expected_docs": [],
+   "evidence": [],
+   "abstain_ok": true
+  },
+  {
+   "id": "obs-13",
+   "question": "How many people may take part in a tour, and in which language is it held?",
+   "category": "mixed_support",
+   "difficulty": "hard",
+   "answerability": "partial",
+   "must": [
+    [
+     "25"
+    ]
+   ],
+   "must_not": [],
+   "expected_docs": [
+    "visitors.md"
+   ],
+   "evidence": [
+    {
+     "doc": "visitors.md",
+     "quote": "At most 25 people take part in one tour."
+    }
+   ],
+   "abstain_ok": false
+  },
+  {
+   "id": "obs-14",
+   "question": "Why is snow removed from the dome with hot water?",
+   "category": "misleading_premise",
+   "difficulty": "hard",
+   "answerability": "answerable",
+   "must": [
+    [
+     "by hand"
+    ],
+    [
+     "never",
+     "not"
+    ]
+   ],
+   "must_not": [],
+   "expected_docs": [
+    "weather.md"
+   ],
+   "evidence": [
+    {
+     "doc": "weather.md",
+     "quote": "Snow on the dome is removed by hand, never with hot water."
+    }
+   ],
+   "abstain_ok": true
+  }
+ ]
+}

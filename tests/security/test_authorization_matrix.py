@@ -56,6 +56,8 @@ BODIES: dict[tuple[str, str], dict] = {
     ("POST", "/api/agent/runs/{run_id}/requirements/{key}/test"): {"path": "a.txt", "name": "pwned"},
     ("POST", "/api/projects/{project_id}/memory"): {"kind": "decision", "text": "pwned"},
     ("PATCH", "/api/projects/{project_id}/memory/{entry_id}"): {"text": "pwned"},
+    ("POST", "/api/evaluations/{evaluation_id}/code"): {"digest": "x"},
+    ("PATCH", "/api/evaluations/{evaluation_id}/items/{item_id}"): {"outcome": "right"},
     ("PUT", "/api/providers/{provider_id}"): {"kind": "simulated", "enabled": True},
     ("POST", "/worker-api/v1/jobs/{job_id}/events"): {"lease_id": "l_12345678", "seq": 0, "chunks": ["x"]},
     ("POST", "/worker-api/v1/jobs/{job_id}/complete"): {"lease_id": "l_12345678", "seq": 0},
@@ -69,7 +71,7 @@ QUERY: dict[tuple[str, str], dict] = {
     ("GET", "/api/projects/{project_id}/find"): {"q": "original"},
     ("GET", "/api/agent/runs/{run_id}/proposed-file"): {"path": "a.txt"},
 }
-ADMIN_ONLY = re.compile(r"^/api/(providers|workers|admin)/")
+ADMIN_ONLY = re.compile(r"^/api/(providers|workers|admin|evaluations)/")
 WORKER_API = re.compile(r"^/worker-api/")
 # Multipart endpoints: send a small valid file.
 MULTIPART = {
@@ -113,6 +115,9 @@ def world(app_ctx):
     ids["workflow_id"], ids["finding_id"] = own["id"], "rf_x"
     spec = client_a.post(f"/api/projects/{pid}/specifications", json={"text": "# Plan\n\n## Phase 1\n\n- `a()` returns `1`.\n\n## Phase 2\n\n- `b()` returns `2`.\n"}).json()
     ids["spec_id"], ids["part_id"] = spec["id"], spec["parts"][0]["id"]
+    body = {"dataset": "basics-development", "provider_id": "simulated"}
+    token = client_a.post("/api/evaluations/preview", json=body).json()["token"]
+    ids["evaluation_id"], ids["item_id"] = client_a.post("/api/evaluations", json={**body, "token": token}).json()["id"], "1"
     ctx.auth.create_user("bob", TEST_PASSWORD, is_admin=False)
     return client_a, ctx, ids
 
@@ -185,6 +190,8 @@ def test_other_users_cannot_reach_any_identified_resource(world) -> None:
     assert ctx.db.scalar("SELECT COUNT(*) FROM agent_runs") == 1
     assert [r["text"] for r in ctx.db.query("SELECT text FROM project_memory")] == ["use sqlite"]
     assert [(p["status"], p["title"]) for p in client_a.get(f"/api/specifications/{ids['spec_id']}").json()["parts"]] == [("open", "Phase 1"), ("open", "Phase 2")]
+    ev = client_a.get(f"/api/evaluations/{ids['evaluation_id']}").json()
+    assert ev["status"] in ("queued", "running", "completed") and not any(i["human_outcome"] for i in ev["items"])
 
 
 def test_body_references_to_other_users_objects_are_refused(world) -> None:

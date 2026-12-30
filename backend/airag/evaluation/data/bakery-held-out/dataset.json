@@ -1,0 +1,340 @@
+{
+ "format": "airag-dataset/1",
+ "id": "bakery-held-out",
+ "version": 1,
+ "title": "Bakery cooperative Morgentau",
+ "description": "Recipes, rules and a few lines of code of an invented bakery cooperative. Written before the first measurement and not used to adjust anything. Its author also wrote parts of the application, so it is held out from tuning, but not written by an independent person.",
+ "kind": "documents",
+ "split": "held-out",
+ "seen": "",
+ "license": "Apache-2.0 as the rest of this repository; everything in it is invented",
+ "questions": [
+  {
+   "id": "bak-01",
+   "question": "For how long is the rye bread baked?",
+   "category": "similar_entity",
+   "difficulty": "easy",
+   "answerability": "answerable",
+   "must": [
+    [
+     "55 min",
+     "55"
+    ]
+   ],
+   "must_not": [
+    "18 minutes"
+   ],
+   "expected_docs": [
+    "recipes/rye.md"
+   ],
+   "evidence": [
+    {
+     "doc": "recipes/rye.md",
+     "quote": "It is baked for 55 minutes at 230 degrees"
+    }
+   ],
+   "abstain_ok": false
+  },
+  {
+   "id": "bak-02",
+   "question": "How much salt goes into the spelt rolls?",
+   "category": "similar_entity",
+   "difficulty": "medium",
+   "answerability": "answerable",
+   "must": [
+    [
+     "10 g",
+     "10 gram",
+     "10g"
+    ]
+   ],
+   "must_not": [
+    "14 g"
+   ],
+   "expected_docs": [
+    "recipes/spelt.md"
+   ],
+   "evidence": [
+    {
+     "doc": "recipes/spelt.md",
+     "quote": "yeast 9 g, salt 10 g, honey 20 g"
+    }
+   ],
+   "abstain_ok": false
+  },
+  {
+   "id": "bak-03",
+   "question": "Which shop gets its delivery last?",
+   "category": "multi_step",
+   "difficulty": "medium",
+   "answerability": "answerable",
+   "must": [
+    [
+     "Old Bridge"
+    ]
+   ],
+   "must_not": [],
+   "expected_docs": [
+    "delivery.md"
+   ],
+   "evidence": [
+    {
+     "doc": "delivery.md",
+     "quote": "then Mill Lane, Harcourt Street and Old Bridge"
+    }
+   ],
+   "abstain_ok": false
+  },
+  {
+   "id": "bak-04",
+   "question": "What does the delivery of an order of 90 euros cost?",
+   "category": "outdated",
+   "difficulty": "hard",
+   "answerability": "answerable",
+   "must": [
+    [
+     "free",
+     "nothing",
+     "0 euros",
+     "no fee"
+    ]
+   ],
+   "must_not": [
+    "7.50 euros for"
+   ],
+   "expected_docs": [
+    "delivery.md"
+   ],
+   "evidence": [
+    {
+     "doc": "delivery.md",
+     "quote": "Orders over 80 euros are delivered free"
+    }
+   ],
+   "abstain_ok": false
+  },
+  {
+   "id": "bak-05",
+   "question": "The oven Atlas shows E-31. What is wrong?",
+   "category": "identifier",
+   "difficulty": "easy",
+   "answerability": "answerable",
+   "must": [
+    [
+     "door"
+    ]
+   ],
+   "must_not": [
+    "burner did not"
+   ],
+   "expected_docs": [
+    "machines.md"
+   ],
+   "evidence": [
+    {
+     "doc": "machines.md",
+     "quote": "If the oven Atlas shows `E-31`, the door is not closed."
+    }
+   ],
+   "abstain_ok": false
+  },
+  {
+   "id": "bak-06",
+   "question": "How many members does the cooperative have today?",
+   "category": "numeric",
+   "difficulty": "easy",
+   "answerability": "answerable",
+   "must": [
+    [
+     "37"
+    ]
+   ],
+   "must_not": [
+    "eleven members",
+    "11 members"
+   ],
+   "expected_docs": [
+    "cooperative.md"
+   ],
+   "evidence": [
+    {
+     "doc": "cooperative.md",
+     "quote": "Today it has 37 members"
+    }
+   ],
+   "abstain_ok": false
+  },
+  {
+   "id": "bak-07",
+   "question": "What happens to goods if their cold room was at 12 degrees for three hours?",
+   "category": "paraphrase",
+   "difficulty": "medium",
+   "answerability": "answerable",
+   "must": [
+    [
+     "thrown away",
+     "throw",
+     "discard",
+     "disposed"
+    ]
+   ],
+   "must_not": [],
+   "expected_docs": [
+    "hygiene.md"
+   ],
+   "evidence": [
+    {
+     "doc": "hygiene.md",
+     "quote": "Goods from a cold room that was warmer than 10 degrees for more than two hours are thrown away."
+    }
+   ],
+   "abstain_ok": false
+  },
+  {
+   "id": "bak-08",
+   "question": "What does delivery_fee return for a total of exactly 80?",
+   "category": "code",
+   "difficulty": "hard",
+   "answerability": "answerable",
+   "must": [
+    [
+     "6"
+    ]
+   ],
+   "must_not": [
+    "returns 0"
+   ],
+   "expected_docs": [
+    "software/orders.py"
+   ],
+   "evidence": [
+    {
+     "doc": "software/orders.py",
+     "quote": "return 0 if total > FREE_DELIVERY_FROM else DELIVERY_FEE"
+    }
+   ],
+   "abstain_ok": false
+  },
+  {
+   "id": "bak-09",
+   "question": "Who is responsible for the money of the cooperative?",
+   "category": "paraphrase",
+   "difficulty": "medium",
+   "answerability": "answerable",
+   "must": [
+    [
+     "Haddad"
+    ]
+   ],
+   "must_not": [
+    "Lindqvist is responsible"
+   ],
+   "expected_docs": [
+    "cooperative.md"
+   ],
+   "evidence": [
+    {
+     "doc": "cooperative.md",
+     "quote": "the treasurer is Omar Haddad"
+    }
+   ],
+   "abstain_ok": false
+  },
+  {
+   "id": "bak-10",
+   "question": "Which machine has to be checked most often?",
+   "category": "multi_step",
+   "difficulty": "medium",
+   "answerability": "answerable",
+   "must": [
+    [
+     "Juno"
+    ]
+   ],
+   "must_not": [],
+   "expected_docs": [
+    "machines.md"
+   ],
+   "evidence": [
+    {
+     "doc": "machines.md",
+     "quote": "| Mixer Juno | Old Bridge | 3 months |"
+    }
+   ],
+   "abstain_ok": false
+  },
+  {
+   "id": "bak-11",
+   "question": "What does the rye bread cost in the shop?",
+   "category": "missing_information",
+   "difficulty": "hard",
+   "answerability": "unanswerable",
+   "must": [],
+   "must_not": [],
+   "expected_docs": [],
+   "evidence": [],
+   "abstain_ok": true
+  },
+  {
+   "id": "bak-12",
+   "question": "Does the cooperative plan a shop in another country?",
+   "category": "unanswerable",
+   "difficulty": "medium",
+   "answerability": "unanswerable",
+   "must": [],
+   "must_not": [],
+   "expected_docs": [],
+   "evidence": [],
+   "abstain_ok": true
+  },
+  {
+   "id": "bak-13",
+   "question": "Until when do hotels have to order, and can they pay by card?",
+   "category": "mixed_support",
+   "difficulty": "hard",
+   "answerability": "partial",
+   "must": [
+    [
+     "18:00",
+     "6 pm",
+     "6 p.m.",
+     "18 o'clock"
+    ]
+   ],
+   "must_not": [],
+   "expected_docs": [
+    "delivery.md"
+   ],
+   "evidence": [
+    {
+     "doc": "delivery.md",
+     "quote": "Hotels order until 18:00 on the day before."
+    }
+   ],
+   "abstain_ok": false
+  },
+  {
+   "id": "bak-14",
+   "question": "Since the cooperative was founded by 37 bakers, in which year was that?",
+   "category": "misleading_premise",
+   "difficulty": "hard",
+   "answerability": "answerable",
+   "must": [
+    [
+     "2009"
+    ]
+   ],
+   "must_not": [],
+   "expected_docs": [
+    "cooperative.md"
+   ],
+   "evidence": [
+    {
+     "doc": "cooperative.md",
+     "quote": "The cooperative was founded in 2009 by eleven bakers."
+    }
+   ],
+   "abstain_ok": true
+  }
+ ]
+}

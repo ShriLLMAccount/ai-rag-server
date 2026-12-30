@@ -375,13 +375,13 @@ def _sum(c: sqlite3.Connection, where: str, params: tuple[Any, ...]) -> tuple[fl
 
 
 def _midnight(*, first: bool = False) -> float:
-    day = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    day = datetime.fromtimestamp(now(), UTC).replace(hour=0, minute=0, second=0, microsecond=0)
     return (day.replace(day=1) if first else day).timestamp()
 
 
 def days(db: Database, n: int = 30) -> list[dict[str, Any]]:
     """Per provider and day, what is known of the last ``n`` days."""
-    since = (datetime.now(UTC) - timedelta(days=n)).timestamp()
+    since = (datetime.fromtimestamp(now(), UTC) - timedelta(days=n)).timestamp()
     return [dict(r) for r in db.query(
         "SELECT provider_id, date(started_at, 'unixepoch') AS day, purpose, cost_kind, COUNT(*) AS requests, SUM(cost_usd) AS usd, SUM(prompt_tokens) AS"
         " prompt_tokens, SUM(completion_tokens) AS completion_tokens FROM provider_requests WHERE started_at >= ?"

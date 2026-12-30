@@ -2,9 +2,9 @@
 
 Branch `claude/quirky-babbage-8603mm`, based on RC8 `a2778e1c2ae1a0524bec107c8b2054464c0174dd`. Target version `0.1.0rc9`.
 
-* **Objective now:** step 8 of [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) (evaluation).
-* **Done:** audit of RC8; step 1 (costs, connections, offline mode, guard for the tests); steps 2 and 3 (conversations, project memory); step 4 (workspace); step 5 (files); step 6 (reviews); step 7 (specifications with milestones, page of tasks).
-* **Remaining:** steps 8 to 13.
+* **Objective now:** step 9 of [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) (providers, routing and usage).
+* **Done:** audit of RC8; step 1 (costs, connections, offline mode, guard for the tests); steps 2 and 3 (conversations, project memory); step 4 (workspace); step 5 (files); step 6 (reviews); step 7 (specifications with milestones, page of tasks); step 8 (evaluation).
+* **Remaining:** steps 9 to 13.
 * **Findings of reviews that are open:** none yet; the internal reviews come after the steps.
 * **Blockers:** none.
 * **Latest verified commit:** see the end of [WORK_LOG.md](WORK_LOG.md).
