@@ -2,12 +2,12 @@
 
 Branch `claude/quirky-babbage-8603mm`, based on RC8 `a2778e1c2ae1a0524bec107c8b2054464c0174dd`. Target version `0.1.0rc9`.
 
-* **Objective now:** the end of step 13 of [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md): full regression on the last commit with code, comparison of speed with RC8, final documents.
-* **Done:** steps 1 to 12; the acceptance journeys A to T; eight internal reviews and four of the corrections ([REVIEW_FINDINGS.md](REVIEW_FINDINGS.md)); two real models measured.
-* **Remaining:** the numbers of the last runs. They are on commit `0cb8ee5`, the last one with code; where they belong, the documents say "under way". Then GitHub Actions on the final commit.
+* **State:** the work on RC9 is finished. Nothing is in progress.
+* **Done:** all steps of [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md); the journeys A to T; twelve internal reviews ([REVIEW_FINDINGS.md](REVIEW_FINDINGS.md)); regression; comparison with RC8. Result: [RC9_READINESS_REPORT.md](RC9_READINESS_REPORT.md).
+* **Not started on purpose:** independent reviews, a test on the owner's computer, optimization, RC10. The pull request is written ([PULL_REQUEST_DRAFT.md](PULL_REQUEST_DRAFT.md)) and not opened.
 * **Findings of reviews that are open:** none. What was left on purpose is in [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md).
-* **Blockers:** none.
-* **Latest verified commit:** see the end of [WORK_LOG.md](WORK_LOG.md).
+* **Waits for the owner:** the decisions in section 11 of the readiness report.
+* **Last commit with code or tests:** `0cb8ee5`, all seven jobs of GitHub Actions passed. Later commits change documents only.
 
 ## Commands
 
@@ -18,4 +18,4 @@ Branch `claude/quirky-babbage-8603mm`, based on RC8 `a2778e1c2ae1a0524bec107c8b2
 
 ## Resume
 
-Read this file, then [WORK_LOG.md](WORK_LOG.md), then the plan. `git log --oneline a2778e1..` shows the finished steps.
+Read this file, then [HANDOFF.md](HANDOFF.md). `git log --oneline a2778e1..` shows the finished steps.

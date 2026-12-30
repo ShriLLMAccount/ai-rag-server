@@ -58,14 +58,27 @@ file. **Not supported on purpose:** a terminal of the host, opening web pages by
 
 ## 4. Tests
 
-*(TESTS: the runs on `0cb8ee5` are under way; not filled in yet)*
+GitHub Actions on commit `0cb8ee5`, the last one that changed code or tests: all seven jobs passed ([run 52852752876](https://github.com/ShriLLMAccount/ai-rag-server/actions/runs/52852752876)). The commits after it change documents only.
+
+| Where | Passed | Skipped | Expected failures | Failed |
+|---|---|---|---|---|
+| GitHub, x86-64, Python 3.12, with Docker sandbox | 3,846 | 14 | 2 | 0 |
+| GitHub, **native ARM64**, Python 3.12, with Docker sandbox | 3,846 | 14 | 2 | 0 |
+| GitHub, x86-64, Python 3.11 in a container without git and Docker | 3,770 | 72 | 2 | 0 |
+| GitHub, browser: 19 ways of a user and the journeys A to T (headless Chromium, played models) | 20 | 0 | 0 | 0 |
+| Development container, Python 3.13, everything except the browser, commit `0cb8ee5` | 3,844 | 16 | 2 | 0 |
+| Development container, browser, commit `0cb8ee5` | 20 | 0 | 0 | 0 |
+
+RC8 had 3,106 tests, RC9 has 3,882.
 
 **Skipped:** 13 need a real model server or an outside account, 1 a model file; here two more need `shellcheck`, which runs on GitHub. In the container without git and Docker the tests of those are skipped as well. **Expected failures:** two known gaps in
 checking statements against sources (a word that is a name and a measure; a relative amount in other words), unchanged since RC5. No test was removed or made weaker, and none was turned into an expected failure.
 
 | Moving and upgrading, in containers | x86-64 | ARM64 |
 |---|---|---|
-*(DRILLS: the runs on `0cb8ee5` are under way; not filled in yet)*
+| Upgrade of data that RC8 wrote, then a move over three machines | 92 of 92 checks | 92 of 92 checks |
+| The same from RC7 and from RC6 | 92 of 92 each | 92 of 92 each |
+| Upgrade from RC5, with failures and kills in between | 34 of 34 | 34 of 34 |
 
 Do the new tests notice the defects? Run on the code before each correction: 31 of 34 (costs), 29 of 34 (workspace), 25 of 34 (memory), 21 of 22 (routing), 44 of 86 (evaluation), 10 of 10 (deployment) and 37 of 49 and 31 of 79 (the corrections themselves) fail there; the others hold
 what was right before.

@@ -162,3 +162,13 @@ tests that need it are marked. This one is marked now too. It runs in the Python
 * Two fresh contexts looked only at the difference since the first reviews: 21 findings, four of them high, most made by the corrections. All corrected, section 9 of [REVIEW_FINDINGS.md](REVIEW_FINDINGS.md).
 * The rules of grading are `rules/3` now. The 48 stored answers of the two real models get the same grades as with `rules/2`; the check of documents gives the same verdict for all 2,599 stored statements.
 * The reasons that the check of documents gives were in a changing order from one start of the server to the next. They are sorted now.
+
+## 2026-12-30 — regression, speed, final documents
+
+* Whole suite on `0cb8ee5` (development container, Python 3.13): 3,844 passed, 16 skipped, 2 expected failures. All browser walks and the journeys on `0cb8ee5`: passed. Move and upgrade from RC8 with images built here (from `7c0484b`): 92 of 92 checks; GitHub ran the same on `0cb8ee5`.
+* The complete runs found three more mistakes after the review of the corrections (L22 to L24): two sets of questions could not be read in an installation made with `pip`, and in the workspace the results of a search, or what was typed, could be lost while a new index was
+  shown. The first one showed only because the script that measures speed had compiled the package first; the other two only through the timing on GitHub, which failed twice and was right.
+* Three more looks at these corrections (L25 to L48): 24 mistakes, four of them high, three of these about "without" in French, Spanish and Portuguese. Guessing the language of a sentence was given up; the texts are compared for the word instead.
+* GitHub Actions on `0cb8ee5`: all seven jobs passed, [run 52852752876](https://github.com/ShriLLMAccount/ai-rag-server/actions/runs/52852752876): 3,846 passed on x86-64, 3,846 on ARM64, 3,770 on Python 3.11, 20 in the browser.
+* Compared with RC8: [PERFORMANCE_COMPARISON.md](PERFORMANCE_COMPARISON.md). The scripts needed two corrections to run with RC8.
+* Written: readiness report, handoff, text of the pull request (not opened), list for a later optimization.

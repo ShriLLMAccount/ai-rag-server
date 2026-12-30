@@ -33,7 +33,15 @@ The defaults stay: loopback only, no default account, no sandbox, no telemetry, 
 
 ## Results
 
-*(RESULTS: the runs on `0cb8ee5` are under way; not filled in yet)*
+| | |
+|---|---|
+| Tests on GitHub ([run 52852752876](https://github.com/ShriLLMAccount/ai-rag-server/actions/runs/52852752876)) | Python 3.12 with Docker sandbox: 3,846 passed on x86-64 and 3,846 on **native ARM64**; Python 3.11: 3,770 passed; browser: 20 passed; none failed |
+| Whole journeys | 23 steps from a first conversation to a restored backup, with the real application, a real browser, real containers and played models |
+| Fixed situations of the application | 29 of 29, twice the same, also inside the image |
+| Moves and upgrades (containers) | from RC8, RC7 and RC6 92 of 92 checks each, from RC5 34 of 34, on x86-64 and ARM64 |
+| Real local models | llama.cpp, two small models: 10 and 5 good answers of 14 about documents, 8 and 3 of 10 without; with so few questions the difference can be chance |
+| Against RC8 | 4 MB more memory; some milliseconds more for a question; 100 to 160 KB more page code |
+| Reviews | twelve internal ones by AI reviewers with contexts of their own, about 180 findings, each corrected with a test or listed in `docs/rc9/KNOWN_LIMITATIONS.md`. **No independent review yet** |
 
 **Never tried:** Gemini, OpenRouter, Groq, Cloudflare, any search service, Kaggle, Colab, any GPU or TPU, the owner's computer.
 
