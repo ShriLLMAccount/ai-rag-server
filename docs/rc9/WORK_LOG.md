@@ -95,3 +95,16 @@ tests that need it are marked. This one is marked now too. It runs in the Python
 * The clock of the daily limits is the same one as everywhere now (`db.now`), so that a test can move it.
 * The bar at the top was too wide at 1024 pixels with one more entry: theme, password and signing out are in a menu now, and on a phone the navigation is one row that moves sideways.
 * See [EVALUATION_FRAMEWORK.md](EVALUATION_FRAMEWORK.md).
+* Suite of step 8 (`c3c1d27`, development container, Python 3.13): 3,336 passed, **1 failed**, 16 skipped, 2 expected failures. The failure was a rule of this repository: the evaluation used
+  `asyncio.wait_for` instead of the application's own version. Corrected in step 9.
+
+## 2026-12-30 — step 9: providers, routing, usage
+
+* Page *Usage and routing*: who would be asked for a project, a use and a class of data, and why not the others; limits with their source; the last 14 days; failures by kind (migration 16).
+* Settings of a project had no page at all (a gap of RC8): name, class, provider and fallbacks for conversations and for code, test command, exclusions from the index.
+* Limits that a provider states in its headers are kept and shown; OpenRouter is asked for the limits of a key when a person presses the button.
+* Presets for Groq and Cloudflare Workers AI, tested against imitations. Their documentation could only be read in excerpts: [PROVIDER_COMPATIBILITY.md](PROVIDER_COMPATIBILITY.md).
+* **Behaviour changed on purpose:** after an answer of a provider outside this computer that may have been worked on (500, 502, 504, broken off, too late), the named fallback is not asked by itself any more. RC8 did
+  that. One test of RC8 used a 500 to look at the message of a fallback; it uses a 503 now, and new tests cover both cases.
+* A server that has no list of models is "there" and not offline.
+* See [PROVIDER_ROUTING.md](PROVIDER_ROUTING.md).

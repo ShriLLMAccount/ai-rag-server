@@ -342,6 +342,11 @@ class CostLedger:
         d = {k: int(r[k] or 0) for k in ("requests", "unknown", "estimated", "reported", "open")} if r else {}
         return {**d, "usd": round(float(r["usd"] or 0.0), 6) if r else 0.0}
 
+    def spent(self, cfg: ProviderConfig) -> dict[str, float]:
+        """What the budgets of this provider count as used or held, also by other entries with the same account."""
+        c, account = self.db.conn, account_of(cfg)
+        return {"daily": _used(c, account, _midnight())[0], "monthly": _used(c, account, _midnight(first=True))[0]}
+
     def summary(self, provider_id: str | None = None, *, since: float | None = None) -> dict[str, Any]:
         """Amounts by kind. ``unknown`` is a number of requests, never an amount."""
         out: dict[str, Any] = {k: {"requests": 0, "usd": None if k == "unknown" else 0.0} for k in KINDS}

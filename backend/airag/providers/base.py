@@ -405,6 +405,7 @@ class Provider(abc.ABC):
         # limit (it may refuse it with a ``ProviderError``), and when a provider that may only be used for free reports a cost.
         self.on_request: Callable[[], None] | None = None
         self.on_charge: Callable[[str], None] | None = None
+        self.on_limits: Callable[[Any], None] | None = None  # the headers of every answer: some providers say there what is left
         self.is_stopped: Callable[[], str] | None = None  # why nothing more is sent, after such a cost
         self._charged = ""
         self.on_connect: Callable[..., Awaitable[None]] | None = None  # called before every request, also one that costs nothing: may it leave at all?

@@ -272,3 +272,22 @@ def test_evaluation_walkthrough(tmp_path: Path) -> None:
     install(ctx, "programmer", [programmer({"cod-01", "cod-02", "cod-04"})])
     ctx.executions.backend = LocalRunner(ctx.settings.workspaces_dir)
     _walk(ctx, SCRIPT.with_name("evaluation_walk.cjs"), tmp_path / "screenshots")
+
+
+def test_routing_walkthrough(tmp_path: Path) -> None:
+    """The limits and failures that the page shows are set here; no provider outside is asked."""
+    from airag.providers import limits
+    from airag.providers.base import ErrorCode, ProviderConfig, ProviderError
+    from fixtures.scripted_provider import install
+
+    ctx = build_context(make_settings(tmp_path))
+    ctx.auth.create_user("admin", TEST_PASSWORD, is_admin=True)
+    install(ctx, "one", ["hello"])
+    install(ctx, "two", ["hello"])
+    for pid, rule in (("paid", {"may_cost": True, "daily_request_limit": 5}), ("undecided", {})):
+        ctx.providers.upsert(ProviderConfig(id=pid, kind="openai_compatible", display_name=pid.title(), locality="cloud", base_url="https://inference.example.invalid/v1",
+                                            approved_classifications=["public"], config={"keyless": True, "models": ["m"], "default_model": "m", **rule}))
+    ctx.providers.avail("paid").limits = limits.from_headers({"x-ratelimit-limit-requests": "40", "x-ratelimit-remaining-requests": "39", "x-ratelimit-reset-requests": "5h"})
+    for code in (ErrorCode.RATE_LIMITED, ErrorCode.TIMEOUT):
+        ctx.providers.record_result("two", False, error=ProviderError(code, "x", provider_id="two", maybe_processed=code == ErrorCode.TIMEOUT), model="m")
+    _walk(ctx, SCRIPT.with_name("routing_walk.cjs"), tmp_path / "screenshots")

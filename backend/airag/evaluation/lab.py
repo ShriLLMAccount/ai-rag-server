@@ -17,6 +17,7 @@ from typing import Any
 
 import httpx
 
+from ..aio import wait_for
 from ..config import AgentSettings, RetrievalSettings, SandboxSettings, Settings
 from ..core.chat import SendOptions
 from ..core.context import AppContext, build_context
@@ -61,7 +62,7 @@ class Lab:
         return self
 
     async def close(self) -> None:
-        await asyncio.wait_for(self.ctx.shutdown(), WAIT)
+        await wait_for(self.ctx.shutdown(), WAIT)
 
     async def restart(self) -> None:
         """Stop and start again, in order."""
@@ -79,7 +80,7 @@ class Lab:
                     gate.set()
         logging.disable(logging.CRITICAL)
         try:
-            await asyncio.wait_for(old.shutdown(), WAIT)
+            await wait_for(old.shutdown(), WAIT)
         finally:
             logging.disable(logging.NOTSET)
         await self.open()
@@ -146,14 +147,14 @@ class Lab:
         async def wait() -> None:
             async for _ in gen.subscribe():
                 pass
-        await asyncio.wait_for(wait(), WAIT)
+        await wait_for(wait(), WAIT)
 
     def message(self, message_id: str) -> dict[str, Any]:
         cid = self.ctx.db.scalar("SELECT conversation_id FROM messages WHERE id = ?", (message_id,))
         return next(m for m in self.ctx.chat.history(cid) if m["id"] == message_id)
 
     async def until(self, event: asyncio.Event) -> None:
-        await asyncio.wait_for(event.wait(), WAIT)
+        await wait_for(event.wait(), WAIT)
 
     async def api(self, method: str, path: str, *, user: str = USER, **kw: Any) -> httpx.Response:
         """One request over the real HTTP interface, signed in."""
@@ -170,7 +171,7 @@ class Lab:
 
     async def settle(self, run_id: str) -> dict[str, Any]:
         """Let the engine work until a person is needed."""
-        await asyncio.wait_for(self.ctx.agent.engine.drive(run_id), WAIT)
+        await wait_for(self.ctx.agent.engine.drive(run_id), WAIT)
         return dict(self.ctx.agent.get(self.user, run_id))
 
     async def decide(self, run: dict[str, Any], decision: str = "approve", **kw: Any) -> dict[str, Any]:

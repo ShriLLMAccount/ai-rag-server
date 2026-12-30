@@ -206,12 +206,13 @@ def test_the_reason_for_another_provider_is_shown_and_kept(app_ctx: Any) -> None
 
 
 def test_a_fallback_after_an_error_says_which_one(app_ctx: Any) -> None:
-    client, _ = _chat(app_ctx, lambda r: httpx.Response(500, json={"error": {"message": "broken"}}), "cloud", max_retries=0)
+    # 503: refused, so it is certain that nothing was done. Since RC9 nobody else is asked after a 500 (test_rc9_routing.py).
+    client, _ = _chat(app_ctx, lambda r: httpx.Response(503, json={"error": {"message": "broken"}}), "cloud", max_retries=0)
     ctx = app_ctx[1]
     paid(ctx, [])
     conv = client.post("/api/conversations", json={"provider_id": "srv", "model": "m", "classification": "public", "settings": {"fallbacks": ["paid"]}}).json()
     events = sse_events(client.post(f"/api/conversations/{conv['id']}/messages", json={"content": "q"}).text)
-    assert "broken" in next(e for e in events if e["type"] == "fallback")["passed_over"]["srv"]
+    assert "503" in next(e for e in events if e["type"] == "fallback")["passed_over"]["srv"]
 
 
 # --- the test picks no model that nobody chose ----------------------------------------------------------------------------------

@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from .. import privacy
@@ -13,11 +13,12 @@ from ..auth.service import User
 from ..config import ConfigError, resolve_secret
 from ..core import resources
 from ..core.audit import audit
+from ..core.chat import Beginning
 from ..providers import costs
-from ..providers.base import ProviderConfig
+from ..providers.base import ErrorCode, ProviderConfig, ProviderError
 from ..providers.diagnostics import diagnose, remember, summarize
-from ..providers.registry import CONFIG_KEYS, NETWORK_KINDS
-from .deps import admin_user, current_user, get_ctx
+from ..providers.registry import CONFIG_KEYS, NETWORK_KINDS, RoutingPolicy
+from .deps import admin_user, current_user, get_ctx, owned_project
 
 router = APIRouter(prefix="/api", tags=["providers"])
 
@@ -174,6 +175,53 @@ async def check_provider(provider_id: str, request: Request, user: User = Depend
 # ---------------------------------------------------------------------------
 # What requests cost, and where the application may connect to
 # ---------------------------------------------------------------------------
+@router.get("/routing")
+def routing(request: Request, classification: str = "private", project_id: str = Query(default="", max_length=64), use: str = "chat",
+            provider_id: str = Query(default="", max_length=64), model: str = Query(default="", max_length=200),
+            fallbacks: str = Query(default="", max_length=600), local_only: bool = False, user: User = Depends(current_user)) -> dict[str, Any]:
+    """Who would be asked at this moment, in which order, and why the others would not be. Sends nothing.
+
+    Without ``provider_id`` it is what a new conversation of this project would begin with. ``use``: chat | code."""
+    ctx = get_ctx(request)
+    if use not in ("chat", "code"):
+        raise HTTPException(status_code=400, detail="use must be chat or code")
+    try:
+        privacy.validate_classification(classification)
+    except privacy.ClassificationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if project_id:
+        classification = privacy.most_restrictive([classification, owned_project(ctx, user.id, project_id)["classification"]])
+    begins = ctx.chat.beginning(user.id, project_id or None, classification, use)
+    if provider_id:
+        begins = Beginning(provider_id, model or None, [x for x in fallbacks.split(",") if x][:8], "asked")
+    policy = RoutingPolicy(provider_id=begins.provider_id, model=begins.model, fallbacks=begins.fallbacks, local_only=local_only)
+    return {"classification": classification, "use": use, "from": begins.source, "providers": ctx.providers.explain(classification, policy)}
+
+
+@router.get("/usage")
+def usage(request: Request, days: int = 14, user: User = Depends(admin_user)) -> dict[str, Any]:
+    """What this application has counted itself, and what the providers have said about their limits. The two are never mixed."""
+    ctx = get_ctx(request)
+    return {"days": ctx.providers.usage_days(max(1, min(days, 90))), "failures": ctx.providers.failures(),
+            "providers": [{"id": c.id, "display_name": c.display_name, "kind": c.kind, "locality": c.locality, "enabled": c.enabled,
+                           "today": ctx.providers.usage_today(c.id), "limits": ctx.providers.known_limits(c), "can_ask": ctx.providers.can_ask_limits(c)}
+                          for c in ctx.providers.list_configs()]}
+
+
+@router.post("/providers/{provider_id}/limits")
+async def ask_limits(provider_id: str, request: Request, user: User = Depends(admin_user)) -> dict[str, Any]:
+    """Ask the provider what is left for this key. Nothing but the key goes there."""
+    ctx = get_ctx(request)
+    if ctx.providers.get_config(provider_id) is None:
+        raise HTTPException(status_code=404, detail="provider not found")
+    try:
+        found = await ctx.providers.ask_limits(provider_id)
+    except ProviderError as exc:
+        raise HTTPException(status_code=409 if exc.code in (ErrorCode.POLICY, ErrorCode.BAD_REQUEST) else 502, detail=exc.message) from exc
+    audit(ctx.db, user.id, "provider_limits_asked", "provider", provider_id)
+    return found
+
+
 @router.get("/costs")
 def costs_overview(request: Request, days: int = 30, user: User = Depends(admin_user)) -> dict[str, Any]:
     """What is known about the cost of requests to providers that may charge. Not a bill: only the provider can say what it charges."""

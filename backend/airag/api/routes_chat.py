@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import shlex
 import shutil
 from typing import Any, Literal
 
@@ -58,7 +59,11 @@ def _check_grounding(value: Any) -> str:
 
 
 _ALLOWED_PROJECT_SETTINGS = {"index_excludes", "default_provider", "default_model", "fallbacks", "test_command",
-                             "default_grounding", "read_only"}
+                             "default_grounding", "read_only", "for_code"}
+
+
+def _names(value: Any) -> list[str]:
+    return [str(x)[:64] for x in value[:8]] if isinstance(value, list) else []
 
 
 def _clean_project_settings(s: dict[str, Any]) -> dict[str, Any]:
@@ -67,12 +72,23 @@ def _clean_project_settings(s: dict[str, Any]) -> dict[str, Any]:
         out["index_excludes"] = [str(x)[:200] for x in list(out["index_excludes"])[:100]]
     if out.get("default_grounding") is not None:
         out["default_grounding"] = _check_grounding(out["default_grounding"])
+    for k, longest in (("default_provider", 64), ("default_model", 200)):
+        if k in out:
+            out[k] = str(out[k] or "")[:longest]
     if "fallbacks" in out:
-        out["fallbacks"] = [str(x)[:64] for x in list(out["fallbacks"])[:8]]
+        out["fallbacks"] = _names(out["fallbacks"])
+    if "for_code" in out:  # work on code can begin with another provider than conversations do
+        c = out["for_code"] if isinstance(out["for_code"], dict) else {}
+        out["for_code"] = {"provider_id": str(c["provider_id"])[:64], "model": str(c.get("model") or "")[:200],
+                           "fallbacks": _names(c.get("fallbacks"))} if c.get("provider_id") else None
     if "read_only" in out:
         out["read_only"] = bool(out["read_only"])
     if "test_command" in out:
-        out["test_command"] = [str(x)[:500] for x in list(out["test_command"])[:64]]
+        c = out["test_command"] or []
+        try:
+            out["test_command"] = [str(x)[:500] for x in (shlex.split(c) if isinstance(c, str) else list(c))[:64]]
+        except ValueError as exc:  # a quotation mark that is not closed
+            raise HTTPException(status_code=400, detail=f"the test command cannot be read: {exc}") from exc
     return out
 
 
@@ -253,7 +269,10 @@ def create_conversation(body: ConversationBody, request: Request, user: User = D
     cls = _check_classification(body.classification)
     if body.choose_provider and not body.provider_id:
         project_cls = ctx.db.scalar("SELECT classification FROM projects WHERE id = ?", (body.project_id,)) if body.project_id else None
-        body.provider_id, body.model = ctx.chat.default_provider(user.id, body.project_id, privacy.most_restrictive([cls, project_cls]))
+        begins = ctx.chat.beginning(user.id, body.project_id, privacy.most_restrictive([cls, project_cls]), "code" if body.mode == "code" else "chat")
+        body.provider_id, body.model = begins.provider_id, begins.model
+        if begins.fallbacks:  # those that the project names. They stand in the settings of the conversation, where they can be seen and changed
+            body.settings = {"fallbacks": begins.fallbacks, **body.settings}
     ctx.db.execute(
         "INSERT INTO conversations(id, owner_id, project_id, mode, title, classification, system_prompt, provider_id,"
         " model, settings_json, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",

@@ -246,6 +246,10 @@ const START = {
     note: "In the free tier Google may use what you send to improve its products, and people may read it. Leave this at public data unless you have read the terms of your plan. A key can belong to a paid project: AIRAG cannot see that." },
   "OpenRouter, free models only": { kind: "openai_compatible", preset: "openrouter", locality: "cloud", base: "https://openrouter.ai/api/v1", approved: ["public"], key: "AIRAG_KEY_OPENROUTER", extra: { free_only: true },
     note: "Every request is refused unless OpenRouter's own list, not older than a minute, gives a price of zero for the model and its name ends in :free (or is openrouter/free). OpenRouter allows 20 such requests a minute and 50 a day, 1000 a day after buying credit once for 10 dollars (its pages, 2026-12-29). What happens to your text depends on the company that runs it." },
+  "Groq": { kind: "openai_compatible", preset: "groq", locality: "cloud", base: "https://api.groq.com/openai/v1", approved: ["public"], key: "AIRAG_KEY_GROQ",
+    note: "Written after Groq's documentation and tested against an imitation of it, not with a real account. Groq's list names no prices, so AIRAG cannot tell a free request from a paid one: with “only free” nothing would be sent. Whether an account can be charged depends on its plan there, which AIRAG cannot see. Limits that Groq states in its answers appear under Usage and routing." },
+  "Cloudflare Workers AI": { kind: "openai_compatible", preset: "cloudflare", locality: "cloud", base: "https://api.cloudflare.com/client/v4/accounts/ACCOUNT_ID/ai/v1", approved: ["public"], key: "AIRAG_KEY_CLOUDFLARE",
+    note: "Write the ID of your account in place of ACCOUNT_ID, and the names of the models yourself (they begin with @cf/): no list of models is known at this address. Written after Cloudflare's documentation and tested against an imitation of it, not with a real account. A part of each day is free there; on a paid plan more is charged, and AIRAG cannot see which plan you have." },
   "Notebook (Kaggle, Colab), by hand": { kind: "batch_export", locality: "cloud", approved: ["public"], extra: { export_ttl_hours: 24 }, model: "smollm2-1.7b-q4",
     note: "No connection to a notebook: you download a job, run it in a notebook that you start yourself, and import the result. The model is one from the list in the notebook; this small one is for a first try. The instructions are in docs/rc8/BATCH_WORKFLOW.md." },
 };
@@ -264,7 +268,7 @@ async function editProvider(p, again, providers = []) {
   const id = h("input", { value: p ? p.id : "", disabled: !!p, pattern: "[a-z0-9_\\-]+", maxlength: 64 });
   const name = h("input", { value: p ? p.display_name : "" });
   const kind = select(Object.entries(KINDS).map(([k, l]) => ({ value: k, label: l })), p ? p.kind : "openai_compatible");
-  const preset = select([{ value: "", label: "(none)" }, ...["llama_cpp", "ollama", "vllm", "openrouter", "gemini", "openai"].map((k) => ({ value: k, label: k }))], cfg0.preset || "");
+  const preset = select([{ value: "", label: "(none)" }, ...["llama_cpp", "ollama", "vllm", "openrouter", "gemini", "groq", "cloudflare", "openai"].map((k) => ({ value: k, label: k }))], cfg0.preset || "");
   const locality = select([["local", "this computer"], ["private_remote", "another computer of mine"], ["cloud", "outside my network"], ["worker_pool", "a notebook that I start"]].map(([k, l]) => ({ value: k, label: l })), p ? p.locality : "cloud");
   const baseUrl = h("input", { value: p ? p.base_url : "", placeholder: "https://api.example.invalid/v1", inputmode: "url" });
   const keyRef = h("input", { value: String(cfg0.api_key_ref || "").replace(/^env:/, ""), placeholder: "AIRAG_KEY_EXAMPLE", autocomplete: "off", spellcheck: "false" });

@@ -4,6 +4,7 @@ import { state } from "./app.js";
 import { jobEl } from "./batch.js";
 import { viewCosts } from "./costs.js";
 import { providerBadge, viewEmbeddings, viewProviders } from "./providers.js";
+import { viewUsage } from "./routing.js";
 import { badge, clear, confirmDialog, drawing, errorToast, fill, fmtBytes, fmtTime, h, modal, select, statusBadge, toast } from "./ui.js";
 
 let timer = null;
@@ -14,11 +15,11 @@ export async function mount(view) {
     return;
   }
   const sub = location.hash.split("/")[2] || "status";
-  const tabs = [["status", "Status"], ["providers", "Providers"], ["embeddings", "Embeddings"], ["costs", "Costs and connections"], ["workers", "Workers"], ["jobs", "Jobs"], ["batch", "Batch jobs"], ["audit", "Audit log"]];
+  const tabs = [["status", "Status"], ["providers", "Providers"], ["embeddings", "Embeddings"], ["usage", "Usage and routing"], ["costs", "Costs and connections"], ["workers", "Workers"], ["jobs", "Jobs"], ["batch", "Batch jobs"], ["audit", "Audit log"]];
   view.append(h("div", { class: "toolbar" }, ...tabs.map(([k, l]) => h("a", { href: `#/admin/${k}`, class: `tab-link ${sub === k ? "active" : ""}` }, l))));
   const body = h("div", { class: "page" });
   view.append(body);
-  await ({ status: viewStatus, providers: viewProviders, embeddings: viewEmbeddings, costs: viewCosts, workers: viewWorkers, jobs: viewJobs, batch: viewBatch, audit: viewAudit }[sub] || viewStatus)(body, again);
+  await ({ status: viewStatus, providers: viewProviders, embeddings: viewEmbeddings, usage: viewUsage, costs: viewCosts, workers: viewWorkers, jobs: viewJobs, batch: viewBatch, audit: viewAudit }[sub] || viewStatus)(body, again);
 }
 
 export function unmount() { if (timer) clearTimeout(timer); timer = null; }

@@ -5,6 +5,7 @@ import { jobActions } from "./batch.js";
 import { fileDiffs } from "./diff.js";
 import { modelPicker } from "./models.js";
 import { allShown, completionBox, levelBadge, requirementsTable, testsToApprove } from "./requirements.js";
+import { commandText } from "./routing.js";
 import { badge, clear, confirmDialog, drawing, errorToast, fill, fmtTime, h, modal, select, toast } from "./ui.js";
 
 const STATES = {
@@ -134,13 +135,19 @@ export async function newRunForm(box, { projectId = "", onCreated, files = [] })
   const remember = () => { draft = { owner, ...part, ...Object.fromEntries(Object.entries(typed).map(([k, el]) => [k, el.value])) }; };
 
   const modelBox = h("div");
-  let roles = null;
+  let roles = null, begun = null, suggested = "";
   const reviewOn = h("input", { type: "checkbox" });
   let reviewers = [];
   const reviewBox = h("div", { hidden: true });
   const drawModels = () => {
     const cls = project().classification || "private";
-    roles = rolesEditor(cls, roles ? roles.get() : {});
+    const s = project().settings || {}, begins = s.for_code || (s.default_provider ? { provider_id: s.default_provider, model: s.default_model } : null);
+    const usual = commandText(s.test_command), chosen = roles ? roles.get() : {};
+    if (!command.value || command.value === suggested) command.value = suggested = usual;
+    // What the project names is only a suggestion here: a choice in this form stays when the project is changed.
+    const untouched = !chosen.default || begun && chosen.default.provider_id === begun.provider_id && (chosen.default.model || "") === (begun.model || "");
+    begun = untouched && begins ? { provider_id: begins.provider_id, model: begins.model || null } : untouched ? null : begun;
+    roles = rolesEditor(cls, untouched ? { ...chosen, default: begun || undefined } : chosen);
     reviewers = [modelPicker(cls, {}, { empty: "same model as the main one" }), modelPicker(cls, {}, { empty: "no second reviewer" })];
     fill(modelBox, roles.el, project().id ? h("p", { class: "muted small" }, `This project is “${cls}”. Only models approved for that are offered, for every request of the run.`) : null);
     fill(reviewBox, h("p", { class: "muted small" }, "Reviewers see the change and the task, not each other's answers. Only different models count as independent."), ...reviewers.map((r) => r.el));

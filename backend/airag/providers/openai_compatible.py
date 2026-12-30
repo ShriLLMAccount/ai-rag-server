@@ -32,6 +32,7 @@ import httpx
 from ..config import resolve_secret
 from ..core import netpolicy
 from ..core.redaction import contains_secret, redact
+from . import limits
 from .base import (
     NOT_SENT,
     Capabilities,
@@ -82,6 +83,9 @@ PRESETS: dict[str, dict[str, Any]] = {
     "openrouter": {"base_url": "https://openrouter.ai/api/v1", "locality": "cloud"},
     "gemini": {"base_url": "https://generativelanguage.googleapis.com/v1beta/openai", "locality": "cloud"},
     "openai": {"base_url": "https://api.openai.com/v1", "locality": "cloud"},
+    # By their documentation, not tried with a real account: docs/rc9/PROVIDER_COMPATIBILITY.md
+    "groq": {"base_url": "https://api.groq.com/openai/v1", "locality": "cloud"},
+    "cloudflare": {"base_url": "https://api.cloudflare.com/client/v4/accounts/ACCOUNT_ID/ai/v1", "locality": "cloud"},
 }
 
 
@@ -93,6 +97,8 @@ def validate_base_url(url: str, locality: str) -> str:
     ``cloud`` provider must not point at an internal address or ``localhost``. Host names are not resolved here
     (DNS may change); see docs/SECURITY_MODEL.md for the residual DNS risk of admin-configured URLs.
     """
+    if "ACCOUNT_ID" in url:
+        raise ValueError("the address contains the ID of your account there: write it in place of ACCOUNT_ID")
     p = urlparse(url)
     if p.scheme not in {"http", "https"} or not p.hostname:
         raise ValueError("base_url must be an http(s) URL with a host")
@@ -163,6 +169,7 @@ def _retry_hint(headers: Any, body: str) -> float | None:
     return None
 
 
+_USED_UP = re.compile(r"daily free allocation|requires? (?:a|the) (?:workers )?paid plan|upgrade to (?:the |a )?(?:cloudflare'?s? )?(?:workers )?paid", re.I)
 _MODERATED = re.compile(r"moderation|flagged|content[ _-]?(?:policy|filter)|safety|request blocked|prompt injection", re.I)
 
 
@@ -186,6 +193,9 @@ def _map_status(status: int, body: str, provider_id: str, started: bool = False,
     if status == 403 and re.search(r"budget|key_limit", source):
         # OpenRouter: a limit that the owner of the account has set. The key is a good one.
         return ProviderError(ErrorCode.POLICY, f"a spending limit of the account (quota) is reached (403): {snippet}", provider_id=provider_id,
+                             retryable=False)
+    if status in (403, 429) and _USED_UP.search(body):  # Cloudflare: the free share of the day, or a model that is not part of the free plan
+        return ProviderError(ErrorCode.POLICY, f"the plan of the account (quota) does not allow this ({status}): {snippet}", provider_id=provider_id,
                              retryable=False)
     if status == 403 and _MODERATED.search(body):
         return ProviderError(ErrorCode.POLICY, f"the provider refused the content of the request (403): {snippet}", provider_id=provider_id,
@@ -283,9 +293,10 @@ def _model_info_from_entry(m: dict[str, Any]) -> ModelInfo | None:
     meta = m.get("meta") if isinstance(m.get("meta"), dict) else {}
     top = m.get("top_provider") if isinstance(m.get("top_provider"), dict) else {}
     ctx: Any = (meta.get("n_ctx") or m.get("context_length") or m.get("max_model_len")  # the last: vLLM
+                or m.get("context_window")  # Groq
                 or top.get("context_length") or meta.get("n_ctx_train"))
     ctx = ctx if isinstance(ctx, int) and not isinstance(ctx, bool) and ctx > 0 else None
-    out_tokens = top.get("max_completion_tokens")
+    out_tokens = top.get("max_completion_tokens") or m.get("max_completion_tokens")
     out_tokens = out_tokens if isinstance(out_tokens, int) and not isinstance(out_tokens, bool) else None
     caps: dict[str, Any] = {}
     arch = m.get("architecture") if isinstance(m.get("architecture"), dict) else {}
@@ -462,9 +473,22 @@ class OpenAICompatibleProvider(Provider):
                 transport=self._transport,
                 follow_redirects=False,
                 trust_env=self._trust_env(),
-                event_hooks={"request": [self._count]},
+                event_hooks={"request": [self._count], "response": [self._heard]},
             )
         return self._client
+
+    async def _heard(self, response: httpx.Response) -> None:
+        if self.on_limits is not None:
+            self.on_limits(response.headers)
+
+    async def limits_of_key(self) -> dict[str, Any]:
+        """What the provider says about the key itself. Only OpenRouter has a known address for that; asking costs nothing."""
+        if not self._is_openrouter:
+            raise ProviderError(ErrorCode.BAD_REQUEST, "no way is known to ask this provider for the limits of a key", provider_id=self.id)
+        status, data = await self._get_json(f"{self.base_url}/key")
+        if status != 200:
+            raise self._map_error(status, str(data))
+        return limits.of_key(data)
 
     async def _count(self, request: httpx.Request) -> None:
         """Every request passes here directly before it leaves. Those that make a model work count, whatever they are for: also a repeated
@@ -727,6 +751,9 @@ class OpenAICompatibleProvider(Provider):
             if status == 200 and isinstance(data, dict):
                 return ollama_models(data)
         status, data = await self._get_json(f"{self.base_url}/models")
+        if status in (404, 405, 501):
+            raise ProviderError(ErrorCode.BAD_REQUEST, f"it answers, but gives no list of models at this address ({status}). Check the address; if it is"
+                                " right, enter the names of the models yourself", provider_id=self.id)
         if status != 200:
             raise self._map_error(status, str(data))
         items = data.get("data", []) if isinstance(data, dict) else []
@@ -886,7 +913,8 @@ class OpenAICompatibleProvider(Provider):
                     break
                 if req.ticket is not None and self._is_openrouter:
                     req.ticket.named(chunk.get("id"))
-                if isinstance(usage := chunk.get("usage"), dict) and usage:  # first: what failed can have cost something too
+                usage = chunk.get("usage") or (x["usage"] if isinstance(x := chunk.get("x_groq"), dict) and "usage" in x else None)
+                if isinstance(usage, dict) and usage:  # first: what failed can have cost something too
                     yield StreamEvent(type="usage", usage=usage)
                 if chunk.get("error") is not None:
                     raise self._stream_error(chunk["error"])

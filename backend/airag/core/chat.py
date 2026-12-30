@@ -91,6 +91,16 @@ class ChatError(Exception):
 
 
 @dataclass
+class Beginning:
+    """The provider that a new conversation begins with, and who chose it: project | last (used last) | first (a local one) | asked."""
+
+    provider_id: str | None
+    model: str | None
+    fallbacks: list[str]
+    source: str
+
+
+@dataclass
 class SendOptions:
     provider_id: str | None = None
     model: str | None = None
@@ -237,21 +247,23 @@ class ChatService:
     def uses_memory(self, conv: dict[str, Any]) -> bool:
         return bool(conv["project_id"]) and conv["settings"].get("use_memory", True) is not False
 
-    def default_provider(self, owner_id: str, project_id: str | None, classification: str) -> tuple[str | None, str | None]:
+    def beginning(self, owner_id: str, project_id: str | None, classification: str, use: str = "chat") -> Beginning:
         """Where a new conversation begins: what the project names, else what was used last, else a local one, else the first that may.
         A service that can cost money is only taken if the user has chosen it before. Whoever it is, it is shown and can be changed."""
         project = loads(self.db.scalar("SELECT settings_json FROM projects WHERE id = ?", (project_id,)) or "{}", {}) if project_id else {}
         configs = {c.id: c for c in self.providers.list_configs(include_disabled=False)
                    if privacy.provider_allows(c.approved_classifications, c.locality, classification)}
-        if project.get("default_provider") in configs:
-            return project["default_provider"], project.get("default_model") or None
+        own = project.get("for_code") if use == "code" else None  # a choice of its own for work on code, if the project has one
+        for choice in (own, {"provider_id": project.get("default_provider"), "model": project.get("default_model"), "fallbacks": project.get("fallbacks")}):
+            if choice and choice.get("provider_id") in configs:
+                return Beginning(choice["provider_id"], choice.get("model") or None, list(choice.get("fallbacks") or []), "project")
         for r in self.db.query("SELECT provider_id, model FROM conversations WHERE owner_id = ? AND provider_id IS NOT NULL AND mode != 'agent'"
                                " ORDER BY updated_at DESC LIMIT 20", (owner_id,)):
             if r["provider_id"] in configs:
-                return r["provider_id"], r["model"]
+                return Beginning(r["provider_id"], r["model"], [], "last")
         harmless = [c for c in configs.values() if c.locality != "cloud"]
         first = next((c for c in harmless if c.kind != "simulated"), next(iter(harmless), None))
-        return (first.id if first else None), None
+        return Beginning(first.id if first else None, None, [], "first")
 
     def target(self, conv: dict[str, Any]) -> dict[str, Any] | None:
         """What is known of the model that this conversation asks: before something is sent that it cannot take."""
@@ -698,6 +710,11 @@ class ChatService:
                 error = in_words(exc.code, exc.message)
                 if gen.text or (exc.started_output and not draft.hidden):
                     return "interrupted", error  # never silently switch providers mid-answer
+                if exc.maybe_processed and cand.provider.cfg.locality != "local" and idx + 1 < len(turn.candidates):
+                    # It has the question, may have worked on it, and may charge for it. Whether somebody else gets it as well is for a person to
+                    # decide. A server on this computer that broke off has done nothing that lasts: then the named fallback is asked.
+                    turn.routing["not_asked"] = [c.provider.id for c in turn.candidates[idx + 1:]]
+                    return "error", f"{error} {UNCERTAIN}"
                 continue
             attempt |= {"ok": True, "ms": round((time.monotonic() - t0) * 1000), "first_token_ms": draft.first_ms(t0)}
             turn.routing["attempts"].append(attempt)
@@ -903,6 +920,7 @@ SUMMARY_CHARS = 6000
 SUMMARY_SYSTEM = ("You summarize a conversation so that it can go on without its first part. Keep facts, numbers, names, decisions, open questions"
                   " and what the user asked for. Say who said what where it matters. Add nothing that was not said.")
 SUMMARY_TASK = "Summarize the conversation so far in at most 250 words. Write only the summary."
+UNCERTAIN = "(It may have worked on the question all the same, so no other provider was asked by itself. Ask again if you want that.)"
 _SCHEMA_REFUSED = re.compile(r"response_?format|json[ _]?schema|json[ _-]?mode|json_?validate|schema|structured|grammar|\bformat\b|mime_?type", re.IGNORECASE)
 MAX_STORED_EXCERPT = 20_000
 

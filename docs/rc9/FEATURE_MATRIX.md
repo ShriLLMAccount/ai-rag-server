@@ -77,10 +77,12 @@
 |---|---|---|---|
 | llama.cpp, Ollama | validated with real servers and small models in RC8 | unchanged | `docs/rc8/LOCAL_INFERENCE.md` |
 | OpenRouter, Gemini | partly validated | partly validated | provider contract tests |
-| Groq, Cloudflare | absent | step 9 | |
+| Groq, Cloudflare | absent | presets, **simulated only**; [PROVIDER_COMPATIBILITY.md](PROVIDER_COMPATIBILITY.md) | `test_rc9_routing` |
 | Notebook workers, batches | partly validated: run in a container, not at Kaggle or Colab | unchanged | `docs/rc8` |
-| Order of providers for a failure | partial: API only | step 9 | `test_privacy_and_routing` |
-| Usage per provider | partial: today's numbers | step 9 | |
+| Order of providers for a failure | partial: API only | validated: settings of the project and of the conversation; nobody steps in if the first one may have worked on it | `test_privacy_and_routing`, `test_rc9_routing`, browser |
+| Who would be asked, and why not the others | absent | validated | `test_rc9_routing` (compared with the real choice), browser |
+| Settings of a project (name, class, providers, test command) | backend only | validated | `test_rc9_routing`, browser |
+| Usage per provider | partial: today's numbers | validated: 14 days, failures by kind, limits with their source | `test_rc9_routing`, browser |
 
 ## Search, research, evaluation
 

@@ -6,6 +6,7 @@ import { ChatPanel } from "./chat.js";
 import { diffView } from "./diff.js";
 import { Editor, textDiff } from "./editor.js";
 import { createSample, indexState, indexStatus, sampleAgain, showSample, updateIndex } from "./indexing.js";
+import { projectSettings } from "./routing.js";
 import { badge, clear, confirmDialog, drawing, errorToast, fmtBytes, fmtTime, h, menu, modal, prompt, select, statusBadge, toast } from "./ui.js";
 
 let ctx = null;
@@ -842,6 +843,7 @@ export async function mount(view) {
       try { const p = await post("/api/projects", { name }); sessionStorage.setItem("code.project", p.id); await mount(clear(view)); } catch (e) { errorToast(e); }
     } }, "New project"),
     h("button", { class: "link", title: "An invented project for trying everything out, and what you can ask it", onclick: sample }, "Sample project"),
+    pid ? h("button", { class: "link", title: "Name, class of the data, which provider is asked, test command", onclick: async () => { if (await projectSettings(pid)) await mount(clear(view)); } }, "Settings") : null,
     pid ? h("button", { class: "link danger", onclick: async () => {
       const p = state.projects.find((x) => x.id === sel.value);
       if (!(await confirmDialog("Delete project", `Delete project "${p.name}", its workspace, documents and conversations? This cannot be undone.`, "Delete project", true))) return;
