@@ -55,7 +55,9 @@ def load(directory: Path) -> Dataset:
             d = {"format": FORMAT, "id": d["kb"], "title": d["kb"], "description": d.get("description", ""), "kind": "documents", "version": 1,
                  "split": {"heldout": "held-out"}.get(directory.parent.name, "development"), "questions": d["questions"]}
         root = directory / "docs"
-        docs = {str(p.relative_to(root)): p.read_text(encoding="utf-8") for p in sorted(root.rglob("*")) if p.is_file() and not p.is_symlink()} if root.is_dir() else {}
+        # An installation with pip puts __pycache__ beside every .py file, also beside those that are only text to be asked about.
+        docs = {str(p.relative_to(root)): p.read_text(encoding="utf-8") for p in sorted(root.rglob("*"))
+                if p.is_file() and not p.is_symlink() and "__pycache__" not in p.parts} if root.is_dir() else {}
     except (OSError, UnicodeDecodeError, ValueError, KeyError) as exc:
         raise DatasetError(f"{directory.name}: cannot be read ({type(exc).__name__}: {exc})"[:300]) from exc
     cases = d.get("tasks" if d.get("kind") == "coding" else "questions")

@@ -1,12 +1,14 @@
 # Handoff
 
-For the next person or agent picking this up. Last updated 2026-12-29 (RC8).
+For the next person or agent picking this up. Last updated 2026-12-30 (RC9).
 
 ## Where things stand
 
+* **RC9 (branch `claude/quirky-babbage-8603mm`, version `0.1.0rc9`)** is about costs under control, conversations, the workspace, long work and evaluation, and is built on the exact RC8 commit `a2778e1`. Start with
+  [rc9/CURRENT_STATE.md](rc9/CURRENT_STATE.md), [rc9/HANDOFF.md](rc9/HANDOFF.md) and [rc9/RC9_READINESS_REPORT.md](rc9/RC9_READINESS_REPORT.md). The text of its pull request is prepared, not opened.
 * **RC8 (branch `claude/funny-knuth-efkleq`, version `0.1.0rc8`)** is about providers: setting them up in the browser, honest statements about what works, costs, consent,
   real local models, notebooks by hand. It is built on the exact RC7 commit `7f52600`. Start with [rc8/CURRENT_STATE.md](rc8/CURRENT_STATE.md),
-  [rc8/HANDOFF.md](rc8/HANDOFF.md) and [rc8/RC8_READINESS_REPORT.md](rc8/RC8_READINESS_REPORT.md). Its pull request is prepared, not opened.
+  [rc8/HANDOFF.md](rc8/HANDOFF.md) and [rc8/RC8_READINESS_REPORT.md](rc8/RC8_READINESS_REPORT.md). Its pull request is #8; its description is newer than the documents of RC8 where they speak of costs.
 * **RC7 (branch `claude/relaxed-allen-nysc12`, version `0.1.0rc7`)** is about installing, moving, repairing and running the platform, and is built on the exact RC6 commit `8ec0a6c`. Start with
   [rc7/CURRENT_STATE.md](rc7/CURRENT_STATE.md), [rc7/HANDOFF.md](rc7/HANDOFF.md) and [rc7/RC7_READINESS_REPORT.md](rc7/RC7_READINESS_REPORT.md). Its pull request is prepared, not opened.
 * **RC6 (branch `claude/practical-einstein-e6w4x2`, version `0.1.0rc6`)** makes the coding agent prove what it did, point by point, and is built on the exact RC5
@@ -20,8 +22,8 @@ For the next person or agent picking this up. Last updated 2026-12-29 (RC8).
 
 ## Next actions, in order
 
-1. **Owner decisions**: see the readiness report, "Decisions for the owner".
-2. **The owner's checklist** ([rc8/OWNER_TEST_CHECKLIST.md](rc8/OWNER_TEST_CHECKLIST.md)): a local model first, then Gemini, OpenRouter (free only) and one notebook.
+1. **Independent reviews** of RC9 by somebody who did not write it; where to look first is in [rc9/HANDOFF.md](rc9/HANDOFF.md). Then the owner's decisions in the readiness report.
+2. **The owner's checklist** ([rc9/OWNER_TEST_CHECKLIST.md](rc9/OWNER_TEST_CHECKLIST.md)): a local model first, then providers outside (free only) and one notebook ([rc8/OWNER_TEST_CHECKLIST.md](rc8/OWNER_TEST_CHECKLIST.md)).
    Record results in TEST_RESULTS.md under "live".
 3. **Hardware validation** on the target laptop: first the checklist in [rc7/DEPLOYMENT_GUIDE.md](rc7/DEPLOYMENT_GUIDE.md), then [HARDWARE_VALIDATION_REQUIRED.md](HARDWARE_VALIDATION_REQUIRED.md): rebuild
    llama.cpp without `-march=native`, repeat `scripts/real_inference_smoke.py` and `scripts/bench_scale.py` there.

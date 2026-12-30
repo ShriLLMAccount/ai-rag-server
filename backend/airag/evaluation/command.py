@@ -80,9 +80,10 @@ def app(args: argparse.Namespace) -> int:
 def sets(args: argparse.Namespace) -> int:
     from .datasets import built_in
 
-    for d in built_in().values():
+    faulty: list[str] = []
+    for d in built_in(faulty).values():
         print(f"{d.id:24} {d.split:12} {len(d.cases):3} {'tasks    ' if d.kind == 'coding' else 'questions'}  {d.title}. {d.description}")
-    return 0
+    return 1 if faulty else 0
 
 
 def _user(ctx: Any, name: str | None) -> str:

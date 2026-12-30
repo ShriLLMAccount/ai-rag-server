@@ -5,7 +5,9 @@ EVIDENCE LEVEL: scripted providers, written answers, real SQLite files. The answ
 
 from __future__ import annotations
 
+import argparse
 import asyncio
+import compileall
 import io
 import json
 import os
@@ -20,7 +22,7 @@ from typing import Any
 import httpx
 import pytest
 
-from airag.evaluation import datasets
+from airag.evaluation import command, datasets
 from airag.evaluation.service import Evaluations, code_in
 from airag.grounding.answer import ground
 from airag.grounding.text import english_not
@@ -302,3 +304,15 @@ def test_a_window_that_nobody_has_named_does_not_cut_an_answer(app_ctx: Any, kno
     room = client.get(f"/api/conversations/{cid}").json()["messages"][-1]["routing"]["prompt"].get("answer_cut_to")
     got = p.requests[-1].params.max_tokens
     assert got == (sent or room) and (room is None) == (sent is not None) and got <= (known or got)
+
+
+# ---- found by the complete run after it ----------------------------------------------------------------------------------------------------------------------------------
+def test_an_installation_with_pip_does_not_damage_the_sets_of_questions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    before = {i: d.sha256 for i, d in datasets.built_in().items()}
+    shutil.copytree(datasets.BUILT_IN, tmp_path / "data", ignore=shutil.ignore_patterns("__pycache__"))
+    monkeypatch.setattr(datasets, "BUILT_IN", tmp_path / "data")
+    assert compileall.compile_dir(tmp_path / "data", quiet=1) and list(tmp_path.rglob("*.pyc"))  # what pip does with every .py file of a package
+    assert len(before) == 6 and {i: d.sha256 for i, d in datasets.built_in().items()} == before
+    assert command.sets(argparse.Namespace()) == 0
+    (tmp_path / "data" / "harbour-development" / "dataset.json").write_text("{", encoding="utf-8")
+    assert command.sets(argparse.Namespace()) == 1  # a check that finds something does not end with "all right"

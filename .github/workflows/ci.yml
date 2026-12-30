@@ -218,6 +218,9 @@ jobs:
           done
           test "$(docker exec airag-ci id -u)" = 1000
           docker exec airag-ci git --version
+          # What comes with the package is complete after an installation, too (fails if one of the sets cannot be read).
+          docker exec airag-ci airag eval datasets
+          docker exec airag-ci airag eval app
           # Worker routes live on the separate worker listener (8081), never on the UI port.
           code="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/worker-api/v1/health)"
           if [ "$code" != 404 ]; then echo "worker API reachable on the UI port (HTTP $code)"; exit 1; fi
