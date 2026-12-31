@@ -100,6 +100,9 @@ directory; set `AIRAG_HOST_DATA_DIR` to it.
 ## Limits, said plainly
 
 * **What happened after the last backup is lost** if the disk dies. There is no replication. How often you make backups decides how much that is.
+* **A backup keeps what it had on its day.** What you delete later is still in it, nothing deletes it because of that, and restoring it brings back what was deleted since. A **new** backup does not take along what was deleted before
+  it: neither remains in the search index, nor workspaces that no project leads to. The latter are named as "not kept"; `./airagctl cleanup --dry-run` says more. How deleted text also leaves the live files of an existing installation:
+  [../rc10d2a/OWNERSHIP_AND_DELETION.md](../rc10d2a/OWNERSHIP_AND_DELETION.md#an-existing-installation).
 * **Checksums find damage, not forgery.** Someone who can change an archive can also change its checksums. Restore only archives that you made yourself; an archive decides who is an administrator.
 * A backup of files that somebody edits at that moment, outside the application, can hold one file from before and one from after the change. The database is always from one moment.
 * Owners, access control lists, hard links, device files and sockets in workspaces are not kept. Restored files belong to the user of the application.

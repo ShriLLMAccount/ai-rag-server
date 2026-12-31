@@ -15,6 +15,7 @@ import os
 import shutil
 import subprocess
 import threading
+import time
 import zipfile
 from collections.abc import Callable
 from typing import Any
@@ -174,6 +175,23 @@ def test_an_unchanged_file_stays_in_the_index(world: Any) -> None:
     ctx.retrieval.look_at_all()
     on_disk(ctx, p + "x", "").rename(on_disk(ctx, p, ""))
     assert OLD in texts(client, p, f"{OLD} valve"), "and is not thrown away either"
+
+
+def test_comparing_files_that_only_got_other_times_changes_no_record_and_reads_each_once(world: Any, monkeypatch: Any) -> None:
+    """As after a restore or a move to another machine: the drill of the installation compares all tables row by row."""
+    from airag.retrieval import service
+
+    client, ctx, p = world
+    for f in on_disk(ctx, p, "docs").iterdir():
+        os.utime(f)
+    before = [tuple(r) for r in ctx.db.query("SELECT * FROM documents ORDER BY id")]
+    time.sleep(0.15)  # a file that was written just now is read again, because its clock is coarse
+    read, reads = service.safefs.read_file, []
+    monkeypatch.setattr(service.safefs, "read_file", lambda root, rel, *a: (reads.append(rel), read(root, rel, *a))[1])
+    for _ in range(3):
+        assert ctx.retrieval.look_at_all() == 0
+    assert sorted(r for r in reads if r != ".gitignore") == sorted(r["source_ref"] for r in ctx.db.query("SELECT source_ref FROM documents WHERE source = 'workspace'")) != []
+    assert [tuple(r) for r in ctx.db.query("SELECT * FROM documents ORDER BY id")] == before
 
 
 def test_a_small_change_does_not_index_the_project_anew(world: Any) -> None:

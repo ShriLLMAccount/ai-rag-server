@@ -13,6 +13,9 @@ migrates it after its backup. Evidence and limits: `docs/rc9/`. **Not production
   providers that wait for it.
 - `free_only` promised too much in RC8 when several requests ran at the same time or an answer was stopped. What holds now, and what cannot be guaranteed: `docs/rc9/COST_CONTROLS.md`.
 - PDF and Office files are read in a process of its own with limits for time and memory.
+- `DELETE /api/files/{id}` refuses (409, with the names) to delete an attachment that other conversations use too, unless `anyway=true` is given. Answers to deletions have the new field `left`.
+- An answer ends with an error if one of its sources was changed or deleted before the request left; no other provider is asked with the old text.
+- The first start after RC10D.1 or earlier cleans remains of earlier deletions out of the search index. There is no migration of the schema.
 
 ### Added
 - **Record of costs**: every request with its purpose, tokens and cost; *unknown* is a value of its own and never zero. Budgets for a day and a month that hold for requests at the same time.
@@ -32,6 +35,11 @@ migrates it after its backup. Evidence and limits: `docs/rc9/`. **Not production
 - After the review of RC9 (RC10D.1): identical documents that arrived at the same moment could delete each other. Attachments of a conversation that goes on in another project were deleted with the first project, and could not be
   used again there. A document that is sent again with a stricter class, and an attachment that leaves a project, keep the stricter protection.
   An attachment that another conversation used for the first time while its own one was deleted could be lost; now the question keeps it, or is refused (409) and not stored.
+- After the review of RC9 (RC10D.2A), deletion: words of deleted documents stayed readable in the search index and in new backups; workspaces of deleted projects could stay on the disk and enter new backups; attachments, summaries and the
+  text of notebook and worker jobs outlived their question; an interruption could bring a deleted or replaced document back into the search. Now records go in one transaction, the answer says what the disk did not give up, and
+  `airag cleanup` shows and removes what is left. Rules: `docs/rc10d2a/OWNERSHIP_AND_DELETION.md`.
+- After the review of RC9 (RC10D.2A), search: changed, moved and deleted files of a workspace were found and cited with their old text until the index was updated, also if size and time were the same. Now every passage is compared with its
+  file, what changed after the search is not sent to anybody, and the pages, answers and refusals say how many files the index has not read yet.
 - Two requests at the same time could both pass a limit; the cost of a stopped answer was not seen.
 - `max_cost_usd` of a review was accepted and ignored.
 - Reading a run in the moment in which it ends was an internal error.

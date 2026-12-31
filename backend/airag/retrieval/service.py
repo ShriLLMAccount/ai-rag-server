@@ -446,7 +446,7 @@ class RetrievalService:
             key = (project_id, rel, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
             if (sha := self._hashes.get(key)) is None or now() - st.st_ctime < 2 * CLOCK_S:
                 sha = hashlib.sha256(safefs.read_file(root, rel, most or self.settings.max_file_bytes)).hexdigest()
-                if len(self._hashes) > 5000:
+                if len(self._hashes) > 50_000:
                     self._hashes.clear()
                 self._hashes[key] = sha
             return sha
@@ -551,12 +551,8 @@ class RetrievalService:
             st = new.get(d["source_ref"])
             if d["status"] == "pending" or (st is not None and self._untouched(d, st)):
                 continue
-            t = now()
-            if (live := self._live(d)) is False:
+            if self._live(d) is False:  # the same content with another time, as after a restore, changes nothing here: _hashes remembers it
                 wrong.append(d)
-            elif live and st is not None and t - st.st_ctime > 2 * CLOCK_S:  # the same content; the next comparison need not read it again
-                self.db.execute("UPDATE documents SET size = ?, mtime = ?, updated_at = ? WHERE id = ? AND sha256 = ? AND updated_at = ?",
-                                (st.st_size, st.st_mtime, t, d["id"], d["sha256"], d["updated_at"]))
         wrong += [d for d in docs if d["status"] == "pending" and self._sha_of_file(project_id, d["source_ref"]) == ""]
         if wrong:
             self._take_out(project_id, wrong)

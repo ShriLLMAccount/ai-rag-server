@@ -154,5 +154,16 @@ Status: experimental release candidate. Ordered roughly by impact. "Security" it
     question checks again whether its attachments are there and allowed, whether the conversation is still in its project, and whether the classification has become stricter. If the question is first, the deletion hands the file over to
     its conversation. If the deletion is first, the question is refused with 409 and nothing of it is stored. This holds for a new question, a changed one, asking again, and a question that is stored although no provider may answer it.
     A continued conversation (fork) is read and written in one transaction.
-    *What stays:* `DELETE /api/files/{id}` and the replacement of a document still delete the file for every conversation that uses it. What is changed after a question is stored holds from the next question on. Files that were lost
-    before cannot be brought back.
+    *What stays:* Files that were lost before cannot be brought back. (The rest of what stood here, about `DELETE /api/files/{id}`, replaced documents and changes after a question is stored, was corrected in RC10D.2A.)
+
+## Corrected in RC10D.2A
+
+45. **Deletion and the search did not agree with each other**: deleted text in the search index and in new backups, workspaces of deleted projects, attachments and prompts that outlived their question, documents that came back after an
+    interruption, and changed files that were cited as current. What was wrong, what holds now and how it was shown: [rc10d2a/REMEDIATION_REPORT.md](rc10d2a/REMEDIATION_REPORT.md). The rules:
+    [rc10d2a/OWNERSHIP_AND_DELETION.md](rc10d2a/OWNERSHIP_AND_DELETION.md).
+    *What stays, on purpose or not:* deletion by the application is **not forensic erasure**; backups that were made before keep what they had; an answer keeps the passages that it cites; a normal deletion in a workspace can be undone and
+    therefore keeps the text in its patch; the audit log keeps names; what was sent before a deletion cannot be taken back; a new or changed file is found only when the index has read it (the application says how many wait, it does not
+    start a run by itself, because that can cost money).
+46. **A test of the browser can fail without a fault in the application (CODEX-23).** In step I of the acceptance journeys the helper `decide` asks for the state of the run right after "Continue" was pressed. If the request has not arrived yet, it
+    still sees `PAUSED`, returns without a decision, and the test ends with `Cannot read properties of undefined`. Not changed here; the correction is to wait until the state is no longer `PAUSED`. How it was shown:
+    [rc10d2a/REMEDIATION_REPORT.md](rc10d2a/REMEDIATION_REPORT.md#the-browser-journey-step-i-codex-23).

@@ -203,3 +203,11 @@ are internal to the AI-assisted process; no independent external review has been
 * Prompt injection can still mislead the model; human review of patches is the control.
 * No independent security review; no fuzzing; no formal threat-model review.
 * Batch results are unauthenticated (see RC3 additions); small models can fabricate citations or answers (KNOWN_ISSUES 29).
+
+## RC10D.2A additions: deletion
+
+* The records of a deletion and everything made of them change in one transaction. Contents on the disk go after it; what cannot be removed is said, is used by nothing, is in no new backup, and is tried again.
+* The files are what counts, the index is a copy: every passage is compared with its file before it is shown or sent, and once more whenever a request leaves, a worker takes a waiting job or a notebook job is downloaded.
+* Deleted rows are overwritten (`secure_delete`), and the full-text index is written anew after a deletion. **This is not forensic erasure**; what is not promised is in
+  [rc10d2a/OWNERSHIP_AND_DELETION.md](rc10d2a/OWNERSHIP_AND_DELETION.md#how-text-leaves-the-disk).
+* What belongs to nobody, and what nobody is known to have deleted, is shown to an administrator and never deleted unasked.
