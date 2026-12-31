@@ -146,3 +146,11 @@ Status: experimental release candidate. Ordered roughly by impact. "Security" it
 
 43. Limits of costs, conversations, workspace, files, research, evaluation and operation: [rc9/KNOWN_LIMITATIONS.md](rc9/KNOWN_LIMITATIONS.md). The most important ones: **nobody can guarantee that a provider charges nothing**, no provider outside was ever contacted,
     the sets of questions are small, only Chromium was tested, and there is no way back to RC8 except the backup that the upgrade makes.
+
+## Open after RC10D.1
+
+44. **RC10D1-R1, open, to be corrected: an attachment can be lost if it is used for the first time in a second conversation at the moment in which its own conversation is deleted.** The question is accepted (200) and its message names the
+    file, but the file is gone: the download and asking again answer 404. *Why:* `ChatService._load_attachments` reads the record before the prompt is made, and the message that would keep the file is stored in a later transaction. A
+    deletion between the two sees no other user of the file. *When:* only for the first use in that conversation; after its message is stored, the file stays. RC9 (`9b72d87`) behaves in the same way; RC10D.1 did not change it. Reproduced on
+    both with a controlled deletion between the two steps. *Proposed, not made:* look again in the transaction that stores the question whether the records are there, and refuse with 409 if one is not, with a test that deletes at that moment.
+    Until then: do not delete a conversation while a question with one of its files is being sent somewhere else; keep the original file.
