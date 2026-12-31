@@ -1,0 +1,116 @@
+{
+ "model": "SmolLM2-1.7B-Instruct-Q4_K_M.gguf",
+ "context": 4096,
+ "threads": 2,
+ "checks": {
+  "discovery": {
+   "ok": true,
+   "http": 200,
+   "diagnosis": "{\"provider_id\": \"local\", \"steps\": [{\"name\": \"network\", \"status\": \"ok\", \"detail\": \"the server answered over HTTP\", \"ms\": 14.3}, {\"name\": \"authentication\", \"status\": \"ok\", \"detail\": \"no key is set, and the server gave its list of models without one\", \"ms\": 14.3}, {\"name\": \"model_discovery\", \"status\": \"ok\", \"detail\": \"1 model(s) listed\", \"ms\": 14.3, \"data\": {\"models\": [\"small\"]}}, {\"name\": \"model_availability\", \"status\": \"ok\", \"detail\": \"'small' is listed by the server\", \"data\": {\"context_length\": "
+  },
+  "answer_in_pieces": {
+   "ok": true,
+   "status": "complete",
+   "error": null,
+   "text": "OK",
+   "pieces": 1,
+   "first_piece_s": 1.33,
+   "seconds": 1.4
+  },
+  "many_pieces": {
+   "ok": true,
+   "status": "complete",
+   "error": null,
+   "text": "One, two, three, four, five, six, seven, eight, nine, ten, eleven, twelve, thirteen, fourteen, fifteen, sixteen, seventeen, eighteen, nineteen, twenty.",
+   "pieces": 40,
+   "first_piece_s": 0.26,
+   "seconds": 5.3
+  },
+  "history": {
+   "ok": true,
+   "status": "complete",
+   "error": null,
+   "text": "Heron Nine",
+   "pieces": 3,
+   "first_piece_s": 0.86,
+   "seconds": 1.1
+  },
+  "history_after_restart": {
+   "ok": true,
+   "status": "complete",
+   "error": null,
+   "text": "Orange",
+   "pieces": 2,
+   "first_piece_s": 0.48,
+   "seconds": 0.8
+  },
+  "model_server_killed_in_the_middle": {
+   "ok": true,
+   "status": "interrupted",
+   "error": "unavailable: connection error: RemoteProtocolError: the connection broke off. The provider may have been stopped or restarted",
+   "text": "Once upon a time, in the heart of the Atlantic Ocean, there stood",
+   "pieces": 15,
+   "first_piece_s": 0.26,
+   "seconds": 4.1
+  },
+  "model_server_away": {
+   "ok": true,
+   "status": "error",
+   "error": "unavailable: connection error: ConnectError: nothing answers at the provider's address. Is the server running, and can this computer reach it?",
+   "text": "",
+   "pieces": 0,
+   "first_piece_s": null,
+   "seconds": 1.0
+  },
+  "model_server_back_without_restart": {
+   "ok": true,
+   "status": "complete",
+   "error": null,
+   "text": "Hello.",
+   "pieces": 2,
+   "first_piece_s": 2.17,
+   "seconds": 2.8
+  },
+  "stop": {
+   "ok": true,
+   "ended_after_s": 0.1,
+   "model_still_working": false,
+   "http": 200,
+   "status": "cancelled",
+   "error": null,
+   "text": "Once upon a time, in a small, quaint",
+   "pieces": 10,
+   "first_piece_s": 0.52,
+   "seconds": 2.2
+  },
+  "longer_than_the_window": {
+   "ok": true,
+   "http": 413,
+   "detail": "{\"detail\":{\"message\":\"the question and the instructions have about 11035 tokens, and the model takes 4096 together with its answer. Nothing was sent. Shorten the question or give the text as a file, or choose a model with a larger window\",\"reasons\":{\"local\":\"the question and the instructions have ab",
+   "seconds": 0.0
+  },
+  "two_at_once": {
+   "ok": true,
+   "answers": [
+    {
+     "status": "complete",
+     "error": null,
+     "text": "One color is blue.",
+     "pieces": 5,
+     "first_piece_s": 1.02,
+     "seconds": 1.8
+    },
+    {
+     "status": "complete",
+     "error": null,
+     "text": "One color is blue.",
+     "pieces": 5,
+     "first_piece_s": 1.89,
+     "seconds": 2.3
+    }
+   ]
+  }
+ },
+ "model_start_s": 3.3,
+ "model_start_again_s": 5.2
+}
