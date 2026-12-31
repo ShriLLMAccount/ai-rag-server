@@ -61,7 +61,15 @@ Interface: new `left`, `note`, `pending_documents`, `?anyway=`; 409 and 410 wher
 | New: `test_rc10d2a_consistency.py`, 81 | 77 failed, 4 passed | 81 passed |
 | New: `test_rc10d2a_interruptions.py`, 11 | 9 failed, 2 passed | 11 passed |
 | The 72 tests of RC10D.1, unchanged | 72 passed | 72 passed |
-@@RESULTS@@
+| Everything except the browser, with the Docker sandbox | 3,921 passed, 16 skipped, 2 expected failures | 4,049 passed, 0 failed, 16 skipped, 2 expected failures, on `a5e189f` |
+| The 20 tests of the browser, with the acceptance journeys | not run here before the work | 20 passed, on `a5e189f` |
+| `ruff`, `secret_scan.py`, `build_notebooks.py --check` | clean | clean |
+
+Of the 16 that are skipped, 14 need real models or servers and two need `shellcheck`; with it installed the 50 tests of `airagctl` passed. The two expected failures are those of RC10D.1. Compared with it only the 128 new tests differ (3,921 + 128 = 4,049). None was deselected
+except the browser tests in the first row, which are the second.
+
+**GitHub.** The first run (`e28f231`) refused the change of times in the database that is described above; it failed for RC8 data on x86-64 and ARM64. On `a5e189f` the installation, and the drills with data of RC8, RC7, RC6 and RC5, passed on
+ARM64; the same job on x86-64 ended earlier, while Git fetched the old versions ("shallow file has changed since we read it"). The results for the commit that holds this text are on its page of GitHub Actions.
 
 What passes before as well are safeguards: they show that the corrections do not delete or refuse too much. A few of the failures before have the reason that a function or a field does not exist there. No existing test was changed or skipped.
 
@@ -72,7 +80,7 @@ returned it 138 to 191 times in each of three trials.
 **Upgrade.** Data written by the code of RC9 (`9b72d87`) and of RC10D.1, with a half deleted document, a workspace left by a deleted project and one of unknown origin, then opened by the new code: 20 of 20 checks each, with backup and restore. The
 old backup is the same byte for byte.
 
-**SQLite 3.40.1 and Python 3.11** (`python:3.11-slim-bookworm`): deletion and interruption tests passed.
+**SQLite 3.40.1 and Python 3.11** (`python:3.11-slim-bookworm`): the 128 new tests and the 72 of RC10D.1: 199 passed, 1 skipped because that image has no git.
 
 ## What it costs
 
