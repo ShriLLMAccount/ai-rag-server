@@ -1,0 +1,6 @@
+# Sample projects and scoring rules of the evaluation. They are frozen (FREEZE.txt), so style is not reported.
+exclude = ["heldout", "dev"]
+line-length = 200
+[lint]
+select = ["F"]
+ignore = ["F401", "F841"]

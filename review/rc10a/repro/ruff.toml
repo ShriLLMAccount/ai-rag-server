@@ -1,0 +1,4 @@
+# Disposable demonstration scripts of the review: only real mistakes are reported here, not style.
+line-length = 200
+[lint]
+select = ["E9", "F"]
