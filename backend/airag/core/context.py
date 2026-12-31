@@ -10,6 +10,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
+from ..agent.states import ACTIVE
 from ..auth.ratelimit import SlidingWindowLimiter
 from ..auth.service import AuthService
 from ..config import Settings
@@ -17,12 +18,14 @@ from ..db import Database
 from ..db.migrate import migrate
 from ..ops import datadir, restored
 from ..providers.base import ProviderConfig
-from ..providers.registry import ProviderRegistry
+from ..providers.registry import ProviderRegistry, not_as_stored
 from ..providers.worker_pool import WorkerPoolProvider
+from ..retrieval import reranking
 from ..retrieval.service import RetrievalService
 from ..workers.broker import JobBroker
 from . import embedding
 from .chat import ChatService
+from .connections import Connections
 from .generation import GenerationRegistry
 
 log = logging.getLogger("airag")
@@ -34,6 +37,7 @@ class AppContext:
     db: Database
     auth: AuthService
     providers: ProviderRegistry
+    connections: Connections
     broker: JobBroker
     retrieval: RetrievalService
     generations: GenerationRegistry
@@ -59,8 +63,11 @@ class AppContext:
     orchestrator: Any = None
     agent: Any = None
     operations: Any = None
+    evaluations: Any = None
+    research: Any = None
     started_at: float = field(default_factory=time.time)
     _housekeeper: asyncio.Task[None] | None = None
+    _watch: asyncio.Task[None] | None = None
 
     async def startup(self, *, background: bool = True) -> None:
         if self.started:
@@ -72,6 +79,8 @@ class AppContext:
         self.retrieval.mark_interrupted()
         self.retrieval.settle_consent()
         self.broker.recover_on_startup()
+        if n := self.providers.costs.recover_on_startup():
+            log.warning("%d request(s) were on their way to a provider when the application stopped: what they cost is unknown", n)
         if self.patches is not None:
             n = self.patches.recover_on_startup()
             if n:
@@ -82,8 +91,16 @@ class AppContext:
             self.orchestrator.recover_on_startup()
         if self.agent is not None:
             self.agent.recover_on_startup()      # after patches and executions: it reads what became of them
+        if self.evaluations is not None:
+            self.evaluations.recover_on_startup()
+        if self.research is not None:
+            self.research.recover_on_startup()
         restored.hold(self.db)  # after a restore nothing continues without a person
+        for pid, why in not_as_stored(self.db.conn).items():  # after an upgrade, for example, until somebody decides
+            log.warning("provider %s: %s", pid, why)
+        await self.end_work_of_disabled()
         if background:
+            self._watch = asyncio.get_running_loop().create_task(self._accounts())
             self.broker.start_reaper()
             self.providers.start_background_health()
             if self.orchestrator is not None:
@@ -91,6 +108,45 @@ class AppContext:
             if self.agent is not None:
                 self.agent.start()
             self._housekeeper = asyncio.get_running_loop().create_task(self._housekeeping())
+
+    async def _accounts(self, every_s: float = 5.0) -> None:
+        while True:
+            await asyncio.sleep(every_s)
+            try:
+                await self.end_work_of_disabled()
+            except Exception:
+                log.exception("looking for work of disabled accounts failed")
+
+    async def end_work_of_disabled(self) -> int:
+        """An account that was disabled has no session left, but what it has started would go on and ask providers. An administrator disables
+        an account with the command line, in another process, so the server has to look."""
+        n = 0
+        for u in [r["id"] for r in self.db.query("SELECT id FROM users WHERE disabled = 1")]:
+            for g in self.generations.active():
+                if g.owner_id == u and not g.cancel.is_set():
+                    g.cancel.set()
+                    n += 1
+            for table, service, end in (("workflow_runs", self.orchestrator, "cancel"), ("agent_runs", self.agent, "pause"), ("evaluations", self.evaluations, "cancel")):
+                if service is None:
+                    continue
+                going = {"workflow_runs": "status IN ('pending','running') AND cancel_requested = 0", "evaluations": "status IN ('queued','running') AND stop_requested = 0",
+                         "agent_runs": f"state IN ({', '.join(repr(str(s.value)) for s in sorted(ACTIVE))}) AND pause_requested = 0"}[table]
+                for r in self.db.query(f"SELECT id FROM {table} WHERE owner_id = ? AND {going}", (u,)):  # noqa: S608 - fixed text from here
+                    more = {"immediately": True} if end == "pause" else {}
+                    try:
+                        await asyncio.to_thread(getattr(service, end), u, r["id"], **more)
+                        n += 1
+                    except Exception as exc:  # it ended at this moment, or cannot be ended; the next look tries again
+                        log.info("work of a disabled account not ended: %s", type(exc).__name__)
+            for r in self.db.query("SELECT id FROM projects WHERE owner_id = ?", (u,)):
+                n += self.retrieval.stop_indexing(r["id"])
+                if self.executions is not None:
+                    for e in self.db.query("SELECT id FROM executions WHERE project_id = ? AND status IN ('queued','running')", (r["id"],)):
+                        await self.executions.cancel(r["id"], e["id"], u)
+                        n += 1
+        if n:
+            log.warning("ended %d piece(s) of work of disabled accounts", n)
+        return n
 
     async def _housekeeping(self, every_s: float = 3600.0) -> None:
         """For a server that runs for months."""
@@ -105,6 +161,7 @@ class AppContext:
             await asyncio.sleep(every_s)
             try:
                 self.auth.purge_expired()
+                await asyncio.to_thread(self.providers.costs.prune)
                 await asyncio.to_thread(self.tidy)
                 free = shutil.disk_usage(self.settings.data_dir).free
                 if free < LOW_FREE:
@@ -124,14 +181,17 @@ class AppContext:
         return {r["storage_name"] for r in self.db.query("SELECT storage_name FROM files")}, {r["id"] for r in self.db.query("SELECT id FROM patches")}
 
     async def shutdown(self) -> None:
-        if self._housekeeper is not None:
-            self._housekeeper.cancel()
+        for t in (self._housekeeper, self._watch):
+            if t is not None:
+                t.cancel()
         await self.generations.shutdown()
         await self.chat.aclose()
         if self.agent is not None:
             await self.agent.aclose()
         if self.orchestrator is not None:
             await self.orchestrator.aclose()
+        if self.evaluations is not None:
+            await self.evaluations.aclose()
         if self.executions is not None:
             await self.executions.aclose()
         await self.broker.aclose()
@@ -148,19 +208,21 @@ def build_context(settings: Settings) -> AppContext:
     db = Database(settings.db_path)
     migrate(db)
     auth = AuthService(db, ttl_hours=settings.session_ttl_hours, idle_hours=settings.session_idle_hours)
-    broker = JobBroker(db, token_ttl_hours=settings.worker_token_ttl_hours,
+    connections = Connections(db, settings.connections)
+    broker = JobBroker(db, connections=connections, token_ttl_hours=settings.worker_token_ttl_hours,
                        heartbeat_timeout_s=settings.worker_heartbeat_timeout_s, lease_s=settings.worker_lease_s,
                        max_output_chars=settings.worker_job_max_output_chars)
 
     def pool_factory(cfg: ProviderConfig) -> WorkerPoolProvider:
         return WorkerPoolProvider(cfg, broker, queue_timeout_s=settings.job_queue_timeout_s)
 
-    providers = ProviderRegistry(db, worker_pool_factory=pool_factory)
+    providers = ProviderRegistry(db, worker_pool_factory=pool_factory, connections=connections)
     providers.seed_defaults(simulated=settings.seed_simulated_provider)
     if settings.providers_file:
         providers.load_file(settings.providers_file)
 
     retrieval = RetrievalService(db, settings.retrieval, settings.uploads_dir, settings.workspaces_dir)
+    retrieval.reranker = reranking.build(reranking.chosen(db), providers)
     retrieval.embedder = embedding.build(embedding.chosen(db) or embedding.configured(settings.retrieval), providers, settings.retrieval)
 
     generations = GenerationRegistry()
@@ -172,6 +234,7 @@ def build_context(settings: Settings) -> AppContext:
         db=db,
         auth=auth,
         providers=providers,
+        connections=connections,
         broker=broker,
         retrieval=retrieval,
         generations=generations,
@@ -191,6 +254,9 @@ def _wire_optional(ctx: AppContext) -> None:
     from ..ops.overview import Operations
 
     ctx.operations = Operations(ctx)
+    from ..evaluation.service import Evaluations
+
+    ctx.evaluations = Evaluations(ctx)
     from ..agent.service import AgentService
     from ..gitops.service import GitService
     from ..orchestration.runner import Orchestrator
@@ -202,9 +268,14 @@ def _wire_optional(ctx: AppContext) -> None:
     ctx.workspace = WorkspaceService(ctx.db, s)
     ctx.patches = PatchService(ctx.db, ctx.workspace, s.patch_backups_dir)
     ctx.sandbox = make_sandbox_backend(s)
-    ctx.git = GitService(s, ctx.workspace)
-    ctx.executions = ExecutionService(ctx.db, ctx.workspace, ctx.sandbox, s.sandbox, git_busy=ctx.git.is_busy)
+    ctx.git = GitService(s, ctx.workspace, connections=ctx.connections)
+    ctx.executions = ExecutionService(ctx.db, ctx.workspace, ctx.sandbox, s.sandbox, git_busy=ctx.git.is_busy, connections=ctx.connections)
     ctx.git.exec_active = ctx.executions.unprotected_running
     ctx.orchestrator = Orchestrator(ctx.db, ctx.providers, ctx.workspace, ctx.retrieval)
     ctx.agent = AgentService(ctx.db, s.agent, providers=ctx.providers, workspace=ctx.workspace, patches=ctx.patches,
                              executions=ctx.executions, retrieval=ctx.retrieval, orchestrator=ctx.orchestrator)
+    ctx.chat.notes = ctx.agent.briefing
+    ctx.chat.workspace = ctx.workspace
+    from ..research.service import Research
+
+    ctx.research = ctx.chat.research = Research(ctx.db, ctx.connections)

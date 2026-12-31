@@ -140,6 +140,7 @@ class Hit:
             "start_line": self.start_line,
             "end_line": self.end_line,
             "symbol": self.symbol,
+            "chunk_kind": self.kind,
             "score": round(self.score, 5),
             "retrievers": sorted(self.sources),
             "page": self.metadata.get("page"),

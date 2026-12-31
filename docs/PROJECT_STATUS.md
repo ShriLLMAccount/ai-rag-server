@@ -4,8 +4,8 @@
 models have run through the application and were measured; no external provider, accelerator session or physical deployment
 has been validated; no independent review.**
 
-Version `0.1.0rc8` (built on `0.1.0rc7`, commit `7f52600`; before that `0.1.0rc6`, `8ec0a6c`; `0.1.0rc5`, `fc962ef`; `0.1.0rc4`, `fc3209a`, `0.1.0rc3`, `ca37008`, `0.1.0rc2`, `ab501f8`, and `0.1.0rc1`, `821916d`;
-see [rc8/RC8_READINESS_REPORT.md](rc8/RC8_READINESS_REPORT.md), [rc7/RC7_READINESS_REPORT.md](rc7/RC7_READINESS_REPORT.md), [rc6/RC6_READINESS_REPORT.md](rc6/RC6_READINESS_REPORT.md), [rc5/RC5_READINESS_REPORT.md](rc5/RC5_READINESS_REPORT.md), [rc4/RC4_READINESS_REPORT.md](rc4/RC4_READINESS_REPORT.md), [rc3/RC3_READINESS_REPORT.md](rc3/RC3_READINESS_REPORT.md) and
+Version `0.1.0rc9` (built on `0.1.0rc8`, commit `a2778e1`; before that `0.1.0rc7`, commit `7f52600`; before that `0.1.0rc6`, `8ec0a6c`; `0.1.0rc5`, `fc962ef`; `0.1.0rc4`, `fc3209a`, `0.1.0rc3`, `ca37008`, `0.1.0rc2`, `ab501f8`, and `0.1.0rc1`, `821916d`;
+see [rc9/RC9_READINESS_REPORT.md](rc9/RC9_READINESS_REPORT.md), [rc8/RC8_READINESS_REPORT.md](rc8/RC8_READINESS_REPORT.md), [rc7/RC7_READINESS_REPORT.md](rc7/RC7_READINESS_REPORT.md), [rc6/RC6_READINESS_REPORT.md](rc6/RC6_READINESS_REPORT.md), [rc5/RC5_READINESS_REPORT.md](rc5/RC5_READINESS_REPORT.md), [rc4/RC4_READINESS_REPORT.md](rc4/RC4_READINESS_REPORT.md), [rc3/RC3_READINESS_REPORT.md](rc3/RC3_READINESS_REPORT.md) and
 [audit/RC2_READINESS_REPORT.md](audit/RC2_READINESS_REPORT.md)). Not production-ready. Built with substantial AI assistance; nothing here has had an
 independent (external) security review. See [KNOWN_ISSUES.md](KNOWN_ISSUES.md) before using it.
 
@@ -26,6 +26,13 @@ Every "tested" claim below refers to runs recorded in [TEST_RESULTS.md](TEST_RES
 
 | Area | Implemented | Evidence | Not verified |
 |---|---|---|---|
+| **RC9 in detail**, feature by feature against RC8 | see [rc9/FEATURE_MATRIX.md](rc9/FEATURE_MATRIX.md) | [rc9/ACCEPTANCE_TEST_REPORT.md](rc9/ACCEPTANCE_TEST_REPORT.md) | [rc9/KNOWN_LIMITATIONS.md](rc9/KNOWN_LIMITATIONS.md) |
+| Record of every request that can cost something, `free_only`, budgets, offline and own-network mode | Yes (RC9) | Integration with prepared servers; compared with OpenRouter's public interface description | A real account. **No guarantee that nothing costs money**: [rc9/COST_CONTROLS.md](rc9/COST_CONTROLS.md) |
+| Conversations with earlier versions, search, memory of the project, what an answer is based on; workspace with comparison, partial acceptance, history | Yes (RC9) | Integration, browser | — |
+| Web research: excerpts by hand, or questions approved word for word to a search service; no opening of pages | Yes (RC9), **disabled by default** | Integration with a prepared server, browser | No search service was ever asked |
+| Evaluation of the application (29 fixed situations) and of models (six sets), comparison, export, page and command | Yes (RC9) | Integration, browser; **two small real local models** ([rc9/EVALUATION_RESULTS.md](rc9/EVALUATION_RESULTS.md)) | Larger models |
+| Groq, Cloudflare Workers AI | Presets (RC9) | **Simulated only** | Live-unverified |
+| Reranking | Experimental, off (RC9) | Unit/integration; real small models measured: small gain | Real documents |
 | Accounts, sessions, CSRF, Origin + Host checks, rate limits, security headers | Yes | Unit/integration (security suite), browser | External penetration test |
 | Conversations: create/rename/delete/export, threads per project, system instructions | Yes | Integration, browser | — |
 | Streaming (SSE), cancellation, resume after reconnect, interrupted-response recovery | Yes | Integration, browser (simulated) | Real provider streams |

@@ -594,3 +594,20 @@ fresh contexts: [rc8/INTEGRATION_TEST_REPORT.md](rc8/INTEGRATION_TEST_REPORT.md)
 **Limits:** no key was used and no model of Gemini or OpenRouter asked, nothing ran on Kaggle or Colab, no GPU or TPU was used: [rc8/KNOWN_LIMITATIONS.md](rc8/KNOWN_LIMITATIONS.md).
 
 **Next action:** the owner's checklist, [rc8/OWNER_TEST_CHECKLIST.md](rc8/OWNER_TEST_CHECKLIST.md).
+
+## RC9 (2026-12-29 and 30) — costs, conversations, workspace, evaluation, acceptance
+
+Branch `claude/quirky-babbage-8603mm`, from RC8 commit `a2778e1`. The detailed log is [rc9/WORK_LOG.md](rc9/WORK_LOG.md); it is not repeated here.
+
+**Objective:** close what RC8 left open about costs and connections, complete the conversations and the development workspace in the browser, make long work and evaluations possible, and show with whole journeys that the parts work together.
+
+**Changes:** a record of every request that can cost something, budgets and an offline mode; conversations with pins, search, earlier versions, drafts, memory of the project and what an answer is based on; a workspace with search, comparison, partial
+acceptance and history; more kinds of documents; web research with excerpts by hand or approved questions; reviews, specifications and tasks over several runs; Groq and Cloudflare as presets; routing and usage; an evaluation of the application and of
+models; first steps and a demonstration. Database schema 18.
+
+**Validation:** journeys A to T with a real application and a real browser, 29 fixed situations of the application, two small real models, upgrade and move drills from RC8, twelve internal reviews with about 180 findings:
+[rc9/ACCEPTANCE_TEST_REPORT.md](rc9/ACCEPTANCE_TEST_REPORT.md), [rc9/EVALUATION_RESULTS.md](rc9/EVALUATION_RESULTS.md), [rc9/REVIEW_FINDINGS.md](rc9/REVIEW_FINDINGS.md).
+
+**Limits:** no key was used, no outside provider and no search service was asked, nothing ran on the computer of the owner or on a GPU: [rc9/KNOWN_LIMITATIONS.md](rc9/KNOWN_LIMITATIONS.md).
+
+**Next action:** independent reviews ([rc9/HANDOFF.md](rc9/HANDOFF.md)), then the owner's checklist ([rc9/OWNER_TEST_CHECKLIST.md](rc9/OWNER_TEST_CHECKLIST.md)).

@@ -1,6 +1,8 @@
 // Safe Markdown renderer: builds DOM nodes directly (never innerHTML), so model output and
 // retrieved documents cannot inject markup or scripts. Supports the common subset used by LLMs.
 import { highlightInto } from "./highlight.js";
+import { formula } from "./math.js";
+import { copyText } from "./ui.js";
 
 const SAFE_URL = /^(https?:\/\/|mailto:|#)/i;
 
@@ -12,8 +14,12 @@ function el(tag, cls) { const e = document.createElement(tag); if (cls) e.classN
 // each one is drawn with its own result, and nothing else is drawn as a citation.
 const MARK = /\uE000(\d+)\uE001/;
 
+// $...$ only where it is a formula and not a price: nothing blank inside the signs, and no digit behind the second one.
 const INLINE = [
   { re: /`([^`\n]+)`/, make: (m, ctx) => { const c = el("code"); c.textContent = unmark(m[1], ctx); return c; } },
+  { re: /\\\((.+?)\\\)/, make: (m, ctx) => math(m[1], false, m[0], ctx) },
+  { re: /\$\$([^$\n]+)\$\$/, make: (m, ctx) => math(m[1], false, m[0], ctx) },
+  { re: /(?<![\\$\w])\$(?![\s$])([^$\n]*[^$\s\\])\$(?![\w$])/, make: (m, ctx) => math(m[1], false, m[0], ctx) },
   { re: MARK, make: (m, ctx) => marked(ctx.marks[Number(m[1])], ctx) },
   { re: /\*\*([^*\n][^*]*?)\*\*/, make: (m, ctx) => wrap("strong", m[1], ctx) },
   { re: /__([^_\n][^_]*?)__/, make: (m, ctx) => wrap("strong", m[1], ctx) },
@@ -23,6 +29,16 @@ const INLINE = [
   { re: /\[([^\]\n]+)\]\(([^)\s]+)\)/, make: (m, ctx) => link(m[1], m[2], ctx) },
   { re: /\[(\d{1,3}(?:\s*[,;]\s*\d{1,3})*)\](?!\()/, make: (m, ctx) => citations(m[1], ctx) },
 ];
+
+function math(src, display, whole, ctx) {
+  const e = formula(unmark(src, ctx), display);
+  if (e) return e;
+  if (!display && !/\\[A-Za-z]|[\^_]/.test(src)) return text(unmark(whole, ctx)); // two prices in one sentence
+  const c = el("code", "tex");
+  c.textContent = unmark(whole, ctx);
+  c.title = "This formula is shown as it was written";
+  return c;
+}
 
 function wrap(tag, inner, ctx) { const e = el(tag); renderInline(inner, e, ctx); return e; }
 
@@ -150,6 +166,23 @@ export function renderMarkdown(source, context = {}) {
       frag.append(codeBlock(unmark(body.join("\n"), ctx), lang, ctx));
       continue;
     }
+    const tex = /^\s*(\$\$|\\\[)(.*)$/.exec(line);
+    if (tex) {
+      const end = tex[1] === "$$" ? "$$" : "\\]";
+      const body = [tex[2]];
+      let j = i;
+      while (!body.at(-1).includes(end) && j + 1 < lines.length && j - i < 60 && lines[j + 1].trim()) body.push(lines[++j]);
+      const at = body.at(-1).indexOf(end);
+      if (at >= 0 && !body.at(-1).slice(at + 2).trim()) {
+        flushPara();
+        body[body.length - 1] = body.at(-1).slice(0, at);
+        const box = el("div", "formula");
+        box.append(math(body.join("\n"), true, lines.slice(i, j + 1).join("\n"), ctx));
+        frag.append(box);
+        i = j + 1;
+        continue;
+      }
+    }
     const hd = /^(#{1,6})\s+(.*)$/.exec(line);
     if (hd) {
       flushPara();
@@ -160,12 +193,12 @@ export function renderMarkdown(source, context = {}) {
       continue;
     }
     if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) { flushPara(); frag.append(el("hr")); i++; continue; }
-    if (/^\s*>/.test(line)) {
+    if (/^\s*>/.test(line) && (ctx.depth || 0) < 20) { // a line of three thousand signs would end the drawing of the whole conversation
       flushPara();
       const q = [];
       while (i < lines.length && /^\s*>/.test(lines[i])) { q.push(lines[i].replace(/^\s*>\s?/, "")); i++; }
       const bq = el("blockquote");
-      bq.append(renderMarkdown(q.join("\n"), ctx));
+      bq.append(renderMarkdown(q.join("\n"), { ...ctx, depth: (ctx.depth || 0) + 1 }));
       frag.append(bq);
       continue;
     }
@@ -237,7 +270,7 @@ function codeBlock(code, lang, ctx) {
   copy.type = "button";
   copy.textContent = "Copy";
   copy.addEventListener("click", async () => {
-    try { await navigator.clipboard.writeText(code); copy.textContent = "Copied"; } catch { copy.textContent = "Copy failed"; }
+    if (await copyText(code)) copy.textContent = "Copied";
     setTimeout(() => { copy.textContent = "Copy"; }, 1500);
   });
   bar.append(label, copy);

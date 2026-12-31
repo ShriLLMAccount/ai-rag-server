@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "airag"
-version = "0.1.0rc8"
+version = "0.1.0rc9"
 description = "Experimental self-hosted AI chat, RAG and coding platform with pluggable distributed inference (AI-assisted development; not production-ready)."
 readme = "README.md"
 license = { text = "MIT" }
@@ -41,7 +41,7 @@ airag = "airag.cli:main"
 where = ["backend"]
 
 [tool.setuptools.package-data]
-airag = ["db/migrations/*.sql", "static/**/*", "sample/*.json", "sample/project/**/*"]
+airag = ["db/migrations/*.sql", "static/**/*", "sample/*.json", "sample/project/**/*", "evaluation/data/**/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -53,6 +53,7 @@ markers = [
   "browser: drives headless Chromium via Node.js Playwright (skipped otherwise)",
   "slow: slower tests",
   "perf: performance measurements (informational)",
+  "tries_outside: checks what stops a connection to a real service; the attempt is refused by tests/netguard",
   "live: needs a real inference server or external credentials; skipped unless the AIRAG_LIVE_* variables are set",
 ]
 filterwarnings = ["error::pytest.PytestUnraisableExceptionWarning"]

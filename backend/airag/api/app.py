@@ -96,13 +96,18 @@ def create_app(ctx: AppContext, *, manage_lifecycle: bool = True, background: bo
     _common(app)
 
     from . import (
+        routes_activity,
         routes_admin,
         routes_agent,
         routes_auth,
         routes_batch,
         routes_chat,
         routes_code,
+        routes_documents,
+        routes_evaluations,
         routes_providers,
+        routes_research,
+        routes_roadmaps,
         routes_workflows,
     )
 
@@ -112,7 +117,12 @@ def create_app(ctx: AppContext, *, manage_lifecycle: bool = True, background: bo
     app.include_router(routes_batch.router)
     app.include_router(routes_admin.router)
     app.include_router(routes_code.router)
+    app.include_router(routes_documents.router)
     app.include_router(routes_workflows.router)
+    app.include_router(routes_roadmaps.router)
+    app.include_router(routes_activity.router)
+    app.include_router(routes_evaluations.router)
+    app.include_router(routes_research.router)
     app.include_router(routes_agent.router)
     if ctx.settings.worker_api_on_main:
         from . import routes_worker

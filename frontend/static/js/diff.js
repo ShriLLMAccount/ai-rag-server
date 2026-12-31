@@ -17,7 +17,57 @@ function visible(text) {
   return from ? [...out, text.slice(from)] : text;
 }
 
+const SIDE = "diff.side";
+let sides = localStorage.getItem(SIDE) === "1";
+
+/** A unified difference, below each other or side by side. The choice holds for the whole application. */
 export function diffView(text) {
+  const box = h("div", { class: "diff-box" });
+  const wide = h("button", { class: "link small", onclick: () => { sides = !sides; localStorage.setItem(SIDE, sides ? "1" : ""); for (const x of document.querySelectorAll(".diff-box")) x.redraw(); } });
+  box.redraw = () => {
+    wide.textContent = sides ? "Show below each other" : "Show side by side";
+    box.replaceChildren(h("div", { class: "row diff-tools" }, h("span", { class: "spacer" }), wide), sides ? twoSides(text) : unified(text));
+  };
+  box.redraw();
+  return box;
+}
+
+/** Old text on the left, new text on the right. Lines that were replaced stand next to each other. */
+function twoSides(text) {
+  const table = h("table", { class: "diff sides" }), body = h("tbody");
+  let a = 0, b = 0, oldLeft = 0, newLeft = 0, gone = [], come = [];
+  const cell = (n, line, cls) => [h("td", { class: "ln", "data-n": n }), h("td", { class: `side ${cls}` }, line === null ? "" : visible(line.slice(1)))];
+  const flush = () => {
+    for (let i = 0; i < Math.max(gone.length, come.length); i++) {
+      const [x, y] = [gone[i], come[i]];
+      body.append(h("tr", {}, ...cell(x ? x[0] : "", x ? x[1] : null, x ? "d-del" : "none"), ...cell(y ? y[0] : "", y ? y[1] : null, y ? "d-add" : "none")));
+    }
+    gone = [];
+    come = [];
+  };
+  for (const raw of String(text || "").replace(/\n$/, "").split("\n")) {
+    const line = raw.replace(/\r$/, "");
+    const hunk = oldLeft <= 0 && newLeft <= 0 ? /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line) : null;
+    if (hunk || (oldLeft <= 0 && newLeft <= 0)) {
+      if (!hunk && line.startsWith("\\")) continue;
+      flush();
+      if (hunk) { [a, b] = [Number(hunk[1]), Number(hunk[3])]; [oldLeft, newLeft] = [Number(hunk[2] ?? 1), Number(hunk[4] ?? 1)]; }
+      body.append(h("tr", {}, h("td", { colspan: 4, class: hunk ? "d-hunk" : "d-file" }, visible(line))));
+    } else if (line.startsWith("+")) { come.push([b++, line]); newLeft--; }
+    else if (line.startsWith("-")) { if (come.length) flush(); gone.push([a++, line]); oldLeft--; }
+    else if (!line.startsWith("\\")) {
+      flush();
+      body.append(h("tr", {}, ...cell(a++, line, ""), ...cell(b++, line, "")));
+      oldLeft--;
+      newLeft--;
+    }
+  }
+  flush();
+  table.append(h("colgroup", {}, h("col", { class: "n" }), h("col"), h("col", { class: "n" }), h("col")), body);
+  return h("div", { class: "sides-box" }, table);
+}
+
+function unified(text) {
   const pre = h("pre", { class: "diff" });
   let a = 0; // next line number on the old and the new side, and how many lines of the hunk are still to come
   let b = 0;

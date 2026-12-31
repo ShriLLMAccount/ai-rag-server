@@ -84,6 +84,7 @@ class RunBody(Strict):
     strategy: Literal["auto", "quick", "standard", "thorough"] = "auto"
     plan: Literal["auto", "always", "never"] = "auto"
     acceptance_tests: Literal["auto", "always", "never"] = "auto"
+    part_id: str = Field(default="", max_length=64)  # the milestone of a specification that the run carries out
     key: str = Field(default="", max_length=64)  # the same key again returns the run that exists already
 
 
@@ -102,7 +103,7 @@ def list_runs(
     request: Request,
     project_id: str | None = None,
     limit: int = Query(default=100, ge=1, le=500),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=1_000_000_000),
     user: User = Depends(current_user),
 ) -> list[dict]:
     ctx = get_ctx(request)

@@ -233,7 +233,7 @@ def test_a_provider_error_does_not_show_the_draft_and_the_schema_is_dropped(app_
     ctx.providers.upsert(ProviderConfig(
         id="llm", kind="openai_compatible", display_name="x", locality="cloud", base_url="https://api.example.invalid/v1",
         approved_classifications=["public", "private"],
-        config={"default_model": "m", "models": [{"id": "m"}], "max_retries": 0, "capabilities": {"structured_output": True}}))
+        config={"default_model": "m", "models": [{"id": "m"}], "max_retries": 0, "capabilities": {"structured_output": True}, "keyless": True, "may_cost": True}))
     ctx.providers.get("llm")
     ctx.providers._providers["llm"] = OpenAICompatibleProvider(ctx.providers.get_config("llm"),
                                                               transport=httpx.MockTransport(handler))

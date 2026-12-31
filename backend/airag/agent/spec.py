@@ -139,6 +139,18 @@ def _items(lines: list[str]) -> list[tuple[str, bool]]:
     return out
 
 
+def list_items(text: str) -> list[tuple[str, bool]]:
+    """The entries of all lists outside code blocks."""
+    out, fence = [], ""
+    for ln in text.splitlines():
+        m = _FENCE.match(ln)
+        if m and (not fence or m.group(1).startswith(fence)):
+            fence = "" if fence else m.group(1)[0] * 3
+        elif not fence:
+            out.append(ln)
+    return _items(out)
+
+
 def _headings(lines: list[str], code: list[bool]) -> list[tuple[int, int, str]]:
     """Line, level and title. Besides ``# Title``: a title underlined with = or -, a line that is bold as a whole, and a line
     like "Acceptance criteria:" if it announces one of the lists that are looked for."""

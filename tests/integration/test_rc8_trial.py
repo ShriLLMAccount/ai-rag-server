@@ -148,11 +148,13 @@ def test_a_trial_that_is_ended_from_outside_cleans_up_and_counts(installed: Any,
     temp.mkdir()
     data = str(installed.settings.data_dir)
     env = {k: v for k, v in os.environ.items() if not k.startswith("AIRAG_")} | {
-        "AIRAG_DATA_DIR": data, "TMPDIR": str(temp), "PYTHONPATH": str(Path(cli.__file__).parents[1])}
-    with LiveServer(make_fake_inference()) as srv:
+        "AIRAG_DATA_DIR": data, "TMPDIR": str(temp), "PYTHONPATH": f"{Path(cli.__file__).parents[1]}{os.pathsep}{os.environ['PYTHONPATH']}"}
+    with LiveServer(make_fake_inference(hold_after=1)) as srv:  # the trial cannot be over before the signal, however fast the computer is
         installed.providers.upsert(ProviderConfig(id="s", kind="openai_compatible", display_name="s", locality="local", base_url=f"{srv.url}/v1",
                                                   approved_classifications=["public"], config={"trust_env_proxy": False, "default_model": "fake-chat-1"}))
-        p = subprocess.Popen([sys.executable, "-m", "airag.cli", "try", "s"], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        p = subprocess.Popen([sys.executable, "-m", "airag.cli", "try", "s"], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                             # a shell starts background jobs with Ctrl+C ignored, and programs started by them inherit that
+                             preexec_fn=lambda: signal.signal(signal.SIGINT, signal.default_int_handler))
         assert p.stdout is not None
         for line in p.stdout:
             if "generation" in line:

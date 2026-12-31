@@ -7,6 +7,7 @@ available. Only simulated and scripted providers are used: no inference happens 
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
@@ -83,6 +84,105 @@ def test_admin_walkthrough(tmp_path: Path) -> None:
     ctx.db.execute("INSERT INTO executions(id, project_id, command_json, status, origin, limits_json, created_at)"
                    " VALUES ('x_1', 'p_1', '{}', 'pending_approval', 'model', '{}', 1)")
     _walk(ctx, SCRIPT.with_name("admin_walk.cjs"), tmp_path / "screenshots")
+
+
+@pytest.mark.skipif(not _playwright_available(), reason="Node.js Playwright is not available")
+def test_conversation_walkthrough(tmp_path: Path) -> None:
+    ctx = build_context(make_settings(tmp_path))
+    user = ctx.auth.create_user("admin", TEST_PASSWORD, is_admin=True)
+    ctx.providers.upsert(ProviderConfig(id="slow", kind="simulated", display_name="slow", locality="local", approved_classifications=["public", "private"],
+                                        config={"token_delay_ms": 120}))
+    ctx.providers.upsert(ProviderConfig(id="blind", kind="openai_compatible", display_name="blind", locality="local", base_url="http://127.0.0.1:9/v1",
+                                        approved_classifications=["public", "private"], config={"model": "text-only", "vision": False}))
+    ctx.db.execute("INSERT INTO projects(id, owner_id, name, created_at, updated_at) VALUES ('p_1', ?, 'Kiln', 1, 1)", (user.id,))
+    ctx.agent.memory.add("p_1", "convention", "Temperatures are in Celsius.", "user")
+    ctx.db.execute("INSERT INTO conversations(id, owner_id, title, provider_id, created_at, updated_at) VALUES ('c_slow', ?, 'slow', 'slow', 1, 1)", (user.id,))
+    _walk(ctx, SCRIPT.with_name("chat_walk.cjs"), tmp_path / "screenshots", SLOW="c_slow", WITH_PROJECT="p_1")
+
+
+@pytest.mark.skipif(not _playwright_available(), reason="Node.js Playwright is not available")
+def test_workspace_walkthrough(tmp_path: Path) -> None:
+    ctx = build_context(make_settings(tmp_path))
+    user = ctx.auth.create_user("admin", TEST_PASSWORD, is_admin=True)
+    ctx.db.execute("INSERT INTO projects(id, owner_id, name, classification, created_at, updated_at) VALUES ('p_1', ?, 'Shop', 'public', 1, 1)", (user.id,))
+    ctx.workspace.write("p_1", "prices.py", "# price rules\ndef discounted(price, percent):\n    return price - percent\n\n\n")
+    ctx.workspace.write("p_1", "notes.md", "# Notes\n\nNothing yet.\n")
+    ctx.patches.propose("p_1", {"extra.py": "EXTRA = 1\n", "notes.md": "changed\n"}, title="Two changes", created_by=user.id)
+    _walk(ctx, SCRIPT.with_name("code_walk.cjs"), tmp_path / "screenshots", PROJECT="p_1")
+
+
+@pytest.mark.skipif(not _playwright_available(), reason="Node.js Playwright is not available")
+def test_what_the_review_found_in_the_page(tmp_path: Path) -> None:
+    ctx = build_context(make_settings(tmp_path))
+    user = ctx.auth.create_user("admin", TEST_PASSWORD, is_admin=True)
+    ctx.providers.upsert(ProviderConfig(id="slow", kind="simulated", display_name="slow", locality="local", approved_classifications=["public", "private"],
+                                        config={"token_delay_ms": 60}))
+    for c in ("c_a", "c_b"):
+        ctx.db.execute("INSERT INTO conversations(id, owner_id, title, provider_id, created_at, updated_at) VALUES (?, ?, ?, 'slow', 1, 1)", (c, user.id, f"conv {c}"))
+    ctx.db.execute("INSERT INTO projects(id, owner_id, name, classification, created_at, updated_at) VALUES ('p_1', ?, 'Shop', 'public', 1, 1)", (user.id,))
+    for path, text in {"mine.py": "hours = 'of work'\n", "dos.bat": "@echo off\r\nset A=1\r\nset B=2\r\n", "open.py": "saved = 1\n", "sub.py": "x\n"}.items():
+        ctx.workspace.write("p_1", path, text)
+    ctx.git.init("p_1")
+    ctx.git.commit("p_1", "one")
+    _walk(ctx, SCRIPT.with_name("review_walk.cjs"), tmp_path / "screenshots", PROJECT="p_1")
+
+
+@pytest.mark.skipif(not _playwright_available(), reason="Node.js Playwright is not available")
+def test_the_page_with_the_keyboard_in_low_windows_and_without_a_connection(tmp_path: Path) -> None:
+    ctx = build_context(make_settings(tmp_path))
+    user = ctx.auth.create_user("admin", TEST_PASSWORD, is_admin=True)
+    ctx.providers.upsert(ProviderConfig(id="slow", kind="simulated", display_name="slow", locality="local", approved_classifications=["public", "private"],
+                                        config={"token_delay_ms": 60}))
+    ctx.db.execute("INSERT INTO projects(id, owner_id, name, classification, created_at, updated_at) VALUES ('p_1', ?, 'Shop', 'public', 1, 1)", (user.id,))
+    for path in ("src/app.py", "src/lib/util.py", "README.md"):
+        ctx.workspace.write("p_1", path, "x = 1\n")
+    paragraph = "The quay is open from six to ten. " * 12
+    texts = {"c_a": 6, "c_b": 1, "c_long": 8}
+    for c in (*texts, "c_quotes"):
+        ctx.db.execute("INSERT INTO conversations(id, owner_id, title, provider_id, created_at, updated_at) VALUES (?, ?, ?, 'slow', 1, 1)", (c, user.id, f"conv {c}"))
+        for i in range(texts.get(c, 0)):
+            for role in ("user", "assistant"):
+                ctx.db.execute("INSERT INTO messages(id, conversation_id, role, content, status, created_at, updated_at) VALUES (?,?,?,?,'complete',?,1)", (f"{c}{i}{role}", c, role, paragraph, 2 + 2 * i + (role == "assistant")))
+    ctx.db.execute("INSERT INTO messages(id, conversation_id, role, content, status, created_at, updated_at) VALUES ('q', 'c_quotes', 'user', ?, 'complete', 2, 2)", (">" * 3000 + " deep",))
+    _walk(ctx, SCRIPT.with_name("usability_walk.cjs"), tmp_path / "screenshots", PROJECT="p_1")
+
+
+@pytest.mark.skipif(not _playwright_available(), reason="Node.js Playwright is not available")
+def test_what_the_last_look_at_the_corrections_found(tmp_path: Path) -> None:
+    ctx = build_context(make_settings(tmp_path))
+    user = ctx.auth.create_user("admin", TEST_PASSWORD, is_admin=True)
+    ctx.providers.upsert(ProviderConfig(id="slow", kind="simulated", display_name="slow", locality="local", approved_classifications=["public", "private"],
+                                        config={"token_delay_ms": 60}))
+    for c in ("c_a", "c_b", "c_c", "c_d", "c_e", "c_f", "c_g", "c_h", "c_i", "c_j", "c_k", "c_l", "c_m", "c_n"):
+        ctx.db.execute("INSERT INTO conversations(id, owner_id, title, provider_id, created_at, updated_at) VALUES (?, ?, ?, 'slow', 1, 1)", (c, user.id, f"conv {c}"))
+    for i, role in enumerate(("user", "assistant")):
+        ctx.db.execute("INSERT INTO messages(id, conversation_id, role, content, status, created_at, updated_at) VALUES (?,'c_a',?,'earlier text','complete',?,1)", (f"m_{role}", role, 2 + i))
+    ctx.db.execute("INSERT INTO projects(id, owner_id, name, classification, created_at, updated_at) VALUES ('p_1', ?, 'Shop', 'public', 1, 1)", (user.id,))
+    for i, command in enumerate(("rm -rf build", "python publish.py", "python publish.py")):
+        ctx.db.execute("INSERT INTO executions(id, project_id, command_json, status, origin, limits_json, created_at) VALUES (?, 'p_1', ?, 'pending_approval', 'model', '{}', ?)",
+                       (f"x_{i}", json.dumps({"display": command}), 10 - i))
+    ctx.git.init("p_1")
+    ctx.workspace.write("p_1", "cr.txt", b"progress 1\rprogress 2\rdone\nnext line\n")
+    ctx.workspace.write("p_1", "a.py", "a\n")
+    Path(os.fsdecode(os.fsencode(ctx.workspace.root("p_1")) + b"/caf\xe9.txt")).write_text("x")  # as an old archive would leave it
+    prepare = ctx.chat._prepare
+
+    async def slowly(conv: Any, content: str, *a: Any, **k: Any) -> Any:
+        if "slowly" in content:
+            await asyncio.sleep(3)
+        return await prepare(conv, content, *a, **k)
+
+    ctx.chat._prepare = slowly  # type: ignore[method-assign]
+    _walk(ctx, SCRIPT.with_name("late_walk.cjs"), tmp_path / "screenshots", PROJECT="p_1")
+
+
+@pytest.mark.skipif(not _playwright_available(), reason="Node.js Playwright is not available")
+def test_first_steps_walkthrough(tmp_path: Path) -> None:
+    """A new installation and the demonstration. The tests of the sample project run in the stand-in for the sandbox."""
+    ctx = build_context(make_settings(tmp_path))
+    ctx.auth.create_user("admin", TEST_PASSWORD, is_admin=True)
+    Harness(ctx)
+    _walk(ctx, SCRIPT.with_name("start_walk.cjs"), tmp_path / "screenshots")
 
 
 DOCS = {
@@ -190,3 +290,96 @@ def test_provider_walkthrough(tmp_path: Path) -> None:
                                             config={"models": ["some-larger-model"]}, **common))
         _walk(ctx, SCRIPT.with_name("provider_walk.cjs"), tmp_path / "screenshots", MODEL_SERVER=models.url, PYTHON=sys.executable,
               BATCH_RUNNER=str(SCRIPT.parents[2] / "workers" / "common" / "airag_batch.py"))
+
+
+def test_documents_walkthrough(tmp_path: Path) -> None:
+    from fixtures import office_files as made
+
+    ctx = build_context(make_settings(tmp_path))
+    ctx.auth.create_user("admin", TEST_PASSWORD, is_admin=True)
+    files = tmp_path / "files"
+    files.mkdir()
+    for name, data in {"tides.md": b"# Tide\n\nHigh tide is at noon.\n", "photo.png": made.png(b"x"), "half.pdf": made.pdf(["Words on the first page of this file.", ""]),
+                       "plan.docx": made.docx(made.para("Tours", "berschrift1") + made.table([["Boat", "Seats"], ["Heron", "12"]])),
+                       "prices.xlsx": made.xlsx({"Prices": [(1, {"A": "Article", "B": "Price", "C": "Since"}), (2, {"A": "Rope", "B": 12.5, "C": (45352, 1)}), (3, {"A": "Anchor", "B": 80})]})}.items():
+        (files / name).write_bytes(data)
+    _walk(ctx, SCRIPT.with_name("documents_walk.cjs"), tmp_path / "screenshots", FILES=str(files))
+
+
+def test_reviews_walkthrough(tmp_path: Path) -> None:
+    """Scripted providers stand for the models; what they say is fixed here."""
+    from airag.providers.base import ErrorCode, ProviderError
+    from fixtures.scripted_provider import install
+    from integration.test_rc9_reviews import APP, DIVISION, INJECTION, INVENTED, answer
+
+    ctx = build_context(make_settings(tmp_path))
+    ctx.auth.create_user("admin", TEST_PASSWORD, is_admin=True)
+    install(ctx, "ann", [answer(DIVISION, INVENTED), answer(verdicts=[{"id": "B1", "verdict": "confirmed", "reason": "name is put into the statement"}]), answer(DIVISION)])
+    install(ctx, "bob", [answer(INJECTION), answer(verdicts=[{"id": "A2", "verdict": "disputed", "reason": "there is no such line"}]), answer(INJECTION)])
+    install(ctx, "gone", [ProviderError(ErrorCode.UNAVAILABLE, "switched off", retryable=False)])
+    install(ctx, "far", [answer()], locality="cloud", approved=["public"])
+    _walk(ctx, SCRIPT.with_name("reviews_walk.cjs"), tmp_path / "screenshots", APP=APP)
+
+
+def test_tasks_walkthrough(tmp_path: Path) -> None:
+    """A specification with milestones and the page with everything that works or waits. The model follows a script, its tests really run."""
+    from fixtures.agent_harness import CALC, Harness
+    from integration.test_rc6_flow import RIGHT, TESTS
+    from integration.test_rc9_milestones import SPEC
+
+    ctx = build_context(make_settings(tmp_path))
+    ctx.auth.create_user("admin", TEST_PASSWORD, is_admin=True)
+    h = Harness(ctx)
+    h.model(TESTS, RIGHT)
+    _walk(ctx, SCRIPT.with_name("tasks_walk.cjs"), tmp_path / "screenshots", SPEC=SPEC, FILES=json.dumps(CALC))
+
+
+def test_evaluation_walkthrough(tmp_path: Path) -> None:
+    """What the "models" say is computed from the data sets. The tests of the invented code really run."""
+    from airag.evaluation import datasets
+    from fixtures.agent_harness import LocalRunner
+    from fixtures.scripted_provider import install
+    from integration.test_rc9_evaluation import programmer, reader
+
+    known = [c["question"] for c in datasets.built_in()["harbour-development"].cases]
+    ctx = build_context(make_settings(tmp_path))
+    ctx.auth.create_user("admin", TEST_PASSWORD, is_admin=True)
+    install(ctx, "reader", [lambda req: reader(req) if any(q in req.messages[-1]["content"] for q in known) else "The documents do not say this."])
+    install(ctx, "guesser", ["The answer is 12,345."])
+    install(ctx, "programmer", [programmer({"cod-01", "cod-02", "cod-04"})])
+    ctx.executions.backend = LocalRunner(ctx.settings.workspaces_dir)
+    _walk(ctx, SCRIPT.with_name("evaluation_walk.cjs"), tmp_path / "screenshots")
+
+
+def test_routing_walkthrough(tmp_path: Path) -> None:
+    """The limits and failures that the page shows are set here; no provider outside is asked."""
+    from airag.providers import limits
+    from airag.providers.base import ErrorCode, ProviderConfig, ProviderError
+    from fixtures.scripted_provider import install
+
+    ctx = build_context(make_settings(tmp_path))
+    ctx.auth.create_user("admin", TEST_PASSWORD, is_admin=True)
+    install(ctx, "one", ["hello"])
+    install(ctx, "two", ["hello"])
+    for pid, rule in (("paid", {"may_cost": True, "daily_request_limit": 5}), ("undecided", {})):
+        ctx.providers.upsert(ProviderConfig(id=pid, kind="openai_compatible", display_name=pid.title(), locality="cloud", base_url="https://inference.example.invalid/v1",
+                                            approved_classifications=["public"], config={"keyless": True, "models": ["m"], "default_model": "m", **rule}))
+    ctx.providers.avail("paid").limits = limits.from_headers({"x-ratelimit-limit-requests": "40", "x-ratelimit-remaining-requests": "39", "x-ratelimit-reset-requests": "5h"})
+    for code in (ErrorCode.RATE_LIMITED, ErrorCode.TIMEOUT):
+        ctx.providers.record_result("two", False, error=ProviderError(code, "x", provider_id="two", maybe_processed=code == ErrorCode.TIMEOUT), model="m")
+    _walk(ctx, SCRIPT.with_name("routing_walk.cjs"), tmp_path / "screenshots")
+
+
+def test_research_walkthrough(tmp_path: Path) -> None:
+    """The wiki is an imitation inside the process; no service outside is asked."""
+    import httpx
+
+    from fixtures.scripted_provider import install
+
+    ctx = build_context(make_settings(tmp_path))
+    ctx.auth.create_user("admin", TEST_PASSWORD, is_admin=True)
+    install(ctx, "model", ["fastest falcon speed", "The peregrine falcon reaches 389 km/h in a dive [1]. Mira hunts at dawn [2]."])
+    found = [{"title": "Peregrine falcon", "timestamp": "2026-11-02T10:00:00Z", "snippet": 'The <span class="searchmatch">peregrine</span> falcon reaches 389 km/h in a dive.'},
+             {"title": "Gyrfalcon", "timestamp": "2025-01-05T08:00:00Z", "snippet": "The largest of the falcons."}]
+    ctx.research.transport = httpx.MockTransport(lambda r: httpx.Response(200, json={"query": {"search": found}}))
+    _walk(ctx, SCRIPT.with_name("research_walk.cjs"), tmp_path / "screenshots")

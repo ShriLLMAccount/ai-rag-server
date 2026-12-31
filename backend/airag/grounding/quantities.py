@@ -26,6 +26,7 @@ for _kind, _table in {
     "data": {"byte bytes": 1, "kb kib": 1e3, "mb mib": 1e6, "gb gib": 1e9, "tb tib": 1e12},
     "eur": {"€ euro euros eur": 1}, "gbp": {"£ pound pounds gbp": 1, "pence penny": 0.01},
     "usd": {"$ dollar dollars usd": 1}, "cent": {"cent cents": 1}, "chf": {"chf franc francs": 1}, "yen": {"¥ yen jpy": 1},
+    "crown": {"crown crowns krone kroner krona kronor koruna": 1}, "rupee": {"rupee rupees inr": 1}, "yuan": {"yuan renminbi cny": 1},
     "share": {"% percent": 1}, "celsius": {"°c": 1}, "fahrenheit": {"°f": 1}, "degrees": {"° degree degrees": 1},
     "power": {"w watt watts": 1, "kw kilowatt kilowatts": 1e3, "mw": 1e6}, "voltage": {"v volt volts": 1, "kv": 1e3},
     "loudness": {"db decibel decibels": 1}, "rotation": {"rpm": 1},
@@ -406,7 +407,7 @@ def same(claim: Quantity, source: Quantity, source_terms: frozenset[str] = froze
     return not (source.kind and not claim.kind and claim.word and claim.word not in source_terms)
 
 
-_SORT = {"free": "money", "months": "duration", "eur": "money", "gbp": "money", "usd": "money", "cent": "money", "chf": "money", "yen": "money",
+_SORT = {"free": "money", "months": "duration", "eur": "money", "gbp": "money", "usd": "money", "cent": "money", "chf": "money", "yen": "money", "crown": "money", "rupee": "money", "yuan": "money",
          "fahrenheit": "celsius", "degrees": "celsius"}
 
 

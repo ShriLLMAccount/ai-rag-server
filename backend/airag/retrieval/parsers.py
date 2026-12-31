@@ -1,19 +1,27 @@
 """Document parsing with defensive limits.
 
-Supported: plain text, Markdown, source code, configuration files, HTML
-(tags stripped), PDF (pypdf, text layer only - no OCR), DOCX (stdlib zip+XML).
-Binary and unsupported files are skipped with a reason, never crash indexing.
+Supported: plain text, Markdown, source code, configuration files, notebooks, HTML (tags stripped), PDF (pypdf, text layer only - no OCR),
+DOCX, XLSX and PPTX (``office.py``). Binary and unsupported files are skipped with a reason, never crash indexing.
+
+``parse_bytes`` does the work. ``read_document`` is what the application calls: it reads PDF and Office files in a process of their own with
+limits for time and memory, because these formats are complicated and the files come from anywhere.
 """
 
 from __future__ import annotations
 
 import html.parser
 import io
+import json
+import os
 import re
-import zipfile
-from dataclasses import dataclass
-from pathlib import PurePosixPath
-from xml.etree import ElementTree
+import subprocess
+import sys
+import threading
+from dataclasses import asdict, dataclass
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+from . import office
 
 LANG_BY_EXT = {
     ".py": "python", ".pyi": "python", ".js": "javascript", ".mjs": "javascript", ".cjs": "javascript",
@@ -29,6 +37,7 @@ LANG_BY_EXT = {
     ".ini": "ini", ".cfg": "ini", ".conf": "conf", ".env.example": "dotenv", ".csv": "csv", ".tsv": "csv",
     ".tf": "terraform", ".proto": "protobuf", ".graphql": "graphql", ".gradle": "groovy",
     ".cmake": "cmake", ".mk": "make", ".ipynb": "json", ".tex": "latex", ".pdf": "pdf", ".docx": "docx",
+    ".xlsx": "xlsx", ".xlsm": "xlsx", ".pptx": "pptx",
 }
 NAME_LANG = {"dockerfile": "dockerfile", "makefile": "make", "cmakelists.txt": "cmake", "gemfile": "ruby",
              "rakefile": "ruby", "justfile": "make", "license": "text", "readme": "text", "changelog": "text"}
@@ -39,8 +48,28 @@ BINARY_EXTS = {
     ".rar", ".jar", ".war", ".class", ".so", ".dll", ".dylib", ".exe", ".bin", ".o", ".a", ".lib", ".pyc",
     ".pyo", ".whl", ".egg", ".woff", ".woff2", ".ttf", ".otf", ".eot", ".sqlite", ".db", ".gguf",
     ".safetensors", ".pt", ".pth", ".onnx", ".npy", ".npz", ".pkl", ".parquet", ".avro", ".iso", ".dmg",
-    ".xlsx", ".xls", ".pptx", ".ppt", ".doc", ".odt", ".psd", ".ai", ".sketch", ".fig", ".lock.bin",
+    ".xls", ".xlsb", ".ppt", ".doc", ".odt", ".ods", ".odp", ".rtf", ".pages", ".numbers", ".key", ".heic", ".psd", ".ai", ".sketch", ".fig", ".lock.bin",
 }
+
+
+PICTURES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".tiff", ".heic", ".psd"}
+ARCHIVES = {".zip", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar", ".jar", ".war"}
+OLD_OFFICE = {".doc": "DOCX", ".odt": "DOCX", ".rtf": "DOCX", ".pages": "DOCX", ".xls": "XLSX", ".xlsb": "XLSX", ".ods": "XLSX", ".numbers": "XLSX",
+              ".ppt": "PPTX", ".odp": "PPTX", ".key": "PPTX"}
+MIMES = {"docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+         "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+         "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation"}
+# What can be read, in the words of the interface: files, what is kept, what is lost.
+FORMATS = [
+    {"files": "Text, Markdown, source code, configuration, logs (UTF-8 or UTF-16)", "kept": "everything, with line numbers", "lost": ""},
+    {"files": "CSV, TSV", "kept": "rows with line numbers; the first line is repeated in every passage", "lost": ""},
+    {"files": "XLSX", "kept": "sheets, row numbers, stored results of formulas, dates", "lost": "charts, comments, colours, formulas themselves"},
+    {"files": "DOCX", "kept": "headings, lists, tables, footnotes", "lost": "pictures, comments, page numbers, headers"},
+    {"files": "PPTX", "kept": "slides with titles, tables, speaker notes", "lost": "pictures, diagrams"},
+    {"files": "PDF", "kept": "text with page numbers", "lost": "layout of tables, pictures; a scan without a text layer cannot be read"},
+    {"files": "Jupyter notebooks", "kept": "cells and the text of their output", "lost": "pictures"},
+    {"files": "HTML", "kept": "text", "lost": "scripts, styles, pictures"},
+]
 
 
 class ParseSkip(Exception):
@@ -51,6 +80,10 @@ class ParseError(Exception):
     """File could not be parsed (malformed)."""
 
 
+class Busy(ParseError):
+    """Not read now, because others are being read. Says nothing about the file."""
+
+
 @dataclass
 class ParsedDocument:
     text: str
@@ -58,11 +91,12 @@ class ParsedDocument:
     mime: str
     title: str = ""
     pages: int | None = None
+    note: str = ""  # what of the file could not be read, although the rest was
 
     @property
     def has_source_lines(self) -> bool:
-        """Do lines of ``text`` correspond to lines of the file? Not for text extracted from HTML, DOCX or PDF."""
-        return self.language not in ("html", "docx", "pdf")
+        """Do lines of ``text`` correspond to lines of the file? Not for text that was taken out of another format."""
+        return self.language not in ("html", "docx", "xlsx", "pptx", "notebook", "pdf")
 
 
 def detect_language(path: str) -> str:
@@ -76,6 +110,14 @@ def detect_language(path: str) -> str:
 
 
 def looks_binary(data: bytes) -> bool:
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")) and not data.startswith(b"\xff\xfe\x00\x00"):  # UTF-16 says so at its beginning, and is full of zeros
+        try:
+            data[:8192 - 8192 % 2].decode("utf-16")
+            return False
+        except UnicodeDecodeError as exc:
+            if exc.start < min(len(data), 8192) - 4:  # not only a character that was cut in two
+                return True
+            return False
     sample = data[:8192]
     if b"\x00" in sample:
         return True
@@ -139,45 +181,49 @@ def _parse_pdf(data: bytes, max_pages: int) -> ParsedDocument:
         n = len(reader.pages)
         if n > max_pages:
             raise ParseSkip(f"PDF has {n} pages (limit {max_pages})")
-        parts = []
+        parts, empty = [], []
         for i, page in enumerate(reader.pages):
             try:
                 t = page.extract_text() or ""
             except Exception:
                 t = ""
+            if not t.strip():
+                empty.append(i + 1)
             parts.append(f"\n\n[page {i + 1}]\n{t}")
         text = "".join(parts)
     except (PdfReadError, ValueError, KeyError, TypeError, IndexError, AttributeError, RecursionError) as exc:
         raise ParseError(f"malformed PDF: {type(exc).__name__}") from exc
-    if not text.strip() or len(re.sub(r"\[page \d+\]|\s", "", text)) < 20:
-        raise ParseSkip("PDF has no extractable text layer (OCR not supported)")
-    return ParsedDocument(text=text, language="pdf", mime="application/pdf", pages=n)
+    if len(re.sub(r"\[page \d+\]|\s", "", text)) < 20:
+        raise ParseSkip("it has no text layer, probably a scan. Text in pictures is not read here; save it with text recognition (OCR) first")
+    some = ", ".join(map(str, empty[:8])) + (" and more" if len(empty) > 8 else "")
+    return ParsedDocument(text=text, language="pdf", mime="application/pdf", pages=n,
+                          note=f"no text was found on {len(empty)} of {n} pages ({some}): empty pages, pictures or scans" if empty else "")
 
 
-def _parse_docx(data: bytes, max_uncompressed: int) -> ParsedDocument:
+def _parse_office(kind: str, data: bytes, limit: int) -> ParsedDocument:
+    pages, note = None, ""
     try:
-        with zipfile.ZipFile(io.BytesIO(data)) as zf:
-            info = zf.getinfo("word/document.xml")
-            if info.file_size > max_uncompressed:
-                raise ParseSkip("DOCX document part too large")
-            xml = zf.read(info)
-    except (zipfile.BadZipFile, KeyError) as exc:
-        raise ParseError("malformed DOCX") from exc
-    if b"<!DOCTYPE" in xml[:2048] or b"<!ENTITY" in xml:
-        raise ParseError("DOCX contains a DTD/entity declaration (rejected)")
-    try:
-        root = ElementTree.fromstring(xml)  # noqa: S314 - DTDs rejected above; expat limits expansion
-    except ElementTree.ParseError as exc:
-        raise ParseError("malformed DOCX XML") from exc
-    ns = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
-    paras = []
-    for p in root.iter(f"{ns}p"):
-        paras.append("".join(t.text or "" for t in p.iter(f"{ns}t")))
-    return ParsedDocument(
-        text="\n".join(paras),
-        language="docx",
-        mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    )
+        if kind == "docx":
+            text = office.docx(data, limit)
+        elif kind == "xlsx":
+            text, note = office.xlsx(data, limit)
+        else:
+            text, pages, note = office.pptx(data, limit)
+    except office.TooLarge as exc:
+        raise ParseSkip(str(exc)) from exc
+    except (office.Malformed, RecursionError) as exc:
+        raise ParseError(f"malformed {kind.upper()}: {exc}") from exc
+    return ParsedDocument(text=text, language=kind, mime=MIMES[kind], pages=pages, note=note)
+
+
+def _why_not(ext: str) -> str:
+    if ext in PICTURES:
+        return "a picture: what it shows is not searched. Attach it to a question for a model that accepts pictures"
+    if ext in ARCHIVES:
+        return "an archive: import a ZIP file into the workspace of the project to use what is in it"
+    if ext in OLD_OFFICE:
+        return f"this format ({ext}) cannot be read. Save it as {OLD_OFFICE[ext]} or PDF"
+    return f"binary file type {ext}"
 
 
 def parse_bytes(path: str, data: bytes, *, max_bytes: int, max_pdf_pages: int = 500) -> ParsedDocument:
@@ -187,10 +233,10 @@ def parse_bytes(path: str, data: bytes, *, max_bytes: int, max_pdf_pages: int = 
     lang = detect_language(path)
     if ext == ".pdf" or data[:5] == b"%PDF-":
         return _parse_pdf(data, max_pdf_pages)
-    if ext == ".docx":
-        return _parse_docx(data, max_uncompressed=max_bytes * 4)
+    if lang in MIMES:
+        return _parse_office(lang, data, max_bytes * 4)
     if ext in BINARY_EXTS:
-        raise ParseSkip(f"binary file type {ext}")
+        raise ParseSkip(_why_not(ext))
     if looks_binary(data):
         raise ParseSkip("binary content")
     text = decode_text(data)
@@ -203,5 +249,72 @@ def parse_bytes(path: str, data: bytes, *, max_bytes: int, max_pdf_pages: int = 
             raise ParseError("malformed HTML") from exc
         return ParsedDocument(text=re.sub(r"\n{3,}", "\n\n", "".join(parser.parts)), language="html",
                               mime="text/html", title=parser.title.strip()[:200])
+    if ext == ".ipynb":
+        try:
+            return ParsedDocument(text=office.notebook(text), language="notebook", mime="application/x-ipynb+json")
+        except office.Malformed as exc:
+            raise ParseError(f"malformed notebook: {exc}") from exc
     mime = "text/markdown" if lang == "markdown" else "text/plain"
     return ParsedDocument(text=text.replace("\r\n", "\n"), language=lang or "text", mime=mime)
+
+
+# -- in a process of its own -------------------------------------------------------------------------------------------
+TIME_S = 60
+MOST_TEXT = 8_000_000
+READERS = threading.BoundedSemaphore(2)  # each may use as much memory as MEMORY says
+MEMORY = 1024 * 1024 * 1024
+_CHILD = """import json, resource, sys
+def least(what, n):
+    hard = resource.getrlimit(what)[1]
+    resource.setrlimit(what, (n if hard == resource.RLIM_INFINITY else min(n, hard), hard))
+a = json.loads(sys.argv[1])
+least(resource.RLIMIT_CPU, a["time"]); least(resource.RLIMIT_FSIZE, 0); least(resource.RLIMIT_CORE, 0)
+if sys.platform == "linux": least(resource.RLIMIT_AS, a["memory"])
+sys.path.insert(0, a["root"])
+from airag.retrieval.parsers import answer
+answer(a)
+"""
+
+
+def answer(a: dict[str, Any]) -> None:
+    """What the other process does: file on standard input, result on standard output."""
+    try:
+        out: dict[str, Any] = asdict(parse_bytes(a["path"], sys.stdin.buffer.read(), max_bytes=a["max_bytes"], max_pdf_pages=a["max_pdf_pages"]))
+    except (ParseSkip, ParseError) as exc:
+        out = {"skip" if isinstance(exc, ParseSkip) else "error": str(exc)}
+    except MemoryError:
+        out = {"error": "reading it needs more memory than allowed"}
+    if len(out.get("text", "")) > MOST_TEXT:  # a small file can unpack to a text that no search and no model can use
+        out["text"] = out["text"][:MOST_TEXT]
+        out["note"] = f"only the first {MOST_TEXT // 1_000_000} million characters of its text are used" + (f"; {out['note']}" if out.get("note") else "")
+    sys.stdout.buffer.write(json.dumps(out).encode())
+
+
+def read_document(path: str, data: bytes, *, max_bytes: int, max_pdf_pages: int = 500, time_s: int = TIME_S) -> ParsedDocument:
+    """Like ``parse_bytes``. A file that never ends, needs too much memory or crashes its reader costs only that one file, and no more than two
+    are read at once."""
+    if len(data) > max_bytes or not (detect_language(path) in {"pdf", *MIMES} or data[:5] == b"%PDF-"):
+        return parse_bytes(path, data, max_bytes=max_bytes, max_pdf_pages=max_pdf_pages)
+    if not READERS.acquire(timeout=time_s * 2):
+        raise Busy("other files are being read at this moment. Try again in a minute")
+    try:
+        return _in_a_process(path, data, max_bytes, max_pdf_pages, time_s)
+    finally:
+        READERS.release()
+
+
+def _in_a_process(path: str, data: bytes, max_bytes: int, max_pdf_pages: int, time_s: int) -> ParsedDocument:
+    a = {"path": path, "max_bytes": max_bytes, "max_pdf_pages": max_pdf_pages, "time": time_s, "memory": MEMORY, "root": str(Path(__file__).resolve().parents[2])}
+    try:
+        r = subprocess.run([sys.executable, "-I", "-c", _CHILD, json.dumps(a)], input=data, capture_output=True, timeout=time_s + 5, check=False,
+                           cwd="/", env={"PATH": os.defpath, "LANG": "C.UTF-8", "PYTHONDONTWRITEBYTECODE": "1"})
+        out = json.loads(r.stdout)
+    except subprocess.TimeoutExpired as exc:
+        raise ParseError(f"reading it took longer than {time_s} seconds and was ended") from exc
+    except ValueError as exc:
+        raise ParseError("reading it took too much time or memory, or its content broke the reader") from exc
+    if "skip" in out:
+        raise ParseSkip(out["skip"])
+    if "error" in out:
+        raise ParseError(out["error"])
+    return ParsedDocument(**out)

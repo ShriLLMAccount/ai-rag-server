@@ -38,7 +38,7 @@ jobs:
   test:
     name: Lint and tests (Python 3.12, Docker sandbox)
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - name: Check out ${{ github.sha }}
         env:
@@ -81,7 +81,7 @@ jobs:
   compat-py311:
     name: Tests on Python 3.11 (minimum supported)
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - name: Check out ${{ github.sha }}
         env:
@@ -103,7 +103,7 @@ jobs:
                      && python --version && python -m pytest -q -ra -p no:cacheprovider -m "not docker and not browser"'
 
   e2e:
-    name: Browser end-to-end (headless Chromium, simulated provider)
+    name: Browser end-to-end and acceptance journeys (headless Chromium, no real model)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -132,6 +132,9 @@ jobs:
           node --version
           npm ci --ignore-scripts --no-audit --no-fund
           npx --no-install playwright install --with-deps chromium
+
+      - name: Build sandbox image (the acceptance journeys run commands in it)
+        run: docker build -q -t airag-sandbox:latest sandbox/
 
       - name: Browser walkthrough
         run: .venv/bin/python -m pytest -q -ra -s -m browser tests/e2e
@@ -215,6 +218,9 @@ jobs:
           done
           test "$(docker exec airag-ci id -u)" = 1000
           docker exec airag-ci git --version
+          # What comes with the package is complete after an installation, too (fails if one of the sets cannot be read).
+          docker exec airag-ci airag eval datasets
+          docker exec airag-ci airag eval app
           # Worker routes live on the separate worker listener (8081), never on the UI port.
           code="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/worker-api/v1/health)"
           if [ "$code" != 404 ]; then echo "worker API reachable on the UI port (HTTP $code)"; exit 1; fi
@@ -283,13 +289,13 @@ jobs:
       - name: Build sandbox image
         run: docker build -q -t airag-sandbox:latest sandbox/
 
-      - name: Fetch the versions that people upgrade from (RC7, RC6 and RC5, by commit)
+      - name: Fetch the versions that people upgrade from (RC8, RC7, RC6 and RC5, by commit)
         env:
           TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
-          for v in rc7=7f5260027f3485ac1445f72822a2e18c9bd0419e rc6=8ec0a6cbb4e996b3515aec220041eafabee4740a rc5=fc962efb06adea7b34b9dc6866b04fa507f30af7; do
+          for v in rc8=a2778e1c2ae1a0524bec107c8b2054464c0174dd rc7=7f5260027f3485ac1445f72822a2e18c9bd0419e rc6=8ec0a6cbb4e996b3515aec220041eafabee4740a rc5=fc962efb06adea7b34b9dc6866b04fa507f30af7; do
             GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.$SERVER/.extraheader" GIT_CONFIG_VALUE_0="$auth" \
               git fetch -q --no-tags --depth=1 origin "${v#*=}"
             git archive --prefix="old-${v%%=*}/" "${v#*=}" | tar -x -C "$RUNNER_TEMP"
@@ -298,9 +304,12 @@ jobs:
       - name: Build them (without the token)
         run: |
           set -euo pipefail
-          for v in rc7 rc6 rc5; do docker build -q -t "airag:$v" "$RUNNER_TEMP/old-$v"; done
+          for v in rc8 rc7 rc6 rc5; do docker build -q -t "airag:$v" "$RUNNER_TEMP/old-$v"; done
 
-      - name: Upgrade data that RC7 wrote, then move it over three machines (scripts/migration_drill.py)
+      - name: Upgrade data that RC8 wrote, then move it over three machines (scripts/migration_drill.py)
+        run: sudo .venv/bin/python scripts/migration_drill.py --image airag:ci --source-image airag:rc8 --work "$RUNNER_TEMP/drill8" --files 18
+
+      - name: The same with data that RC7 wrote
         run: sudo .venv/bin/python scripts/migration_drill.py --image airag:ci --source-image airag:rc7 --work "$RUNNER_TEMP/drill7" --files 18
 
       - name: The same with data that RC6 wrote

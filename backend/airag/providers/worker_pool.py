@@ -60,6 +60,8 @@ class WorkerPoolProvider(Provider):
         return HealthStatus(ok=True, detail=f"{n} active worker(s)", models=models)
 
     async def stream_chat(self, req: ChatRequest, cancel: asyncio.Event) -> AsyncIterator[StreamEvent]:
+        if self.on_connect is not None:
+            await self.on_connect()
         deadline = float(self.cfg.config.get("job_deadline_s", max(self.cfg.timeout_s, 60) + self.queue_timeout_s))
         model = req.model or self.cfg.default_model
         job_id = await self.broker.submit(
@@ -72,7 +74,7 @@ class WorkerPoolProvider(Provider):
             max_attempts=int(self.cfg.config.get("max_attempts", 2)),
         )
         started = False
-        leased = False
+        leased = taken = False  # taken: a worker has had the question, whatever became of it
         loop = asyncio.get_running_loop()
         queue_deadline = loop.time() + self.queue_timeout_s
         hard_deadline = loop.time() + deadline
@@ -81,7 +83,7 @@ class WorkerPoolProvider(Provider):
                 # Re-check in case the job changed before we subscribed.
                 row = self.broker.db.one("SELECT status FROM inference_jobs WHERE id = ?", (job_id,))
                 if row and row["status"] == "leased":
-                    leased = True
+                    leased = taken = True
                 while True:
                     if cancel.is_set():
                         raise ProviderError(ErrorCode.CANCELLED, "cancelled", provider_id=self.id,
@@ -90,17 +92,17 @@ class WorkerPoolProvider(Provider):
                     if limit <= 0:
                         if not leased:
                             raise ProviderError(ErrorCode.UNAVAILABLE,
-                                                "no worker claimed the job in time (is a worker running?)",
-                                                provider_id=self.id)
+                                                "no worker claimed the job in time (is a worker running?)" if not taken else "the worker was lost, and no other one took the job in time",
+                                                provider_id=self.id, maybe_processed=taken)
                         raise ProviderError(ErrorCode.TIMEOUT, "worker job exceeded its deadline",
-                                            provider_id=self.id, started_output=started)
+                                            provider_id=self.id, started_output=started, maybe_processed=True)
                     try:
                         ev = await wait_for(q.get(), timeout=min(limit, 0.5))
                     except TimeoutError:
                         continue
                     t = ev.get("type")
                     if t == "leased":
-                        leased = True
+                        leased = taken = True
                     elif t == "requeued":
                         leased = False
                         queue_deadline = loop.time() + self.queue_timeout_s
@@ -113,9 +115,9 @@ class WorkerPoolProvider(Provider):
                         yield StreamEvent(type="done", finish_reason=ev.get("finish_reason", "stop"))
                         return
                     elif t == "error":
-                        code = ErrorCode.CANCELLED if ev.get("status") == "cancelled" else ErrorCode.UNAVAILABLE
+                        code = ErrorCode.CANCELLED if ev.get("status") == "cancelled" else ErrorCode.POLICY if ev.get("refused") else ErrorCode.UNAVAILABLE
                         raise ProviderError(code, f"worker job {ev.get('status')}: {ev.get('error', '')}",
-                                            provider_id=self.id, started_output=started or bool(ev.get("started_output")))
+                                            provider_id=self.id, started_output=started or bool(ev.get("started_output")), maybe_processed=taken)
         except BaseException:
             with contextlib.suppress(Exception):
                 self.broker.cancel(job_id)

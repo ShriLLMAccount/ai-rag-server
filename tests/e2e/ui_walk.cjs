@@ -9,7 +9,7 @@ const PASSWORD = process.env.AIRAG_E2E_PASSWORD || '';
 const EXPECTED = [/HTTP 401 GET .*\/api\/auth\/me$/, /HTTP 404 GET .*\/git\/status$/, /Failed to load resource: .* (401|404)/];
 (async () => {
   let failures = 0;
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ args: ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1'] }); // no outside service
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
   const problems = [];
   page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') problems.push(`console.${m.type()}: ${m.text()}`); });
@@ -33,6 +33,8 @@ const EXPECTED = [/HTTP 401 GET .*\/api\/auth\/me$/, /HTTP 404 GET .*\/git\/stat
     await page.waitForSelector('#topbar:not([hidden])', { timeout: 5000 });
   });
   await step('chat: new conversation + stream', async () => {
+    await page.waitForSelector('h1:has-text("First steps")'); // nothing exists yet
+    await page.click('#nav a[data-route=chat]');
     await page.click('text=New conversation');
     await page.waitForSelector('.chat textarea');
     await page.fill('.chat textarea', 'Hello **world**, show me `code`');
@@ -115,7 +117,7 @@ const EXPECTED = [/HTTP 401 GET .*\/api\/auth\/me$/, /HTTP 404 GET .*\/git\/stat
   await step('code: index + search', async () => {
     await page.click('.tabs button:has-text("Search")');
     await page.click('.side-panel button:has-text("Update index")');
-    await page.waitForSelector('.toast.ok >> text=Indexed', { timeout: 10000 });
+    await page.waitForSelector('.toast.ok >> text=Index updated', { timeout: 10000 });
     await page.waitForSelector('.side-panel >> text=/[1-9][0-9]* passages/', { timeout: 5000 });
     await page.waitForTimeout(300);
     await page.fill('.side-panel input[aria-label="Search"]', 'add');
@@ -151,6 +153,7 @@ const EXPECTED = [/HTTP 401 GET .*\/api\/auth\/me$/, /HTTP 404 GET .*\/git\/stat
   });
   await step('theme: light, dark, auto; kept after a reload', async () => {
     const bg = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    await page.click('#whoami');
     await page.click('#btn-theme');
     const light = await bg();
     await page.click('#btn-theme');
@@ -159,14 +162,20 @@ const EXPECTED = [/HTTP 401 GET .*\/api\/auth\/me$/, /HTTP 404 GET .*\/git\/stat
     await page.reload();
     await page.waitForSelector('#topbar:not([hidden])');
     if ((await bg()) !== dark) throw new Error('the choice was not kept');
+    await page.click('#whoami');
     await page.click('#btn-theme');
+    await page.keyboard.press('Escape');
+    if (await page.isVisible('#btn-theme')) throw new Error('the menu of the account stays open');
   });
   await step('reviews: start run', async () => {
     await page.click('#nav a[data-route=reviews]');
     await page.click('text=Start review');
     await page.fill('textarea[placeholder^="Code or text"]', 'def f(x):\n    return eval(x)\n');
-    await page.click('button:has-text("Start review")');
-    await page.waitForSelector('h3:has-text("Final report")', { timeout: 20000 });
+    await page.click('button:has-text("Check and start")');
+    await page.waitForSelector('.modal .warn-box:has-text("All reviewers are simulated")');
+    await page.click('.modal button:has-text("Start review")');
+    await page.waitForSelector('.badge.ok:has-text("completed")', { timeout: 20000 });
+    await page.waitForSelector('section[aria-label=Findings] summary:has-text("eval() runs whatever text it gets")');
   });
   await step('reviews: handoff record', async () => {
     await page.goto(BASE + '/#/reviews/tasks');
@@ -201,6 +210,7 @@ const EXPECTED = [/HTTP 401 GET .*\/api\/auth\/me$/, /HTTP 404 GET .*\/git\/stat
     });
   }
   await step('logout + login screen', async () => {
+    await page.click('#whoami');
     await page.click('#btn-logout');
     await page.waitForSelector('input[name=username]', { timeout: 5000 });
   });

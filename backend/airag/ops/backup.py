@@ -168,6 +168,10 @@ def _credentials_used(settings: Settings, db_file: Path) -> list[str]:
             with contextlib.suppress(ValueError):
                 if ref := (json.loads(cfg) or {}).get("api_key_ref"):
                     found.add(str(ref))
+        for (cfg,) in conn.execute("SELECT config_json FROM research_services WHERE enabled=1"):  # not there before 0.1.0rc9
+            with contextlib.suppress(ValueError):
+                if ref := (json.loads(cfg) or {}).get("api_key_ref"):
+                    found.add(str(ref))
     except sqlite3.DatabaseError:
         pass
     finally:
@@ -838,6 +842,7 @@ def restore_backup(archive: Path, target_dir: Path, *, force: bool = False, dry_
             restored.prepare(staging / DB_MEMBER, archive=archive.name, created=str(info["created_at_utc"] or ""))
             info["seconds_to_unpack"] = round(time.monotonic() - start, 2)
             info["revived"] = restored.revived(target / "airag.db", staging / DB_MEMBER) if occupied else []
+            info["carried_over"] = restored.carry_over(target / "airag.db", staging / DB_MEMBER) if occupied else []
             incoming = [n for n in replaced if (staging / "data" / n).exists()]
             os.sync()  # the new files must be on the disk before the old ones are moved away
             datadir.write_journal(target, source=f"{staging.name}/data", aside=datadir.new_aside(target), incoming=incoming, replaced=replaced,

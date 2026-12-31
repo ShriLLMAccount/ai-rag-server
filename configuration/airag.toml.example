@@ -19,6 +19,10 @@ worker_port = 8081
 # trusted_proxies = ["127.0.0.1/32"]
 # require_https_for_workers = true
 
+# Where the application may connect to: "normal" (as approved for each provider), "own_network" (offline mode: nothing outside your
+# network) or "this_computer". An administrator can choose a stricter value in the interface, never a more open one.
+# connections = "own_network"
+
 session_ttl_hours = 168
 session_idle_hours = 24
 login_max_failures = 5

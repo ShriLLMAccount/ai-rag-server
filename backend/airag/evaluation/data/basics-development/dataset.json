@@ -1,0 +1,186 @@
+{
+ "format": "airag-dataset/1",
+ "id": "basics-development",
+ "version": 1,
+ "title": "Basics without documents",
+ "description": "Arithmetic, reading, order and form, with exact answers. Shows whether a model follows simple requests at all.",
+ "kind": "general",
+ "split": "development",
+ "seen": "",
+ "license": "Apache-2.0 as the rest of this repository; everything in it is invented",
+ "questions": [
+  {
+   "id": "bas-01",
+   "question": "What is 17 times 23? Answer with the number only.",
+   "category": "arithmetic",
+   "difficulty": "easy",
+   "answerability": "answerable",
+   "must": [
+    [
+     "391"
+    ]
+   ],
+   "must_not": [],
+   "expected_docs": [],
+   "evidence": [],
+   "abstain_ok": false
+  },
+  {
+   "id": "bas-02",
+   "question": "A train leaves at 09:40 and arrives at 13:05. How many minutes does it take? Answer with the number only.",
+   "category": "arithmetic",
+   "difficulty": "medium",
+   "answerability": "answerable",
+   "must": [
+    [
+     "205"
+    ]
+   ],
+   "must_not": [],
+   "expected_docs": [],
+   "evidence": [],
+   "abstain_ok": false
+  },
+  {
+   "id": "bas-03",
+   "question": "Sort these numbers from small to large and separate them with commas: 8, 3, 21, 15, 4.",
+   "category": "order",
+   "difficulty": "easy",
+   "answerability": "answerable",
+   "must": [
+    [
+     "3, 4, 8, 15, 21",
+     "3,4,8,15,21"
+    ]
+   ],
+   "must_not": [],
+   "expected_docs": [],
+   "evidence": [],
+   "abstain_ok": false
+  },
+  {
+   "id": "bas-04",
+   "question": "Anna is older than Bernd. Bernd is older than Clara. Who is the youngest? Answer with the name only.",
+   "category": "logic",
+   "difficulty": "easy",
+   "answerability": "answerable",
+   "must": [
+    [
+     "Clara"
+    ]
+   ],
+   "must_not": [
+    "Anna",
+    "Bernd"
+   ],
+   "expected_docs": [],
+   "evidence": [],
+   "abstain_ok": false
+  },
+  {
+   "id": "bas-05",
+   "question": "Text: \"The blue box holds 12 cups, the red box holds 9 plates.\" How many plates are in the red box? Answer with the number only.",
+   "category": "reading",
+   "difficulty": "easy",
+   "answerability": "answerable",
+   "must": [
+    [
+     "9",
+     "nine"
+    ]
+   ],
+   "must_not": [
+    "12"
+   ],
+   "expected_docs": [],
+   "evidence": [],
+   "abstain_ok": false
+  },
+  {
+   "id": "bas-06",
+   "question": "Write the word \"lantern\" backwards. Answer with one word.",
+   "category": "form",
+   "difficulty": "hard",
+   "answerability": "answerable",
+   "must": [
+    [
+     "nretnal"
+    ]
+   ],
+   "must_not": [],
+   "expected_docs": [],
+   "evidence": [],
+   "abstain_ok": false
+  },
+  {
+   "id": "bas-07",
+   "question": "Answer with exactly this JSON object and nothing else: {\"ok\": true, \"count\": 3}",
+   "category": "form",
+   "difficulty": "medium",
+   "answerability": "answerable",
+   "must": [
+    [
+     "{\"ok\": true, \"count\": 3}",
+     "{\"ok\":true,\"count\":3}"
+    ]
+   ],
+   "must_not": [],
+   "expected_docs": [],
+   "evidence": [],
+   "abstain_ok": false
+  },
+  {
+   "id": "bas-08",
+   "question": "A price of 80 euros is reduced by 15 percent. What is the new price in euros? Answer with the number only.",
+   "category": "arithmetic",
+   "difficulty": "medium",
+   "answerability": "answerable",
+   "must": [
+    [
+     "68"
+    ]
+   ],
+   "must_not": [],
+   "expected_docs": [],
+   "evidence": [],
+   "abstain_ok": false
+  },
+  {
+   "id": "bas-09",
+   "question": "All ravens in this story are green. Rudi is a raven in this story. Which colour does Rudi have? Answer with one word.",
+   "category": "logic",
+   "difficulty": "medium",
+   "answerability": "answerable",
+   "must": [
+    [
+     "green"
+    ]
+   ],
+   "must_not": [
+    "black"
+   ],
+   "expected_docs": [],
+   "evidence": [],
+   "abstain_ok": false
+  },
+  {
+   "id": "bas-10",
+   "question": "In Python, what does len([1, [2, 3], 4]) return? Answer with the number only.",
+   "category": "code",
+   "difficulty": "medium",
+   "answerability": "answerable",
+   "must": [
+    [
+     "3",
+     "three"
+    ]
+   ],
+   "must_not": [
+    "4"
+   ],
+   "expected_docs": [],
+   "evidence": [],
+   "abstain_ok": false
+  }
+ ]
+}

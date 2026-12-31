@@ -2,7 +2,11 @@
 import { get, post } from "./api.js";
 import { state } from "./app.js";
 import { jobEl } from "./batch.js";
+import { viewCosts } from "./costs.js";
 import { providerBadge, viewEmbeddings, viewProviders } from "./providers.js";
+import { viewReranking } from "./reranking.js";
+import { viewServices } from "./research.js";
+import { viewUsage } from "./routing.js";
 import { badge, clear, confirmDialog, drawing, errorToast, fill, fmtBytes, fmtTime, h, modal, select, statusBadge, toast } from "./ui.js";
 
 let timer = null;
@@ -13,11 +17,11 @@ export async function mount(view) {
     return;
   }
   const sub = location.hash.split("/")[2] || "status";
-  const tabs = [["status", "Status"], ["providers", "Providers"], ["embeddings", "Embeddings"], ["workers", "Workers"], ["jobs", "Jobs"], ["batch", "Batch jobs"], ["audit", "Audit log"]];
+  const tabs = [["status", "Status"], ["providers", "Providers"], ["embeddings", "Embeddings"], ["usage", "Usage and routing"], ["costs", "Costs and connections"], ["workers", "Workers"], ["jobs", "Jobs"], ["batch", "Batch jobs"], ["audit", "Audit log"]];
   view.append(h("div", { class: "toolbar" }, ...tabs.map(([k, l]) => h("a", { href: `#/admin/${k}`, class: `tab-link ${sub === k ? "active" : ""}` }, l))));
   const body = h("div", { class: "page" });
   view.append(body);
-  await ({ status: viewStatus, providers: viewProviders, embeddings: viewEmbeddings, workers: viewWorkers, jobs: viewJobs, batch: viewBatch, audit: viewAudit }[sub] || viewStatus)(body, again);
+  await ({ status: viewStatus, providers: async (el, redraw) => { await viewProviders(el, redraw); await viewServices(el, redraw); }, embeddings: async (el, redraw) => { await viewEmbeddings(el, redraw); await viewReranking(el, redraw); }, usage: viewUsage, costs: viewCosts, workers: viewWorkers, jobs: viewJobs, batch: viewBatch, audit: viewAudit }[sub] || viewStatus)(body, again);
 }
 
 export function unmount() { if (timer) clearTimeout(timer); timer = null; }
@@ -117,9 +121,9 @@ function operationsPart(o, show) {
   if (!o.database_ok) attention.unshift({ status: "fail", name: "database", message: "the database cannot be read" });
   const failed = attention.some((c) => c.status === "fail");
   const waits = [[w.commands, "command", "asks for approval", "ask for approval"], [w.runs, "coding run", "waits for a decision", "wait for a decision"], [w.stopped_runs, "coding run", "is paused or blocked", "are paused or blocked"],
-    [w.patches, "patch", "is proposed", "are proposed", "patches"], [w.reviews, "review", "is paused", "are paused"]]
+    [w.patches, "patch", "is proposed", "are proposed", "patches"], [w.reviews, "review", "is paused", "are paused"], [w.evaluations, "evaluation", "waits or is paused", "wait or are paused"]]
     .filter(([n]) => n).map(([n, one, is, are, many]) => `${plural(n, one, many)} ${n === 1 ? is : are}`);
-  const busy = [[g.answers, "answer"], [g.runs, "coding run"], [g.commands, "command"], [g.indexing, "index", "indexes"], [g.reviews, "review"], [g.jobs, "job"]].filter(([n]) => n).map((x) => plural(...x));
+  const busy = [[g.answers, "answer"], [g.runs, "coding run"], [g.commands, "command"], [g.indexing, "index", "indexes"], [g.reviews, "review"], [g.evaluations, "evaluation"], [g.jobs, "job"]].filter(([n]) => n).map((x) => plural(...x));
   return [
     h("div", { class: `overall ${failed ? "error" : attention.length ? "warn" : "ok"}` },
       h("strong", {}, failed ? "Something does not work" : attention.length ? `Running; ${plural(attention.length, "thing")} to look after` : "Everything is in order"),
@@ -196,15 +200,15 @@ async function viewWorkers(body) {
   body.append(h("p", { class: "muted" }, "Remote GPU/TPU notebooks connect outbound to the worker API with a single-use enrollment token. Launch notebooks manually and follow each provider's terms; nothing here keeps notebooks alive. Google forbids workers in Colab sessions that are free of charge, and no rule of Kaggle that permits them was found (read on 2026-12-29). Jobs that you carry by hand need no worker: provider \"Notebook, by hand\"."));
   if (!poolIds.length) body.append(h("p", { class: "warn-box" }, "No worker_pool providers are configured. Add one under Providers (kind worker_pool)."));
   else {
-    const poolSel = select(poolIds.map((x) => ({ value: x, label: x })), poolIds[0]);
-    const label = h("input", { placeholder: "label, e.g. kaggle-gpu-session", maxlength: 100 });
+    const poolSel = select(poolIds.map((x) => ({ value: x, label: x })), poolIds[0], { "aria-label": "Pool" });
+    const label = h("input", { placeholder: "label, e.g. kaggle-gpu-session", maxlength: 100, "aria-label": "Label" });
     const ttl = h("input", { type: "number", min: 1, max: 168, value: 12 });
     body.append(h("section", { class: "card" }, h("h3", {}, "Create enrollment token"),
       h("div", { class: "row wrap" }, poolSel, label, h("label", { class: "inline" }, "TTL (h) ", ttl),
         h("button", { class: "primary", onclick: async () => {
           try {
             const r = await post("/api/workers/enrollments", { pool_id: poolSel.value, label: label.value, ttl_hours: Number(ttl.value), max_uses: 1 });
-            const tok = h("input", { value: r.token, readonly: true, class: "mono", onfocus: (e) => e.target.select() });
+            const tok = h("input", { value: r.token, readonly: true, class: "mono", "aria-label": "Token", onfocus: (e) => e.target.select() });
             await modal("Enrollment token (shown once)", h("div", {}, h("p", {}, r.note), tok,
               h("button", { onclick: async () => { try { await navigator.clipboard.writeText(r.token); toast("Copied", "ok"); } catch { tok.select(); } } }, "Copy"),
               h("p", { class: "muted small" }, `Expires ${fmtTime(r.expires_at)}. Revoke it if it is exposed.`)));
@@ -251,6 +255,6 @@ async function viewJobs(body) {
 async function viewAudit(body) {
   const rows = await get("/api/admin/audit?limit=300");
   body.append(h("table", { class: "grid small" }, h("thead", {}, h("tr", {}, ...["Time", "Actor", "Action", "Target", "Details"].map((x) => h("th", {}, x)))),
-    h("tbody", {}, ...rows.map((r) => h("tr", {}, h("td", {}, fmtTime(r.ts)), h("td", {}, r.actor || ""), h("td", {}, r.action),
+    h("tbody", {}, ...rows.map((r) => h("tr", {}, h("td", {}, fmtTime(r.ts)), h("td", { title: r.actor || "" }, r.actor_name || r.actor || ""), h("td", {}, r.action),
       h("td", {}, `${r.target_type || ""} ${r.target_id || ""}`), h("td", {}, h("code", { class: "clip" }, JSON.stringify(r.details))))))));
 }

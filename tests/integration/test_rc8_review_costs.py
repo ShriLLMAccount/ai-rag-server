@@ -12,7 +12,7 @@ from typing import Any
 import httpx
 import pytest
 
-from airag.providers import base, http_common
+from airag.providers import costs, http_common
 from airag.providers.base import ErrorCode, ProviderConfig, may_repeat
 from airag.providers.openai_compatible import OpenAICompatibleProvider
 from conftest import login, sse_events
@@ -42,7 +42,7 @@ def used(ctx: Any, pid: str = "srv") -> int:
 
 def paid(ctx: Any, seen: list[Any], pid: str = "paid", **cfg: Any) -> None:
     ctx.providers.upsert(ProviderConfig(id=pid, kind="openai_compatible", display_name=pid, locality="cloud", base_url=f"https://{pid}.example.invalid/v1",
-                                        approved_classifications=["public", "private"], config={"models": ["expensive"], "max_retries": 0, **cfg}))
+                                        approved_classifications=["public", "private"], config={"models": ["expensive"], "max_retries": 0, "keyless": True, "may_cost": True, **cfg}))
 
     def handler(r: httpx.Request) -> httpx.Response:
         seen.append(r)
@@ -100,9 +100,9 @@ async def test_requests_for_embeddings_count(ctx: Any) -> None:
 
 # --- free only -------------------------------------------------------------------------------------------------------------
 @pytest.mark.parametrize(("usage", "cost"), [({"cost": 0.42}, 0.42), ({"cost": "0.1"}, 0.1), ({"cost": 0}, 0), ({"cost": True}, 0), ({"cost": "x"}, 0),
-                                             ({"cost": float("nan")}, 0), ({}, 0), (None, 0)])
+                                             ({"cost": float("nan")}, 0), ({"cost": 10**400}, 0), ({}, 0), (None, 0)])
 def test_the_cost_that_a_provider_reports(usage: Any, cost: float) -> None:
-    assert base.reported_cost(usage) == cost
+    assert (costs.cost_of(usage) or 0) == cost
 
 
 def test_a_reported_cost_stops_a_provider_that_may_only_be_free(app_ctx: Any) -> None:
@@ -127,7 +127,9 @@ def test_a_reported_cost_stops_a_provider_that_may_only_be_free(app_ctx: Any) ->
     assert shown()["status"]["state"] == "charged"
     p = shown()
     body = {k: p[k] for k in ("id", "kind", "display_name", "locality", "base_url", "approved_classifications", "enabled", "priority", "config")}
-    assert client.put("/api/providers/srv", json=body).status_code == 200  # the owner has looked, and saves it again
+    # Until RC9, saving the entry ended the stop. Now only the explicit word does: an entry is saved for many reasons.
+    assert client.put("/api/providers/srv", json={**body, "display_name": "Other"}).status_code == 200 and shown()["status"]["state"] == "charged"
+    assert client.post("/api/providers/srv/costs/acknowledge").status_code == 200
     assert shown()["status"]["state"] != "charged"
 
 
@@ -206,12 +208,13 @@ def test_the_reason_for_another_provider_is_shown_and_kept(app_ctx: Any) -> None
 
 
 def test_a_fallback_after_an_error_says_which_one(app_ctx: Any) -> None:
-    client, _ = _chat(app_ctx, lambda r: httpx.Response(500, json={"error": {"message": "broken"}}), "cloud", max_retries=0)
+    # 503: refused, so it is certain that nothing was done. Since RC9 nobody else is asked after a 500 (test_rc9_routing.py).
+    client, _ = _chat(app_ctx, lambda r: httpx.Response(503, json={"error": {"message": "broken"}}), "cloud", max_retries=0)
     ctx = app_ctx[1]
     paid(ctx, [])
     conv = client.post("/api/conversations", json={"provider_id": "srv", "model": "m", "classification": "public", "settings": {"fallbacks": ["paid"]}}).json()
     events = sse_events(client.post(f"/api/conversations/{conv['id']}/messages", json={"content": "q"}).text)
-    assert "broken" in next(e for e in events if e["type"] == "fallback")["passed_over"]["srv"]
+    assert "503" in next(e for e in events if e["type"] == "fallback")["passed_over"]["srv"]
 
 
 # --- the test picks no model that nobody chose ----------------------------------------------------------------------------------
@@ -228,7 +231,7 @@ async def test_a_review_that_was_interrupted_asks_a_cloud_provider_again_only_wh
     ctx.auth.create_user("bob", "correct-horse-battery-staple")
     uid = ctx.db.scalar("SELECT id FROM users WHERE username='bob'")
     cfg = ProviderConfig(id="r", kind="openai_compatible", display_name="r", locality=locality, base_url="https://r.example.invalid/v1" if locality == "cloud" else "http://127.0.0.1:9/v1",
-                         approved_classifications=["public"], config={"models": ["m"]})
+                         approved_classifications=["public"], config={"models": ["m"], "keyless": True, "may_cost": True})
     ctx.providers.upsert(cfg)
     orch = ctx.orchestrator
     definition = {"stages": [{"name": "independent", "type": "independent", "reviewers": [{"key": "a", "role": "code_reviewer", "provider_id": "r", "model": "m"}]}],
@@ -251,7 +254,7 @@ async def test_the_agent_asks_before_it_repeats_a_request_that_was_worked_on(ctx
 
     h, seen = Harness(ctx), []
     cfg = ProviderConfig(id="srv", kind="openai_compatible", display_name="srv", base_url="https://srv.example.invalid/v1", locality="cloud",
-                         approved_classifications=["public", "private"], config={"models": [{"id": "m", "context_length": 32000}], "max_retries": 0})
+                         approved_classifications=["public", "private"], config={"models": [{"id": "m", "context_length": 32000}], "max_retries": 0, "keyless": True, "may_cost": True})
     ctx.providers.upsert(cfg)
     ctx.providers.get("srv")
     ctx.providers._providers["srv"] = OpenAICompatibleProvider(cfg, transport=server([PLAN, swallowed(3000), call("propose_changes", CHANGE)], seen))

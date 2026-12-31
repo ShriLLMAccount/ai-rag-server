@@ -267,7 +267,7 @@ def test_a_fallback_that_lost_its_approval_meanwhile_gets_nothing(app_ctx: Any, 
 
     client, _ = _chat(app_ctx, first, "local", max_retries=0)
     ctx.providers.upsert(ProviderConfig(id="cloud", kind="openai_compatible", display_name="cloud", locality="cloud", base_url="https://c.example.invalid/v1",
-                                        approved_classifications=["public", "private"], config={"models": ["x"], "trust_env_proxy": False}))
+                                        approved_classifications=["public", "private"], config={"models": ["x"], "trust_env_proxy": False, "keyless": True, "may_cost": True}))
     ctx.providers.get("cloud")._transport = httpx.MockTransport(lambda r: sent.append(r) or stream(chunk("cloud", "stop"), DONE)(r))
     conv = client.post("/api/conversations", json={"provider_id": "srv", "model": "m", "classification": "private", "settings": {"fallbacks": ["cloud"]}}).json()
     m = client.post(f"/api/conversations/{conv['id']}/messages", json={"content": "a private question", "stream": False}).json()

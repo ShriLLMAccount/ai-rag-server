@@ -29,6 +29,7 @@ from airag.providers.ollama import OllamaProvider
 from airag.providers.openai_compatible import OpenAICompatibleProvider, ollama_cloud_name
 from airag.providers.registry import validate_provider_config
 from conftest import login
+from fixtures import office_files
 from fixtures import provider_protocols as fx
 
 Handler = Callable[[httpx.Request], httpx.Response]
@@ -164,6 +165,11 @@ async def test_which_http_errors_may_be_repeated_at_a_cloud_provider(status: int
         assert g.retryable and may_repeat(g, "cloud") is again
 
 
+def allowed(locality: str, cfg: dict[str, Any]) -> dict[str, Any]:
+    """What the owner of a cloud provider has decided (RC9): that it needs no key, and that requests may cost money, unless ``cfg`` says otherwise."""
+    return {} if locality != "cloud" else ({} if "api_key_ref" in cfg else {"keyless": True}) | ({} if cfg.get("free_only") else {"may_cost": True})
+
+
 def _chat(app_ctx: Any, handler: Handler, locality: str, **cfg: Any) -> tuple[Any, list[httpx.Request]]:
     client, ctx = app_ctx
     login(client)
@@ -176,7 +182,7 @@ def _chat(app_ctx: Any, handler: Handler, locality: str, **cfg: Any) -> tuple[An
     base = "http://127.0.0.1:9/v1" if locality != "cloud" else "https://inference.example.invalid/v1"
     ctx.providers.upsert(ProviderConfig(id="srv", kind="openai_compatible", display_name="srv", locality=locality, base_url=base,
                                         approved_classifications=["public", "private"],
-                                        config={"trust_env_proxy": False, "models": [{"id": "m"}], "max_retries": 2, **cfg}))
+                                        config={"trust_env_proxy": False, "models": [{"id": "m"}], "max_retries": 2, **allowed(locality, cfg), **cfg}))
     ctx.providers.get("srv")._transport = httpx.MockTransport(server)
     return client, seen
 
@@ -467,8 +473,7 @@ def test_whether_an_image_is_sent_depends_on_the_model(app_ctx: Any, models: lis
     client, ctx = app_ctx
     caps = {} if provider_wide is None else {"capabilities": {"vision": provider_wide}}
     client, seen = _chat(app_ctx, stream(chunk("a cat", "stop"), DONE), "local", models=models, **caps)
-    png = b"\x89PNG\r\n\x1a\n" + b"\0" * 32
-    up = client.post("/api/files", files={"file": ("cat.png", png, "image/png")}, data={"kind": "attachment"})
+    up = client.post("/api/files", files={"file": ("cat.png", office_files.png(b"x"), "image/png")}, data={"kind": "attachment"})
     assert up.status_code == 200, up.text
     conv = client.post("/api/conversations", json={"provider_id": "srv", "model": "m", "classification": "private"}).json()
     r = client.post(f"/api/conversations/{conv['id']}/messages", json={"content": "what is it?", "attachment_ids": [up.json()["id"]], "stream": False})

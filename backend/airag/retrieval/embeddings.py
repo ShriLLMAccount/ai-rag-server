@@ -32,6 +32,7 @@ import numpy as np
 
 from .. import privacy
 from ..aio import wait_for
+from ..providers import costs
 from ..providers.base import ErrorCode, ProviderConfig, ProviderError, Withdrawn
 
 if TYPE_CHECKING:
@@ -224,7 +225,14 @@ class ProviderEmbedder:
 
     def unusable(self) -> str:
         """Why nothing can be embedded at present, whatever the text ('' if it can)."""
-        return "" if self._config() else f"the embedding provider {self.provider_id!r} is missing or switched off"
+        cfg = self._config()
+        if cfg is None:
+            return f"the embedding provider {self.provider_id!r} is missing or switched off"
+        if why := self.registry.no_connection(cfg):
+            return why
+        if costs.rule_of(cfg) == "undecided":
+            return costs.UNDECIDED
+        return f"it is stopped: {why}" if (why := self.registry.stopped(cfg)) else ""
 
     def destination(self) -> dict[str, str]:
         """Where text goes that is embedded now. ``address`` is empty for a server on this computer."""

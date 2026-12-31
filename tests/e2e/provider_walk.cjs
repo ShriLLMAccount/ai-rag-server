@@ -5,10 +5,10 @@ const { chromium } = require('playwright');
 const { spawnSync } = require('child_process');
 const { inside, contrast } = require('./looks.cjs');
 const { BASE, OUT, MODEL_SERVER } = process.env;
-const EXPECTED = [/ApiError: no approved provider is available/, /TypeError: Failed to fetch/, /net::ERR_FAILED/, /HTTP 409 POST .*\/messages$/, /HTTP (409|410) GET .*\/batch\/jobs\/\w+\/file$/, /ApiError: (the data of this job is|job is cancelled)/, /Failed to load resource: .* (400|409|410)/, /HTTP 401 GET .*\/api\/auth\/me$/, /HTTP 404 GET .*\/git\/status$/, /Failed to load resource: .* (401|404)/];
+const EXPECTED = [/ApiError: no approved provider is available/, /ConnectionError: No connection to AIRAG/, /net::ERR_FAILED/, /HTTP 409 POST .*\/messages$/, /HTTP (409|410) GET .*\/batch\/jobs\/\w+\/file$/, /ApiError: (the data of this job is|job is cancelled)/, /Failed to load resource: .* (400|409|410)/, /HTTP 401 GET .*\/api\/auth\/me$/, /HTTP 404 GET .*\/git\/status$/, /Failed to load resource: .* (401|404)/];
 (async () => {
   let failures = 0;
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ args: ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1'] }); // no outside service
   const problems = [];
   const open = async (options) => {
     const page = await (await browser.newContext({ acceptDownloads: true, ...options })).newPage();
@@ -80,7 +80,7 @@ const EXPECTED = [/ApiError: no approved provider is available/, /TypeError: Fai
     await page.fill('.modal input[placeholder="AIRAG_KEY_EXAMPLE"]', 'AIRAG_KEY_OPENROUTER');
     await page.mouse.click(5, 5); // beside the dialog
     await page.waitForSelector('.modal h2:has-text("Discard your text?")');
-    await page.locator('.modal-overlay').last().locator('button:has-text("Close")').click();
+    await page.locator('.modal-overlay').last().locator('button:has-text("Go back")').click();
     must(await page.inputValue('.modal input[placeholder="AIRAG_KEY_EXAMPLE"]') === 'AIRAG_KEY_OPENROUTER', 'what was typed is gone');
     await page.keyboard.press('Escape');
     await page.click('.modal button:has-text("Discard")');
@@ -183,7 +183,7 @@ const EXPECTED = [/ApiError: no approved provider is available/, /TypeError: Fai
     await page.click('.modal button:has-text("I understand")');
     await page.waitForSelector('.modal h2:has-text("Send the key to the new address?")');
     await page.waitForSelector('.modal :text("sent to 127.0.0.2:9")');
-    await page.locator('.modal-overlay').last().locator('button:has-text("Close")').click();
+    await page.locator('.modal-overlay').last().locator('button:has-text("Go back")').click();
     await page.fill('.modal input[placeholder="AIRAG_KEY_EXAMPLE"]', '');
     await page.fill('.modal label:has-text("Address") input', MODEL_SERVER + '/v1');
     await page.click('.modal button:has-text("Save")');
@@ -325,7 +325,9 @@ const EXPECTED = [/ApiError: no approved provider is available/, /TypeError: Fai
     await page.waitForSelector('.modal dd:has-text("no document now")');
     await page.click('.modal button:has-text("Send it")');
     await page.waitForSelector('.side-panel button:has-text("Stop sending")');
-    must((await model('/seen')).embedded === before, 'documents that have vectors already were sent again');
+    await page.waitForSelector('.side-panel p:has-text("Found before this page was brought up to date")');
+    await page.waitForTimeout(300); // time for a request that must not come
+    must((await model('/seen')).embedded === before, 'documents that have vectors already, or the last question, were sent again and nobody asked for it');
     await page.click('.side-panel button:has-text("Rebuild")');
     await page.click('.modal button:has-text("Rebuild")');
     for (let i = 0; i < 50 && (await model('/seen')).embedded < before + 13; i++) await page.waitForTimeout(100);
@@ -472,7 +474,7 @@ const EXPECTED = [/ApiError: no approved provider is available/, /TypeError: Fai
     }
     await page.click('.msg.assistant >> nth=-1 >> button:has-text("Regenerate")');
     await page.waitForSelector('.modal :text("can no longer be imported")');
-    await page.click('.modal button:has-text("Close")');
+    await page.click('.modal button:has-text("Go back")');
     const [download] = await Promise.all([page.waitForEvent('download'), page.click('.msg.assistant button:has-text("Download job file")')]);
     await download.saveAs(`${OUT}/job.json`);
     const run = spawnSync(process.env.PYTHON, [process.env.BATCH_RUNNER, '--job', `${OUT}/job.json`, '--inference-url', MODEL_SERVER + '/v1', '--model', 'small-chat', '--out', `${OUT}/result.json`], { encoding: 'utf8' });

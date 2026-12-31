@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 from ..aio import wait_for
 from ..config import RetrievalSettings
 from ..db import Database, dumps, loads, now
+from ..providers import costs
 from ..providers.base import ProviderError, in_words
 from ..retrieval.embeddings import Embedder, HashEmbedder, ProviderEmbedder
 
@@ -93,7 +94,8 @@ async def try_out(embedder: Embedder, timeout_s: float = 60.0) -> dict[str, Any]
     """Embed three sentences of our own (never text of a user) and say what came back."""
     t0 = time.monotonic()
     try:
-        a, b, c = await wait_for(embedder.embed(SAMPLES), timeout=timeout_s)
+        with costs.purpose("test"):
+            a, b, c = await wait_for(embedder.embed(SAMPLES), timeout=timeout_s)
     except ProviderError as exc:
         return {"ok": False, "error": in_words(exc.code, exc.message[:300])}
     except TimeoutError:

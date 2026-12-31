@@ -28,7 +28,7 @@ from .. import privacy
 from ..db import Database, dumps, loads, new_id, now
 from ..grounding.answer import ground
 from ..grounding.modes import GENERAL
-from ..providers.base import clean_usage
+from ..providers.base import clean_usage, same_model
 
 JOB_FORMAT = "airag-batch-job/1"
 RESULT_FORMAT = "airag-batch-result/1"
@@ -114,22 +114,6 @@ def public_view(r: Any) -> dict[str, Any]:
 def _clean_text(s: str) -> str:
     # Half a character (a lone surrogate) is valid in JSON but cannot be stored.
     return _CTRL.sub("", s.replace("\r\n", "\n")).encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
-
-
-_VARIANT = re.compile(r"-(?:instruct|chat|it|gguf|awq|gptq|fp16|bf16|(?:ud-)?i?q[0-9][a-z0-9]*(?:-[a-z0-9]{1,2}){0,2}|latest|free)$")
-
-
-def same_model(asked: str, ran: str) -> bool:
-    """Whether two names plausibly mean the same model. One may lack the organisation, the size of the numbers or the word "instruct"."""
-    def bare(name: str) -> str:
-        n = re.sub(r"\.gguf$", "", name.lower()).rsplit("/", 1)[-1]
-        n = re.sub(r"[^a-z0-9.]+", "-", n).strip("-")
-        while (m := _VARIANT.search(n)) is not None:
-            n = n[:m.start()]
-        return n
-
-    a, b = bare(asked), bare(ran)
-    return bool(a and b) and (a.replace("-", "") == b.replace("-", "") or a.startswith(b + "-") or b.startswith(a + "-"))
 
 
 def content(db: Database, owner_id: str, job_id: str) -> dict[str, Any]:

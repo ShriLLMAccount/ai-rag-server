@@ -27,6 +27,7 @@ from .core.redaction import contains_secret
 
 TRUE_VALUES = {"1", "true", "yes", "on"}
 FALSE_VALUES = {"0", "false", "no", "off", ""}
+CONNECTIONS = ("normal", "own_network", "this_computer")  # from open to strict; see core/connections.py
 
 
 class ConfigError(ValueError):
@@ -152,6 +153,9 @@ class Settings:
     log_retention_days: int = 14
     log_prompts: bool = False
     telemetry: bool = False  # no external telemetry exists; kept explicit
+    # "normal", "own_network" (offline mode: nothing outside the own network) or "this_computer". An administrator can choose a
+    # stricter value in the interface, never a more open one than this.
+    connections: str = "normal"
     providers_file: str = ""
     seed_simulated_provider: bool = True
     worker_token_ttl_hours: int = 12
@@ -282,7 +286,7 @@ def _env_overrides(obj: Any, env: dict[str, str], prefix: str) -> None:
 def unknown_variables(env: dict[str, str] | None = None) -> list[str]:
     """``AIRAG_*`` variables that no setting reads, with the most similar name: a misspelt setting is ignored silently otherwise."""
     env = dict(os.environ) if env is None else env
-    known = {"AIRAG_CONFIG", "AIRAG_STATIC_DIR", "AIRAG_BROKER_HOST", "AIRAG_BROKER_PORT",
+    known = {"AIRAG_CONFIG", "AIRAG_STATIC_DIR", "AIRAG_COMMIT", "AIRAG_BROKER_HOST", "AIRAG_BROKER_PORT",
              "AIRAG_HOST_DATA_DIR", "AIRAG_UI_PORT", "AIRAG_SANDBOX_BACKEND", "AIRAG_UID", "AIRAG_GID", "AIRAG_MEM_LIMIT",
              "AIRAG_CPUS", "AIRAG_IMAGE", "AIRAG_BUILD_CA"}  # from AIRAG_HOST_DATA_DIR on: compose.yaml and airagctl
 
@@ -349,6 +353,8 @@ def validate_settings(s: Settings) -> list[str]:
             errors.append(f"allowed_hosts: {h!r} must be a bare host name or IP (no scheme, port or path)")
     if "*" in s.allowed_hosts:
         warnings.append("allowed_hosts contains '*': Host header checking (DNS-rebinding protection) is disabled")
+    if s.connections not in CONNECTIONS:
+        errors.append(f"connections must be one of {', '.join(CONNECTIONS)}")
     if s.sandbox.backend not in {"disabled", "docker", "broker"}:
         errors.append("sandbox.backend must be one of disabled, docker, broker")
     if s.sandbox.network not in {"none", "bridge"}:

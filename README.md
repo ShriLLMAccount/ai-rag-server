@@ -1,28 +1,33 @@
 # ai-rag-server
 
-> **Experimental release candidate (0.1.0rc8, providers, local models and notebooks) — development-environment
+> **Experimental release candidate (0.1.0rc9, conversations, development workspace, costs and evaluation) — development-environment
 > validated; small real local models (llama.cpp, Ollama) have worked through the whole application,
 > but no external provider, no GPU/TPU/Kaggle/Colab session and no physical deployment has been
 > validated, and no independent review has taken place.** This is an AI-assisted development effort.
 > Do not expose it to the public internet or trust it with data you cannot afford to lose or leak.
-> Status and evidence: [docs/rc8/RC8_READINESS_REPORT.md](docs/rc8/RC8_READINESS_REPORT.md).
+> Status and evidence: [docs/rc9/RC9_READINESS_REPORT.md](docs/rc9/RC9_READINESS_REPORT.md).
 
 A lightweight, self-hosted AI development platform that combines:
 
-- **Chat** with persistent conversations, streaming, citations and file attachments.
+- **Chat** with persistent conversations, streaming, citations, attachments, search, versions of questions and answers, and a memory
+  for each project that you fill and see; every answer says what it is based on.
 - **Retrieval-augmented generation (RAG)** over project documents and code
   (SQLite FTS5 keyword search + local vector search, hybrid fusion), with three answer modes:
   *general*, *assisted* (the default: every statement is marked as confirmed or not) and *strict* (only what the
   documents confirm is shown; with small models that also hides many right answers, see the
   [measurements](docs/rc4/EVALUATION_RESULTS.md)).
-- **A browser-based coding workspace** (file explorer, editor, diff/patch
-  approval, isolated test execution, Git).
+- **A browser-based coding workspace** (file explorer, editor, find and replace, comparison side by side, approval of
+  changes file by file, isolated test execution, Git): [guide](docs/rc9/DEVELOPMENT_WORKSPACE.md).
+- **Specifications with milestones** over several runs, and one page with everything that runs or waits for you: [guide](docs/rc9/SPECIFICATIONS_AND_TASKS.md).
+- **Costs and connections under control**: nothing in the cloud is asked before you decided whether it may cost money, *unknown* is never
+  shown as zero, and one switch cuts every connection to the outside: [what holds and what cannot be guaranteed](docs/rc9/COST_CONTROLS.md).
+- **Evaluation** of the application (deterministic, without a model) and of your own models: [guide](docs/rc9/EVALUATION_FRAMEWORK.md).
 - **A coding agent** that lists every single point of a task or an imported specification, has tests written from
   those points *before* the change, and says for each point what shows that it is met. You decide about the plan, the
   tests, every change, every command and the result; it works in a copy and survives restarts. Works with small local
   models, whose limits are [measured](docs/rc6/CODING_EVALUATION.md). See the [guide](docs/rc6/USER_GUIDE.md).
 - **Provider-agnostic inference**: local servers (llama.cpp, Ollama, vLLM, …), Google AI Studio, OpenRouter with free
-  models only, notebooks by jobs that you carry by hand, an outbound-polling worker pool, and a simulated provider for
+  models only, Groq and Cloudflare (tested with imitations only), notebooks by jobs that you carry by hand, an outbound-polling worker pool, and a simulated provider for
   trying things out. Set up, tested and changed in the browser, without losing a conversation: [guide](docs/rc8/PROVIDER_SETUP_GUIDE.md).
   The page always says what is proven for a provider and what leaves your computer.
 - **Privacy-aware routing**: data classifications (`public`, `private`,
@@ -46,14 +51,17 @@ not been verified.
 
 | Area | Status |
 | --- | --- |
-| Chat, persistence, auth, browser UI | Implemented; automated tests incl. headless-browser walkthrough |
+| Chat, workspace, documents, reviews, tasks, browser UI | Implemented; automated tests, and 20 journeys through the real application in a headless browser ([report](docs/rc9/ACCEPTANCE_TEST_REPORT.md)) |
+| Costs, budgets, offline mode | Implemented; tested with imitations of providers, **never with a real account** ([what holds](docs/rc9/COST_CONTROLS.md)) |
+| Evaluation | Implemented; 29 deterministic scenarios; two small real models measured ([results](docs/rc9/EVALUATION_RESULTS.md)) |
+| Research on the web | Off by default; excerpts by hand work; search services tested with imitations only ([details](docs/rc9/WEB_RESEARCH.md)) |
 | Local RAG (FTS5 + hash vectors) | Implemented; hash embeddings are lexical, **not semantic**; an embedding model is optional |
 | Checked answers (assisted, strict) | Implemented; measured with small real local models on synthetic documents ([results](docs/rc4/EVALUATION_RESULTS.md)) |
 | Coding agent (requirements, tests from the task, change, evidence, correction, review) | Implemented; measured with real local models on invented tasks ([results](docs/rc6/CODING_EVALUATION.md)); needs the sandbox to test |
 | Worker-pool protocol | Implemented; tested with the real worker client and a fake inference server |
 | Kaggle / Colab notebooks | Jobs by hand; the Colab notebook ran on a computer without a GPU; **never run on Kaggle, Colab, a GPU or a TPU** |
 | llama.cpp and Ollama | Implemented; run with real small models: chat, embeddings, stops, crashes ([results](docs/rc8/LOCAL_INFERENCE.md)) |
-| Gemini, OpenRouter (free only), vLLM and others | Implemented; compared with the vendors' documentation (Gemini, OpenRouter), prepared servers only, **never tried with a key** ([matrix](docs/rc8/PROVIDER_COMPATIBILITY.md)) |
+| Gemini, OpenRouter (free only), Groq, Cloudflare, vLLM and others | Implemented; compared with the vendors' documentation (Gemini, OpenRouter), prepared servers only, **never tried with a key** ([RC8](docs/rc8/PROVIDER_COMPATIBILITY.md), [new ones](docs/rc9/PROVIDER_COMPATIBILITY.md)) |
 | Coding sandbox (Docker via broker) | Experimental, **disabled by default**; isolation tests pass in containers |
 | Backup, restore, move to another machine, upgrade and return | Implemented; tested with containers as machines, on x86-64 and ARM64 runners ([report](docs/rc7/MIGRATION_TEST_REPORT.md)) |
 | CI | Lint, tests (Python 3.11/3.12), Docker, browser, image, installation and move on x86-64 and ARM64, secret + dependency scans |
@@ -98,8 +106,10 @@ see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Documentation
 
-- [Readiness report](docs/rc8/RC8_READINESS_REPORT.md) — what is implemented, tested, simulated and unverified
-- [Set up a provider](docs/rc8/PROVIDER_SETUP_GUIDE.md) · [Checklist for the owner](docs/rc8/OWNER_TEST_CHECKLIST.md) · [Local models](docs/rc8/LOCAL_INFERENCE.md) · [Notebooks by hand](docs/rc8/BATCH_WORKFLOW.md) · [Embeddings](docs/rc8/EMBEDDING_COMPATIBILITY.md) · [Which hardware](docs/rc8/HARDWARE_REQUIREMENTS.md)
+- [Readiness report](docs/rc9/RC9_READINESS_REPORT.md) — what is implemented, tested, simulated and unverified · [Known limitations](docs/rc9/KNOWN_LIMITATIONS.md) · [Features](docs/rc9/FEATURE_MATRIX.md)
+- [Show it to somebody](docs/rc9/DEMONSTRATION_GUIDE.md), without a model · [Checklist for the owner](docs/rc9/OWNER_TEST_CHECKLIST.md)
+- [Memory of a project](docs/rc9/PROJECT_MEMORY.md) · [Reviews by several models](docs/rc9/MULTI_MODEL_REVIEW.md) · [Who is asked](docs/rc9/PROVIDER_ROUTING.md) · [Embeddings and order](docs/rc9/EMBEDDING_AND_RERANKING.md) · [Research on the web](docs/rc9/WEB_RESEARCH.md)
+- [Set up a provider](docs/rc8/PROVIDER_SETUP_GUIDE.md) · [Local models](docs/rc8/LOCAL_INFERENCE.md) · [Notebooks by hand](docs/rc8/BATCH_WORKFLOW.md) · [Embeddings](docs/rc8/EMBEDDING_COMPATIBILITY.md) · [Which hardware](docs/rc8/HARDWARE_REQUIREMENTS.md)
 - [Installation](docs/rc7/DEPLOYMENT_GUIDE.md) · [Backup and recovery](docs/rc7/BACKUP_AND_RECOVERY.md) · [Upgrade and rollback](docs/rc7/UPGRADE_AND_ROLLBACK.md) · [Runbook](docs/rc7/OPERATIONAL_RUNBOOK.md) · [Hardware](docs/rc7/HARDWARE_COMPATIBILITY.md)
 - [Working with the coding agent](docs/rc6/USER_GUIDE.md) · [from a task to evidence](docs/rc6/ARCHITECTURE.md) · [the agent itself](docs/rc5/ARCHITECTURE.md) · [approvals and limits](docs/rc5/APPROVAL_MODEL.md)
 - [Remote access and exposure](docs/DEPLOYMENT.md)

@@ -12,6 +12,26 @@ target laptop, a GPU, a TPU, or against a live inference provider.
 | Py3.11 container | `python:3.11-slim` (digest-pinned) inside the dev container and in CI; no git, no Docker inside. |
 | GitHub runner | `ubuntu-24.04` hosted runner, Python 3.12.3, Docker, non-root user `runner`. |
 
+## RC9 results (2026-12-29 and 30, branch `claude/quirky-babbage-8603mm`)
+
+In a development container (4 vCPU, 16 GB, no GPU, Docker started inside it) and on GitHub's x86-64 and ARM64 runners. **Not run:** Gemini, OpenRouter, Groq, Cloudflare, a search service or any other outside provider, Kaggle, Colab, GPU, TPU, the target laptop.
+All rows of GitHub are the run named in [rc9/RC9_READINESS_REPORT.md](rc9/RC9_READINESS_REPORT.md#4-tests).
+
+| Run | Kind | Result |
+|---|---|---|
+| Everything except the browser, development container, Python 3.13 | unit, integration, security, Docker sandbox | 3,849 passed, 16 skipped, 2 expected failures (commit `8cb16c8`) |
+| The same, GitHub x86-64, Python 3.12 | the same | 3,851 passed, 14 skipped, 2 expected failures ([run 52876227487](https://github.com/ShriLLMAccount/ai-rag-server/actions/runs/52876227487), commit `8cb16c8`) |
+| The same, GitHub **ARM64, native** | the same | 3,851 passed, 14 skipped, 2 expected failures |
+| Python 3.11 in a container without git and Docker, GitHub | the same without sandbox | 3,775 passed, 72 skipped, 2 expected failures |
+| 19 ways of a user and the journeys A to T (23 steps) | headless Chromium, real application, played models | all passed, here and on GitHub |
+| 29 fixed situations of the application | deterministic, no model; from the source tree and inside the image | 29 of 29, twice the same |
+| Move over three machines from RC8, RC7 and RC6; upgrade from RC5; GitHub, x86-64 and ARM64 | drill in containers | 92 of 92, 92 of 92, 92 of 92 and 34 of 34 checks on both |
+| Real models: 3 and 1.7 billion parameters with llama.cpp | **real local inference**, processor only, 24 questions each | [rc9/EVALUATION_RESULTS.md](rc9/EVALUATION_RESULTS.md) |
+| RC8 against RC9, three rounds each | benchmark, no model | 4 MB more memory, some milliseconds more for a question: [rc9/PERFORMANCE_COMPARISON.md](rc9/PERFORMANCE_COMPARISON.md) |
+| New tests run on the code before each correction | regression | [rc9/REVIEW_FINDINGS.md](rc9/REVIEW_FINDINGS.md) says for each file how many fail there |
+| RC8 itself, before the work began | baseline, development container | 3,080 passed, 1 failed (a test that depended on speed, corrected since), 16 skipped, 2 expected failures |
+| `ruff`, `shellcheck`, `secret_scan.py`, `build_notebooks.py --check`, `pip-audit` of the lock files | static | clean |
+
 ## RC8 results (2026-12-28 and 29, branch `claude/funny-knuth-efkleq`)
 
 In a development container (4 vCPU, 16 GB, no GPU, Docker started inside it) and on GitHub's x86-64 and ARM64 runners. **Not run:** Gemini, OpenRouter or any other outside provider, Kaggle, Colab, GPU, TPU, the target laptop.

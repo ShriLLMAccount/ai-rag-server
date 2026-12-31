@@ -20,12 +20,31 @@ function describe(status, detail) {
 }
 
 export class ApiError extends Error {
-  constructor(status, detail) {
-    super(describe(status, detail));
+  /** ``away``: it was not AIRAG that answered, but a proxy that did not get an answer from it (502, 503, 504, 520 and up). */
+  constructor(status, detail, away = false) {
+    super(describe(status, away ? null : detail));
     this.status = status;
     this.detail = detail;
+    this.away = away;
   }
 }
+
+/** What a response that is no success says. AIRAG answers in JSON with a reason; a proxy sends a page or a line of its own. */
+async function refusal(resp) {
+  let said = null;
+  try { said = await parse(resp); } catch { /* no JSON, although it says so */ }
+  const own = Boolean(said) && said.detail !== undefined;
+  return new ApiError(resp.status, own ? said.detail : said || resp.statusText, resp.status >= 502 && !own);
+}
+
+/** The server did not answer at all. Nothing is known about what was asked for. */
+export class ConnectionError extends Error {
+  constructor() { super("No connection to AIRAG."); }
+}
+
+const reach = async (path, options) => {
+  try { return await fetch(path, options); } catch (e) { throw e.name === "AbortError" ? e : new ConnectionError(); }
+};
 
 async function parse(resp) {
   const ct = resp.headers.get("content-type") || "";
@@ -43,15 +62,11 @@ export async function api(method, path, body, opts = {}) {
     payload = JSON.stringify(body);
   }
   if (method !== "GET" && method !== "HEAD") headers["X-CSRF-Token"] = csrfToken;
-  const resp = await fetch(path, { method, headers, body: payload, credentials: "same-origin", signal: opts.signal });
+  const resp = await reach(path, { method, headers, body: payload, credentials: "same-origin", signal: opts.signal });
   if (resp.status === 401 && !opts.allow401) {
     window.dispatchEvent(new CustomEvent("airag:unauthorized"));
   }
-  if (!resp.ok) {
-    let detail;
-    try { detail = (await parse(resp)); detail = detail && detail.detail !== undefined ? detail.detail : detail; } catch { detail = resp.statusText; }
-    throw new ApiError(resp.status, detail);
-  }
+  if (!resp.ok) throw await refusal(resp);
   if (opts.raw) return resp;
   if (resp.status === 204) return null;
   return parse(resp);
@@ -60,14 +75,31 @@ export async function api(method, path, body, opts = {}) {
 // POST a file's exact bytes as JSON text (batch results): re-serialising could change number formatting that a
 // digest in the file covers, so the text is sent untouched.
 export async function postText(path, text) {
-  const resp = await fetch(path, { method: "POST", credentials: "same-origin", body: text,
+  const resp = await reach(path, { method: "POST", credentials: "same-origin", body: text,
     headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken } });
-  if (!resp.ok) {
-    let detail;
-    try { const d = await parse(resp); detail = d && d.detail !== undefined ? d.detail : d; } catch { detail = resp.statusText; }
-    throw new ApiError(resp.status, detail);
-  }
+  if (!resp.ok) throw await refusal(resp);
   return parse(resp);
+}
+
+/** Send files with a report of how much has arrived. ``onProgress``: 0 to 1; at 1 the server still reads what it got. */
+export function upload(path, form, onProgress, signal) {
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open("POST", path);
+    x.setRequestHeader("X-CSRF-Token", csrfToken);
+    x.upload.onprogress = (e) => { if (e.lengthComputable && onProgress) onProgress(e.loaded / e.total); };
+    x.onload = () => {
+      let body = null;
+      try { body = JSON.parse(x.responseText); } catch { /* not JSON */ }
+      if (x.status >= 200 && x.status < 300) return resolve(body);
+      if (x.status === 401) window.dispatchEvent(new CustomEvent("airag:unauthorized"));
+      return reject(new ApiError(x.status, body && body.detail !== undefined ? body.detail : body));
+    };
+    x.onerror = () => reject(new ConnectionError());
+    x.onabort = () => reject(new DOMException("cancelled", "AbortError"));
+    if (signal) signal.addEventListener("abort", () => x.abort());
+    x.send(form);
+  });
 }
 
 export const get = (p, o) => api("GET", p, undefined, o);

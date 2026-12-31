@@ -5,11 +5,11 @@ const { chromium } = require('playwright');
 const { BASE, OUT, AIRAG_E2E_USER: USER, AIRAG_E2E_PASSWORD: PASSWORD } = process.env;
 const EXPECTED = [/HTTP 401 GET .*\/api\/auth\/me$/, /Failed to load resource: .* 401/,
   /HTTP 409 POST .*\/decision$/, /Failed to load resource: .* 409/, /what you saw is no longer current/, // two windows, on purpose
-  /net::ERR_FAILED/, /Failed to fetch/, /HTTP 404 POST .*\/requirements\/R\d\/test$/, /Failed to load resource: .* 404/, /has no test/]; // dialogs that fail, on purpose
+  /net::ERR_FAILED/, /ConnectionError: No connection to AIRAG/, /HTTP 404 POST .*\/requirements\/R\d\/test$/, /Failed to load resource: .* 404/, /has no test/]; // dialogs that fail, on purpose
 const TASK = 'Correct `discounted` as agreed.\n\n- `discounted(200, 10)` returns `180`.\n- A percentage above 100 raises `ValueError`.\n- Do not change `total`.\n- Prices look <img src=x onerror=alert(1)> friendly.\n';
 (async () => {
   let failures = 0;
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ args: ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1'] }); // no outside service
   const page = await browser.newPage({ viewport: { width: 1400, height: 1000 }, deviceScaleFactor: Number(process.env.SCALE || 1) });
   page.setDefaultTimeout(8000);
   const problems = [];

@@ -248,9 +248,11 @@ def fill(a: Host, files: int) -> dict[str, Any]:
     for u in PASSWORDS:
         a.airag("user", "create", u, *(["--admin"] if u == "alice" else []), "--password-stdin", stdin=PASSWORDS[u] + "\n")
     al, bo, ca = (a.login(u) for u in PASSWORDS)
-    good(al.put("/api/providers/drill", json={"id": "drill", "kind": "openai_compatible", "display_name": "Drill", "locality": "local",
-                                              "base_url": f"http://{MODEL_HOST}:9000/v1", "approved_classifications": ["public", "private", "sensitive"],
-                                              "config": {"models": [{"id": "scripted"}], "default_model": "scripted"}}))
+    drill = {"id": "drill", "kind": "openai_compatible", "display_name": "Drill", "locality": "local",
+             "base_url": f"http://{MODEL_HOST}:9000/v1", "approved_classifications": ["public", "private", "sensitive"],
+             "config": {"models": [{"id": "scripted"}], "default_model": "scripted"}}
+    if al.put("/api/providers/drill", json=drill).status_code != 200:  # since RC8 only this computer itself is "local"
+        good(al.put("/api/providers/drill", json={**drill, "locality": "private_remote"}))
     ids: dict[str, Any] = {"projects": {}, "conversations": {}, "secret": {}}
     for user, c in a.clients.items():
         for n in range(3):
@@ -316,7 +318,8 @@ def fingerprint(h: Host, known: dict[str, list[str]] | None = None) -> dict[str,
     return h.python(f"KNOWN = {known or {}!r}\n" + FINGERPRINT)
 
 
-CHANGED_BY_THE_FIRST_START = {"agent_runs", "agent_events", "agent_steps", "agent_approvals", "executions", "audit_log", "messages", "workflow_runs", "agent_items", "inference_jobs"}
+# provider_lists: what a provider said it offers, stored so that it need not be asked at once after a restart; it is asked again anyway.
+CHANGED_BY_THE_FIRST_START = {"provider_lists", "agent_runs", "agent_events", "agent_steps", "agent_approvals", "executions", "audit_log", "messages", "workflow_runs", "agent_items", "inference_jobs"}
 
 
 def compare(name: str, before: dict[str, Any], after: dict[str, Any], *, started: bool, going_on: bool = False) -> None:

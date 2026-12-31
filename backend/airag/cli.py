@@ -17,11 +17,12 @@ import sqlite3
 import sys
 import time
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from . import __version__
-from .config import ConfigError, load_settings, unknown_variables, validate_settings
+from .config import CONNECTIONS, ConfigError, load_settings, unknown_variables, validate_settings
 from .db.migrate import MigrationError
 
 
@@ -58,6 +59,7 @@ def _ctx(args: argparse.Namespace, *, create: bool = False) -> Iterator[Any]:
         upgrade.bring_up_to_date(s)
     with datadir.use(s.data_dir):
         ctx = build_context(s)
+        ctx.providers.costs.holder = f"cli:{os.getpid()}"  # a restart of the server does not end what this command has sent
         try:
             yield ctx
         finally:
@@ -147,7 +149,7 @@ def cmd_user(args: argparse.Namespace) -> int:
                 print("password updated; existing sessions revoked")
             elif args.user_cmd in ("disable", "enable"):
                 ctx.auth.set_disabled(args.username, args.user_cmd == "disable")
-                print(f"user {args.username} {args.user_cmd}d")
+                print(f"user {args.username} {args.user_cmd}d" + ("; a server that runs ends the work of this account within a few seconds" if args.user_cmd == "disable" else ""))
             elif args.user_cmd == "list":
                 for r in ctx.db.query("SELECT username, is_admin, disabled, created_at FROM users ORDER BY created_at"):
                     print(f"{r['username']}\tadmin={bool(r['is_admin'])}\tdisabled={bool(r['disabled'])}")
@@ -214,7 +216,20 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
     print(f"applied: {st['applied'] or 'none'}; schema version {st['schema']}")
     if st.get("backup"):
         print(f"the state before the upgrade is in {st['backup']}")
+    for pid, why in _not_as_stored(s).items():
+        print(f"NOTE: provider {pid}: {why}", file=sys.stderr)
     return 0
+
+
+def _not_as_stored(s: Any) -> dict[str, str]:
+    from .db import Database
+    from .providers.registry import not_as_stored
+
+    db = Database(s.db_path)
+    try:
+        return not_as_stored(db.conn)
+    finally:
+        db.close()
 
 
 def cmd_preflight(args: argparse.Namespace) -> int:
@@ -243,16 +258,19 @@ def cmd_diagnostics(args: argparse.Namespace) -> int:
 def cmd_status(args: argparse.Namespace) -> int:
     from .core import resources
     from .ops import datadir
+    from .providers import costs
+    from .providers.registry import not_as_stored
 
     with _ctx(args) as ctx:
-        state = datadir.read_state(ctx.settings.data_dir)
+        state, notes = datadir.read_state(ctx.settings.data_dir), not_as_stored(ctx.db.conn)
         out = {
             "version": __version__,
             "server_running": datadir.server_runs(ctx.settings.data_dir),
+            "connections": ctx.connections.mode(),
             "integrity": ctx.db.integrity_check(),
             "storage": resources.storage_usage(ctx.settings.data_dir),
-            "providers": [{"id": c.id, "kind": c.kind, "enabled": c.enabled, "approved": c.approved_classifications}
-                          for c in ctx.providers.list_configs()],
+            "providers": [{"id": c.id, "kind": c.kind, "enabled": c.enabled, "approved": c.approved_classifications, "costs": costs.rule_of(c),
+                           **({"note": notes[c.id]} if c.id in notes else {})} for c in ctx.providers.list_configs()],
             "workers": {r["status"]: r["n"] for r in ctx.db.query(
                 "SELECT status, COUNT(*) AS n FROM workers GROUP BY status")},
             "jobs": {r["status"]: r["n"] for r in ctx.db.query(
@@ -288,8 +306,25 @@ def cmd_provider_check(args: argparse.Namespace) -> int:
         return asyncio.run(run(ctx))
 
 
+def cmd_connections(args: argparse.Namespace) -> int:
+    """Show or choose where the application may connect to. A running server follows at once."""
+    from .core.audit import audit
+
+    with _ctx(args) as ctx:
+        if args.mode:
+            ctx.connections.choose(args.mode)
+            audit(ctx.db, "cli", "connections_changed", "settings", "connections", mode=args.mode, in_force=ctx.connections.mode())
+        c = ctx.connections.to_dict()
+        print(f"{c['mode']}: {c['label']}")
+        if c["mode"] != c["chosen"]:
+            print(f"  chosen: {c['chosen']}; the configuration (connections, AIRAG_CONNECTIONS) demands {c['configured']}")
+    return 0
+
+
 def cmd_try(args: argparse.Namespace) -> int:
+    from .db import Database
     from .ops import trial
+    from .providers import costs
 
     with _ctx(args) as ctx:
         get = ctx.providers.get_config
@@ -302,7 +337,10 @@ def cmd_try(args: argparse.Namespace) -> int:
                 print(f"error: {name} makes no direct requests. See docs/rc8/BATCH_WORKFLOW.md", file=sys.stderr)
                 return 2
             if why := ctx.providers.stopped(cfg):
-                print(f"error: nothing is sent to {name}: {why}. Look at your account there, then save the provider again", file=sys.stderr)
+                print(f"error: nothing is sent to {name}: {why}. Look at your account there, and confirm that under Admin, Costs", file=sys.stderr)
+                return 2
+            if why := ctx.providers.no_connection(cfg) or (costs.UNDECIDED if costs.rule_of(cfg) == "undecided" else ""):
+                print(f"error: nothing is sent to {name}: {why}", file=sys.stderr)
                 return 2
         outside = {c.display_name or c.id: c for c in (chat, embedder) if c is not None and c.locality != "local"}
         if outside and not args.yes:
@@ -312,10 +350,12 @@ def cmd_try(args: argparse.Namespace) -> int:
                   + ".\nThey contain only the invented sample project. They may count against a quota or cost money, depending on your account and"
                     " the model.\nRun this again with --yes to do it.")
             return 3
-        settings = ctx.settings
+        settings = replace(ctx.settings, connections=ctx.connections.mode())
         used, made = {c.id: int(ctx.providers.usage_today(c.id)["requests"]) for c in (chat, embedder) if c is not None}, dict[str, int]()
         charged: dict[str, str] = {}
         names = [x for c in ctx.providers.list_configs() for x in (c.id, c.display_name)]
+
+    ledger = costs.CostLedger(Database(settings.db_path), holder=f"cli:{os.getpid()}", purpose="trial")
 
     async def run() -> dict[str, Any]:
         # Ended from outside (kill, a closed terminal), it cleans up and counts its requests as after Ctrl+C.
@@ -324,7 +364,7 @@ def cmd_try(args: argparse.Namespace) -> int:
             with contextlib.suppress(NotImplementedError, RuntimeError, ValueError):  # only the main thread can do this
                 loop.add_signal_handler(sig, task.cancel)  # type: ignore[union-attr]
         return await trial.run(settings, chat, args.model or "", embedder, args.embed_model or "", grounding=args.grounding, agent=args.agent,
-                               prefixes=(args.doc_prefix, args.query_prefix), used=used, made=made, charged=charged,
+                               prefixes=(args.doc_prefix, args.query_prefix), used=used, made=made, charged=charged, ledger=ledger,
                                say=lambda s: print(s, flush=True))
 
     try:
@@ -333,6 +373,8 @@ def cmd_try(args: argparse.Namespace) -> int:
         print("\nStopped. Nothing of the trial is left; what it had sent is counted", file=sys.stderr)
         return 1
     finally:
+        ledger.recover_on_startup()  # what was on its way when it ended
+        ledger.db.close()
         with _ctx(args) as ctx:  # they went to the same account as those of the installation
             for pid, n in made.items():
                 if (cfg := ctx.providers.get_config(pid)) is not None and cfg.kind != "simulated":
@@ -424,6 +466,8 @@ def cmd_backup(args: argparse.Namespace) -> int:
             print("  this backup was made without workspaces: " + ("the present ones were left as they are" if info["kept"] else "the projects have no files"))
         for r in info["revived"]:
             print(f"  attention: {ascii(r)[1:-1]}")
+        for r in info["carried_over"]:
+            print(f"  kept from the present data: {ascii(r)[1:-1]}")
         for p in info["problems"][:10]:
             print(f"  note: {ascii(p)[1:-1]}")
         if info["credentials_used"]:
@@ -540,6 +584,9 @@ def build_parser() -> argparse.ArgumentParser:
     pc.add_argument("--timeout", type=float, default=60.0)
     pc.add_argument("--json", action="store_true")
     pc.set_defaults(func=cmd_provider_check)
+    cn = sub.add_parser("connections", help="show or choose where the application may connect to (offline mode)")
+    cn.add_argument("mode", nargs="?", choices=CONNECTIONS)
+    cn.set_defaults(func=cmd_connections)
     sub.add_parser("check-config", help="validate configuration").set_defaults(func=cmd_check_config)
     ug = sub.add_parser("upgrade", help="bring the data of an older version up to date, after a verified backup")
     ug.add_argument("--dry-run", action="store_true", help="try it on a copy and change nothing")
@@ -604,6 +651,10 @@ def build_parser() -> argparse.ArgumentParser:
     rp.add_argument("--send-outside", action="store_true", help="agree that the text of these projects is sent to the chosen embedding"
                                                                 " provider, if that is not on this computer")
     rp.set_defaults(func=cmd_reindex)
+
+    from .evaluation import command
+
+    command.add(sub, _ctx)
 
     sbp = sub.add_parser("sandbox-broker", help="run the sandbox execution broker (needs Docker access)")
     sbp.add_argument("--host", default=os.environ.get("AIRAG_BROKER_HOST", "0.0.0.0"))  # noqa: S104

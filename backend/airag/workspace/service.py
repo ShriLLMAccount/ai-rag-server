@@ -5,11 +5,13 @@ from __future__ import annotations
 import hashlib
 import os
 import stat
+import threading
+import weakref
 from pathlib import Path
 from typing import Any
 
 from ..config import Settings
-from ..db import Database
+from ..db import Database, loads
 from . import safefs
 from .archives import ArchiveLimits, ImportReport, export_zip, import_archive
 from .safefs import PathError
@@ -37,6 +39,8 @@ class WorkspaceService:
         self.db = db
         self.settings = settings
         self.base = settings.workspaces_dir
+        self._locks: weakref.WeakValueDictionary[str, Any] = weakref.WeakValueDictionary()  # as long as somebody holds or waits for one
+        self._making = threading.Lock()
 
     def root(self, project_id: str) -> str:
         if not project_id.startswith("p_") or not project_id[2:].isalnum():
@@ -51,8 +55,24 @@ class WorkspaceService:
         p.mkdir(mode=0o755, exist_ok=True)
         return r
 
+    def lock(self, project_id: str) -> threading.RLock:
+        """Whoever compares files with what they should be, and then writes, holds this in between. Two that save at the same moment come one after the other."""
+        with self._making:
+            if (found := self._locks.get(project_id)) is None:
+                found = self._locks[project_id] = threading.RLock()
+            return found  # type: ignore[no-any-return]
+
     def quota_bytes(self) -> int:
         return self.settings.sandbox.workspace_quota_mb * 1024 * 1024
+
+    # -- a project that is only looked at -------------------------------------------------
+    def read_only(self, project_id: str) -> bool:
+        return bool(loads(self.db.scalar("SELECT settings_json FROM projects WHERE id = ?", (project_id,)), {}).get("read_only"))
+
+    def check_writable(self, project_id: str) -> None:
+        """Every way to change the files of a project asks here: the editor, uploads, patches, git, commands, the end of an agent run."""
+        if self.read_only(project_id):
+            raise WorkspaceError("this project is set to read only; its files are not changed until you switch that off", 423)
 
     # -- browsing ----------------------------------------------------------------------
     def tree(self, project_id: str, sub: str = "", max_entries: int = 5000) -> list[dict[str, Any]]:
@@ -75,7 +95,7 @@ class WorkspaceService:
     def read(self, project_id: str, path: str) -> dict[str, Any]:
         root = self.ensure(project_id)
         try:
-            rel = safefs.normalize_rel(path)
+            rel = safefs.existing(root, path)
             data = safefs.read_file(root, rel, MAX_EDIT_BYTES)
         except PathError as exc:
             raise WorkspaceError(str(exc)) from exc
@@ -92,7 +112,7 @@ class WorkspaceService:
     def read_bytes(self, project_id: str, path: str, max_bytes: int = MAX_EDIT_BYTES) -> bytes:
         root = self.ensure(project_id)
         try:
-            return safefs.read_file(root, safefs.normalize_rel(path), max_bytes)
+            return safefs.read_file(root, safefs.existing(root, path), max_bytes)
         except PathError as exc:
             raise WorkspaceError(str(exc)) from exc
         except FileNotFoundError as exc:
@@ -102,7 +122,7 @@ class WorkspaceService:
         """SHA-256 of the file, or None if it does not exist."""
         root = self.ensure(project_id)
         try:
-            return sha256(safefs.read_file(root, safefs.normalize_rel(path), MAX_EDIT_BYTES * 4))
+            return sha256(safefs.read_file(root, safefs.existing(root, path), MAX_EDIT_BYTES * 4))
         except FileNotFoundError:
             return None
         except PathError as exc:
@@ -114,40 +134,50 @@ class WorkspaceService:
 
     # -- editing (direct user edits) ------------------------------------------------------
     def write(self, project_id: str, path: str, content: str | bytes, *, expected_sha256: str | None = None,
-              create: bool = True) -> dict[str, Any]:
+              create: bool = True, new: bool = False) -> dict[str, Any]:
+        """``new``: only if there is no such file yet. ``expected_sha256``: only if the file is still the one that was read."""
         root = self.ensure(project_id)
         data = content.encode("utf-8") if isinstance(content, str) else content
         if len(data) > MAX_EDIT_BYTES:
             raise WorkspaceError("file too large for the editor", 413)
+        self.check_writable(project_id)
         try:
-            rel = safefs.normalize_rel(path)
-            if expected_sha256 is not None:
-                cur = self.current_hash(project_id, rel)
-                if cur != expected_sha256:
-                    raise WorkspaceError("file changed since it was loaded (conflict)", 409)
-            elif not create and not safefs.exists(root, rel):
-                raise WorkspaceError("file not found", 404)
-            self._check_quota(root, len(data))
-            safefs.write_file(root, rel, data)
+            with self.lock(project_id):
+                rel = safefs.existing(root, path)
+                self._check_quota(root, len(data))
+                if expected_sha256 is not None:
+                    cur = self.current_hash(project_id, rel)
+                    if cur != expected_sha256:
+                        raise WorkspaceError("file changed since it was loaded (conflict)", 409)
+                elif not create and not safefs.exists(root, rel):
+                    raise WorkspaceError("file not found", 404)
+                safefs.write_file(root, rel, data, overwrite=not new)
         except PathError as exc:
             raise WorkspaceError(str(exc)) from exc
+        except FileExistsError as exc:
+            raise WorkspaceError(f"{rel} exists already. It was not changed", 409) from exc
         return {"path": rel, "size": len(data), "sha256": sha256(data)}
 
-    def put_bytes(self, project_id: str, path: str, data: bytes, max_bytes: int) -> dict[str, Any]:
-        """Store an uploaded file (binary allowed) inside the workspace."""
+    def put_bytes(self, project_id: str, path: str, data: bytes, max_bytes: int, *, replace: bool = True) -> dict[str, Any]:
+        """Store an uploaded file (binary allowed) inside the workspace. Without ``replace`` a file of the same name stays as it is."""
         root = self.ensure(project_id)
         if len(data) > max_bytes:
             raise WorkspaceError("file too large", 413)
+        self.check_writable(project_id)
         try:
             rel = safefs.normalize_rel(path)
-            self._check_quota(root, len(data))
-            safefs.write_file(root, rel, data)
+            with self.lock(project_id):
+                self._check_quota(root, len(data))
+                safefs.write_file(root, rel, data, overwrite=replace)
         except PathError as exc:
             raise WorkspaceError(str(exc)) from exc
+        except FileExistsError as exc:
+            raise WorkspaceError(f"{rel} exists already", 409) from exc
         return {"path": rel, "size": len(data), "sha256": sha256(data)}
 
     def mkdir(self, project_id: str, path: str) -> None:
         root = self.ensure(project_id)
+        self.check_writable(project_id)
         try:
             safefs.mkdir(root, safefs.normalize_rel(path))
         except PathError as exc:
@@ -155,8 +185,10 @@ class WorkspaceService:
 
     def delete(self, project_id: str, path: str) -> None:
         root = self.ensure(project_id)
+        self.check_writable(project_id)
         try:
-            safefs.delete(root, safefs.normalize_rel(path))
+            with self.lock(project_id):
+                safefs.delete(root, safefs.existing(root, path))
         except PathError as exc:
             raise WorkspaceError(str(exc)) from exc
         except FileNotFoundError as exc:
@@ -164,8 +196,13 @@ class WorkspaceService:
 
     def rename(self, project_id: str, src: str, dst: str) -> None:
         root = self.ensure(project_id)
+        self.check_writable(project_id)
         try:
-            safefs.rename(root, safefs.normalize_rel(src), safefs.normalize_rel(dst))
+            with self.lock(project_id):
+                old, new = safefs.existing(root, src), safefs.normalize_rel(dst)
+                if new.startswith(f"{old}/"):
+                    raise WorkspaceError("a folder cannot be moved into itself")
+                safefs.rename(root, old, new)
         except PathError as exc:
             raise WorkspaceError(str(exc)) from exc
         except FileExistsError as exc:
@@ -177,13 +214,15 @@ class WorkspaceService:
     def import_archive(self, project_id: str, archive: Path, *, prefix: str = "", overwrite: bool = False
                        ) -> ImportReport:
         root = self.ensure(project_id)
+        self.check_writable(project_id)
         s = self.settings
         limits = ArchiveLimits(max_files=s.max_zip_files, max_total_bytes=s.max_zip_uncompressed_mb * 1024 * 1024,
                                max_file_bytes=min(100, s.max_zip_uncompressed_mb) * 1024 * 1024,
                                max_ratio=s.max_zip_ratio)
         current = safefs.tree_size(root)
         limits.max_total_bytes = min(limits.max_total_bytes, max(0, self.quota_bytes() - current))
-        return import_archive(root, archive, prefix=prefix, overwrite=overwrite, limits=limits)
+        with self.lock(project_id):
+            return import_archive(root, archive, prefix=prefix, overwrite=overwrite, limits=limits)
 
     def export(self, project_id: str, sub: str = "", include_git: bool = False):
         root = self.ensure(project_id)

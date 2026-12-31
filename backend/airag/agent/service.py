@@ -29,7 +29,7 @@ from ..workspace.patches import (
     unified_diff,
 )
 from ..workspace.service import WorkspaceError, WorkspaceService
-from . import acceptance, evidence, proposal, report, testing
+from . import acceptance, evidence, proposal, report, roadmap, testing
 from . import budget as budgets
 from . import spec as specs
 from . import strategy as strategies
@@ -103,6 +103,7 @@ class AgentService:
         )
         if orchestrator is not None:
             self.engine.review = AgentReview(orchestrator, settings.review_timeout_minutes)
+        self.roadmaps = roadmap.Roadmaps(db, self, providers.costs)
         self._lock = threading.RLock()
 
     # -- life cycle ---------------------------------------------------------------------------------------------------
@@ -249,6 +250,10 @@ class AgentService:
         if r is None:
             raise AgentError("run not found", 404)
         return dict(r)
+
+    def describe(self, row: dict[str, Any]) -> dict[str, Any]:
+        """The run without its contents, for lists."""
+        return self._short(row)
 
     def _short(self, r: dict[str, Any]) -> dict[str, Any]:
         state = State(r["state"])
@@ -664,10 +669,12 @@ class AgentService:
         plan: str = "auto",
         acceptance_tests: str = "auto",
         key: str = "",
+        part_id: str = "",
     ) -> dict[str, Any]:
         """``key``: chosen by the caller for this one task. The same task with the same key (a repeated request) returns the run that exists.
         ``add_tests``: a plan of the model that has no tests gets a step that writes some. ``strategy``: auto, quick, standard or thorough;
-        ``plan`` and ``acceptance_tests`` (tests from the task, before the change): auto, always or never."""
+        ``plan`` and ``acceptance_tests`` (tests from the task, before the change): auto, always or never.
+        ``part_id``: the milestone of a longer specification that this run carries out (``roadmap.py``)."""
         if not self.settings.enabled:
             raise AgentError("coding agents are disabled on this server (agent.enabled = false)", 503)
         request = request.strip()
@@ -709,10 +716,18 @@ class AgentService:
             opts["hidden_values"] = True  # shown to the user: models get the task without them
         if not request:
             request = f"Carry out the imported specification{f': {title}' if title else ''}."
-        title = " ".join((title or request.splitlines()[0]).split())[:120]
+        title = " ".join((title or request.splitlines()[0]).split())
+        title = title if len(title) <= 120 else title[:118].rsplit(" ", 1)[0] + " …"  # ends with a whole word
         rid, t = new_id("ar_"), now()
         sha = hashlib.sha256(spec.encode()).hexdigest() if spec else ""
         points = extract(request, spec, _texts(criteria), opts["restrictions"], kind) if kind != "review" else []
+        if part_id:
+            if not self.roadmaps.has_part(user_id, project["id"], part_id):
+                raise AgentError("milestone not found in this project", 404)
+            rest = spec.find(roadmap.GENERAL)
+            for f in points:  # what the document says elsewhere is not a point of this milestone, but its restrictions hold
+                if 0 <= rest <= f.pos and f.source == "spec" and f.type not in ("restriction", "compatibility", "excluded"):
+                    f.type, f.question = "context", ""
         with self._lock, self.db.tx() as c:
             known = key and c.execute(
                 "SELECT id FROM agent_runs WHERE owner_id=? AND project_id=? AND request_text=? AND spec_sha256=?"
@@ -723,7 +738,7 @@ class AgentService:
                 return self.get(user_id, known["id"])
             c.execute(
                 "INSERT INTO agent_runs(id, owner_id, project_id, title, kind, classification, state, request_text, spec_text, spec_sha256, options_json,"
-                " budget_json, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                " budget_json, created_at, updated_at, part_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     rid,
                     user_id,
@@ -739,6 +754,7 @@ class AgentService:
                     dumps(limits),
                     t,
                     t,
+                    part_id or None,
                 ),
             )
             for i, text in enumerate(_texts(criteria), 1):
@@ -1312,6 +1328,8 @@ class AgentService:
                 409,
             )
 
+        if changes and not opt.get("propose_only") and self.ws.read_only(run["project_id"]):
+            raise AgentError("this project is set to read only. Switch that off, or keep the result as a proposal", 409)
         if drift := self.copies.drift(run, [c["path"] for c in changes]):
             raise changed_by_you(drift)
         for cid in opt.get("criteria_met") or []:

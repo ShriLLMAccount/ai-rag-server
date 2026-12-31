@@ -3,8 +3,11 @@ import { del, download, get, patch, post } from "./api.js";
 import { refreshAgentBadge, refreshProjects, refreshProviders, state } from "./app.js";
 import { jobActions } from "./batch.js";
 import { fileDiffs } from "./diff.js";
+import { modelPicker } from "./models.js";
 import { allShown, completionBox, levelBadge, requirementsTable, testsToApprove } from "./requirements.js";
-import { badge, clear, confirmDialog, drawing, errorToast, fill, fmtTime, h, modal, select, toast } from "./ui.js";
+import { commandText } from "./routing.js";
+import { badge, clear, complaint, confirmDialog, drawing, errorToast, fill, fmtTime, h, kept, modal, select, toast } from "./ui.js";
+import { tabKeys } from "./focus.js";
 
 const STATES = {
   CREATED: "Created", ANALYZING: "Reading the project", PLANNING: "Planning", AWAITING_PLAN_APPROVAL: "Plan ready for you", READY: "Next step",
@@ -18,6 +21,7 @@ const REJECTABLE = { plan: "What should be different?", patch: "What should be d
 
 let config = null;
 let panel = null;
+let leave = null; // ends what the page of a specification does in the background
 let timer = null;
 
 export function stateBadge(run) {
@@ -37,30 +41,6 @@ const commandInput = (a, label) => {
 };
 const said = (by, text) => h("div", { class: "said", "data-by": by }, text);
 async function loadConfig() { config = config || (await get("/api/agent/config")); return config; }
-
-// ---- models and limits, used by the form for a new run and when a run is continued --------------------------------------
-function modelPicker(classification, value = {}, { empty = "" } = {}) {
-  const usable = state.providers.filter((p) => p.enabled);
-  const opts = usable.map((p) => {
-    const why = !p.approved_classifications.includes(classification) ? ` (not approved for ${classification})` : "";
-    return { value: p.id, label: `${p.display_name}${p.locality === "local" ? " · local" : ""}${why}`, disabled: !!why };
-  });
-  const prov = select([{ value: "", label: empty || "— choose a model —" }, ...opts], value.provider_id || "", { "aria-label": "Provider" });
-  const model = h("select", { "aria-label": "Model" });
-  const models = () => {
-    const p = usable.find((x) => x.id === prov.value);
-    const known = ((p && p.models) || []).map((m) => m.id);
-    // The model in use stays selectable while the provider cannot be asked for its list: nothing else is chosen silently.
-    const kept = p && p.id === value.provider_id && value.model && !known.includes(value.model) ? [value.model] : [];
-    fill(model, h("option", { value: "" }, "default model"), ...known.map((id) => h("option", { value: id }, id)),
-      ...kept.map((id) => h("option", { value: id }, `${id} (in use, not in the provider's list now)`)));
-    model.value = p && p.id === value.provider_id && value.model ? value.model : "";
-    model.disabled = !p;
-  };
-  prov.addEventListener("change", models);
-  models();
-  return { el: h("div", { class: "row" }, prov, model), get: () => (prov.value ? { provider_id: prov.value, model: model.value || null } : null) };
-}
 
 function rolesEditor(classification, roles = {}) {
   const first = modelPicker(classification, roles.default);
@@ -93,6 +73,12 @@ function limitsEditor(values, usage = null) {
 
 // ---- new run ------------------------------------------------------------------------------------------------------------
 let draft = null; // what was typed into the form, until it is sent: another page or a new sign-in does not lose it
+
+/** Opens the form with some fields filled in. The user reads it, changes it and sends it, or not. */
+export function startWith(projectId, values) {
+  draft = { owner: `${state.user && state.user.username}|${projectId || ""}`, ...values };
+  location.hash = `#/agent/new/${projectId || ""}`;
+}
 
 export async function newRunForm(box, { projectId = "", onCreated, files = [] }) {
   await loadConfig();
@@ -140,21 +126,31 @@ export async function newRunForm(box, { projectId = "", onCreated, files = [] })
   };
   spec.addEventListener("input", () => { clearTimeout(again); again = setTimeout(preview, 600); });
   const typed = { request, spec, criteria, restrictions, relevant, allowed, guarded, command, kind };
+  let part = null; // the milestone of a longer specification
+  let named = null; // the model that the page which opened this form suggests
   const owner = `${state.user && state.user.username}|${projectId}`;
   if (draft && draft.owner === owner) {
     for (const [k, el] of Object.entries(typed)) if (draft[k]) el.value = draft[k];
     if (spec.value) preview();
+    named = draft.model || null;
+    if (draft.part_id) part = { part_id: draft.part_id, title: draft.title };
   }
-  const remember = () => { draft = { owner, ...Object.fromEntries(Object.entries(typed).map(([k, el]) => [k, el.value])) }; };
+  const remember = () => { draft = { owner, ...part, model: named, ...Object.fromEntries(Object.entries(typed).map(([k, el]) => [k, el.value])) }; };
 
   const modelBox = h("div");
-  let roles = null;
+  let roles = null, begun = null, suggested = "";
   const reviewOn = h("input", { type: "checkbox" });
   let reviewers = [];
   const reviewBox = h("div", { hidden: true });
   const drawModels = () => {
     const cls = project().classification || "private";
-    roles = rolesEditor(cls, roles ? roles.get() : {});
+    const s = project().settings || {}, begins = named || s.for_code || (s.default_provider ? { provider_id: s.default_provider, model: s.default_model } : null);
+    const usual = commandText(s.test_command), chosen = roles ? roles.get() : {};
+    if (!command.value || command.value === suggested) command.value = suggested = usual;
+    // What the project names is only a suggestion here: a choice in this form stays when the project is changed.
+    const untouched = !chosen.default || begun && chosen.default.provider_id === begun.provider_id && (chosen.default.model || "") === (begun.model || "");
+    begun = untouched && begins ? { provider_id: begins.provider_id, model: begins.model || null } : untouched ? null : begun;
+    roles = rolesEditor(cls, untouched ? { ...chosen, default: begun || undefined } : chosen);
     reviewers = [modelPicker(cls, {}, { empty: "same model as the main one" }), modelPicker(cls, {}, { empty: "no second reviewer" })];
     fill(modelBox, roles.el, project().id ? h("p", { class: "muted small" }, `This project is “${cls}”. Only models approved for that are offered, for every request of the run.`) : null);
     fill(reviewBox, h("p", { class: "muted small" }, "Reviewers see the change and the task, not each other's answers. Only different models count as independent."), ...reviewers.map((r) => r.el));
@@ -168,29 +164,32 @@ export async function newRunForm(box, { projectId = "", onCreated, files = [] })
   const key = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
   const submit = async (e) => {
     e.preventDefault();
-    if (!proj.value) { toast("Choose a project.", "warn"); return; }
+    if (!proj.value) { wrong.say("Choose a project.", proj); return; }
+    if (!request.value.trim() && !spec.value.trim() && !part) { wrong.say("Say what should be done: describe the task, or import a specification.", request); return; }
+    wrong.clear();
     btn.disabled = true;
     try {
       const run = await post(`/api/projects/${proj.value}/agent/runs`, {
         request: request.value, kind: kind.value, spec: spec.value, criteria: lines(criteria), restrictions: lines(restrictions), files: lines(relevant),
         allowed_paths: lines(allowed), protected_paths: lines(guarded), test_command: command.value, roles: roles.get(), budget: limits.get(),
-        edit_format: format.value, strategy: strategy.value, plan: plan.value, acceptance_tests: fromTask.value, add_tests: addTests.checked, key,
+        edit_format: format.value, strategy: strategy.value, plan: plan.value, acceptance_tests: fromTask.value, add_tests: addTests.checked, key, ...part,
         review: { enabled: reviewOn.checked, reviewers: reviewers.map((r) => r.get()).filter(Boolean) },
       });
       draft = null;
       onCreated(run);
-    } catch (ex) { errorToast(ex); } finally { btn.disabled = false; }
+    } catch (ex) { wrong.say(ex.message); } finally { btn.disabled = false; }
   };
-  const btn = h("button", { class: "primary", type: "submit" }, "Start");
+  const btn = h("button", { class: "primary", type: "submit" }, "Start"), wrong = complaint();
   box.append(h("form", { class: "form", onsubmit: submit, oninput: remember, onchange: remember },
     config.enabled ? null : h("p", { class: "warn-box" }, "Coding agents are switched off on this server (agent.enabled)."),
     h("p", { class: "muted" }, "The agent works in a copy of the project. You see the plan, every change and every command before it is used; your files change only when you apply the result."),
     projectId ? null : h("label", {}, "Project", proj),
+    part ? h("p", { class: "info-box small" }, `This run carries out the milestone “${part.title}”. Its text is below, under “Import a specification”, followed by what holds for the whole document.`) : null,
     h("div", { class: "two" }, h("label", {}, "Kind of task", kind), h("label", {}, "Test command", command)),
     h("label", {}, "Task", request),
     h("p", { class: "muted small" }, "Every sentence becomes a point that is checked on its own. You can correct the list before anything is changed. Examples such as ", h("code", {}, "`slug(\"A b\")` returns `\"a-b\"`"), " can be tested as they are."),
     h("label", {}, "How thorough", strategy),
-    h("details", {}, h("summary", {}, "Import a specification"),
+    h("details", { open: Boolean(part) }, h("summary", {}, "Import a specification"),
       h("div", { class: "row" }, h("button", { type: "button", onclick: () => file.click() }, "Load a file…"), file, h("span", { class: "muted small" }, "Markdown or text, up to 1 million characters")),
       spec, found),
     h("label", {}, "Acceptance criteria", criteria),
@@ -201,7 +200,7 @@ export async function newRunForm(box, { projectId = "", onCreated, files = [] })
     h("details", {}, h("summary", {}, "Limits and format"), h("p", { class: "muted small" }, "A run stops safely when a limit is reached. You can raise it and continue."), limits.el,
       h("label", {}, "Format of the changes", format), h("label", {}, "Ask a model for a plan", plan), h("label", {}, "Write tests from the task before the change", fromTask),
       h("label", { class: "inline" }, addTests, "Without such tests: add a step that writes tests after the change")),
-    h("div", { class: "row" }, btn)));
+    wrong.el, h("div", { class: "row" }, btn)));
 }
 
 // ---- one run ------------------------------------------------------------------------------------------------------------
@@ -216,8 +215,8 @@ export class RunPanel {
     this.now = h("div", { "aria-live": "polite" });
     this.decision = h("div");
     this.side = h("div");
-    this.tabsEl = h("div", { class: "tabs", role: "tablist" });
-    this.detail = h("div", { class: "tab-page" });
+    this.tabsEl = tabKeys(h("div", { class: "tabs", role: "tablist", "aria-label": "Details" }));
+    this.detail = h("div", { class: "tab-page", role: "tabpanel", "aria-label": "Details" });
     root.append(h("div", { class: `run-panel ${compact ? "compact" : ""}` }, this.head, h("div", { class: "run-layout" },
       h("div", {}, this.now, this.decision, this.tabsEl, this.detail), this.side)));
   }
@@ -373,11 +372,18 @@ export class RunPanel {
     if (r.group === "stopped") box.append(this.stoppedCard());
     else if (r.approval && r.group === "waiting") box.append({ plan: () => this.planCard(), patch: () => this.patchCard(), execution: () => this.runCard(), final: () => this.finalCard() }[r.approval.kind]());
     else if (r.group === "finished") box.append(this.finishedCard());
+    if (box.firstChild && r.approval) box.firstChild.dataset.row = r.approval.id; // the next decision can look the same, and is another one
+  }
+
+  /** A text beside this decision. It stays while somebody looks at another page, and belongs to no other decision. */
+  remark(name, attrs) {
+    const a = this.run.approval;
+    return kept(`agent|${this.id}|${a ? a.id : `${this.run.state} ${this.run.updated_at}`}|${name}`, area("", attrs));
   }
 
   /** "Not like this" with a reason, the same for a plan, a change and the result. */
   refuse(kind, label, extra = () => ({})) {
-    const note = area("", { rows: 2, "aria-label": REJECTABLE[kind], placeholder: REJECTABLE[kind] });
+    const note = this.remark("refuse", { rows: 2, "aria-label": REJECTABLE[kind], placeholder: REJECTABLE[kind] });
     return h("details", {}, h("summary", {}, label), note, h("div", { class: "row" }, h("button", { onclick: () => {
       if (!note.value.trim()) { toast("Describe it in a sentence, so that the next attempt can be better.", "warn"); note.focus(); return; }
       this.decide("reject", { note: note.value, ...extra() });
@@ -419,7 +425,7 @@ export class RunPanel {
     const assumptions = r.notes.filter((n) => n.kind === "assumption");
     const [command, commandHint] = commandInput(a, "Test command");
     const baseline = h("input", { type: "checkbox", disabled: !a.data.can_execute });
-    const note = area("", { rows: 2, "aria-label": "Remark", placeholder: "Remark for the model (optional)" });
+    const note = this.remark("note", { rows: 2, "aria-label": "Remark", placeholder: "Remark for the model (optional)" });
     if (r.kind === "review") {
       return h("section", { class: "card decision" }, h("h3", {}, "Start this review?"), h("p", {}, p.understanding),
         h("div", { class: "row" }, h("button", { class: "primary", onclick: () => this.decide("approve", { command: "" }) }, "Start the review")), h("p", { class: "muted small" }, "To review other files, cancel this run and name them in a new one."));
@@ -475,7 +481,7 @@ export class RunPanel {
     const seen = h("input", { type: "checkbox" });
     const asked = () => this.run.approval.needs_confirmation || [];
     const [command, commandHint] = commandInput(a, "Test command");
-    const note = area("", { rows: 2, "aria-label": "Remark", placeholder: "Remark for the next steps (optional)" });
+    const note = this.remark("note", { rows: 2, "aria-label": "Remark", placeholder: "Remark for the next steps (optional)" });
     const accept = (run) => {
       const all = [...boxes].every(([, b]) => b.checked);
       if (asked().length && !seen.checked) { toast("Confirm that you have seen the warnings.", "warn"); return; }
@@ -501,7 +507,7 @@ export class RunPanel {
     if (a.data.aside) { // a yes or no question of the application about tests that nobody can confirm
       const fixed = (a.data.corrected || []).length;
       const all = fixed === a.data.warnings.length;
-      const why = area("", { rows: 2, "aria-label": "Why these tests are right", placeholder: "If you keep them: why are they right? (optional, helps the correction)" });
+      const why = this.remark("why", { rows: 2, "aria-label": "Why these tests are right", placeholder: "If you keep them: why are they right? (optional, helps the correction)" });
       return h("section", { class: "card decision" }, h("h3", {}, all ? "Correct these tests?" : fixed ? "Correct or leave out these tests?" : "Leave these tests out?"), h("p", {}, a.data.summary),
         h("ul", { class: "warnings" }, ...a.data.warnings.map((w) => h("li", { class: "serious" }, w.text))), fileDiffs(a.patch.files, { open: !this.compact }),
         this.lastTest("The last test run"),
@@ -600,8 +606,8 @@ export class RunPanel {
     const r = this.run;
     const code = r.reason_code;
     const question = [...r.notes].reverse().find((n) => n.kind === "question" && !n.answer && n.status === "open");
-    const answer = area("", { rows: 2, "aria-label": "Answer" });
-    const hint = area("", { rows: 2, "aria-label": "Hint", placeholder: "Hint for the model (optional)" });
+    const answer = this.remark("answer", { rows: 2, "aria-label": "Answer" });
+    const hint = this.remark("hint", { rows: 2, "aria-label": "Hint", placeholder: "Hint for the model (optional)" });
     const limits = limitsEditor(r.budget, r.usage);
     const roles = rolesEditor(r.classification, r.options.roles);
     const withStep = r.can_leave_step;
@@ -652,7 +658,7 @@ export class RunPanel {
   // -- details ----------------------------------------------------------------------------------------------------------
   drawTabs() {
     const tabs = [...(this.run.requirements.length ? [["requirements", "Requirements"]] : []), ["changes", "Changes"], ["tests", "Tests"], ["timeline", "History"], ["requests", "Requests"], ["task", "Task"]];
-    fill(this.tabsEl, tabs.map(([k, label]) => h("button", { role: "tab", class: this.tab === k ? "active" : "", "aria-selected": String(this.tab === k), onclick: () => { this.tab = k; this.drawTabs(); } }, label)));
+    fill(this.tabsEl, tabs.map(([k, label]) => h("button", { role: "tab", class: this.tab === k ? "active" : "", tabindex: this.tab === k ? 0 : -1, "aria-selected": String(this.tab === k), onclick: () => { this.tab = k; this.drawTabs(); } }, label)));
     const el = h("div"); // of this drawing alone: an answer that arrives after another tab was chosen has no place to appear
     fill(this.detail, el);
     this[`tab_${this.tab}`](el).catch(errorToast);
@@ -786,7 +792,7 @@ async function dashboard(body) {
     } }, h("strong", {}, runs.filter((r) => r.group === k).length), label))));
     const shown = runs.filter((r) => !filter || r.group === filter);
     area.append(h("table", { class: "grid runs" }, h("thead", {}, h("tr", {}, ...["Run", "State", "Next", "Steps", "Requirements", "Tests", "Used", "Changed"].map((x) => h("th", {}, x)))),
-      h("tbody", {}, ...shown.map((r) => h("tr", {},
+      h("tbody", {}, ...shown.map((r) => h("tr", { dataset: { row: r.id } },
         h("td", {}, h("a", { href: `#/agent/run/${r.id}` }, r.title), h("div", { class: "muted small" }, `${r.project_name} · ${r.model}`)),
         h("td", {}, stateBadge(r), r.live ? h("div", { class: "muted small" }, `${r.live.provider_id}, ${minutes(Math.max(0, Date.now() / 1000 - r.live.since))}`) : null),
         h("td", { class: "small" }, r.group === "finished" ? "" : r.next, r.group === "stopped" ? h("div", { class: "muted" }, r.reason) : null),
@@ -825,7 +831,8 @@ export async function memoryView(body, projectId) {
       ["Out of date or retired", m.items.filter((e) => (m.trusted.includes(e.provenance) && e.status !== "active") || e.status === "retired")]]) {
       if (!items.length) continue;
       listEl.append(h("h3", {}, title), h("table", { class: "grid" }, h("tbody", {}, ...items.map((e) => h("tr", {},
-        h("td", {}, badge(m.kinds[e.kind]), e.status === "stale" ? badge("its file changed", "warn") : null, h("div", {}, e.text), h("div", { class: "muted small" }, `${m.provenance[e.provenance]} · ${fmtTime(e.updated_at)}${e.source_path ? ` · ${e.source_path}` : ""}${e.used ? ` · part of ${e.used} request(s), last ${fmtTime(e.used_at)}` : m.trusted.includes(e.provenance) ? " · not used yet" : ""}`)),
+        h("td", {}, badge(m.kinds[e.kind]), e.status === "stale" ? badge("its file changed", "warn") : null,
+          e.too_long ? h("span", { class: "badge warn", title: "A question takes about 1,800 characters of the project memory along, and an entry is never cut. Divide this one into several." }, "too long for a conversation") : null, h("div", {}, e.text), h("div", { class: "muted small" }, `${m.provenance[e.provenance]} · ${fmtTime(e.updated_at)}${e.source_path ? ` · ${e.source_path}` : ""}${e.used ? ` · part of ${e.used} request(s), last ${fmtTime(e.used_at)}` : m.trusted.includes(e.provenance) ? " · not used yet" : ""}`)),
         h("td", { style: "width:1%;white-space:nowrap" },
           m.trusted.includes(e.provenance) && e.status === "active" ? null : h("button", { class: "link", onclick: () => act(() => patch(url(e), { confirm: true })) }, "Confirm"),
           h("button", { class: "link", onclick: async () => {
@@ -852,7 +859,7 @@ export async function mount(view) {
   await Promise.all([refreshProjects(), refreshProviders(), loadConfig()]);
   if (!current()) return;
   const [, , sub = "", id = ""] = location.hash.split("/");
-  const tabs = [["", "Runs"], ["new", "New run"], ["memory", "Project memory"]];
+  const tabs = [["", "Runs"], ["new", "New run"], ["specs", "Specifications"], ["memory", "Project memory"]];
   view.append(h("div", { class: "toolbar" }, ...tabs.map(([k, l]) => h("a", { href: `#/agent${k ? "/" + k : ""}`, class: `tab-link ${sub === k || (k === "" && sub === "run") ? "active" : ""}` }, l))));
   const body = h("div", { class: "page" });
   view.append(body);
@@ -860,11 +867,18 @@ export async function mount(view) {
     panel = new RunPanel(body, id, { onGone: () => { location.hash = "#/agent"; } });
     await panel.load();
   } else if (sub === "new") await newRunForm(body, { projectId: id, onCreated: (run) => { location.hash = `#/agent/run/${run.id}`; } });
+  else if (sub === "specs") {
+    const specs = await import("./specs.js");
+    leave = specs.stopSpecs;
+    if (current()) await specs.specsView(body, id);
+  }
   else if (sub === "memory") await memoryView(body, id);
   else await dashboard(body);
 }
 
 export function unmount() {
+  if (leave) leave();
+  leave = null;
   clearTimeout(timer);
   timer = null;
   if (panel) panel.stop();

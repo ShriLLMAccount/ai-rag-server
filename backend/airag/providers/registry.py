@@ -19,12 +19,16 @@ from urllib.parse import urlsplit
 from .. import privacy
 from ..aio import wait_for
 from ..config import ConfigError, is_valid_secret_ref
+from ..core import netpolicy
+from ..core.connections import Connections
 from ..core.netpolicy import is_this_computer
 from ..db import Database, dumps, loads, now
+from . import costs, limits
 from .base import (
     LAST_CHECK,
     NOT_SENT,
     ChatRequest,
+    CostLimit,
     ErrorCode,
     HealthStatus,
     Provider,
@@ -36,6 +40,7 @@ from .base import (
     in_words,
     last_check,
     or_cancelled,
+    same_model,
     stream_until_cancelled,
 )
 from .batch_export import BatchExportProvider
@@ -70,6 +75,7 @@ class RoutingError(Exception):
 
 
 # The provider works; it did not take this request.
+KEEP_FAILURES = 1000
 NO_FAULT = (ErrorCode.BAD_REQUEST, ErrorCode.CONTEXT_LENGTH, ErrorCode.POLICY)
 
 
@@ -82,6 +88,7 @@ class Availability:
     consecutive_failures: int = 0
     circuit_open_until: float = 0.0
     models: list[dict[str, Any]] = field(default_factory=list)
+    models_at: float = 0.0      # when the list was fetched
     last_error: str = ""        # of the last request, until one succeeds
     last_error_code: str = ""
     last_error_at: float = 0.0
@@ -94,6 +101,8 @@ class Availability:
     embeddings_failures: int = 0
     embeddings_open_until: float = 0.0
     error_of: str = ""          # chat | embeddings: what the last error was about
+    limits: dict[str, dict[str, Any]] = field(default_factory=dict)  # what the provider itself has said is left
+    key_limits: dict[str, Any] | None = None  # the same for its key, if somebody has asked
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -105,6 +114,7 @@ class Availability:
             "circuit_open": self.circuit_open_until > time.time(),
             "circuit_open_until": self.circuit_open_until or None,
             "models": self.models,
+            "models_at": self.models_at or None,
             "last_error": self.last_error,
             "refused": self.refused,
         }
@@ -147,6 +157,7 @@ class Candidate:
     model: str
     reason: str
     passed_over: dict[str, str] = field(default_factory=dict)  # providers before this one that cannot be used now, and why
+    only_free: bool = False  # it stands in for a provider that may only be used for free
 
 
 # Everything that can be set under ``config``. A misspelled ``free_only`` must not be overlooked.
@@ -156,11 +167,12 @@ CONFIG_KEYS = frozenset({
     "max_attempts", "extra_headers", "stream_usage", "trust_env_proxy", "token_delay_ms", "mode", "fail",
     "fail_after_tokens", "fail_code", "max_context", "notes", "free_only", "num_ctx", "keep_alive",
     "embedding_task_type", "embedding_dimensions", "export_ttl_hours",
+    "may_cost", "prices", "daily_budget_usd", "monthly_budget_usd", "unknown_cost_limit", "keyless", "background_checks",
 })
 FILE_KEYS = frozenset({"id", "kind", "display_name", "locality", "base_url", "approved_classifications", "enabled", "priority", "config"})
 _NUMBERS: dict[str, tuple[float, float]] = {"max_concurrency": (1, 1000), "max_retries": (0, 1000), "daily_request_limit": (1, 10**9), "num_ctx": (1, 10**8), "max_context": (1, 10**8),
             "embedding_dimensions": (1, 100_000), "max_attempts": (1, 10), "queue_timeout_s": (0, 10**7), "job_deadline_s": (1, 10**7),
-            "export_ttl_hours": (0.01, 10**5)}
+            "export_ttl_hours": (0.01, 10**5), "daily_budget_usd": (0, 10**6), "monthly_budget_usd": (0, 10**6), "unknown_cost_limit": (1, 1000)}
 _OF_A_MODEL: dict[str, tuple[float, float]] = {"context_length": (1, 10**8), "num_ctx": (1, 10**8), "max_output_tokens": (1, 10**8)}
 _ZERO_IS_NOT_SET = ("daily_request_limit", "num_ctx", "max_context", "embedding_dimensions", "context_length", "max_output_tokens")
 
@@ -198,7 +210,7 @@ def _check_types(c: dict[str, Any]) -> None:
                 raise ValueError(f"{where}{k} must be a number from {low} to {high}, not {v!r}"[:300])
 
     numbers(c, _NUMBERS)
-    for k in ("free_only", "stream_usage", "trust_env_proxy", "native_tags", "native_tools"):
+    for k in ("free_only", "may_cost", "keyless", "background_checks", "stream_usage", "trust_env_proxy", "native_tags", "native_tools"):
         if not isinstance(c.get(k, False), bool):
             raise ValueError(f"{k} must be true or false, not {c[k]!r}"[:300])
     for k in ("capabilities", "extra_headers"):
@@ -206,6 +218,7 @@ def _check_types(c: dict[str, Any]) -> None:
             raise ValueError(f"{k} must be an object, not a {type(c[k]).__name__}")
     if not isinstance(c.get("models", []), list):
         raise ValueError("models must be a list")
+    costs.check_settings(c)
     if (caps := c.get("capabilities")) and "max_context" in caps:
         numbers(caps, {"max_context": (1, 10**8)}, "capabilities: ")
     for m in c.get("models", []):
@@ -238,6 +251,8 @@ def not_as_stored(db: sqlite3.Connection) -> dict[str, str]:
         try:
             _check_types(_stored(r).config)
             why = moved_away(r)
+            if not why and r["enabled"] and costs.rule_of(_stored(r)) == "undecided":
+                why = f"no request is sent to it: {costs.UNDECIDED}"
         except (ValueError, TypeError, AttributeError) as exc:
             why = f"its settings cannot be used: {exc}"[:400]
         if why:
@@ -338,6 +353,8 @@ def validate_provider_config(cfg: ProviderConfig) -> ProviderConfig:
     elif cfg.kind in ("gemini", "ollama"):
         cfg.base_url = validate_base_url(cfg.base_url or (GEMINI_BASE_URL if cfg.kind == "gemini"
                                                           else OLLAMA_BASE_URL), cfg.locality)
+    if cfg.locality in ("local", "private_remote") and cfg.kind in NETWORK_KINDS and netpolicy.is_known_service(urlsplit(cfg.base_url).hostname or ""):
+        raise ValueError(f"{urlsplit(cfg.base_url).hostname} is a service on the Internet, not a computer of yours. Choose 'cloud'")
     if _elsewhere(cfg):
         raise ValueError(f"{urlsplit(cfg.base_url).hostname} is not this computer, so the provider cannot be 'local'. Choose 'private_remote' for"
                          " another computer of yours (data marked local_only is not sent there), or 'cloud' for a service")
@@ -357,10 +374,24 @@ def validate_provider_config(cfg: ProviderConfig) -> ProviderConfig:
     return cfg
 
 
+def _dearer(cfg: ProviderConfig) -> str | None:
+    """Nobody who chose a free provider has agreed to pay because it fails."""
+    if cfg.locality == "cloud" and not cfg.config.get("free_only"):
+        return "it may cost money, and the provider that you chose may only be used for free, or does not exist any more"
+    return None
+
+
+def _wants_free(policy: RoutingPolicy, chosen: ProviderConfig | None) -> bool:
+    """Of a chosen provider that was deleted, nobody can say any more whether it was free. Then nothing that costs money takes its place."""
+    return bool(policy.provider_id) and (chosen is None or bool(chosen.config.get("free_only")))
+
+
 class ProviderRegistry:
     def __init__(self, db: Database, *, worker_pool_factory: Callable[[ProviderConfig], Provider] | None = None,
-                 circuit_threshold: int = 3, circuit_cooldown_s: float = 30.0) -> None:
+                 circuit_threshold: int = 3, circuit_cooldown_s: float = 30.0, connections: Connections | None = None) -> None:
         self.db = db
+        self.connections = connections or Connections(db)
+        self.costs = costs.CostLedger(db)
         self.checks = ProviderChecks(db)
         self.worker_pool_factory = worker_pool_factory
         self._providers: dict[str, Provider] = {}
@@ -499,33 +530,73 @@ class ProviderRegistry:
         if existing is not None:
             with contextlib.suppress(RuntimeError):
                 asyncio.get_running_loop().create_task(existing.retire())
+        p.on_connect = lambda host="": self._may_connect(cfg, host)
         if isinstance(p, OpenAICompatibleProvider):  # and those that are built on it: all that send requests themselves
             p.on_request = lambda: self._count(cfg)
             # Whatever has become of the entry meanwhile, and whichever process it was: a cost stops the provider everywhere.
             p.on_charge = lambda why: self._charged(self.get_config(provider_id) or cfg, why)
+            p.on_limits = lambda headers, model="": self._heard(cfg.id, headers, model)
             p.is_stopped = lambda: self.stopped(self.get_config(provider_id) or cfg)
+            p.ledger = self.costs
         self._providers[provider_id] = p
         self._sigs[provider_id] = sig
         self._semaphores[provider_id] = slots
         return p
 
+    def no_connection(self, cfg: ProviderConfig) -> str:
+        """Why no connection to this provider is opened, for whatever purpose; '' if one may be."""
+        if why := self.connections.blocks(cfg.locality):
+            return why
+        if cfg.kind in NETWORK_KINDS and cfg.locality == "cloud" and not cfg.config.get("api_key_ref") and not cfg.config.get("keyless"):
+            return ("its entry names no key, and nobody has confirmed that this service needs none. An administrator names the key, or confirms that,"
+                    " under Admin, Providers, Edit")
+        return ""
+
+    async def _may_connect(self, cfg: ProviderConfig, host: str = "") -> None:
+        """Asked by the HTTP client before every request, also for a list of models. ``host``: where this request goes."""
+        now_ = self.get_config(cfg.id)
+        why = "" if now_ is not None and now_.enabled else "the provider was switched off or deleted before the request left"
+        cfg = now_ or cfg
+        why = why or self.no_connection(cfg)
+        if not why and host and cfg.locality == "private_remote" and self.connections.mode() != "normal" and (public := await netpolicy.outside_own_network(host)):
+            why = f"offline mode is on, and {public}: it is not in your own network"
+        if why:
+            raise ProviderError(ErrorCode.POLICY, f"{why}. {NOT_SENT}", provider_id=cfg.id, retryable=False)
+
     def _count(self, cfg: ProviderConfig) -> None:
         """One request is about to be sent. The limit holds for every purpose, and nothing that was not sent is counted."""
         limit = cfg.config.get("daily_request_limit")
-        if limit is not None and self.usage_today(cfg.id)["requests"] >= int(limit):
-            raise ProviderError(ErrorCode.POLICY, f"your limit of {int(limit)} requests a day for this provider is reached. The request was not sent."
-                                " The count begins again at 00:00 UTC", provider_id=cfg.id, retryable=False)
         if (check := LAST_CHECK.get()) is not None:
             check()
-        self.add_requests(cfg.id, 1)
+        try:
+            with self.db.tx():  # another process counts for the same limit
+                if limit is not None and self.usage_today(cfg.id)["requests"] >= int(limit):
+                    raise ProviderError(ErrorCode.POLICY, f"your limit of {int(limit)} requests a day for this provider is reached. The request was not"
+                                        " sent. The count begins again at 00:00 UTC", provider_id=cfg.id, retryable=False)
+                self.add_requests(cfg.id, 1)
+        except sqlite3.Error as exc:
+            if limit is not None:
+                raise ProviderError(ErrorCode.UNAVAILABLE, f"the request could not be counted for your daily limit ({type(exc).__name__}). {NOT_SENT}",
+                                    provider_id=cfg.id, retryable=False) from exc
+            log.warning("a request to provider %s could not be counted: %s", cfg.id, exc)
+
+    def _heard(self, provider_id: str, headers: Any, model: str = "") -> None:
+        if found := limits.from_headers(headers):
+            mine = self.avail(provider_id).limits
+            for kind, v in found.items():  # several providers count for each model by itself, and their headers do not say so
+                mine[f"{kind} {model}".strip()] = {**v, "what": kind, "model": model}
+            while len(mine) > 60:
+                del mine[min(mine, key=lambda k: mine[k]["seen_at"])]
 
     def add_requests(self, provider_id: str, n: int) -> None:
         self._use(provider_id, requests=n)
 
-    def forgive(self, provider_id: str) -> None:
-        """The owner has saved the provider again, knowing that it reported a cost."""
+    def forgive(self, provider_id: str) -> int:
+        """The owner has confirmed that they looked at their account. Nothing else ends a stop: saving an entry can have any reason."""
         self._unsaved_charges.pop(provider_id, None)
         self.checks.forgive(provider_id)
+        cfg = self.get_config(provider_id)
+        return self.costs.acknowledge(cfg) if cfg is not None else 0
 
     def _charged(self, cfg: ProviderConfig, why: str) -> None:
         self._unsaved_charges[cfg.id] = why
@@ -538,7 +609,7 @@ class ProviderRegistry:
         if (why := self._unsaved_charges.get(cfg.id)) and cfg.config.get("free_only"):
             self._charged(cfg, why)
             return why
-        return self.checks.charged(cfg)
+        return self.checks.charged(cfg) or self.costs.stopped(cfg)
 
     def moved(self, provider_id: str) -> str:
         """Whether a stored provider is used as another computer although it was saved as this one, in words."""
@@ -546,7 +617,21 @@ class ProviderRegistry:
         return moved_away(r) if r else ""
 
     def avail(self, provider_id: str) -> Availability:
-        return self.availability.setdefault(provider_id, Availability())
+        a = self.availability.get(provider_id)
+        if a is None:
+            a = self.availability[provider_id] = Availability()
+            r = self.db.one("SELECT * FROM provider_lists WHERE provider_id = ?", (provider_id,))
+            if r is not None and (cfg := self.get_config(provider_id)) and r["setup"] == setup_of(cfg):
+                a.models, a.models_at = loads(r["models_json"], []), r["fetched_at"]
+        return a
+
+    def _keep_list(self, cfg: ProviderConfig, a: Availability) -> None:
+        """For the next start: providers outside are not asked for their list again without a reason."""
+        a.models_at = time.time()
+        with contextlib.suppress(sqlite3.Error):
+            self.db.execute("INSERT INTO provider_lists(provider_id, setup, fetched_at, models_json) SELECT ?,?,?,? WHERE EXISTS (SELECT 1 FROM providers"
+                            " WHERE id = ?) ON CONFLICT(provider_id) DO UPDATE SET setup = excluded.setup, fetched_at = excluded.fetched_at,"
+                            " models_json = excluded.models_json", (cfg.id, setup_of(cfg), a.models_at, dumps(a.models), cfg.id))
 
     # -- health ------------------------------------------------------------------
     async def check_health(self, provider_id: str) -> Availability:
@@ -558,12 +643,15 @@ class ProviderRegistry:
         if not p.cfg.enabled:
             a.healthy, a.detail = False, "disabled"
             return a
+        if why := self.no_connection(p.cfg):  # not the provider's fault, and nothing was asked
+            a.healthy, a.detail = None, f"{why}. {NOT_SENT}"
+            return a
         try:
             hs: HealthStatus = await wait_for(p.health(), timeout=15)
         except (TimeoutError, ProviderError, Exception) as exc:
             hs = HealthStatus(ok=False, detail=f"health check failed: {type(exc).__name__}")
-        # Who refuses a key, or asks for a pause, is there.
-        there = hs.code in (ErrorCode.AUTH, ErrorCode.RATE_LIMITED) and NOT_SENT not in hs.detail
+        # Who refuses a key, asks for a pause, or has no list, is there.
+        there = hs.code in (ErrorCode.AUTH, ErrorCode.RATE_LIMITED, ErrorCode.BAD_REQUEST) and NOT_SENT not in hs.detail
         a.healthy, a.detail, a.latency_ms, a.last_check = hs.ok or there, hs.detail, hs.latency_ms, time.time()
         a.refused = hs.detail[:200] if hs.code == ErrorCode.AUTH and not a.list_refused else ""
         if a.refused and NOT_SENT not in a.refused:
@@ -573,6 +661,7 @@ class ProviderRegistry:
         if hs.models:
             found = [m for m in hs.models if m.free] if p.cfg.config.get("free_only") else hs.models
             a.models = [m.to_dict() for m in found][:MODELS_SHOWN]
+            self._keep_list(p.cfg, a)
         if hs.ok:
             a.consecutive_failures = 0
             a.circuit_open_until = 0.0
@@ -597,9 +686,15 @@ class ProviderRegistry:
             a.last_error = a.last_error_code = a.refused = ""
             a.quota, a.limited_until = False, 0.0
 
+    def checked_by_itself(self, cfg: ProviderConfig) -> bool:
+        """Is this provider asked for its list of models every two minutes, without anybody having asked for that? One outside only if its
+        entry says so: every such request tells its operator that this installation exists, from which address, and with which key."""
+        return bool(cfg.config.get("background_checks", cfg.locality != "cloud")) and not self.no_connection(cfg)
+
     async def check_all(self) -> None:
         for cfg in self.list_configs(include_disabled=False):
-            await self.check_health(cfg.id)
+            if self.checked_by_itself(cfg):
+                await self.check_health(cfg.id)
 
     def start_background_health(self, interval_s: float = 120.0) -> None:
         async def loop() -> None:
@@ -634,10 +729,13 @@ class ProviderRegistry:
 
     def record_result(self, provider_id: str, ok: bool, *, error: ProviderError | None = None, latency_ms: float = 0.0,
                       usage: dict[str, Any] | None = None, model: str = "", subject: str = "chat") -> None:
-        """``model``: which one was asked, if it is certain that a real one answered. ``subject``: chat or embeddings."""
+        """``model``: which one was asked, if it is certain that a real one answered. ``subject``: chat, embeddings or
+        reranking. The last one keeps its own count of failures: a server that cannot do it can still answer."""
         a = self.avail(provider_id)
         if subject == "embeddings":
             self._embedded(a, None if ok else error)
+        elif subject == "reranking":
+            pass
         elif ok:
             a.consecutive_failures = 0
             a.circuit_open_until = a.limited_until = 0.0
@@ -653,17 +751,28 @@ class ProviderRegistry:
                     a.circuit_open_until = time.time() + self.circuit_cooldown_s
                     if not error.answered:  # a server that answers with an error can be reached
                         a.healthy = False
-        if model and (ok or error is not None) and (cfg := self.get_config(provider_id)):
+        if model and subject != "reranking" and (ok or error is not None) and (cfg := self.get_config(provider_id)):
             try:
                 self.checks.note_use(cfg, model, subject, None if ok else error)
             except sqlite3.Error as exc:
                 log.warning("the result of provider %s could not be noted: %s", provider_id, exc)
+        if not ok and error is not None and error.code != ErrorCode.CANCELLED:
+            self._note_failure(provider_id, model, subject, error)
         usage = clean_usage(usage)
         # An adapter that talks to a server counts its requests itself, when they are sent.
         p = self._providers.get(provider_id)
         self._use(provider_id, requests=0 if p is not None and p.on_request is not None else 1,
                   errors=0 if ok or (error is not None and error.code == ErrorCode.CANCELLED) else 1,
                   prompt=usage.get("prompt_tokens", 0), completion=usage.get("completion_tokens", 0), ms=int(latency_ms))
+
+    def _note_failure(self, provider_id: str, model: str, subject: str, error: ProviderError) -> None:
+        try:
+            with self.db.tx() as c:
+                row = c.execute("INSERT INTO provider_failures(provider_id, model, subject, code, maybe_processed, at) VALUES (?,?,?,?,?,?)",
+                                (provider_id, model[:200], subject, error.code.value, int(bool(error.maybe_processed)), now())).lastrowid
+                c.execute("DELETE FROM provider_failures WHERE id <= ?", ((row or 0) - KEEP_FAILURES,))
+        except sqlite3.Error as exc:
+            log.warning("a failure of provider %s could not be noted: %s", provider_id, exc)
 
     def _embedded(self, a: Availability, error: ProviderError | None) -> None:
         if error is None:
@@ -679,7 +788,7 @@ class ProviderRegistry:
                     a.embeddings_open_until = time.time() + self.circuit_cooldown_s
 
     def _use(self, provider_id: str, *, requests: int = 0, errors: int = 0, prompt: int = 0, completion: int = 0, ms: int = 0) -> None:
-        day = datetime.now(UTC).strftime("%Y-%m-%d")
+        day = datetime.fromtimestamp(now(), UTC).strftime("%Y-%m-%d")
         try:
             self.db.execute(
                 "INSERT INTO provider_usage(provider_id, day, requests, errors, prompt_tokens, completion_tokens,"
@@ -702,14 +811,61 @@ class ProviderRegistry:
         found = None if cfg.kind not in NETWORK_KINDS or not (known or names) else model in names or p is not None and p.listed(model) is not None
         tested = self.checks.of(cfg, model)
         status = provider_status(cfg, a, key_status, tested | self.checks.embeddings(cfg), found, model, unusable=self.unusable.get(cfg.id, ""),
-                                 charged=self.stopped(cfg) if p else "")
-        return {"status": status, "tested_models": self.checks.models(cfg),
+                                 charged=self.stopped(cfg) if p else "", blocked=self.no_connection(cfg), undecided=costs.rule_of(cfg) == "undecided",
+                                 watched=self.checked_by_itself(cfg))
+        return {"status": status, "cost_rule": costs.rule_of(cfg), "costs_today": self.costs.summary(cfg.id) if cfg.locality == "cloud" else None, "tested_models": self.checks.models(cfg),
                 "capability_report": capability_report(p, model, tested) if p else None}
 
     def usage_today(self, provider_id: str) -> dict[str, Any]:
-        day = datetime.now(UTC).strftime("%Y-%m-%d")
+        day = datetime.fromtimestamp(now(), UTC).strftime("%Y-%m-%d")
         r = self.db.one("SELECT * FROM provider_usage WHERE provider_id = ? AND day = ?", (provider_id, day))
         return dict(r) if r else {"requests": 0, "errors": 0, "prompt_tokens": 0, "completion_tokens": 0}
+
+    def usage_days(self, n: int = 30) -> list[dict[str, Any]]:
+        """What was sent on each of the last days (UTC), as counted here. Tokens are those that the providers have reported; one that reports none adds none."""
+        since = datetime.fromtimestamp(now() - (n - 1) * 86400, UTC).strftime("%Y-%m-%d")
+        return [dict(r) for r in self.db.query(
+            "SELECT provider_id, day, requests, errors, prompt_tokens, completion_tokens, total_latency_ms FROM provider_usage WHERE day >= ?"
+            " ORDER BY day DESC, provider_id", (since,))]
+
+    def failures(self, limit: int = 50) -> list[dict[str, Any]]:
+        return [dict(r) for r in self.db.query("SELECT provider_id, model, subject, code, maybe_processed, at FROM provider_failures ORDER BY id DESC LIMIT ?", (limit,))]
+
+    def known_limits(self, cfg: ProviderConfig) -> list[dict[str, Any]]:
+        """Every limit that is known, and who says so: ``provider`` (its own words, with the time) or ``you`` (set in the entry; counted here).
+
+        An empty list means that nothing is known, not that there is no limit."""
+        a, used = self.avail(cfg.id), self.usage_today(cfg.id)
+        out: list[dict[str, Any]] = []
+        for what, v in limits.still_true(a.limits).items():
+            out.append({"source": "provider", "what": v.get("what", what), "model": v.get("model") or None, "limit": v["limit"], "remaining": v["remaining"], "resets_at": v["resets_at"], "seen_at": v["seen_at"]})
+        if k := limits.key_still_true(a.key_limits):
+            out.append({"source": "provider", "what": "usd", "limit": k["limit"], "remaining": k["limit_remaining"], "per": k["limit_reset"],
+                        "used_today": k["usage_daily"], "used_month": k["usage_monthly"], "seen_at": k["seen_at"]})
+        if n := cfg.config.get("daily_request_limit"):
+            out.append({"source": "you", "what": "requests", "limit": int(n), "remaining": max(int(n) - used["requests"], 0), "per": "daily"})
+        spent = self.costs.spent(cfg) if any(cfg.config.get(k) is not None for k in ("daily_budget_usd", "monthly_budget_usd")) else {}
+        for key, per in (("daily_budget_usd", "daily"), ("monthly_budget_usd", "monthly")):
+            if (most := cfg.config.get(key)) is not None:
+                out.append({"source": "you", "what": "usd", "limit": float(most), "remaining": max(float(most) - spent[per], 0.0), "per": per})
+        return out
+
+    def can_ask_limits(self, cfg: ProviderConfig) -> bool:
+        p = self.get(cfg.id) if cfg.enabled else None
+        return bool(getattr(p, "_is_openrouter", False)) and not self.no_connection(cfg)
+
+    async def ask_limits(self, provider_id: str) -> dict[str, Any]:
+        """Ask the provider about the limits of its key. Nothing but the key is sent; only on request of a person."""
+        cfg, p = self.get_config(provider_id), self.get(provider_id)
+        if cfg is None or p is None or not cfg.enabled:
+            raise ProviderError(ErrorCode.BAD_REQUEST, "this provider is not switched on", provider_id=provider_id)
+        if why := self.no_connection(cfg):
+            raise ProviderError(ErrorCode.POLICY, why, provider_id=provider_id, retryable=False)
+        ask = getattr(p, "limits_of_key", None)
+        if ask is None:
+            raise ProviderError(ErrorCode.BAD_REQUEST, "no way is known to ask this provider for the limits of a key", provider_id=provider_id)
+        self.avail(provider_id).key_limits = found = await ask()
+        return dict(found)
 
     # -- routing -------------------------------------------------------------------
     def eligibility(self, cfg: ProviderConfig, classification: str, policy: RoutingPolicy, model: str = "") -> str | None:
@@ -723,6 +879,12 @@ class ProviderRegistry:
         p = self.get(cfg.id)
         if p is None:
             return f"its settings cannot be used: {self.unusable.get(cfg.id, 'unknown reason')}"
+        if cfg.locality == "cloud" and cfg.kind in NETWORK_KINDS and not (model or cfg.default_model):
+            return "no model is chosen for it"  # the provider would choose one, at its price
+        if why := self.no_connection(cfg):
+            return why
+        if costs.rule_of(cfg) == "undecided":
+            return costs.UNDECIDED
         if why := self.stopped(cfg):
             return f"it is stopped: {why}"
         if NOT_SENT in self.avail(cfg.id).refused:  # there is no key. A key that may not list models can still answer
@@ -758,7 +920,7 @@ class ProviderRegistry:
             ordered += [(f, "fallback") for f in policy.fallbacks]
         seen: set[str] = set()
         chosen = self.get_config(policy.provider_id) if policy.provider_id else None
-        only_free = chosen is not None and bool(chosen.config.get("free_only"))
+        only_free = _wants_free(policy, chosen)
         for pid, why in ordered:
             if pid in seen:
                 continue
@@ -768,20 +930,43 @@ class ProviderRegistry:
                 reasons[pid] = "not configured"
                 continue
             model = (policy.model if why == "selected" and policy.model else None) or cfg.default_model
-            reason = self.eligibility(cfg, classification, policy, model)
-            if not reason and why == "fallback" and only_free and cfg.locality == "cloud" and not cfg.config.get("free_only"):
-                reason = "it may cost money, and the provider that you chose may only be used for free"
+            reason = self.eligibility(cfg, classification, policy, model) or (_dearer(cfg) if why == "fallback" and only_free else None)
             if reason:
                 reasons[pid] = reason
                 continue
             p = self.get(pid)
             assert p is not None
-            candidates.append(Candidate(p, model, why, dict(reasons)))
+            candidates.append(Candidate(p, model, why, dict(reasons), only_free=why == "fallback" and only_free))
         if not candidates:
             raise RoutingError(
                 f"no approved provider is available for {classification} data", reasons
             )
         return candidates
+
+    def explain(self, classification: str, policy: RoutingPolicy) -> list[dict[str, Any]]:
+        """What ``route`` would do now, for every provider: whether it would be asked, in which place, and if not, why.
+
+        It uses the same checks and sends nothing. The answer holds for this moment: directly before a request the checks are made again."""
+        try:
+            order = {c.provider.id: i for i, c in enumerate(self.route(classification, policy))}
+        except RoutingError:
+            order = {}
+        chosen = self.get_config(policy.provider_id) if policy.provider_id else None
+        only_free = _wants_free(policy, chosen)
+        out = []
+        for cfg in self.list_configs():
+            role = "first" if cfg.id == policy.provider_id else "fallback" if cfg.id in policy.fallbacks else "none"
+            model = (policy.model if role == "first" and policy.model else None) or cfg.default_model
+            reason = self.eligibility(cfg, classification, policy, model) or (_dearer(cfg) if role != "first" and only_free else None)
+            p, a = self.get(cfg.id) if cfg.enabled else None, self.avail(cfg.id)
+            out.append({"provider_id": cfg.id, "display_name": cfg.display_name, "locality": cfg.locality, "role": role, "place": order.get(cfg.id),
+                        "reason": reason, "model": model, "healthy": a.healthy, "limited_for_s": round(max(a.limited_until - time.time(), 0)) or None,
+                        "window": p.context_window(model) if p else None,
+                        "window_source": p.window_source(model) if p else "assumed",
+                        "cost_rule": costs.rule_of(cfg), "approved_classifications": cfg.approved_classifications,
+                        "limits": self.known_limits(cfg), "used_today": {k: v for k, v in self.usage_today(cfg.id).items() if k not in ("provider_id", "day")}})
+        places = {"first": 0, "fallback": 1, "none": 2}
+        return sorted(out, key=lambda x: (places[x["role"]], policy.fallbacks.index(x["provider_id"]) if x["role"] == "fallback" else 0))
 
     def approved(self, cand: Candidate, classification: str, *, local_only: bool = False) -> contextlib.AbstractContextManager[None]:
         """Around everything that sends text to a chosen provider: asks ``recheck`` now, and again when each request leaves."""
@@ -806,6 +991,8 @@ class ProviderRegistry:
             why = f"it is no longer approved for {classification} data"
         elif local_only and cfg.locality != "local":
             why = "it is no longer on this computer, and only that was allowed"
+        elif cand.only_free and (dear := _dearer(cfg)):
+            why = f"its settings were changed: {dear}"
         elif (now_ := self.get(cfg.id)) is None:
             why = f"its settings cannot be used: {self.unusable.get(cfg.id, 'unknown reason')}"
         else:
@@ -832,7 +1019,8 @@ class ProviderRegistry:
             sem.release()
 
     async def complete(self, candidate: Candidate, req: ChatRequest, cancel: asyncio.Event | None = None,
-                       on_delta: Callable[[str], None] | None = None, info: dict[str, Any] | None = None) -> tuple[str, dict[str, Any]]:
+                       on_delta: Callable[[str], None] | None = None, info: dict[str, Any] | None = None,
+                       local_only: bool = False) -> tuple[str, dict[str, Any]]:
         """Non-streaming helper built on stream_chat (used by orchestration and agents).
 
         ``info``, if given, receives ``finish_reason`` ("length": the answer was cut off)."""
@@ -843,7 +1031,7 @@ class ProviderRegistry:
         req.model = req.model or candidate.model
         try:
             async with self.slot(candidate.provider.id, cancel=cancel):
-                with self.approved(candidate, req.classification):
+                with self.approved(candidate, req.classification, local_only=local_only):
                     async for ev in stream_until_cancelled(candidate.provider.stream_chat(req, cancel), cancel):
                         if ev.type == "delta":
                             parts.append(ev.text)
@@ -853,7 +1041,9 @@ class ProviderRegistry:
                             usage = ev.usage
                         elif ev.type == "done" and info is not None:
                             info["finish_reason"] = ev.finish_reason or ""
-        except Withdrawn:
+                            if ev.model and not same_model(req.model, ev.model):
+                                info["served_model"] = str(ev.model)[:200]  # as the provider says; an alias looks the same as another model
+        except (Withdrawn, CostLimit):
             raise  # says nothing about the provider
         except ProviderError as exc:
             self.record_result(candidate.provider.id, False, error=exc, latency_ms=(time.monotonic() - t0) * 1000, model=req.model)

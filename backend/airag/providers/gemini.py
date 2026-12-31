@@ -28,6 +28,7 @@ from urllib.parse import quote
 import httpx
 
 from .base import NOT_SENT, Capabilities, ChatRequest, ErrorCode, ModelInfo, ProviderError, StreamEvent
+from .costs import TICKET
 from .http_common import (
     MAX_BODY_BYTES,
     MAX_ERROR_BYTES,
@@ -295,6 +296,10 @@ class GeminiProvider(OpenAICompatibleProvider):
         self._leave_out(req.model, gen, {"temperature": "temperature", "top_p": "topP", "stop": "stopSequences", "seed": "seed"})
         return payload
 
+    def _answer_room(self, req: ChatRequest) -> int:
+        known, extra = self.listed(req.model), self.cfg.model_settings(req.model).get("generation") or {}
+        return super()._answer_room(req) + thinking_room(req.model, extra, known.capabilities.get("thinking") if known else None)
+
     async def _chat(self, req: ChatRequest, cancel: asyncio.Event) -> AsyncIterator[StreamEvent]:
         url = self._model_url(req.model, "streamGenerateContent") + "?alt=sse"
         payload = self._payload(req)
@@ -328,6 +333,8 @@ class GeminiProvider(OpenAICompatibleProvider):
                 um = chunk.get("usageMetadata")
                 if isinstance(um, dict):
                     usage = self._usage(um)
+                    if req.ticket is not None:
+                        req.ticket.saw(usage)  # so far: a stopped answer has no last piece
                 for cand in (field(chunk, "candidates", list, self.id) or [])[:1]:
                     if not isinstance(cand, dict):
                         raise unreadable(self.id)
@@ -356,6 +363,8 @@ class GeminiProvider(OpenAICompatibleProvider):
             v = um.get(key)
             return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else 0
 
+        if "promptTokenCount" not in um:
+            return {}  # every request has a prompt: without its size these are no usage numbers, and missing is not zero
         completion = n("candidatesTokenCount") + n("thoughtsTokenCount")
         prompt = n("promptTokenCount")
         return {"prompt_tokens": prompt, "completion_tokens": completion,
@@ -387,7 +396,11 @@ class GeminiProvider(OpenAICompatibleProvider):
                                           strict=resp.status_code == 200, provider_id=self.id)
             if resp.status_code != 200:
                 raise map_gemini_error(resp.status_code, body.decode("utf-8", "replace"), self.id, headers=resp.headers)
-            items = load_json(body)["embeddings"]
+            answer = load_json(body)
+            if (ticket := TICKET.get()) is not None:
+                um = answer.get("usageMetadata")
+                ticket.add(self._usage(um) if isinstance(um, dict) else None)
+            items = answer["embeddings"]
             if len(items) != len(batch):
                 raise ProviderError(ErrorCode.INTERNAL, "embedding count mismatch", provider_id=self.id)
             out += [it["values"] for it in items]

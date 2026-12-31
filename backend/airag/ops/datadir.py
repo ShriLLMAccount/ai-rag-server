@@ -37,7 +37,7 @@ DATABASE = ("airag.db", "airag.db-wal", "airag.db-shm")
 TREES = ("uploads", "workspaces", "patch-backups")
 REPLACED = (*DATABASE, *TREES)
 # Entries that an installation may have beside its data; they do not make a directory "in use".
-OWN = frozenset({"backups", "logs", "tmp", "ops", "lost+found", USE, SERVER, OPS, JOURNAL})
+OWN = frozenset({"backups", "logs", "tmp", "ops", "evaluation", "lost+found", USE, SERVER, OPS, JOURNAL})
 
 
 class DataDirError(Exception):

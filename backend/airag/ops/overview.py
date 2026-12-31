@@ -122,6 +122,7 @@ def _waiting(ctx: AppContext) -> dict[str, int]:
         "stopped_runs": count("SELECT COUNT(*) FROM agent_runs WHERE state IN ('PAUSED','BLOCKED')"),
         "patches": count("SELECT COUNT(*) FROM patches WHERE status='proposed'"),
         "reviews": count("SELECT COUNT(*) FROM workflow_runs WHERE status='paused'"),
+        "evaluations": count("SELECT COUNT(*) FROM evaluations WHERE status IN ('paused','waiting')"),
     }
 
 
@@ -135,6 +136,7 @@ def _going_on(ctx: AppContext) -> dict[str, int]:
         "runs": count(f"SELECT COUNT(*) FROM agent_runs WHERE state IN ({','.join(repr(x.value) for x in ACTIVE)})"),  # noqa: S608
         "commands": count("SELECT COUNT(*) FROM executions WHERE status IN ('queued','running')"),
         "reviews": count("SELECT COUNT(*) FROM workflow_runs WHERE status IN ('pending','running')"),
+        "evaluations": count("SELECT COUNT(*) FROM evaluations WHERE status IN ('queued','running')"),
         "jobs": count("SELECT COUNT(*) FROM inference_jobs WHERE status IN ('queued','leased')"),
     }
 

@@ -183,9 +183,12 @@ class WorkCopies:
         """Names the exact content of the working copy; an approved command is only valid for the content it was shown with."""
         root = self.root(run)
         parts = []
-        for rel, typ, _ in safefs.walk(root, max_entries=self.max_files * 6):
-            if typ == "file":
-                parts.append(f"{rel}\0{sha256(safefs.read_file(root, rel, self.max_bytes))}")
+        try:
+            for rel, typ, _ in safefs.walk(root, max_entries=self.max_files * 6):
+                if typ == "file":
+                    parts.append(f"{rel}\0{sha256(safefs.read_file(root, rel, self.max_bytes))}")
+        except (FileNotFoundError, NotADirectoryError) as exc:  # a run that ends takes its copy away while somebody looks at it
+            raise CopyError("the working copy of this run was changed while it was read") from exc
         return sha256("\n".join(sorted(parts)).encode())
 
     def drift(self, run: dict[str, Any], paths: list[str] | None = None) -> list[str]:

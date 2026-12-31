@@ -4,7 +4,7 @@ import { refreshProviders } from "./app.js";
 import { CLASSIFICATIONS, badge, clear, confirmDialog, errorToast, fmtTime, h, modal, select, toast } from "./ui.js";
 
 const STATE_KIND = { verified: "ok", reachable: "info", manual: "info", simulated: "muted", disabled: "muted", unknown: "", rate_limited: "warn",
-  quota: "warn", no_credential: "error", auth_failed: "error", offline: "error", charged: "error", unusable: "error" };
+  quota: "warn", undecided: "warn", blocked: "muted", no_credential: "error", auth_failed: "error", offline: "error", charged: "error", unusable: "error" };
 const KINDS = { openai_compatible: "OpenAI-compatible", gemini: "Gemini", ollama: "Ollama", batch_export: "notebook, by hand", worker_pool: "notebook workers",
   simulated: "simulated" };
 const LEVELS = [["configured", "Configured"], ["reachable", "Reachable"], ["authenticated", "Authentication verified"], ["model_found", "Model discovered"],
@@ -38,13 +38,15 @@ function refused(s) {
 export function nextStep(p) {
   const s = p.status || {}, ref = String((p.config || {}).api_key_ref || "");
   switch (s.state) {
-    case "no_credential": return `The server has no value for ${ref.replace(/^env:/, "")}. Put it into the file .env of this installation (or the environment of the server) and restart AIRAG. It is never entered here.`;
+    case "no_credential": return !ref ? "Its key is not set. Only an administrator of this installation can do that." : `The server has no value for ${ref.replace(/^env:/, "")}. Put it into the file .env of this installation (or the environment of the server) and restart AIRAG. It is never entered here.`;
     case "auth_failed": return refused(s);
     case "offline": return `${((s.levels || {}).reachable || {}).detail || p.availability.last_error || "It does not answer."} Other providers are not affected.`;
     case "rate_limited": return `The provider asked to wait${s.retry_in_s ? `: about ${pause(s.retry_in_s)}` : ""}. Ask again after that; no other provider is used instead.`;
     case "quota": return `${p.availability.last_error || "The quota is used up."} No other provider is used instead.`;
-    case "charged": return `${s.last_error || "It reported a cost, although only free models may be used."} Nothing more is sent to it. Look at your account there first; saving the provider again under Edit lets it go on.`;
+    case "charged": return `${s.last_error || "It reported a cost, although only free models may be used."} Nothing more is sent to it. Look at your account there, and confirm that under Costs; saving the entry again changes nothing about it.`;
     case "unusable": return `${s.last_error || "Its settings are wrong."} Correct them ${p.managed_by === "config" ? "in the configuration file" : "under Edit"}. Other providers are not affected.`;
+    case "undecided": return `Nothing is sent to it yet. ${p.managed_by === "config" ? "Set free_only or may_cost for it in the configuration file" : "Choose under Edit"} whether requests may cost money.`;
+    case "blocked": return `${s.last_error || "It is not connected."}`;
     case "reachable": return "The server answers, but no answer of a model has been seen yet. Use Test.";
     case "unknown": return "Use Test to find out whether it works.";
     case "simulated": return "Prepared text of this application, for trying out the interface. No model is involved.";
@@ -103,6 +105,20 @@ function modelInput(ids, attrs = {}) {
   return { input, list, refill };
 }
 
+/** What is known about the cost of today's requests, in words. Unknown is a word of its own, not zero. */
+export function costWords(c) {
+  if (!c) return "";
+  const usd = (v) => `$${v > 0 && v < 0.01 ? v.toFixed(6) : v < 1 ? v.toFixed(4) : v.toFixed(2)}`, n = (k) => (c[k] || {}).requests || 0;
+  return [n("confirmed_zero") ? `${n("confirmed_zero")} reported as free` : "", n("advertised_zero") ? `${n("advertised_zero")} listed as free` : "",
+    n("reported") ? `${usd(c.reported.usd)} reported for ${n("reported")}` : "", n("estimated") ? `about ${usd(c.estimated.usd)} for ${n("estimated")} (from list prices)` : "",
+    n("reserved") ? `${n("reserved")} on the way` : "", n("refused") ? `${n("refused")} refused` : "", n("unknown") ? `${n("unknown")} with unknown cost` : ""].filter(Boolean).join(", ");
+}
+
+function costLine(p) {
+  const words = costWords(p.costs_today);
+  return words ? h("p", { class: "small muted" }, `Costs today: ${words}. `, h("a", { href: "#/admin/costs" }, "Look at them")) : null;
+}
+
 export async function viewProviders(body, again) {
   const providers = await refreshProviders();
   const edit = (p) => editProvider(p, again, providers);
@@ -110,7 +126,7 @@ export async function viewProviders(body, again) {
     h("div", { class: "row wrap" }, h("button", { class: "primary", onclick: () => edit(null) }, "Add provider"),
       h("a", { href: "#/admin/embeddings" }, "Choose the embedding model")));
   for (const p of providers) {
-    const next = nextStep(p), bad = ["no_credential", "auth_failed", "offline", "charged", "unusable"].includes((p.status || {}).state), own = p.managed_by !== "config";
+    const next = nextStep(p), bad = ["no_credential", "auth_failed", "offline", "charged", "unusable", "undecided"].includes((p.status || {}).state), own = p.managed_by !== "config";
     body.append(h("section", { class: "card", dataset: { provider: p.id } },
       h("div", { class: "row wrap" }, h("h3", {}, p.display_name), providerBadge(p), badge(KINDS[p.kind] || p.kind, "muted"),
         h("code", { class: "small muted" }, p.id), own ? null : badge("from the configuration file", "muted")),
@@ -118,8 +134,8 @@ export async function viewProviders(body, again) {
       p.notice ? h("p", { class: "warn-box small wrap-any" }, p.notice, own ? ". Look at it under Edit and save it, if that is right." : ". Set locality in the configuration file.") : null,
       levels(p),
       h("p", { class: "small" }, "May receive: ", p.approved_classifications.length ? p.approved_classifications.map((c) => badge(c)) : badge("nothing", "warn"), " ", h("span", { class: "muted" }, destination(p)),
-        (p.config || {}).free_only ? [" ", badge("free models only", "ok")] : null),
-      (p.config || {}).preset === "openrouter" && !p.config.free_only ? h("p", { class: "warn-box small" }, "Requests may cost money here: paid models are allowed. Set \"free_only\": true under Edit, More settings, to refuse everything that has a price.") : null,
+        p.cost_rule === "free_only" ? [" ", badge("only what is listed as free", "ok")] : p.cost_rule === "may_cost" ? [" ", badge("requests may cost money", "warn")] : null),
+      costLine(p),
       capabilities(p),
       h("p", { class: "small muted wrap-any" }, `Models: ${modelList(p)} · today ${p.usage_today.requests || 0} requests, ${p.usage_today.errors || 0} errors`,
         (p.config || {}).daily_request_limit ? ` (limit ${p.config.daily_request_limit})` : "", p.pool ? ` · ${p.pool.active_workers} active worker(s)` : ""),
@@ -229,7 +245,11 @@ const START = {
   "Google AI Studio (Gemini)": { kind: "gemini", locality: "cloud", approved: ["public"], key: "AIRAG_KEY_GEMINI",
     note: "In the free tier Google may use what you send to improve its products, and people may read it. Leave this at public data unless you have read the terms of your plan. A key can belong to a paid project: AIRAG cannot see that." },
   "OpenRouter, free models only": { kind: "openai_compatible", preset: "openrouter", locality: "cloud", base: "https://openrouter.ai/api/v1", approved: ["public"], key: "AIRAG_KEY_OPENROUTER", extra: { free_only: true },
-    note: "Every request is refused unless OpenRouter's own list, not older than ten minutes, gives a price of zero for the model and its name ends in :free (or is openrouter/free). OpenRouter allows 20 such requests a minute and 50 a day, 1000 a day after buying credit once for 10 dollars (its pages, 2026-12-29). What happens to your text depends on the company that runs it." },
+    note: "Every request is refused unless OpenRouter's own list, not older than a minute, gives a price of zero for the model and its name ends in :free (or is openrouter/free). OpenRouter allows 20 such requests a minute and 50 a day, 1000 a day after buying credit once for 10 dollars (its pages, 2026-12-29). What happens to your text depends on the company that runs it." },
+  "Groq": { kind: "openai_compatible", preset: "groq", locality: "cloud", base: "https://api.groq.com/openai/v1", approved: ["public"], key: "AIRAG_KEY_GROQ",
+    note: "Written after Groq's documentation and tested against an imitation of it, not with a real account. Groq's list names no prices, so AIRAG cannot tell a free request from a paid one: with “only free” nothing would be sent. Whether an account can be charged depends on its plan there, which AIRAG cannot see. Limits that Groq states in its answers appear under Usage and routing." },
+  "Cloudflare Workers AI": { kind: "openai_compatible", preset: "cloudflare", locality: "cloud", base: "https://api.cloudflare.com/client/v4/accounts/ACCOUNT_ID/ai/v1", approved: ["public"], key: "AIRAG_KEY_CLOUDFLARE",
+    note: "Write the ID of your account in place of ACCOUNT_ID, and the names of the models yourself: no list of models is known at this address. Enter only names that begin with @cf/. Others are passed on to other companies, cost credits, and Cloudflare keeps the questions and answers in a log unless you switch that off. Written after Cloudflare's documentation and tested against an imitation of it, not with a real account. A part of each day is free there; on a paid plan more is charged, and AIRAG cannot see which plan you have." },
   "Notebook (Kaggle, Colab), by hand": { kind: "batch_export", locality: "cloud", approved: ["public"], extra: { export_ttl_hours: 24 }, model: "smollm2-1.7b-q4",
     note: "No connection to a notebook: you download a job, run it in a notebook that you start yourself, and import the result. The model is one from the list in the notebook; this small one is for a first try. The instructions are in docs/rc8/BATCH_WORKFLOW.md." },
 };
@@ -248,7 +268,7 @@ async function editProvider(p, again, providers = []) {
   const id = h("input", { value: p ? p.id : "", disabled: !!p, pattern: "[a-z0-9_\\-]+", maxlength: 64 });
   const name = h("input", { value: p ? p.display_name : "" });
   const kind = select(Object.entries(KINDS).map(([k, l]) => ({ value: k, label: l })), p ? p.kind : "openai_compatible");
-  const preset = select([{ value: "", label: "(none)" }, ...["llama_cpp", "ollama", "vllm", "openrouter", "gemini", "openai"].map((k) => ({ value: k, label: k }))], cfg0.preset || "");
+  const preset = select([{ value: "", label: "(none)" }, ...["llama_cpp", "ollama", "vllm", "openrouter", "gemini", "groq", "cloudflare", "openai"].map((k) => ({ value: k, label: k }))], cfg0.preset || "");
   const locality = select([["local", "this computer"], ["private_remote", "another computer of mine"], ["cloud", "outside my network"], ["worker_pool", "a notebook that I start"]].map(([k, l]) => ({ value: k, label: l })), p ? p.locality : "cloud");
   const baseUrl = h("input", { value: p ? p.base_url : "", placeholder: "https://api.example.invalid/v1", inputmode: "url" });
   const keyRef = h("input", { value: String(cfg0.api_key_ref || "").replace(/^env:/, ""), placeholder: "AIRAG_KEY_EXAMPLE", autocomplete: "off", spellcheck: "false" });
@@ -261,14 +281,29 @@ async function editProvider(p, again, providers = []) {
   def.input.addEventListener("change", () => { const e = entries[def.input.value.trim()]; if (e) { ctx.value = e.context_length || ""; images.checked = Boolean(e.vision); } });
   const enabled = h("input", { type: "checkbox", checked: p ? p.enabled : true });
   const approved = CLASSIFICATIONS.map((c) => [c, h("input", { type: "checkbox", checked: p ? p.approved_classifications.includes(c) : c === "public" })]);
-  const known = ["api_key_ref", "models", "preset", "default_model"], own = ["context_length", "vision"];
+  const known = ["api_key_ref", "models", "preset", "default_model", "free_only", "may_cost", "keyless", "background_checks", "daily_budget_usd", "monthly_budget_usd"], own = ["context_length", "vision"];
   // What a model has beyond the fields of this form is shown, and can be added, among the other settings.
   const special = Object.values(entries).map((m) => Object.fromEntries(Object.entries(m).filter(([k]) => !own.includes(k)))).filter((m) => Object.keys(m).length > 1);
   const extra = h("textarea", { rows: 4, class: "mono", value: JSON.stringify({ ...Object.fromEntries(Object.entries(cfg0).filter(([k]) => !known.includes(k))), ...(special.length ? { models: special } : {}) }, null, 2) });
   const note = h("p", { class: "info-box small wrap-any", hidden: true });
   const urlRow = h("label", {}, "Address", baseUrl), keyRow = h("label", {}, "API key: name of the variable that holds it", keyRef,
     h("span", { class: "muted small" }, "Never the key itself. Write NAME=key into the file .env of this installation and restart AIRAG."));
+  const cost = select([{ value: "", label: "(choose)" }, { value: "free_only", label: "Only models that its price list gives as free" }, { value: "may_cost", label: "Requests may cost money" }],
+    cfg0.free_only ? "free_only" : cfg0.may_cost ? "may_cost" : "");
+  const money = (v) => h("input", { type: "number", min: 0, step: "any", value: v ?? "", placeholder: "no limit" });
+  const daily = money(cfg0.daily_budget_usd), monthly = money(cfg0.monthly_budget_usd);
+  const keyless = h("input", { type: "checkbox", checked: Boolean(cfg0.keyless) }), checks = h("input", { type: "checkbox", checked: Boolean(cfg0.background_checks) });
+  const budgets = h("div", { class: "row wrap" }, h("label", {}, "Budget a day in US dollars", daily), h("label", {}, "Budget a month in US dollars", monthly));
+  const costHint = h("p", { class: "muted small" });
+  const costBox = h("fieldset", {}, h("legend", {}, "Costs and connections"), h("label", {}, "May requests cost money?", cost), costHint, budgets,
+    h("label", { class: "inline" }, keyless, " This service needs no key"),
+    h("label", { class: "inline" }, checks, " Ask it for its list of models every two minutes, also when nobody uses it"));
   const adapt = () => {
+    costBox.hidden = locality.value !== "cloud" || ["batch_export", "worker_pool", "simulated"].includes(kind.value);
+    budgets.hidden = cost.value !== "may_cost";
+    keyless.parentElement.hidden = Boolean(keyRef.value.trim());
+    costHint.textContent = { free_only: "AIRAG refuses every model that the provider's own list does not give as free, sends one request at a time, and stops when a cost is reported or stays unknown a few times. That lowers the risk. It is no guarantee: only the provider knows what it charges. An account without credit, or a project without billing, is the only sure protection.",
+      may_cost: "With a budget, AIRAG refuses requests that could exceed it, as far as the prices it knows are right. It counts only its own requests. A limit in your account at the provider is safer." }[cost.value] || "Nothing is sent before you choose.";
     if (["batch_export", "worker_pool"].includes(kind.value)) locality.value = "worker_pool"; // that is where they are, whatever is chosen
     else if (locality.value === "worker_pool") locality.value = "cloud";
     baseUrl.placeholder = { gemini: "empty: Google's own address", ollama: "empty: http://127.0.0.1:11434" }[kind.value] || "https://api.example.invalid/v1";
@@ -276,7 +311,8 @@ async function editProvider(p, again, providers = []) {
     keyRow.hidden = urlRow.hidden || (locality.value === "local" && !keyRef.value);
     for (const [c, cb] of approved) if (c === "local_only") { cb.disabled = locality.value !== "local"; if (cb.disabled) cb.checked = false; }
   };
-  kind.addEventListener("change", adapt); locality.addEventListener("change", adapt);
+  for (const el of [kind, locality, cost]) el.addEventListener("change", adapt);
+  keyRef.addEventListener("input", adapt);
   const start = select([{ value: "", label: "(choose)" }, ...Object.keys(START).map((k) => ({ value: k, label: k }))], "");
   start.addEventListener("change", () => {
     const q = START[start.value];
@@ -284,7 +320,9 @@ async function editProvider(p, again, providers = []) {
     kind.value = q.kind; preset.value = q.preset || ""; locality.value = q.locality; baseUrl.value = q.port ? `http://${here}:${q.port}${q.path}` : q.base || "";
     keyRef.value = q.key || ""; for (const [c, cb] of approved) cb.checked = q.approved.includes(c);
     ctx.value = q.context || ""; if (!ownModel || !def.input.value.trim()) def.input.value = q.model || "";
-    extra.value = JSON.stringify(q.extra || {}, null, 2); note.hidden = false;
+    const { free_only: free, ...others } = q.extra || {};
+    cost.value = free ? "free_only" : ""; keyless.checked = false;
+    extra.value = JSON.stringify(others, null, 2); note.hidden = false;
     note.textContent = q.note.replaceAll("HOST", container ? "172.17.0.1" : "127.0.0.1").replace("OLLAMA_172.17.0.1", "OLLAMA_HOST").replace("OLLAMA_127.0.0.1", "OLLAMA_HOST")
       + (container && q.port ? " AIRAG runs in a container: host.docker.internal is this computer as seen from there, and 172.17.0.1 the usual address of Docker's bridge, which the network cannot reach." : "");
     id.value = freeId(slug(start.value.toLowerCase().replace(/\(.*\)/, "").replace(/ on this computer|, .*/g, "")));
@@ -302,6 +340,14 @@ async function editProvider(p, again, providers = []) {
     }
     if (key) cfg.api_key_ref = BARE_NAME.test(key) ? `env:${key}` : key;
     if (preset.value) cfg.preset = preset.value;
+    if (!costBox.hidden) {
+      if (!cost.value && enabled.checked) { toast("Choose whether requests to this provider may cost money.", "warn"); cost.focus(); return false; }
+      if (cost.value) cfg[cost.value] = true;
+      if (cost.value === "may_cost") for (const [k, el] of [["daily_budget_usd", daily], ["monthly_budget_usd", monthly]]) if (el.value !== "") cfg[k] = Number(el.value);
+      if (!key && !keyless.checked && enabled.checked) { toast("Name the variable with the key, or confirm that this service needs none.", "warn"); keyRef.focus(); return false; }
+      if (!key && keyless.checked) cfg.keyless = true;
+      if (checks.checked) cfg.background_checks = true;
+    }
     if (!p && !name.value.trim() && !id.value.trim()) { toast("Give it a name.", "warn"); name.focus(); return false; }
     const main = def.input.value.trim(), ms = models.value.split(",").map((x) => x.trim()).filter(Boolean);
     if (p && !main && Number(ctx.value) > 0) { toast("The context belongs to a model: name the model as well.", "warn"); def.input.focus(); return false; }
@@ -338,6 +384,7 @@ async function editProvider(p, again, providers = []) {
     h("label", { class: "inline" }, images, " This model accepts images"),
     h("p", { class: "muted small" }, p ? "The context must not be larger than the one the server was started with."
       : "You can leave the model empty: after the first test you can pick one from the provider's list, and the context is kept for it. The context must not be larger than the one the server was started with."),
+    costBox,
     h("fieldset", {}, h("legend", {}, "This data may be sent to it"), ...approved.map(([c, cb]) => h("label", { class: "inline" }, cb, ` ${c}`))),
     h("label", { class: "inline" }, enabled, " Enabled"),
     h("details", {}, h("summary", {}, "More settings"), h("label", {}, "ID", id), h("label", {}, "Kind", kind), h("label", {}, "Preset", preset), h("label", {}, "Where it runs", locality),

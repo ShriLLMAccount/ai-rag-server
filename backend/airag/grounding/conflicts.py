@@ -20,6 +20,8 @@ _ORDINAL = re.compile(r"^\s*\d{1,3}[.)]\s+")
 _VALUE = re.compile(r"(?<![\w.])\d[\d,.:]*\d|(?<![\w.])\d")
 _LIMIT = re.compile(r"\b(?:above|over|below|under|more than|less than|from|at least|exceeding)\s+"
                     r"([€$£]?\s?\d[\d,.]*\d|[€$£]?\s?\d)", re.IGNORECASE)
+_NUMBERED = re.compile(r"\b([A-Z][a-z]{2,})\s+(\d{1,4})\b(?!\s*[%°:.,]?\d)")
+_SETTING = re.compile(r"\s*(?:-\s+|export\s+|const\s+|final\s+|static\s+|let\s+|var\s+|#\s*)*[\"']?[\w.\-\[\]\"' ]{1,80}(?::[^=\n]{1,40})?\s*[:=]\s*[\"']?[-+]?[$€£]?\d")
 _YEAR = re.compile(r"(?:19|20)\d\d")
 # Lengths of time are compared in minutes; months and years have no fixed length and keep their names.
 _MINUTES = {"second": 1 / 60, "sec": 1 / 60, "s": 1 / 60, "minute": 1, "min": 1, "hour": 60, "h": 60, "day": 1440,
@@ -76,10 +78,29 @@ def _other_things(rel: Relevance, s1: Source, p1: Passage, s2: Source, p2: Passa
     return False
 
 
+def _calculates(s: Source, p: Passage) -> bool:
+    """In a program, a line that works something out ("price * share / 100") gives no value that a document could contradict. A setting does."""
+    return not s.is_prose and not p.cells and _SETTING.match(p.text) is None
+
+
+def _numbered(question: str) -> dict[str, str]:
+    """Things that a question tells apart by a number after a name: "East 1", "Pump 3". Not the first word, which is always large."""
+    return {m.group(1).lower(): m.group(2) for m in _NUMBERED.finditer(question) if question[:m.start()].strip()}
+
+
+def _another_one(asked: dict[str, str], text: str) -> bool:
+    """The passage speaks of East 2 and not of East 1."""
+    for name, n in asked.items():
+        found = re.findall(rf"\b{re.escape(name)}\s+(\d{{1,4}})\b", text.lower())
+        if found and n not in found:
+            return True
+    return False
+
+
 def find_conflicts(question: str, sources: list[Source], *, earlier: str = "") -> list[dict[str, Any]]:
     """Pairs of *different documents* that disagree about the asked value, at most three."""
     rel = Relevance(question, sources, earlier=earlier)
-    facts = names(question) | identifiers(question)
+    facts, numbered = names(question) | identifiers(question), _numbered(question)
     if len(rel.words) < 2:
         return []
     best: dict[str, tuple[float, Source, Passage]] = {}
@@ -88,12 +109,13 @@ def find_conflicts(question: str, sources: list[Source], *, earlier: str = "") -
             continue
         about = terms(s.about)
         for p in s.passages:
-            if not p.numbers or not (rel.words & p.terms):
+            if not p.numbers or not (rel.words & p.terms) or _calculates(s, p):
                 continue
             score = rel.cover(p.terms, p.near_terms | about)
             hay = f"{p.near}\n{s.about}".lower()
             if score < COVER_SECOND or any(f not in hay for f in facts) \
-                    or not has_kind(question, p.text, f"{p.header}\n{s.about}"):
+                    or not has_kind(question, p.text, f"{p.header}\n{s.about}") \
+                    or _another_one(numbered, p.text):
                 continue
             key = s.document_id or s.path
             if key not in best or score > best[key][0]:

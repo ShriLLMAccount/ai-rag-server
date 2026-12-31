@@ -37,7 +37,8 @@ from urllib.parse import urlparse
 
 from ..config import Settings
 from ..core import netpolicy
-from ..workspace.service import WorkspaceService
+from ..core.connections import OUTSIDE, Connections
+from ..workspace.service import WorkspaceError, WorkspaceService
 
 SAFE_OVERRIDES = [
     "core.hooksPath=/dev/null",
@@ -105,8 +106,9 @@ def _matches(key: str, patterns: list[str]) -> bool:
 
 
 class GitService:
-    def __init__(self, settings: Settings, ws: WorkspaceService) -> None:
+    def __init__(self, settings: Settings, ws: WorkspaceService, connections: Connections | None = None) -> None:
         self.settings = settings
+        self.connections = connections
         self.ws = ws
         self._home = tempfile.mkdtemp(prefix="airag-git-home-")
         self._template = tempfile.mkdtemp(prefix="airag-git-template-")
@@ -202,6 +204,12 @@ class GitService:
             raise GitError(f"git {args[0]} failed: {err.strip()}", 400)
         return out
 
+    def _writable(self, project_id: str) -> None:
+        try:
+            self.ws.check_writable(project_id)
+        except WorkspaceError as exc:
+            raise GitError(exc.message, exc.status) from exc
+
     def _repo(self, project_id: str) -> str:
         self._quiesce(project_id)
         root = self.ws.ensure(project_id)
@@ -238,6 +246,7 @@ class GitService:
 
     def sanitize(self, project_id: str) -> dict[str, Any]:
         """Rewrite .git/config to a minimal safe config and remove hooks/info/attributes."""
+        self._writable(project_id)
         self._quiesce(project_id)
         root = self.ws.ensure(project_id)
         gd = Path(root) / ".git"
@@ -319,6 +328,9 @@ class GitService:
         the check and the connection. ``http.curloptResolve`` (git >= 2.37) makes libcurl use exactly the
         addresses that were validated; TLS still verifies the certificate for the original host name.
         """
+        # Before the name is looked up: that is a question to somebody else as well.
+        if self.connections is not None and not url.startswith(("/", "file:")) and (why := self.connections.blocks(OUTSIDE)):
+            raise GitError(f"{why}. Nothing was sent", 409)
         addrs = self._validated_addresses(url)
         if not addrs:
             return []
@@ -329,6 +341,7 @@ class GitService:
 
     # -- operations ------------------------------------------------------------------------------
     def init(self, project_id: str) -> dict[str, Any]:
+        self._writable(project_id)
         self._quiesce(project_id)
         root = self.ws.ensure(project_id)
         if (Path(root) / ".git").exists():
@@ -339,6 +352,7 @@ class GitService:
         return self.status(project_id)
 
     def clone(self, project_id: str, url: str, branch: str | None = None) -> dict[str, Any]:
+        self._writable(project_id)
         self._quiesce(project_id)
         root = self.ws.ensure(project_id)
         if any(Path(root).iterdir()):
@@ -360,8 +374,9 @@ class GitService:
         root = self._repo(project_id)
         out = self._git(root, ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=normal"])
         branch, upstream, ahead, behind, head = None, None, 0, 0, None
-        files = []
-        for rec in out.split("\x00"):
+        files: list[dict[str, Any]] = []
+        records = iter(out.split("\x00"))
+        for rec in records:  # fields are divided by one blank each, and the path at the end can have some of its own
             if rec.startswith("# branch.head "):
                 branch = rec[len("# branch.head "):]
             elif rec.startswith("# branch.oid "):
@@ -372,18 +387,38 @@ class GitService:
                 m = re.match(r"# branch.ab \+(\d+) -(\d+)", rec)
                 if m:
                     ahead, behind = int(m.group(1)), int(m.group(2))
-            elif rec[:2] in ("1 ", "2 "):
-                parts = rec.split(" ")
+            elif rec.startswith(("1 ", "u ")):
+                parts = rec.split(" ", 8 if rec[0] == "1" else 10)
                 files.append({"path": parts[-1], "xy": parts[1]})
+            elif rec.startswith("2 "):  # renamed: the old name is a record of its own
+                parts = rec.split(" ", 9)
+                files.append({"path": parts[-1], "xy": parts[1], "from": next(records, "")})
             elif rec.startswith("? "):
                 files.append({"path": rec[2:], "xy": "??"})
-        return {"branch": branch, "head": head, "upstream": upstream, "ahead": ahead, "behind": behind,
-                "files": files[:2000], "clean": not files}
+        from ..workspace.safefs import PathError, normalize_rel
 
-    def log(self, project_id: str, limit: int = 50) -> list[dict[str, Any]]:
+        for f in files:  # such a file is there, but nobody could name it to this server
+            try:
+                if "\ufffd" in f["path"] + f.get("from", ""):
+                    raise PathError("its name is not UTF-8")
+                for name in (f["path"], f.get("from")):
+                    if name:
+                        normalize_rel(name, exact=True)
+            except PathError as exc:
+                f["unusable"] = str(exc)
+        return {"branch": branch, "head": head, "upstream": upstream, "ahead": ahead, "behind": behind,
+                "files": files[:2000], "more": max(0, len(files) - 2000), "clean": not files}
+
+    def log(self, project_id: str, limit: int = 50, path: str | None = None) -> list[dict[str, Any]]:
+        """``path``: only commits that changed this file, also under the names it had before."""
         root = self._repo(project_id)
+        only = []
+        if path:
+            from ..workspace.safefs import normalize_rel
+
+            only = ["--follow", "--", normalize_rel(path)]
         out = self._git(root, ["log", f"-n{max(1, min(limit, 500))}", "--no-show-signature",
-                               "--format=%H%x1f%an%x1f%ae%x1f%at%x1f%s%x1e"], check=False)
+                               "--format=%H%x1f%an%x1f%ae%x1f%at%x1f%s%x1e", *only], check=False)
         commits = []
         for rec in out.split("\x1e"):
             rec = rec.strip()
@@ -392,6 +427,17 @@ class GitService:
             h, an, ae, at, s = (rec.split("\x1f") + [""] * 5)[:5]
             commits.append({"sha": h, "author": an, "email": ae, "time": int(at or 0), "subject": s})
         return commits
+
+    def commit_diff(self, project_id: str, sha: str) -> dict[str, Any]:
+        """What one commit changed, compared with the one before it."""
+        if not re.fullmatch(r"[0-9a-f]{7,64}", sha):
+            raise GitError("invalid commit id")
+        root = self._repo(project_id)
+        head = self._git(root, ["show", "--no-show-signature", "--no-patch", "--format=%H%x1f%an%x1f%at%x1f%B", f"{sha}^{{commit}}"])
+        full, author, at, message = (head.split("\x1f", 3) + [""] * 4)[:4]
+        # -m --first-parent: a merge is shown as what it brought into the branch, not as nothing
+        out = self._git(root, ["show", "--no-show-signature", "--format=", "-m", "--first-parent", "--no-ext-diff", "--no-textconv", "--no-color", full])
+        return {"sha": full, "author": author, "time": int(at or 0), "message": message.strip(), "diff": out, "shortened": len(out) >= 2_000_000}
 
     def branches(self, project_id: str) -> list[dict[str, Any]]:
         root = self._repo(project_id)
@@ -425,6 +471,7 @@ class GitService:
         return name
 
     def create_branch(self, project_id: str, name: str, checkout: bool = True) -> dict[str, Any]:
+        self._writable(project_id)
         root = self._repo(project_id)
         name = self._valid_branch(name)
         if checkout:
@@ -434,6 +481,7 @@ class GitService:
         return self.status(project_id)
 
     def checkout(self, project_id: str, name: str) -> dict[str, Any]:
+        self._writable(project_id)
         root = self._repo(project_id)
         name = self._valid_branch(name)
         st = self.status(project_id)
@@ -442,22 +490,40 @@ class GitService:
         self._git(root, ["switch", "--no-guess", name])
         return self.status(project_id)
 
+    def _there_or_known(self, root: str, path: str) -> bool:
+        """The old name of a renamed file can be out of both the folder and the index; naming it to ``git add`` would be an error."""
+        return os.path.lexists(os.path.join(root, path)) or bool(self._git(root, ["--literal-pathspecs", "ls-files", "-z", "--", path], check=False))
+
     def commit(self, project_id: str, message: str, *, paths: list[str] | None = None, author_name: str = "",
                author_email: str = "") -> dict[str, Any]:
+        self._writable(project_id)
         root = self._repo(project_id)
         if not message.strip() or len(message) > 10000:
             raise GitError("commit message required (max 10000 chars)")
-        from ..workspace.safefs import normalize_rel
+        from ..workspace.safefs import PathError, normalize_rel
 
-        if paths:
-            self._git(root, ["add", "--", *[normalize_rel(p) for p in paths]])
+        only: list[str] = []
+        if paths is not None:
+            if not paths:
+                raise GitError("choose the files that belong to the commit")
+            try:
+                named = [normalize_rel(p, exact=True) for p in paths]
+            except PathError as exc:
+                raise GitError(str(exc)) from exc
+            changed = self.status(project_id)["files"]
+            own = {f["path"] for f in changed}  # a new file with the old name of a renamed one is a change of its own, and may not have been chosen
+            named += [f["from"] for f in changed if f.get("from") and f["path"] in named and f["from"] not in own]
+            # Names are names here and no patterns: "[ab].py" is one file. And what an earlier attempt has left staged does not come along.
+            self._git(root, ["--literal-pathspecs", "add", "--", *[p for p in named if self._there_or_known(root, p)]])
+            if not os.path.exists(os.path.join(root, ".git", "MERGE_HEAD")):  # a merge can only be committed as a whole
+                only = ["--", *named]
         else:
             self._git(root, ["add", "-A"])
         name = author_name or "airag user"
         email = author_email or "airag@localhost.invalid"
         env = {"GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": email, "GIT_COMMITTER_NAME": name,
                "GIT_COMMITTER_EMAIL": email}
-        self._git(root, ["commit", "-q", "--no-verify", "-m", message], extra_env=env)
+        self._git(root, [*(["--literal-pathspecs"] if only else []), "commit", "-q", "--no-verify", "-m", message, *only], extra_env=env)
         return {"commit": self.log(project_id, 1)[0], "status": self.status(project_id)}
 
     def push(self, project_id: str, branch: str, *, confirm: bool, remote: str = "origin") -> dict[str, Any]:

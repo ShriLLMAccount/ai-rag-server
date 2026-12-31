@@ -1,6 +1,9 @@
 # Provider compatibility
 
-> **RC8:** the present state, with what was tried for real, is in [rc8/PROVIDER_COMPATIBILITY.md](rc8/PROVIDER_COMPATIBILITY.md), and the way from an empty
+> **RC9:** Groq and Cloudflare, the decision about costs that every cloud provider needs, and the order of providers for a failure are in [rc9/PROVIDER_COMPATIBILITY.md](rc9/PROVIDER_COMPATIBILITY.md),
+> [rc9/COST_CONTROLS.md](rc9/COST_CONTROLS.md) and [rc9/PROVIDER_ROUTING.md](rc9/PROVIDER_ROUTING.md).
+>
+> **RC8:** the other providers, with what was tried for real, is in [rc8/PROVIDER_COMPATIBILITY.md](rc8/PROVIDER_COMPATIBILITY.md), and the way from an empty
 > installation to the first answer in [rc8/PROVIDER_SETUP_GUIDE.md](rc8/PROVIDER_SETUP_GUIDE.md). This page keeps the general rules.
 
 **Nothing on this page has been verified against a live external service or on a GPU or TPU.** What Google, OpenRouter, Kaggle, Colab and
@@ -44,6 +47,8 @@ bounded retries only before any output, and image parts only for providers decla
 | `vllm` | `http://127.0.0.1:8000/v1` | OpenAI-compatible server. | Live-unverified |
 | `openrouter` | `https://openrouter.ai/api/v1` | Cloud. Optional attribution headers via `extra_headers` (non-secret). Free-model availability and rate limits change; check before relying on them. Data policy differs per upstream model; approve only `public` unless you have checked. | Live-unverified |
 | `gemini` | `https://generativelanguage.googleapis.com/v1beta/openai` | Cloud, Google AI Studio key. The compatibility layer does not cover every Gemini feature. Free-tier terms may allow use of submitted data for product improvement; check the current terms and approve only `public` unless you have a plan whose terms you have checked. | Live-unverified |
+| `groq` | `https://api.groq.com/openai/v1` | Cloud. RC9; written after its documentation. No schema is sent, because Groq cannot stream such answers. Limits per model come with every answer and are shown. | Live-unverified |
+| `cloudflare` | `https://api.cloudflare.com/client/v4/accounts/ACCOUNT_ID/ai/v1` | Cloud, Workers AI. RC9; the address holds the number of your account. | Live-unverified |
 | `openai` | `https://api.openai.com/v1` | Cloud. Not used by the project (no paid resources). | Live-unverified |
 
 Cloud providers must use HTTPS. API keys are given as `env:NAME` or `file:/path` references. All example

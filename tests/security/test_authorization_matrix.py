@@ -24,6 +24,7 @@ BODIES: dict[tuple[str, str], dict] = {
     ("PATCH", "/api/conversations/{conversation_id}"): {"title": "pwned"},
     ("POST", "/api/conversations/{conversation_id}/messages"): {"content": "hi", "stream": False},
     ("POST", "/api/conversations/{conversation_id}/regenerate"): {"stream": False},
+    ("PUT", "/api/conversations/{conversation_id}/summary"): {"text": "x"},
     ("POST", "/api/projects/{project_id}/search"): {"query": "falcon"},
     ("PUT", "/api/projects/{project_id}/files/content"): {"path": "a.txt", "content": "pwned"},
     ("POST", "/api/projects/{project_id}/files/mkdir"): {"path": "pwned"},
@@ -31,15 +32,24 @@ BODIES: dict[tuple[str, str], dict] = {
     ("POST", "/api/projects/{project_id}/files/rename"): {"src": "a.txt", "dst": "b.txt"},
     ("POST", "/api/projects/{project_id}/patches"): {"edits": {"a.txt": "pwned"}},
     ("POST", "/api/projects/{project_id}/patches/{patch_id}/decision"): {"approve": True},
+    ("POST", "/api/projects/{project_id}/patches/{patch_id}/split"): {"paths": ["a.py"]},
+    ("POST", "/api/projects/{project_id}/documents/replace"): {"old": "a", "new": "b"},
     ("POST", "/api/projects/{project_id}/executions"): {"argv": ["true"]},
     ("POST", "/api/projects/{project_id}/executions/{exec_id}/decision"): {"approve": True},
     ("POST", "/api/projects/{project_id}/git/branches"): {"name": "pwned"},
     ("POST", "/api/projects/{project_id}/git/clone"): {"url": "https://example.invalid/r.git"},
     ("POST", "/api/projects/{project_id}/git/checkout"): {"name": "main"},
+    ("POST", "/api/conversations/{conversation_id}/withdraw"): {"request_id": "x"},
     ("POST", "/api/projects/{project_id}/git/commit"): {"message": "pwned"},
     ("POST", "/api/projects/{project_id}/git/push"): {"branch": "main", "confirm": True},
     ("POST", "/api/workflow-runs/{run_id}/resume"): {},
+    ("PUT", "/api/workflow-runs/{run_id}/findings/{finding_id}"): {"status": "rejected"},
+    ("PUT", "/api/workflows/{workflow_id}"): {"name": "pwned", "definition": {"stages": [{"type": "independent", "reviewers": [
+        {"key": "a", "role": "code_reviewer", "provider_id": "simulated"}]}]}},
     ("PUT", "/api/tasks/{task_id}"): {"objective": "pwned"},
+    ("POST", "/api/projects/{project_id}/specifications"): {"text": "# A\n\n## Phase 1\n\n## Phase 2\n"},
+    ("POST", "/api/projects/{project_id}/specifications/preview"): {"text": "# A"},
+    ("PATCH", "/api/specifications/{spec_id}/milestones/{part_id}"): {"status": "done", "title": "pwned"},
     ("POST", "/api/projects/{project_id}/agent/runs"): {"request": "pwned", "roles": {"default": {"provider_id": "simulated"}}},
     ("POST", "/api/agent/runs/{run_id}/decision"): {"approval_id": "aa_x", "digest": "x", "decision": "approve"},
     ("POST", "/api/agent/runs/{run_id}/requirements"): {"text": "pwned"},
@@ -47,7 +57,15 @@ BODIES: dict[tuple[str, str], dict] = {
     ("POST", "/api/agent/runs/{run_id}/requirements/{key}/test"): {"path": "a.txt", "name": "pwned"},
     ("POST", "/api/projects/{project_id}/memory"): {"kind": "decision", "text": "pwned"},
     ("PATCH", "/api/projects/{project_id}/memory/{entry_id}"): {"text": "pwned"},
+    ("POST", "/api/evaluations/{evaluation_id}/code"): {"digest": "x"},
+    ("POST", "/api/evaluations/{evaluation_id}/answers"): None,
+    ("PATCH", "/api/evaluations/{evaluation_id}/items/{item_id}"): {"outcome": "right"},
     ("PUT", "/api/providers/{provider_id}"): {"kind": "simulated", "enabled": True},
+    ("PUT", "/api/research/services/{service_id}"): {"kind": "mediawiki", "display_name": "pwned", "base_url": "https://wiki.example.invalid/w/api.php"},
+    ("POST", "/api/conversations/{conversation_id}/research/preview"): {"service_id": "wiki", "query": "falcon"},
+    ("POST", "/api/conversations/{conversation_id}/research/search"): {"service_id": "wiki", "query": "falcon", "token": "0" * 64},
+    ("POST", "/api/conversations/{conversation_id}/research/suggest"): {"question": "what is a falcon?"},
+    ("POST", "/api/conversations/{conversation_id}/research/excerpts"): {"title": "pwned", "url": "https://example.invalid/", "text": "pwned"},
     ("POST", "/worker-api/v1/jobs/{job_id}/events"): {"lease_id": "l_12345678", "seq": 0, "chunks": ["x"]},
     ("POST", "/worker-api/v1/jobs/{job_id}/complete"): {"lease_id": "l_12345678", "seq": 0},
     ("POST", "/worker-api/v1/jobs/{job_id}/fail"): {"lease_id": "l_12345678"},
@@ -60,7 +78,7 @@ QUERY: dict[tuple[str, str], dict] = {
     ("GET", "/api/projects/{project_id}/find"): {"q": "original"},
     ("GET", "/api/agent/runs/{run_id}/proposed-file"): {"path": "a.txt"},
 }
-ADMIN_ONLY = re.compile(r"^/api/(providers|workers|admin)/")
+ADMIN_ONLY = re.compile(r"^/api/(providers|workers|admin|evaluations|research)/")
 WORKER_API = re.compile(r"^/worker-api/")
 # Multipart endpoints: send a small valid file.
 MULTIPART = {
@@ -88,8 +106,9 @@ def world(app_ctx):
     task = client_a.post("/api/tasks", json={"objective": "ship it", "project_id": pid}).json()
     ids = {
         "project_id": pid, "conversation_id": conv["id"], "message_id": msg["message_id"], "file_id": f["id"],
+        "document_id": ctx.db.scalar("SELECT id FROM documents WHERE project_id = ? LIMIT 1", (pid,)),
         "patch_id": patch["id"], "exec_id": "x_does_not_matter", "run_id": run["id"], "task_id": task["id"],
-        "provider_id": "simulated", "enrollment_id": "we_x", "worker_id": "w_x", "job_id": "j_x",
+        "provider_id": "simulated", "enrollment_id": "we_x", "worker_id": "w_x", "job_id": "j_x", "sha": "0" * 40,
     }
     agent = client_a.post(f"/api/projects/{pid}/agent/runs",
                           json={"request": "change a.txt", "roles": {"default": {"provider_id": "simulated"}}}).json()
@@ -99,6 +118,16 @@ def world(app_ctx):
     from airag.ops.backup import run_backup
 
     ids["name"] = Path(run_backup(ctx.settings)["path"]).name  # a backup that exists: the answer must not depend on that
+    own = client_a.post("/api/workflows", json={"name": "mine", "definition": builtin["definition"]}).json()
+    ids["workflow_id"], ids["finding_id"] = own["id"], "rf_x"
+    spec = client_a.post(f"/api/projects/{pid}/specifications", json={"text": "# Plan\n\n## Phase 1\n\n- `a()` returns `1`.\n\n## Phase 2\n\n- `b()` returns `2`.\n"}).json()
+    ids["spec_id"], ids["part_id"] = spec["id"], spec["parts"][0]["id"]
+    body = {"dataset": "basics-development", "provider_id": "simulated"}
+    token = client_a.post("/api/evaluations/preview", json=body).json()["token"]
+    ids["evaluation_id"], ids["item_id"] = client_a.post("/api/evaluations", json={**body, "token": token}).json()["id"], "1"
+    ids["service_id"] = "wiki"
+    assert client_a.put("/api/research/services/wiki", json={"kind": "mediawiki", "display_name": "Wiki", "base_url": "https://wiki.example.invalid/w/api.php"}).status_code == 200
+    ids["excerpt_id"] = client_a.post(f"/api/conversations/{conv['id']}/research/excerpts", json={"title": "Falcons", "url": "https://example.invalid/f", "text": "own notes"}).json()[0]["id"]
     ctx.auth.create_user("bob", TEST_PASSWORD, is_admin=False)
     return client_a, ctx, ids
 
@@ -165,10 +194,16 @@ def test_other_users_cannot_reach_any_identified_resource(world) -> None:
     assert ctx.db.one("SELECT status FROM workflow_runs WHERE id=?", (ids["run_id"],))["status"] == status_before["run"]
     assert ctx.db.one("SELECT objective FROM task_records WHERE id=?", (ids["task_id"],))["objective"] == "ship it"
     assert ctx.providers.get_config("simulated") is not None
+    assert "mine" in [w["name"] for w in client_a.get("/api/workflows").json()]
     agent = ctx.db.one("SELECT state, rev FROM agent_runs WHERE id=?", (ids["agent_run_id"],))
     assert (agent["state"], agent["rev"]) == ("CREATED", 0)
     assert ctx.db.scalar("SELECT COUNT(*) FROM agent_runs") == 1
     assert [r["text"] for r in ctx.db.query("SELECT text FROM project_memory")] == ["use sqlite"]
+    assert [(p["status"], p["title"]) for p in client_a.get(f"/api/specifications/{ids['spec_id']}").json()["parts"]] == [("open", "Phase 1"), ("open", "Phase 2")]
+    assert [(x["id"], x["text"]) for x in client_a.get(f"/api/conversations/{ids['conversation_id']}/research").json()["excerpts"]] == [(ids["excerpt_id"], "own notes")]
+    assert ctx.research.service("wiki")["display_name"] == "Wiki" and ctx.db.scalar("SELECT COUNT(*) FROM research_queries") == 0
+    ev = client_a.get(f"/api/evaluations/{ids['evaluation_id']}").json()
+    assert ev["status"] in ("queued", "running", "completed") and not any(i["human_outcome"] for i in ev["items"])
 
 
 def test_body_references_to_other_users_objects_are_refused(world) -> None:
@@ -182,8 +217,12 @@ def test_body_references_to_other_users_objects_are_refused(world) -> None:
                       data={"project_id": ids["project_id"], "kind": "document"}),
         client_b.post(f"/api/conversations/{own['id']}/messages",
                       json={"content": "x", "stream": False, "attachment_ids": [ids["file_id"]]}),
+        client_b.post(f"/api/conversations/{own['id']}/messages", json={"content": "x", "stream": False, "web": [ids["excerpt_id"]]}),
         client_b.post("/api/workflow-runs", json={"workflow_id": "wf_any", "project_id": ids["project_id"]}),
         client_b.post("/api/tasks", json={"objective": "x", "project_id": ids["project_id"]}),
+        client_b.post(f"/api/projects/{bob_pid}/agent/runs", json={"request": "x", "part_id": ids["part_id"], "roles": {"default": {"provider_id": "simulated"}}}),
+        client_b.get("/api/activity", params={"project_id": ids["project_id"]}),
+        client_b.get("/api/specifications", params={"project_id": ids["project_id"]}),
         client_b.post(f"/api/projects/{bob_pid}/patches/from-message/{ids['message_id']}"),
     ]
     for r in checks:

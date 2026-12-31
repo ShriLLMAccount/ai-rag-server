@@ -14,6 +14,7 @@ import abc
 import asyncio
 import contextlib
 import enum
+import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -74,6 +75,13 @@ class ProviderError(Exception):
         return d
 
 
+class CostLimit(ProviderError):
+    """The limit that the user set for this piece of work would be exceeded. Says nothing about the provider, and nothing was sent."""
+
+    def __init__(self, message: str, *, provider_id: str = "") -> None:
+        super().__init__(ErrorCode.POLICY, message, provider_id=provider_id, retryable=False)
+
+
 class Withdrawn(ProviderError):
     """The provider was chosen, but may no longer get this text. Says nothing about the provider."""
 
@@ -96,11 +104,27 @@ def last_check(check: Callable[[], None]) -> Iterator[None]:
 def may_repeat(exc: ProviderError, locality: str) -> bool:
     """Whether the application may send a failed request again without asking.
 
-    A cloud provider that may have processed the request may have charged for it as well: repeating it could cost twice, so
-    that is for the user to decide. A server on this computer costs nothing, and all that a request produces is text."""
+    A cloud provider that may have processed the request may have charged for it as well: repeating it could cost twice, so that is for the user to
+    decide. The same goes for a worker, whose time is limited. A server on a computer of the user costs nothing, and all that a request produces is text."""
     if not exc.retryable or locality == "local":
         return exc.retryable
-    return not exc.started_output and not (exc.maybe_processed and locality == "cloud")
+    return not exc.started_output and not (exc.maybe_processed and locality in ("cloud", "worker_pool"))
+
+
+_VARIANT = re.compile(r"-(?:instruct|chat|it|gguf|awq|gptq|fp16|bf16|(?:ud-)?i?q[0-9][a-z0-9]*(?:-[a-z0-9]{1,2}){0,2}|latest|free)$")
+
+
+def same_model(asked: str, ran: str) -> bool:
+    """Whether two names plausibly mean the same model. One may lack the organisation, the size of the numbers or the word "instruct"."""
+    def bare(name: str) -> str:
+        n = re.sub(r"\.gguf$", "", name.lower()).rsplit("/", 1)[-1]
+        n = re.sub(r"[^a-z0-9.]+", "-", n).strip("-")
+        while (m := _VARIANT.search(n)) is not None:
+            n = n[:m.start()]
+        return n
+
+    a, b = bare(asked), bare(ran)
+    return bool(a and b) and (a.replace("-", "") == b.replace("-", "") or a.startswith(b + "-") or b.startswith(a + "-"))
 
 
 NOT_REPEATED = "the provider may already have processed the request, so it was not repeated automatically"
@@ -186,6 +210,7 @@ class ModelInfo:
     source: str = "config"  # config | discovered | worker
     max_output_tokens: int | None = None
     free: bool | None = None  # None = unknown; set only from provider-reported pricing (e.g. OpenRouter)
+    price: Any = None         # ``costs.Price`` from the same list, if it can be read
 
     def to_dict(self) -> dict[str, Any]:
         d = {"id": self.id, "context_length": self.context_length, "capabilities": self.capabilities,
@@ -249,6 +274,10 @@ class ChatRequest:
     # The messages describe functions in words. Some servers still take a call out of the model's text and deliver it separately;
     # the adapter then returns it as text in the same way, otherwise the answer would be empty.
     described_tools: bool = False
+    purpose: str = "chat"  # chat | review | agent | test | evaluation: for the record of what it cost
+    ref: str = ""          # what the request belongs to, for example ``review:run_…``: its costs are added up for that
+    max_cost_usd: float | None = None  # the most that all requests with this ``ref`` may cost together
+    ticket: Any = None     # that record (``costs.Ticket``); set by the adapter
 
 
 @dataclass
@@ -393,8 +422,11 @@ class Provider(abc.ABC):
         # limit (it may refuse it with a ``ProviderError``), and when a provider that may only be used for free reports a cost.
         self.on_request: Callable[[], None] | None = None
         self.on_charge: Callable[[str], None] | None = None
+        self.on_limits: Callable[[Any], None] | None = None  # the headers of every answer: some providers say there what is left
         self.is_stopped: Callable[[], str] | None = None  # why nothing more is sent, after such a cost
         self._charged = ""
+        self.on_connect: Callable[..., Awaitable[None]] | None = None  # called before every request, also one that costs nothing: may it leave at all?
+        self.ledger: Any = None  # ``costs.CostLedger``: the record of what may cost money
 
     @property
     def charged(self) -> str:
@@ -428,6 +460,8 @@ class Provider(abc.ABC):
             if k in c:
                 setattr(caps, k, c[k])
                 caps.sources[k] = "configured"
+        if "max_context" not in c and (n := self.cfg.config.get("max_context")):  # the same setting, without the group
+            caps.max_context, caps.sources["max_context"] = int(n), "configured"
         return caps
 
     def model_vision(self, model: str) -> bool:
@@ -451,6 +485,15 @@ class Provider(abc.ABC):
         configured = self.cfg.model_settings(model).get("context_length")
         return int(configured or (discovered(model) if callable(discovered) else 0) or self.capabilities().max_context
                    or 8192)
+
+    def window_source(self, model: str) -> str:
+        """Who says so: ``you``, the ``provider``, or nobody (``assumed``)."""
+        if self.cfg.model_settings(model).get("context_length"):
+            return "you"
+        discovered = getattr(self, "context_length_for", None)
+        if discovered(model) if callable(discovered) else False:
+            return "provider"
+        return "you" if self.capabilities().sources.get("max_context") == "configured" else "assumed"
 
     def configured_models(self) -> list[ModelInfo]:
         return [
@@ -486,17 +529,6 @@ class Provider(abc.ABC):
     async def retire(self) -> None:
         """New settings have taken the place of this instance. Answers that are arriving may be finished."""
         await self.aclose()
-
-
-def reported_cost(usage: Any) -> float:
-    """What the provider says that the request cost (OpenRouter does), else 0."""
-    v = usage.get("cost") if isinstance(usage, dict) else None
-    if isinstance(v, str):
-        try:
-            v = float(v)
-        except ValueError:
-            return 0.0
-    return float(v) if isinstance(v, int | float) and not isinstance(v, bool) and 0 < v < float("inf") else 0.0
 
 
 USAGE_KEYS = ("prompt_tokens", "completion_tokens", "total_tokens")

@@ -1,5 +1,7 @@
 # Web research: a design, not a feature
 
+**In RC8 nothing of this was implemented.** RC9 has built the smallest first step below: [../rc9/WEB_RESEARCH.md](../rc9/WEB_RESEARCH.md). What follows is the design as it was.
+
 **Nothing of this is implemented, and nothing was tried.** It is written down so that a later version can decide. Until then, AIRAG never opens a web page
 by itself.
 

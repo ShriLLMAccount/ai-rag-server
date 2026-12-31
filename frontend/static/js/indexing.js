@@ -1,7 +1,7 @@
 // The index of a project: what is found how, bringing it up to date, and the question before text goes to an embedding model elsewhere.
 import { del, get, post } from "./api.js";
 import { state } from "./app.js";
-import { badge, confirmDialog, errorToast, h, modal, statusBadge, toast } from "./ui.js";
+import { badge, confirmDialog, copyText, errorToast, h, modal, statusBadge, toast } from "./ui.js";
 
 const PLACE = { local: "on this computer", private_remote: "on another computer of yours", cloud: "outside your network" };
 const num = (n) => Number(n || 0).toLocaleString();
@@ -37,7 +37,8 @@ export async function updateIndex(pid, { force = false, retryRefused = false } =
     if (r.status === "already_running") { busy(); return r; }
     e = r.embedding || {};
   }
-  toast(`Indexed ${first.indexed}, unchanged ${first.unchanged}, skipped ${first.skipped}, errors ${first.errors}`, first.errors ? "warn" : "ok");
+  const n = [["read", first.indexed], ["unchanged", first.unchanged], ["left out", first.skipped], ["with errors", first.errors]].filter(([, x]) => x).map(([w, x]) => `${x} ${w}`);
+  toast(`Index updated: ${n.join(", ") || "there are no files"}.`, first.errors ? "warn" : "ok");
   if (e.error) toast(`Found by keywords, but not all by meaning: ${e.error}`, "warn", 10000);
   return r;
 }
@@ -79,7 +80,7 @@ export async function createSample() {
 }
 
 export async function showSample(p) {
-  const copy = (text) => h("button", { class: "link", onclick: () => navigator.clipboard.writeText(text).then(() => toast("Copied"), errorToast) }, "Copy");
+  const copy = (text) => h("button", { class: "link", onclick: () => copyText(text) }, "Copy");
   await modal("The sample project is ready", h("div", {},
     h("p", {}, "An invented ferry company: documents that contradict each other on purpose, a small program and its tests. Nothing in it is real, and it is marked as public."),
     h("h3", {}, "Ask it"), h("p", { class: "muted small" }, "In Chat, choose the project, start a conversation and set Answers to “Assisted”. The first questions have an answer in the documents; the last ones have none, and a good answer says so."),

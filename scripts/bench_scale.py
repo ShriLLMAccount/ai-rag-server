@@ -180,7 +180,7 @@ def conversations(tree: Path, turns: int) -> dict[str, Any]:
     """Time of a chat turn without the model: search, prompt, check, storage. The provider answers at once with one
     sentence, so this is what the application adds. ``turns``: earlier questions in the conversation."""
     sys.path.insert(0, str(tree / "backend"))
-    sys.path.insert(0, str(ROOT / "tests"))
+    sys.path.insert(0, str(tree / "tests"))  # its own: the one of another version may need what this version does not have
     from concurrent.futures import ThreadPoolExecutor
 
     from fastapi.testclient import TestClient

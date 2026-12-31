@@ -5,6 +5,7 @@ All data is synthetic. Every test gets an isolated temporary data directory.
 
 from __future__ import annotations
 
+import importlib.util
 import os
 import shutil
 import subprocess
@@ -21,11 +22,28 @@ sys.path.insert(0, str(ROOT / "backend"))
 sys.path.insert(0, str(ROOT / "workers" / "common"))
 sys.path.insert(0, str(ROOT / "tests"))
 
+GUARD = ROOT / "tests" / "netguard"
+os.environ["PYTHONPATH"] = os.pathsep.join([str(GUARD), *filter(None, [os.environ.get("PYTHONPATH", "")])])  # for programs that tests start
+_spec = importlib.util.spec_from_file_location("airag_netguard", GUARD / "sitecustomize.py")
+assert _spec is not None and _spec.loader is not None
+netguard = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(netguard)  # installs it, also in this process
+
 from airag.api.app import create_app  # noqa: E402
 from airag.config import Settings, load_settings  # noqa: E402
 from airag.core.context import AppContext, build_context  # noqa: E402
 
 TEST_PASSWORD = "correct-horse-battery-staple"  # synthetic test credential
+
+
+@pytest.fixture(autouse=True)
+def _no_outside_service(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> Iterator[None]:
+    """A test that tries to reach a real service fails, also if it expects an error, and also if a program that it started tries."""
+    log = tmp_path_factory.mktemp("netguard") / "attempts"
+    monkeypatch.setenv("AIRAG_TEST_NETGUARD_LOG", str(log))
+    yield
+    if log.exists() and request.node.get_closest_marker("tries_outside") is None:
+        pytest.fail("this test tried to reach a real service:\n" + log.read_text(encoding="utf-8"))
 
 
 def make_settings(tmp_path: Path, **overrides: Any) -> Settings:

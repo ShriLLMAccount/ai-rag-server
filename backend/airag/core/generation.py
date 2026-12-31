@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -61,6 +61,8 @@ class Generation:
 class GenerationRegistry:
     def __init__(self) -> None:
         self._gens: dict[str, Generation] = {}
+        self._searching: list[tuple[str, str, str]] = []  # user, conversation and name of the requests that are not stored yet
+        self._asked: dict[tuple[str, str], str] = {}  # user and the name that the page gave its request: the message, or "" if it was stopped before there was one
 
     def create(self, message_id: str, owner_id: str) -> Generation:
         g = Generation(message_id=message_id, owner_id=owner_id)
@@ -69,6 +71,39 @@ class GenerationRegistry:
 
     def get(self, message_id: str) -> Generation | None:
         return self._gens.get(message_id)
+
+    def begun(self, owner_id: str, request_id: str, message_id: str) -> None:
+        if request_id:
+            self._note(owner_id, request_id, message_id)
+
+    @contextlib.contextmanager
+    def searching(self, owner_id: str, conversation_id: str, request_id: str) -> Iterator[None]:
+        """While the passages for a question are looked for, only this knows of it: the message is stored afterwards."""
+        entry = (owner_id, conversation_id, request_id)
+        self._searching.append(entry)
+        try:
+            yield
+        finally:
+            self._searching.remove(entry)
+
+    def asked(self, owner_id: str, conversation_id: str) -> list[str]:
+        """The questions of a conversation that will be stored in a moment, by the names that the page gave them."""
+        return [r for u, c, r in self._searching if r and (u, c) == (owner_id, conversation_id) and not self.withdrawn(u, r)]
+
+    def withdrawn(self, owner_id: str, request_id: str) -> bool:
+        return bool(request_id) and self._asked.get((owner_id, request_id)) == ""
+
+    def withdraw(self, owner_id: str, request_id: str) -> bool:
+        """Stop a question whose answer has no name yet: the search in the documents comes first, and can take a while."""
+        if message_id := self._asked.get((owner_id, request_id)):
+            return self.cancel(message_id)
+        self._note(owner_id, request_id, "")
+        return True
+
+    def _note(self, owner_id: str, request_id: str, message_id: str) -> None:
+        self._asked[(owner_id, request_id)] = message_id
+        while len(self._asked) > 2000:
+            self._asked.pop(next(iter(self._asked)))
 
     def active(self) -> list[Generation]:
         return [g for g in self._gens.values() if not g.done]

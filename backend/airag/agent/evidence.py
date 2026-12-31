@@ -539,7 +539,28 @@ def _new_words(changes: list[dict[str, Any]], name: str) -> list[str]:
     return [c["path"] for c in changes if len(rx.findall(c["new"] or "")) > len(rx.findall(c["old"] or ""))]
 
 
+_VERBS = "add|change|modify|edit|touch|use|import|call|remove|delete|rename|send|write|store|log|print|open|create|introduce|break|disable|skip"
+_NEXT_CLAUSE = re.compile(
+    r";\s*|[.!]\s+(?=[A-Z`])|,?\s+(?:and|but|nor)\s+(?=(?:do not|don['’]t|never|no|must|should|may|keep|leave|avoid|only|every|each|all|any|the|it|they|use|without|" + _VERBS + r")\b)"
+    r"|,\s+(?=(?:do not|don['’]t|never|no|must|should|keep|leave|avoid|every|each|all|use|without)\b)|,?\s+or\s+(?=(?:" + _VERBS + r")\b)", re.I)
+
+
 def _restriction(text: str, changes: list[dict[str, Any]], known: set[str], from_task: set[str]) -> tuple[str, str]:
+    """A sentence can hold several restrictions. All of it counts as looked up only if that is true of every part."""
+    outcome, detail = _one_restriction(text, changes, known, from_task)
+    parts = [p.strip() for p in _NEXT_CLAUSE.split(text) if p.strip(" .,;")]
+    if outcome != "passed" or len(parts) < 2 or not re.search(r"\b(?:not|never|no|avoid|without|only|don['’]t)\s+\S+\s+\S", parts[0].lower() + " "):
+        return outcome, detail
+    for p in parts:
+        one, why = _one_restriction(p, changes, known, from_task)
+        if one == "failed" and re.match(r"(?:please )?(?:do not|don['’]t|never|no|avoid)\b", p.lower()):
+            return "failed", why
+        if one != "passed":
+            return "supports", f"{detail}. Not looked up: {p[:200]}"
+    return outcome, detail
+
+
+def _one_restriction(text: str, changes: list[dict[str, Any]], known: set[str], from_task: set[str]) -> tuple[str, str]:
     """Everything that a restriction names has to hold. What is not understood completely is only a hint: a person has to look."""
     low, found = text.lower(), []
     changed = [c["path"] for c in changes]

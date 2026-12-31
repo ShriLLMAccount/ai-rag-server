@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import shlex
 import shutil
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
@@ -14,8 +16,11 @@ from pydantic import BaseModel, Field
 
 from .. import privacy, sample
 from ..auth.service import User
+from ..core import start
 from ..core.audit import audit
+from ..core.basis import in_words as basis_in_words
 from ..core.chat import ChatError, SendOptions
+from ..core.conversations import ConversationError, conversation_out
 from ..core.files import FileStore, UploadError
 from ..db import dumps, loads, new_id, now
 from ..grounding.modes import MODES, STRICT
@@ -56,19 +61,42 @@ def _check_grounding(value: Any) -> str:
 
 
 _ALLOWED_PROJECT_SETTINGS = {"index_excludes", "default_provider", "default_model", "fallbacks", "test_command",
-                             "default_grounding"}
+                             "default_grounding", "read_only", "for_code"}
+
+
+def _texts(what: str, value: Any, most: int, longest: int) -> list[str]:
+    if not isinstance(value, list | tuple) or not all(isinstance(x, str) for x in value):
+        raise HTTPException(status_code=400, detail=f"{what} must be a list of texts")
+    return [x[:longest] for x in value[:most]]
+
+
+def _names(value: Any) -> list[str]:
+    return [str(x)[:64] for x in value[:8]] if isinstance(value, list) else []
 
 
 def _clean_project_settings(s: dict[str, Any]) -> dict[str, Any]:
     out = {k: v for k, v in s.items() if k in _ALLOWED_PROJECT_SETTINGS}
     if "index_excludes" in out:
-        out["index_excludes"] = [str(x)[:200] for x in list(out["index_excludes"])[:100]]
+        out["index_excludes"] = _texts("index_excludes", out["index_excludes"], 100, 200)
     if out.get("default_grounding") is not None:
         out["default_grounding"] = _check_grounding(out["default_grounding"])
+    for k, longest in (("default_provider", 64), ("default_model", 200)):
+        if k in out:
+            out[k] = str(out[k] or "")[:longest]
     if "fallbacks" in out:
-        out["fallbacks"] = [str(x)[:64] for x in list(out["fallbacks"])[:8]]
+        out["fallbacks"] = _names(out["fallbacks"])
+    if "for_code" in out:  # work on code can begin with another provider than conversations do
+        c = out["for_code"] if isinstance(out["for_code"], dict) else {}
+        out["for_code"] = {"provider_id": str(c["provider_id"])[:64], "model": str(c.get("model") or "")[:200],
+                           "fallbacks": _names(c.get("fallbacks"))} if c.get("provider_id") else None
+    if "read_only" in out:
+        out["read_only"] = bool(out["read_only"])
     if "test_command" in out:
-        out["test_command"] = [str(x)[:500] for x in list(out["test_command"])[:64]]
+        c = out["test_command"] or []
+        try:
+            out["test_command"] = _texts("the test command", shlex.split(c) if isinstance(c, str) else c, 64, 500)
+        except ValueError as exc:  # a quotation mark that is not closed
+            raise HTTPException(status_code=400, detail=f"the test command cannot be read: {exc}") from exc
     return out
 
 
@@ -112,6 +140,12 @@ def create_sample_project(request: Request, user: User = Depends(current_user)) 
     p["settings"] = {**p["settings"], "sample": True}  # so that its questions can be shown again
     ctx.db.execute("UPDATE projects SET settings_json = ? WHERE id = ?", (dumps(p["settings"]), p["id"]))
     return {**p, **sample_project(user)}
+
+
+@router.get("/start")
+def first_steps(request: Request, user: User = Depends(current_user)) -> dict:
+    """What this user has already tried, for the page "First steps"."""
+    return start.state(get_ctx(request), user)
 
 
 @router.get("/projects/sample")
@@ -162,6 +196,7 @@ def delete_project(project_id: str, request: Request, user: User = Depends(curre
     owned_project(ctx, user.id, project_id)
     files = ctx.db.query("SELECT storage_name FROM files WHERE project_id = ?", (project_id,))
     patches = ctx.db.query("SELECT id FROM patches WHERE project_id = ?", (project_id,))
+    _end_answers(ctx, "conversation_id IN (SELECT id FROM conversations WHERE project_id = ?)", project_id)
     ctx.agent.remove_project_runs(project_id)
     ctx.db.execute("DELETE FROM projects WHERE id = ?", (project_id,))
     for f in files:
@@ -188,9 +223,12 @@ class ConversationBody(BaseModel):
     provider_id: str | None = None
     model: str | None = Field(default=None, max_length=200)
     settings: dict[str, Any] = Field(default_factory=dict)
+    choose_provider: bool = False  # without provider_id: begin with the project's, or the one used last
 
 
 class ConversationPatch(BaseModel):
+    pinned: bool | None = None
+    project_id: str | None = None  # null, if it is sent: no project
     title: str | None = Field(default=None, max_length=200)
     classification: str | None = None
     system_prompt: str | None = Field(default=None, max_length=20000)
@@ -207,39 +245,31 @@ def _clean_conv_settings(s: dict[str, Any], mode: str) -> dict[str, Any]:
             raise HTTPException(status_code=400, detail="strict grounding is not available in code conversations:"
                                                         " proposed changes are new text, not statements about sources")
     if "fallbacks" in s:
-        out["fallbacks"] = [str(x)[:64] for x in list(s["fallbacks"])[:8]]
+        out["fallbacks"] = _texts("fallbacks", s["fallbacks"] or [], 8, 64)
     if "params" in s and isinstance(s["params"], dict):
         out["params"] = {k: s["params"][k] for k in ("max_tokens", "temperature", "top_p", "seed")
                          if k in s["params"]}
     if "use_retrieval" in s:
         out["use_retrieval"] = bool(s["use_retrieval"])
-    if "local_only" in s:
-        out["local_only"] = bool(s["local_only"])
+    for k in ("local_only", "use_memory", "web_research"):
+        if k in s:
+            out[k] = bool(s[k])
     return out
 
 
-def _conv_out(r: Any) -> dict[str, Any]:
-    d = dict(r)
-    d["settings"] = loads(d.pop("settings_json"), {})
-    return d
+_conv_out = conversation_out
+
+
+def _refused(exc: ChatError | ConversationError) -> HTTPException:
+    details = getattr(exc, "details", None)
+    return HTTPException(status_code=exc.status, detail={"message": exc.message, **details} if details else exc.message)
 
 
 @router.get("/conversations")
 def list_conversations(request: Request, project_id: str | None = None, mode: str | None = None,
-                       user: User = Depends(current_user)) -> list[dict]:
-    ctx = get_ctx(request)
-    sql = "SELECT * FROM conversations WHERE owner_id = ?"
-    params: list[Any] = [user.id]
-    if project_id:
-        sql += " AND project_id = ?"
-        params.append(project_id)
-    if mode:
-        sql += " AND mode = ?"
-        params.append(mode)
-    else:
-        sql += " AND mode != 'agent'"   # carries the notebook jobs of an agent run, shown there
-    rows = ctx.db.query(sql + " ORDER BY updated_at DESC LIMIT 500", params)
-    return [_conv_out(r) for r in rows]
+                       q: str = Query(default="", max_length=200), user: User = Depends(current_user)) -> list[dict]:
+    """``q``: words that have to occur in the title or in a message."""
+    return get_ctx(request).chat.conversations.list(user.id, project_id=project_id, mode=mode, text=q)
 
 
 @router.post("/conversations")
@@ -251,11 +281,18 @@ def create_conversation(body: ConversationBody, request: Request, user: User = D
         raise HTTPException(status_code=400, detail="unknown provider")
     cid = new_id("c_")
     t = now()
+    cls = _check_classification(body.classification)
+    if body.choose_provider and not body.provider_id:
+        project_cls = ctx.db.scalar("SELECT classification FROM projects WHERE id = ?", (body.project_id,)) if body.project_id else None
+        begins = ctx.chat.beginning(user.id, body.project_id, privacy.most_restrictive([cls, project_cls]), "code" if body.mode == "code" else "chat")
+        body.provider_id, body.model = begins.provider_id, begins.model
+        if begins.fallbacks:  # those that the project names. They stand in the settings of the conversation, where they can be seen and changed
+            body.settings = {"fallbacks": begins.fallbacks, **body.settings}
     ctx.db.execute(
         "INSERT INTO conversations(id, owner_id, project_id, mode, title, classification, system_prompt, provider_id,"
         " model, settings_json, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
         (cid, user.id, body.project_id, body.mode, body.title.strip() or "New conversation",
-         _check_classification(body.classification), body.system_prompt, body.provider_id, body.model,
+         cls, body.system_prompt, body.provider_id, body.model,
          dumps(_clean_conv_settings(body.settings, body.mode)), t, t),
     )
     return _conv_out(ctx.db.one("SELECT * FROM conversations WHERE id = ?", (cid,)))
@@ -268,9 +305,16 @@ def get_conversation(conversation_id: str, request: Request, user: User = Depend
         conv = ctx.chat.get_conversation(user.id, conversation_id)
     except ChatError as exc:
         raise HTTPException(status_code=exc.status, detail=exc.message) from exc
+    conv["searching"] = ctx.generations.asked(user.id, conversation_id)  # before the messages: what is no longer in here has been stored by then, or refused
     conv["messages"] = ctx.chat.history(conversation_id)
+    versions = ctx.chat.conversations.version_counts(conversation_id)
+    for m in conv["messages"]:
+        m["basis"], m["versions"] = ctx.chat.basis(m), versions.get(m["id"], 0)
+    conv["summary"] = ctx.chat.summary(conversation_id)
+    if conv["forked_from"]:
+        conv["forked_from_title"] = ctx.db.scalar("SELECT title FROM conversations WHERE id = ? AND owner_id = ?", (conv["forked_from"], user.id))
     ctx.retrieval.citation_states([c for m in conv["messages"] for c in m.get("citations") or []])
-    conv["grounding"] = ctx.chat.mode_of(conv)
+    conv["grounding"], conv["target"] = ctx.chat.mode_of(conv), ctx.chat.target(conv)
     return conv
 
 
@@ -283,6 +327,15 @@ def update_conversation(conversation_id: str, body: ConversationPatch, request: 
     except ChatError as exc:
         raise HTTPException(status_code=exc.status, detail=exc.message) from exc
     fields: dict[str, Any] = {}
+    if body.pinned is not None:
+        ctx.db.execute("UPDATE conversations SET pinned_at = ? WHERE id = ?", (now() if body.pinned else None, conversation_id))  # no use of it: same place in the list
+    if "project_id" in body.model_fields_set and (body.project_id or None) != conv["project_id"]:
+        project = owned_project(ctx, user.id, body.project_id) if body.project_id else None
+        try:
+            conv |= ctx.chat.conversations.move(conv, project)
+        except ConversationError as exc:
+            raise _refused(exc) from exc
+        audit(ctx.db, user.id, "conversation_moved", "conversation", conversation_id, project=conv["project_id"])
     if body.title is not None:
         fields["title"] = body.title.strip() or "Untitled"
     if body.classification is not None:
@@ -302,16 +355,35 @@ def update_conversation(conversation_id: str, body: ConversationPatch, request: 
         ctx.db.execute(f"UPDATE conversations SET {sets}, updated_at = ? WHERE id = ?",  # noqa: S608 - fixed keys
                        (*fields.values(), now(), conversation_id))
     out = _conv_out(ctx.db.one("SELECT * FROM conversations WHERE id = ?", (conversation_id,)))
-    return {**out, "grounding": ctx.chat.mode_of(out)}
+    return {**out, "grounding": ctx.chat.mode_of(out), "target": ctx.chat.target(out)}
 
 
 @router.delete("/conversations/{conversation_id}")
 def delete_conversation(conversation_id: str, request: Request, user: User = Depends(current_user)) -> dict:
+    """The conversation, what was attached to it, and an answer that is being written: nobody would read it, and it can cost money."""
     ctx = get_ctx(request)
-    cur = ctx.db.execute("DELETE FROM conversations WHERE id = ? AND owner_id = ?", (conversation_id, user.id))
-    if cur.rowcount == 0:
+    if ctx.db.one("SELECT 1 FROM conversations WHERE id = ? AND owner_id = ?", (conversation_id, user.id)) is None:
         raise HTTPException(status_code=404, detail="conversation not found")
-    return {"ok": True}
+    _end_answers(ctx, "conversation_id = ?", conversation_id)
+    store = FileStore(ctx.db, ctx.settings.uploads_dir, 0)
+    with ctx.db.tx():
+        alone, elsewhere = store.of_conversation(conversation_id)
+        for fid, other in elsewhere.items():
+            ctx.db.execute("UPDATE files SET conversation_id = ? WHERE id = ?", (other, fid))
+        ctx.db.execute("DELETE FROM conversations WHERE id = ?", (conversation_id,))
+    for f in alone:
+        store.delete(user.id, f["id"])
+    return {"ok": True, "attachments": len(alone)}
+
+
+def _end_answers(ctx: Any, where: str, value: str) -> None:
+    for r in ctx.db.query(f"SELECT id FROM messages WHERE status = 'streaming' AND {where}", (value,)):  # noqa: S608 - fixed texts
+        ctx.generations.cancel(r["id"])
+
+
+def _literal(name: Any) -> str:
+    """A title or a file name in a Markdown document: it stays the text that it is. Strangers write the titles of web pages."""
+    return re.sub(r"([\\`*_\[\]<>#|!~])", r"\\\1", " ".join(str(name or "").split()))
 
 
 @router.get("/conversations/{conversation_id}/export")
@@ -324,16 +396,24 @@ def export_conversation(conversation_id: str, request: Request, format: str = "m
         raise HTTPException(status_code=exc.status, detail=exc.message) from exc
     msgs = ctx.chat.history(conversation_id)
     safe_title = re.sub(r"[^A-Za-z0-9._-]+", "_", conv["title"])[:60] or "conversation"
+    for m in msgs:
+        m["basis"] = ctx.chat.basis(m)
     if format == "json":
-        body = json.dumps({"conversation": conv, "messages": msgs}, indent=2, default=str)
+        body = json.dumps({"conversation": conv, "messages": msgs, "summary": ctx.chat.summary(conversation_id)}, indent=2, default=str)
         return PlainTextResponse(body, media_type="application/json", headers={
             "Content-Disposition": f'attachment; filename="{safe_title}.json"'})
-    lines = [f"# {conv['title']}", "", f"_Classification: {conv['classification']}_", ""]
+    lines = [f"# {_literal(conv['title'])}", "", f"_Classification: {conv['classification']}_", ""]
     for m in msgs:
         who = "User" if m["role"] == "user" else f"Assistant ({m.get('provider_id') or '?'} / {m.get('model') or '?'})"
         lines += [f"## {who}", "", m["content"], ""]
+        if m["basis"]:
+            lines += [f"_{basis_in_words(m['basis'])}_", ""]
         for c in m.get("citations") or []:
-            lines.append(f"- [{c.get('n')}] {c.get('path')} {c.get('start_line') or ''}-{c.get('end_line') or ''}")
+            if c.get("kind") == "web":
+                seen = datetime.fromtimestamp(c["retrieved_at"], UTC).strftime("%Y-%m-%d")
+                lines.append(f"- [{c.get('n')}] from the web: {_literal(c.get('path'))}, <{c.get('url')}>, seen {seen}")
+                continue
+            lines.append(f"- [{c.get('n')}] {_literal(c.get('path'))} {c.get('start_line') or ''}-{c.get('end_line') or ''}")
         if m["status"] != "complete":
             lines.append(f"_(status: {m['status']})_")
         lines.append("")
@@ -344,6 +424,14 @@ def export_conversation(conversation_id: str, request: Request, format: str = "m
 # ---------------------------------------------------------------------------
 # Messages / streaming
 # ---------------------------------------------------------------------------
+class GivenFile(BaseModel):
+    """A file of the project that the model is to see, or some of its lines."""
+
+    path: str = Field(min_length=1, max_length=1024)
+    start: int | None = Field(default=None, ge=1)
+    end: int | None = Field(default=None, ge=1)
+
+
 class SendBody(BaseModel):
     content: str = Field(default="", max_length=200_000)
     provider_id: str | None = None
@@ -355,8 +443,11 @@ class SendBody(BaseModel):
     top_k: int | None = Field(default=None, ge=1, le=50)
     params: dict[str, Any] | None = None
     local_only: bool = False
-    attachment_ids: list[str] = Field(default_factory=list, max_length=10)
+    attachment_ids: list[str] = Field(default_factory=list, max_length=10)  # for a changed question: left out means the ones it had
+    files: list[GivenFile] = Field(default_factory=list, max_length=8)  # of the project; the same holds for them
+    web: list[str] = Field(default_factory=list, max_length=8)  # excerpts from web pages that the user has chosen; the same holds for them
     stream: bool = True
+    request_id: str = Field(default="", max_length=64)  # chosen by the page, to stop the request before it has an answer
 
 
 def _sse(ev: dict[str, Any]) -> bytes:
@@ -377,10 +468,13 @@ async def _stream_generation(ctx: Any, message_id: str, from_event: int = 0) -> 
         yield _sse(ev)
 
 
-def _opts(body: SendBody) -> SendOptions:
+def _opts(body: SendBody, *, keep_files: bool = False) -> SendOptions:
     return SendOptions(provider_id=body.provider_id, model=body.model, fallbacks=body.fallbacks,
                        grounding=body.grounding, use_retrieval=body.use_retrieval, retrieval_mode=body.retrieval_mode, top_k=body.top_k,
-                       params=body.params, local_only=body.local_only, attachment_ids=body.attachment_ids)
+                       params=body.params, local_only=body.local_only, request_id=body.request_id,
+                       attachment_ids=None if keep_files and "attachment_ids" not in body.model_fields_set else body.attachment_ids,
+                       files=None if keep_files and "files" not in body.model_fields_set else [f.model_dump() for f in body.files],
+                       web=None if keep_files and "web" not in body.model_fields_set else body.web)
 
 
 @router.post("/conversations/{conversation_id}/messages")
@@ -410,10 +504,64 @@ async def _respond(ctx: Any, res: dict[str, Any], stream: bool) -> Any:
 async def regenerate(conversation_id: str, body: SendBody, request: Request, user: User = Depends(current_user)) -> Any:
     ctx = get_ctx(request)
     try:
-        res = await ctx.chat.regenerate(user.id, conversation_id, _opts(body))
+        res = await ctx.chat.regenerate(user.id, conversation_id, _opts(body, keep_files=True))
     except ChatError as exc:
         raise HTTPException(status_code=exc.status, detail={"message": exc.message, **exc.details}) from exc
     return await _respond(ctx, res, body.stream)
+
+
+class WithdrawBody(BaseModel):
+    request_id: str = Field(min_length=1, max_length=64)
+
+
+@router.post("/conversations/{conversation_id}/withdraw")
+async def withdraw_request(conversation_id: str, body: WithdrawBody, request: Request, user: User = Depends(current_user)) -> dict:
+    """Stop a question that was sent a moment ago. The page knows no message to stop until the search in the documents is over."""
+    ctx = get_ctx(request)
+    try:
+        ctx.chat.get_conversation(user.id, conversation_id)
+    except ChatError as exc:
+        raise _refused(exc) from exc
+    return {"ok": True, "cancelled": ctx.generations.withdraw(user.id, body.request_id)}
+
+
+@router.post("/conversations/{conversation_id}/preview")
+async def preview_message(conversation_id: str, body: SendBody, request: Request, user: User = Depends(current_user)) -> dict:
+    """What a model would be given for this message, word for word. Nothing is sent and nothing is stored."""
+    try:
+        return await get_ctx(request).chat.preview(user.id, conversation_id, body.content, _opts(body))
+    except ChatError as exc:
+        raise _refused(exc) from exc
+
+
+class SummaryBody(BaseModel):
+    text: str = Field(min_length=1, max_length=6000)
+
+
+@router.post("/conversations/{conversation_id}/summary")
+async def write_summary(conversation_id: str, request: Request, user: User = Depends(current_user)) -> dict:
+    """Ask the model of this conversation for a summary of its first part. This is a request like any other, with its cost."""
+    try:
+        return await get_ctx(request).chat.summarize(user.id, conversation_id, SendOptions())
+    except ChatError as exc:
+        raise _refused(exc) from exc
+
+
+@router.put("/conversations/{conversation_id}/summary")
+def change_summary(conversation_id: str, body: SummaryBody, request: Request, user: User = Depends(current_user)) -> dict | None:
+    try:
+        return get_ctx(request).chat.edit_summary(user.id, conversation_id, body.text)
+    except ChatError as exc:
+        raise _refused(exc) from exc
+
+
+@router.delete("/conversations/{conversation_id}/summary")
+def remove_summary(conversation_id: str, request: Request, user: User = Depends(current_user)) -> dict:
+    try:
+        get_ctx(request).chat.edit_summary(user.id, conversation_id, None)
+    except ChatError as exc:
+        raise _refused(exc) from exc
+    return {"ok": True}
 
 
 def _owned_message(ctx: Any, user_id: str, message_id: str) -> Any:
@@ -447,11 +595,39 @@ def cancel_message(message_id: str, request: Request, user: User = Depends(curre
 @router.delete("/messages/{message_id}")
 def delete_message(message_id: str, request: Request, user: User = Depends(current_user)) -> dict:
     ctx = get_ctx(request)
-    r = _owned_message(ctx, user.id, message_id)
-    if r["status"] == "streaming":
-        raise HTTPException(status_code=409, detail="cannot delete a message that is still streaming")
-    ctx.db.execute("DELETE FROM messages WHERE id = ?", (message_id,))
-    return {"ok": True}
+    try:
+        gone = ctx.chat.conversations.delete_message(dict(_owned_message(ctx, user.id, message_id)))
+    except ConversationError as exc:
+        raise _refused(exc) from exc
+    return {"ok": True, "deleted": gone}
+
+
+@router.post("/messages/{message_id}/edit")
+async def edit_message(message_id: str, body: SendBody, request: Request, user: User = Depends(current_user)) -> Any:
+    """Send a changed version of an earlier question. It and what followed are set aside and can still be read."""
+    ctx = get_ctx(request)
+    try:
+        res = await ctx.chat.edit(user.id, message_id, body.content, _opts(body, keep_files=True))
+    except ChatError as exc:
+        raise HTTPException(status_code=exc.status, detail={"message": exc.message, **exc.details}) from exc
+    return await _respond(ctx, res, body.stream)
+
+
+@router.get("/messages/{message_id}/versions")
+def message_versions(message_id: str, request: Request, user: User = Depends(current_user)) -> list[dict]:
+    ctx = get_ctx(request)
+    return ctx.chat.conversations.versions(_owned_message(ctx, user.id, message_id)["conversation_id"], message_id)
+
+
+@router.post("/messages/{message_id}/fork")
+def fork_conversation(message_id: str, request: Request, user: User = Depends(current_user)) -> dict:
+    """A new conversation that goes on from this message."""
+    ctx = get_ctx(request)
+    try:
+        cid = ctx.chat.conversations.fork(user.id, message_id)
+    except ConversationError as exc:
+        raise _refused(exc) from exc
+    return _conv_out(ctx.db.one("SELECT * FROM conversations WHERE id = ?", (cid,)))
 
 
 # ---------------------------------------------------------------------------
@@ -460,7 +636,8 @@ def delete_message(message_id: str, request: Request, user: User = Depends(curre
 @router.post("/files")
 def upload_file(request: Request, file: UploadFile = File(...), project_id: str | None = Form(None),
                 conversation_id: str | None = Form(None), classification: str | None = Form(None),
-                kind: str = Form("attachment"), user: User = Depends(current_user)) -> dict:
+                kind: str = Form("attachment"), once: bool = Form(False), user: User = Depends(current_user)) -> dict:
+    """``once``: a document whose content the project has already is not stored a second time; the answer names the one that is there."""
     ctx = get_ctx(request)
     if kind not in ("attachment", "document"):
         raise HTTPException(status_code=400, detail="kind must be attachment or document")
@@ -484,6 +661,9 @@ def upload_file(request: Request, file: UploadFile = File(...), project_id: str 
                          conversation_id=conversation_id, classification=cls, kind=kind)
     except UploadError as exc:
         raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+    if kind == "document" and project_id and once and (same := store.same_as(project_id, rec["id"], rec["sha256"])):
+        store.delete(user.id, rec["id"])
+        return {**rec, **same, "already_there": True}
     audit(ctx.db, user.id, "file_uploaded", "file", rec["id"], size=rec["size"], kind=kind)
     return rec
 
@@ -514,6 +694,16 @@ def download_file(file_id: str, request: Request, user: User = Depends(current_u
     inline_ok = f["mime"] in ("image/png", "image/jpeg", "image/gif", "image/webp")
     return FileResponse(store.path(f), media_type=f["mime"] if inline_ok else "application/octet-stream",
                         filename=f["filename"], content_disposition_type="inline" if inline_ok else "attachment")
+
+
+@router.get("/files/{file_id}/text")
+def file_text(file_id: str, request: Request, user: User = Depends(current_user)) -> dict:
+    """The beginning of what can be read in a file, for a look at it before it is sent."""
+    ctx = get_ctx(request)
+    f = FileStore(ctx.db, ctx.settings.uploads_dir, 0).get(user.id, file_id)
+    if f is None:
+        raise HTTPException(status_code=404, detail="file not found")
+    return {**{k: f[k] for k in ("id", "filename", "mime", "size", "classification")}, **ctx.chat.file_text(f)}
 
 
 @router.delete("/files/{file_id}")

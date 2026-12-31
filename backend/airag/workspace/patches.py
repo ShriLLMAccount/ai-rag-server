@@ -16,10 +16,12 @@ Model-generated content is never applied without an explicit approval call.
 
 from __future__ import annotations
 
+import contextlib
 import difflib
 import json
 import re
 import shutil
+import stat
 import threading
 from collections.abc import Container, Iterator, Sequence
 from dataclasses import dataclass, field
@@ -33,6 +35,7 @@ from .safefs import PathError
 from .service import MAX_EDIT_BYTES, WorkspaceError, WorkspaceService, sha256
 
 MAX_PATCH_FILES = 200
+MOST = 5000  # entries of a folder that is deleted so that it can be brought back
 
 
 class PatchError(Exception):
@@ -78,9 +81,10 @@ def parse_unified_diff(text: str) -> list[dict[str, Any]]:
         if ln.startswith("--- ") and i + 1 < len(lines) and lines[i + 1].startswith("+++ "):
             old = ln[4:].split("\t")[0].strip()
             new = lines[i + 1][4:].split("\t")[0].strip()
-            cur = {"old": None if old == "/dev/null" else re.sub(r"^a/", "", old),
-                   "new": None if new == "/dev/null" else re.sub(r"^b/", "", new), "hunks": []}
-            files.append(cur)
+            name = {"old": None if old == "/dev/null" else re.sub(r"^a/", "", old), "new": None if new == "/dev/null" else re.sub(r"^b/", "", new)}
+            if cur is None or not cur.get("renamed") or cur["hunks"] or {k: cur[k] for k in name} != name:
+                cur = {**name, "hunks": []}
+                files.append(cur)
             hunk = None
             i += 2
             continue
@@ -88,6 +92,11 @@ def parse_unified_diff(text: str) -> list[dict[str, Any]]:
         if m and cur is not None:
             hunk = {"old_start": int(m.group(1)), "lines": []}
             cur["hunks"].append(hunk)
+        elif ln.startswith("rename from ") and i + 1 < len(lines) and lines[i + 1].startswith("rename to "):
+            # Git writes the two lines above the changes, and nothing else if only the name changes.
+            cur, hunk = {"old": ln[12:].strip(), "new": lines[i + 1][10:].strip(), "hunks": [], "renamed": True}, None
+            files.append(cur)
+            i += 1
         elif hunk is not None and ln[:1] in (" ", "+", "-"):
             hunk["lines"].append(ln)
         elif hunk is not None and ln in ("", "\r"):
@@ -591,34 +600,52 @@ class PatchService:
         """The present text of a file, ``None`` if it does not exist. Raises ``PatchError`` for files that are not UTF-8 text."""
         return self._current_text(project_id, rel)[0]
 
+    @staticmethod
+    def _name(path: str) -> str:
+        try:
+            return safefs.normalize_rel(path)
+        except PathError as exc:
+            raise PatchError(f"invalid path {path!r}: {exc}") from exc
+
     def propose(self, project_id: str, edits: dict[str, str | None], *, title: str, description: str = "",
                 origin: str = "user", created_by: str = "", conversation_id: str | None = None,
                 diffs: list[dict[str, Any]] | None = None) -> dict[str, Any]:
         files: list[dict[str, Any]] = []
         diff_parts: list[str] = []
-        all_edits = dict(edits)
+        # One name for each file, however it was written: "a.py" and "./a.py" twice in one patch could not be taken back.
+        all_edits = {self._name(p): new for p, new in edits.items()}
+        # Names that a renamed file has got, with what was there before it (and is meant by "b -> c" after "a -> b"), or None if nothing was.
+        arrived: dict[str, str | None] = {}
+        modes: dict[str, int] = {}
         for d in diffs or []:
-            path = d["new"] or d["old"]
-            if path is None:
-                continue
+            path, src = self._name(d["new"] or d["old"] or ""), self._name(d["old"]) if d["old"] else None
             if d["new"] is None:
                 all_edits[path] = None
                 continue
-            try:
-                src = safefs.normalize_rel(d["old"]) if d["old"] else None
-            except PathError as exc:
-                raise PatchError(f"invalid path {d['old']!r}: {exc}") from exc
-            cur, _ = self._current_text(project_id, src) if src else (None, None)
-            all_edits[path] = apply_hunks(cur or "", d["hunks"])
+            # Another difference for the same file before this one: this one goes on from there, or it does not fit and is refused.
+            moved = bool(d.get("renamed") and src and src != path)
+            earlier = arrived.get(src) if moved and src else None  # without one, "a -> n, n -> m" goes on with the renamed file
+            cur = earlier if earlier is not None else all_edits[src] if src in all_edits else self._current_text(project_id, src)[0] if src else None
+            if moved and cur is None:
+                raise PatchError(f"{src} does not exist, so it cannot be renamed to {path}")
+            text = apply_hunks(cur or "", d["hunks"])
+            if moved and src:
+                arrived[path] = all_edits[path] if path in all_edits else self._current_text(project_id, path)[0]
+                if earlier is not None:
+                    arrived[src] = None  # moved on; what stands under this name now is the file that came
+                else:
+                    all_edits[src] = None
+                    if arrived.pop(src, "") is None and src in modes:
+                        modes[path] = modes.pop(src)
+                if path not in modes or earlier is not None:
+                    with contextlib.suppress(FileNotFoundError, NotADirectoryError):
+                        modes[path] = safefs.mode_of(self.ws.root(project_id), src)
+            all_edits[path] = text
         if not all_edits:
             raise PatchError("no file changes found")
         if len(all_edits) > MAX_PATCH_FILES:
             raise PatchError("too many files in one patch")
-        for raw_path, new in all_edits.items():
-            try:
-                rel = safefs.normalize_rel(raw_path)
-            except PathError as exc:
-                raise PatchError(f"invalid path {raw_path!r}: {exc}") from exc
+        for rel, new in all_edits.items():
             if new is not None and len(new.encode()) > MAX_EDIT_BYTES:
                 raise PatchError(f"{rel} is too large")
             old, base = self._current_text(project_id, rel)
@@ -627,7 +654,7 @@ class PatchService:
             if old == new:
                 continue
             op = "create" if old is None else ("delete" if new is None else "modify")
-            files.append({"path": rel, "op": op, "base_sha256": base, "new_content": new})
+            files.append({"path": rel, "op": op, "base_sha256": base, "new_content": new, **({"mode": modes[rel]} if new is not None and rel in modes else {})})
             diff_parts.append(unified_diff(rel, old, new))
         if not files:
             raise PatchError("proposed changes are identical to the current files")
@@ -641,6 +668,92 @@ class PatchService:
         audit(self.db, created_by or origin, "patch_proposed", "patch", pid, project_id=project_id, origin=origin,
               files=[f["path"] for f in files])
         return self.get(project_id, pid)
+
+    def split(self, project_id: str, patch_id: str, paths: Sequence[str], user_id: str) -> dict[str, Any]:
+        """Keep only these files in the patch; the others become a proposal of their own, which can still be applied or refused.
+        Returns the narrowed patch, with ``rest``: the id of the other one."""
+        r = self.db.one("SELECT * FROM patches WHERE id=? AND project_id=?", (patch_id, project_id))
+        if r is None:
+            raise PatchError("patch not found", 404)
+        files, want = loads(r["files_json"], []), set(paths)
+        if unknown := want - {f["path"] for f in files}:
+            raise PatchError(f"not part of this patch: {', '.join(sorted(unknown))[:300]}")
+        chosen, rest = [f for f in files if f["path"] in want], [f for f in files if f["path"] not in want]
+        if not chosen or not rest:
+            raise PatchError("choose some of the files, not all or none")
+        if stale := self.check_stale(project_id, patch_id):
+            raise PatchError(f"patch is stale: {', '.join(stale)[:300]} changed since it was generated", 409)
+
+        def diff(part: list[dict[str, Any]]) -> str:
+            return "".join(unified_diff(f["path"], self._current_text(project_id, f["path"])[0], f["new_content"]) for f in part)
+
+        first, second, other = diff(chosen), diff(rest), new_id("pt_")
+        with self.db.tx() as c:
+            cur = c.execute("UPDATE patches SET files_json=?, diff_text=? WHERE id=? AND status='proposed' AND files_json=?",
+                            (dumps(chosen), first, patch_id, r["files_json"]))
+            if cur.rowcount != 1:
+                raise PatchError("patch is not awaiting a decision", 409)
+            c.execute("INSERT INTO patches(id, project_id, conversation_id, title, description, status, files_json, diff_text, origin, created_by,"
+                      " created_at) VALUES (?,?,?,?,?,'proposed',?,?,?,?,?)",
+                      (other, project_id, r["conversation_id"], f"Rest of: {r['title']}"[:200], r["description"], dumps(rest), second, r["origin"],
+                       r["created_by"], now()))
+        audit(self.db, user_id, "patch_split", "patch", patch_id, project_id=project_id, rest=other, files=[f["path"] for f in chosen])
+        return {**self.get(project_id, patch_id), "rest": other}
+
+    def delete_path(self, project_id: str, path: str, user_id: str) -> dict[str, Any]:
+        """Delete a file or a folder so that it can be brought back: it is recorded and backed up like an applied patch."""
+        root = self.ws.ensure(project_id)
+        self._writable(project_id)
+        try:
+            rel = safefs.existing(root, path)
+            files, total = [], 0
+            mode = safefs.lstat(root, rel).st_mode
+            entries = list(safefs.walk(root, rel, max_entries=MOST + 1)) if stat.S_ISDIR(mode) else [(rel, "file" if stat.S_ISREG(mode) else "other", None)]
+            if len(entries) > MOST:  # the walk ends there without a word: what comes after would be lost
+                raise PatchError(f"this folder has more than {MOST} entries, so it could not be brought back", 422)
+            for p, typ, _ in entries:
+                if typ == "dir":
+                    continue
+                if typ != "file" or len(files) >= MAX_PATCH_FILES:
+                    raise PatchError("this is too much, or not only files, so it could not be brought back", 422)
+                data = self.ws.read_bytes(project_id, p, MAX_EDIT_BYTES)
+                total += len(data)
+                if total > 4 * MAX_EDIT_BYTES:
+                    raise PatchError("this is too large to be kept, so it could not be brought back", 422)
+                files.append((p, data))
+        except WorkspaceError as exc:  # one file that is too large for a backup
+            raise PatchError(f"{exc.message}, so it could not be brought back", 422 if exc.status != 404 else 404) from exc
+        except PathError as exc:
+            raise PatchError(str(exc), 422 if "large" in str(exc) else 400) from exc
+        except FileNotFoundError as exc:
+            raise PatchError("not found", 404) from exc
+        pid = ""
+        if files:
+            def shown(p: str, data: bytes) -> str:
+                try:
+                    return unified_diff(p, data.decode("utf-8"), None) if b"\x00" not in data else f"--- a/{p}\n+++ /dev/null\n(binary file)\n"
+                except UnicodeDecodeError:
+                    return f"--- a/{p}\n+++ /dev/null\n(not UTF-8 text)\n"
+
+            pid = new_id("pt_")
+            self.db.execute(
+                "INSERT INTO patches(id, project_id, title, description, status, files_json, diff_text, origin, created_by, created_at)"
+                " VALUES (?,?,?,'','proposed',?,?,'user',?,?)",
+                (pid, project_id, f"Deleted {rel}"[:200], dumps([{"path": p, "op": "delete", "base_sha256": sha256(d), "new_content": None} for p, d in files]),
+                 "".join(shown(p, d) for p, d in files), user_id, now()))
+            self.apply(project_id, pid, user_id)
+        with self.ws.lock(project_id):
+            if safefs.exists(root, rel):  # the folder itself
+                if left := [p for p, typ, _ in safefs.walk(root, rel, max_entries=MOST + 1) if typ != "dir"]:
+                    raise PatchError(f"{left[0]} was written while the folder was being deleted. The folder stays; what was deleted is under Patches", 409)
+                self.ws.delete(project_id, rel)
+        return {"path": rel, "files": len(files), "patch_id": pid}
+
+    def _writable(self, project_id: str) -> None:
+        try:
+            self.ws.check_writable(project_id)
+        except WorkspaceError as exc:
+            raise PatchError(exc.message, exc.status) from exc
 
     def get(self, project_id: str, patch_id: str) -> dict[str, Any]:
         r = self.db.one("SELECT * FROM patches WHERE id = ? AND project_id = ?", (patch_id, project_id))
@@ -683,6 +796,7 @@ class PatchService:
         return self.get(project_id, patch_id)
 
     def apply(self, project_id: str, patch_id: str, user_id: str) -> dict[str, Any]:
+        self._writable(project_id)
         with self._at_work_lock:
             busy = patch_id in self._at_work
             if not busy:
@@ -692,7 +806,8 @@ class PatchService:
         try:
             if self.db.scalar("SELECT status FROM patches WHERE id=? AND project_id=?", (patch_id, project_id)) == "applying":
                 self.recover(patch_id)  # nobody is at work on it: the end of an earlier attempt could not be written down
-            return self._apply(project_id, patch_id, user_id)
+            with self.ws.lock(project_id):
+                return self._apply(project_id, patch_id, user_id)
         finally:
             with self._at_work_lock:
                 self._at_work.discard(patch_id)
@@ -753,7 +868,7 @@ class PatchService:
                 else:
                     # A file that appeared after the base check must not be silently replaced when creating.
                     safefs.write_file(root, f["path"], f["new_content"].encode("utf-8"),
-                                      overwrite=f["op"] != "create")
+                                      mode=f.get("mode"), overwrite=f["op"] != "create")
                 done.append({"i": i, **f})
             with self.db.tx():  # if this cannot be written, the files go back too: both or nothing
                 self.db.execute("UPDATE patches SET status='applied', applied_at=?, backup_ref=? WHERE id=?",
@@ -840,6 +955,10 @@ class PatchService:
         return failed
 
     def revert(self, project_id: str, patch_id: str, user_id: str) -> dict[str, Any]:
+        with self.ws.lock(project_id):
+            return self._revert(project_id, patch_id, user_id)
+
+    def _revert(self, project_id: str, patch_id: str, user_id: str) -> dict[str, Any]:
         """Undo an applied patch if the files still match what the patch wrote. A file that already is as it was before the patch stays so:
         an undo that was interrupted half way can be repeated."""
         r = self.db.one("SELECT * FROM patches WHERE id=? AND project_id=?", (patch_id, project_id))
@@ -847,6 +966,7 @@ class PatchService:
             raise PatchError("patch not found", 404)
         if r["status"] != "applied":
             raise PatchError("only applied patches can be reverted", 409)
+        self._writable(project_id)
         files = loads(r["files_json"], [])
         back = set()
         for f in files:

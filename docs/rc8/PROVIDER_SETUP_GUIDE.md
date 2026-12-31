@@ -39,7 +39,7 @@ Steps 4 and 5 in one command, with a report: `./airagctl try PROVIDER` ([below](
 | **Generation verified** | this model wrote an answer, with this configuration | that its answers are good |
 | Embeddings verified | this model returned vectors | that they are useful for your language |
 | Simulated | prepared text of AIRAG | that any model exists |
-| Stopped: it reported a cost | a provider that may only be used for free has named a price for a request. Nothing more is sent to it. Look at your account, then save the provider again to let it go on | that you were charged: that is what you have to look up |
+| Stopped: it reported a cost | a provider that may only be used for free has named a price for a request. Nothing more is sent to it. Look at your account, then save the provider again to let it go on (since RC9 only *I have looked at my account* under Admin → Costs and connections ends a stop, [../rc9/COST_CONTROLS.md](../rc9/COST_CONTROLS.md)) | that you were charged: that is what you have to look up |
 | Settings cannot be used | something in the entry is wrong; the card says what | that other providers are affected |
 
 A result belongs to a configuration. After you change the address, the key's name or the model's settings, it is no longer shown.

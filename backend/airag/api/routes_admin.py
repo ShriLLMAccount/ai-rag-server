@@ -11,13 +11,14 @@ from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..auth.service import User
-from ..core import embedding, resources
+from ..core import embedding, resources, start
 from ..core.audit import audit
 from ..core.context import AppContext
 from ..core.logging import RECENT_ERRORS
 from ..db import loads
 from ..db.migrate import current_version
 from ..ops import overview
+from ..retrieval import reranking
 from ..retrieval.embeddings import Embedder, ProviderEmbedder
 from .deps import admin_user, get_ctx
 
@@ -86,6 +87,19 @@ async def status(request: Request, user: User = Depends(admin_user)) -> dict[str
     }
 
 
+@router.post("/api/admin/demonstration")
+def demonstration(request: Request, user: User = Depends(admin_user)) -> dict[str, Any]:
+    """The simulated provider answers the questions of the sample project with prepared, labelled answers from now on. No model, no network, no costs."""
+    ctx = get_ctx(request)
+    try:
+        changed = start.demonstrate(ctx)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    if changed:
+        audit(ctx.db, user.id, "demonstration_on", "provider", start.DEMO)
+    return {"provider_id": start.DEMO, "changed": changed}
+
+
 @router.get("/api/admin/operations")
 def operations(request: Request, user: User = Depends(admin_user)) -> dict[str, Any]:
     """State of the installation: resources, storage, backups, checks, what waits for a person."""
@@ -118,12 +132,74 @@ def check_backup(name: str, request: Request, user: User = Depends(admin_user)) 
 def audit_log(request: Request, limit: int = 200, user: User = Depends(admin_user)) -> list[dict]:
     ctx = get_ctx(request)
     rows = ctx.db.query("SELECT * FROM audit_log ORDER BY id DESC LIMIT ?", (max(1, min(limit, 1000)),))
+    names = {u["id"]: u["username"] for u in ctx.db.query("SELECT id, username FROM users")}
     out = []
     for r in rows:
         d = dict(r)
         d["details"] = loads(d.pop("details_json"), {})
+        d["actor_name"] = names.get(d["actor"], "")  # empty: the application itself, or somebody who was deleted
         out.append(d)
     return out
+
+
+# ---------------------------------------------------------------------------
+# The optional second look at the order of passages
+# ---------------------------------------------------------------------------
+class RerankBody(BaseModel):
+    kind: Literal["none", "words", "provider"]
+    provider: str = Field(default="", max_length=64)
+    model: str = Field(default="", max_length=200)
+    passages: int = Field(default=12, ge=2, le=40)
+    max_chars: int = Field(default=2000, ge=200, le=20_000)
+    timeout_s: float = Field(default=20.0, ge=1, le=120)
+
+
+def _rerank_choice(ctx: AppContext, body: RerankBody) -> reranking.RerankChoice:
+    choice = reranking.RerankChoice(**body.model_dump())
+    if why := choice.problem():
+        raise HTTPException(status_code=400, detail=why)
+    if choice.kind == "provider":
+        cfg = ctx.providers.get_config(choice.provider)
+        if cfg is None:
+            raise HTTPException(status_code=404, detail="provider not found")
+        if cfg.locality != "local":
+            raise HTTPException(status_code=400, detail="passages are only ordered by a model on this computer: they would go to one more place with every question")
+    return choice
+
+
+def _rerank_view(ctx: AppContext) -> dict[str, Any]:
+    r = ctx.retrieval.reranker
+    return {"choice": asdict(reranking.chosen(ctx.db)), "name": r.name if r else "", "problem": r.unusable() if isinstance(r, reranking.ProviderReranker) else "",
+            "providers": [{"id": c.id, "name": c.display_name or c.id} for c in ctx.providers.list_configs(include_disabled=False)
+                          if c.locality == "local" and c.kind == "openai_compatible"]}
+
+
+@router.get("/api/admin/reranking")
+def get_reranking(request: Request, user: User = Depends(admin_user)) -> dict[str, Any]:
+    return _rerank_view(get_ctx(request))
+
+
+@router.post("/api/admin/reranking/preview")
+async def try_reranking(body: RerankBody, request: Request, user: User = Depends(admin_user)) -> dict[str, Any]:
+    """Three invented sentences go to the model. Changes nothing."""
+    ctx = get_ctx(request)
+    new = reranking.build(_rerank_choice(ctx, body), ctx.providers)
+    test = await reranking.try_out(new) if new else {"ok": True, "ms": 0, "scores": []}
+    audit(ctx.db, user.id, "reranking_tried", "provider", body.provider, model=body.model, ok=test["ok"])
+    return test
+
+
+@router.put("/api/admin/reranking")
+async def put_reranking(body: RerankBody, request: Request, user: User = Depends(admin_user)) -> dict[str, Any]:
+    ctx = get_ctx(request)
+    choice = _rerank_choice(ctx, body)
+    new = reranking.build(choice, ctx.providers)
+    if new is not None and not (test := await reranking.try_out(new))["ok"]:
+        raise HTTPException(status_code=409, detail=f"Nothing was changed, because the model could not be used: {test['error']}")
+    reranking.store(ctx.db, choice)
+    ctx.retrieval.reranker = new
+    audit(ctx.db, user.id, "reranking_changed", "provider", choice.provider, kind=choice.kind, model=choice.model)
+    return _rerank_view(ctx)
 
 
 # ---------------------------------------------------------------------------

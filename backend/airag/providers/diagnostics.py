@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..aio import wait_for
+from . import costs
 from .base import (
     NOT_SENT,
     ChatRequest,
@@ -236,7 +237,7 @@ async def _context_step(provider: Provider, model: str) -> Step:
 async def _generation_steps(provider: Provider, model: str, timeout_s: float) -> list[Step]:
     req = ChatRequest(messages=[{"role": "user", "content": DIAG_PROMPT}], model=model,
                       params=GenerationParams(max_tokens=ANSWER_TOKENS, temperature=0.0), classification="public",
-                      request_id="diagnostic")
+                      request_id="diagnostic", purpose="test")
     deltas: list[tuple[float, str]] = []
     usage: dict[str, Any] = {}
     finish: str | None = None
@@ -304,7 +305,7 @@ async def _attempt(name: str, work: Any, timeout_s: float) -> Step:
 
 async def _say(provider: Provider, model: str, content: Any, good: Callable[[str], bool], **more: Any) -> bool:
     """Is the answer to ``content`` as it should be?"""
-    req = ChatRequest(messages=[{"role": "user", "content": content}], model=model, classification="public", request_id="diagnostic",
+    req = ChatRequest(messages=[{"role": "user", "content": content}], model=model, classification="public", request_id="diagnostic", purpose="test",
                       params=GenerationParams(max_tokens=ANSWER_TOKENS, temperature=0.0), **more)
     text, finish = "", None
     async for ev in provider.stream_chat(req, asyncio.Event()):
@@ -374,7 +375,7 @@ async def _vision_step(provider: Provider, model: str) -> Step:
 async def _cancel_step(provider: Provider, model: str) -> Step:
     cancel = asyncio.Event()
     req = ChatRequest(messages=[{"role": "user", "content": "Count from 1 to 500 in words."}], model=model, classification="public",
-                      request_id="diagnostic", params=GenerationParams(max_tokens=600, temperature=0.0))
+                      request_id="diagnostic", purpose="test", params=GenerationParams(max_tokens=600, temperature=0.0))
     at = 0.0
     try:
         async for ev in stream_until_cancelled(provider.stream_chat(req, cancel), cancel):
@@ -393,7 +394,8 @@ async def _cancel_step(provider: Provider, model: str) -> Step:
 async def _embedding_step(provider: Provider, model: str, timeout_s: float) -> Step:
     t0 = time.monotonic()
     try:
-        vecs = await wait_for(provider.embed(EMBED_SAMPLES, model), timeout=timeout_s)
+        with costs.purpose("test"):
+            vecs = await wait_for(provider.embed(EMBED_SAMPLES, model), timeout=timeout_s)
     except ProviderError as exc:
         return Step("embedding", "fail", in_words(exc.code, exc.message), (time.monotonic() - t0) * 1000, {"code": exc.code.value})
     except TimeoutError:

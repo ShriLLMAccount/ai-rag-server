@@ -92,6 +92,30 @@ def _is_pair(interface: Path) -> bool:
     return own != other and "DEVTYPE=" not in (interface / "uevent").read_text()
 
 
+#: Services that nobody runs at home. An entry that calls one of them "a computer of mine" would escape the rules for costs and offline mode.
+SERVICES = ("openrouter.ai", "googleapis.com", "openai.com", "groq.com", "cloudflare.com", "anthropic.com", "mistral.ai", "cohere.com", "cohere.ai", "deepseek.com",
+            "together.xyz", "together.ai", "fireworks.ai", "huggingface.co", "x.ai", "perplexity.ai", "nvidia.com", "ollama.com", "amazonaws.com", "azure.com",
+            "cerebras.ai", "sambanova.ai", "replicate.com", "deepinfra.com")
+
+
+def is_known_service(host: str) -> bool:
+    host = host.rstrip(".").lower()
+    return any(host == s or host.endswith("." + s) for s in SERVICES)
+
+
+async def outside_own_network(host: str) -> str:
+    """'' if every address of ``host`` is one that the Internet does not reach, else the reason. Used in offline mode."""
+    import asyncio
+
+    ip = parse_host_literal(host)
+    try:
+        found = [ip] if ip is not None else [ipaddress.ip_address(a[4][0].split("%")[0]) for a in await asyncio.get_running_loop().getaddrinfo(host, None)]
+    except (OSError, ValueError):
+        return f"the address of {host} is not known"
+    public = [a for a in found if (getattr(a, "ipv4_mapped", None) or a).is_global]
+    return f"{host} has a public address" if public else ""
+
+
 def is_link_local_or_unusable(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     """Addresses no inference server legitimately lives at: link-local (cloud metadata), unspecified, multicast."""
     if isinstance(ip, ipaddress.IPv6Address):

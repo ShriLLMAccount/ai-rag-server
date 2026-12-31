@@ -15,19 +15,29 @@
     <span class="brand">ai-rag-server <span class="badge warn" title="Experimental release candidate">RC</span></span>
     <nav id="nav">
       <a href="#/chat" data-route="chat">Chat</a>
+      <a href="#/documents" data-route="documents">Documents</a>
       <a href="#/code" data-route="code">Code</a>
       <a href="#/agent" data-route="agent">Agent <span id="agent-waiting" class="badge warn" hidden></span></a>
       <a href="#/reviews" data-route="reviews">Reviews</a>
+      <a href="#/tasks" data-route="tasks">Tasks <span id="tasks-waiting" class="badge warn" hidden></span></a>
+      <a href="#/evaluation" data-route="evaluation" data-admin-only hidden>Evaluation</a>
       <a href="#/admin" data-route="admin" data-admin-only hidden>Admin</a>
     </nav>
     <span class="spacer"></span>
+    <a id="offline" class="badge warn" href="#/admin/costs" hidden>Offline mode</a>
     <span id="provider-indicator" class="indicator" title="Provider availability"></span>
-    <span id="whoami" class="muted"></span>
-    <button id="btn-theme" class="link" title="Light, dark, or as the system">Theme</button>
-    <button id="btn-password" class="link">Password</button>
-    <button id="btn-logout" class="link">Sign out</button>
+    <details id="account" class="menu-box">
+      <summary id="whoami" title="Your account"></summary>
+      <div class="menu right">
+        <a class="button" href="#/start">First steps</a>
+        <button id="btn-theme" title="Light, dark, or as the system">Theme</button>
+        <button id="btn-password">Change password</button>
+        <button id="btn-logout">Sign out</button>
+      </div>
+    </details>
   </header>
-  <main id="view" aria-live="polite"></main>
+  <main id="view"></main>
+  <div id="said" class="sr-only" role="status" aria-live="polite"></div>
   <div id="toasts" role="status" aria-live="polite"></div>
   <div id="modal-root"></div>
 </body>
