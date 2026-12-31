@@ -1,0 +1,248 @@
+{
+  "cache": {
+    "before": [
+      "a.txt"
+    ],
+    "during_keyword": [
+      "a.txt"
+    ],
+    "during_warm": [],
+    "during_cold": [
+      "a.txt"
+    ],
+    "during_vector": true,
+    "during_complete": true,
+    "after": [
+      "a.txt"
+    ]
+  },
+  "profile": {
+    "before": [
+      "a.txt"
+    ],
+    "same_identity_new_axes": [
+      "b.txt"
+    ],
+    "revision_changed": "vectors for the current embedding model have not been built for this project yet (run a re-index; keyword search is unaffected)",
+    "rebuilt": 2,
+    "after": [
+      "a.txt"
+    ],
+    "renamed_model_rebuilt": 2,
+    "at_score_one": [
+      "a.txt"
+    ],
+    "floor_disabled": [
+      "a.txt",
+      "b.txt"
+    ]
+  },
+  "incremental": {
+    "unchanged": 2,
+    "honey": [],
+    "forced": [
+      "a.txt"
+    ],
+    "citation": "current",
+    "forced_citation": "changed"
+  },
+  "tie": {
+    "initial": [
+      "a.txt",
+      "b.txt"
+    ],
+    "after_roundtrip": [
+      "b.txt",
+      "a.txt"
+    ],
+    "sources_after_dedup": 1
+  },
+  "pdf": {
+    "metadata": {
+      "page": 1,
+      "page_end": 2
+    },
+    "citation_page": 1,
+    "citation_end": null,
+    "evidence_page": 2
+  },
+  "budget": {
+    "window": 1024,
+    "context_budget": 400,
+    "sources": 1234,
+    "estimated_prompt": 1381,
+    "answer_room": 256,
+    "cut": true
+  },
+  "local_policy": {
+    "locality": "local",
+    "approved": [
+      "private"
+    ],
+    "reason": "the embedding provider is not local, and this conversation uses local providers only"
+  },
+  "preview": {
+    "hash": [
+      200,
+      200
+    ],
+    "none": [
+      500
+    ],
+    "send": [
+      200,
+      "complete"
+    ]
+  },
+  "history": {
+    "hits_without_history": 0,
+    "followup": "orchard.txt",
+    "stripped_old_marker": true,
+    "context_in_preview": true,
+    "after_deletion": "deleted",
+    "stored_excerpt_remains": true
+  },
+  "chunks": {
+    "lines": [
+      [
+        1,
+        10
+      ],
+      [
+        9,
+        18
+      ],
+      [
+        17,
+        22
+      ]
+    ],
+    "hard_split_sizes": [
+      90,
+      90
+    ],
+    "boundary_term_preserved": false
+  },
+  "verifier": [
+    {
+      "evidence": "The narrow ramp is 7 m wide and the wide ramp three times that.",
+      "query": "How wide is the wide ramp?",
+      "draft": "The wide ramp is 7 m wide.",
+      "supported": false,
+      "outcome": "answered",
+      "output": "The wide ramp is 7 m wide [1].",
+      "markers": [
+        [
+          1,
+          "confirmed"
+        ]
+      ]
+    },
+    {
+      "evidence": "The short ribbon is 8 cm long and the long ribbon twice that.",
+      "query": "How long is the long ribbon?",
+      "draft": "The long ribbon is 8 cm long.",
+      "supported": false,
+      "outcome": "answered",
+      "output": "The long ribbon is 8 cm long [1].",
+      "markers": [
+        [
+          1,
+          "confirmed"
+        ]
+      ]
+    },
+    {
+      "evidence": "Plain tiles cost 6 euros, glazed tiles three times as much.",
+      "query": "What do glazed tiles cost?",
+      "draft": "Glazed tiles cost three times as much as plain tiles.",
+      "supported": true,
+      "outcome": "abstained",
+      "output": "I can't answer this from the project's documents. The passages found are about something else than this question.",
+      "markers": []
+    },
+    {
+      "evidence": "The orange van tows the silver trailer.",
+      "query": "What tows the silver trailer?",
+      "draft": "The silver trailer tows the orange van.",
+      "supported": false,
+      "outcome": "answered",
+      "output": "The silver trailer tows the orange van [1].",
+      "markers": [
+        [
+          1,
+          "confirmed"
+        ]
+      ]
+    },
+    {
+      "evidence": "The orange van tows the silver trailer.",
+      "query": "What tows the silver trailer?",
+      "draft": "The orange van tows the silver trailer.",
+      "supported": true,
+      "outcome": "answered",
+      "output": "The orange van tows the silver trailer [1].",
+      "markers": [
+        [
+          1,
+          "confirmed"
+        ]
+      ]
+    },
+    {
+      "evidence": "Nina pays Idris 25 euros.",
+      "query": "Who pays Idris?",
+      "draft": "Idris pays Nina 25 euros.",
+      "supported": false,
+      "outcome": "answered",
+      "output": "Idris pays Nina 25 euros [1].",
+      "markers": [
+        [
+          1,
+          "confirmed"
+        ]
+      ]
+    },
+    {
+      "evidence": "The desk does not accept cash.",
+      "query": "Does the desk accept cash?",
+      "draft": "The desk accepts cash.",
+      "supported": false,
+      "outcome": "abstained",
+      "output": "I can't answer this from the project's documents. An answer was drafted, but it was withheld because none of it could be confirmed in the passages found.",
+      "markers": []
+    },
+    {
+      "evidence": "The meter reads 13 kg.",
+      "query": "What does the meter read?",
+      "draft": "The meter reads 13 g.",
+      "supported": false,
+      "outcome": "abstained",
+      "output": "I can't answer this from the project's documents. An answer was drafted, but it was withheld because none of it could be confirmed in the passages found.",
+      "markers": []
+    },
+    {
+      "evidence": "The meter reads 13 kg.",
+      "query": "What does the meter read?",
+      "draft": "The meter reads 13 kg.",
+      "supported": true,
+      "outcome": "answered",
+      "output": "The meter reads 13 kg [1].",
+      "markers": [
+        [
+          1,
+          "confirmed"
+        ]
+      ]
+    }
+  ],
+  "checks": {
+    "accurate_reason": false,
+    "warm_cache": false,
+    "keyword_preview": false,
+    "budget": false,
+    "page_range": false,
+    "fresh_content": false,
+    "valid_claims": false
+  }
+}

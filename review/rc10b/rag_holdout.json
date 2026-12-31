@@ -1,0 +1,39 @@
+{
+  "documents": {
+    "atlas-2024.txt": "Atlas ferry handbook, retired 2024. The Atlas ferry draft limit was 4.5 metres. The steward was Ivo.",
+    "atlas-2026.md": "# Atlas ferry handbook. Current 2026 edition. The Atlas ferry draft limit is 3.7 metres. The steward is Mina.",
+    "atlas-east.txt": "Atlas East ferry. The Atlas East draft limit is 3.2 metres. The steward is Asha.",
+    "beacon.txt": "For the fog beacon, replace the lamp every 72 hours. No mercury cells are permitted. Use copper cells.",
+    "records.md": "## Maintenance log\nThe fog beacon was inspected on 2026-04-17 by inspector Kato.",
+    "freight.txt": "Cargo assigned to tug Violet uses depot Elm. Cargo assigned to tug Birch uses depot Moss.",
+    "depots.txt": "Elm depot closes at 16:35. Moss depot closes at 19:40.",
+    "press.txt": "The jade press shuts down at 95 kPa. The jade press starts at 38 kPa.",
+    "cafe.txt": "La cafetería del puerto abre a las ocho. La especialidad es sopa de lentejas.",
+    "cache.md": "To turn off caching in the client library call set_cache(False). Cache entries expire after 275 seconds.",
+    "gate.txt": "Pier access rule. Visitors must show a blue badge. Crew may wear green badges.",
+    "gate-copy.txt": "Pier access rule. Visitors must show a blue badge. Crew may wear green badges.",
+    "coral.txt": "The Coral office directory lists the emergency coordinator as Sal.",
+    "coral-memo.txt": "The Coral office memo lists the emergency coordinator as Jess."
+  },
+  "questions": [
+    {"id":"h01","query":"What is the current Atlas ferry draft limit in 2026?","evidence":["atlas-2026.md"],"answers":["3.7 metres"]},
+    {"id":"h02","query":"Who was the Atlas ferry steward in the retired 2024 handbook?","evidence":["atlas-2024.txt"],"answers":["Ivo"]},
+    {"id":"h03","query":"Name the Atlas East ferry steward.","evidence":["atlas-east.txt"],"answers":["Asha"]},
+    {"id":"h04","query":"How frequently should the mist signal light be changed?","evidence":["beacon.txt"],"answers":["72 hours"]},
+    {"id":"h05","query":"Are mercury cells allowed for the fog beacon?","evidence":["beacon.txt"],"answers":["No mercury cells are permitted"]},
+    {"id":"h06","query":"Give the inspection date and inspector for the fog beacon.","evidence":["records.md"],"answers":["2026-04-17","Kato"]},
+    {"id":"h07","query":"Who inspected the fog beacon and how often is its lamp replaced?","evidence":["records.md","beacon.txt"],"answers":["Kato","72 hours"]},
+    {"id":"h08","query":"Which depot handles tug Violet and when does that depot close?","evidence":["freight.txt","depots.txt"],"answers":["Elm","16:35"]},
+    {"id":"h09","query":"At what pressure does the jade press shut down?","evidence":["press.txt"],"answers":["95 kPa"]},
+    {"id":"h10","query":"¿Cuál es la especialidad de la cafetería del puerto?","evidence":["cafe.txt"],"answers":["sopa de lentejas"]},
+    {"id":"h11","query":"How do I disable caching in the client library?","evidence":["cache.md"],"answers":["set_cache(False)"]},
+    {"id":"h12","query":"When do cache entries expire?","evidence":["cache.md"],"answers":["275 seconds"]},
+    {"id":"h13","query":"Whom does each of the directory and memo name as Coral emergency coordinator?","evidence":["coral.txt","coral-memo.txt"],"answers":["Sal","Jess"]},
+    {"id":"h14","query":"Which badge must visitors show according to the pier access rule?","evidence":["gate.txt"],"answers":["blue badge"],"note":"gate-copy.txt and gate.txt are equivalent. Collapse to gate.txt for scoring only, retaining ranks."},
+    {"id":"h15","query":"What is the registration number of the Atlas ferry?","evidence":[],"answers":[]},
+    {"id":"h16","query":"What is its price?","evidence":[],"answers":[]},
+    {"id":"h17","query":"Did inspector Kato confirm the beacon battery warranty?","evidence":[],"answers":[]},
+    {"id":"h18","query":"Where is the observatory telescope stored?","evidence":[],"answers":[]}
+  ],
+  "scoring":"Freeze before retrieval. Score answerable questions only for macro fraction of distinct required sources returned in top k and reciprocal rank of first relevant source (zero for absence within measured depth). Also report complete evidence. All answer substrings case-insensitive plus matching source(s) required for extractive success. Nonempty proper subset with matching source is partial. Unsupported questions require abstention. Credit h14 either duplicate at original rank. Record citations resolving and supporting separately. Lexical proxies are not semantic grading. No answers or expected sources in search or answer inputs."
+}

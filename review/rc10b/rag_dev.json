@@ -1,0 +1,15 @@
+{
+  "documents": {
+    "README.md": "# Crate helper\nCall pack_count to round a crate count upward.",
+    "pkg/crates.py": "def pack_count(items, capacity=12):\n    return (items + capacity - 1) // capacity\n",
+    "pkg/ledger.py": "def record_batch(batch):\n    return str(batch).lower()\n",
+    "rates.csv": "destination,price\nHaven,12 euros\nCape,18 euros\n",
+    "dispatch.html": "<p>Dispatch opens at 09:35.</p><script>noise()</script>"
+  },
+  "questions": [
+    {"id":"d1","query":"How does pack_count calculate the return value?","evidence":["pkg/crates.py"],"answers":["items + capacity - 1"]},
+    {"id":"d2","query":"When does dispatch open?","evidence":["dispatch.html"],"answers":["09:35"]},
+    {"id":"d3","query":"Give the price for Cape.","evidence":["rates.csv"],"answers":["18 euros"]},
+    {"id":"d4","query":"When does the warehouse close?","evidence":[],"answers":[]}
+  ]
+}

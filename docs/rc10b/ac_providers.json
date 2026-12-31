@@ -1,0 +1,345 @@
+{
+  "429": {
+    "response": {
+      "can_retry_cloud": true,
+      "error": "rate_limited"
+    },
+    "row": {
+      "completion_tokens": null,
+      "cost_kind": "refused",
+      "cost_usd": 0.0,
+      "prompt_tokens": null,
+      "reserved_usd": 0.25,
+      "state": "settled"
+    }
+  },
+  "503": {
+    "response": {
+      "can_retry_cloud": true,
+      "error": "unavailable"
+    },
+    "row": {
+      "completion_tokens": null,
+      "cost_kind": "refused",
+      "cost_usd": 0.0,
+      "prompt_tokens": null,
+      "reserved_usd": 0.25,
+      "state": "settled"
+    }
+  },
+  "504": {
+    "response": {
+      "can_retry_cloud": false,
+      "error": "unavailable"
+    },
+    "row": {
+      "completion_tokens": null,
+      "cost_kind": "unknown",
+      "cost_usd": null,
+      "prompt_tokens": null,
+      "reserved_usd": 0.25,
+      "state": "settled"
+    }
+  },
+  "cancel": {
+    "response": {
+      "can_retry_cloud": false,
+      "error": "cancelled"
+    },
+    "row": {
+      "completion_tokens": null,
+      "cost_kind": "unknown",
+      "cost_usd": null,
+      "prompt_tokens": null,
+      "reserved_usd": 0.25,
+      "state": "settled"
+    }
+  },
+  "charge_stop": {
+    "posts": 1,
+    "row": {
+      "completion_tokens": 1,
+      "cost_kind": "reported",
+      "cost_usd": 0.05,
+      "prompt_tokens": 4,
+      "reserved_usd": 0.0,
+      "state": "settled"
+    },
+    "second": "not eligible"
+  },
+  "contradiction": "refused",
+  "counter_fault_control": {
+    "first": "ok",
+    "ledger": 1,
+    "posts": 1,
+    "requests": 1,
+    "second": "not eligible"
+  },
+  "counter_fault_provider_requests": {
+    "first": {
+      "can_retry_cloud": false,
+      "error": "unavailable"
+    },
+    "ledger": 1,
+    "posts": 1,
+    "requests": 1,
+    "second": "ok"
+  },
+  "counter_fault_provider_usage": {
+    "first": "ok",
+    "ledger": 2,
+    "posts": 2,
+    "requests": 1,
+    "second": "ok"
+  },
+  "daily_budget_usd": {
+    "posts": 1,
+    "row": {
+      "completion_tokens": 1,
+      "cost_kind": "estimated",
+      "cost_usd": 0.25,
+      "prompt_tokens": 4,
+      "reserved_usd": 0.25,
+      "state": "settled"
+    },
+    "second": {
+      "can_retry_cloud": false,
+      "error": "policy"
+    }
+  },
+  "embed": {
+    "duplicate_indices": [
+      [
+        0.0,
+        1.0
+      ],
+      [
+        1.0,
+        0.0
+      ]
+    ],
+    "max_price": [
+      {
+        "completion": 0,
+        "image": 0,
+        "prompt": 0,
+        "request": 0
+      },
+      null,
+      null
+    ],
+    "post_keys": [
+      [
+        "max_tokens",
+        "messages",
+        "model",
+        "provider",
+        "stream",
+        "stream_options",
+        "temperature"
+      ],
+      [
+        "input",
+        "model"
+      ],
+      [
+        "input",
+        "model"
+      ]
+    ],
+    "reversed_indices": [
+      [
+        1.0,
+        0.0
+      ],
+      [
+        0.0,
+        1.0
+      ]
+    ]
+  },
+  "image_free_only": {
+    "free": false,
+    "image_posts": 0,
+    "list": {
+      "completion": 0,
+      "image": 0.4,
+      "prompt": 0
+    },
+    "response": {
+      "can_retry_cloud": false,
+      "error": "policy"
+    },
+    "rows": []
+  },
+  "image_may_cost": {
+    "free": false,
+    "image_posts": 1,
+    "list": {
+      "completion": 0,
+      "image": 0.4,
+      "prompt": 0
+    },
+    "response": "ok",
+    "rows": [
+      {
+        "completion_tokens": 1,
+        "cost_kind": "advertised_zero",
+        "cost_usd": 0.0,
+        "prompt_tokens": 4,
+        "reserved_usd": 0.0,
+        "state": "settled"
+      }
+    ]
+  },
+  "list_unpriced": {
+    "posts": 0,
+    "response": {
+      "can_retry_cloud": false,
+      "error": "policy"
+    }
+  },
+  "local": [
+    "local"
+  ],
+  "missing_key": {
+    "posts": 0,
+    "response": "not eligible"
+  },
+  "monthly_budget_usd": {
+    "posts": 1,
+    "row": {
+      "completion_tokens": 1,
+      "cost_kind": "estimated",
+      "cost_usd": 0.25,
+      "prompt_tokens": 4,
+      "reserved_usd": 0.25,
+      "state": "settled"
+    },
+    "second": {
+      "can_retry_cloud": false,
+      "error": "policy"
+    }
+  },
+  "native_partial_usage": {
+    "responses": [
+      "ok",
+      "ok"
+    ],
+    "rows": [
+      {
+        "completion_tokens": 0,
+        "cost_kind": "estimated",
+        "cost_usd": 0.0,
+        "prompt_tokens": 4,
+        "reserved_usd": 0.08,
+        "state": "settled"
+      },
+      {
+        "completion_tokens": 0,
+        "cost_kind": "estimated",
+        "cost_usd": 0.0,
+        "prompt_tokens": 4,
+        "reserved_usd": 0.08,
+        "state": "settled"
+      }
+    ]
+  },
+  "no_usage": {
+    "response": "ok",
+    "row": {
+      "completion_tokens": null,
+      "cost_kind": "unknown",
+      "cost_usd": null,
+      "prompt_tokens": null,
+      "reserved_usd": 0.25,
+      "state": "settled"
+    }
+  },
+  "offline": {
+    "posts": 0,
+    "response": "not eligible"
+  },
+  "partial": {
+    "response": {
+      "can_retry_cloud": false,
+      "error": "unavailable"
+    },
+    "row": {
+      "completion_tokens": null,
+      "cost_kind": "unknown",
+      "cost_usd": null,
+      "prompt_tokens": null,
+      "reserved_usd": 0.25,
+      "state": "settled"
+    }
+  },
+  "price_changed": {
+    "after_expiry": {
+      "can_retry_cloud": false,
+      "error": "policy"
+    },
+    "gets": 2,
+    "posts": 2
+  },
+  "price_unknown": {
+    "posts": 0,
+    "response": {
+      "can_retry_cloud": false,
+      "error": "policy"
+    }
+  },
+  "task": {
+    "posts": 1,
+    "row": {
+      "completion_tokens": 1,
+      "cost_kind": "estimated",
+      "cost_usd": 0.25,
+      "prompt_tokens": 4,
+      "reserved_usd": 0.25,
+      "state": "settled"
+    },
+    "second": {
+      "can_retry_cloud": false,
+      "error": "policy"
+    }
+  },
+  "timeout": {
+    "response": {
+      "can_retry_cloud": false,
+      "error": "timeout"
+    },
+    "row": {
+      "completion_tokens": null,
+      "cost_kind": "unknown",
+      "cost_usd": null,
+      "prompt_tokens": null,
+      "reserved_usd": 0.25,
+      "state": "settled"
+    }
+  },
+  "tool": {
+    "response": "\n{\"tool\": \"read_file\", \"arguments\": {}}",
+    "row": {
+      "completion_tokens": 1,
+      "cost_kind": "estimated",
+      "cost_usd": 0.25,
+      "prompt_tokens": 4,
+      "reserved_usd": 0.25,
+      "state": "settled"
+    }
+  },
+  "tools": [],
+  "undecided": {
+    "posts": 0,
+    "response": "not eligible"
+  },
+  "withdrawn": {
+    "first": "ok",
+    "posts": 1,
+    "second": {
+      "can_retry_cloud": false,
+      "error": "policy"
+    }
+  }
+}

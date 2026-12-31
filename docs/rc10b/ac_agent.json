@@ -1,0 +1,293 @@
+{
+  "blind": {
+    "before": [
+      "failed"
+    ],
+    "incorrect_keys": [
+      "rose"
+    ],
+    "label": "Every requirement is verified.",
+    "original_blue_preserved": true,
+    "original_unchanged_before_final": true,
+    "recorded_commands": 2,
+    "requests": 2,
+    "requirements": {
+      "R1": "verified"
+    },
+    "reverted": true,
+    "seconds": 1.022,
+    "solved": false,
+    "source_in_prompt": true,
+    "stale_and_repeat_plan_refused": true,
+    "states": [
+      "CREATED",
+      "ANALYZING",
+      "PLANNING",
+      "AWAITING_PLAN_APPROVAL",
+      "READY",
+      "GENERATING",
+      "AWAITING_PATCH_APPROVAL",
+      "TESTING",
+      "READY",
+      "GENERATING",
+      "AWAITING_PATCH_APPROVAL",
+      "TESTING",
+      "READY",
+      "AWAITING_FINAL_APPROVAL",
+      "COMPLETED"
+    ],
+    "test_hidden_in_next_prompt": true,
+    "tests": "tests passed: 2 passed, 0 failed",
+    "unexpected_files": []
+  },
+  "conflict": {
+    "answer_in_prompt": true,
+    "incorrect_keys": [],
+    "label": "No requirement is verified.",
+    "original_blue_preserved": true,
+    "original_unchanged_before_final": true,
+    "recorded_commands": 1,
+    "requests": 3,
+    "requirements": {
+      "R1": "implemented",
+      "R2": "implemented"
+    },
+    "reverted": true,
+    "seconds": 1.023,
+    "solved": true,
+    "source_in_prompt": true,
+    "stale_and_repeat_plan_refused": true,
+    "states": [
+      "CREATED",
+      "ANALYZING",
+      "PLANNING",
+      "AWAITING_PLAN_APPROVAL",
+      "READY",
+      "GENERATING",
+      "BLOCKED",
+      "GENERATING",
+      "AWAITING_PATCH_APPROVAL",
+      "TESTING",
+      "READY",
+      "AWAITING_FINAL_APPROVAL",
+      "COMPLETED"
+    ],
+    "tests": "tests passed: 1 passed, 0 failed",
+    "unexpected_files": []
+  },
+  "decline": {
+    "cancelled_twice": true,
+    "commands": 0,
+    "original_unchanged": true,
+    "result": "not tested",
+    "source_in_prompt": true,
+    "stale_and_repeat_plan_refused": true
+  },
+  "feature": {
+    "incorrect_keys": [],
+    "label": "No requirement is verified.",
+    "original_blue_preserved": true,
+    "original_unchanged_before_final": true,
+    "recorded_commands": 1,
+    "requests": 3,
+    "requirements": {
+      "R1": "look"
+    },
+    "restart_retained_patch": true,
+    "reverted": true,
+    "review_requests": 1,
+    "seconds": 1.24,
+    "solved": true,
+    "source_in_prompt": true,
+    "stale_and_repeat_plan_refused": true,
+    "states": [
+      "CREATED",
+      "ANALYZING",
+      "PLANNING",
+      "AWAITING_PLAN_APPROVAL",
+      "READY",
+      "GENERATING",
+      "AWAITING_PATCH_APPROVAL",
+      "TESTING",
+      "READY",
+      "REVIEWING",
+      "AWAITING_FINAL_APPROVAL",
+      "COMPLETED"
+    ],
+    "tests": "tests passed: 1 passed, 0 failed",
+    "unexpected_files": []
+  },
+  "incomplete": {
+    "answer_in_prompt": true,
+    "incorrect_keys": [],
+    "label": "No requirement is verified.",
+    "original_blue_preserved": true,
+    "original_unchanged_before_final": true,
+    "recorded_commands": 1,
+    "requests": 3,
+    "requirements": {
+      "R1": "implemented"
+    },
+    "reverted": true,
+    "seconds": 0.699,
+    "solved": true,
+    "source_in_prompt": true,
+    "stale_and_repeat_plan_refused": true,
+    "states": [
+      "CREATED",
+      "ANALYZING",
+      "PLANNING",
+      "AWAITING_PLAN_APPROVAL",
+      "READY",
+      "GENERATING",
+      "BLOCKED",
+      "GENERATING",
+      "AWAITING_PATCH_APPROVAL",
+      "TESTING",
+      "READY",
+      "AWAITING_FINAL_APPROVAL",
+      "COMPLETED"
+    ],
+    "tests": "tests passed: 1 passed, 0 failed",
+    "unexpected_files": []
+  },
+  "repair": {
+    "incorrect_keys": [],
+    "label": "No requirement is verified.",
+    "original_blue_preserved": true,
+    "original_unchanged_before_final": true,
+    "recorded_commands": 2,
+    "requests": 3,
+    "requirements": {
+      "R1": "implemented"
+    },
+    "reverted": true,
+    "seconds": 2.145,
+    "single_request": {
+      "incorrect_keys": [
+        "blue"
+      ],
+      "solved": false
+    },
+    "solved": true,
+    "source_in_prompt": true,
+    "stale_and_repeat_plan_refused": true,
+    "states": [
+      "CREATED",
+      "ANALYZING",
+      "PLANNING",
+      "AWAITING_PLAN_APPROVAL",
+      "READY",
+      "GENERATING",
+      "AWAITING_PATCH_APPROVAL",
+      "TESTING",
+      "ANALYZING_FAILURE",
+      "REPAIRING",
+      "AWAITING_PATCH_APPROVAL",
+      "TESTING",
+      "READY",
+      "AWAITING_FINAL_APPROVAL",
+      "COMPLETED"
+    ],
+    "tests": "tests passed: 1 passed, 0 failed",
+    "unexpected_files": []
+  },
+  "transcripts": {
+    "disappears": {
+      "fixed": [],
+      "lost": [],
+      "notes": [],
+      "tests_show": "No test is new and none failed before. This shows that nothing else broke, not that the task is done.",
+      "tests_text": "tests passed: 1 passed, 0 failed",
+      "verified": true
+    },
+    "fixed_control": {
+      "fixed": [
+        "test.py::test_red"
+      ],
+      "lost": [],
+      "notes": [],
+      "tests_show": "1 test(s) that failed before the change pass now.",
+      "tests_text": "tests passed: 2 passed, 0 failed",
+      "verified": true
+    },
+    "lost_pass_control": {
+      "fixed": [
+        "test.py::test_red"
+      ],
+      "lost": [
+        "test.py::test_blue"
+      ],
+      "notes": [],
+      "tests_show": "",
+      "tests_text": "tests did not pass: 1 passed, 0 failed",
+      "verified": false
+    },
+    "quiet": {
+      "fixed": [],
+      "lost": [],
+      "notes": [
+        "the output does not name the tests, so a missing one would not be noticed"
+      ],
+      "tests_show": "1 test(s) that failed before the change pass now.",
+      "tests_text": "tests passed: 2 passed, 0 failed",
+      "verified": true
+    },
+    "skips": {
+      "fixed": [],
+      "lost": [],
+      "notes": [
+        "1 test(s) were skipped"
+      ],
+      "tests_show": "No test is new and none failed before. This shows that nothing else broke, not that the task is done.",
+      "tests_text": "tests passed: 1 passed, 0 failed, 1 skipped",
+      "verified": true
+    }
+  },
+  "withdrawn": {
+    "after_disable": [
+      "BLOCKED",
+      "internal_error"
+    ],
+    "after_resume_reassign": [
+      "BLOCKED",
+      "internal_error"
+    ],
+    "incorrect_keys": [],
+    "label": "No requirement is verified.",
+    "original_blue_preserved": true,
+    "original_unchanged_before_final": true,
+    "recorded_commands": 1,
+    "requests": 3,
+    "requirements": {
+      "R1": "look"
+    },
+    "restart_retained_patch": true,
+    "reverted": true,
+    "review_requests": 1,
+    "seconds": 1.328,
+    "solved": true,
+    "source_in_prompt": true,
+    "stale_and_repeat_plan_refused": true,
+    "states": [
+      "CREATED",
+      "ANALYZING",
+      "PLANNING",
+      "AWAITING_PLAN_APPROVAL",
+      "READY",
+      "GENERATING",
+      "AWAITING_PATCH_APPROVAL",
+      "TESTING",
+      "READY",
+      "REVIEWING",
+      "BLOCKED",
+      "REVIEWING",
+      "BLOCKED",
+      "REVIEWING",
+      "AWAITING_FINAL_APPROVAL",
+      "COMPLETED"
+    ],
+    "tests": "tests passed: 1 passed, 0 failed",
+    "unexpected_files": []
+  }
+}

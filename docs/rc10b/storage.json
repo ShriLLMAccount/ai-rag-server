@@ -1,0 +1,108 @@
+{
+  "corrupt": {
+    "download_contains_92": true,
+    "file_hash_matches_record": false,
+    "incremental_unchanged": 1,
+    "indexed_passage_contains_23": true,
+    "invariant": false,
+    "missing": 0,
+    "problems": 0,
+    "verified": true,
+    "verify_ok": true
+  },
+  "duplicate": {
+    "already_there": [
+      true,
+      true
+    ],
+    "blobs": 0,
+    "get_returned_ids": [
+      404,
+      404
+    ],
+    "http": [
+      200,
+      200
+    ],
+    "invariant": false,
+    "records": 0,
+    "sequential_survivors": 1
+  },
+  "fork": {
+    "after": 404,
+    "before": 200,
+    "files": 0,
+    "invariant": false,
+    "still_referenced": true,
+    "surviving_messages": 2
+  },
+  "full": {
+    "directories": 0,
+    "invariant": false,
+    "message": "the server's storage is full; free disk space and retry (nothing was partially saved)",
+    "projects_after_failure": 1,
+    "projects_after_retry": 2,
+    "status": 507
+  },
+  "interrupted_delete": {
+    "bad_foreign_keys": 0,
+    "child_exit": 71,
+    "hits_after_reindex": 0,
+    "hits_after_restart": 1,
+    "integrity": "ok",
+    "invariant": false,
+    "orphan_documents": 1,
+    "retry_delete_http": 404,
+    "uploads": 0
+  },
+  "residue": {
+    "delete_http": 200,
+    "invariant": false,
+    "problems": 0,
+    "projects": 0,
+    "restored_from_new_backup": true,
+    "still_on_disk_after_tidy": true
+  },
+  "migration": {
+    "first_child_exit": 73,
+    "invariant": false,
+    "rc8_search_after_rollback": true,
+    "rc8_user_count": 1,
+    "rehearsed": 9,
+    "retry_after_truncation_schema": 18,
+    "retry_backup_valid": false,
+    "reused_damaged_file": true,
+    "schema_sequence": [
+      9,
+      9,
+      18,
+      18,
+      9
+    ]
+  },
+  "undo": {
+    "after_restore": {
+      "daily": 0.5,
+      "mode": "normal"
+    },
+    "after_undo": {
+      "daily": 0.5,
+      "mode": "normal"
+    },
+    "before_restore": {
+      "daily": 0.5,
+      "mode": "normal"
+    },
+    "before_undo": {
+      "daily": 1.0,
+      "mode": "this_computer"
+    },
+    "invariant": false
+  },
+  "overlap": {
+    "duplicate_index": "already_running",
+    "new_after": 1,
+    "old_after": 0,
+    "old_during_commit_wait": 1
+  }
+}

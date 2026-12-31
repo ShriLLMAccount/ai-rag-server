@@ -1,0 +1,20 @@
+{
+  "control": "3 passed, 1 warning in 13.89s",
+  "reverse": "3 passed, 1 warning in 24.48s",
+  "restart_status": {
+    "detected": true,
+    "summary": "1 failed, 1 warning in 4.82s"
+  },
+  "duplicate": {
+    "detected": true,
+    "summary": "1 failed, 1 warning in 3.57s"
+  },
+  "incremental_count": {
+    "detected": true,
+    "summary": "1 failed, 1 warning in 2.07s"
+  },
+  "deferred_delete": {
+    "detected": false,
+    "summary": "1 passed, 1 warning in 2.76s"
+  }
+}
