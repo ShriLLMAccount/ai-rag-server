@@ -38,6 +38,8 @@ Frozen commit `9b72d87`. Quality and determinism of the tests: [DETERMINISTIC_TE
 `test_a_word_that_is_name_and_measure` and `test_a_relative_amount_in_other_words` in `tests/unit/test_grounding_rc5.py`. Both are strict: if they began to pass, the suite would fail. Each covers one wording, both are documented as a limit since RC5.
 **The weakness behind them is wider than the two sentences:** the check compares words, and CLAUDE-002, 053, 054, 055, 056 and 061 are other forms of it.
 
+**The review branch itself** (frozen commit plus `docs/rc10a` and `review/rc10a`), at the end, Python 3.12, with Docker and Chromium, 3 processes: 3,869 passed, 0 failed, 16 skipped, 2 expected failures, 606 s. The 20 browser tests are among the passed ones; the skipped ones are those named in this report.
+
 ## Live tests with real local models
 
 `tests/live`, llama.cpp built from source, SmolLM2 1.7B (Q4_K_M), nomic-embed-text v1.5 and mxbai-embed-large: **9 of 9 passed.** Streaming, use of tokens, a prompt that is too long, a wrong key, stopping, embeddings, a server that dies in the middle of an answer, diagnosis, the real notebook script as a file job, change of the embedding model.
