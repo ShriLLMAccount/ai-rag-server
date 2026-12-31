@@ -7,9 +7,9 @@ Written by `review/rc10a/tools/render_findings.py` from `findings.json`; change 
 | P0 | blocks an isolated trial, or an immediate risk of losing much data | 0 | 0 |
 | P1 | must be resolved before real or private data | 3 | 3 |
 | P2 | important | 23 | 19 |
-| P3 | minor | 49 | 40 |
+| P3 | minor | 50 | 41 |
 | P4 | optional | 32 | 11 |
-| all | | 107 | 73 |
+| all | | 108 | 74 |
 
 | Id | Severity | Kind | Finding |
 |---|---|---|---|
@@ -88,6 +88,7 @@ Written by `review/rc10a/tools/render_findings.py` from `findings.json`; change 
 | [CLAUDE-097](#claude-097) | P3 | documentation discrepancy | The version under review was not measured with a model, and the pages do not say so |
 | [CLAUDE-098](#claude-098) | P3 | design limitation | In the comparison the single request gets no second try after an answer that cannot be used |
 | [CLAUDE-100](#claude-100) | P3 | test coverage gap | 26 of 77 behaviour-changing mutants survive every test that can run without Docker and a browser |
+| [CLAUDE-108](#claude-108) | P3 | confirmed defect | The index takes the first 50,000 files of a workspace and leaves out the rest without a word |
 | [CLAUDE-005](#claude-005) | P4 | confirmed defect | A bad request that quotes the words blocked_api_access is reported as a spending limit |
 | [CLAUDE-009](#claude-009) | P4 | confirmed defect | The switch of the sandbox has two names, and each is ignored without a word in one kind of installation |
 | [CLAUDE-012](#claude-012) | P4 | documentation discrepancy | Living documents contradict the code or each other in 17 of 94 checked claims |
@@ -1344,6 +1345,22 @@ Files: `backend/airag/auth/service.py:95`, `backend/airag/auth/service.py:125`, 
 * **Reproduction:** review/rc10a/repro/tests/run_mutants.py, review/rc10a/repro/tests/check_survivors.py (needs a disposable copy)
 * **Recommended correction:** Add the tests of repro/test_for_survivors.py (about 32 cases, 6 s) to the suite before any remediation.
 * **Recommended test:** repro/test_for_survivors.py
+
+## CLAUDE-108
+
+**The index takes the first 50,000 files of a workspace and leaves out the rest without a word**
+
+P3, confirmed defect, confidence high, component: retrieval / index
+
+Files: `backend/airag/retrieval/service.py:145`, `backend/airag/retrieval/service.py:163`, `backend/airag/retrieval/service.py:393`
+
+* **Expected:** All files are searched, or the answer of the run and the state of the index say how many were left out.
+* **Observed:** walk_workspace returns after 50,000 files (or 200,000 entries). The run answers status 'ok', seen 50000, skipped 0, errors 0; the state says 'idle'. Neither the limit nor the omission appears in a document. Which files are missing depends on the order of the folders.
+* **Impact:** Searches and answers miss documents that the owner believes are indexed. Files that were indexed before and now lie behind the limit would also leave the index, as far as the code shows; that was not tried. It needs a very large workspace, which a personal installation seldom has.
+* **Evidence:** 50,020 files: 50,000 in the index, 20 left out, and the word of a file that was left out is not found. Noticed because the project's own benchmark with 100,000 documents produced exactly 200,000 passages instead of 400,000.
+* **Reproduction:** review/rc10a/repro/rag/file_limit.py
+* **Recommended correction:** Count what lies behind the limit, return it as 'left_out', set the state to 'incomplete' and show it on the page; keep entries of files that were not looked at; name the limit in the documents.
+* **Recommended test:** walk_workspace with a small max_files: the run reports the files that were left out and does not delete their passages.
 
 ## CLAUDE-005
 

@@ -21,7 +21,9 @@ r = client.post(f"/api/projects/{pid}/index").json()
 state = client.get(f"/api/projects/{pid}/index").json()
 for x in (r, state):
     print({k: v for k, v in x.items() if isinstance(v, int | str | bool)})
-tried = [*range(0, N, 5000), *range(N - 25, N)]
-missing = [i for i in tried if not search(pid, f"x{i:06d}")]
-print("not found:", len(missing), "of the", len(tried), "that were tried:", missing)
-print("DEFECT files are missing and nothing says so" if missing else "PASS")
+stored = {row["path"] for row in ctx.db.query("SELECT path FROM documents WHERE project_id=?", (pid,))}
+missing = [i for i in range(N) if f"part{i // 500:03d}/f{i:06d}.md" not in stored]
+print("files in the workspace:", N, "| in the index:", len(stored), "| left out:", len(missing), missing[:20])
+if missing:
+    print("search for the word of a file that was left out finds that file:", any(f"x{missing[0]:06d}" in h["text"] for h in search(pid, f"x{missing[0]:06d}")))
+print("DEFECT files are missing, and neither the answer of the run nor the state says so" if missing and r["status"] == "ok" and not r["skipped"] else "PASS")

@@ -29,6 +29,10 @@ Then `/tmp/rc10a/bin/python review/rc10a/repro/<area>/<script>.py`. The first li
 | `repro/dr` | backup and restore | – |
 | `repro/rag` | files, search, evidence check | openpyxl, python-docx, python-pptx for two scripts |
 | `repro/ui` | the page in Chromium: `python run.py <script>.cjs` | Node, Playwright; axe-core for `axe.cjs` |
+| `repro/agent` | coding agent with scripted models; `real_model_tasks.py` with a real one, **only in a container without internet**, because it runs code that a model wrote | pytest |
+| `repro/tests` | mutants, determinism, order, network guard; `deterministic_runner.py` can be used again for later versions | – |
+| `realmodel` | behaviour with a real local model: streaming, stop, interruption, restart | `llama-server` and a model file |
+| `perf` | the application in a container with limits of memory and processors | Docker and an image of RC9 |
 | `rag` | the evaluation with its frozen collection | an OpenAI-compatible server for `answers`; optional for `retrieval` |
 | `tools` | makes `docs/rc10a/FINDINGS.md` from `findings.json` | – |
 
@@ -40,4 +44,4 @@ Do not run scripts that measure time beside others.
 python review/rc10a/rag/evaluate.py retrieval --corpus review/rc10a/rag/corpus/dev --out /tmp/retrieval.json
 ```
 
-`corpus/heldout` is the held-out set. Every run on it has to be told in the report; it must not be used to adjust anything. The rules are in `rag/corpus/SCORING.md`; `rag/corpus/validate.py` checks the collection.
+`corpus/heldout` is the held-out set. Every run on it has to be told in the report; it must not be used to adjust anything. `evaluate.py answers` asks a real model, `evaluate.py score` counts, and `rag/drafts.py` compares what the model wrote with what strict mode showed. The rules are in `rag/corpus/SCORING.md`; `rag/corpus/validate.py` checks the collection.

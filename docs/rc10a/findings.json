@@ -2165,5 +2165,25 @@
   "recommended_fix": "Guard sendmsg, correct the description, and run the suite in CI once in `unshare -n`.",
   "recommended_test": "repro/netguard_gaps.py",
   "confidence": "high"
+ },
+ {
+  "id": "CLAUDE-108",
+  "title": "The index takes the first 50,000 files of a workspace and leaves out the rest without a word",
+  "severity": "P3",
+  "classification": "confirmed_defect",
+  "component": "retrieval / index",
+  "files": [
+   "backend/airag/retrieval/service.py:145",
+   "backend/airag/retrieval/service.py:163",
+   "backend/airag/retrieval/service.py:393"
+  ],
+  "expected_behavior": "All files are searched, or the answer of the run and the state of the index say how many were left out.",
+  "observed_behavior": "walk_workspace returns after 50,000 files (or 200,000 entries). The run answers status 'ok', seen 50000, skipped 0, errors 0; the state says 'idle'. Neither the limit nor the omission appears in a document. Which files are missing depends on the order of the folders.",
+  "impact": "Searches and answers miss documents that the owner believes are indexed. Files that were indexed before and now lie behind the limit would also leave the index, as far as the code shows; that was not tried. It needs a very large workspace, which a personal installation seldom has.",
+  "evidence": "50,020 files: 50,000 in the index, 20 left out, and the word of a file that was left out is not found. Noticed because the project's own benchmark with 100,000 documents produced exactly 200,000 passages instead of 400,000.",
+  "reproduction": "review/rc10a/repro/rag/file_limit.py",
+  "recommended_fix": "Count what lies behind the limit, return it as 'left_out', set the state to 'incomplete' and show it on the page; keep entries of files that were not looked at; name the limit in the documents.",
+  "recommended_test": "walk_workspace with a small max_files: the run reports the files that were left out and does not delete their passages.",
+  "confidence": "high"
  }
 ]

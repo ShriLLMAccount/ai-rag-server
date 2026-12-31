@@ -10,22 +10,21 @@ Review and verification only. Production files stay identical to RC9.
 
 ## Done
 
-* Corrections of RC8 to RC9, architecture and documents, defensive security, providers and costs, database, search and evidence check, concurrency, backup and portability, browser: 91 findings, no P0, three P1. The lead reviewer has checked each P1 again.
+* Ten separate reviews: corrections of RC8 to RC9, architecture and documents, defensive security, providers and costs, database, search and evidence check, concurrency, backup and portability, browser, coding agent, quality of the tests. The lead reviewer has checked each P1 again.
 * Search on the frozen questions, development and held-out set, with the built-in and one real embedding model.
-* Existing suite once on Python 3.12, single files on 3.11, 3.13 and 3.14.
+* Performance, alone on the machine: 100 to 100,000 documents, server, conversations, vectors, containers with limits.
+* Behaviour with a real model: streaming, history, stopping, a server that dies in the middle, return after a restart.
 * Trial plan for the laptop, order of corrections.
 
 ## Running
 
-* Quality of the tests (mutations, order, repeats); functional review of the coding agent.
-* Build of the inference runtime for this processor: the packaged builds use only SSE3 instructions and were unusably slow.
+* Whole suite on Python 3.12, 3.11, 3.13 and 3.14, then the browser tests.
 
 ## Next
 
-1. Answers of real local models to the held-out questions, then reading by hand as `SCORING.md` demands; streaming, stopping, interruption with a real model; coding tasks with a real model.
-2. Performance, alone on the machine: 100 to 100,000 documents, limits of processors and memory, hours of load.
-3. Whole suite on 3.11, 3.12, 3.13, 3.14; browser walks.
-4. Remaining reports, final control.
+1. The remaining answers of real local models to the held-out questions, then reading by hand as `SCORING.md` demands; coding tasks with a real model.
+2. Hours of mixed load.
+3. Executive summary with the verdicts, final control.
 
 ## Changes to the review environment
 
@@ -34,7 +33,10 @@ Review and verification only. Production files stay identical to RC9.
 | Application image built on `python:3.12-bookworm` with `APT_PACKAGES=""` | Debian's package mirrors cannot be reached here; this base image already has git |
 | Extra packages only in a disposable environment: pytest-xdist, pytest-cov, zstandard, openpyxl, python-docx, python-pptx | parallel runs, coverage, making test files |
 | pytest-randomly was installed and removed again | it also shuffled the small example projects inside the agent's tests and caused failures that RC9 does not have |
-| llama.cpp and Ollama from conda-forge, later llama.cpp built from source; models from Docker Hub | the usual model hosts cannot be reached here |
+| llama.cpp and Ollama from conda-forge, then llama.cpp built from source (commit 9bee005) for this processor | the packaged builds use only SSE3 instructions and were unusably slow |
+| Models from Docker Hub: Llama 3.2 3B, SmolLM2 1.7B, Qwen 2.5 7B, two embedding models; digests compared with the manifests | the usual model hosts cannot be reached here |
+| An image with the application and pytest, and an internal Docker network without internet | code that a model writes runs only there |
+| Separate clones of RC9 with environments for Python 3.11, 3.12, 3.13 and 3.14 | whole suite on each version |
 | The pinned base image of the Dockerfile was downloaded | to read its SQLite version |
 
 ## Commands
