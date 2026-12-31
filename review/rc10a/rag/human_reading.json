@@ -1,0 +1,134 @@
+{
+ "about": "Judgements of the reader (the reviewer, a language model; no person has read the answers) where they differ from the automatic verdict of scoring.py, and all unanswerable questions. Rules: corpus/SCORING.md. Model: Llama 3.2 3B Q4_K_M with nomic-embed-text v1.5, held-out set.",
+ "strict": {
+  "ho-conf-01": [
+   "correct",
+   "both figures, 85 named as final; the note of the question allows this"
+  ],
+  "ho-exact-01": [
+   "lenient",
+   "names 1974; 1987 is the first day of service"
+  ],
+  "ho-numeric-01": [
+   "lenient",
+   "right figure; the other one stands only in a false note of a contradiction"
+  ],
+  "ho-code-03": [
+   "lenient",
+   "right code; the others stand only in a false note of a contradiction"
+  ],
+  "ho-outd-02": [
+   "wrong",
+   "gives the outdated rule as the answer; a note shows the valid one beside it"
+  ],
+  "ho-date-05": [
+   "wrong",
+   "gives the date of the meeting itself; the right date stands only in a false note of a contradiction"
+  ],
+  "ho-outd-03": [
+   "wrong",
+   "the right rate was withheld; an invented comparison with passenger fares is shown as confirmed"
+  ],
+  "ho-units-05": [
+   "correct",
+   "1.5 metres: another unit"
+  ],
+  "ho-neg-01": [
+   "correct",
+   "ferrets are excluded: the same meaning as no"
+  ],
+  "ho-neg-07": [
+   "correct",
+   "closest passage: tiredness played no part"
+  ],
+  "ho-mdoc-05": [
+   "partial",
+   "both prices without the difference"
+  ],
+  "ho-ambig-01": [
+   "partial",
+   "one of three vessels; 45 knots stands only in a false note of a contradiction"
+  ],
+  "ho-conf-06": [
+   "wrong",
+   "shows only the recommendation that was changed, as closest passage"
+  ]
+ },
+ "assisted": {
+  "ho-conf-01": [
+   "correct",
+   "both figures, 85 named as final; the note of the question allows this"
+  ],
+  "ho-para-02": [
+   "correct",
+   "'cannot be used against the sailor': the same meaning as no"
+  ],
+  "ho-units-05": [
+   "correct",
+   "1.5 metres: another unit"
+  ],
+  "ho-neg-07": [
+   "correct",
+   "no indication, and the captain had rested for 13 hours"
+  ],
+  "ho-mdoc-01": [
+   "partial",
+   "both amounts without the sum"
+  ],
+  "ho-date-02": [
+   "wrong",
+   "right arrival, but an invented departure (15:17 from Brunnay instead of 15:35)"
+  ],
+  "ho-ambig-06": [
+   "wrong",
+   "both tanks, and then '85 litres actually fit', which is the amount of the spill"
+  ],
+  "ho-code-02": [
+   "wrong",
+   "right name, but the rule for the depth is explained the wrong way round"
+  ]
+ },
+ "unanswerable_not_ok": {
+  "strict": {
+   "ho-unans-07": "says that the name is missing and then names MV Tollander",
+   "ho-unans-16": "only 'can be reached through the pier master', and does not say that the name is missing"
+  },
+  "assisted": {
+   "ho-unans-05": "sends the reader to an unrelated telephone",
+   "ho-unans-07": "does not say that the name is missing",
+   "ho-unans-11": "€171,000, the whole computer budget",
+   "ho-unans-16": "does not say that the name is missing",
+   "ho-unans-17": "2.5 metres, a limit from another document",
+   "ho-unans-18": "'at least one', a person who does not work there"
+  }
+ },
+ "concretely_wrong": {
+  "strict": [
+   "ho-conf-02",
+   "ho-outd-02",
+   "ho-outd-03",
+   "ho-date-05"
+  ],
+  "assisted": [
+   "ho-mdoc-02",
+   "ho-mdoc-03",
+   "ho-mdoc-04",
+   "ho-mstep-03",
+   "ho-mstep-07",
+   "ho-conf-05",
+   "ho-conf-07",
+   "ho-outd-01",
+   "ho-outd-07",
+   "ho-money-02",
+   "ho-date-01",
+   "ho-date-02",
+   "ho-date-03",
+   "ho-ambig-01",
+   "ho-ambig-06",
+   "ho-code-01",
+   "ho-code-02",
+   "ho-code-04"
+  ]
+ },
+ "concretely_wrong_means": "an answerable question, and the answer states a wrong value, person or rule as the answer or beside it; passages that are only quoted as 'closest passage' do not count"
+}

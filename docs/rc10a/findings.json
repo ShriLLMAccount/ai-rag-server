@@ -1104,7 +1104,7 @@
   "expected_behavior": "'may' where the source says 'must' is a different rule and is not confirmed, or the documentation names it.",
   "observed_behavior": "Modal verbs are not compared: all 4 pure must/may/can exchanges of the targeted set were confirmed ('Guests must bring a bicycle' from 'Guests may bring a bicycle'), and g212 in the main set. If the question does not name the thing ('Which kayak has a rudder?') and the property is one word, it is confirmed: 'The Heron has a rudder' and 'The Heron is suitable for beginners', both only said of the Otter (2 of 4 in the targeted set; the 2 withheld ones name the thing in the question). Up to 25-34 % unknown words per sentence are tolerated, so one invented word in an enumeration passes: 'celery, milk, mustard and nuts' where the source has no nuts. 'Lund has the most employees, 24' confirmed although Gdynia has 41; 'revenue rose' confirmed if the sentence also contains the other word. 5 of 6 correct relative statements withheld (second xfail test: broad; documented as rc5 limit 14). First xfail ('the long course is 5 km') is nearly isolated: 1 of 8 siblings.",
   "impact": "For rules, contracts and house regulations this is the difference that matters. Not in KNOWN_LIMITATIONS.",
-  "evidence": "Labelled case set, frozen before the run. Found by a second reviewer as well: Strict mode confirms a property that only another document gives for another thing. Found by a second reviewer as well: An invented item in a list of three or more is confirmed. Found by a second reviewer as well: Superlatives, opposite directions and rewritten relative amounts are judged by word overlap. With a real 3B model: \"The board was going to meet next on 24 September 2025\" was confirmed for the question about the meeting after that day, and a comparison of car mileage was confirmed with lines about passenger fares (review/rc10a/repro/rag/leftovers_and_conflicts.py, last cases).",
+  "evidence": "Labelled case set, frozen before the run. Found by a second reviewer as well: Strict mode confirms a property that only another document gives for another thing. Found by a second reviewer as well: An invented item in a list of three or more is confirmed. Found by a second reviewer as well: Superlatives, opposite directions and rewritten relative amounts are judged by word overlap. With a real 3B model: \"The board was going to meet next on 24 September 2025\" was confirmed for the question about the meeting after that day, and a comparison of car mileage was confirmed with lines about passenger fares (review/rc10a/repro/rag/leftovers_and_conflicts.py, last cases). In assisted mode it marked at least five false statements as found in the documents, among them \"The departure screen shows 'Gate closing' for a sailing that leaves in 20 minutes\" and a wave height at an accident that no document gives.",
   "reproduction": "review/rc10a/repro/rag/run_grounding_cases.py --cases grounding_cases_targeted.json --show",
   "recommended_fix": "Compare the modal class (obligation / permission / ability) of the matched clause like negation.",
   "recommended_test": "must/may/can/should pairs both ways.",
@@ -2207,8 +2207,8 @@
  },
  {
   "id": "CLAUDE-110",
-  "title": "\"The documents disagree here\" about different periods and about the minutes of two meetings",
-  "severity": "P3",
+  "title": "\"The documents disagree here\" is more often wrong than right: different periods, different things",
+  "severity": "P2",
   "classification": "confirmed_defect",
   "component": "evidence check / conflicts",
   "files": [
@@ -2218,9 +2218,9 @@
   ],
   "expected_behavior": "A contradiction is reported only between two values for the same thing at the same time.",
   "observed_behavior": "\"Next meeting: 24 September 2025\" and \"Next meeting: 18 March 2026\" from the minutes of two meetings, and passengers in 2024 against passengers from January to June 2025, are reported as a contradiction, although the question names the year or the meeting.",
-  "impact": "The note stands in the answer as the application's own statement. False notes teach the reader to ignore the true ones, which are useful: with outdated documents they are often the only hint.",
-  "evidence": "Two false notes among the first 86 strict answers of a real 3B model (ho-date-05, ho-numeric-01); repeated without a model. KNOWN_LIMITATIONS (RC4, no. 5) names contradictions that are missed, not false ones.",
-  "reproduction": "review/rc10a/repro/rag/leftovers_and_conflicts.py, cases 'next meeting' and 'passengers'",
+  "impact": "The note stands in the answer as the application's own statement and says something untrue about the owner's documents. False notes teach the reader to ignore the true ones, which are useful: with outdated documents they are often the only hint.",
+  "evidence": "138 held-out questions, notes at 9 answers, the same in strict and assisted mode because no model is involved: 3 justified (ho-conf-01, ho-dup-06, ho-outd-02), 6 not (ho-numeric-01, ho-date-05, ho-ambig-01: speed of a ship against a limit for wind, ho-ambig-02: three different cranes, ho-code-03: two different exit codes, ho-code-04: notice after 15 minutes against vouchers after 90). 14 questions of the set are about conflicting or outdated documents; two of them got a note. KNOWN_LIMITATIONS (RC4, no. 5) names contradictions that are missed, not false ones.",
+  "reproduction": "review/rc10a/repro/rag/leftovers_and_conflicts.py, cases 'next meeting' and 'passengers'; the others with the held-out documents",
   "recommended_fix": "If the question names a year or a date, compare only passages of that period, taken from the sentence, the heading or the file name; without a period in the question say \"different values in different documents\" and give the dates of the documents.",
   "recommended_test": "Both cases of the script, and one true contradiction for the same year that must still be reported.",
   "confidence": "high"
@@ -2244,6 +2244,27 @@
   "reproduction": "python scripts/stability.py --image airag:rc9 --work DIR --hours 1",
   "recommended_fix": "The same second try as in migration_drill.py; stop the containers if the preparation fails; a run of a few minutes in CI.",
   "recommended_test": "CI starts the script with --hours 0.05.",
+  "confidence": "high"
+ },
+ {
+  "id": "CLAUDE-112",
+  "title": "With a real 3B model strict mode withholds half of the right answers; it answers 36 % correctly, assisted mode 69 %",
+  "severity": "P2",
+  "classification": "design_limitation",
+  "component": "evidence check / strict mode",
+  "files": [
+   "backend/airag/grounding/verify.py",
+   "backend/airag/grounding/answer.py",
+   "docs/rc9/EVALUATION_RESULTS.md:37",
+   "docs/rc9/KNOWN_LIMITATIONS.md:30"
+  ],
+  "expected_behavior": "A person who asks simple questions about own documents gets a right answer in strict mode in most cases, or the documents say how often not, and what else to do.",
+  "observed_behavior": "117 held-out questions with an answer. The model's draft was right 73 times by the automatic rule; strict mode showed 35 of these as right answers, 2 with a false note of a contradiction, and withheld or cut 36. None of 22 questions in other words, over several documents or with several steps was answered. After reading: strict 42 of 117 right (28 to 45 %), assisted 81 (60 to 77 %); only strict right 5, only assisted 44. Typical reasons: \"does not state this about ferry, isles\" for the managing director of the Kharrow Isles Ferry Trust, \"says this about running, not about mv\", \"true according to the sources, but it does not answer the question\" for the right shoal.",
+  "impact": "Strict mode does protect: 4 answers stated something wrong, against 18 in assisted mode, and it handled 19 of 21 questions without an answer well, against 15. But an owner who uses it daily gets \"I can't answer this\" for things that stand in the documents. The page and KNOWN_LIMITATIONS call it experimental and say that it withholds many right answers; EVALUATION_RESULTS gives the reason as models that are too small, while here half of the right drafts of a 3B model were lost in the check itself.",
+  "evidence": "review/rc10a/rag: evaluate.py, drafts.py, totals.py, human_reading.json. One model, one run, invented documents.",
+  "reproduction": "review/rc10a/rag/evaluate.py answers --mode strict with a local model, then score, drafts.py and totals.py (review/rc10a/README.md)",
+  "recommended_fix": "Words that only name the kind or the owner of a thing (MV, Trust, ferry, the project's own name) should not count as another subject; show withheld sentences closed but visible in the answer, not only in the evidence box; give the measured numbers in the documents. Recommend assisted mode with a look at the passages for daily use.",
+  "recommended_test": "The stored drafts of this run as fixed cases: the share of right drafts that are shown must not fall, and no wrong one may be added.",
   "confidence": "high"
  }
 ]

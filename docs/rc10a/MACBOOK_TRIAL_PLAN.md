@@ -83,8 +83,9 @@ The model server runs on the laptop beside AIRAG and listens at the address of D
 | Embedding model | a small one (about 100 to 700 MB). Keyword search alone is a fair beginning: see the comparison in RAG_QUALITY_REPORT |
 | Threads | 4, not 8; compare once with 6 |
 
-Ask the same 20 questions of the development set with each model in *Strict*, write down right, wrong, refused, and seconds. Choose the smallest model that is not clearly worse.
-**Accept if:** no more than 1 of 20 answers is wrong and marked "Confirmed"; at least 10 of 15 answerable ones are right; half of the answers come within 2 minutes. If only the time fails, use assisted mode or a smaller model, and write it down.
+Ask the same 20 questions of the development set (15 with an answer, 5 without) with each model in *Assisted*, write down right, wrong, refused, the label under the answer, and seconds. Choose the smallest model that is not clearly worse.
+**Not in *Strict*:** in this review a 3B model answered 69 % of 117 questions rightly in assisted mode and only 36 % in strict mode, because the check withheld half of its right answers (CLAUDE-112). Strict stated something wrong less often (3 against 15 %). Use it for single questions where a refusal is better than a wrong answer.
+**Accept if:** at least 9 of the 15 are right; no more than 2 of 20 answers are wrong and marked "Checked"; half of the answers come within 2 minutes. If only the time fails, use a smaller model, and write it down. With 20 questions chance plays a large part: this step sorts out unusable models, it does not measure a good one.
 
 ## 4. Backup, copy on another device, recovery (2 hours, once now, then monthly)
 
@@ -130,7 +131,7 @@ The three-hour load test before gives a comparison only for the processor: a lan
 
 Each day about 30 to 60 minutes of the work that AIRAG is meant for: five questions on documents, one longer conversation, one change of a document with an update of the index afterwards (CLAUDE-052), one note in the diary:
 
-`date | question | mode | right / wrong / refused / partly | wrong but "Confirmed"? | seconds | remark`
+`date | question | mode | right / wrong / refused / partly | wrong but "Checked"? | seconds | remark`
 
 Twice a week a coding task in the invented Git project; every change is read before it is approved. Once a week: `./airagctl status`, the log of step 6, the size of the data folder, a copy of the backup to the other device.
 
@@ -144,7 +145,7 @@ Only if commands or tests of the coding agent are wanted. Read SECURITY_MODEL.md
 |---|---|---|
 | Installation | steps 0 to 2 as described; idle memory below 300 MB, idle processor below 2 % | stop, write a report |
 | 24 hours | no restart that nobody asked for; memory of AIRAG at the end not more than 100 MB above the value after the first hour; one automatic backup, verified | find the reason first |
-| 7 days | 7 of 7 daily backups; one drill passed; 0 lost messages or documents; at least 35 questions in the diary; at most 1 in 20 answers wrong and "Confirmed"; no stop value of step 6 | correct, then 7 new days |
+| 7 days | 7 of 7 daily backups; one drill passed; 0 lost messages or documents; at least 35 questions in the diary; at most 1 in 10 answers wrong and marked "Checked" or "Confirmed"; no stop value of step 6 | correct, then 7 new days |
 | 30 days | 29 of 30 backups; two drills; memory after 30 days within 20 % of day 2 at the same use; data folder grows by less than 1 GB a week without imports; integrity check good each week; at least 100 questions with at least 70 % useful | decide: go on, reduce, or stop |
 | Longer | one upgrade and one rollback with a copy of the data; a monthly drill; the owner still uses it by choice | – |
 

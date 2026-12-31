@@ -1,6 +1,6 @@
 # Retrieval and answers: quality
 
-Frozen commit `9b72d87`. Findings CLAUDE-052 to CLAUDE-067 in [FINDINGS.md](FINDINGS.md). Three things are measured separately, because they can fail separately:
+Frozen commit `9b72d87`. Findings CLAUDE-052 to CLAUDE-067, CLAUDE-108 to CLAUDE-110 and CLAUDE-112 in [FINDINGS.md](FINDINGS.md). Three things are measured separately, because they can fail separately:
 
 1. **Does the search find the passage?** No language model takes part.
 2. **Does the evidence check tell right statements from wrong ones?** A scripted "model" writes known statements; no language model takes part.
@@ -147,7 +147,83 @@ This is CLAUDE-053, and for tables the format decides: Markdown, comma-separated
 
 ## 3. Answers of a real model
 
-_The runs with a real language model are not finished yet._
+Main run: Llama 3.2 3B Instruct (Q4_K_M, layer `sha256:91651317fc95…`), llama.cpp built from source, context 8,192, temperature and other settings as the application sends them, hybrid search with nomic-embed-text v1.5.
+All 138 held-out questions once in strict and once in assisted mode, each in a new conversation. The runs were made on a cloud processor, partly beside other work.
+
+| 117 questions with an answer | Strict | Assisted |
+|---|---|---|
+| Right, automatic rule | 40 = 34 % (26–43 %) | 80 = 68 % (59–76 %) |
+| **Right, after reading** | **42 = 36 % (28–45 %)** | **81 = 69 % (60–77 %)** |
+| Right without the 7 ambiguous questions | 41 of 110 = 37 % (29–47 %) | 80 of 110 = 73 % (64–80 %) |
+| Lenient (the right value is clearly named beside another) | 45 = 38 % (30–48 %) | 81 = 69 % (60–77 %) |
+| Partly right | 7 | 6 |
+| Refused although the documents have the answer | 51 = 44 % (35–53 %) | 11 = 9 % (5–16 %) |
+| **States something wrong** | **4 = 3 % (1–8 %)** | **18 = 15 % (10–23 %)** |
+| Answers with a source number `[n]` | 65 | 30 |
+| … that name a right document / whose passage holds the evidence | 64 / 64 | 27 / 23 |
+
+| 21 questions without an answer | Strict | Assisted |
+|---|---|---|
+| Handled well: said that it is missing, or corrected the question | 19 = 90 % (71–97 %) | 15 = 71 % (50–86 %) |
+
+Right in strict mode only: 5 questions, in assisted mode only: 44 (exact sign test, p < 0.001). In brackets: 95 % intervals (Wilson).
+
+### Where the answers get lost
+
+The search had the evidence in the first five passages for 104 of 117 questions (section 1). By the automatic rule, the 3B model's draft in strict mode was right for 73. Of these 73
+
+* 35 were shown as right answers, 2 more with a false note of a contradiction,
+* **29 were withheld completely, 7 lost the sentence with the answer.**
+
+So the check itself loses half of the right answers of this model (CLAUDE-112). Paraphrases, several documents and several steps: 0 of 22 in strict mode, 10 of 22 in assisted mode.
+In exchange strict mode shows far fewer wrong statements: 4 instead of 18.
+
+### Labels in assisted mode are useful
+
+Assisted mode shows everything and puts a label under it. The label says something:
+
+| Label of the answer | right | states something wrong | right among these |
+|---|---|---|---|
+| "Checked" | 48 | 7 | 87 % |
+| "Not from your documents" | 30 | 15 | 67 % |
+
+(81 right and 22 wrong answers, those to questions without an answer included; 3 right ones had another label.) "Checked" is no guarantee: at least five false statements were marked as found in the documents, for example that the departure screen shows "Gate closing" 20 minutes before the ship leaves (CLAUDE-055).
+
+**For daily use this means: assisted mode, look at the label, and open the passage for everything that matters.**
+
+### Notes of a contradiction
+
+Nine answers in each mode got the note "The documents disagree here". **Three notes were justified, six were not** (CLAUDE-110). Of 14 questions about conflicting or outdated documents only two got one.
+
+### Right answers by category
+
+| Category | Strict | Assisted |
+|---|---|---|
+| exact | 2/7 | 7/7 |
+| paraphrase | 0/8 | 5/8 |
+| several documents | 0/7 | 3/7 |
+| several steps | 0/7 | 2/7 |
+| similar names | 4/7 | 7/7 |
+| duplicates | 5/7 | 7/7 |
+| conflict | 3/7 | 5/7 |
+| outdated | 1/7 | 5/7 |
+| numbers | 6/8 | 8/8 |
+| money | 1/7 | 4/7 |
+| dates and times | 4/7 | 4/7 |
+| units | 4/7 | 6/7 |
+| negation | 6/7 | 7/7 |
+| ambiguous | 1/7 | 1/7 |
+| code | 3/8 | 5/8 |
+| other languages | 2/9 | 5/9 |
+
+### Reading, and what has to be known about the numbers
+
+* **Everything was read**, not only the part that the rules demand. The reader was the reviewer, a language model, and knew the mode; **no person has read the answers**. All judgements that differ from the automatic rule are in `review/rc10a/rag/human_reading.json`: strict 4 to right and 2 from right, assisted 4 and 3.
+* The first strict run ended after 86 questions, because the reviewer stopped the model server by mistake. The other 52 were asked again with the same settings; no question that had been answered was asked twice. So the held-out answers count as one run for each mode.
+* One run for each mode: how much the answers change between runs was not measured. No question was left out. No setting was changed after looking at the answers.
+* The mode changes the instruction to the model as well, so the difference between the modes is not only the check.
+
+
 
 ## Reading of files
 
@@ -197,12 +273,14 @@ says that a wrong answer can pass.
 | Search finds the evidence without a model | CONDITIONAL PASS: 98 of 117 in the first five; weak for paraphrases and across languages; edited workspace files need an index update (CLAUDE-052) |
 | Citations point to the right place | PASS for line ranges (117,650 passages checked) |
 | "Confirmed" can be trusted without reading the passage | FAIL: 17 % of wrong statements pass |
-| Refusal when nothing is found | PASS without a model; with a real model see part 3 |
+| Refusal when nothing is found | PASS without a model; CONDITIONAL PASS with a real 3B model: 19 of 21 strict, 15 of 21 assisted |
+| Answers of a real 3B model, assisted | CONDITIONAL PASS: 69 % right, 15 % state something wrong; the label helps to find those |
+| Answers of a real 3B model, strict | FAIL for daily use: 36 % right, half of the right drafts withheld; but only 3 % state something wrong |
 
 ## Not examined
 
-Real models and real embeddings; Gemini and Ollama adapters' own embedding paths beyond reading; reranking; conflicts.py, polarity.py, binding.py, text.py (only exercised);
+Larger models; answers over several turns; Gemini and Ollama adapters' own embedding paths beyond reading; reranking; polarity.py, binding.py, text.py (only exercised);
 files made by real Office programs; RTL layout; very large collections; concurrent indexing; web sources except the budget; the interface in a browser.
 
 The cases are the reviewer's inventions, one statement each, 5 to 14 per category and label: read single categories as hints. How often a real model writes such wrong drafts
-is unknown, so the share of wrong confirmed answers in use cannot be derived from these numbers.
+is known only for the one model of part 3, so the share of wrong confirmed answers in use cannot be derived from these numbers.

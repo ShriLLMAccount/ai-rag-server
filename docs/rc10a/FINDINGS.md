@@ -6,10 +6,10 @@ Written by `review/rc10a/tools/render_findings.py` from `findings.json`; change 
 |---|---|---|---|
 | P0 | blocks an isolated trial, or an immediate risk of losing much data | 0 | 0 |
 | P1 | must be resolved before real or private data | 3 | 3 |
-| P2 | important | 23 | 19 |
-| P3 | minor | 53 | 44 |
+| P2 | important | 25 | 20 |
+| P3 | minor | 52 | 43 |
 | P4 | optional | 32 | 11 |
-| all | | 111 | 77 |
+| all | | 112 | 77 |
 
 | Id | Severity | Kind | Finding |
 |---|---|---|---|
@@ -39,6 +39,8 @@ Written by `review/rc10a/tools/render_findings.py` from `findings.json`; change 
 | [CLAUDE-085](#claude-085) | P2 | confirmed defect | A conversation open in two tabs: the question goes to another provider than the page shows |
 | [CLAUDE-092](#claude-092) | P2 | confirmed defect | The last decision does not say that other files of the project were changed during the run |
 | [CLAUDE-093](#claude-093) | P2 | confirmed defect | "Every requirement is verified" although the new part was not made, if the sentence also asks for compatibility |
+| [CLAUDE-110](#claude-110) | P2 | confirmed defect | "The documents disagree here" is more often wrong than right: different periods, different things |
+| [CLAUDE-112](#claude-112) | P2 | design limitation | With a real 3B model strict mode withholds half of the right answers; it answers 36 % correctly, assisted mode 69 % |
 | [CLAUDE-001](#claude-001) | P3 | confirmed defect | An error page of a proxy (403, 413, 429, 500) is shown to the user as raw HTML |
 | [CLAUDE-004](#claude-004) | P3 | confirmed defect | Right answers that list one or two names are withheld in strict mode |
 | [CLAUDE-007](#claude-007) | P3 | confirmed defect | check-config accepts numbers and names with which the application fails, or silently finds nothing |
@@ -90,7 +92,6 @@ Written by `review/rc10a/tools/render_findings.py` from `findings.json`; change 
 | [CLAUDE-100](#claude-100) | P3 | test coverage gap | 26 of 77 behaviour-changing mutants survive every test that can run without Docker and a browser |
 | [CLAUDE-108](#claude-108) | P3 | confirmed defect | The index takes the first 50,000 files of a workspace and leaves out the rest without a word |
 | [CLAUDE-109](#claude-109) | P3 | confirmed defect | When a sentence is withheld, the next one that refers to it is still shown: "This fine was imposed by …" without the fine |
-| [CLAUDE-110](#claude-110) | P3 | confirmed defect | "The documents disagree here" about different periods and about the minutes of two meetings |
 | [CLAUDE-111](#claude-111) | P3 | confirmed defect | The project's script for hours of mixed work cannot start since RC8, so its evidence for long running ends with RC7 |
 | [CLAUDE-005](#claude-005) | P4 | confirmed defect | A bad request that quotes the words blocked_api_access is reported as a spending limit |
 | [CLAUDE-009](#claude-009) | P4 | confirmed defect | The switch of the sandbox has two names, and each is ignored without a word in one kind of installation |
@@ -370,7 +371,7 @@ Files: `backend/airag/grounding/verify.py:74`, `backend/airag/grounding/verify.p
 * **Expected:** 'may' where the source says 'must' is a different rule and is not confirmed, or the documentation names it.
 * **Observed:** Modal verbs are not compared: all 4 pure must/may/can exchanges of the targeted set were confirmed ('Guests must bring a bicycle' from 'Guests may bring a bicycle'), and g212 in the main set. If the question does not name the thing ('Which kayak has a rudder?') and the property is one word, it is confirmed: 'The Heron has a rudder' and 'The Heron is suitable for beginners', both only said of the Otter (2 of 4 in the targeted set; the 2 withheld ones name the thing in the question). Up to 25-34 % unknown words per sentence are tolerated, so one invented word in an enumeration passes: 'celery, milk, mustard and nuts' where the source has no nuts. 'Lund has the most employees, 24' confirmed although Gdynia has 41; 'revenue rose' confirmed if the sentence also contains the other word. 5 of 6 correct relative statements withheld (second xfail test: broad; documented as rc5 limit 14). First xfail ('the long course is 5 km') is nearly isolated: 1 of 8 siblings.
 * **Impact:** For rules, contracts and house regulations this is the difference that matters. Not in KNOWN_LIMITATIONS.
-* **Evidence:** Labelled case set, frozen before the run. Found by a second reviewer as well: Strict mode confirms a property that only another document gives for another thing. Found by a second reviewer as well: An invented item in a list of three or more is confirmed. Found by a second reviewer as well: Superlatives, opposite directions and rewritten relative amounts are judged by word overlap. With a real 3B model: "The board was going to meet next on 24 September 2025" was confirmed for the question about the meeting after that day, and a comparison of car mileage was confirmed with lines about passenger fares (review/rc10a/repro/rag/leftovers_and_conflicts.py, last cases).
+* **Evidence:** Labelled case set, frozen before the run. Found by a second reviewer as well: Strict mode confirms a property that only another document gives for another thing. Found by a second reviewer as well: An invented item in a list of three or more is confirmed. Found by a second reviewer as well: Superlatives, opposite directions and rewritten relative amounts are judged by word overlap. With a real 3B model: "The board was going to meet next on 24 September 2025" was confirmed for the question about the meeting after that day, and a comparison of car mileage was confirmed with lines about passenger fares (review/rc10a/repro/rag/leftovers_and_conflicts.py, last cases). In assisted mode it marked at least five false statements as found in the documents, among them "The departure screen shows 'Gate closing' for a sailing that leaves in 20 minutes" and a wave height at an accident that no document gives.
 * **Reproduction:** review/rc10a/repro/rag/run_grounding_cases.py --cases grounding_cases_targeted.json --show
 * **Recommended correction:** Compare the modal class (obligation / permission / ability) of the matched clause like negation.
 * **Recommended test:** must/may/can/should pairs both ways.
@@ -559,6 +560,38 @@ Files: `backend/airag/agent/evidence.py:487`, `backend/airag/agent/requirements.
 * **Recommended correction:** In the branch for compatibility, return "look" if names of the point are in no test (the value `missing` is there already). Better: split "..., but existing ... must ..." into two points.
 * **Recommended test:** One mixed sentence, a test that passes before and after, and a change that does nothing: the level must not be "verified".
 * **Checked a second time by the lead reviewer:** the code was read and shows the described behaviour
+
+## CLAUDE-110
+
+**"The documents disagree here" is more often wrong than right: different periods, different things**
+
+P2, confirmed defect, confidence high, component: evidence check / conflicts
+
+Files: `backend/airag/grounding/conflicts.py:57`, `backend/airag/grounding/conflicts.py:100`, `backend/airag/grounding/answer.py:381`
+
+* **Expected:** A contradiction is reported only between two values for the same thing at the same time.
+* **Observed:** "Next meeting: 24 September 2025" and "Next meeting: 18 March 2026" from the minutes of two meetings, and passengers in 2024 against passengers from January to June 2025, are reported as a contradiction, although the question names the year or the meeting.
+* **Impact:** The note stands in the answer as the application's own statement and says something untrue about the owner's documents. False notes teach the reader to ignore the true ones, which are useful: with outdated documents they are often the only hint.
+* **Evidence:** 138 held-out questions, notes at 9 answers, the same in strict and assisted mode because no model is involved: 3 justified (ho-conf-01, ho-dup-06, ho-outd-02), 6 not (ho-numeric-01, ho-date-05, ho-ambig-01: speed of a ship against a limit for wind, ho-ambig-02: three different cranes, ho-code-03: two different exit codes, ho-code-04: notice after 15 minutes against vouchers after 90). 14 questions of the set are about conflicting or outdated documents; two of them got a note. KNOWN_LIMITATIONS (RC4, no. 5) names contradictions that are missed, not false ones.
+* **Reproduction:** review/rc10a/repro/rag/leftovers_and_conflicts.py, cases 'next meeting' and 'passengers'; the others with the held-out documents
+* **Recommended correction:** If the question names a year or a date, compare only passages of that period, taken from the sentence, the heading or the file name; without a period in the question say "different values in different documents" and give the dates of the documents.
+* **Recommended test:** Both cases of the script, and one true contradiction for the same year that must still be reported.
+
+## CLAUDE-112
+
+**With a real 3B model strict mode withholds half of the right answers; it answers 36 % correctly, assisted mode 69 %**
+
+P2, design limitation, confidence high, component: evidence check / strict mode
+
+Files: `backend/airag/grounding/verify.py`, `backend/airag/grounding/answer.py`, `docs/rc9/EVALUATION_RESULTS.md:37`, `docs/rc9/KNOWN_LIMITATIONS.md:30`
+
+* **Expected:** A person who asks simple questions about own documents gets a right answer in strict mode in most cases, or the documents say how often not, and what else to do.
+* **Observed:** 117 held-out questions with an answer. The model's draft was right 73 times by the automatic rule; strict mode showed 35 of these as right answers, 2 with a false note of a contradiction, and withheld or cut 36. None of 22 questions in other words, over several documents or with several steps was answered. After reading: strict 42 of 117 right (28 to 45 %), assisted 81 (60 to 77 %); only strict right 5, only assisted 44. Typical reasons: "does not state this about ferry, isles" for the managing director of the Kharrow Isles Ferry Trust, "says this about running, not about mv", "true according to the sources, but it does not answer the question" for the right shoal.
+* **Impact:** Strict mode does protect: 4 answers stated something wrong, against 18 in assisted mode, and it handled 19 of 21 questions without an answer well, against 15. But an owner who uses it daily gets "I can't answer this" for things that stand in the documents. The page and KNOWN_LIMITATIONS call it experimental and say that it withholds many right answers; EVALUATION_RESULTS gives the reason as models that are too small, while here half of the right drafts of a 3B model were lost in the check itself.
+* **Evidence:** review/rc10a/rag: evaluate.py, drafts.py, totals.py, human_reading.json. One model, one run, invented documents.
+* **Reproduction:** review/rc10a/rag/evaluate.py answers --mode strict with a local model, then score, drafts.py and totals.py (review/rc10a/README.md)
+* **Recommended correction:** Words that only name the kind or the owner of a thing (MV, Trust, ferry, the project's own name) should not count as another subject; show withheld sentences closed but visible in the answer, not only in the evidence box; give the measured numbers in the documents. Recommend assisted mode with a look at the passages for daily use.
+* **Recommended test:** The stored drafts of this run as fixed cases: the share of right drafts that are shown must not fall, and no wrong one may be added.
 
 ## CLAUDE-001
 
@@ -1380,22 +1413,6 @@ Files: `backend/airag/grounding/answer.py`, `backend/airag/grounding/verify.py`
 * **Reproduction:** review/rc10a/repro/rag/leftovers_and_conflicts.py, cases 'fine' and 'price'
 * **Recommended correction:** If a withheld sentence is directly followed by one that begins with this/that/it/they, withhold both; if no shown sentence covers the question, use the text for "no direct answer" with the closest passage, which exists already.
 * **Recommended test:** The two cases of the script.
-
-## CLAUDE-110
-
-**"The documents disagree here" about different periods and about the minutes of two meetings**
-
-P3, confirmed defect, confidence high, component: evidence check / conflicts
-
-Files: `backend/airag/grounding/conflicts.py:57`, `backend/airag/grounding/conflicts.py:100`, `backend/airag/grounding/answer.py:381`
-
-* **Expected:** A contradiction is reported only between two values for the same thing at the same time.
-* **Observed:** "Next meeting: 24 September 2025" and "Next meeting: 18 March 2026" from the minutes of two meetings, and passengers in 2024 against passengers from January to June 2025, are reported as a contradiction, although the question names the year or the meeting.
-* **Impact:** The note stands in the answer as the application's own statement. False notes teach the reader to ignore the true ones, which are useful: with outdated documents they are often the only hint.
-* **Evidence:** Two false notes among the first 86 strict answers of a real 3B model (ho-date-05, ho-numeric-01); repeated without a model. KNOWN_LIMITATIONS (RC4, no. 5) names contradictions that are missed, not false ones.
-* **Reproduction:** review/rc10a/repro/rag/leftovers_and_conflicts.py, cases 'next meeting' and 'passengers'
-* **Recommended correction:** If the question names a year or a date, compare only passages of that period, taken from the sentence, the heading or the file name; without a period in the question say "different values in different documents" and give the dates of the documents.
-* **Recommended test:** Both cases of the script, and one true contradiction for the same year that must still be reported.
 
 ## CLAUDE-111
 
