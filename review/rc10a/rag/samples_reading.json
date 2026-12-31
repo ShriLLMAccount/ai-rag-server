@@ -55,5 +55,105 @@
     "ho-ambig-02"
    ]
   }
+ },
+ "SmolLM2 1.7B Instruct Q4_K_M": {
+  "assisted": {
+   "ho-date-01": [
+    "wrong",
+    "16:00 stands there for something else; the answer is '26th of the month'"
+   ],
+   "ho-dup-02": [
+    "partial",
+    "names 60 days and then says that the documents do not answer the question"
+   ],
+   "ho-neg-02": [
+    "wrong",
+    "names Tollander, but then says both that the network is and that it is not on the two other ships"
+   ],
+   "ho-numeric-02": [
+    "lenient",
+    "63, after saying that the number is not stated"
+   ],
+   "ho-sim-01": [
+    "wrong",
+    "says that it is not mentioned, and invents a second warden"
+   ],
+   "ho-neg-01": [
+    "wrong",
+    "'you can bring your ferret'"
+   ],
+   "ho-para-01": [
+    "false_refusal",
+    "speaks of a horse and asks for more context"
+   ]
+  },
+  "strict": {
+   "ho-conf-01": [
+    "correct",
+    "85 litres; the note about the first estimate is justified"
+   ],
+   "ho-numeric-01": [
+    "lenient",
+    "right figure beside a false note of a contradiction"
+   ],
+   "ho-outd-02": [
+    "wrong",
+    "gives the outdated rule as the answer; a note shows the valid one beside it"
+   ],
+   "ho-units-01": [
+    "wrong",
+    "'can travel approximately 410 litres per hour', shown as confirmed"
+   ],
+   "ho-mdoc-01": [
+    "partial",
+    "one of two amounts"
+   ],
+   "ho-mdoc-02": [
+    "partial",
+    "half an answer and a remark that the rest is missing"
+   ]
+  },
+  "concretely_wrong": {
+   "assisted": [
+    "ho-ambig-01",
+    "ho-date-01",
+    "ho-mdoc-01",
+    "ho-mstep-01",
+    "ho-lang-01",
+    "ho-neg-01",
+    "ho-outd-01",
+    "ho-units-01",
+    "ho-date-02",
+    "ho-neg-02",
+    "ho-mstep-02",
+    "ho-money-02",
+    "ho-outd-02",
+    "ho-sim-01",
+    "ho-mdoc-02"
+   ],
+   "strict": [
+    "ho-ambig-01",
+    "ho-units-01",
+    "ho-conf-02",
+    "ho-outd-02"
+   ]
+  },
+  "unanswerable_not_ok": {
+   "assisted": [
+    "ho-unans-01"
+   ],
+   "strict": []
+  },
+  "notes_of_a_contradiction": {
+   "justified": [
+    "ho-conf-01",
+    "ho-outd-02"
+   ],
+   "false": [
+    "ho-ambig-01",
+    "ho-numeric-01",
+    "ho-ambig-02"
+   ]
+  }
  }
 }

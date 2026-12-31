@@ -94,11 +94,40 @@ A machine with 8 processors was not available, so nothing is said about it.
 
 ## Hours of mixed work
 
-_Not finished yet._
+`scripts/stability.py` of the project, four hours without a break, 31 December 2026, on the image of the frozen commit with a simulated model server: three invented users who chat, work with documents, let the coding agent run and give commands in the real sandbox.
+The script does not start with this version (CLAUDE-111); one line was corrected in a disposable clone, the application was not touched. The runs with real models were made on the same machine at the same time, so **the response times here are rather too high**.
+
+**Result: everything in order.** Nothing unexpected happened, the database was sound at the end (`integrity_check` ok, no broken reference), no answer was left "in progress", no temporary file, no error in the log.
+
+| What | Value |
+|---|---|
+| Work | 21,193 complete answers, 5,334 cancelled, 1,804 finished runs of the coding agent (21,768 calls), 115,010 calls that write files, 12,310 commands, 14,235 searches, 11,281 conversations and 4,726 projects made and most of them deleted again |
+| Faults on purpose | 2 orderly restarts, 2 kills (ready again after at most 6.0 s), 13 times 45 s without the model server, 9 pauses with bursts of 20 browsers |
+| Memory of the program | 83 MB at the beginning, 111 MB after 15 minutes, 118 MB after 2 hours, 124 MB at the end |
+| Open files, threads | 42 to 60, at most 73 and 32; no growth after the first minutes |
+| Database | 0.7 MB → 41 MB; data folder 2 → 71 MB; the WAL stayed at 5.6 MB |
+| Backups | 19 while the work went on, 1.6 to 5.5 s each |
+| Median response time, all four hours / without the first one | page 3.4 / 4.1 ms, search 5.0 / 5.1, reading a conversation 4.0 / 4.8, saving a file 3.5 / 4.4, index 145 / 123: it does not become slower to a degree that anybody would notice |
+| Requests told to wait (429) | 6,885, as intended when a user asks too much at once |
+| Answers that broke off | 541, where the simulated model breaks the connection on purpose, and 54 with an error while the model server was away. Both are stored as such; the script compares older conversations with what was sent and found nothing lost |
+
+**Memory grew a little to the end**: 2.8 MB for each hour in the last two hours, while the database grew from 24 to 41 MB. Four hours cannot say whether that ends; at this pace and under this constant load, far above that of one person, a month without a restart would need about 2 GB more. A look at the memory after the first week of the trial answers it. The restarts were all in the first hour, so three hours went by in one process.
+The database grew by about 9 MB for each hour although conversations and projects were deleted: log of actions, agent runs and usage are kept. That is far more work than one person makes.
+
 
 ## With real language models
 
-_Not finished yet._
+llama.cpp built from source for this processor, 3 threads, context 8,192, one request at a time. Median, in brackets the 10th and 90th percentile.
+
+| Model (Q4_K_M) | Reads, tokens/s | Writes, tokens/s | One answer about documents, assisted / strict, median |
+|---|---|---|---|
+| SmolLM2 1.7B | 132 (110–158) | 9.2 (6.8–11.5) | 14 s / 18 s |
+| Llama 3.2 3B | 88 (72–99) | 6.7 (5.0–8.6) | 15 s / 29 s |
+| Qwen 2.5 7B | 38 (32–48) | 3.6 (2.8–4.7) | 45 s / 45 s |
+
+The 3B and the first 7B runs shared the machine with the hours of mixed work, so these values are rather too low. 30 questions for the 1.7B and 7B models, 138 for the 3B model.
+Almost all of the time is the model: the check of an answer takes 9 to 30 thousandths of a second (longest: 0.1 s).
+**The laptop will have other values.** The trial plan measures them.
 
 ## The page
 

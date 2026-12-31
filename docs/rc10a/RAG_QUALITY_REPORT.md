@@ -1,6 +1,6 @@
 # Retrieval and answers: quality
 
-Frozen commit `9b72d87`. Findings CLAUDE-052 to CLAUDE-067, CLAUDE-108 to CLAUDE-110 and CLAUDE-112 in [FINDINGS.md](FINDINGS.md). Three things are measured separately, because they can fail separately:
+Frozen commit `9b72d87`. Findings CLAUDE-052 to CLAUDE-067, CLAUDE-108 to CLAUDE-110, CLAUDE-112 and CLAUDE-113 in [FINDINGS.md](FINDINGS.md). Three things are measured separately, because they can fail separately:
 
 1. **Does the search find the passage?** No language model takes part.
 2. **Does the evidence check tell right statements from wrong ones?** A scripted "model" writes known statements; no language model takes part.
@@ -222,6 +222,28 @@ Nine answers in each mode got the note "The documents disagree here". **Three no
 * The first strict run ended after 86 questions, because the reviewer stopped the model server by mistake. The other 52 were asked again with the same settings; no question that had been answered was asked twice. So the held-out answers count as one run for each mode.
 * One run for each mode: how much the answers change between runs was not measured. No question was left out. No setting was changed after looking at the answers.
 * The mode changes the instruction to the model as well, so the difference between the modes is not only the check.
+
+### Smaller and larger models: a sample
+
+The first two held-out questions of each category, 29 with an answer and one without, one run for each mode. Everything was read; judgements in `review/rc10a/rag/samples_reading.json`.
+
+| 29 questions with an answer | 1.7B (SmolLM2) | 3B (Llama 3.2) | 7B (Qwen 2.5) |
+|---|---|---|---|
+| **Right, strict** | 6 (10–38 %) | 7 (12–42 %) | **7** (12–42 %) |
+| **Right, assisted** | 9 (17–49 %) | 15 (34–69 %) | **21** (54–85 %) |
+| States something wrong, strict / assisted | 4 / 15 | 2 / 8 | 1 / 4 |
+| Refused although answerable, strict / assisted | 15 / 1 | 15 / 3 | 18 / 1 |
+| Strict: drafts that were right → shown right / with a note of a contradiction / lost | 13 → 5 / 2 / 6 | 14 → 5 / 1 / 8 | 21 → 6 / 3 / 12 |
+| Notes "The documents disagree here", justified / false | 2 / 3 | 2 / 3 | 2 / 3 |
+
+(The row of the drafts uses the automatic rule, the others the reading.)
+
+* **A better model helps in assisted mode and not at all in strict mode.** The 7B model wrote 21 right drafts, and strict mode lost 12 of them. The limit of strict mode is the check, not the model. Lost were for example "Ordinary lost items are stored for 60 days" (the document says "normal"), "The managing director of the Kharrow Isles Ferry Trust is Teodora Brask", and "On MV Tollander, there is no passenger wireless network".
+* **The 1.7B model is not fit for questions about own documents**: in assisted mode more wrong answers than right ones. "You can bring your ferret" stood above a passage that forbids it, with the label "Checked: 1 of 4 statements found".
+* Strict mode does not protect completely either. "At service speed, MV Saltwren can travel approximately 410 litres per hour" was shown as confirmed (CLAUDE-055).
+* **The label "Not from your documents" is often false** (CLAUDE-113): it stood under 13 of the 21 right answers of the 7B model and under 30 of the 81 of the 3B model above, all taken from the documents. For the 7B model it says nothing about whether the answer is right.
+* The question about service B403 was refused by strict mode for all three models with "The indexed documents never mention B403". They do: the table is in HTML, and its cells run together when it is read (CLAUDE-058).
+* 29 questions are few, the intervals are wide. The difference between the two modes with 7B (21 to 7; 14 questions only in assisted, none only in strict mode, p < 0.001) is far outside of chance, that between 1.7B and 3B is not.
 
 
 

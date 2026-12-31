@@ -84,6 +84,7 @@ The model server runs on the laptop beside AIRAG and listens at the address of D
 | Threads | 4, not 8; compare once with 6 |
 
 Ask the same 20 questions of the development set (15 with an answer, 5 without) with each model in *Assisted*, write down right, wrong, refused, the label under the answer, and seconds. Choose the smallest model that is not clearly worse.
+In a sample of 29 questions here a 1.7B model was right 9 times, a 3B model 15 times and a 7B model 21 times; begin with a model of the 7B class and go down only if it is too slow.
 **Not in *Strict*:** in this review a 3B model answered 69 % of 117 questions rightly in assisted mode and only 36 % in strict mode, because the check withheld half of its right answers (CLAUDE-112). Strict stated something wrong less often (3 against 15 %). Use it for single questions where a refusal is better than a wrong answer.
 **Accept if:** at least 9 of the 15 are right; no more than 2 of 20 answers are wrong and marked "Checked"; half of the answers come within 2 minutes. If only the time fails, use a smaller model, and write it down. With 20 questions chance plays a large part: this step sorts out unusable models, it does not measure a good one.
 

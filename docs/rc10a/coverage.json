@@ -1441,10 +1441,10 @@
   "purpose": "Measurement with a real model, for later",
   "files_reviewed": [],
   "tests_executed": [
-   "review/rc10a/repro/agent/try_real_model_tasks.py: 7 calls with a scripted local server"
+   "review/rc10a/repro/agent/try_real_model_tasks.py: 7 calls with a scripted local server; review/rc10a/repro/agent/real_model_tasks.py with a 3B and a 7B model, 48 runs (review/rc10a/repro/agent/real_model_results.jsonl)"
   ],
   "evidence": "Output of the try-out: ok",
-  "limitations": "Never run with a real model. Runs the model's programs without a container.",
+  "limitations": "Two small models, one run for each task and way. The programs of the models ran in a container without internet.",
   "findings": []
  },
  {

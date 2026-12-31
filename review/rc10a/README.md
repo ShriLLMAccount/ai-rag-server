@@ -44,4 +44,6 @@ Do not run scripts that measure time beside others.
 python review/rc10a/rag/evaluate.py retrieval --corpus review/rc10a/rag/corpus/dev --out /tmp/retrieval.json
 ```
 
+Judgements of the reader: `rag/human_reading.json` (3B model, all questions) and `rag/samples_reading.json` (1.7B and 7B, samples of 30).
+
 `corpus/heldout` is the held-out set. Every run on it has to be told in the report; it must not be used to adjust anything. `evaluate.py answers` asks a real model, `evaluate.py score` counts, and `rag/drafts.py` compares what the model wrote with what strict mode showed. `rag/totals.py` counts again after the reading in `rag/human_reading.json`. The rules are in `rag/corpus/SCORING.md`; `rag/corpus/validate.py` checks the collection.
