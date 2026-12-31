@@ -82,6 +82,9 @@ def download_job(job_id: str, request: Request, user: User = Depends(current_use
         audit(ctx.db, user.id, "batch_job_refused", "batch_job", job_id, classification=cls)
         raise HTTPException(status_code=409, detail=f"the data of this job is {cls}, and {row['provider_id']} "
                             + ("no longer exists" if cfg is None else "is disabled" if not cfg.enabled else "is not approved for that"))
+    if why := batch.missing(ctx.db, ctx.retrieval, row):
+        audit(ctx.db, user.id, "batch_job_refused", "batch_job", job_id, reason="its sources were changed or deleted")
+        raise HTTPException(status_code=409, detail=f"{why}. Cancel it and ask the question again")
     audit(ctx.db, user.id, "batch_job_downloaded", "batch_job", job_id, classification=row["classification"])
     return Response(row["job_json"], media_type="application/json", headers={
         "Content-Disposition": f'attachment; filename="{job_id}.job.json"', "Cache-Control": "no-store"})

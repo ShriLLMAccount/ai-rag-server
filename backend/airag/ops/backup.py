@@ -42,6 +42,7 @@ from typing import Any
 
 from .. import __version__
 from ..config import Settings
+from ..core import forget
 from ..core.redaction import is_secret_path
 from . import datadir, restored
 from .datadir import DataDirError, InUse
@@ -269,6 +270,9 @@ class _Tree:
         mine, theirs = {k: v[1] for k, v in self.files.items()} | self.links, {k: v[1] for k, v in other.files.items()} | other.links
         return sorted(k for k in {*mine, *theirs} if mine.get(k) != theirs.get(k))
 
+    def tops(self) -> set[str]:
+        return {k.split("/")[2] for k in (*self.files, *self.links, *self.dirs, *self.special)}
+
 
 def _add_file(tar: tarfile.TarFile, src: Path, arc: str) -> dict[str, Any] | None:
     """Archive one regular file; the manifest entry describes the bytes actually archived.
@@ -309,6 +313,28 @@ def _link_stays_inside(arc: str, target: str) -> bool:
     return tuple(end[:3]) == parts[:3]
 
 
+def _ids(db_file: Path, query: str) -> set[str] | None:
+    conn = _readonly(db_file)
+    try:
+        return {str(r[0]) for r in conn.execute(query)}
+    except sqlite3.DatabaseError:  # a schema without such a table
+        return None
+    finally:
+        conn.close()
+
+
+def _without_owner(db_copy: Path, trees: dict[str, _Tree]) -> tuple[dict[str, set[str]], list[str]]:
+    """Directories of projects and patches that the database does not know. They are not archived: what a user has deleted must not come back with
+    a backup. (What nobody is known to have deleted stays on the disk and is named, because it may be wanted.)"""
+    out: dict[str, set[str]] = {}
+    for name, table, pattern in (("workspaces", "projects", datadir.PROJECT_ID), ("patch-backups", "patches", datadir.PATCH_ID)):
+        if name in trees and (known := _ids(db_copy, f"SELECT id FROM {table}")) is not None:  # noqa: S608 - two fixed names
+            out[name] = {d for d in trees[name].tops() if pattern.fullmatch(d) and d not in known}
+    deleted = _ids(db_copy, "SELECT target_id FROM audit_log WHERE action = 'project_deleted'") or set()
+    return out, [f"not kept, because no project leads to it: data/workspaces/{p}. airag cleanup --dry-run says more"
+                 for p in sorted(out.get("workspaces", set()) - deleted)]
+
+
 def _projects(db_file: Path) -> set[str]:
     """Projects of users. Each has a directory from the moment it is made."""
     conn = _readonly(db_file)
@@ -329,6 +355,7 @@ def _snapshot(settings: Settings, copy: Path) -> None:
         conn.close()
     os.chmod(copy, 0o600)
     restored.remove_credentials(copy)
+    forget.clean_copy(copy, settings.workspaces_dir)
 
 
 def _write_archive(settings: Settings, partial: Path, stamp: str, *, include_workspaces: bool, last_try: bool) -> dict[str, Any]:
@@ -344,15 +371,16 @@ def _write_archive(settings: Settings, partial: Path, stamp: str, *, include_wor
         integrity = _integrity(db_copy)
         if integrity != "ok":
             raise BackupError(f"database integrity check failed: {integrity}")
-        scratch = _test_copies(db_copy)  # made anew before every use; the working copies belong to the runs and are kept
-        if include_workspaces:
-            before["workspaces"].without(scratch)
+        left_out, unclear = _without_owner(db_copy, before)
+        left_out.setdefault("workspaces", set()).update(_test_copies(db_copy))  # made anew before every use; the working copies belong to the runs and are kept
+        for n, t in before.items():
+            t.without(left_out.get(n, set()))
         known = _uploads_in(db_copy)
         uploads = _Tree(settings.uploads_dir, "data/uploads")
         members = [(db_copy, DB_MEMBER)]
         # An upload that the snapshot does not know came later, or is the rest of an upload that failed.
         members += [(p, a) for a, (p, _) in uploads.files.items() if p.name in known or not _UPLOAD.fullmatch(p.name)]
-        problems: list[str] = []
+        problems: list[str] = unclear
         dirs: list[str] = []
         links: list[dict[str, str]] = []
         for t in before.values():
@@ -377,7 +405,7 @@ def _write_archive(settings: Settings, partial: Path, stamp: str, *, include_wor
                     files = [m for src, arc in members if (m := _add_file(tar, src, arc)) is not None]
                     have = {f["path"] for f in files}
                     changed = [c for n, t in before.items()
-                               for c in t.changes(_Tree(trees[n], f"data/{n}").without(scratch if n == "workspaces" else set()))]
+                               for c in t.changes(_Tree(trees[n], f"data/{n}").without(left_out.get(n, set())))]
                     missing = [n for n in known if f"data/uploads/{n}" not in have]
                     if missing and set(missing) - set(_uploads_in(settings.db_path)):
                         changed.append("data/uploads")  # deleted by a user while the backup ran

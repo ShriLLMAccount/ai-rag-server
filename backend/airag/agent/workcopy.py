@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import contextlib
 import logging
-import os
 import shutil
 from pathlib import Path
 from typing import Any
@@ -19,6 +18,7 @@ from typing import Any
 from ..core.redaction import is_secret_path
 from ..db import Database, loads, new_id, now
 from ..workspace import safefs
+from ..workspace.safefs import remove_tree
 from ..workspace.service import WorkspaceService, sha256
 
 log = logging.getLogger("airag.agent")
@@ -47,22 +47,6 @@ class CopyError(Exception):
     def __init__(self, message: str) -> None:
         super().__init__(message)
         self.message = message
-
-
-def remove_tree(root: Path) -> bool:
-    """Delete a directory in which a test run may have left directories without write permission. Never follows links."""
-    try:
-        shutil.rmtree(root)
-    except FileNotFoundError:
-        pass
-    except OSError:
-        for base, dirs, _ in os.walk(root):  # does not enter linked directories
-            for p in (base, *(os.path.join(base, d) for d in dirs)):
-                if not os.path.islink(p):
-                    with contextlib.suppress(OSError):
-                        os.chmod(p, 0o700)
-        shutil.rmtree(root, ignore_errors=True)
-    return not root.exists()
 
 
 class WorkCopies:
@@ -264,7 +248,9 @@ class WorkCopies:
     def remove(self, run: dict[str, Any]) -> None:
         for pid in self._of(run["id"]):
             patches = [r["id"] for r in self.db.query("SELECT id FROM patches WHERE project_id=?", (pid,))]
-            remove_tree(Path(self.ws.root(pid)))
+            if not remove_tree(Path(self.ws.root(pid))):
+                log.warning("the working copy %s could not be removed; the next start tries again", pid)
+                continue  # its record leads to it, see remove_orphans
             for p in patches:
                 shutil.rmtree(self.ws.settings.patch_backups_dir / p, ignore_errors=True)
             self.db.execute("DELETE FROM projects WHERE id=? AND kind='agent_copy'", (pid,))
@@ -274,7 +260,7 @@ class WorkCopies:
         rows = self.db.query(
             "SELECT id FROM projects WHERE kind='agent_copy' AND description NOT IN (SELECT id FROM agent_runs)"
         )
-        for r in rows:
-            remove_tree(Path(self.ws.root(r["id"])))
-            self.db.execute("DELETE FROM projects WHERE id=? AND kind='agent_copy'", (r["id"],))
-        return len(rows)
+        gone = [r["id"] for r in rows if remove_tree(Path(self.ws.root(r["id"])))]
+        for pid in gone:
+            self.db.execute("DELETE FROM projects WHERE id=? AND kind='agent_copy'", (pid,))
+        return len(gone)

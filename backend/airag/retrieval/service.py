@@ -5,9 +5,14 @@ Sources per project:
 * ``upload``    – files uploaded as project documents (``files`` table).
 * ``workspace`` – files in the project's code workspace.
 
-Indexing is incremental (size/mtime then SHA-256), deletes documents whose
+Indexing is incremental (size, mtime and ctime, then SHA-256), deletes documents whose
 sources disappeared, never follows symlinks, excludes credential files and
 common build/VCS directories, and records a per-project index version.
+
+The index is a copy, and the files are what counts. Every passage that a search finds is compared with its file before anybody gets it
+(``_current``), so that the text of a file that was changed, moved or deleted, by whatever means, is never given out as the present one. What the
+application itself changes is taken out of the index at once (``files_changed``). New content is found when the index has read it; until then the
+document is ``pending``, and the search says how many there are.
 """
 
 from __future__ import annotations
@@ -18,9 +23,10 @@ import hashlib
 import logging
 import os
 import re
+import sqlite3
 import stat
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from textwrap import shorten
@@ -28,6 +34,7 @@ from typing import Any
 
 from .. import privacy
 from ..config import RetrievalSettings
+from ..core import forget
 from ..core.redaction import REDACTED, is_secret_path, redact, redact_key_parts
 from ..db import Database, dumps, loads, new_id, now
 from ..grounding.evidence import document_title, outdated_reason
@@ -73,6 +80,10 @@ DEFAULT_EXCLUDED_GLOBS = ["*.min.js", "*.min.css", "*.map", "*.lock", "package-l
 # The embedder does not take this text; another one may be fine.
 REFUSED = {ErrorCode.BAD_REQUEST, ErrorCode.CONTEXT_LENGTH}
 PROBE = "A short sentence that shows whether embedding works."
+# The clock of a file system is a few milliseconds behind the one that writes down when a file was read.
+CLOCK_S = 0.05
+GIVEN_BYTES = 20_000_000  # a file that is given along can be larger than those that are indexed
+ROUNDS = 6  # of a search that finds passages of changed files and has to look for others
 
 
 class _Gone(Exception):
@@ -109,6 +120,8 @@ class SourceFile:
     mtime: float
     abs_path: Path
     classification: str
+    ctime: float = 0.0
+    read_at: float = 0.0  # when its content was read, set by the run
 
 
 def _load_gitignore(root: Path) -> list[str]:
@@ -142,12 +155,8 @@ def _ignored(rel: str, is_dir: bool, patterns: list[str]) -> bool:
     return False
 
 
-def walk_workspace(root: Path, extra_excludes: list[str], max_files: int = 50_000) -> Iterator[tuple[str, os.stat_result]]:
-    """Yield (relative_posix_path, lstat) for regular files, never following symlinks.
-
-    The walk is fd-relative (``safefs.walk``): a directory swapped for a symlink while indexing cannot lead
-    outside the workspace.
-    """
+def _pruning(root: Path, extra_excludes: list[str]) -> Callable[[str, bool], bool]:
+    """Which files and directories the index leaves out: (path, is it a directory) -> left out."""
     patterns = DEFAULT_EXCLUDED_GLOBS + _load_gitignore(root) + list(extra_excludes)
 
     def prune(rel: str, is_dir: bool) -> bool:
@@ -155,7 +164,16 @@ def walk_workspace(root: Path, extra_excludes: list[str], max_files: int = 50_00
             return rel.rsplit("/", 1)[-1] in DEFAULT_EXCLUDED_DIRS or _ignored(rel, True, patterns)
         return _ignored(rel, False, patterns) or is_secret_path(rel)
 
-    count = 0
+    return prune
+
+
+def walk_workspace(root: Path, extra_excludes: list[str], max_files: int = 50_000) -> Iterator[tuple[str, os.stat_result]]:
+    """Yield (relative_posix_path, lstat) for regular files, never following symlinks.
+
+    The walk is fd-relative (``safefs.walk``): a directory swapped for a symlink while indexing cannot lead
+    outside the workspace.
+    """
+    prune, count = _pruning(root, extra_excludes), 0
     for rel, typ, st in safefs.walk(str(root), "", max_entries=max_files * 4, prune=prune):
         if typ != "file":
             continue
@@ -206,6 +224,7 @@ class RetrievalService:
         self._indexing: set[str] = set()  # projects that are being indexed or wait for their turn
         self._stop: set[str] = set()  # those whose run is to end after the present document
         self._sem = asyncio.Semaphore(max(1, settings.max_index_concurrency))
+        self._hashes: dict[tuple[Any, ...], str] = {}  # of files that look different from what was read, but may be the same
 
     def chunking_key(self) -> str:
         """Chunking parameters that shape the stored chunks; a change rebuilds the index (never mixes layouts)."""
@@ -355,6 +374,7 @@ class RetrievalService:
         base["documents"] = counts
         base["chunks"] = chunks
         base["outdated_documents"] = self.outdated_documents([project_id])
+        base["pending_documents"] = self.pending_documents([project_id])
         base["embedder"] = getattr(self.embedder, "key", None)
         base["embedder_semantic"] = bool(getattr(self.embedder, "semantic", False))
         base["embedding_profile"] = self.embedding_profile()
@@ -372,6 +392,10 @@ class RetrievalService:
         return sum(int(self.db.scalar("SELECT COUNT(*) FROM documents WHERE status = 'indexed' AND project_id = ? AND"
                                       " chunk_format != ?", (p, self.chunking_key()), 0)) for p in project_ids)
 
+    def pending_documents(self, project_ids: list[str]) -> int:
+        """Files that are new, or were changed or replaced, since the index last read them. A search does not find what is in them yet."""
+        return sum(int(self.db.scalar("SELECT COUNT(*) FROM documents WHERE project_id = ? AND status = 'pending'", (p,), 0)) for p in project_ids)
+
     def mark_interrupted(self) -> int:
         cur = self.db.execute("UPDATE index_state SET status = 'interrupted' WHERE status = 'indexing'")
         return cur.rowcount
@@ -388,11 +412,195 @@ class RetrievalService:
                                   privacy.most_restrictive([f["classification"], classification])))
         ws = self.workspaces_dir / project_id
         if include_workspace and ws.is_dir() and not ws.is_symlink():
-            settings = loads(self.db.scalar("SELECT settings_json FROM projects WHERE id = ?", (project_id,)), {})
-            excludes = list(self.settings.extra_excludes) + list(settings.get("index_excludes", []))
-            for rel, st in walk_workspace(ws, excludes):
-                out.append(SourceFile("workspace", rel, rel, st.st_size, st.st_mtime, ws / rel, classification))
+            for rel, st in walk_workspace(ws, self._excludes(project_id)):
+                out.append(SourceFile("workspace", rel, rel, st.st_size, st.st_mtime, ws / rel, classification, st.st_ctime))
         return out
+
+    def _excludes(self, project_id: str) -> list[str]:
+        settings = loads(self.db.scalar("SELECT settings_json FROM projects WHERE id = ?", (project_id,)), {})
+        return list(self.settings.extra_excludes) + list(settings.get("index_excludes", []))
+
+    # -- is the index still what the files say? --------------------------------------------------------------------
+    def _untouched(self, d: Any, st: os.stat_result | SourceFile) -> bool:
+        """Can the file not have changed since it was read? Size and modification time can be the same after a change (a copy that keeps the
+        times, two changes within one tick); the time of the last change of the inode cannot be set by a program."""
+        size, mtime, ctime = (st.size, st.mtime, st.ctime) if isinstance(st, SourceFile) else (st.st_size, st.st_mtime, st.st_ctime)
+        return bool(d["size"] == size and abs(d["mtime"] - mtime) < 1e-6 and ctime < d["updated_at"] - CLOCK_S)
+
+    def _live(self, d: Any) -> bool | None:
+        """Is what the index holds of this document (a row of ``documents``) the present content of its file? None: that cannot be told now."""
+        if d["source"] == "upload":  # its content never changes; another one can take its place
+            sha = self.db.scalar("SELECT sha256 FROM files WHERE id = ? AND project_id = ? AND kind = 'document'", (d["source_ref"], d["project_id"]))
+            return bool(sha is not None and (not d["sha256"] or sha == d["sha256"]))
+        sha = self._sha_of_file(d["project_id"], d["source_ref"], unless=d)
+        return None if sha is None else sha == d["sha256"]
+
+    def _sha_of_file(self, project_id: str, rel: str, unless: Any = None, most: int = 0) -> str | None:
+        """Hash of a file of the workspace as it is now. "": there is no such file; None: it cannot be read now. ``unless``: a document whose hash
+        is the answer if the file was not touched since."""
+        root = str(self.workspaces_dir / project_id)
+        try:
+            st = safefs.lstat(root, rel)
+            if unless is not None and stat.S_ISREG(st.st_mode) and self._untouched(unless, st):
+                return str(unless["sha256"])
+            key = (project_id, rel, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+            if (sha := self._hashes.get(key)) is None or now() - st.st_ctime < 2 * CLOCK_S:
+                sha = hashlib.sha256(safefs.read_file(root, rel, most or self.settings.max_file_bytes)).hexdigest()
+                if len(self._hashes) > 5000:
+                    self._hashes.clear()
+                self._hashes[key] = sha
+            return sha
+        except (FileNotFoundError, NotADirectoryError):
+            return "" if os.path.isdir(root) else None  # without the whole workspace nothing can be said about one file
+        except safefs.PathError:
+            return "-"  # there is something, but no file that the index would read
+        except OSError:
+            return None
+
+    def _not_current(self, ids: Iterable[str], *, forget_them: bool = True) -> set[str]:
+        """Which of these documents are gone or no longer have the content that the index holds. Their passages are deleted; those of a document that
+        cannot be compared with its file at the moment are only left out."""
+        out: set[str] = set()
+        for project_id, rows in self._by_project(ids).items():
+            states = {d["id"]: self._live(d) for d in rows}
+            out |= {i for i, live in states.items() if not live}
+            if forget_them and (wrong := [d for d in rows if states[d["id"]] is False]):
+                try:
+                    self._take_out(project_id, wrong)
+                except sqlite3.Error as exc:  # they are left out all the same
+                    log.warning("passages of changed files stay in the index for now: %s", exc)
+        return out | (set(ids) - {d["id"] for rows in self._by_project(ids).values() for d in rows})
+
+    def _by_project(self, ids: Iterable[str]) -> dict[str, list[Any]]:
+        out: dict[str, list[Any]] = {}
+        for i in dict.fromkeys(ids):
+            if (d := self.db.one("SELECT * FROM documents WHERE id = ?", (i,))) is not None:
+                out.setdefault(d["project_id"], []).append(d)
+        return out
+
+    def _take_out(self, project_id: str, docs: list[Any]) -> None:
+        """Passages of files that were changed or deleted. A document that was read again since it was looked at stays."""
+        gone, changed = [], []
+        for d in docs:
+            there = self._sha_of_file(project_id, d["source_ref"]) if d["source"] == "workspace" else ""
+            (gone if there == "" else changed).append(d)
+        with self.db.tx():
+            for some, waiting in ((gone, False), (changed, True)):
+                same = [d["id"] for d in some if self.db.one("SELECT 1 FROM documents WHERE id = ? AND sha256 = ? AND source_ref = ? AND updated_at = ?",
+                                                            (d["id"], d["sha256"], d["source_ref"], d["updated_at"])) is not None]
+                forget.documents(self.db, project_id, same, waiting=waiting)
+        self.cache.invalidate(project_id)
+
+    def _current(self, find: Callable[[], list[Hit]]) -> list[Hit]:
+        """What ``find`` finds in documents that are as they were when they were read. Others are taken out of the index, and it looks again, so that
+        they do not take the places of what is right."""
+        hits: list[Hit] = []
+        for _ in range(ROUNDS):
+            hits = find()
+            if not (wrong := self._not_current({h.document_id for h in hits})):
+                return hits
+            hits = [h for h in hits if h.document_id not in wrong]
+        return hits
+
+    def files_changed(self, project_id: str, paths: Iterable[str] | None = None, *, moved: tuple[str, str] | None = None) -> None:
+        """The application has written, deleted or moved files of a workspace. What the index holds of their old content goes at once; what is new
+        waits for the next run. ``paths``: files or directories; without them everything is compared, by size and times. ``moved``: from, to.
+
+        Never a reason for the change itself to fail: a search compares with the files in any case."""
+        try:
+            if self.db.one("SELECT 1 FROM index_state WHERE project_id = ?", (project_id,)) is None:
+                return  # it was never indexed
+            if moved is not None:
+                self._follow(project_id, *moved)
+                paths = [moved[0], moved[1]]
+            self._compare(project_id, list(dict.fromkeys(paths)) if paths is not None else None)
+        except (sqlite3.Error, OSError) as exc:
+            log.warning("the index could not be compared with changed files: %s", exc)
+
+    def _follow(self, project_id: str, src: str, dst: str) -> None:
+        """A document stays the same one when its file is moved, so that answers which cite it can say where it is now."""
+        with self.db.tx():
+            docs = self._below(project_id, src)
+            forget.documents(self.db, project_id, [d["id"] for d in self._below(project_id, dst)])
+            forget.documents(self.db, project_id, [d["id"] for d in docs], waiting=True)
+            for d in docs:
+                new = dst + d["source_ref"][len(src):]
+                self.db.execute("UPDATE documents SET source_ref = ?, path = ? WHERE id = ?", (new, new, d["id"]))
+
+    def _below(self, project_id: str, path: str) -> list[Any]:
+        """The document of this file, or those of the files in this directory ("0" comes after "/")."""
+        return self.db.query("SELECT * FROM documents WHERE project_id = ? AND source = 'workspace' AND (source_ref = ? OR (source_ref > ? AND source_ref < ?))",
+                             (project_id, path, f"{path}/", f"{path}0"))
+
+    def _compare(self, project_id: str, paths: list[str] | None) -> int:
+        root = self.workspaces_dir / project_id
+        if not root.is_dir() or root.is_symlink():
+            return 0  # nothing can be compared, and nothing is deleted because of that
+        excludes, new = self._excludes(project_id), {}
+        if paths is not None and not any(safefs.is_dir(str(root), p) for p in paths):
+            docs, prune = [d for p in paths for d in self._below(project_id, p)], _pruning(root, excludes)
+            for p in paths:
+                parts = p.split("/")
+                if safefs.exists(str(root), p) and not any(prune("/".join(parts[:i]), True) for i in range(1, len(parts))) and not prune(p, False):
+                    new[p] = safefs.lstat(str(root), p)
+        else:  # a directory, or everything: one walk, and only what looks different is read
+            docs = self.db.query("SELECT * FROM documents WHERE project_id = ? AND source = 'workspace'", (project_id,))
+            new = dict(walk_workspace(root, excludes))
+        wrong = []
+        for d in docs:
+            st = new.get(d["source_ref"])
+            if d["status"] == "pending" or (st is not None and self._untouched(d, st)):
+                continue
+            t = now()
+            if (live := self._live(d)) is False:
+                wrong.append(d)
+            elif live and st is not None and t - st.st_ctime > 2 * CLOCK_S:  # the same content; the next comparison need not read it again
+                self.db.execute("UPDATE documents SET size = ?, mtime = ?, updated_at = ? WHERE id = ? AND sha256 = ? AND updated_at = ?",
+                                (st.st_size, st.st_mtime, t, d["id"], d["sha256"], d["updated_at"]))
+        wrong += [d for d in docs if d["status"] == "pending" and self._sha_of_file(project_id, d["source_ref"]) == ""]
+        if wrong:
+            self._take_out(project_id, wrong)
+        known = {d["source_ref"] for d in docs}
+        t = now()
+        rows = [(new_id("d_"), project_id, p, p, st.st_size, project_id, t, t) for p, st in new.items() if p not in known and stat.S_ISREG(st.st_mode)]
+        if rows:
+            with self.db.tx() as c:
+                c.executemany("INSERT INTO documents(id, project_id, source, source_ref, path, size, classification, status, created_at, updated_at)"
+                              " SELECT ?, ?, 'workspace', ?, ?, ?, classification, 'pending', ?, ? FROM projects WHERE id = ? ON CONFLICT DO NOTHING",
+                              [(r[0], r[1], r[2], r[3], r[4], r[6], r[7], r[5]) for r in rows])
+        return len(wrong) + len(rows)
+
+    def look_at_all(self) -> int:
+        """Compare every indexed workspace with its files: after a restart, and every hour for what others have changed."""
+        n = 0
+        for r in self.db.query("SELECT i.project_id AS id FROM index_state i JOIN projects p ON p.id = i.project_id WHERE p.kind = 'user' AND i.status != 'indexing'"):
+            try:
+                n += self._compare(r["id"], None)
+            except (sqlite3.Error, OSError) as exc:
+                log.warning("a workspace could not be compared with its index: %s", exc)
+        return n
+
+    def changed_since(self, project_ids: set[str], used: Iterable[dict[str, Any]], classification: str | None = None, *, files: bool = True) -> list[str]:
+        """Names of passages (as in ``Hit.citation``) whose document was deleted, changed, moved or made more confidential than ``classification``
+        since they were found. Asked right before they go to a model. ``files``: also look at the files themselves, and not only at the index."""
+        out, seen = [], set()
+        for c in used:
+            key = (c.get("document_id") or "", c.get("project_id"), c["path"], c.get("document_sha256"))
+            if key in seen or c.get("kind") in ("attachment", "web"):
+                continue
+            seen.add(key)
+            if not key[0]:  # a file of the workspace that was given along; it need not be in the index
+                ok = not files or self._sha_of_file(str(key[1]), str(key[2]), most=GIVEN_BYTES) == key[3]
+            else:
+                d = self.db.one("SELECT * FROM documents WHERE id = ?", (key[0],))
+                ok = bool(d is not None and d["status"] == "indexed" and d["project_id"] in project_ids and d["sha256"] == key[3] and d["path"] == key[2]
+                          and (not files or self._live(d)))
+                if ok and classification is not None:
+                    f = self.db.scalar("SELECT classification FROM files WHERE id = ?", (d["source_ref"],)) if d["source"] == "upload" else None
+                    ok = privacy.most_restrictive([classification, d["classification"], f]) == classification
+            if not ok:
+                out.append(str(key[2]))
+        return list(dict.fromkeys(out))
 
     # -- indexing -------------------------------------------------------------------
     async def index_project(self, project_id: str, *, include_workspace: bool = True, force: bool = False,
@@ -453,9 +661,10 @@ class RetrievalService:
                 old = existing.get((src.source, src.source_ref))
                 result = await self._index_one(project_id, src, old, force, v)
                 stats[result] += 1
-            stale = [r["id"] for k, r in existing.items() if k not in seen_keys]
-            for doc_id in stale:
-                self.db.execute("DELETE FROM documents WHERE id = ?", (doc_id,))
+            # As it is now: while the run was busy, a file can have been moved, and its document with it.
+            stale = [r["id"] for k, r in existing.items() if k not in seen_keys and self.db.one(
+                "SELECT 1 FROM documents WHERE id = ? AND source = ? AND source_ref = ?", (r["id"], *k)) is not None]
+            forget.documents(self.db, project_id, stale)
             stats["deleted"] += len(stale)
             stats["chunks"] = self.db.scalar("SELECT COUNT(*) FROM chunks WHERE project_id = ?", (project_id,), 0)
             # The state only names the new model once every document is accounted for; until then vector search
@@ -575,6 +784,7 @@ class RetrievalService:
     def _read_document(self, project_id: str, src: SourceFile, old: Any, force: bool,
                        v: _Vectors) -> str | tuple[str, ParsedDocument, list[Chunk], int]:
         """Read, parse, redact and cut one document (in a worker thread); or what became of it instead."""
+        src.read_at = now()
         try:
             if src.source == "workspace":
                 data = self._read_workspace_file(project_id, src.source_ref)
@@ -589,8 +799,8 @@ class RetrievalService:
         sha = hashlib.sha256(data).hexdigest()
         if (old is not None and not force and old["sha256"] == sha and old["status"] in ("indexed", "skipped")
                 and old["classification"] == src.classification and self._text_current(old) and self._vectors_current(old, v)):
-            self.db.execute("UPDATE documents SET mtime = ?, size = ?, updated_at = ? WHERE id = ?",
-                            (src.mtime, src.size, now(), old["id"]))
+            self.db.execute("UPDATE documents SET mtime = ?, size = ?, updated_at = ? WHERE id = ? AND sha256 = ?",
+                            (src.mtime, src.size, src.read_at, old["id"], sha))
             return "unchanged"
         try:
             parsed = read_document(src.path, data, max_bytes=self.settings.max_file_bytes, max_pdf_pages=self.settings.max_pdf_pages)
@@ -612,7 +822,7 @@ class RetrievalService:
 
     async def _index_document(self, project_id: str, src: SourceFile, old: Any, force: bool, v: _Vectors) -> str:
         if (old is not None and not force and old["status"] in ("indexed", "skipped")
-                and old["size"] == src.size and abs(old["mtime"] - src.mtime) < 1e-6
+                and self._untouched(old, src)
                 and old["classification"] == src.classification and self._text_current(old) and self._vectors_current(old, v)):
             return "unchanged"
         src.classification = self._classification(project_id, src)
@@ -643,7 +853,9 @@ class RetrievalService:
             doc_id = self._upsert_doc(project_id, src, old, "indexed", "; ".join(filter(None, (parsed.note, note))) or None, sha, len(chunks), parsed.language,
                                       mime=parsed.mime, title=parsed.title, redactions=redactions,
                                       embedding_key=embedding_key)
-            c.execute("DELETE FROM chunks WHERE document_id = ?", (doc_id,))
+            if c.execute("DELETE FROM chunks WHERE document_id = ?", (doc_id,)).rowcount:
+                forget.owe_scrub(self.db)
+            forget.new_index_version(self.db, project_id)
             for i, ch in enumerate(chunks):
                 cur = c.execute(
                     "INSERT INTO chunks(document_id, project_id, ordinal, path, text, start_line, end_line, symbol,"
@@ -661,7 +873,7 @@ class RetrievalService:
     def _upsert_doc(self, project_id: str, src: SourceFile, old: Any, status: str, error: str | None, sha: str,
                     n_chunks: int, language: str, *, mime: str = "", title: str = "", redactions: int = 0,
                     embedding_key: str = "") -> str:
-        t = now()
+        t = src.read_at or now()  # ``updated_at`` is the moment from which on a change of the file counts, see _untouched
         with self.db.tx(relaxed=True) as c:
             src.classification = self._classification(project_id, src)
             # Looked up now: since the run began, the file may have taken the place of another one, whose document it continues.
@@ -674,8 +886,9 @@ class RetrievalService:
                     (src.path, src.size, src.mtime, sha, status, error, n_chunks, language, mime, title,
                      src.classification, redactions, t, embedding_key, self.chunking_key(), doc_id),
                 ).rowcount:
-                if status != "indexed":
-                    c.execute("DELETE FROM chunks WHERE document_id = ?", (doc_id,))
+                if status != "indexed" and c.execute("DELETE FROM chunks WHERE document_id = ?", (doc_id,)).rowcount:
+                    forget.owe_scrub(self.db)
+                    forget.new_index_version(self.db, project_id)
             else:
                 doc_id = new_id("d_")
                 c.execute(
@@ -704,7 +917,7 @@ class RetrievalService:
         vector: list[Hit] = []
         st = self.settings
         if mode in ("hybrid", "keyword"):
-            keyword = await asyncio.to_thread(keyword_search, self.db, project_ids, query, top_k * 3)
+            keyword = await asyncio.to_thread(self._current, lambda: keyword_search(self.db, project_ids, query, top_k * 3))
             info["keyword"] = True
         embedder = self.embedder  # another one can be chosen while the question is on its way
         if mode in ("hybrid", "vector") and embedder is not None and st.hybrid:
@@ -751,8 +964,8 @@ class RetrievalService:
                     # Never fall back to another provider; keyword search is local and still works.
                     info["vector_skipped"] = f"embedding provider unavailable: {in_words(exc.code, shorten(exc.message, 300, placeholder=' …'))}"
                 else:
-                    vector = await asyncio.to_thread(vector_search, self.db, self.cache, project_ids, qv,
-                                                     key, top_k * 3, notes, st.min_vector_score)
+                    vector = await asyncio.to_thread(self._current, lambda: vector_search(
+                        self.db, self.cache, project_ids, qv, key, top_k * 3, notes, st.min_vector_score))
                     info["vector"] = not notes or bool(vector)
                     if notes:
                         info["vector_skipped"] = "; ".join(sorted(set(notes)))
@@ -776,10 +989,15 @@ class RetrievalService:
         if reranker is not None:
             hits, about = await reorder(reranker, query, hits, classification)
             hits, info = hits[:top_k], info | about
+        # Asking an embedding model and a reranker takes time, in which a file can change.
+        if wrong := await asyncio.to_thread(self._not_current, {h.document_id for h in hits}):
+            hits = [h for h in hits if h.document_id not in wrong]
         info["embedder"] = getattr(embedder, "key", None)
         info["embedder_semantic"] = semantic
         if n := self.outdated_documents(project_ids):
             info["outdated_documents"] = n
+        if n := self.pending_documents(project_ids):
+            info["pending_documents"] = n
         return hits, info
 
     def _comparable(self, project_ids: list[str], notes: list[str]) -> bool:
@@ -825,7 +1043,7 @@ class RetrievalService:
 
     def _file_state(self, c: dict[str, Any]) -> str:
         try:
-            data = safefs.read_file(str(self.workspaces_dir / str(c.get("project_id"))), str(c.get("path")), 20_000_000)
+            data = safefs.read_file(str(self.workspaces_dir / str(c.get("project_id"))), str(c.get("path")), GIVEN_BYTES)
         except (safefs.PathError, OSError):
             return "deleted"
         return "current" if hashlib.sha256(data).hexdigest() == c["document_sha256"] else "changed"
@@ -852,6 +1070,13 @@ class RetrievalService:
                     " AND sha256 != '' LIMIT 1", (key[1], key[3] or ""))
             return docs[key]
 
+        def waiting(c: dict[str, Any]) -> Any:
+            """Its file was changed, replaced or moved, and the index has not read it since."""
+            return self.db.one("SELECT path, source FROM documents WHERE status = 'pending' AND project_id = ? AND (id = ? OR path = ?) ORDER BY id = ? DESC LIMIT 1",
+                               (c.get("project_id"), c.get("document_id"), c.get("path"), c.get("document_id")))
+
+        # What was changed from outside is noticed here at the latest.
+        self._not_current({str(c["document_id"]) for c in citations if c.get("document_id") and c.get("kind") not in ("attachment", "web")})
         for c in citations:
             if c.get("kind") in ("attachment", "web"):
                 continue
@@ -859,7 +1084,11 @@ class RetrievalService:
             if not c.get("document_id") and c.get("document_sha256") and (d is None or d["path"] != c.get("path")):
                 c["state"] = self._file_state(c)  # it was given along from the workspace and need not be in the index
             elif d is None:
-                c["state"] = "deleted"
+                p = waiting(c)
+                c["state"] = "deleted" if p is None else "changed"
+                if p is not None and p["path"] != c.get("path"):
+                    c |= {"state": "moved", "now": {"path": p["path"], "start_line": None, "end_line": None}} if self._sha_of_file(
+                        str(c.get("project_id")), p["path"]) == c.get("document_sha256") else {"now": {"path": p["path"], "start_line": None, "end_line": None}}
             elif not c.get("document_sha256"):
                 c["state"] = "unknown"
             elif d["sha256"] == c["document_sha256"]:

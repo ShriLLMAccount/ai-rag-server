@@ -7,8 +7,9 @@ from typing import Any
 
 from .. import privacy
 from ..db import Database, dumps, loads, new_id, now
+from . import forget
 from .basis import basis
-from .files import hand_over
+from .files import FileStore, hand_over
 
 JSON_FIELDS = ("routing_json", "citations_json", "attachments_json", "usage_json", "grounding_json")
 MAX_WORDS = 8
@@ -116,9 +117,10 @@ class Conversations:
             self.db.execute("UPDATE batch_jobs SET status = 'cancelled' WHERE message_id = ? AND status = 'exported'", (mid,))
             self.db.execute("UPDATE messages SET replaced_at = ?, replaced_by = ? WHERE id = ?", (t, by, mid))
 
-    def delete_message(self, message: dict[str, Any]) -> list[str]:
+    def delete_message(self, message: dict[str, Any], store: FileStore) -> dict[str, Any]:
         """Delete a message with its earlier versions. A question takes its answer along: an answer without its question misleads
-        whoever reads on, and a model as well."""
+        whoever reads on, and a model as well. What was made of these messages goes with them: a summary that covers one, the text of jobs for
+        workers and notebooks, and attachments that no other message uses. ``left``: contents that could not be removed from the disk yet."""
         gone = [message["id"]]
         if message["role"] == "user" and message["replaced_at"] is None:
             current = self.messages(message["conversation_id"])
@@ -130,13 +132,22 @@ class Conversations:
         with self.db.tx():
             if any(self.db.scalar("SELECT status FROM messages WHERE id = ?", (i,)) == "streaming" for i in gone):
                 raise ConversationError("cannot delete a message that is still streaming", 409)
-            todo = list(gone)
+            todo, every, attached, since = list(gone), [], [], now()
             while todo:
                 i = todo.pop()
                 todo += [r["id"] for r in self.db.query("SELECT id FROM messages WHERE replaced_by = ?", (i,))]
-                self.db.execute("UPDATE batch_jobs SET status = 'cancelled' WHERE message_id = ? AND status = 'exported'", (i,))
+                every.append(i)
+                if (m := self.db.one("SELECT attachments_json, created_at FROM messages WHERE id = ?", (i,))) is not None:
+                    attached += [str(a["id"]) for a in loads(m["attachments_json"], []) or [] if a.get("id")]
+                    since = min(since, m["created_at"])
                 self.db.execute("DELETE FROM messages WHERE id = ?", (i,))
-        return gone
+            conversation_id = message["conversation_id"]
+            forget.summary(self.db, conversation_id, every)
+            forget.batch_jobs(self.db, conversation_id, every, since)
+            forget.worker_jobs(self.db, every)
+            owner = self.db.scalar("SELECT owner_id FROM conversations WHERE id = ?", (conversation_id,))
+            files = store.release_from(owner, conversation_id, attached)
+        return {"deleted": gone, "attachments": len(files), "left": store.remove_contents(files)}
 
     def fork(self, owner_id: str, message_id: str) -> str:
         """A new conversation with everything up to this message, as it was when the message was written. The old one stays as it is."""

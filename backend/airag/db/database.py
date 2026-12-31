@@ -74,6 +74,7 @@ class Database:
         conn.execute("PRAGMA foreign_keys=ON")
         conn.execute(f"PRAGMA busy_timeout={int(self.timeout_s * 1000)}")
         conn.execute("PRAGMA temp_store=MEMORY")
+        conn.execute("PRAGMA secure_delete=ON")  # overwrites what is deleted. Debian builds SQLite with this, others do not
         conn.execute("PRAGMA journal_size_limit=67108864")  # a large import leaves no large write-ahead log for ever
         return conn
 
