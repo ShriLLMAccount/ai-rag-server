@@ -5,7 +5,7 @@ import { refreshProjects, refreshProviders, state } from "./app.js";
 import { ChatPanel } from "./chat.js";
 import { diffView } from "./diff.js";
 import { Editor, textDiff } from "./editor.js";
-import { createSample, indexState, indexStatus, sampleAgain, showSample, updateIndex } from "./indexing.js";
+import { createSample, deleted, indexState, indexStatus, sampleAgain, showSample, updateIndex } from "./indexing.js";
 import { projectSettings } from "./routing.js";
 import { badge, clear, confirmDialog, drawing, errorToast, fmtBytes, fmtTime, h, menu, modal, prompt, select, statusBadge, toast } from "./ui.js";
 import { tabKeys } from "./focus.js";
@@ -828,6 +828,7 @@ class CodeView {
       clear(results);
       if (old) results.append(h("p", { class: "muted small" }, "Found before this page was brought up to date. ", h("button", { class: "link", onclick: () => doSearch() }, "Search again")));
       else if (mode.value !== "keyword" && r.info.vector_skipped) results.append(h("p", { class: "warn-box small wrap-any" }, `Searched by keywords only: ${r.info.vector_skipped}.`));
+      if (r.info.pending_documents) results.append(h("p", { class: "warn-box small" }, `${r.info.pending_documents} new or changed file${r.info.pending_documents === 1 ? " is" : "s are"} not in the index yet, so what is in ${r.info.pending_documents === 1 ? "it" : "them"} is not found. "Update index" reads ${r.info.pending_documents === 1 ? "it" : "them"}.`));
       if (!r.results.length) results.append(h("p", { class: "muted" }, "No results."));
       for (const x of r.results) {
         results.append(h("div", { class: "source" },
@@ -929,7 +930,7 @@ export async function mount(view) {
     pid ? h("button", { class: "link danger", onclick: async () => {
       const p = state.projects.find((x) => x.id === sel.value);
       if (!(await confirmDialog("Delete project", `Delete project "${p.name}", its workspace, documents and conversations? This cannot be undone.`, "Delete project", true))) return;
-      try { await del(`/api/projects/${p.id}`); sessionStorage.removeItem("code.project"); await mount(clear(view)); } catch (e) { errorToast(e); }
+      try { deleted(await del(`/api/projects/${p.id}`), `“${p.name}” was deleted`); sessionStorage.removeItem("code.project"); await mount(clear(view)); } catch (e) { errorToast(e); }
     } }, "Delete project") : null);
   const branch = h("span", { class: "branch" }), lock = h("input", { type: "checkbox", checked: !!((state.projects.find((p) => p.id === pid) || {}).settings || {}).read_only });
   lock.addEventListener("change", () => ctx && ctx.setReadOnly(lock.checked));

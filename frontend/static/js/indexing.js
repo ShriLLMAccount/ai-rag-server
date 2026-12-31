@@ -66,6 +66,7 @@ export function indexState(st, update, pid) {
       try { await del(`/api/projects/${pid}/index/consent`); toast("Nothing more is sent.", "ok"); await update(null); } catch (x) { errorToast(x); }
     } }, "Stop sending")));
   }
+  if (st.pending_documents) out.push(h("p", { class: "warn-box small" }, `${docs(st.pending_documents)} ${st.pending_documents === 1 ? "is" : "are"} new or changed, and a search does not find ${st.pending_documents === 1 ? "its" : "their"} present text yet: update the index.`));
   return [h("p", {}, "Status: ", statusBadge(st.status), ` · ${num(st.chunks)} passages`), ...out];
 }
 
@@ -87,6 +88,12 @@ export async function showSample(p) {
     h("ul", { class: "plain" }, p.questions.map((q) => h("li", {}, q, " ", copy(q)))),
     h("h3", {}, "Let the coding agent change it"), h("p", { class: "wrap-any" }, p.agent_request, " ", copy(p.agent_request)),
     h("p", { class: "muted small" }, "Test command: ", h("code", {}, p.test_command))));
+}
+
+/** For the answer to a deletion: said as it is if the disk did not give everything up. */
+export function deleted(r, text) {
+  if (r && r.left) toast(`${text ? `${text}. ` : ""}${r.note || `${r.left} file(s) could not be removed from the disk yet.`}`, "warn", 12000);
+  else if (text) toast(text, "ok");
 }
 
 export const indexStatus = (pid) => get(`/api/projects/${pid}/index`);

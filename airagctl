@@ -797,7 +797,8 @@ cmd_rollback() {
 cmd_cleanup() {
     need_command
     if ((DRY)); then airag cleanup --dry-run; return; fi
-    [[ ${1-} != --previous-data ]] || confirm "Delete the data that restores have moved aside? After that no restore can be undone."
+    [[ " $* " != *" --previous-data "* ]] || confirm "Delete the data that restores have moved aside? After that no restore can be undone."
+    [[ " $* " != *" --unknown-workspaces "* ]] || confirm "Delete the workspaces that belong to no project of this database? './airagctl cleanup --dry-run' names them."
     airag cleanup "$@"
 }
 
@@ -833,7 +834,9 @@ Operation
                               try a provider with an invented sample project, apart from your data; one that is not on this computer
                               needs --yes, without it the command says how much would be sent
   diagnostics [FILE]          facts for a problem report, without names, texts, addresses and credentials
-  cleanup [--previous-data]   remove temporary files; --previous-data: also the data that restores have moved aside
+  cleanup [--previous-data] [--unused-attachments] [--unknown-workspaces]
+                              remove temporary files, what interrupted deletions left, and deleted text from the search index; if asked:
+                              data that restores moved aside, attachments that no message uses, workspaces that belong to no known project
 
 Backups
   backup [--no-workspaces]    make and verify a backup, while the application runs

@@ -75,10 +75,12 @@ export function basisLine(m, onOpen) {
   if (!b || m.status === "streaming") return null;
   if (b.by === "application") return h("div", { class: "basis small" }, badge("Application", "muted"), " No model was asked.");
   const shown = Object.entries(b.shown).map(([k, n]) => `${n} ${SHOWN[k][n === 1 ? 0 : 1]}`);
+  const missing = ((m.routing || {}).retrieval || {}).pending_documents || 0;
   const own = b.own_knowledge ? (shown.length ? " and the model's own knowledge" : "The model's own knowledge; none of your documents were shown to it") : "";
   return h("div", { class: "basis small" }, b.simulated ? [badge("Simulated", "warn"), " No real model was asked. "] : null,
     shown.length || own ? h("span", { class: "muted" }, "Based on: ") : null,
-    shown.length ? h("button", { class: "link", onclick: onOpen }, shown.join(", ")) : null, h("span", { class: "muted" }, own));
+    shown.length ? h("button", { class: "link", onclick: onOpen }, shown.join(", ")) : null, h("span", { class: "muted" }, own),
+    missing ? [" ", badge(`${missing} new or changed file${missing === 1 ? "" : "s"} not searched yet`, "warn")] : null);
 }
 
 function where(c) {
@@ -140,6 +142,7 @@ function diagnostics(m) {
     ["Meaning-based search", s.mode ? (s.vector_skipped || (s.embedder_semantic ? "yes" : "no: the built-in embedder only compares words")) : null],
     ["Order of the passages", s.reranked ? `looked at again by ${s.reranked.by}: ${s.reranked.moved} of ${s.reranked.passages} moved, ${ms(s.reranked.ms)}` : s.rerank_skipped ? `as the search found them; the second look was left out: ${s.rerank_skipped}` : null],
     ["Found by keyword only", s.keyword_only_documents ? `${s.keyword_only_documents} documents, because the embedding model has not seen them; the code view says why` : null],
+    ["Not in the index", s.pending_documents ? `${s.pending_documents} new or changed file(s) were not searched; update the index` : null],
     ["Index", s.outdated_documents ? `${s.outdated_documents} documents were indexed by an older version; update the index in the code view` : null],
     ["Project memory given to the model", (r.memory || []).map((e) => e.text).join(" · ") || null],
     ["Entries of the project memory left out", (r.prompt || {}).memory_left_out ? `${r.prompt.memory_left_out}, because there was no room. Shorter entries fit better` : null],

@@ -160,6 +160,23 @@ def test_cleaning_the_index_is_owed_until_it_is_done(app_ctx: Any) -> None:
     assert not forget.scrub_owed(ctx.db)
 
 
+def test_defect_after_an_orderly_stop_the_text_is_not_in_the_data_directory(tmp_path: Path) -> None:
+    """The second attack of the review: delete, stop the application at once, read the file."""
+    settings = make_settings(tmp_path)
+    ctx = build_context(settings)
+    ctx.auth.create_user("alice", TEST_PASSWORD, is_admin=True)
+    with TestClient(create_app(ctx)) as client:
+        login(client)
+        p = project(client)
+        for i in range(12):
+            upload(client, p, f"n{i}.md", OTHER * 20 + f"Entry {i}.\n")
+        fid = upload(client, p, "valve.md", SENTENCE)
+        index(client, p)
+        ok(client.delete(f"/api/files/{fid}"))
+    marks = (GONE, GONE[2:])  # the index leaves out what neighbouring words share
+    assert [in_files(settings.data_dir, m) for m in marks] == [[], []] and in_files(settings.data_dir, KEPT) != []
+
+
 def test_a_deletion_while_the_index_is_cleaned_is_cleaned_up_after_it(app_ctx: Any, monkeypatch: Any) -> None:
     from airag.core import forget
 

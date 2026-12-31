@@ -237,7 +237,17 @@ class AppContext:
             await self.sandbox.aclose()
         if self.git is not None:
             self.git.close()
+        await self._scrub_before_the_end()
         self.db.close()
+
+    async def _scrub_before_the_end(self, limit_s: float = 3.0) -> None:
+        """Text that was deleted a moment ago does not stay in the file until the next start. What takes longer than this goes on then."""
+        end = time.monotonic() + limit_s
+        try:
+            if await asyncio.to_thread(forget.scrub_owed, self.db):
+                await asyncio.to_thread(forget.scrub, self.db, lambda: time.monotonic() > end, limit_s)
+        except Exception:
+            log.exception("the search index could not be cleaned of deleted text at the end; it is done after the next start")
 
 
 def build_context(settings: Settings) -> AppContext:

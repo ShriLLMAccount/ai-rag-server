@@ -14,6 +14,7 @@ import json
 import os
 import shutil
 import subprocess
+import threading
 import zipfile
 from collections.abc import Callable
 from typing import Any
@@ -416,3 +417,81 @@ def test_the_index_run_does_not_bring_back_what_changes_while_it_reads(world: An
     assert OLD not in texts(client, p, f"{OLD} valve")
     index(client, p)
     assert NEW in texts(client, p, f"{NEW} valve")
+
+
+# --- at the same time ---------------------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("trial", range(3))
+def test_defect_no_search_that_begins_after_a_change_finds_the_old_text(app_ctx: Any, trial: int) -> None:
+    """One thread keeps the index up to date, one cleans it, two search; the others delete, replace, edit and move. As soon as a change is confirmed,
+    its old text is on the list of what no search may return that begins from then on."""
+    try:
+        from airag.core.forget import scrub
+    except ImportError:  # the version before had nothing like it
+        def scrub(_: Any) -> Any:
+            end.wait(0.05)
+
+    client, ctx = app_ctx
+    p = project(client)
+    n = 8
+    uploads = [upload(client, p, f"u{i}.md", f"valve Upload{i}old turns at {i} bar.\n") for i in range(2 * n)]
+    for i in range(3 * n):
+        write(client, p, f"w/{i}.md", f"valve Work{i}old turns at {i} bar.\n")
+    index(client, p)
+    gone: list[str] = []
+    wrong: list[Any] = []
+    end = threading.Event()
+
+    def again(f: Any) -> Any:
+        def run() -> None:
+            try:
+                while not end.is_set():
+                    f()
+            except Exception as e:
+                wrong.append(repr(e))
+        return run
+
+    def look(mode: str) -> Any:
+        def once() -> None:
+            before = list(gone)
+            found = texts(client, p, "valve old bar", mode, 50)
+            wrong.extend((mode, w) for w in before if w in found)
+        return once
+
+    def changes(which: int) -> None:
+        try:
+            for i in range(n):
+                if which == 0:
+                    ok(client.delete(f"/api/files/{uploads[i]}"))
+                    gone.append(f"Upload{i}old")
+                elif which == 1:
+                    new = upload(client, p, f"new{i}.md", f"valve Upload{i}new turns.\n")
+                    ok(client.post(f"/api/projects/{p}/documents/replace", json={"old": uploads[n + i], "new": new}))
+                    gone.append(f"Upload{n + i}old")
+                elif which == 2:
+                    write(client, p, f"w/{i}.md", f"valve Work{i}new turns.\n")
+                    gone.append(f"Work{i}old")
+                elif which == 3:
+                    remove(client, p, f"w/{n + i}.md")
+                    gone.append(f"Work{n + i}old")
+                else:
+                    ok(client.post(f"/api/projects/{p}/files/rename", json={"src": f"w/{2 * n + i}.md", "dst": f"moved/{i}.md"}))
+                    gone.append(f'"w/{2 * n + i}.md"')
+        except Exception as e:
+            wrong.append(repr(e))
+
+    others = [threading.Thread(target=again(f)) for f in (look("hybrid"), look("keyword"), lambda: client.post(f"/api/projects/{p}/index"), lambda: (scrub(ctx.db), end.wait(0.02)))]
+    ours = [threading.Thread(target=changes, args=(i,)) for i in range(5)]
+    for t in others + ours:
+        t.start()
+    for t in ours:
+        t.join()
+    end.set()
+    for t in others:
+        t.join()
+    assert wrong == [] and len(gone) == 5 * n
+    index(client, p)
+    found = texts(client, p, "valve", "keyword", 50)
+    assert not [w for w in gone if w in found]
+    assert all(f"Upload{i}new" in found and f"Work{i}new" in found and f"moved/{i}.md" in found for i in range(n)), "nothing that stays was lost"
+    assert ctx.db.one("PRAGMA integrity_check")[0] == "ok"
+    ctx.db.execute("INSERT INTO chunks_fts(chunks_fts, rank) VALUES ('integrity-check', 1)")

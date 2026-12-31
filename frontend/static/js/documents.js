@@ -2,7 +2,7 @@
 import { del, get, post } from "./api.js";
 import { refreshProjects, state } from "./app.js";
 import { lookAt, sendFiles } from "./files.js";
-import { indexState, updateIndex } from "./indexing.js";
+import { deleted, indexState, updateIndex } from "./indexing.js";
 import { badge, clear, confirmDialog, errorToast, failed, fill, fmtBytes, fmtTime, h, menu, modal, prompt, select, toast } from "./ui.js";
 
 const STATES = [["all", "All"], ["partly", "Read in part"], ["not_read", "Not read"], ["waiting", "Waiting"], ["same", "Same content"]];
@@ -169,7 +169,7 @@ const show = (d) => lookAt({ id: d.source_ref, filename: d.path, mime: d.mime })
 
 async function remove(d) {
   if (!(await confirmDialog("Remove this document?", `${d.path} is deleted from this server, with everything a search knew of it. Answers that used it keep the passages that they show.`, "Remove", true))) return;
-  try { await del(`/api/files/${d.source_ref}`); toast("Removed", "ok"); index(); list(); } catch (e) { errorToast(e); }
+  try { deleted(await del(`/api/files/${d.source_ref}`), "Removed"); index(); list(); } catch (e) { errorToast(e); }
 }
 
 async function passages(d) {

@@ -71,13 +71,13 @@ def scrub_due(db: Database) -> bool:
     return not busy or t - s["since"] > LONGEST_S
 
 
-def scrub(db: Database, stop: Callable[[], bool] = lambda: False) -> dict[str, Any]:
+def scrub(db: Database, stop: Callable[[], bool] = lambda: False, wait_s: float = 0) -> dict[str, Any]:
     """Write the parts of the full-text index anew that still hold words of deleted passages. Between two steps others can write.
 
     ``merge`` with a negative number begins with everything that there is at this moment, with a positive one it goes on. (``optimize`` does the same
     in one transaction, which takes a second for every 100 MB. The option ``secure-delete`` of FTS5 is not used: it needs SQLite 3.42, with 3.45 the
     index then fails its own check, and older versions cannot read it any more.)"""
-    if not _scrubbing.acquire(blocking=False):
+    if not (_scrubbing.acquire(timeout=wait_s) if wait_s else _scrubbing.acquire(blocking=False)):
         return {"done": False, "steps": 0, "why": "it is running already"}
     try:
         t0, steps, first, longest, upto = time.monotonic(), 0, True, 0.0, 0
