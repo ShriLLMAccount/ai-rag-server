@@ -23,7 +23,7 @@ No finding blocks an isolated trial with invented documents (no P0). These are c
 | Text that should be gone | 035, 036, 039, 040, 041, 045, 047 | one place that lists everything a document, conversation or project owns and deletes it, with a test that searches the files of the database |
 | Data classes and secrets | 006, 015, 017, 031, 082 | the check of the class at every exit (push included); a version number with each saved form |
 | Loss in rare cases | 037, 038, 044 | references counted before a file is deleted; a refused patch is undone completely |
-| "Confirmed" that is not true, and right answers that are withheld | 002, 053, 054, 055, 056, 110, 112 | read tables of all formats into the same form; compare modal verbs; do not confirm other languages, or say so; softer words than "every statement was found" |
+| "Confirmed" that is not true, and right answers that are withheld | 002, 053, 054, 055, 056, 110, 112, 113 | read tables of all formats into the same form; compare modal verbs; do not confirm other languages, or say so; softer words than "every statement was found" |
 | Reviews | 068 | the state of a stage from all its steps, not from the present round |
 
 Until then the document types to avoid are Excel, `;` CSV and TSV for questions about values, and files with keys in them.

@@ -7,9 +7,9 @@ Written by `review/rc10a/tools/render_findings.py` from `findings.json`; change 
 | P0 | blocks an isolated trial, or an immediate risk of losing much data | 0 | 0 |
 | P1 | must be resolved before real or private data | 3 | 3 |
 | P2 | important | 25 | 20 |
-| P3 | minor | 52 | 43 |
+| P3 | minor | 53 | 44 |
 | P4 | optional | 32 | 11 |
-| all | | 112 | 77 |
+| all | | 113 | 78 |
 
 | Id | Severity | Kind | Finding |
 |---|---|---|---|
@@ -40,7 +40,7 @@ Written by `review/rc10a/tools/render_findings.py` from `findings.json`; change 
 | [CLAUDE-092](#claude-092) | P2 | confirmed defect | The last decision does not say that other files of the project were changed during the run |
 | [CLAUDE-093](#claude-093) | P2 | confirmed defect | "Every requirement is verified" although the new part was not made, if the sentence also asks for compatibility |
 | [CLAUDE-110](#claude-110) | P2 | confirmed defect | "The documents disagree here" is more often wrong than right: different periods, different things |
-| [CLAUDE-112](#claude-112) | P2 | design limitation | With a real 3B model strict mode withholds half of the right answers; it answers 36 % correctly, assisted mode 69 % |
+| [CLAUDE-112](#claude-112) | P2 | design limitation | Strict mode withholds half of the right answers of real models: 36 % right with a 3B model, assisted mode 69 % |
 | [CLAUDE-001](#claude-001) | P3 | confirmed defect | An error page of a proxy (403, 413, 429, 500) is shown to the user as raw HTML |
 | [CLAUDE-004](#claude-004) | P3 | confirmed defect | Right answers that list one or two names are withheld in strict mode |
 | [CLAUDE-007](#claude-007) | P3 | confirmed defect | check-config accepts numbers and names with which the application fails, or silently finds nothing |
@@ -93,6 +93,7 @@ Written by `review/rc10a/tools/render_findings.py` from `findings.json`; change 
 | [CLAUDE-108](#claude-108) | P3 | confirmed defect | The index takes the first 50,000 files of a workspace and leaves out the rest without a word |
 | [CLAUDE-109](#claude-109) | P3 | confirmed defect | When a sentence is withheld, the next one that refers to it is still shown: "This fine was imposed by …" without the fine |
 | [CLAUDE-111](#claude-111) | P3 | confirmed defect | The project's script for hours of mixed work cannot start since RC8, so its evidence for long running ends with RC7 |
+| [CLAUDE-113](#claude-113) | P3 | confirmed defect | Right answers from the documents carry the label "Not from your documents" in assisted mode |
 | [CLAUDE-005](#claude-005) | P4 | confirmed defect | A bad request that quotes the words blocked_api_access is reported as a spending limit |
 | [CLAUDE-009](#claude-009) | P4 | confirmed defect | The switch of the sandbox has two names, and each is ignored without a word in one kind of installation |
 | [CLAUDE-012](#claude-012) | P4 | documentation discrepancy | Living documents contradict the code or each other in 17 of 94 checked claims |
@@ -421,7 +422,7 @@ Files: `backend/airag/retrieval/parsers.py:155`
 * **Expected:** Neighbouring cells stay separate words (as in DOCX/XLSX/PPTX).
 * **Observed:** Only block tags and <tr> give a line break; <td>, <th>, <dt>, <dd>, <option> give nothing: '<td>Widget</td><td>12</td><td>34</td>' becomes 'Widget1234'.
 * **Impact:** In HTML written without line breaks between cells, numbers merge into false ones and names cannot be found; the page promises 'kept: text'. In the table test every right statement was withheld (0 of 15 shown).
-* **Evidence:** Executed, also through the API: searching for 'Bench', '45' or '79' of a compact table finds nothing.
+* **Evidence:** Executed, also through the API: searching for 'Bench', '45' or '79' of a compact table finds nothing. Seen again with real models: a timetable in HTML became "B40315:3517:15daily". Strict mode answered "The indexed documents never mention B403", which is false, before any model was asked; the 3B model in assisted mode made a departure at 15:17 out of it.
 * **Reproduction:** review/rc10a/repro/rag/parsing_fidelity.py; review/rc10a/repro/rag/table_columns.py
 * **Recommended correction:** Add ' | ' (or a tab) for td/th and a line break for dt/dd/option/article/header/footer.
 * **Recommended test:** Compact HTML table: every cell is a word of the text.
@@ -555,7 +556,7 @@ Files: `backend/airag/agent/evidence.py:487`, `backend/airag/agent/requirements.
 * **Expected:** A point that asks for something new is verified only by a test that failed without the change. If no test contains a name that the point asks for, the state is "look at it", as it is for all other points.
 * **Observed:** A sentence such as "Give `price` an optional parameter `express` ..., but existing calls must keep working" becomes one point of the type compatibility. For this type a test that passes before and after the change is enough. The test only called the old form, the change was one word in a comment, and the run ended with "Every requirement is verified. 1 of 1 requirements are verified." The check for missing names is made for other proofs, not in this branch.
 * **Impact:** This is the strongest statement of the assistant, and it is false here. Two signs work against it: a warning at the approval of the tests ("no test looks at express"), and the sentence "No test is new and none failed before". The last decision has no warning. It needs a weak test, a change that misses the point, and a mixed sentence. In the quick strategy without tests from the task it did not happen.
-* **Evidence:** review/rc10a/repro/agent/compat.out (standard strategy) and the first line of review/rc10a/repro/agent/points.out. In both the separate acceptance tests fail.
+* **Evidence:** review/rc10a/repro/agent/compat.out (standard strategy) and the first line of review/rc10a/repro/agent/points.out. In both the separate acceptance tests fail. With a real 3B model the page also said once "4 of 4 requirements are verified" (task t2-feature, CODING_AGENT_REPORT.md) while the separate acceptance test fails. That is not this gap: the model's own tests did not look at every case, probably a rounding error; the program of the model was not kept. It shows how far the sentence can be from a correct program.
 * **Reproduction:** python review/rc10a/repro/agent/compat.py; python review/rc10a/repro/agent/points.py
 * **Recommended correction:** In the branch for compatibility, return "look" if names of the point are in no test (the value `missing` is there already). Better: split "..., but existing ... must ..." into two points.
 * **Recommended test:** One mixed sentence, a test that passes before and after, and a change that does nothing: the level must not be "verified".
@@ -579,7 +580,7 @@ Files: `backend/airag/grounding/conflicts.py:57`, `backend/airag/grounding/confl
 
 ## CLAUDE-112
 
-**With a real 3B model strict mode withholds half of the right answers; it answers 36 % correctly, assisted mode 69 %**
+**Strict mode withholds half of the right answers of real models: 36 % right with a 3B model, assisted mode 69 %**
 
 P2, design limitation, confidence high, component: evidence check / strict mode
 
@@ -588,7 +589,7 @@ Files: `backend/airag/grounding/verify.py`, `backend/airag/grounding/answer.py`,
 * **Expected:** A person who asks simple questions about own documents gets a right answer in strict mode in most cases, or the documents say how often not, and what else to do.
 * **Observed:** 117 held-out questions with an answer. The model's draft was right 73 times by the automatic rule; strict mode showed 35 of these as right answers, 2 with a false note of a contradiction, and withheld or cut 36. None of 22 questions in other words, over several documents or with several steps was answered. After reading: strict 42 of 117 right (28 to 45 %), assisted 81 (60 to 77 %); only strict right 5, only assisted 44. Typical reasons: "does not state this about ferry, isles" for the managing director of the Kharrow Isles Ferry Trust, "says this about running, not about mv", "true according to the sources, but it does not answer the question" for the right shoal.
 * **Impact:** Strict mode does protect: 4 answers stated something wrong, against 18 in assisted mode, and it handled 19 of 21 questions without an answer well, against 15. But an owner who uses it daily gets "I can't answer this" for things that stand in the documents. The page and KNOWN_LIMITATIONS call it experimental and say that it withholds many right answers; EVALUATION_RESULTS gives the reason as models that are too small, while here half of the right drafts of a 3B model were lost in the check itself.
-* **Evidence:** review/rc10a/rag: evaluate.py, drafts.py, totals.py, human_reading.json. One model, one run, invented documents.
+* **Evidence:** review/rc10a/rag: evaluate.py, drafts.py, totals.py, human_reading.json, samples_reading.json. All 117 questions with a 3B model, one run. A sample of 29 with a 7B model: the better model did not help, 7 right in strict and 21 in assisted mode, 12 of 21 right drafts lost in the check. Invented documents.
 * **Reproduction:** review/rc10a/rag/evaluate.py answers --mode strict with a local model, then score, drafts.py and totals.py (review/rc10a/README.md)
 * **Recommended correction:** Words that only name the kind or the owner of a thing (MV, Trust, ferry, the project's own name) should not count as another subject; show withheld sentences closed but visible in the answer, not only in the evidence box; give the measured numbers in the documents. Recommend assisted mode with a look at the passages for daily use.
 * **Recommended test:** The stored drafts of this run as fixed cases: the share of right drafts that are shown must not fall, and no wrong one may be added.
@@ -1429,6 +1430,22 @@ Files: `scripts/stability.py:487`, `scripts/migration_drill.py:253`, `backend/ai
 * **Reproduction:** python scripts/stability.py --image airag:rc9 --work DIR --hours 1
 * **Recommended correction:** The same second try as in migration_drill.py; stop the containers if the preparation fails; a run of a few minutes in CI.
 * **Recommended test:** CI starts the script with --hours 0.05.
+
+## CLAUDE-113
+
+**Right answers from the documents carry the label "Not from your documents" in assisted mode**
+
+P3, confirmed defect, confidence high, component: evidence check / label under an answer
+
+Files: `frontend/static/js/evidence.js:54`, `backend/airag/grounding/answer.py:415`
+
+* **Expected:** The label says what the check knows: that no statement could be confirmed.
+* **Observed:** The outcome "unsupported" (no statement passed the comparison of words) is shown as "Assisted: Not from your documents - no statement could be confirmed". With real models this stood under 30 of 81 right answers of a 3B model and under 13 of 21 right answers of a 7B model, all of them taken from the passages found: the name of the managing director, 60 days for lost items (the document says "normal", the answer "ordinary"), 63 passengers on board.
+* **Impact:** The first half of the label is false in these cases, and the more freely a model writes, the more often. A person learns to ignore the one sign that otherwise helps: of the 3B answers with "Checked" 87 % were right, of those with this label 67 %.
+* **Evidence:** Outcomes stored with the answers of both runs; numbers in RAG_QUALITY_REPORT.md. Only the wording is a defect; how strictly the check compares is CLAUDE-112.
+* **Reproduction:** Assisted mode with a real local model; ask in other words than the document uses (review/rc10a/rag/evaluate.py answers --mode assisted, then look at the outcome of right answers).
+* **Recommended correction:** "Not confirmed" as the label, and the reason of the first statement beside it ("the document says 'normal', not 'ordinary'"). Keep "Not from your documents" for the outcome no_sources.
+* **Recommended test:** The label of the outcome "unsupported" with citations must not claim where the answer comes from.
 
 ## CLAUDE-005
 
