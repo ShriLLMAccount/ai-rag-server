@@ -46,9 +46,9 @@ Feature by feature, with what RC8 had: [FEATURE_MATRIX.md](FEATURE_MATRIX.md).
 | P1 Project memory, reviews by several models, long specifications, first steps | done | browser; quality of reviews with real models **unknown** |
 | P1 Evaluation of models | done | real models (two, small); [EVALUATION_RESULTS.md](EVALUATION_RESULTS.md) |
 | P1 Usage and routing | done | integration, browser |
-| P1 Groq | preset, **simulated only** | [PROVIDER_COMPATIBILITY.md](PROVIDER_COMPATIBILITY.md) |
+| P1 Groq | preset, **simulated only**, compared with its documentation | [PROVIDER_COMPATIBILITY.md](PROVIDER_COMPATIBILITY.md) |
 | P1 Research on the web | excerpts by hand: done. Search service: implemented, off, **never asked one** | prepared server, browser; [WEB_RESEARCH.md](WEB_RESEARCH.md) |
-| P2 Cloudflare | preset, **simulated only** | the same |
+| P2 Cloudflare | preset, **simulated only**, compared with its documentation | the same |
 | P2 Reranking | experimental, off | real small models; the gain was small; [EMBEDDING_AND_RERANKING.md](EMBEDDING_AND_RERANKING.md) |
 | P2 XLSX, PPTX, notebooks | done; no file of a real Office program was tried | integration |
 | P2 Hardware | **estimates** | calculation |
@@ -58,18 +58,18 @@ file. **Not supported on purpose:** a terminal of the host, opening web pages by
 
 ## 4. Tests
 
-GitHub Actions on commit `0cb8ee5`, the last one that changed code or tests: all seven jobs passed ([run 52852752876](https://github.com/ShriLLMAccount/ai-rag-server/actions/runs/52852752876)). The commits after it change documents only.
+GitHub Actions on commit `84a8d57`, the last one that changed code or tests: all seven jobs passed ([run 52865856558](https://github.com/ShriLLMAccount/ai-rag-server/actions/runs/52865856558)). The commits after it change documents only.
 
 | Where | Passed | Skipped | Expected failures | Failed |
 |---|---|---|---|---|
-| GitHub, x86-64, Python 3.12, with Docker sandbox | 3,846 | 14 | 2 | 0 |
-| GitHub, **native ARM64**, Python 3.12, with Docker sandbox | 3,846 | 14 | 2 | 0 |
-| GitHub, x86-64, Python 3.11 in a container without git and Docker | 3,770 | 72 | 2 | 0 |
+| GitHub, x86-64, Python 3.12, with Docker sandbox | 3,851 | 14 | 2 | 0 |
+| GitHub, **native ARM64**, Python 3.12, with Docker sandbox | 3,851 | 14 | 2 | 0 |
+| GitHub, x86-64, Python 3.11 in a container without git and Docker | 3,775 | 72 | 2 | 0 |
 | GitHub, browser: 19 ways of a user and the journeys A to T (headless Chromium, played models) | 20 | 0 | 0 | 0 |
-| Development container, Python 3.13, everything except the browser, commit `0cb8ee5` | 3,844 | 16 | 2 | 0 |
-| Development container, browser, commit `0cb8ee5` | 20 | 0 | 0 | 0 |
+| Development container, Python 3.13, everything except the browser, commit `84a8d57` | 3,849 | 16 | 2 | 0 |
+| Development container, browser, commit `84a8d57` | 20 | 0 | 0 | 0 |
 
-RC8 had 3,106 tests, RC9 has 3,882.
+RC8 had 3,106 tests, RC9 has 3,887.
 
 **Skipped:** 13 need a real model server or an outside account, 1 a model file; here two more need `shellcheck`, which runs on GitHub. In the container without git and Docker the tests of those are skipped as well. **Expected failures:** two known gaps in
 checking statements against sources (a word that is a name and a measure; a relative amount in other words), unchanged since RC5. No test was removed or made weaker, and none was turned into an expected failure.

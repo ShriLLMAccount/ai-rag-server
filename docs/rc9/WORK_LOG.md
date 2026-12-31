@@ -181,3 +181,5 @@ tests that need it are marked. This one is marked now too. It runs in the Python
 * Two messages are better: a spending limit of a Groq account that is used up (400) is named as one, and a model that Cloudflare no longer has (410) is a request that cannot work.
 * The form for Cloudflare warns that names without `@cf/` go to other companies, cost credits, and are kept in a log. Five more tests, in `test_rc9_routing.py`; three of them fail without the corrections.
 * Neither service was asked. All of this is after documentation and against imitations.
+* On `84a8d57`, with these corrections: 3,849 passed, 16 skipped, 2 expected failures in the development container; all browser walks and the 23 steps of the journeys passed. All seven jobs of GitHub Actions passed
+  ([run 52865856558](https://github.com/ShriLLMAccount/ai-rag-server/actions/runs/52865856558)): 3,851 on x86-64 and on ARM64, 3,775 on Python 3.11, 20 in the browser.

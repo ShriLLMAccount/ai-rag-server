@@ -20,7 +20,7 @@ RC8 could connect a model and say what is proven about it. RC9 makes the platfor
 * **Long work**: specifications with milestones, one page with everything that runs or waits, reviews by several models with checked quotations. A requirement counts as satisfied when a test shows it, not when a model says so.
 * **Evaluation**: 29 fixed situations of the application without a model, and six sets of questions and tasks for models, with intervals and an honest "within chance".
 * **Optional and off**: questions to a search service, each approved word for word, for public projects only; reranking.
-* Groq and Cloudflare as presets, tested with imitations only.
+* Groq and Cloudflare as presets, written after their documentation and tested with imitations only.
 
 **Defects of RC8 that are corrected**, each with a test (all: `CHANGELOG.md`, "Fixed"):
 
@@ -35,7 +35,7 @@ The defaults stay: loopback only, no default account, no sandbox, no telemetry, 
 
 | | |
 |---|---|
-| Tests on GitHub ([run 52852752876](https://github.com/ShriLLMAccount/ai-rag-server/actions/runs/52852752876)) | Python 3.12 with Docker sandbox: 3,846 passed on x86-64 and 3,846 on **native ARM64**; Python 3.11: 3,770 passed; browser: 20 passed; none failed |
+| Tests on GitHub ([run 52865856558](https://github.com/ShriLLMAccount/ai-rag-server/actions/runs/52865856558)) | Python 3.12 with Docker sandbox: 3,851 passed on x86-64 and 3,851 on **native ARM64**; Python 3.11: 3,775 passed; browser: 20 passed; none failed |
 | Whole journeys | 23 steps from a first conversation to a restored backup, with the real application, a real browser, real containers and played models |
 | Fixed situations of the application | 29 of 29, twice the same, also inside the image |
 | Moves and upgrades (containers) | from RC8, RC7 and RC6 92 of 92 checks each, from RC5 34 of 34, on x86-64 and ARM64 |

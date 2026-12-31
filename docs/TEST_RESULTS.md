@@ -19,10 +19,10 @@ All rows of GitHub are the run named in [rc9/RC9_READINESS_REPORT.md](rc9/RC9_RE
 
 | Run | Kind | Result |
 |---|---|---|
-| Everything except the browser, development container, Python 3.13 | unit, integration, security, Docker sandbox | 3,844 passed, 16 skipped, 2 expected failures (commit `0cb8ee5`) |
-| The same, GitHub x86-64, Python 3.12 | the same | 3,846 passed, 14 skipped, 2 expected failures ([run 52852752876](https://github.com/ShriLLMAccount/ai-rag-server/actions/runs/52852752876), commit `0cb8ee5`) |
-| The same, GitHub **ARM64, native** | the same | 3,846 passed, 14 skipped, 2 expected failures |
-| Python 3.11 in a container without git and Docker, GitHub | the same without sandbox | 3,770 passed, 72 skipped, 2 expected failures |
+| Everything except the browser, development container, Python 3.13 | unit, integration, security, Docker sandbox | 3,849 passed, 16 skipped, 2 expected failures (commit `84a8d57`) |
+| The same, GitHub x86-64, Python 3.12 | the same | 3,851 passed, 14 skipped, 2 expected failures ([run 52865856558](https://github.com/ShriLLMAccount/ai-rag-server/actions/runs/52865856558), commit `84a8d57`) |
+| The same, GitHub **ARM64, native** | the same | 3,851 passed, 14 skipped, 2 expected failures |
+| Python 3.11 in a container without git and Docker, GitHub | the same without sandbox | 3,775 passed, 72 skipped, 2 expected failures |
 | 19 ways of a user and the journeys A to T (23 steps) | headless Chromium, real application, played models | all passed, here and on GitHub |
 | 29 fixed situations of the application | deterministic, no model; from the source tree and inside the image | 29 of 29, twice the same |
 | Move over three machines from RC8, RC7 and RC6; upgrade from RC5; GitHub, x86-64 and ARM64 | drill in containers | 92 of 92, 92 of 92, 92 of 92 and 34 of 34 checks on both |
