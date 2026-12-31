@@ -657,3 +657,19 @@ not removed unasked. `DELETE /api/files/{id}` and the replacement of a document 
 **Limits:** `DELETE /api/files/{id}` and the replacement of a document still delete the file for every conversation. A document of the project that is deleted or gets a stricter class between the search and the storing is not looked at again.
 
 **Next action:** a draft pull request into the RC9 branch, for the owner to look at.
+
+## RC10D.2A (2026-12-31) — deletion and the search agree with each other
+
+Branch `claude/dazzling-dijkstra-nr200u`, from the exact RC10D.1 commit `8e006b2`. The review branches were read, not merged. No change of the database schema.
+
+**Objective:** CLAUDE-035, -036, -039, -040, -041, -045, -047, -052 and CODEX-03, -06, -11, -15, and what RC10D.1 had left open about deleted files and replaced documents. Nothing else.
+
+**Changes, tests, measurements, limits:** [rc10d2a/REMEDIATION_REPORT.md](rc10d2a/REMEDIATION_REPORT.md). **Rules that hold now:** [rc10d2a/OWNERSHIP_AND_DELETION.md](rc10d2a/OWNERSHIP_AND_DELETION.md).
+
+**What was learned on the way:**
+
+* The option `secure-delete` of FTS5 looked like the short way. It is unknown to SQLite 3.40, and with 3.45 the index fails its own check afterwards.
+* A first form of the comparison noted new times for unchanged files in the database. All tests here passed; the installation drill on GitHub did not, because a restore then changed records of the user.
+* Text that waits to be cleaned out of the index survived an orderly stop, which a script of the review showed. A stop finishes it now.
+
+**Next action:** the owner looks at the commit. No pull request was opened and nothing was merged.
