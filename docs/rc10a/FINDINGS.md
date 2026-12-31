@@ -7,9 +7,9 @@ Written by `review/rc10a/tools/render_findings.py` from `findings.json`; change 
 | P0 | blocks an isolated trial, or an immediate risk of losing much data | 0 | 0 |
 | P1 | must be resolved before real or private data | 3 | 3 |
 | P2 | important | 23 | 19 |
-| P3 | minor | 50 | 41 |
+| P3 | minor | 52 | 43 |
 | P4 | optional | 32 | 11 |
-| all | | 108 | 74 |
+| all | | 110 | 76 |
 
 | Id | Severity | Kind | Finding |
 |---|---|---|---|
@@ -89,6 +89,8 @@ Written by `review/rc10a/tools/render_findings.py` from `findings.json`; change 
 | [CLAUDE-098](#claude-098) | P3 | design limitation | In the comparison the single request gets no second try after an answer that cannot be used |
 | [CLAUDE-100](#claude-100) | P3 | test coverage gap | 26 of 77 behaviour-changing mutants survive every test that can run without Docker and a browser |
 | [CLAUDE-108](#claude-108) | P3 | confirmed defect | The index takes the first 50,000 files of a workspace and leaves out the rest without a word |
+| [CLAUDE-109](#claude-109) | P3 | confirmed defect | When a sentence is withheld, the next one that refers to it is still shown: "This fine was imposed by …" without the fine |
+| [CLAUDE-110](#claude-110) | P3 | confirmed defect | "The documents disagree here" about different periods and about the minutes of two meetings |
 | [CLAUDE-005](#claude-005) | P4 | confirmed defect | A bad request that quotes the words blocked_api_access is reported as a spending limit |
 | [CLAUDE-009](#claude-009) | P4 | confirmed defect | The switch of the sandbox has two names, and each is ignored without a word in one kind of installation |
 | [CLAUDE-012](#claude-012) | P4 | documentation discrepancy | Living documents contradict the code or each other in 17 of 94 checked claims |
@@ -367,7 +369,7 @@ Files: `backend/airag/grounding/verify.py:74`, `backend/airag/grounding/verify.p
 * **Expected:** 'may' where the source says 'must' is a different rule and is not confirmed, or the documentation names it.
 * **Observed:** Modal verbs are not compared: all 4 pure must/may/can exchanges of the targeted set were confirmed ('Guests must bring a bicycle' from 'Guests may bring a bicycle'), and g212 in the main set. If the question does not name the thing ('Which kayak has a rudder?') and the property is one word, it is confirmed: 'The Heron has a rudder' and 'The Heron is suitable for beginners', both only said of the Otter (2 of 4 in the targeted set; the 2 withheld ones name the thing in the question). Up to 25-34 % unknown words per sentence are tolerated, so one invented word in an enumeration passes: 'celery, milk, mustard and nuts' where the source has no nuts. 'Lund has the most employees, 24' confirmed although Gdynia has 41; 'revenue rose' confirmed if the sentence also contains the other word. 5 of 6 correct relative statements withheld (second xfail test: broad; documented as rc5 limit 14). First xfail ('the long course is 5 km') is nearly isolated: 1 of 8 siblings.
 * **Impact:** For rules, contracts and house regulations this is the difference that matters. Not in KNOWN_LIMITATIONS.
-* **Evidence:** Labelled case set, frozen before the run. Found by a second reviewer as well: Strict mode confirms a property that only another document gives for another thing. Found by a second reviewer as well: An invented item in a list of three or more is confirmed. Found by a second reviewer as well: Superlatives, opposite directions and rewritten relative amounts are judged by word overlap.
+* **Evidence:** Labelled case set, frozen before the run. Found by a second reviewer as well: Strict mode confirms a property that only another document gives for another thing. Found by a second reviewer as well: An invented item in a list of three or more is confirmed. Found by a second reviewer as well: Superlatives, opposite directions and rewritten relative amounts are judged by word overlap. With a real 3B model: "The board was going to meet next on 24 September 2025" was confirmed for the question about the meeting after that day, and a comparison of car mileage was confirmed with lines about passenger fares (review/rc10a/repro/rag/leftovers_and_conflicts.py, last cases).
 * **Reproduction:** review/rc10a/repro/rag/run_grounding_cases.py --cases grounding_cases_targeted.json --show
 * **Recommended correction:** Compare the modal class (obligation / permission / ability) of the matched clause like negation.
 * **Recommended test:** must/may/can/should pairs both ways.
@@ -1361,6 +1363,38 @@ Files: `backend/airag/retrieval/service.py:145`, `backend/airag/retrieval/servic
 * **Reproduction:** review/rc10a/repro/rag/file_limit.py
 * **Recommended correction:** Count what lies behind the limit, return it as 'left_out', set the state to 'incomplete' and show it on the page; keep entries of files that were not looked at; name the limit in the documents.
 * **Recommended test:** walk_workspace with a small max_files: the run reports the files that were left out and does not delete their passages.
+
+## CLAUDE-109
+
+**When a sentence is withheld, the next one that refers to it is still shown: "This fine was imposed by …" without the fine**
+
+P3, confirmed defect, confidence high, component: evidence check / strict mode
+
+Files: `backend/airag/grounding/answer.py`, `backend/airag/grounding/verify.py`
+
+* **Expected:** A sentence that points back ("This fine", "It is also due") is withheld together with the sentence it needs, or the answer says that the asked value could not be confirmed.
+* **Observed:** Each sentence is judged by itself. The answer to "What fine did the Trust have to pay?" is only "This fine was imposed by the environment office [1]." The page marks it "Partly confirmed – 1 statement withheld"; the text itself does not say that the main point is missing.
+* **Impact:** An answer that does not answer, or that seems to speak of another thing: "This price is not transferable" after a wrong price was withheld. Nothing false is added, so P3.
+* **Evidence:** Seen in 4 of the first 86 answers of a real 3B model (ho-sim-04, ho-money-04, ho-money-05, ho-outd-03); repeated without a model.
+* **Reproduction:** review/rc10a/repro/rag/leftovers_and_conflicts.py, cases 'fine' and 'price'
+* **Recommended correction:** If a withheld sentence is directly followed by one that begins with this/that/it/they, withhold both; if no shown sentence covers the question, use the text for "no direct answer" with the closest passage, which exists already.
+* **Recommended test:** The two cases of the script.
+
+## CLAUDE-110
+
+**"The documents disagree here" about different periods and about the minutes of two meetings**
+
+P3, confirmed defect, confidence high, component: evidence check / conflicts
+
+Files: `backend/airag/grounding/conflicts.py:57`, `backend/airag/grounding/conflicts.py:100`, `backend/airag/grounding/answer.py:381`
+
+* **Expected:** A contradiction is reported only between two values for the same thing at the same time.
+* **Observed:** "Next meeting: 24 September 2025" and "Next meeting: 18 March 2026" from the minutes of two meetings, and passengers in 2024 against passengers from January to June 2025, are reported as a contradiction, although the question names the year or the meeting.
+* **Impact:** The note stands in the answer as the application's own statement. False notes teach the reader to ignore the true ones, which are useful: with outdated documents they are often the only hint.
+* **Evidence:** Two false notes among the first 86 strict answers of a real 3B model (ho-date-05, ho-numeric-01); repeated without a model. KNOWN_LIMITATIONS (RC4, no. 5) names contradictions that are missed, not false ones.
+* **Reproduction:** review/rc10a/repro/rag/leftovers_and_conflicts.py, cases 'next meeting' and 'passengers'
+* **Recommended correction:** If the question names a year or a date, compare only passages of that period, taken from the sentence, the heading or the file name; without a period in the question say "different values in different documents" and give the dates of the documents.
+* **Recommended test:** Both cases of the script, and one true contradiction for the same year that must still be reported.
 
 ## CLAUDE-005
 

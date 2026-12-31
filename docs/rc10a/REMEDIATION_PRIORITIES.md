@@ -41,7 +41,7 @@ Until then the document types to avoid are Excel, `;` CSV and TSV for questions 
 | Measurements that are missing | 025: one live trial of each provider kind that will be used; 097 and 098: measure the agent again with this version |
 | Tests | 100: the 26 ready tests in `review/rc10a/repro/tests/test_for_survivors.py`, before any rearrangement of the code |
 | Very large workspaces | 108 |
-| Other P3 | 016, 018, 032, 042, 043, 050, 059, 060, 061, 063, 071, 072, 073, 077, 086 to 090, 001, 004 |
+| Other P3 | 016, 018, 032, 042, 043, 050, 059, 060, 061, 063, 071, 072, 073, 077, 086 to 090, 001, 004, 109, 110 |
 
 ## D. Can wait
 

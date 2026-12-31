@@ -1104,7 +1104,7 @@
   "expected_behavior": "'may' where the source says 'must' is a different rule and is not confirmed, or the documentation names it.",
   "observed_behavior": "Modal verbs are not compared: all 4 pure must/may/can exchanges of the targeted set were confirmed ('Guests must bring a bicycle' from 'Guests may bring a bicycle'), and g212 in the main set. If the question does not name the thing ('Which kayak has a rudder?') and the property is one word, it is confirmed: 'The Heron has a rudder' and 'The Heron is suitable for beginners', both only said of the Otter (2 of 4 in the targeted set; the 2 withheld ones name the thing in the question). Up to 25-34 % unknown words per sentence are tolerated, so one invented word in an enumeration passes: 'celery, milk, mustard and nuts' where the source has no nuts. 'Lund has the most employees, 24' confirmed although Gdynia has 41; 'revenue rose' confirmed if the sentence also contains the other word. 5 of 6 correct relative statements withheld (second xfail test: broad; documented as rc5 limit 14). First xfail ('the long course is 5 km') is nearly isolated: 1 of 8 siblings.",
   "impact": "For rules, contracts and house regulations this is the difference that matters. Not in KNOWN_LIMITATIONS.",
-  "evidence": "Labelled case set, frozen before the run. Found by a second reviewer as well: Strict mode confirms a property that only another document gives for another thing. Found by a second reviewer as well: An invented item in a list of three or more is confirmed. Found by a second reviewer as well: Superlatives, opposite directions and rewritten relative amounts are judged by word overlap.",
+  "evidence": "Labelled case set, frozen before the run. Found by a second reviewer as well: Strict mode confirms a property that only another document gives for another thing. Found by a second reviewer as well: An invented item in a list of three or more is confirmed. Found by a second reviewer as well: Superlatives, opposite directions and rewritten relative amounts are judged by word overlap. With a real 3B model: \"The board was going to meet next on 24 September 2025\" was confirmed for the question about the meeting after that day, and a comparison of car mileage was confirmed with lines about passenger fares (review/rc10a/repro/rag/leftovers_and_conflicts.py, last cases).",
   "reproduction": "review/rc10a/repro/rag/run_grounding_cases.py --cases grounding_cases_targeted.json --show",
   "recommended_fix": "Compare the modal class (obligation / permission / ability) of the matched clause like negation.",
   "recommended_test": "must/may/can/should pairs both ways.",
@@ -2184,6 +2184,45 @@
   "reproduction": "review/rc10a/repro/rag/file_limit.py",
   "recommended_fix": "Count what lies behind the limit, return it as 'left_out', set the state to 'incomplete' and show it on the page; keep entries of files that were not looked at; name the limit in the documents.",
   "recommended_test": "walk_workspace with a small max_files: the run reports the files that were left out and does not delete their passages.",
+  "confidence": "high"
+ },
+ {
+  "id": "CLAUDE-109",
+  "title": "When a sentence is withheld, the next one that refers to it is still shown: \"This fine was imposed by …\" without the fine",
+  "severity": "P3",
+  "classification": "confirmed_defect",
+  "component": "evidence check / strict mode",
+  "files": [
+   "backend/airag/grounding/answer.py",
+   "backend/airag/grounding/verify.py"
+  ],
+  "expected_behavior": "A sentence that points back (\"This fine\", \"It is also due\") is withheld together with the sentence it needs, or the answer says that the asked value could not be confirmed.",
+  "observed_behavior": "Each sentence is judged by itself. The answer to \"What fine did the Trust have to pay?\" is only \"This fine was imposed by the environment office [1].\" The page marks it \"Partly confirmed – 1 statement withheld\"; the text itself does not say that the main point is missing.",
+  "impact": "An answer that does not answer, or that seems to speak of another thing: \"This price is not transferable\" after a wrong price was withheld. Nothing false is added, so P3.",
+  "evidence": "Seen in 4 of the first 86 answers of a real 3B model (ho-sim-04, ho-money-04, ho-money-05, ho-outd-03); repeated without a model.",
+  "reproduction": "review/rc10a/repro/rag/leftovers_and_conflicts.py, cases 'fine' and 'price'",
+  "recommended_fix": "If a withheld sentence is directly followed by one that begins with this/that/it/they, withhold both; if no shown sentence covers the question, use the text for \"no direct answer\" with the closest passage, which exists already.",
+  "recommended_test": "The two cases of the script.",
+  "confidence": "high"
+ },
+ {
+  "id": "CLAUDE-110",
+  "title": "\"The documents disagree here\" about different periods and about the minutes of two meetings",
+  "severity": "P3",
+  "classification": "confirmed_defect",
+  "component": "evidence check / conflicts",
+  "files": [
+   "backend/airag/grounding/conflicts.py:57",
+   "backend/airag/grounding/conflicts.py:100",
+   "backend/airag/grounding/answer.py:381"
+  ],
+  "expected_behavior": "A contradiction is reported only between two values for the same thing at the same time.",
+  "observed_behavior": "\"Next meeting: 24 September 2025\" and \"Next meeting: 18 March 2026\" from the minutes of two meetings, and passengers in 2024 against passengers from January to June 2025, are reported as a contradiction, although the question names the year or the meeting.",
+  "impact": "The note stands in the answer as the application's own statement. False notes teach the reader to ignore the true ones, which are useful: with outdated documents they are often the only hint.",
+  "evidence": "Two false notes among the first 86 strict answers of a real 3B model (ho-date-05, ho-numeric-01); repeated without a model. KNOWN_LIMITATIONS (RC4, no. 5) names contradictions that are missed, not false ones.",
+  "reproduction": "review/rc10a/repro/rag/leftovers_and_conflicts.py, cases 'next meeting' and 'passengers'",
+  "recommended_fix": "If the question names a year or a date, compare only passages of that period, taken from the sentence, the heading or the file name; without a period in the question say \"different values in different documents\" and give the dates of the documents.",
+  "recommended_test": "Both cases of the script, and one true contradiction for the same year that must still be reported.",
   "confidence": "high"
  }
 ]
