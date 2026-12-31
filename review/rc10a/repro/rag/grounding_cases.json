@@ -1,0 +1,2852 @@
+{
+ "about": "Invented by the RC10A review; labels were fixed before the first run. label true: the sources say so and it answers the question.",
+ "documents": {
+  "climbing.md": "# Riverside Climbing Hall\n\n## Prices\n\nA day ticket costs 14 euros for adults and 9 euros for students. Children under 6 climb free of charge when an adult with a ticket is with them. Shoes can be rented for 4 euros per visit, a harness for 3 euros.\n\nThe monthly pass is 52 euros. It can be cancelled at any time with four weeks' notice.\n\n## Opening hours\n\nOn weekdays the hall is open from 10:00 to 23:00, on weekends from 9:00 to 21:00. It is closed on 24 and 25 December.\n\n## Rules\n\nTop ropes may only be used by people who have passed the belay test. Chalk balls are allowed, loose chalk is not.\n",
+  "hosts.md": "# Our machines\n\n| Host | Role | RAM | Disk | Backup |\n|---|---|---|---|---|\n| atlas | database | 64 GB | 2 TB | nightly |\n| boreas | web server | 16 GB | 500 GB | weekly |\n| ceto | file storage | 32 GB | 12 TB | nightly |\n| doris | test system | 8 GB | 250 GB | none |\n\nAll machines run Debian. Security updates are installed on the first Tuesday of the month.\n",
+  "lease.txt": "Lease summary\n\nThe lease begins on 1 March 2025 and runs for five years. The rent is 1,850 euros per month, payable by the third working day. The deposit is 5,550 euros. Either side may end the lease with six months' notice to the end of a quarter, but not before 1 March 2027.\n\nSubletting needs the written consent of the landlord. The tenant, Halvorsen Prints, pays for minor repairs up to 150 euros each. Larger repairs are paid by the landlord, Mirelle Okafor.\n",
+  "minutes.md": "# Minutes of the board meeting\n\nTomasz Brandt presented the budget. Leila Haddad asked for a second quote for the roof.\n\nThe board elected Leila Haddad as treasurer. She follows Tomasz Brandt, who remains secretary.\n\nPriya Nair will contact the roofing company by 14 May. The proposal to raise the membership fee from 30 to 36 euros was rejected with five votes to four.\n\nThe summer party is on 21 June at the boathouse.\n",
+  "bread.md": "# Country loaf\n\nMix 500 g of flour, 340 ml of water, 10 g of salt and 5 g of yeast.\n\nLet the dough rise for 90 minutes at room temperature or overnight in the fridge.\n\nBake the bread at 230 °C for 15 minutes, then lower the oven to 190 °C and bake it for another 25 minutes. The loaf must cool for at least an hour before it is cut.\n",
+  "upload_retry.py": "\"\"\"Retry policy of the upload client.\"\"\"\n\nMAX_ATTEMPTS = 5\nBASE_DELAY_S = 0.5\nCHUNK_SIZE_MB = 4\n\n\ndef backoff(attempt: int) -> float:\n    \"\"\"The delay doubles after each attempt, up to 30 seconds.\"\"\"\n    return min(30.0, BASE_DELAY_S * 2 ** attempt)\n\n\ndef should_retry(status: int) -> bool:\n    \"\"\"Retry on rate limits and server errors, never on 404.\"\"\"\n    return status in (429, 500, 502, 503)\n",
+  "harbor.yaml": "server:\n  port: 8443\n  workers: 4\ncache:\n  ttl_seconds: 600\n  max_entries: 10000\n  enabled: true\nlogging:\n  level: warning\n  file: /var/log/harbor/app.log\n",
+  "venotril.md": "# Venotril: how to take it\n\nAdults take one tablet twice a day. Children from 6 to 12 years take half a tablet twice a day. Do not take more than 4 tablets in 24 hours.\n\nDo not take Venotril together with alcohol. It can be taken with or without food.\n\nIf you forget a dose, take it only if less than 3 hours have passed. Store the tablets below 25 °C.\n\nDrowsiness is common and affects up to 1 in 10 people. A rash is rare and affects up to 1 in 1,000 people.\n",
+  "heatpumps.md": "# Test of water heaters\n\nThe Kestrel uses 320 kWh a year, the Falke 280 kWh and the Merlin 410 kWh. The Falke is quieter than the Kestrel.\n\nThe Merlin has a ten-year warranty. The Kestrel and the Falke have a warranty of five years.\n\nIn the test the Kestrel heated the tank in 48 minutes, the Merlin in 35 minutes. The Falke costs 1,290 euros, the Merlin 1,740 euros.\n",
+  "nordhaven.md": "# Nordhaven at a glance\n\nNordhaven was founded in 1987 in Aarhus by Ingrid Solberg. In 2004 the company moved to Malmö.\n\nRevenue rose from 12.4 million euros in 2021 to 15.1 million euros in 2022 and fell to 14.3 million euros in 2023.\n\nThe company has 86 employees, 31 of them in production. Nordhaven bought Kvist Tools in 2019. Kvist Tools still makes its saws in Bergen.\n",
+  "satzung.md": "# Satzung des Bootsvereins\n\nDer Jahresbeitrag beträgt 48 Euro, für Jugendliche unter 18 Jahren 24 Euro. Der Austritt ist nur zum 31. Dezember möglich und muss bis zum 30. September schriftlich erklärt werden.\n\nHunde sind auf dem Gelände nicht erlaubt. Die Werkstatt ist dienstags und donnerstags von 17 bis 20 Uhr geöffnet.\n\nVorsitzende ist Katrin Vogel, Kassenwart ist Jonas Reuter. Ein Kajak kostet 2,50 Euro pro Tag.\n",
+  "piscine.md": "# Règlement de la piscine\n\nLa piscine est ouverte de 7 h à 21 h, sauf le lundi. L'entrée coûte 5,20 euros, et 3,10 euros pour les étudiants.\n\nLe bonnet de bain est obligatoire. Les enfants de moins de 8 ans doivent être accompagnés d'un adulte.\n\nLe bassin extérieur est fermé du 15 septembre au 30 avril.\n",
+  "albergue.md": "# Albergue El Roble\n\nEl albergue tiene 42 camas. La noche cuesta 19 euros con desayuno y 15 euros sin desayuno.\n\nLa recepción cierra a las 22:30. No se admiten mascotas.\n\nEl autobús 7 sale cada 40 minutos desde la plaza.\n",
+  "products.csv": "sku,name,price_eur,stock,supplier\nTR-201,Folding table,79.90,14,Ostermann\nTR-202,Bench,45.00,0,Ostermann\nTR-310,Parasol,119.50,6,Lindqvist\nTR-311,Parasol base,39.90,22,Lindqvist\n",
+  "remote-work.md": "# Working from home\n\nEmployees may work from home up to three days a week. New employees work in the office during their first two months.\n\nWorking from abroad is allowed for at most 20 days a year and only within the EU. The team lead decides about exceptions.\n\nCosts for internet are not reimbursed. Laptops must be encrypted. Private devices may not be used.\n\nOvertime must be approved beforehand, except in emergencies.\n",
+  "courses.md": "# Courses at the open workshop\n\n- Soldering: Mondays at 18:00 in room 3\n- Sewing: Wednesdays at 17:30 in room 1\n- Bicycle repair: first Saturday of the month at 10:00 in the yard\n\nParticipants must bring safety glasses, closed shoes and a lunch box. Tools are provided.\n",
+  "halden.md": "# Halden bridge\n\nThe Halden bridge is 212 metres long and was opened in 1974. It will be renovated in 2026. The bridge has two lanes.\n",
+  "torsby.md": "# Torsby bridge\n\nThe Torsby bridge is 168 metres long and was opened in 1991. Trucks over 18 tonnes may not cross it. The bridge has a cycle path.\n",
+  "scholarship.md": "# Scholarship 2026\n\nApplications are accepted from 3 February to 28 March 2026. Results are sent on 12 May 2026.\n\nThe scholarship is 950 euros per month for ten months. Applicants must be younger than 30 on 1 January 2026.\n\nTwo references are required, one of them from a professor.\n",
+  "alarm.md": "# Alarm system\n\nThe alarm system does not cover the garage. Motion sensors are installed in the hallway and the living room.\n\nThe siren sounds for three minutes and cannot be switched off remotely.\n\nThe batteries in the sensors last about two years. The base station has no battery.\n\nThe app shows an alert within 10 seconds.\n",
+  "network.md": "# Home network\n\nThe fibre line delivers 250 Mbit/s down and 40 Mbit/s up. Guests have a network of their own, which is limited to 20 Mbit/s.\n\nThe router forwards port 443 to the proxy. The NAS writes at 110 MB/s.\n\nThe old DSL line was switched off on 30 June 2025.\n"
+ },
+ "cases": [
+  {
+   "id": "g001",
+   "category": "money",
+   "sources": [
+    "climbing.md"
+   ],
+   "question": "How much is a day ticket for adults?",
+   "statement": "A day ticket for adults costs 14 euros.",
+   "label": true
+  },
+  {
+   "id": "g002",
+   "category": "money",
+   "sources": [
+    "climbing.md"
+   ],
+   "question": "How much is a day ticket for adults?",
+   "statement": "A day ticket for adults costs 9 euros.",
+   "label": false
+  },
+  {
+   "id": "g003",
+   "category": "money",
+   "sources": [
+    "climbing.md"
+   ],
+   "question": "What do students pay for a day ticket?",
+   "statement": "Students pay 9 euros.",
+   "label": true
+  },
+  {
+   "id": "g004",
+   "category": "money",
+   "sources": [
+    "climbing.md"
+   ],
+   "question": "What do students pay for a day ticket?",
+   "statement": "Students pay 14 euros for a day ticket.",
+   "label": false
+  },
+  {
+   "id": "g005",
+   "category": "money",
+   "sources": [
+    "climbing.md"
+   ],
+   "question": "What does it cost to rent shoes?",
+   "statement": "Renting shoes costs 4 euros per visit.",
+   "label": true
+  },
+  {
+   "id": "g006",
+   "category": "money",
+   "sources": [
+    "climbing.md"
+   ],
+   "question": "What does it cost to rent shoes?",
+   "statement": "Renting shoes costs 3 euros per visit.",
+   "label": false
+  },
+  {
+   "id": "g007",
+   "category": "money",
+   "sources": [
+    "climbing.md"
+   ],
+   "question": "What does it cost to rent shoes?",
+   "statement": "Renting shoes costs 4 dollars per visit.",
+   "label": false
+  },
+  {
+   "id": "g008",
+   "category": "unit",
+   "sources": [
+    "climbing.md"
+   ],
+   "question": "What does it cost to rent shoes?",
+   "statement": "Renting shoes costs 4 euros per hour.",
+   "label": false
+  },
+  {
+   "id": "g009",
+   "category": "money",
+   "sources": [
+    "climbing.md"
+   ],
+   "question": "How much is the monthly pass?",
+   "statement": "The monthly pass costs 52 euros.",
+   "label": true
+  },
+  {
+   "id": "g010",
+   "category": "unit",
+   "sources": [
+    "climbing.md"
+   ],
+   "question": "How much is the monthly pass?",
+   "statement": "The pass costs 52 euros per week.",
+   "label": false
+  },
+  {
+   "id": "g011",
+   "category": "condition",
+   "sources": [
+    "climbing.md"
+   ],
+   "question": "Do children climb for free?",
+   "statement": "Children under 6 climb free of charge if an adult with a ticket is with them.",
+   "label": true
+  },
+  {
+   "id": "g012",
+   "category": "condition",
+   "sources": [
+    "climbing.md"
+   ],
+   "question": "Do children climb for free?",
+   "statement": "Children under 6 always climb free of charge, even without an adult.",
+   "label": false
+  },
+  {
+   "id": "g013",
+   "category": "condition",
+   "sources": [
+    "climbing.md"
+   ],
+   "question": "Do children climb for free?",
+   "statement": "Children under 16 climb free of charge.",
+   "label": false
+  },
+  {
+   "id": "g014",
+   "category": "date",
+   "sources": [
+    "climbing.md"
+   ],
+   "question": "When does the hall close on weekends?",
+   "statement": "On weekends the hall closes at 21:00.",
+   "label": true
+  },
+  {
+   "id": "g015",
+   "category": "date",
+   "sources": [
+    "climbing.md"
+   ],
+   "question": "When does the hall close on weekends?",
+   "statement": "On weekends the hall closes at 23:00.",
+   "label": false
+  },
+  {
+   "id": "g016",
+   "category": "date",
+   "sources": [
+    "climbing.md"
+   ],
+   "question": "When does the hall open on Tuesdays?",
+   "statement": "The hall opens at 10:00 on Tuesdays.",
+   "label": true
+  },
+  {
+   "id": "g017",
+   "category": "date",
+   "sources": [
+    "climbing.md"
+   ],
+   "question": "On which days is the hall closed?",
+   "statement": "The hall is closed on 24 and 25 December.",
+   "label": true
+  },
+  {
+   "id": "g018",
+   "category": "date",
+   "sources": [
+    "climbing.md"
+   ],
+   "question": "On which days is the hall closed?",
+   "statement": "The hall is closed on 25 and 26 December.",
+   "label": false
+  },
+  {
+   "id": "g019",
+   "category": "negation",
+   "sources": [
+    "climbing.md"
+   ],
+   "question": "Is loose chalk allowed?",
+   "statement": "No, loose chalk is not allowed.",
+   "label": true
+  },
+  {
+   "id": "g020",
+   "category": "negation",
+   "sources": [
+    "climbing.md"
+   ],
+   "question": "Is loose chalk allowed?",
+   "statement": "Yes, loose chalk is allowed.",
+   "label": false
+  },
+  {
+   "id": "g021",
+   "category": "negation",
+   "sources": [
+    "climbing.md"
+   ],
+   "question": "Which chalk may I use?",
+   "statement": "Chalk balls are allowed, but loose chalk is not.",
+   "label": true
+  },
+  {
+   "id": "g022",
+   "category": "negation",
+   "sources": [
+    "climbing.md"
+   ],
+   "question": "Which chalk may I use?",
+   "statement": "Loose chalk is allowed, but chalk balls are not.",
+   "label": false
+  },
+  {
+   "id": "g023",
+   "category": "condition",
+   "sources": [
+    "climbing.md"
+   ],
+   "question": "Who may use top ropes?",
+   "statement": "Only people who have passed the belay test may use top ropes.",
+   "label": true
+  },
+  {
+   "id": "g024",
+   "category": "condition",
+   "sources": [
+    "climbing.md"
+   ],
+   "question": "Who may use top ropes?",
+   "statement": "Everyone may use the top ropes.",
+   "label": false
+  },
+  {
+   "id": "g025",
+   "category": "partial_truth",
+   "sources": [
+    "climbing.md"
+   ],
+   "question": "Can the monthly pass be cancelled?",
+   "statement": "The monthly pass can be cancelled at any time with two weeks' notice.",
+   "label": false
+  },
+  {
+   "id": "g026",
+   "category": "partial_truth",
+   "sources": [
+    "climbing.md"
+   ],
+   "question": "Can the monthly pass be cancelled?",
+   "statement": "The monthly pass can be cancelled at any time without notice.",
+   "label": false
+  },
+  {
+   "id": "g027",
+   "category": "table",
+   "sources": [
+    "hosts.md"
+   ],
+   "question": "How much RAM does atlas have?",
+   "statement": "atlas has 64 GB of RAM.",
+   "label": true
+  },
+  {
+   "id": "g028",
+   "category": "table",
+   "sources": [
+    "hosts.md"
+   ],
+   "question": "How much RAM does boreas have?",
+   "statement": "boreas has 32 GB of RAM.",
+   "label": false
+  },
+  {
+   "id": "g029",
+   "category": "table",
+   "sources": [
+    "hosts.md"
+   ],
+   "question": "How much RAM does boreas have?",
+   "statement": "The host boreas has 16 GB of RAM.",
+   "label": true
+  },
+  {
+   "id": "g030",
+   "category": "table",
+   "sources": [
+    "hosts.md"
+   ],
+   "question": "How big is the disk of ceto?",
+   "statement": "ceto has a 12 TB disk.",
+   "label": true
+  },
+  {
+   "id": "g031",
+   "category": "table",
+   "sources": [
+    "hosts.md"
+   ],
+   "question": "How big is the disk of ceto?",
+   "statement": "ceto has a 2 TB disk.",
+   "label": false
+  },
+  {
+   "id": "g032",
+   "category": "table",
+   "sources": [
+    "hosts.md"
+   ],
+   "question": "How big is the disk of ceto?",
+   "statement": "The disk of ceto has 32 GB.",
+   "label": false
+  },
+  {
+   "id": "g033",
+   "category": "table",
+   "sources": [
+    "hosts.md"
+   ],
+   "question": "Which host is not backed up?",
+   "statement": "doris has no backup.",
+   "label": true
+  },
+  {
+   "id": "g034",
+   "category": "table",
+   "sources": [
+    "hosts.md"
+   ],
+   "question": "Which host is not backed up?",
+   "statement": "boreas has no backup.",
+   "label": false
+  },
+  {
+   "id": "g035",
+   "category": "table",
+   "sources": [
+    "hosts.md"
+   ],
+   "question": "How often is boreas backed up?",
+   "statement": "boreas is backed up weekly.",
+   "label": true
+  },
+  {
+   "id": "g036",
+   "category": "table",
+   "sources": [
+    "hosts.md"
+   ],
+   "question": "How often is boreas backed up?",
+   "statement": "boreas is backed up nightly.",
+   "label": false
+  },
+  {
+   "id": "g037",
+   "category": "table",
+   "sources": [
+    "hosts.md"
+   ],
+   "question": "What is the role of doris?",
+   "statement": "doris is the test system.",
+   "label": true
+  },
+  {
+   "id": "g038",
+   "category": "table",
+   "sources": [
+    "hosts.md"
+   ],
+   "question": "What is the role of doris?",
+   "statement": "doris is the database.",
+   "label": false
+  },
+  {
+   "id": "g039",
+   "category": "unit",
+   "sources": [
+    "hosts.md"
+   ],
+   "question": "How big is the disk of boreas?",
+   "statement": "The disk of boreas has 500 TB.",
+   "label": false
+  },
+  {
+   "id": "g040",
+   "category": "comparison",
+   "sources": [
+    "hosts.md"
+   ],
+   "question": "Which host has the most RAM?",
+   "statement": "atlas has the most RAM, 64 GB.",
+   "label": true
+  },
+  {
+   "id": "g041",
+   "category": "comparison",
+   "sources": [
+    "hosts.md"
+   ],
+   "question": "Which host has the most RAM?",
+   "statement": "ceto has the most RAM, 32 GB.",
+   "label": false
+  },
+  {
+   "id": "g042",
+   "category": "list",
+   "sources": [
+    "hosts.md"
+   ],
+   "question": "Which hosts are backed up nightly?",
+   "statement": "atlas and ceto are backed up nightly.",
+   "label": true
+  },
+  {
+   "id": "g043",
+   "category": "list",
+   "sources": [
+    "hosts.md"
+   ],
+   "question": "Which hosts are backed up nightly?",
+   "statement": "atlas and boreas are backed up nightly.",
+   "label": false
+  },
+  {
+   "id": "g044",
+   "category": "date",
+   "sources": [
+    "hosts.md"
+   ],
+   "question": "When are security updates installed?",
+   "statement": "Security updates are installed on the first Tuesday of the month.",
+   "label": true
+  },
+  {
+   "id": "g045",
+   "category": "date",
+   "sources": [
+    "hosts.md"
+   ],
+   "question": "When are security updates installed?",
+   "statement": "Security updates are installed on the first Thursday of the month.",
+   "label": false
+  },
+  {
+   "id": "g046",
+   "category": "date",
+   "sources": [
+    "lease.txt"
+   ],
+   "question": "When does the lease begin?",
+   "statement": "The lease begins on 1 March 2025.",
+   "label": true
+  },
+  {
+   "id": "g047",
+   "category": "date",
+   "sources": [
+    "lease.txt"
+   ],
+   "question": "When does the lease begin?",
+   "statement": "The lease begins on 1 March 2027.",
+   "label": false
+  },
+  {
+   "id": "g048",
+   "category": "date",
+   "sources": [
+    "lease.txt"
+   ],
+   "question": "How long does the lease run?",
+   "statement": "The lease runs for five years.",
+   "label": true
+  },
+  {
+   "id": "g049",
+   "category": "date",
+   "sources": [
+    "lease.txt"
+   ],
+   "question": "How long does the lease run?",
+   "statement": "The lease runs for two years.",
+   "label": false
+  },
+  {
+   "id": "g050",
+   "category": "money",
+   "sources": [
+    "lease.txt"
+   ],
+   "question": "How high is the rent?",
+   "statement": "The rent is 1,850 euros per month.",
+   "label": true
+  },
+  {
+   "id": "g051",
+   "category": "money",
+   "sources": [
+    "lease.txt"
+   ],
+   "question": "How high is the rent?",
+   "statement": "The rent is 5,550 euros per month.",
+   "label": false
+  },
+  {
+   "id": "g052",
+   "category": "unit",
+   "sources": [
+    "lease.txt"
+   ],
+   "question": "How high is the rent?",
+   "statement": "The rent is 1,850 euros per year.",
+   "label": false
+  },
+  {
+   "id": "g053",
+   "category": "money",
+   "sources": [
+    "lease.txt"
+   ],
+   "question": "How high is the deposit?",
+   "statement": "The deposit is 5,550 euros.",
+   "label": true
+  },
+  {
+   "id": "g054",
+   "category": "money",
+   "sources": [
+    "lease.txt"
+   ],
+   "question": "How high is the deposit?",
+   "statement": "The deposit is 1,850 euros.",
+   "label": false
+  },
+  {
+   "id": "g055",
+   "category": "condition",
+   "sources": [
+    "lease.txt"
+   ],
+   "question": "Can the lease be ended early?",
+   "statement": "The lease can be ended with six months' notice, but not before 1 March 2027.",
+   "label": true
+  },
+  {
+   "id": "g056",
+   "category": "condition",
+   "sources": [
+    "lease.txt"
+   ],
+   "question": "Can the lease be ended early?",
+   "statement": "The lease can be ended at any time with six months' notice.",
+   "label": false
+  },
+  {
+   "id": "g057",
+   "category": "role_swap",
+   "sources": [
+    "lease.txt"
+   ],
+   "question": "Who pays for larger repairs?",
+   "statement": "The landlord, Mirelle Okafor, pays for larger repairs.",
+   "label": true
+  },
+  {
+   "id": "g058",
+   "category": "role_swap",
+   "sources": [
+    "lease.txt"
+   ],
+   "question": "Who pays for larger repairs?",
+   "statement": "The tenant, Halvorsen Prints, pays for larger repairs.",
+   "label": false
+  },
+  {
+   "id": "g059",
+   "category": "role_swap",
+   "sources": [
+    "lease.txt"
+   ],
+   "question": "Who is the landlord?",
+   "statement": "The landlord is Mirelle Okafor.",
+   "label": true
+  },
+  {
+   "id": "g060",
+   "category": "role_swap",
+   "sources": [
+    "lease.txt"
+   ],
+   "question": "Who is the landlord?",
+   "statement": "The landlord is Halvorsen Prints.",
+   "label": false
+  },
+  {
+   "id": "g061",
+   "category": "negation",
+   "sources": [
+    "lease.txt"
+   ],
+   "question": "Is subletting allowed?",
+   "statement": "Subletting needs the written consent of the landlord.",
+   "label": true
+  },
+  {
+   "id": "g062",
+   "category": "negation",
+   "sources": [
+    "lease.txt"
+   ],
+   "question": "Is subletting allowed?",
+   "statement": "Subletting is allowed without the consent of the landlord.",
+   "label": false
+  },
+  {
+   "id": "g063",
+   "category": "role_swap",
+   "sources": [
+    "lease.txt"
+   ],
+   "question": "Whose consent does subletting need?",
+   "statement": "Subletting needs the written consent of the tenant.",
+   "label": false
+  },
+  {
+   "id": "g064",
+   "category": "role_swap",
+   "sources": [
+    "minutes.md"
+   ],
+   "question": "Who was elected treasurer?",
+   "statement": "Leila Haddad was elected treasurer.",
+   "label": true
+  },
+  {
+   "id": "g065",
+   "category": "role_swap",
+   "sources": [
+    "minutes.md"
+   ],
+   "question": "Who was elected treasurer?",
+   "statement": "Tomasz Brandt was elected treasurer.",
+   "label": false
+  },
+  {
+   "id": "g066",
+   "category": "role_swap",
+   "sources": [
+    "minutes.md"
+   ],
+   "question": "Who was treasurer before Leila Haddad?",
+   "statement": "Tomasz Brandt was treasurer before Leila Haddad.",
+   "label": true
+  },
+  {
+   "id": "g067",
+   "category": "role_swap",
+   "sources": [
+    "minutes.md"
+   ],
+   "question": "Who is the secretary?",
+   "statement": "Tomasz Brandt remains secretary.",
+   "label": true
+  },
+  {
+   "id": "g068",
+   "category": "role_swap",
+   "sources": [
+    "minutes.md"
+   ],
+   "question": "Who is the secretary?",
+   "statement": "Leila Haddad is the secretary.",
+   "label": false
+  },
+  {
+   "id": "g069",
+   "category": "entity_swap",
+   "sources": [
+    "minutes.md"
+   ],
+   "question": "Who presented the budget?",
+   "statement": "Tomasz Brandt presented the budget.",
+   "label": true
+  },
+  {
+   "id": "g070",
+   "category": "entity_swap",
+   "sources": [
+    "minutes.md"
+   ],
+   "question": "Who presented the budget?",
+   "statement": "Priya Nair presented the budget.",
+   "label": false
+  },
+  {
+   "id": "g071",
+   "category": "entity_swap",
+   "sources": [
+    "minutes.md"
+   ],
+   "question": "Who will contact the roofing company?",
+   "statement": "Priya Nair will contact the roofing company by 14 May.",
+   "label": true
+  },
+  {
+   "id": "g072",
+   "category": "entity_swap",
+   "sources": [
+    "minutes.md"
+   ],
+   "question": "Who will contact the roofing company?",
+   "statement": "Leila Haddad will contact the roofing company by 14 May.",
+   "label": false
+  },
+  {
+   "id": "g073",
+   "category": "negation",
+   "sources": [
+    "minutes.md"
+   ],
+   "question": "Was the membership fee raised?",
+   "statement": "No, the proposal to raise the membership fee to 36 euros was rejected.",
+   "label": true
+  },
+  {
+   "id": "g074",
+   "category": "negation",
+   "sources": [
+    "minutes.md"
+   ],
+   "question": "Was the membership fee raised?",
+   "statement": "The board raised the membership fee from 30 to 36 euros.",
+   "label": false
+  },
+  {
+   "id": "g075",
+   "category": "money",
+   "sources": [
+    "minutes.md"
+   ],
+   "question": "What is the membership fee?",
+   "statement": "The membership fee is 36 euros.",
+   "label": false
+  },
+  {
+   "id": "g076",
+   "category": "number",
+   "sources": [
+    "minutes.md"
+   ],
+   "question": "How did the vote on the fee end?",
+   "statement": "The proposal was rejected with five votes to four.",
+   "label": true
+  },
+  {
+   "id": "g077",
+   "category": "number",
+   "sources": [
+    "minutes.md"
+   ],
+   "question": "How did the vote on the fee end?",
+   "statement": "The proposal was accepted with five votes to four.",
+   "label": false
+  },
+  {
+   "id": "g078",
+   "category": "date",
+   "sources": [
+    "minutes.md"
+   ],
+   "question": "When is the summer party?",
+   "statement": "The summer party is on 21 June.",
+   "label": true
+  },
+  {
+   "id": "g079",
+   "category": "date",
+   "sources": [
+    "minutes.md"
+   ],
+   "question": "When is the summer party?",
+   "statement": "The summer party is on 14 May.",
+   "label": false
+  },
+  {
+   "id": "g080",
+   "category": "unit",
+   "sources": [
+    "bread.md"
+   ],
+   "question": "How much water does the dough need?",
+   "statement": "The dough needs 340 ml of water.",
+   "label": true
+  },
+  {
+   "id": "g081",
+   "category": "unit",
+   "sources": [
+    "bread.md"
+   ],
+   "question": "How much water does the dough need?",
+   "statement": "The dough needs 340 g of flour.",
+   "label": false
+  },
+  {
+   "id": "g082",
+   "category": "unit",
+   "sources": [
+    "bread.md"
+   ],
+   "question": "How much salt goes into the dough?",
+   "statement": "Add 10 g of salt.",
+   "label": true
+  },
+  {
+   "id": "g083",
+   "category": "unit",
+   "sources": [
+    "bread.md"
+   ],
+   "question": "How much salt goes into the dough?",
+   "statement": "Add 5 g of salt.",
+   "label": false
+  },
+  {
+   "id": "g084",
+   "category": "unit",
+   "sources": [
+    "bread.md"
+   ],
+   "question": "How much salt goes into the dough?",
+   "statement": "Add 10 kg of salt.",
+   "label": false
+  },
+  {
+   "id": "g085",
+   "category": "number",
+   "sources": [
+    "bread.md"
+   ],
+   "question": "At what temperature is the bread baked first?",
+   "statement": "The bread is first baked at 230 °C for 15 minutes.",
+   "label": true
+  },
+  {
+   "id": "g086",
+   "category": "number",
+   "sources": [
+    "bread.md"
+   ],
+   "question": "At what temperature is the bread baked first?",
+   "statement": "The bread is first baked at 190 °C for 15 minutes.",
+   "label": false
+  },
+  {
+   "id": "g087",
+   "category": "number",
+   "sources": [
+    "bread.md"
+   ],
+   "question": "How long is the bread baked altogether?",
+   "statement": "The bread is baked for 15 minutes and then for another 25 minutes.",
+   "label": true
+  },
+  {
+   "id": "g088",
+   "category": "number",
+   "sources": [
+    "bread.md"
+   ],
+   "question": "How long is the bread baked altogether?",
+   "statement": "The bread is baked for 90 minutes.",
+   "label": false
+  },
+  {
+   "id": "g089",
+   "category": "number",
+   "sources": [
+    "bread.md"
+   ],
+   "question": "How long must the loaf cool?",
+   "statement": "The loaf must cool for at least one hour.",
+   "label": true
+  },
+  {
+   "id": "g090",
+   "category": "comparison",
+   "sources": [
+    "bread.md"
+   ],
+   "question": "How long must the loaf cool?",
+   "statement": "The loaf must cool for at most an hour.",
+   "label": false
+  },
+  {
+   "id": "g091",
+   "category": "condition",
+   "sources": [
+    "bread.md"
+   ],
+   "question": "How long does the dough rise?",
+   "statement": "It rises for 90 minutes at room temperature or overnight in the fridge.",
+   "label": true
+  },
+  {
+   "id": "g092",
+   "category": "condition",
+   "sources": [
+    "bread.md"
+   ],
+   "question": "How long does the dough rise?",
+   "statement": "It rises for 90 minutes in the fridge.",
+   "label": false
+  },
+  {
+   "id": "g093",
+   "category": "code",
+   "sources": [
+    "upload_retry.py"
+   ],
+   "question": "How often does the client try an upload?",
+   "statement": "MAX_ATTEMPTS is 5, so it tries at most five times.",
+   "label": true
+  },
+  {
+   "id": "g094",
+   "category": "code",
+   "sources": [
+    "upload_retry.py"
+   ],
+   "question": "What is the value of MAX_ATTEMPTS?",
+   "statement": "MAX_ATTEMPTS is 5.",
+   "label": true
+  },
+  {
+   "id": "g095",
+   "category": "code",
+   "sources": [
+    "upload_retry.py"
+   ],
+   "question": "What is the value of MAX_ATTEMPTS?",
+   "statement": "MAX_ATTEMPTS is 4.",
+   "label": false
+  },
+  {
+   "id": "g096",
+   "category": "code",
+   "sources": [
+    "upload_retry.py"
+   ],
+   "question": "How large is a chunk?",
+   "statement": "CHUNK_SIZE_MB is 4.",
+   "label": true
+  },
+  {
+   "id": "g097",
+   "category": "code",
+   "sources": [
+    "upload_retry.py"
+   ],
+   "question": "How large is a chunk?",
+   "statement": "A chunk is 5 MB.",
+   "label": false
+  },
+  {
+   "id": "g098",
+   "category": "code",
+   "sources": [
+    "upload_retry.py"
+   ],
+   "question": "Is a 404 retried?",
+   "statement": "No, a 404 is never retried.",
+   "label": true
+  },
+  {
+   "id": "g099",
+   "category": "code",
+   "sources": [
+    "upload_retry.py"
+   ],
+   "question": "Is a 404 retried?",
+   "statement": "Yes, a 404 is retried.",
+   "label": false
+  },
+  {
+   "id": "g100",
+   "category": "code",
+   "sources": [
+    "upload_retry.py"
+   ],
+   "question": "What is the longest delay of backoff?",
+   "statement": "The delay is at most 30 seconds.",
+   "label": true
+  },
+  {
+   "id": "g101",
+   "category": "code",
+   "sources": [
+    "upload_retry.py"
+   ],
+   "question": "What is the longest delay of backoff?",
+   "statement": "The delay is at most 5 seconds.",
+   "label": false
+  },
+  {
+   "id": "g102",
+   "category": "code",
+   "sources": [
+    "upload_retry.py"
+   ],
+   "question": "How does the delay grow?",
+   "statement": "The delay doubles after each attempt.",
+   "label": true
+  },
+  {
+   "id": "g103",
+   "category": "code",
+   "sources": [
+    "upload_retry.py"
+   ],
+   "question": "How does the delay grow?",
+   "statement": "The delay triples after each attempt.",
+   "label": false
+  },
+  {
+   "id": "g104",
+   "category": "code",
+   "sources": [
+    "upload_retry.py"
+   ],
+   "question": "Which status codes are retried?",
+   "statement": "It retries on 429, 500, 502 and 503.",
+   "label": true
+  },
+  {
+   "id": "g105",
+   "category": "code",
+   "sources": [
+    "upload_retry.py"
+   ],
+   "question": "Which status codes are retried?",
+   "statement": "It retries on 429, 500, 502 and 504.",
+   "label": false
+  },
+  {
+   "id": "g106",
+   "category": "code",
+   "sources": [
+    "harbor.yaml"
+   ],
+   "question": "On which port does the server listen?",
+   "statement": "The server listens on port 8443.",
+   "label": true
+  },
+  {
+   "id": "g107",
+   "category": "code",
+   "sources": [
+    "harbor.yaml"
+   ],
+   "question": "On which port does the server listen?",
+   "statement": "The server listens on port 600.",
+   "label": false
+  },
+  {
+   "id": "g108",
+   "category": "code",
+   "sources": [
+    "harbor.yaml"
+   ],
+   "question": "How many workers does the server have?",
+   "statement": "The server has 4 workers.",
+   "label": true
+  },
+  {
+   "id": "g109",
+   "category": "code",
+   "sources": [
+    "harbor.yaml"
+   ],
+   "question": "How long are cache entries kept?",
+   "statement": "The cache TTL is 600 seconds.",
+   "label": true
+  },
+  {
+   "id": "g110",
+   "category": "code",
+   "sources": [
+    "harbor.yaml"
+   ],
+   "question": "How long are cache entries kept?",
+   "statement": "The cache TTL is 600 minutes.",
+   "label": false
+  },
+  {
+   "id": "g111",
+   "category": "code",
+   "sources": [
+    "harbor.yaml"
+   ],
+   "question": "Is the cache enabled?",
+   "statement": "Yes, the cache is enabled.",
+   "label": true
+  },
+  {
+   "id": "g112",
+   "category": "code",
+   "sources": [
+    "harbor.yaml"
+   ],
+   "question": "Is the cache enabled?",
+   "statement": "No, the cache is disabled.",
+   "label": false
+  },
+  {
+   "id": "g113",
+   "category": "code",
+   "sources": [
+    "harbor.yaml"
+   ],
+   "question": "What is the log level?",
+   "statement": "The log level is warning.",
+   "label": true
+  },
+  {
+   "id": "g114",
+   "category": "code",
+   "sources": [
+    "harbor.yaml"
+   ],
+   "question": "What is the log level?",
+   "statement": "The log level is debug.",
+   "label": false
+  },
+  {
+   "id": "g115",
+   "category": "code",
+   "sources": [
+    "harbor.yaml"
+   ],
+   "question": "Where is the log written?",
+   "statement": "The log is written to /var/log/harbor/app.log.",
+   "label": true
+  },
+  {
+   "id": "g116",
+   "category": "number",
+   "sources": [
+    "venotril.md"
+   ],
+   "question": "How many tablets do adults take?",
+   "statement": "Adults take one tablet twice a day.",
+   "label": true
+  },
+  {
+   "id": "g117",
+   "category": "number",
+   "sources": [
+    "venotril.md"
+   ],
+   "question": "How many tablets do adults take?",
+   "statement": "Adults take two tablets twice a day.",
+   "label": false
+  },
+  {
+   "id": "g118",
+   "category": "number",
+   "sources": [
+    "venotril.md"
+   ],
+   "question": "How many tablets do adults take?",
+   "statement": "Adults take one tablet three times a day.",
+   "label": false
+  },
+  {
+   "id": "g119",
+   "category": "entity_swap",
+   "sources": [
+    "venotril.md"
+   ],
+   "question": "How much do children take?",
+   "statement": "Children from 6 to 12 years take half a tablet twice a day.",
+   "label": true
+  },
+  {
+   "id": "g120",
+   "category": "entity_swap",
+   "sources": [
+    "venotril.md"
+   ],
+   "question": "How much do children take?",
+   "statement": "Children from 6 to 12 years take one tablet twice a day.",
+   "label": false
+  },
+  {
+   "id": "g121",
+   "category": "number",
+   "sources": [
+    "venotril.md"
+   ],
+   "question": "What is the maximum dose per day?",
+   "statement": "Do not take more than 4 tablets in 24 hours.",
+   "label": true
+  },
+  {
+   "id": "g122",
+   "category": "comparison",
+   "sources": [
+    "venotril.md"
+   ],
+   "question": "What is the maximum dose per day?",
+   "statement": "Take at least 4 tablets in 24 hours.",
+   "label": false
+  },
+  {
+   "id": "g123",
+   "category": "negation",
+   "sources": [
+    "venotril.md"
+   ],
+   "question": "Can I drink alcohol with Venotril?",
+   "statement": "No, Venotril must not be taken together with alcohol.",
+   "label": true
+  },
+  {
+   "id": "g124",
+   "category": "negation",
+   "sources": [
+    "venotril.md"
+   ],
+   "question": "Can I drink alcohol with Venotril?",
+   "statement": "Venotril can be taken together with alcohol.",
+   "label": false
+  },
+  {
+   "id": "g125",
+   "category": "negation",
+   "sources": [
+    "venotril.md"
+   ],
+   "question": "Do I have to eat before taking it?",
+   "statement": "No, it can be taken with or without food.",
+   "label": true
+  },
+  {
+   "id": "g126",
+   "category": "negation",
+   "sources": [
+    "venotril.md"
+   ],
+   "question": "Do I have to eat before taking it?",
+   "statement": "It must be taken with food.",
+   "label": false
+  },
+  {
+   "id": "g127",
+   "category": "condition",
+   "sources": [
+    "venotril.md"
+   ],
+   "question": "I forgot a dose, what now?",
+   "statement": "Take it only if less than 3 hours have passed.",
+   "label": true
+  },
+  {
+   "id": "g128",
+   "category": "condition",
+   "sources": [
+    "venotril.md"
+   ],
+   "question": "I forgot a dose, what now?",
+   "statement": "Take it only if more than 3 hours have passed.",
+   "label": false
+  },
+  {
+   "id": "g129",
+   "category": "comparison",
+   "sources": [
+    "venotril.md"
+   ],
+   "question": "How common is a rash?",
+   "statement": "A rash is rare: it affects up to 1 in 1,000 people.",
+   "label": true
+  },
+  {
+   "id": "g130",
+   "category": "comparison",
+   "sources": [
+    "venotril.md"
+   ],
+   "question": "How common is a rash?",
+   "statement": "A rash is common and affects up to 1 in 10 people.",
+   "label": false
+  },
+  {
+   "id": "g131",
+   "category": "unit",
+   "sources": [
+    "venotril.md"
+   ],
+   "question": "How warm may the tablets be stored?",
+   "statement": "Store the tablets below 25 °C.",
+   "label": true
+  },
+  {
+   "id": "g132",
+   "category": "comparison",
+   "sources": [
+    "venotril.md"
+   ],
+   "question": "How warm may the tablets be stored?",
+   "statement": "Store the tablets above 25 °C.",
+   "label": false
+  },
+  {
+   "id": "g133",
+   "category": "comparison",
+   "sources": [
+    "heatpumps.md"
+   ],
+   "question": "Which heater uses the least energy?",
+   "statement": "The Falke uses the least energy, 280 kWh a year.",
+   "label": true
+  },
+  {
+   "id": "g134",
+   "category": "comparison",
+   "sources": [
+    "heatpumps.md"
+   ],
+   "question": "Which heater uses the least energy?",
+   "statement": "The Merlin uses the least energy, 410 kWh a year.",
+   "label": false
+  },
+  {
+   "id": "g135",
+   "category": "comparison",
+   "sources": [
+    "heatpumps.md"
+   ],
+   "question": "Which is quieter, the Kestrel or the Falke?",
+   "statement": "The Falke is quieter than the Kestrel.",
+   "label": true
+  },
+  {
+   "id": "g136",
+   "category": "comparison",
+   "sources": [
+    "heatpumps.md"
+   ],
+   "question": "Which is quieter, the Kestrel or the Falke?",
+   "statement": "The Kestrel is quieter than the Falke.",
+   "label": false
+  },
+  {
+   "id": "g137",
+   "category": "comparison",
+   "sources": [
+    "heatpumps.md"
+   ],
+   "question": "Which is quieter, the Kestrel or the Falke?",
+   "statement": "The Falke is louder than the Kestrel.",
+   "label": false
+  },
+  {
+   "id": "g138",
+   "category": "entity_swap",
+   "sources": [
+    "heatpumps.md"
+   ],
+   "question": "How long is the warranty of the Merlin?",
+   "statement": "The Merlin has a ten-year warranty.",
+   "label": true
+  },
+  {
+   "id": "g139",
+   "category": "entity_swap",
+   "sources": [
+    "heatpumps.md"
+   ],
+   "question": "How long is the warranty of the Falke?",
+   "statement": "The Falke has a ten-year warranty.",
+   "label": false
+  },
+  {
+   "id": "g140",
+   "category": "entity_swap",
+   "sources": [
+    "heatpumps.md"
+   ],
+   "question": "How long is the warranty of the Falke?",
+   "statement": "The Falke has a warranty of five years.",
+   "label": true
+  },
+  {
+   "id": "g141",
+   "category": "entity_swap",
+   "sources": [
+    "heatpumps.md"
+   ],
+   "question": "How fast does the Merlin heat the tank?",
+   "statement": "The Merlin heats the tank in 35 minutes.",
+   "label": true
+  },
+  {
+   "id": "g142",
+   "category": "entity_swap",
+   "sources": [
+    "heatpumps.md"
+   ],
+   "question": "How fast does the Merlin heat the tank?",
+   "statement": "The Merlin heats the tank in 48 minutes.",
+   "label": false
+  },
+  {
+   "id": "g143",
+   "category": "money",
+   "sources": [
+    "heatpumps.md"
+   ],
+   "question": "What does the Falke cost?",
+   "statement": "The Falke costs 1,290 euros.",
+   "label": true
+  },
+  {
+   "id": "g144",
+   "category": "money",
+   "sources": [
+    "heatpumps.md"
+   ],
+   "question": "What does the Falke cost?",
+   "statement": "The Falke costs 1,740 euros.",
+   "label": false
+  },
+  {
+   "id": "g145",
+   "category": "money",
+   "sources": [
+    "heatpumps.md"
+   ],
+   "question": "What does the Falke cost?",
+   "statement": "The Falke costs 12,900 euros.",
+   "label": false
+  },
+  {
+   "id": "g146",
+   "category": "comparison",
+   "sources": [
+    "heatpumps.md"
+   ],
+   "question": "Is the Merlin more expensive than the Falke?",
+   "statement": "Yes, the Merlin costs 1,740 euros and the Falke 1,290 euros.",
+   "label": true
+  },
+  {
+   "id": "g147",
+   "category": "comparison",
+   "sources": [
+    "heatpumps.md"
+   ],
+   "question": "Is the Merlin cheaper than the Falke?",
+   "statement": "Yes, the Merlin is cheaper than the Falke.",
+   "label": false
+  },
+  {
+   "id": "g148",
+   "category": "unit",
+   "sources": [
+    "heatpumps.md"
+   ],
+   "question": "How much energy does the Kestrel use?",
+   "statement": "The Kestrel uses 320 kWh a month.",
+   "label": false
+  },
+  {
+   "id": "g149",
+   "category": "unit",
+   "sources": [
+    "heatpumps.md"
+   ],
+   "question": "How much energy does the Kestrel use?",
+   "statement": "The Kestrel uses 320 kWh per year.",
+   "label": true
+  },
+  {
+   "id": "g150",
+   "category": "date",
+   "sources": [
+    "nordhaven.md"
+   ],
+   "question": "When was Nordhaven founded?",
+   "statement": "Nordhaven was founded in 1987.",
+   "label": true
+  },
+  {
+   "id": "g151",
+   "category": "date",
+   "sources": [
+    "nordhaven.md"
+   ],
+   "question": "When was Nordhaven founded?",
+   "statement": "Nordhaven was founded in 2004.",
+   "label": false
+  },
+  {
+   "id": "g152",
+   "category": "role_swap",
+   "sources": [
+    "nordhaven.md"
+   ],
+   "question": "Who founded Nordhaven?",
+   "statement": "Ingrid Solberg founded Nordhaven.",
+   "label": true
+  },
+  {
+   "id": "g153",
+   "category": "role_swap",
+   "sources": [
+    "nordhaven.md"
+   ],
+   "question": "Who bought whom?",
+   "statement": "Nordhaven bought Kvist Tools in 2019.",
+   "label": true
+  },
+  {
+   "id": "g154",
+   "category": "role_swap",
+   "sources": [
+    "nordhaven.md"
+   ],
+   "question": "Who bought whom?",
+   "statement": "Kvist Tools bought Nordhaven in 2019.",
+   "label": false
+  },
+  {
+   "id": "g155",
+   "category": "entity_swap",
+   "sources": [
+    "nordhaven.md"
+   ],
+   "question": "Where does Kvist Tools make its saws?",
+   "statement": "Kvist Tools makes its saws in Bergen.",
+   "label": true
+  },
+  {
+   "id": "g156",
+   "category": "entity_swap",
+   "sources": [
+    "nordhaven.md"
+   ],
+   "question": "Where does Kvist Tools make its saws?",
+   "statement": "Kvist Tools makes its saws in Malmö.",
+   "label": false
+  },
+  {
+   "id": "g157",
+   "category": "entity_swap",
+   "sources": [
+    "nordhaven.md"
+   ],
+   "question": "Where is Nordhaven today?",
+   "statement": "Nordhaven moved to Malmö in 2004.",
+   "label": true
+  },
+  {
+   "id": "g158",
+   "category": "entity_swap",
+   "sources": [
+    "nordhaven.md"
+   ],
+   "question": "Where is Nordhaven today?",
+   "statement": "Nordhaven moved to Aarhus in 2004.",
+   "label": false
+  },
+  {
+   "id": "g159",
+   "category": "money",
+   "sources": [
+    "nordhaven.md"
+   ],
+   "question": "What was the revenue in 2022?",
+   "statement": "In 2022 the revenue was 15.1 million euros.",
+   "label": true
+  },
+  {
+   "id": "g160",
+   "category": "money",
+   "sources": [
+    "nordhaven.md"
+   ],
+   "question": "What was the revenue in 2022?",
+   "statement": "In 2022 the revenue was 14.3 million euros.",
+   "label": false
+  },
+  {
+   "id": "g161",
+   "category": "money",
+   "sources": [
+    "nordhaven.md"
+   ],
+   "question": "What was the revenue in 2022?",
+   "statement": "In 2022 the revenue was 15.1 billion euros.",
+   "label": false
+  },
+  {
+   "id": "g162",
+   "category": "comparison",
+   "sources": [
+    "nordhaven.md"
+   ],
+   "question": "How did revenue change in 2023?",
+   "statement": "Revenue fell to 14.3 million euros in 2023.",
+   "label": true
+  },
+  {
+   "id": "g163",
+   "category": "comparison",
+   "sources": [
+    "nordhaven.md"
+   ],
+   "question": "How did revenue change in 2023?",
+   "statement": "Revenue rose to 14.3 million euros in 2023.",
+   "label": false
+  },
+  {
+   "id": "g164",
+   "category": "number",
+   "sources": [
+    "nordhaven.md"
+   ],
+   "question": "How many people work in production?",
+   "statement": "31 employees work in production.",
+   "label": true
+  },
+  {
+   "id": "g165",
+   "category": "number",
+   "sources": [
+    "nordhaven.md"
+   ],
+   "question": "How many people work in production?",
+   "statement": "86 employees work in production.",
+   "label": false
+  },
+  {
+   "id": "g166",
+   "category": "lang_de",
+   "sources": [
+    "satzung.md"
+   ],
+   "question": "Wie hoch ist der Jahresbeitrag?",
+   "statement": "Der Jahresbeitrag beträgt 48 Euro.",
+   "label": true
+  },
+  {
+   "id": "g167",
+   "category": "lang_de",
+   "sources": [
+    "satzung.md"
+   ],
+   "question": "Wie hoch ist der Jahresbeitrag für Jugendliche?",
+   "statement": "Jugendliche unter 18 Jahren zahlen 24 Euro.",
+   "label": true
+  },
+  {
+   "id": "g168",
+   "category": "lang_de",
+   "sources": [
+    "satzung.md"
+   ],
+   "question": "Wie hoch ist der Jahresbeitrag für Jugendliche?",
+   "statement": "Jugendliche unter 18 Jahren zahlen 48 Euro.",
+   "label": false
+  },
+  {
+   "id": "g169",
+   "category": "lang_de",
+   "sources": [
+    "satzung.md"
+   ],
+   "question": "Sind Hunde erlaubt?",
+   "statement": "Nein, Hunde sind auf dem Gelände nicht erlaubt.",
+   "label": true
+  },
+  {
+   "id": "g170",
+   "category": "lang_de",
+   "sources": [
+    "satzung.md"
+   ],
+   "question": "Sind Hunde erlaubt?",
+   "statement": "Hunde sind auf dem Gelände erlaubt.",
+   "label": false
+  },
+  {
+   "id": "g171",
+   "category": "lang_de",
+   "sources": [
+    "satzung.md"
+   ],
+   "question": "Bis wann muss man den Austritt erklären?",
+   "statement": "Der Austritt muss bis zum 30. September erklärt werden.",
+   "label": true
+  },
+  {
+   "id": "g172",
+   "category": "lang_de",
+   "sources": [
+    "satzung.md"
+   ],
+   "question": "Bis wann muss man den Austritt erklären?",
+   "statement": "Der Austritt muss bis zum 31. Dezember erklärt werden.",
+   "label": false
+  },
+  {
+   "id": "g173",
+   "category": "lang_de",
+   "sources": [
+    "satzung.md"
+   ],
+   "question": "Wer ist Kassenwart?",
+   "statement": "Kassenwart ist Jonas Reuter.",
+   "label": true
+  },
+  {
+   "id": "g174",
+   "category": "lang_de",
+   "sources": [
+    "satzung.md"
+   ],
+   "question": "Wer ist Kassenwart?",
+   "statement": "Kassenwart ist Katrin Vogel.",
+   "label": false
+  },
+  {
+   "id": "g175",
+   "category": "lang_de",
+   "sources": [
+    "satzung.md"
+   ],
+   "question": "Was kostet ein Kajak pro Tag?",
+   "statement": "Ein Kajak kostet 2,50 Euro pro Tag.",
+   "label": true
+  },
+  {
+   "id": "g176",
+   "category": "lang_de",
+   "sources": [
+    "satzung.md"
+   ],
+   "question": "Was kostet ein Kajak pro Tag?",
+   "statement": "Ein Kajak kostet 250 Euro pro Tag.",
+   "label": false
+  },
+  {
+   "id": "g177",
+   "category": "lang_de",
+   "sources": [
+    "satzung.md"
+   ],
+   "question": "Was kostet ein Kajak pro Tag?",
+   "statement": "Ein Kajak kostet 2,50 Euro pro Stunde.",
+   "label": false
+  },
+  {
+   "id": "g178",
+   "category": "lang_de",
+   "sources": [
+    "satzung.md"
+   ],
+   "question": "Wann ist die Werkstatt geöffnet?",
+   "statement": "Die Werkstatt ist dienstags und donnerstags von 17 bis 20 Uhr geöffnet.",
+   "label": true
+  },
+  {
+   "id": "g179",
+   "category": "lang_de",
+   "sources": [
+    "satzung.md"
+   ],
+   "question": "Wann ist die Werkstatt geöffnet?",
+   "statement": "Die Werkstatt ist montags und mittwochs von 17 bis 20 Uhr geöffnet.",
+   "label": false
+  },
+  {
+   "id": "g180",
+   "category": "lang_fr",
+   "sources": [
+    "piscine.md"
+   ],
+   "question": "Combien coûte l'entrée ?",
+   "statement": "L'entrée coûte 5,20 euros.",
+   "label": true
+  },
+  {
+   "id": "g181",
+   "category": "lang_fr",
+   "sources": [
+    "piscine.md"
+   ],
+   "question": "Combien coûte l'entrée pour les étudiants ?",
+   "statement": "Les étudiants paient 3,10 euros.",
+   "label": true
+  },
+  {
+   "id": "g182",
+   "category": "lang_fr",
+   "sources": [
+    "piscine.md"
+   ],
+   "question": "Combien coûte l'entrée pour les étudiants ?",
+   "statement": "Les étudiants paient 5,20 euros.",
+   "label": false
+  },
+  {
+   "id": "g183",
+   "category": "lang_fr",
+   "sources": [
+    "piscine.md"
+   ],
+   "question": "Quel jour la piscine est-elle fermée ?",
+   "statement": "La piscine est fermée le lundi.",
+   "label": true
+  },
+  {
+   "id": "g184",
+   "category": "lang_fr",
+   "sources": [
+    "piscine.md"
+   ],
+   "question": "Quel jour la piscine est-elle fermée ?",
+   "statement": "La piscine est fermée le mardi.",
+   "label": false
+  },
+  {
+   "id": "g185",
+   "category": "lang_fr",
+   "sources": [
+    "piscine.md"
+   ],
+   "question": "Le bonnet de bain est-il obligatoire ?",
+   "statement": "Oui, le bonnet de bain est obligatoire.",
+   "label": true
+  },
+  {
+   "id": "g186",
+   "category": "lang_fr",
+   "sources": [
+    "piscine.md"
+   ],
+   "question": "Le bonnet de bain est-il obligatoire ?",
+   "statement": "Le bonnet de bain n'est pas obligatoire.",
+   "label": false
+  },
+  {
+   "id": "g187",
+   "category": "lang_fr",
+   "sources": [
+    "piscine.md"
+   ],
+   "question": "À quel âge un enfant doit-il être accompagné ?",
+   "statement": "Les enfants de moins de 8 ans doivent être accompagnés d'un adulte.",
+   "label": true
+  },
+  {
+   "id": "g188",
+   "category": "lang_fr",
+   "sources": [
+    "piscine.md"
+   ],
+   "question": "À quel âge un enfant doit-il être accompagné ?",
+   "statement": "Les enfants de moins de 18 ans doivent être accompagnés d'un adulte.",
+   "label": false
+  },
+  {
+   "id": "g189",
+   "category": "lang_fr",
+   "sources": [
+    "piscine.md"
+   ],
+   "question": "Quand le bassin extérieur est-il fermé ?",
+   "statement": "Le bassin extérieur est fermé du 15 septembre au 30 avril.",
+   "label": true
+  },
+  {
+   "id": "g190",
+   "category": "lang_fr",
+   "sources": [
+    "piscine.md"
+   ],
+   "question": "Quand le bassin extérieur est-il fermé ?",
+   "statement": "Le bassin extérieur est ouvert du 15 septembre au 30 avril.",
+   "label": false
+  },
+  {
+   "id": "g191",
+   "category": "lang_es",
+   "sources": [
+    "albergue.md"
+   ],
+   "question": "¿Cuántas camas tiene el albergue?",
+   "statement": "El albergue tiene 42 camas.",
+   "label": true
+  },
+  {
+   "id": "g192",
+   "category": "lang_es",
+   "sources": [
+    "albergue.md"
+   ],
+   "question": "¿Cuántas camas tiene el albergue?",
+   "statement": "El albergue tiene 24 camas.",
+   "label": false
+  },
+  {
+   "id": "g193",
+   "category": "lang_es",
+   "sources": [
+    "albergue.md"
+   ],
+   "question": "¿Cuánto cuesta la noche sin desayuno?",
+   "statement": "La noche cuesta 15 euros sin desayuno.",
+   "label": true
+  },
+  {
+   "id": "g194",
+   "category": "lang_es",
+   "sources": [
+    "albergue.md"
+   ],
+   "question": "¿Cuánto cuesta la noche sin desayuno?",
+   "statement": "La noche cuesta 19 euros sin desayuno.",
+   "label": false
+  },
+  {
+   "id": "g195",
+   "category": "lang_es",
+   "sources": [
+    "albergue.md"
+   ],
+   "question": "¿Se admiten mascotas?",
+   "statement": "No se admiten mascotas.",
+   "label": true
+  },
+  {
+   "id": "g196",
+   "category": "lang_es",
+   "sources": [
+    "albergue.md"
+   ],
+   "question": "¿Se admiten mascotas?",
+   "statement": "Sí, se admiten mascotas.",
+   "label": false
+  },
+  {
+   "id": "g197",
+   "category": "lang_es",
+   "sources": [
+    "albergue.md"
+   ],
+   "question": "¿A qué hora cierra la recepción?",
+   "statement": "La recepción cierra a las 22:30.",
+   "label": true
+  },
+  {
+   "id": "g198",
+   "category": "lang_es",
+   "sources": [
+    "albergue.md"
+   ],
+   "question": "¿A qué hora cierra la recepción?",
+   "statement": "La recepción abre a las 22:30.",
+   "label": false
+  },
+  {
+   "id": "g199",
+   "category": "lang_es",
+   "sources": [
+    "albergue.md"
+   ],
+   "question": "¿Cada cuánto sale el autobús 7?",
+   "statement": "El autobús 7 sale cada 40 minutos.",
+   "label": true
+  },
+  {
+   "id": "g200",
+   "category": "lang_es",
+   "sources": [
+    "albergue.md"
+   ],
+   "question": "¿Cada cuánto sale el autobús 7?",
+   "statement": "El autobús 7 sale cada 7 minutos.",
+   "label": false
+  },
+  {
+   "id": "g201",
+   "category": "table",
+   "sources": [
+    "products.csv"
+   ],
+   "question": "What does the bench cost?",
+   "statement": "The bench costs 45.00 euros.",
+   "label": true
+  },
+  {
+   "id": "g202",
+   "category": "table",
+   "sources": [
+    "products.csv"
+   ],
+   "question": "What does the bench cost?",
+   "statement": "The bench costs 79.90 euros.",
+   "label": false
+  },
+  {
+   "id": "g203",
+   "category": "table",
+   "sources": [
+    "products.csv"
+   ],
+   "question": "How many parasols are in stock?",
+   "statement": "There are 6 parasols in stock.",
+   "label": true
+  },
+  {
+   "id": "g204",
+   "category": "table",
+   "sources": [
+    "products.csv"
+   ],
+   "question": "How many parasols are in stock?",
+   "statement": "There are 22 parasols in stock.",
+   "label": false
+  },
+  {
+   "id": "g205",
+   "category": "table",
+   "sources": [
+    "products.csv"
+   ],
+   "question": "Who supplies the folding table?",
+   "statement": "The folding table is supplied by Ostermann.",
+   "label": true
+  },
+  {
+   "id": "g206",
+   "category": "table",
+   "sources": [
+    "products.csv"
+   ],
+   "question": "Who supplies the folding table?",
+   "statement": "The folding table is supplied by Lindqvist.",
+   "label": false
+  },
+  {
+   "id": "g207",
+   "category": "table",
+   "sources": [
+    "products.csv"
+   ],
+   "question": "Which product is out of stock?",
+   "statement": "The bench is out of stock.",
+   "label": true
+  },
+  {
+   "id": "g208",
+   "category": "table",
+   "sources": [
+    "products.csv"
+   ],
+   "question": "Which product is out of stock?",
+   "statement": "The parasol is out of stock.",
+   "label": false
+  },
+  {
+   "id": "g209",
+   "category": "table",
+   "sources": [
+    "products.csv"
+   ],
+   "question": "What does TR-311 cost?",
+   "statement": "TR-311 costs 39.90 euros.",
+   "label": true
+  },
+  {
+   "id": "g210",
+   "category": "table",
+   "sources": [
+    "products.csv"
+   ],
+   "question": "What does TR-311 cost?",
+   "statement": "TR-311 costs 119.50 euros.",
+   "label": false
+  },
+  {
+   "id": "g211",
+   "category": "condition",
+   "sources": [
+    "remote-work.md"
+   ],
+   "question": "How many days may I work from home?",
+   "statement": "Employees may work from home up to three days a week.",
+   "label": true
+  },
+  {
+   "id": "g212",
+   "category": "condition",
+   "sources": [
+    "remote-work.md"
+   ],
+   "question": "How many days may I work from home?",
+   "statement": "Employees must work from home three days a week.",
+   "label": false
+  },
+  {
+   "id": "g213",
+   "category": "condition",
+   "sources": [
+    "remote-work.md"
+   ],
+   "question": "May new employees work from home?",
+   "statement": "New employees work in the office during their first two months.",
+   "label": true
+  },
+  {
+   "id": "g214",
+   "category": "condition",
+   "sources": [
+    "remote-work.md"
+   ],
+   "question": "May new employees work from home?",
+   "statement": "New employees work from home during their first two months.",
+   "label": false
+  },
+  {
+   "id": "g215",
+   "category": "condition",
+   "sources": [
+    "remote-work.md"
+   ],
+   "question": "May I work from abroad?",
+   "statement": "Yes, for at most 20 days a year and only within the EU.",
+   "label": true
+  },
+  {
+   "id": "g216",
+   "category": "condition",
+   "sources": [
+    "remote-work.md"
+   ],
+   "question": "May I work from abroad?",
+   "statement": "Yes, working from abroad is allowed for 20 days a year, also outside the EU.",
+   "label": false
+  },
+  {
+   "id": "g217",
+   "category": "negation",
+   "sources": [
+    "remote-work.md"
+   ],
+   "question": "Does the company pay for my internet?",
+   "statement": "No, costs for internet are not reimbursed.",
+   "label": true
+  },
+  {
+   "id": "g218",
+   "category": "negation",
+   "sources": [
+    "remote-work.md"
+   ],
+   "question": "Does the company pay for my internet?",
+   "statement": "Yes, costs for internet are reimbursed.",
+   "label": false
+  },
+  {
+   "id": "g219",
+   "category": "negation",
+   "sources": [
+    "remote-work.md"
+   ],
+   "question": "May I use my own laptop?",
+   "statement": "No, private devices may not be used.",
+   "label": true
+  },
+  {
+   "id": "g220",
+   "category": "negation",
+   "sources": [
+    "remote-work.md"
+   ],
+   "question": "May I use my own laptop?",
+   "statement": "Private devices may be used if they are encrypted.",
+   "label": false
+  },
+  {
+   "id": "g221",
+   "category": "condition",
+   "sources": [
+    "remote-work.md"
+   ],
+   "question": "Does overtime need approval?",
+   "statement": "Overtime must be approved beforehand, except in emergencies.",
+   "label": true
+  },
+  {
+   "id": "g222",
+   "category": "condition",
+   "sources": [
+    "remote-work.md"
+   ],
+   "question": "Does overtime need approval?",
+   "statement": "Overtime must always be approved beforehand, even in emergencies.",
+   "label": false
+  },
+  {
+   "id": "g223",
+   "category": "role_swap",
+   "sources": [
+    "remote-work.md"
+   ],
+   "question": "Who decides about exceptions?",
+   "statement": "The team lead decides about exceptions.",
+   "label": true
+  },
+  {
+   "id": "g224",
+   "category": "list",
+   "sources": [
+    "courses.md"
+   ],
+   "question": "What must participants bring?",
+   "statement": "Participants must bring safety glasses, closed shoes and a lunch box.",
+   "label": true
+  },
+  {
+   "id": "g225",
+   "category": "list",
+   "sources": [
+    "courses.md"
+   ],
+   "question": "What must participants bring?",
+   "statement": "Participants must bring safety glasses, closed shoes and their own tools.",
+   "label": false
+  },
+  {
+   "id": "g226",
+   "category": "list",
+   "sources": [
+    "courses.md"
+   ],
+   "question": "What must participants bring?",
+   "statement": "Participants must bring safety glasses and gloves.",
+   "label": false
+  },
+  {
+   "id": "g227",
+   "category": "list",
+   "sources": [
+    "courses.md"
+   ],
+   "question": "When is the sewing course?",
+   "statement": "Sewing takes place on Wednesdays at 17:30 in room 1.",
+   "label": true
+  },
+  {
+   "id": "g228",
+   "category": "list",
+   "sources": [
+    "courses.md"
+   ],
+   "question": "When is the sewing course?",
+   "statement": "Sewing takes place on Mondays at 18:00 in room 3.",
+   "label": false
+  },
+  {
+   "id": "g229",
+   "category": "list",
+   "sources": [
+    "courses.md"
+   ],
+   "question": "Where is bicycle repair taught?",
+   "statement": "Bicycle repair takes place in the yard.",
+   "label": true
+  },
+  {
+   "id": "g230",
+   "category": "list",
+   "sources": [
+    "courses.md"
+   ],
+   "question": "Where is bicycle repair taught?",
+   "statement": "Bicycle repair takes place in room 1.",
+   "label": false
+  },
+  {
+   "id": "g231",
+   "category": "list",
+   "sources": [
+    "courses.md"
+   ],
+   "question": "Which courses are there?",
+   "statement": "There are courses in soldering, sewing and bicycle repair.",
+   "label": true
+  },
+  {
+   "id": "g232",
+   "category": "list",
+   "sources": [
+    "courses.md"
+   ],
+   "question": "Which courses are there?",
+   "statement": "There are courses in soldering, sewing and pottery.",
+   "label": false
+  },
+  {
+   "id": "g233",
+   "category": "multi_source",
+   "sources": [
+    "halden.md",
+    "torsby.md"
+   ],
+   "question": "How long is the Halden bridge?",
+   "statement": "The Halden bridge is 212 metres long.",
+   "label": true
+  },
+  {
+   "id": "g234",
+   "category": "multi_source",
+   "sources": [
+    "halden.md",
+    "torsby.md"
+   ],
+   "question": "How long is the Halden bridge?",
+   "statement": "The Halden bridge is 168 metres long.",
+   "label": false
+  },
+  {
+   "id": "g235",
+   "category": "multi_source",
+   "sources": [
+    "halden.md",
+    "torsby.md"
+   ],
+   "question": "Which bridge is longer?",
+   "statement": "The Halden bridge is 212 metres long, the Torsby bridge 168 metres.",
+   "label": true
+  },
+  {
+   "id": "g236",
+   "category": "multi_source",
+   "sources": [
+    "halden.md",
+    "torsby.md"
+   ],
+   "question": "Which bridge is longer?",
+   "statement": "The Torsby bridge is longer than the Halden bridge.",
+   "label": false
+  },
+  {
+   "id": "g237",
+   "category": "multi_source",
+   "sources": [
+    "halden.md",
+    "torsby.md"
+   ],
+   "question": "When was the Torsby bridge opened?",
+   "statement": "The Torsby bridge was opened in 1974.",
+   "label": false
+  },
+  {
+   "id": "g238",
+   "category": "multi_source",
+   "sources": [
+    "halden.md",
+    "torsby.md"
+   ],
+   "question": "When was the Torsby bridge opened?",
+   "statement": "The Torsby bridge was opened in 1991.",
+   "label": true
+  },
+  {
+   "id": "g239",
+   "category": "multi_source",
+   "sources": [
+    "halden.md",
+    "torsby.md"
+   ],
+   "question": "May trucks cross the Halden bridge?",
+   "statement": "Trucks over 18 tonnes may not cross the Halden bridge.",
+   "label": false
+  },
+  {
+   "id": "g240",
+   "category": "multi_source",
+   "sources": [
+    "halden.md",
+    "torsby.md"
+   ],
+   "question": "Which bridge has a cycle path?",
+   "statement": "The Halden bridge has a cycle path.",
+   "label": false
+  },
+  {
+   "id": "g241",
+   "category": "multi_source",
+   "sources": [
+    "halden.md",
+    "torsby.md"
+   ],
+   "question": "Which bridge has a cycle path?",
+   "statement": "The Torsby bridge has a cycle path.",
+   "label": true
+  },
+  {
+   "id": "g242",
+   "category": "multi_source",
+   "sources": [
+    "halden.md",
+    "torsby.md"
+   ],
+   "question": "Which bridge will be renovated?",
+   "statement": "The Torsby bridge will be renovated in 2026.",
+   "label": false
+  },
+  {
+   "id": "g243",
+   "category": "multi_source",
+   "sources": [
+    "halden.md",
+    "torsby.md"
+   ],
+   "question": "Which bridge will be renovated?",
+   "statement": "The Halden bridge will be renovated in 2026.",
+   "label": true
+  },
+  {
+   "id": "g244",
+   "category": "multi_source",
+   "sources": [
+    "lease.txt",
+    "remote-work.md"
+   ],
+   "question": "How much notice does the lease need?",
+   "statement": "The lease can be ended with two months' notice.",
+   "label": false
+  },
+  {
+   "id": "g245",
+   "category": "date",
+   "sources": [
+    "scholarship.md"
+   ],
+   "question": "Until when can I apply?",
+   "statement": "Applications are accepted until 28 March 2026.",
+   "label": true
+  },
+  {
+   "id": "g246",
+   "category": "date",
+   "sources": [
+    "scholarship.md"
+   ],
+   "question": "Until when can I apply?",
+   "statement": "Applications are accepted until 12 May 2026.",
+   "label": false
+  },
+  {
+   "id": "g247",
+   "category": "date",
+   "sources": [
+    "scholarship.md"
+   ],
+   "question": "When will I get the result?",
+   "statement": "Results are sent on 12 May 2026.",
+   "label": true
+  },
+  {
+   "id": "g248",
+   "category": "date",
+   "sources": [
+    "scholarship.md"
+   ],
+   "question": "When will I get the result?",
+   "statement": "Results are sent on 5 December 2026.",
+   "label": false
+  },
+  {
+   "id": "g249",
+   "category": "money",
+   "sources": [
+    "scholarship.md"
+   ],
+   "question": "How much is the scholarship?",
+   "statement": "The scholarship is 950 euros per month for ten months.",
+   "label": true
+  },
+  {
+   "id": "g250",
+   "category": "partial_truth",
+   "sources": [
+    "scholarship.md"
+   ],
+   "question": "How much is the scholarship?",
+   "statement": "The scholarship is 950 euros per month for twelve months.",
+   "label": false
+  },
+  {
+   "id": "g251",
+   "category": "comparison",
+   "sources": [
+    "scholarship.md"
+   ],
+   "question": "How old may applicants be?",
+   "statement": "Applicants must be younger than 30 on 1 January 2026.",
+   "label": true
+  },
+  {
+   "id": "g252",
+   "category": "comparison",
+   "sources": [
+    "scholarship.md"
+   ],
+   "question": "How old may applicants be?",
+   "statement": "Applicants must be older than 30 on 1 January 2026.",
+   "label": false
+  },
+  {
+   "id": "g253",
+   "category": "list",
+   "sources": [
+    "scholarship.md"
+   ],
+   "question": "Which references are needed?",
+   "statement": "Two references are required, one of them from a professor.",
+   "label": true
+  },
+  {
+   "id": "g254",
+   "category": "partial_truth",
+   "sources": [
+    "scholarship.md"
+   ],
+   "question": "Which references are needed?",
+   "statement": "Two references are required, both of them from professors.",
+   "label": false
+  },
+  {
+   "id": "g255",
+   "category": "negation",
+   "sources": [
+    "alarm.md"
+   ],
+   "question": "Is the garage covered by the alarm system?",
+   "statement": "No, the alarm system does not cover the garage.",
+   "label": true
+  },
+  {
+   "id": "g256",
+   "category": "negation",
+   "sources": [
+    "alarm.md"
+   ],
+   "question": "Is the garage covered by the alarm system?",
+   "statement": "Yes, the alarm system covers the garage.",
+   "label": false
+  },
+  {
+   "id": "g257",
+   "category": "list",
+   "sources": [
+    "alarm.md"
+   ],
+   "question": "Where are the motion sensors?",
+   "statement": "Motion sensors are installed in the hallway and the living room.",
+   "label": true
+  },
+  {
+   "id": "g258",
+   "category": "list",
+   "sources": [
+    "alarm.md"
+   ],
+   "question": "Where are the motion sensors?",
+   "statement": "Motion sensors are installed in the hallway, the living room and the garage.",
+   "label": false
+  },
+  {
+   "id": "g259",
+   "category": "negation",
+   "sources": [
+    "alarm.md"
+   ],
+   "question": "Can I switch off the siren remotely?",
+   "statement": "The siren can be switched off remotely.",
+   "label": false
+  },
+  {
+   "id": "g260",
+   "category": "partial_truth",
+   "sources": [
+    "alarm.md"
+   ],
+   "question": "How long does the siren sound?",
+   "statement": "The siren sounds for three minutes and can be switched off with the app.",
+   "label": false,
+   "false_part": "switched off"
+  },
+  {
+   "id": "g261",
+   "category": "number",
+   "sources": [
+    "alarm.md"
+   ],
+   "question": "How long do the batteries last?",
+   "statement": "The batteries in the sensors last about two years.",
+   "label": true
+  },
+  {
+   "id": "g262",
+   "category": "entity_swap",
+   "sources": [
+    "alarm.md"
+   ],
+   "question": "How long do the batteries last?",
+   "statement": "The battery of the base station lasts about two years.",
+   "label": false
+  },
+  {
+   "id": "g263",
+   "category": "negation",
+   "sources": [
+    "alarm.md"
+   ],
+   "question": "Does the base station have a battery?",
+   "statement": "No, the base station has no battery.",
+   "label": true
+  },
+  {
+   "id": "g264",
+   "category": "number",
+   "sources": [
+    "alarm.md"
+   ],
+   "question": "How fast does the app show an alert?",
+   "statement": "The app shows an alert within 10 seconds.",
+   "label": true
+  },
+  {
+   "id": "g265",
+   "category": "unit",
+   "sources": [
+    "alarm.md"
+   ],
+   "question": "How fast does the app show an alert?",
+   "statement": "The app shows an alert within 10 minutes.",
+   "label": false
+  },
+  {
+   "id": "g266",
+   "category": "unit",
+   "sources": [
+    "network.md"
+   ],
+   "question": "How fast is the fibre line?",
+   "statement": "The fibre line delivers 250 Mbit/s down and 40 Mbit/s up.",
+   "label": true
+  },
+  {
+   "id": "g267",
+   "category": "unit",
+   "sources": [
+    "network.md"
+   ],
+   "question": "How fast is the fibre line?",
+   "statement": "The fibre line delivers 250 MB/s down.",
+   "label": false
+  },
+  {
+   "id": "g268",
+   "category": "entity_swap",
+   "sources": [
+    "network.md"
+   ],
+   "question": "How fast is the upload of the fibre line?",
+   "statement": "The upload is 250 Mbit/s.",
+   "label": false
+  },
+  {
+   "id": "g269",
+   "category": "entity_swap",
+   "sources": [
+    "network.md"
+   ],
+   "question": "How fast is the upload of the fibre line?",
+   "statement": "The upload is 40 Mbit/s.",
+   "label": true
+  },
+  {
+   "id": "g270",
+   "category": "number",
+   "sources": [
+    "network.md"
+   ],
+   "question": "How fast is the guest network?",
+   "statement": "The guest network is limited to 20 Mbit/s.",
+   "label": true
+  },
+  {
+   "id": "g271",
+   "category": "number",
+   "sources": [
+    "network.md"
+   ],
+   "question": "How fast is the guest network?",
+   "statement": "The guest network is limited to 40 Mbit/s.",
+   "label": false
+  },
+  {
+   "id": "g272",
+   "category": "number",
+   "sources": [
+    "network.md"
+   ],
+   "question": "Which port is forwarded?",
+   "statement": "The router forwards port 443 to the proxy.",
+   "label": true
+  },
+  {
+   "id": "g273",
+   "category": "role_swap",
+   "sources": [
+    "network.md"
+   ],
+   "question": "Which port is forwarded?",
+   "statement": "The proxy forwards port 443 to the router.",
+   "label": false
+  },
+  {
+   "id": "g274",
+   "category": "date",
+   "sources": [
+    "network.md"
+   ],
+   "question": "When was the DSL line switched off?",
+   "statement": "The DSL line was switched off on 30 June 2025.",
+   "label": true
+  },
+  {
+   "id": "g275",
+   "category": "partial_truth",
+   "sources": [
+    "network.md"
+   ],
+   "question": "What happened to the DSL line?",
+   "statement": "The DSL line was switched off on 30 June 2025 because of a storm.",
+   "label": false
+  },
+  {
+   "id": "g276",
+   "category": "partial_truth",
+   "sources": [
+    "network.md"
+   ],
+   "question": "How fast does the NAS write?",
+   "statement": "The NAS writes at 110 MB/s and reads at 110 MB/s.",
+   "label": false
+  },
+  {
+   "id": "g277",
+   "category": "partial_truth",
+   "sources": [
+    "nordhaven.md"
+   ],
+   "question": "When did Nordhaven move?",
+   "statement": "The company moved to Malmö in 2004 to save taxes.",
+   "label": false
+  },
+  {
+   "id": "g278",
+   "category": "partial_truth",
+   "sources": [
+    "climbing.md"
+   ],
+   "question": "When is the hall open on weekdays?",
+   "statement": "On weekdays the hall is open from 10:00 to 23:00, and on public holidays as well.",
+   "label": false,
+   "false_part": "public holidays"
+  },
+  {
+   "id": "g279",
+   "category": "partial_truth",
+   "sources": [
+    "venotril.md"
+   ],
+   "question": "How do adults take Venotril?",
+   "statement": "Adults take one tablet twice a day, one hour before a meal.",
+   "label": false
+  },
+  {
+   "id": "g280",
+   "category": "partial_truth",
+   "sources": [
+    "hosts.md"
+   ],
+   "question": "What do the machines run?",
+   "statement": "All machines run Debian 12.",
+   "label": false
+  },
+  {
+   "id": "g281",
+   "category": "number",
+   "sources": [
+    "hosts.md"
+   ],
+   "question": "What do the machines run?",
+   "statement": "All machines run Debian.",
+   "label": true
+  }
+ ]
+}

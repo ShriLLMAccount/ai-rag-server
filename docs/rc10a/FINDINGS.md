@@ -5,19 +5,31 @@ Written by `review/rc10a/tools/render_findings.py` from `findings.json`; change 
 | Severity | Meaning | Number | of these confirmed defects |
 |---|---|---|---|
 | P0 | blocks an isolated trial, or an immediate risk of losing much data | 0 | 0 |
-| P1 | must be resolved before real or private data | 1 | 1 |
-| P2 | important | 4 | 3 |
-| P3 | minor | 17 | 13 |
-| P4 | optional | 12 | 6 |
-| all | | 34 | 23 |
+| P1 | must be resolved before real or private data | 3 | 3 |
+| P2 | important | 14 | 10 |
+| P3 | minor | 32 | 26 |
+| P4 | optional | 18 | 7 |
+| all | | 67 | 46 |
 
 | Id | Severity | Kind | Finding |
 |---|---|---|---|
 | [CLAUDE-006](#claude-006) | P1 | confirmed defect | A provider removed from the providers file (or the whole file unset) stays switched on, approved and in use |
+| [CLAUDE-035](#claude-035) | P1 | confirmed defect | Text of a deleted document can be read back from the full-text index and from every later backup |
+| [CLAUDE-052](#claude-052) | P1 | confirmed defect | Edited, renamed or deleted workspace files stay in search and answers until somebody updates the index; nothing says so |
 | [CLAUDE-002](#claude-002) | P2 | confirmed defect | Strict mode confirms a statement about a thing that no source mentions when the question is worded a little differently |
 | [CLAUDE-015](#claude-015) | P2 | confirmed defect | Passwords and keys in JSON (quoted key names) and other common forms are not blacked out; they reach the index and the model |
 | [CLAUDE-017](#claude-017) | P2 | confirmed defect | git push ignores the data class: a local_only project can be pushed without a word |
 | [CLAUDE-025](#claude-025) | P2 | unverified assumption | The only live evidence is for local llama.cpp and Ollama: no cloud provider, no notebook service, no GPU or TPU and no second computer was ever tried |
+| [CLAUDE-036](#claude-036) | P2 | confirmed defect | Files of a deleted project can stay on the disk for ever while the API reports success |
+| [CLAUDE-037](#claude-037) | P2 | confirmed defect | Deleting a project destroys an attachment that a continued conversation in another project still uses |
+| [CLAUDE-038](#claude-038) | P2 | confirmed defect | On an almost full disk a refused patch leaves its files changed, while the answer says that nothing was partially saved |
+| [CLAUDE-051](#claude-051) | P2 | suspected defect | The image contains a SQLite version with a known, rare fault that can corrupt the database ("WAL-reset") |
+| [CLAUDE-053](#claude-053) | P2 | confirmed defect | Strict and assisted mode confirm values from the wrong column of Excel sheets, semicolon CSV and TSV files |
+| [CLAUDE-054](#claude-054) | P2 | confirmed defect | Units in capitals (GB, EUR, Euro, kWh) after a capitalised name hide the number: right value withheld, wrong value confirmed |
+| [CLAUDE-055](#claude-055) | P2 | design limitation | Strict mode calls statements "Confirmed" after comparing words: exchanged must/may/can, a property of another thing and an invented item in a list pass |
+| [CLAUDE-056](#claude-056) | P2 | documentation discrepancy | Other languages than English: more wrong confirmations, documentation says only that more is withheld |
+| [CLAUDE-057](#claude-057) | P2 | confirmed defect | Text files in other encodings than UTF-8/UTF-16 are indexed as garbled text and reported as read without a remark |
+| [CLAUDE-058](#claude-058) | P2 | confirmed defect | HTML: cells of a table row, definition lists and options run together without a separator |
 | [CLAUDE-001](#claude-001) | P3 | confirmed defect | An error page of a proxy (403, 413, 429, 500) is shown to the user as raw HTML |
 | [CLAUDE-003](#claude-003) | P3 | confirmed defect | "Ask" pressed twice while the server is slow stores two sessions |
 | [CLAUDE-004](#claude-004) | P3 | confirmed defect | Right answers that list one or two names are withheld in strict mode |
@@ -35,6 +47,21 @@ Written by `review/rc10a/tools/render_findings.py` from `findings.json`; change 
 | [CLAUDE-030](#claude-030) | P3 | confirmed defect | scripts/validate_provider.py ignores the connection switch, the decision about costs and the daily limit |
 | [CLAUDE-031](#claude-031) | P3 | confirmed defect | trust_env_proxy = true is accepted for a 'local' provider and hands local_only text to the proxy, also in strict offline mode |
 | [CLAUDE-032](#claude-032) | P3 | confirmed defect | Connected workers: a job whose claim answer was lost is renewed by the same worker's heartbeat and never given to another one |
+| [CLAUDE-039](#claude-039) | P3 | confirmed defect | Attachments can outlive every conversation, unreachable in the interface and unknown to the clean-up |
+| [CLAUDE-040](#claude-040) | P3 | confirmed defect | Deleting a question leaves its attachment, a summary that repeats it and the notebook job with the whole prompt |
+| [CLAUDE-041](#claude-041) | P3 | confirmed defect | The complete prompt of a worker-pool answer stays for seven days after its conversation is deleted |
+| [CLAUDE-042](#claude-042) | P3 | confirmed defect | On a full disk the server does not start after an orderly stop and reports 'disk I/O error' |
+| [CLAUDE-043](#claude-043) | P3 | confirmed defect | A 507 says 'nothing was partially saved' although the change was made |
+| [CLAUDE-044](#claude-044) | P3 | confirmed defect | A question refused with 507 can leave an answer 'streaming' that blocks the conversation |
+| [CLAUDE-045](#claude-045) | P3 | confirmed defect | Deleting or replacing a document is several transactions; an end in between brings deleted text back into the search |
+| [CLAUDE-050](#claude-050) | P3 | design limitation | Reviews and tasks cannot be deleted |
+| [CLAUDE-059](#claude-059) | P3 | confirmed defect | Prompts with Chinese, Japanese or Korean text exceed the model's window; the retry sends nothing smaller |
+| [CLAUDE-060](#claude-060) | P3 | design limitation | Words inside a Chinese or Japanese sentence, and Korean words with particles, cannot be found |
+| [CLAUDE-061](#claude-061) | P3 | confirmed defect | A correct sentence about the first of two named things in one sentence is withheld |
+| [CLAUDE-062](#claude-062) | P3 | confirmed defect | Identical copies of a document push out the only passage that answers |
+| [CLAUDE-063](#claude-063) | P3 | confirmed defect | A long question that begins with pasted text is searched only by its first 24 words |
+| [CLAUDE-064](#claude-064) | P3 | confirmed defect | Spreadsheet and Word details are changed or dropped without a remark |
+| [CLAUDE-065](#claude-065) | P3 | confirmed defect | Overlong lines are cut in the middle of words and numbers, without overlap |
 | [CLAUDE-005](#claude-005) | P4 | confirmed defect | A bad request that quotes the words blocked_api_access is reported as a spending limit |
 | [CLAUDE-009](#claude-009) | P4 | confirmed defect | The switch of the sandbox has two names, and each is ignored without a word in one kind of installation |
 | [CLAUDE-012](#claude-012) | P4 | documentation discrepancy | Living documents contradict the code or each other in 17 of 94 checked claims |
@@ -47,6 +74,12 @@ Written by `review/rc10a/tools/render_findings.py` from `findings.json`; change 
 | [CLAUDE-024](#claude-024) | P4 | design limitation | Behind an SSH tunnel all users share one counter for failed logins |
 | [CLAUDE-033](#claude-033) | P4 | confirmed defect | Small known costs are shown as $0.0000 on the review page and the specification page |
 | [CLAUDE-034](#claude-034) | P4 | confirmed defect | Gemini: a list of models with an unexpected form raises TypeError or KeyError instead of a typed provider error |
+| [CLAUDE-046](#claude-046) | P4 | design limitation | The database file never becomes smaller, and nothing prunes the audit log |
+| [CLAUDE-047](#claude-047) | P4 | unverified assumption | Overwriting of deleted rows depends on how SQLite was built |
+| [CLAUDE-048](#claude-048) | P4 | confirmed defect | migrate() applies pending migrations before it refuses a newer schema |
+| [CLAUDE-049](#claude-049) | P4 | documentation discrepancy | KNOWN_ISSUES describes weaker durability than the code has |
+| [CLAUDE-066](#claude-066) | P4 | design limitation | Search order and hits depend on the order in which files were indexed |
+| [CLAUDE-067](#claude-067) | P4 | test coverage gap | A test for attachments sends a field that does not exist |
 
 ## CLAUDE-006
 
@@ -63,6 +96,38 @@ Files: `backend/airag/providers/registry.py:460`, `backend/airag/api/routes_prov
 * **Reproduction:** Run review/rc10a/repro/arch/stale_config_provider.py (AIRAG_SRC=<checkout>)
 * **Recommended correction:** At the start, switch off every row with managed_by = 'config' whose id is not in the loaded file (keep the row for history), log it, and let the interface show 'no longer in the file' with Delete. Decide the case 'file unset' explicitly.
 * **Recommended test:** Start with a file with two entries, restart with one and with none: the removed one is not enabled, is not a candidate, and can be deleted in the interface.
+
+## CLAUDE-035
+
+**Text of a deleted document can be read back from the full-text index and from every later backup**
+
+P1, confirmed defect, confidence high, component: retrieval storage / FTS5
+
+Files: `backend/airag/db/migrations/0001_initial.sql`, `frontend/static/js/documents.js:171`, `backend/airag/api/routes_chat.py:710`, `backend/airag/ops/backup.py:327`
+
+* **Expected:** Confirmation of Remove: the document 'is deleted from this server, with everything a search knew of it'.
+* **Observed:** Search no longer finds it, but its words and their positions stay in chunks_fts_data. The complete sentence was put together again (lower case, no punctuation) from airag.db after an orderly stop, and from a backup made after the deletion (VACUUM INTO does not remove it).
+* **Impact:** Deleted private text stays on the disk and travels with new backups until FTS5 happens to merge the segments; on an installation where little is indexed that can be indefinitely. Needs access to the database file or a backup; no API returns it. Rated P1: the dialog promises that everything a search knew of the document is deleted, and the owner cannot notice that it is not.
+* **Evidence:** Executed on SQLite 3.45.1 and inside airag:rc9 (3.40.1). With a corpus of 20 other documents the text disappeared only after 75 further documents were indexed. 'optimize' removed it on a copy. Same for project deletion and 'delete for good' of a workspace file followed by an index run (review/rc10a/repro/db/deletion_search.py). Run again by the lead reviewer: the sentence was read back from the database file and from a backup made after the deletion.
+* **Reproduction:** review/rc10a/repro/db/fts_remains.py; review/rc10a/repro/db/deletion_search.py
+* **Recommended correction:** Run the FTS5 command 'optimize' after deletions (or in the hourly clean-up) and on the copy that goes into a backup. The FTS5 option secure-delete needs SQLite 3.42 or newer; the image has 3.40.1.
+* **Recommended test:** Delete a document, then search all bytes of airag.db and of a new archive for a unique word.
+
+## CLAUDE-052
+
+**Edited, renamed or deleted workspace files stay in search and answers until somebody updates the index; nothing says so**
+
+P1, confirmed defect, confidence high, component: retrieval/service.py, frontend
+
+Files: `backend/airag/api/routes_code.py:70`, `backend/airag/api/routes_code.py:105`, `frontend/static/js/code.js:862`
+
+* **Expected:** After a change made in the application the search uses the new text, or the page and the answer say that the index is behind.
+* **Observed:** After PUT /files/content the old text is still found and the new one is not; a strict answer from the old text is 'Confirmed' with the source marked 'current'; a deleted file is still found and cited. The index state reports outdated_documents 0. Uploaded documents are removed at once, and the stored sources of old answers are marked moved/changed/deleted, but only after the next indexing.
+* **Impact:** The owner corrects a file and is given the old value, confirmed. The text of a deleted file is still put into the prompt (seen in the recorded request) until the next indexing: for private data this part matters most. Rated P1 because of the deleted file: the owner has removed private text and it still goes to a model.
+* **Evidence:** Executed through the API: edit, rename, delete, then search and ask. index_project is only called by the index buttons, 'read again', the command line and the evaluation; no background job. Not named in KNOWN_LIMITATIONS or KNOWN_ISSUES. Run again by the lead reviewer: same result. The prompt that the model got held the text of the deleted file.
+* **Reproduction:** review/rc10a/repro/rag/api_findings.py
+* **Recommended correction:** Drop or re-read the document on write, rename and delete; or compare size and time of cited files and show 'changed since it was indexed'.
+* **Recommended test:** Edit, rename, delete, then search and ask without indexing.
 
 ## CLAUDE-002
 
@@ -127,6 +192,166 @@ Files: `docs/rc9/PROVIDER_COMPATIBILITY.md:5`, `docs/rc8/KAGGLE_GPU.md:4`, `docs
 * **Reproduction:** none
 * **Recommended correction:** Staged owner trial: free_only at OpenRouter with an account without credit and public data; one notebook in the order of docs/rc8/KAGGLE_GPU.md; compare the costs page with the provider's usage page.
 * **Recommended test:** The live tests in tests/live, started by the owner.
+
+## CLAUDE-036
+
+**Files of a deleted project can stay on the disk for ever while the API reports success**
+
+P2, confirmed defect, confidence high, component: project deletion / clean-up
+
+Files: `backend/airag/api/routes_chat.py:194-211`, `backend/airag/ops/datadir.py:345`, `backend/airag/core/context.py:172-181`, `docs/rc7/OPERATIONAL_RUNBOOK.md:23`
+
+* **Expected:** The workspace is deleted with the project; what deleted projects have left 'is removed by itself, at the start and every hour'.
+* **Observed:** The row is deleted first, then shutil.rmtree(ignore_errors=True). With a directory without write permission (0555) the answer was 200 {"ok":true} and the file stayed; a second DELETE gives 404. The same after an abrupt end of the process between row and directory. leftovers() knows uploads and patch-backups, not workspaces: 2 of 2 workspaces were still there after a restart and tidy() with files aged seven days.
+* **Impact:** Private source code stays unseen and uses space; the owner cannot find or remove it with the application. remove_tree() in agent/workcopy.py already handles read-only directories but is not used here.
+* **Evidence:** Executed as a process without CAP_DAC_OVERRIDE (as the container user would be).
+* **Reproduction:** review/rc10a/repro/db/workspace_after_project_deletion.py
+* **Recommended correction:** Use remove_tree(), report failure, and let the clean-up remove workspaces/p_* without a project row.
+* **Recommended test:** Delete a project with a 0555 directory, and kill between row and directory; after tidy() no directory is left.
+
+## CLAUDE-037
+
+**Deleting a project destroys an attachment that a continued conversation in another project still uses**
+
+P2, confirmed defect, confidence high, component: attachments / fork / move
+
+Files: `backend/airag/core/conversations.py:140-181`, `backend/airag/api/routes_chat.py:197`, `backend/airag/core/chat.py:300`
+
+* **Expected:** Deleting project P does not touch a conversation in project Q (deleting a conversation takes care of shared attachments; deleting a project should too).
+* **Observed:** A continuation (fork) shares the attachment row, which keeps the project of the original. After the fork is moved to Q, asking again fails with 403 'attachment belongs to a different project'. After P is deleted the fork's attachment is gone from disk (404), while its message still names it.
+* **Impact:** Silent loss of a file that may be the only copy, in a conversation the user did not delete. Needs attachment + continue + move + deletion of the first project.
+* **Evidence:** Executed through the HTTP interface.
+* **Reproduction:** review/rc10a/repro/db/attachments_of_forks.py (checks 1, 2)
+* **Recommended correction:** Decide ownership of shared attachments by the messages that use them, in project deletion and move as in of_conversation(); or copy the row on fork.
+* **Recommended test:** Fork, move, delete the old project: attachment of the fork is still downloadable and usable.
+
+## CLAUDE-038
+
+**On an almost full disk a refused patch leaves its files changed, while the answer says that nothing was partially saved**
+
+P2, confirmed defect, confidence high, component: patches / storage full
+
+Files: `backend/airag/workspace/patches.py:874-887`, `backend/airag/api/app.py:29`
+
+* **Expected:** A failed patch changes nothing, or the answer says which files it changed.
+* **Observed:** When space runs out while the files are written, the roll-back also needs space (it writes a new file before it replaces) and fails; then the note about that cannot be written to the database either, and its error replaces the detailed message. The answer is 507 'nothing was partially saved'; 4 of 5 files hold the new text; the patch stays 'applying', and Revert says 409.
+* **Impact:** The project is in a mixed state and the user is told the opposite. Not a permanent loss: every file was whole, and a new start or a second attempt to apply brought all earlier files back. A file edited in between would be reported as a conflict instead (read in the code, not executed). In 1 of 20 cases the status could still be written ('failed', 500, honest text naming the files); such a patch is not rolled back later, its originals stay in patch-backups without a way to them in the interface.
+* **Evidence:** Real tmpfs, 27 amounts of free space from 0.7 to 1.7 MB, patch of 5 files: 19 times 507 with 4 files changed, once 500 with 4 files changed, 7 times nothing changed.
+* **Reproduction:** review/rc10a/repro/db/almost_full.py (needs root for the tmpfs)
+* **Recommended correction:** Check the free space for backup, new files and roll-back before the first write; keep the PatchError text when the status cannot be written; let recovery also take 'failed' patches with incomplete roll-back.
+* **Recommended test:** Sweep the free space; after a refusal all files are as before or the answer names them.
+
+## CLAUDE-051
+
+**The image contains a SQLite version with a known, rare fault that can corrupt the database ("WAL-reset")**
+
+P2, suspected defect, confidence medium, component: image / database
+
+Files: `Dockerfile:13`, `backend/airag/db/database.py:72`, `backend/airag/ops/checks.py:72`
+
+* **Expected:** The database library has the correction (SQLite 3.51.3 or later, or 3.50.7, 3.44.6, or a distribution package that lists it), or the program avoids the situation.
+* **Observed:** The base image that the Dockerfile pins has SQLite 3.46.1 (Debian package 3.46.1-7+deb13u2). SQLite names 3.7.0 to 3.51.2 as affected, in WAL mode, when two connections to one file write or checkpoint at the same instant. AIRAG uses WAL mode, one connection for each thread and automatic checkpoints, and a command such as a backup or an index run is a further process. preflight reports the version as fine.
+* **Impact:** A database that is damaged without a message at the time. SQLite calls it unlikely in common use and could not produce it in the laboratory; other projects have reported real cases. One user makes few simultaneous writes; several users, indexing beside chatting and workers make more. Tested backups limit the loss.
+* **Evidence:** Version read in the pinned image itself. Conditions and versions: www.sqlite.org/wal.html, read through a search service, because the site cannot be reached from here. That Debian's package lacks the correction comes from reports of third parties and is not confirmed. No corruption was seen in this review, also not after 15 abrupt ends under load.
+* **Reproduction:** docker run --rm <base image of the Dockerfile> python -c "import sqlite3; print(sqlite3.sqlite_version)"
+* **Recommended correction:** Use a SQLite with the correction in the image (a newer base image, a built library, or a Python distribution that brings its own), and let preflight and the status page warn for affected versions. Until then: one user at a time during indexing, daily verified backups, a regular integrity check.
+* **Recommended test:** A test of the built image that compares sqlite3.sqlite_version with the list of corrected versions.
+
+## CLAUDE-053
+
+**Strict and assisted mode confirm values from the wrong column of Excel sheets, semicolon CSV and TSV files**
+
+P2, confirmed defect, confidence high, component: grounding/evidence.py
+
+Files: `backend/airag/grounding/evidence.py:151`, `backend/airag/grounding/evidence.py:215`, `backend/airag/retrieval/office.py:279`
+
+* **Expected:** A value of a table row is only confirmed for the column it stands in, as for Markdown and comma-separated tables (GROUNDING_ARCHITECTURE.md: the own words of a cell are the row label and the column header).
+* **Observed:** The check recognises a table row only by a leading '|', a '---|---' line, or a comma in .csv/.tsv. The XLSX reader writes 'row 2: Bench | 45 | 9 | 21', so no spreadsheet row is ever read as a table; the same holds for ';' and tab. 'The bench costs 9 euros' (9 is the stock) is shown as 'Confirmed'.
+* **Impact:** Spreadsheets are the usual home of prices and quantities. A model that slips one column gets the green label in exactly the mode that is meant to stop this. True statements are also withheld more often.
+* **Evidence:** Table with 5 articles and 3 value columns; right statements shown / wrong column confirmed / wrong row confirmed: md, comma CSV, DOCX, PPTX 15/15, 0/30, 4/60; XLSX 6/15, 11/30, 6/60; ';' CSV 7/15, 15/30, 5/60; TSV 7/15, 14/30, 2/60; HTML with cells on lines of their own 10/15, 20/30, 4/60; JSON records 5/15, 5/30, 2/60. Run again by the lead reviewer: same result.
+* **Reproduction:** review/rc10a/repro/rag/table_columns.py (function level, all formats); review/rc10a/repro/rag/api_findings.py (through the HTTP API)
+* **Recommended correction:** Read 'row N: a | b' of an .xlsx as a table row with the first row of the sheet as header; detect ';' and tab for .csv/.tsv (csv.Sniffer on the header, or the reader hands over the delimiter).
+* **Recommended test:** One table in every format that parsers.py reads, with every wrong column and every wrong row as statement: same result for all formats.
+
+## CLAUDE-054
+
+**Units in capitals (GB, EUR, Euro, kWh) after a capitalised name hide the number: right value withheld, wrong value confirmed**
+
+P2, confirmed defect, confidence high, component: grounding/verify.py
+
+Files: `backend/airag/grounding/verify.py:92`, `backend/airag/grounding/verify.py:93`, `backend/airag/grounding/verify.py:312`
+
+* **Expected:** 'Premium 200 GB' is a name and an amount.
+* **Observed:** _NO_UNIT compares units in lower case only, so 'Premium 200' is taken for the name of a series (like 'Hall 14') and 200 disappears from the evidence. Source 'The free account has 5 GB, Premium 200 GB and Business 1000 GB': 'Premium has 200 GB' is withheld ('not in the sources: 200'), 'Premium has 5 GB' is shown as Confirmed. With 'gb' both are judged correctly.
+* **Impact:** Price lists and plans are written like this, and every German noun and 'Euro' is capitalised. Right answers are lost and, worse, the neighbour's value is confirmed. Assisted mode labels the right one 'not in the documents' and the wrong one 'supported'.
+* **Evidence:** Executed at function level and through POST /api/conversations/{id}/messages with a scripted model; controls with lower-case unit are right. Run again by the lead reviewer: same result.
+* **Reproduction:** review/rc10a/repro/rag/api_findings.py; review/rc10a/repro/rag/unit_case.py
+* **Recommended correction:** Match the units of _NO_UNIT without regard to case, and treat an unknown word after the number as a reason not to assume a series unless the name occurs with several numbers and no unit.
+* **Recommended test:** The three plans with GB/gb, EUR/euros, kWh; a German price list.
+
+## CLAUDE-055
+
+**Strict mode calls statements "Confirmed" after comparing words: exchanged must/may/can, a property of another thing and an invented item in a list pass**
+
+P2, design limitation, confidence high, component: grounding/verify.py
+
+Files: `backend/airag/grounding/verify.py:74`, `backend/airag/grounding/verify.py:970`, `backend/airag/grounding/verify.py:98`
+
+* **Expected:** 'may' where the source says 'must' is a different rule and is not confirmed, or the documentation names it.
+* **Observed:** Modal verbs are not compared: all 4 pure must/may/can exchanges of the targeted set were confirmed ('Guests must bring a bicycle' from 'Guests may bring a bicycle'), and g212 in the main set. If the question does not name the thing ('Which kayak has a rudder?') and the property is one word, it is confirmed: 'The Heron has a rudder' and 'The Heron is suitable for beginners', both only said of the Otter (2 of 4 in the targeted set; the 2 withheld ones name the thing in the question). Up to 25-34 % unknown words per sentence are tolerated, so one invented word in an enumeration passes: 'celery, milk, mustard and nuts' where the source has no nuts. 'Lund has the most employees, 24' confirmed although Gdynia has 41; 'revenue rose' confirmed if the sentence also contains the other word. 5 of 6 correct relative statements withheld (second xfail test: broad; documented as rc5 limit 14). First xfail ('the long course is 5 km') is nearly isolated: 1 of 8 siblings.
+* **Impact:** For rules, contracts and house regulations this is the difference that matters. Not in KNOWN_LIMITATIONS.
+* **Evidence:** Labelled case set, frozen before the run. Found by a second reviewer as well: Strict mode confirms a property that only another document gives for another thing. Found by a second reviewer as well: An invented item in a list of three or more is confirmed. Found by a second reviewer as well: Superlatives, opposite directions and rewritten relative amounts are judged by word overlap.
+* **Reproduction:** review/rc10a/repro/rag/run_grounding_cases.py --cases grounding_cases_targeted.json --show
+* **Recommended correction:** Compare the modal class (obligation / permission / ability) of the matched clause like negation.
+* **Recommended test:** must/may/can/should pairs both ways.
+
+## CLAUDE-056
+
+**Other languages than English: more wrong confirmations, documentation says only that more is withheld**
+
+P2, documentation discrepancy, confidence high, component: grounding
+
+Files: `docs/rc4/KNOWN_LIMITATIONS.md`
+
+* **Expected:** The documentation names the direction of the risk.
+* **Observed:** docs say strict mode 'will withhold more' in other languages (not measured). Measured here in German, French and Spanish: main set 6 of 17 false statements confirmed (35 %) and 4 of 18 true ones withheld, against 19 of 130 (15 %) and 19 of 116 in English. Targeted set, built on suspected weak spots: 10 of 21 and 3 of 21.
+* **Impact:** Weekdays, antonyms and roles of these languages are not known to the check: 'Der Verleih ist sonntags geschlossen' is confirmed although the source says Monday. A German-speaking owner would trust it.
+* **Evidence:** Labelled case sets, frozen before the run; small numbers per language.
+* **Reproduction:** review/rc10a/repro/rag/run_grounding_cases.py
+* **Recommended correction:** Say it on the mode switch, or do not label answers 'Confirmed' when question or source is not English.
+* **Recommended test:** A small set per language with a ceiling.
+
+## CLAUDE-057
+
+**Text files in other encodings than UTF-8/UTF-16 are indexed as garbled text and reported as read without a remark**
+
+P2, confirmed defect, confidence high, component: retrieval/parsers.py
+
+Files: `backend/airag/retrieval/parsers.py:131`
+
+* **Expected:** A file that is not UTF-8/UTF-16 (the only encodings the page names) is either decoded properly or marked.
+* **Observed:** decode_text falls back to Latin-1, which accepts every byte. Windows-1252 loses the euro sign, dashes and quotes (control characters); Cyrillic, Shift-JIS and GBK become nonsense; one bad byte in a UTF-8 file turns every umlaut of the file into two wrong characters. State 'indexed', note empty.
+* **Impact:** Old Windows and exported CSV files are common in private collections. Words are not found, prices lose their currency, and the documents page shows the file as read.
+* **Evidence:** Executed with parse_bytes for UTF-8, UTF-16 with and without BOM, cp1252, cp1251, Shift-JIS, GBK; through the API a cp1252 file has status 'indexed' and no remark. UTF-16 without BOM is refused with a reason. Run again by the lead reviewer: same result.
+* **Reproduction:** review/rc10a/repro/rag/parsing_fidelity.py
+* **Recommended correction:** Try cp1252 (or a small detector) for the fallback, replace single bad bytes of an otherwise valid UTF-8 file, and set note = 'not UTF-8; read as ...'.
+* **Recommended test:** One file per encoding: content right or note present.
+
+## CLAUDE-058
+
+**HTML: cells of a table row, definition lists and options run together without a separator**
+
+P2, confirmed defect, confidence high, component: retrieval/parsers.py
+
+Files: `backend/airag/retrieval/parsers.py:155`
+
+* **Expected:** Neighbouring cells stay separate words (as in DOCX/XLSX/PPTX).
+* **Observed:** Only block tags and <tr> give a line break; <td>, <th>, <dt>, <dd>, <option> give nothing: '<td>Widget</td><td>12</td><td>34</td>' becomes 'Widget1234'.
+* **Impact:** In HTML written without line breaks between cells, numbers merge into false ones and names cannot be found; the page promises 'kept: text'. In the table test every right statement was withheld (0 of 15 shown).
+* **Evidence:** Executed, also through the API: searching for 'Bench', '45' or '79' of a compact table finds nothing.
+* **Reproduction:** review/rc10a/repro/rag/parsing_fidelity.py; review/rc10a/repro/rag/table_columns.py
+* **Recommended correction:** Add ' | ' (or a tab) for td/th and a line break for dt/dd/option/article/header/footer.
+* **Recommended test:** Compact HTML table: every cell is a word of the text.
 
 ## CLAUDE-001
 
@@ -400,6 +625,246 @@ Files: `backend/airag/workers/broker.py:171`, `backend/airag/workers/broker.py:3
 * **Recommended correction:** Let the heartbeat name the jobs that the worker really works on and renew only those; or renew only after the first event of a job; expire leased jobs at their deadline too.
 * **Recommended test:** The control case with a living worker that ignores the claim.
 
+## CLAUDE-039
+
+**Attachments can outlive every conversation, unreachable in the interface and unknown to the clean-up**
+
+P3, confirmed defect, confidence high, component: attachments
+
+Files: `backend/airag/api/routes_chat.py:362-376`, `backend/airag/api/routes_chat.py:197`, `backend/airag/core/context.py:179`
+
+* **Expected:** What was attached to a conversation goes with it.
+* **Observed:** The files row (conversation_id ON DELETE SET NULL) survives in two cases: (a) original deleted, its fork moved to a project, that project deleted; (b) the process ends between DELETE FROM conversations and the loop over attachments. tidy() keeps the file because a row exists.
+* **Impact:** Private files stay on the disk and in backups without the owner seeing them. GET /api/files still lists them; the page does not.
+* **Evidence:** Executed; (b) by an injected exception in FileStore.delete.
+* **Reproduction:** review/rc10a/repro/db/attachments_of_forks.py (checks 3, 4)
+* **Recommended correction:** Delete the rows in the same transaction as the conversation and unlink afterwards; collect attachments without conversation and without a message that uses them.
+* **Recommended test:** Both sequences, then no attachment row or file is left.
+
+## CLAUDE-040
+
+**Deleting a question leaves its attachment, a summary that repeats it and the notebook job with the whole prompt**
+
+P3, confirmed defect, confidence high, component: message deletion
+
+Files: `backend/airag/core/conversations.py:118`, `backend/airag/core/chat.py:958`
+
+* **Expected:** Nothing derived only from a deleted message stays, or the dialog says that it does.
+* **Observed:** After 'Delete with its answer': the attachment is still downloadable; the summary text stays in conversation_summaries (hidden, not deleted); the cancelled batch job keeps job_json and GET /api/batch/jobs/{id}/content still returns the text.
+* **Impact:** The usual reason to delete one message is its content; three copies stay until the conversation is deleted. The dialog does not mention them (it promises only message, answer and versions).
+* **Evidence:** Executed through the HTTP interface.
+* **Reproduction:** review/rc10a/repro/db/message_deletion.py
+* **Recommended correction:** Remove stale summary and jobs of deleted messages, and attachments that no message uses any more; or say so in the dialog.
+* **Recommended test:** Delete the message, search the data directory for its marker.
+
+## CLAUDE-041
+
+**The complete prompt of a worker-pool answer stays for seven days after its conversation is deleted**
+
+P3, confirmed defect, confidence high, component: workers / broker
+
+Files: `backend/airag/workers/broker.py:204`, `backend/airag/workers/broker.py:403`
+
+* **Expected:** Deleting a conversation deletes its messages.
+* **Observed:** inference_jobs.request_json holds question, history and document passages; message_id has no foreign key. The row was still there after the conversation was deleted; the reaper removes it seven days after the job ended.
+* **Impact:** Limited in time and only for worker pools, but not said in the dialog; backups made in that week keep it longer.
+* **Evidence:** Executed (job cancelled, conversation deleted, 1 row left).
+* **Reproduction:** review/rc10a/repro/db/worker_job_after_deletion.py
+* **Recommended correction:** Empty request_json when the job ends, or delete jobs with their message.
+* **Recommended test:** Marker search after deletion.
+
+## CLAUDE-042
+
+**On a full disk the server does not start after an orderly stop and reports 'disk I/O error'**
+
+P3, confirmed defect, confidence high, component: start / storage full
+
+Files: `backend/airag/ops/upgrade.py:55`, `docs/rc7/OPERATIONAL_RUNBOOK.md:56`
+
+* **Expected:** Runbook: 'The application starts all the same, so that you can look at what takes the space.'
+* **Observed:** With 0 bytes free after an orderly stop (no -wal/-shm left): 'error: the database cannot be opened: disk I/O error'; `airag status` says the same. After a kill, or with 1 MB free, it starts.
+* **Impact:** The message points to a broken disk; the page with the storage overview is not available. No data is lost; `backup prune` worked on the full disk and preflight names the lack of space.
+* **Evidence:** Executed with real processes on a tmpfs.
+* **Reproduction:** review/rc10a/repro/db/start_on_full_disk.py
+* **Recommended correction:** Recognise a full disk (statvfs) and say it, naming the commands that make room; correct the runbook.
+* **Recommended test:** Start with 0 bytes free after an orderly stop.
+
+## CLAUDE-043
+
+**A 507 says 'nothing was partially saved' although the change was made**
+
+P3, confirmed defect, confidence high, component: error reporting / transactions
+
+Files: `backend/airag/api/app.py:29`, `backend/airag/api/routes_chat.py:667`, `backend/airag/api/routes_code.py:118`
+
+* **Expected:** After this message nothing has changed and a retry is safe.
+* **Observed:** Change and audit record are separate transactions. On a really full disk, 'delete for good' of a workspace file answered 507 and the file was gone. With the error injected at the audit insert, saving a file, uploading a document and creating a project all answered 507 and all three had taken place.
+* **Impact:** A retry stores documents or projects twice; the user believes that a deleted file is still there; the action has no audit record.
+* **Evidence:** Executed: real full tmpfs for the deletion (review/rc10a/repro/db/storage_full.py), fault injection for the other three (review/rc10a/repro/db/startup_and_pragmas.py).
+* **Reproduction:** review/rc10a/repro/db/storage_full.py; review/rc10a/repro/db/startup_and_pragmas.py
+* **Recommended correction:** Audit in the same transaction as the change where possible, else do not let a failed audit record turn a finished change into an error; soften the text.
+* **Recommended test:** Fail the audit insert; answer and state agree.
+
+## CLAUDE-044
+
+**A question refused with 507 can leave an answer 'streaming' that blocks the conversation**
+
+P3, confirmed defect, confidence high, component: chat / transactions
+
+Files: `backend/airag/core/chat.py:594-615`
+
+* **Expected:** A refused question leaves nothing behind.
+* **Observed:** Question and empty answer are committed; the update of the conversation that follows is a transaction of its own. If it fails, no generation exists, but the answer stays 'streaming'. Asking again is refused with 409 'a response is still being generated'.
+* **Impact:** Until /cancel (which repairs it, executed) or a restart. How the page looks in this state was not examined.
+* **Evidence:** Real tmpfs with 0 to 104 KB free: 3 of 27 questions, still so 8 s after there was room; also by injection.
+* **Reproduction:** review/rc10a/repro/db/almost_full.py
+* **Recommended correction:** Do the update in the same transaction.
+* **Recommended test:** Fail the second write; no message is 'streaming'.
+
+## CLAUDE-045
+
+**Deleting or replacing a document is several transactions; an end in between brings deleted text back into the search**
+
+P3, confirmed defect, confidence high, component: document deletion
+
+Files: `backend/airag/api/routes_chat.py:710-720`, `backend/airag/core/files.py:157-166`
+
+* **Expected:** A document is deleted or replaced completely or not at all.
+* **Observed:** delete_file removes the file row, then the file, then the document. With an end before the last step the document is still searchable after a restart, until the next index run. In replace, an end before the old file is deleted makes the next index run read the old version again: old and new version are both found.
+* **Impact:** Small window (kill or full disk at that moment); wrong or deleted content in answers. 15 random SIGKILLs did not hit it.
+* **Evidence:** Injected exceptions, then a new start.
+* **Reproduction:** review/rc10a/repro/db/interruptions.py (between_steps)
+* **Recommended correction:** One transaction for the rows, the file afterwards.
+* **Recommended test:** The same injection.
+
+## CLAUDE-050
+
+**Reviews and tasks cannot be deleted**
+
+P3, design limitation, confidence high, component: retention
+
+Files: `backend/airag/api/routes_workflows.py`, `backend/airag/cli.py:549`
+
+* **Expected:** The owner can remove data that he has entered.
+* **Observed:** There is no DELETE for workflow runs (405) or task records and no command to delete a user (only disable). A review of pasted text without a project stays for ever, with the text and all model outputs.
+* **Impact:** Private text can be removed only by editing the database. docs/rc5/review/REPORT_B.md mentions that users cannot be deleted; the limitation lists of RC5-RC9 do not mention it (searched).
+* **Evidence:** DELETE /api/workflow-runs/{id} -> 405, row with the marker still there; route list read.
+* **Reproduction:** review/rc10a/repro/db/startup_and_pragmas.py
+* **Recommended correction:** Offer deletion of reviews and tasks; document the rest.
+* **Recommended test:** Delete a review; marker search.
+
+## CLAUDE-059
+
+**Prompts with Chinese, Japanese or Korean text exceed the model's window; the retry sends nothing smaller**
+
+P3, confirmed defect, confidence high, component: core/prompt.py
+
+Files: `backend/airag/core/prompt.py:61`, `backend/airag/core/prompt.py:121`, `backend/airag/retrieval/service.py:924`, `backend/airag/core/chat.py:790`
+
+* **Expected:** What does not fit is cut to the budget ('Everything here is budgeted in estimated tokens').
+* **Observed:** estimate_tokens counts one token per CJK character, but the three places that cut a text keep budget*4 characters. A Japanese attachment of 24,000 characters in a window of 8,192 gives a prompt of 22,828 tokens by the application's own count. After the provider's refusal the 'smaller' prompt is not smaller, so the question ends with an error.
+* **Impact:** Every longer CJK attachment fails; with small windows also retrieved passages and web excerpts. A server that cuts silently would drop the question's context. P3 as long as the owner has no such documents, otherwise P2.
+* **Evidence:** Executed through the HTTP API with a scripted model that enforces the window: ja 24,000 chars error, en 84,000 chars complete, ja 5,100 chars complete. Run again by the lead reviewer: same result.
+* **Reproduction:** review/rc10a/repro/rag/api_findings.py
+* **Recommended correction:** Cut with one helper that walks the text until estimate_tokens reaches the budget.
+* **Recommended test:** For each of the three places: estimate_tokens(prompt) + answer <= window with CJK text.
+
+## CLAUDE-060
+
+**Words inside a Chinese or Japanese sentence, and Korean words with particles, cannot be found**
+
+P3, design limitation, confidence high, component: retrieval/search.py
+
+Files: `backend/airag/db/migrations/0001_initial.sql:144`, `backend/airag/retrieval/search.py:20`
+
+* **Expected:** Either CJK search works by keyword or the documentation says that it does not.
+* **Observed:** The index tokenizer keeps a whole run of characters as one word. In '東京都の人口は約1400万人です' neither '東京' nor '人口' is found, by keyword or with the built-in hash vectors. Not documented.
+* **Impact:** Without an embedding model the document search is close to useless for these languages, without a hint. P3 as long as the owner has no such documents, otherwise P2.
+* **Evidence:** Executed through POST /projects/{id}/search: 6 Chinese, Japanese and Korean word queries, 0 of 6 found; Thai full word, Arabic, Russian and accents (NFC and NFD) fine.
+* **Reproduction:** review/rc10a/repro/rag/keyword_queries.py
+* **Recommended correction:** Document it; later a trigram index or bigrams for these ranges.
+* **Recommended test:** The six queries.
+
+## CLAUDE-061
+
+**A correct sentence about the first of two named things in one sentence is withheld**
+
+P3, confirmed defect, confidence high, component: grounding/verify.py
+
+Files: `backend/airag/grounding/verify.py`
+
+* **Expected:** 'The Falke costs 1,290 euros' is confirmed by 'The Falke costs 1,290 euros, the Merlin 1,740 euros.'
+* **Observed:** Withheld: 'source 1 says this about merlin, not about falke'. The Merlin half is confirmed; two sentences or the reverse order work.
+* **Impact:** A common way to write two prices; the owner sees 'can't answer' for a literal quote.
+* **Evidence:** Executed.
+* **Reproduction:** review/rc10a/repro/rag/unit_case.py
+* **Recommended correction:** Bind by clause in both directions.
+* **Recommended test:** Both halves, both orders.
+
+## CLAUDE-062
+
+**Identical copies of a document push out the only passage that answers**
+
+P3, confirmed defect, confidence high, component: retrieval/service.py
+
+Files: `backend/airag/retrieval/service.py:902`
+
+* **Expected:** Identical passages count once before the best eight are chosen.
+* **Observed:** Search returns the best 8 passages, and only then assemble_context removes equal texts. With 12 copies of a manual the model got 1 source instead of 2, and the answer was missing. The page says 'no room, or the same text once more'.
+* **Impact:** Backups and 'copy of' files are common in private collections.
+* **Evidence:** Executed through the API with and without the copies. Run again by the lead reviewer: same result.
+* **Reproduction:** review/rc10a/repro/rag/api_findings.py
+* **Recommended correction:** Remove equal texts in the search, before top_k.
+* **Recommended test:** 12 copies plus one other document.
+
+## CLAUDE-063
+
+**A long question that begins with pasted text is searched only by its first 24 words**
+
+P3, confirmed defect, confidence high, component: retrieval/search.py
+
+Files: `backend/airag/retrieval/search.py:73`
+
+* **Expected:** The question itself takes part in the search, wherever it stands, or the page says that it was cut.
+* **Observed:** Keyword search uses the first 24 different words. 30 words of log followed by 'What is the turbine calibration interval?' finds nothing, the question alone finds the document. Not shown.
+* **Impact:** Pasting a log and asking below it is a usual way to work.
+* **Evidence:** Executed through the API (0 hits against 1). In strict mode the refusal names words of the log.
+* **Reproduction:** review/rc10a/repro/rag/keyword_queries.py
+* **Recommended correction:** Prefer rare words, or words of the last sentence, over the first 24.
+* **Recommended test:** Log before and after the question.
+
+## CLAUDE-064
+
+**Spreadsheet and Word details are changed or dropped without a remark**
+
+P3, confirmed defect, confidence high, component: retrieval/office.py
+
+Files: `backend/airag/retrieval/office.py:196`, `backend/airag/retrieval/office.py:267`, `backend/airag/retrieval/office.py:98`
+
+* **Expected:** Values as the program shows them, or listed under 'lost'.
+* **Observed:** XLSX: 36:30 hours ([h]:mm:ss) becomes '1900-01-01 12:30:00', [h]:mm '1.52083333333333', 25 % becomes 0.25, 01067 becomes 1067, currency is lost, columns after the 500th vanish without a note. DOCX: a non-breaking hyphen is dropped ('-5 degrees' becomes '5 degrees', '555-1234' becomes '5551234'), symbols and equations vanish, merged cells shift the columns after them.
+* **Impact:** A sign or duration that is silently wrong ends up in a cited answer. Rare per file, invisible when it happens.
+* **Evidence:** Executed with files from openpyxl and python-docx; the page's list of what is lost does not name these.
+* **Reproduction:** review/rc10a/repro/rag/office_fidelity.py (needs openpyxl and python-docx)
+* **Recommended correction:** Map noBreakHyphen/softHyphen/sym; handle [h] and % formats; honour gridSpan; note for dropped columns; extend the 'lost' list.
+* **Recommended test:** The generated files.
+
+## CLAUDE-065
+
+**Overlong lines are cut in the middle of words and numbers, without overlap**
+
+P3, confirmed defect, confidence high, component: retrieval/chunking.py
+
+Files: `backend/airag/retrieval/chunking.py:49`
+
+* **Expected:** A cut falls between words, with the usual overlap.
+* **Observed:** A line longer than 1,800 characters is cut at exact positions: '12500 seats' became '125' and '00 seats'; the number is not found and the right answer is withheld.
+* **Impact:** Paragraphs of HTML, DOCX and many Markdown files are one line each; most are shorter than 1,800 characters.
+* **Evidence:** Executed through the API. Run again by the lead reviewer: same result.
+* **Reproduction:** review/rc10a/repro/rag/api_findings.py
+* **Recommended correction:** Cut at the last blank before the limit and overlap.
+* **Recommended test:** A number across position 1,800.
+
 ## CLAUDE-005
 
 **A bad request that quotes the words blocked_api_access is reported as a spending limit**
@@ -591,3 +1056,99 @@ Files: `backend/airag/providers/gemini.py:242`
 * **Reproduction:** review/rc10a/repro/prov/provider_faults.py, lines 'list of models, gemini'
 * **Recommended correction:** Check isinstance(list) as openai_compatible does.
 * **Recommended test:** The same malformed lists for all adapters.
+
+## CLAUDE-046
+
+**The database file never becomes smaller, and nothing prunes the audit log**
+
+P4, design limitation, confidence high, component: storage
+
+Files: `backend/airag/db/database.py:64-80`, `backend/airag/core/audit.py`
+
+* **Expected:** Deleting data makes room, or the owner is told how.
+* **Observed:** 9 MB before and after the project that filled it was deleted, 7 MB of it free pages. No VACUUM of the live file and no command for it (backups are compact). The runbook's 'Make room' row does not mention it. File names of deleted projects stay in audit_log.
+* **Impact:** Small on this hardware; matters if a large import is deleted because the disk is full.
+* **Evidence:** Executed.
+* **Reproduction:** review/rc10a/repro/db/startup_and_pragmas.py
+* **Recommended correction:** `airag cleanup --compact`, or a sentence in the runbook (backup and restore compacts).
+* **Recommended test:** Size after deletion and compaction.
+
+## CLAUDE-047
+
+**Overwriting of deleted rows depends on how SQLite was built**
+
+P4, unverified assumption, confidence high, component: storage
+
+Files: `backend/airag/db/database.py:64-80`
+
+* **Expected:** Deleted text is overwritten on every supported platform.
+* **Observed:** The application does not set PRAGMA secure_delete on its live connections. It is on in the Debian/Ubuntu builds and in the image, off in two other Pythons on this machine (a 3.13 under /usr/local and a conda 3.14, both SQLite 3.55.0). With it off, a deleted conversation could still be found in airag.db after an orderly stop.
+* **Impact:** Installations outside the image can keep deleted rows in free pages.
+* **Evidence:** PRAGMA queried on several interpreters; review/rc10a/repro/db/deletion_search.py with DBCHECK_SECURE_DELETE=off.
+* **Reproduction:** DBCHECK_SECURE_DELETE=off review/rc10a/repro/db/deletion_search.py
+* **Recommended correction:** Set PRAGMA secure_delete=ON in _connect().
+* **Recommended test:** PRAGMA value on each connection.
+
+## CLAUDE-048
+
+**migrate() applies pending migrations before it refuses a newer schema**
+
+P4, confirmed defect, confidence high, component: migrations
+
+Files: `backend/airag/db/migrate.py:72-101`
+
+* **Expected:** A database with unknown migrations is refused unchanged.
+* **Observed:** Called directly on a database with versions 1-9 and 99, it applies 10-18 and then raises. serve, upgrade and the commands ask upgrade.inspect() first, which refuses without a change.
+* **Impact:** Not reachable by a normal start; only a gap in defence for callers that skip inspect().
+* **Evidence:** Executed.
+* **Reproduction:** review/rc10a/repro/db/migrations.py (last note)
+* **Recommended correction:** Check for unknown versions first.
+* **Recommended test:** Versions unchanged after the refusal.
+
+## CLAUDE-049
+
+**KNOWN_ISSUES describes weaker durability than the code has**
+
+P4, documentation discrepancy, confidence high, component: documentation
+
+Files: `docs/KNOWN_ISSUES.md:84`, `backend/airag/db/database.py:73`
+
+* **Expected:** Documentation matches.
+* **Observed:** It says synchronous=NORMAL and that the last transactions can be lost at a power cut; connections use FULL, and only index transactions NORMAL.
+* **Impact:** Harmless, misleading.
+* **Evidence:** PRAGMA synchronous = 2 on 5 threads, also after a relaxed transaction.
+* **Reproduction:** review/rc10a/repro/db/startup_and_pragmas.py
+* **Recommended correction:** Correct item 25.
+* **Recommended test:** None.
+
+## CLAUDE-066
+
+**Search order and hits depend on the order in which files were indexed**
+
+P4, design limitation, confidence high, component: retrieval/search.py
+
+Files: `backend/airag/retrieval/search.py:238`
+
+* **Expected:** The same collection gives the same hits.
+* **Observed:** Repeat, another hash seed, another process and a rebuild give identical results (60 of 60 queries). Files added in another order: equal order in 9 and 10 of 60 queries, equal set in 33 and 26 (synthetic corpus with many ties).
+* **Impact:** Two installations with the same documents can answer differently; an evaluation is only comparable after a rebuild.
+* **Evidence:** Executed, 155 documents, 60 queries.
+* **Reproduction:** review/rc10a/repro/rag/search_determinism.py
+* **Recommended correction:** Break ties by path and line.
+* **Recommended test:** Two insertion orders, equal results.
+
+## CLAUDE-067
+
+**A test for attachments sends a field that does not exist**
+
+P4, test coverage gap, confidence high, component: tests
+
+Files: `tests/integration/test_rc9_review_security.py:149`
+
+* **Expected:** The test sends the attachment with the question.
+* **Observed:** It posts 'attachments'; the interface reads 'attachment_ids' and ignores unknown fields, so the chat path is not exercised.
+* **Impact:** The claim 'a file that cannot be read is tried once, also in the chat' is only tested for the preview.
+* **Evidence:** Read, and executed: with 'attachments' the prompt has no attachment, with 'attachment_ids' it has.
+* **Reproduction:** send a message with 'attachments' and look at the prompt
+* **Recommended correction:** Rename the field; refuse unknown fields in SendBody.
+* **Recommended test:** -

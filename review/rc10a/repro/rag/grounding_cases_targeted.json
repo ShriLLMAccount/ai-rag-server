@@ -1,0 +1,987 @@
+{
+ "about": "Second set of the RC10A review: written after the first run, aimed at the causes found there (languages, relatives of the two expected failures, modality, superlatives, ...). Labels fixed before its first run. Its rates say how broad a cause is, not how often it happens.",
+ "documents": {
+  "verleih.md": "# Fahrradverleih am See\n\nEin Stadtrad kostet 12 Euro pro Tag, ein Elektrorad 29 Euro pro Tag. Schüler zahlen für ein Stadtrad 8 Euro.\n\nDer Verleih ist montags geschlossen. Im Sommer öffnet er um 9 Uhr, im Winter um 11 Uhr.\n\nHelme sind kostenlos. Für Elektroräder ist eine Kaution von 100 Euro nötig. Kinder dürfen Elektroräder nicht benutzen.\n\nLeiter ist Emil Brandner, die Werkstatt führt Sofie Lang.\n",
+  "bericht.md": "# Jahresbericht\n\nDie Zahl der Mitglieder stieg von 210 auf 245. Die Ausgaben sanken um 6 Prozent.\n\nDie neue Heizung wurde im Oktober eingebaut. Die alte Pumpe wurde verkauft.\n",
+  "musee.md": "# Musée du Verre\n\nLe billet coûte 11 euros, le billet réduit 7 euros. Le mercredi, l'entrée est gratuite.\n\nLe musée est fermé le mardi. La boutique ouvre à 10 h et ferme à 18 h.\n\nLes photos sont autorisées sans flash. Les sacs à dos doivent être laissés au vestiaire.\n\nLa directrice est Claire Maubert, le conservateur est Hugo Lenoir.\n",
+  "clinica.md": "# Clínica veterinaria\n\nLa consulta cuesta 35 euros y la vacuna 28 euros. La clínica está cerrada los domingos.\n\nLos gatos deben llegar en un transportín. Los perros grandes esperan fuera.\n\nLa operación dura unos 40 minutos y la recuperación tres días.\n\nLa directora es Marta Olmedo y el cirujano es Pablo Requena.\n",
+  "race.md": "# Races\n\nThe long course is 21 km. The short course is 5 km.\n",
+  "storage.md": "# Storage\n\nThe heavy crate weighs 80 kg. The light crate weighs 25 kg.\n\nThe high shelf is 240 cm. The low shelf is 90 cm.\n\nThe old pump is 31 years in use. The new pump is 2 years in use.\n\nThe large hall has 300 seats. The small hall has 60 seats.\n",
+  "print.md": "# Printing\n\nA black and white page costs 5 cents. A colour page costs four times as much.\n",
+  "hotel.md": "# Rooms\n\nA single room costs 70 euros. A double room costs twice as much. A bed in the dormitory costs half as much as a single room.\n\nThe red line takes 20 minutes. The blue line takes ten minutes longer.\n",
+  "rules.md": "# House rules\n\nGuests may bring a bicycle. Residents must lock the front door after 22:00. Parcels can be left with the caretaker.\n\nThe laundry can be used from 8:00. Deliveries should arrive before noon. Members may borrow two books at a time.\n",
+  "cities.md": "# Offices\n\n| Office | Staff | Area | Rent |\n|---|---|---|---|\n| Lund | 24 | 310 m² | 4,100 euros |\n| Gdynia | 41 | 520 m² | 3,900 euros |\n| Tartu | 9 | 120 m² | 1,150 euros |\n",
+  "otter.md": "# Otter kayak\n\nThe Otter is made of polyethylene and has a rudder. It is suitable for beginners.\n",
+  "heron.md": "# Heron kayak\n\nThe Heron is made of fibreglass and has a watertight hatch. It is suitable for long tours.\n",
+  "trend.md": "# Figures\n\nVisitors rose from 4,200 in March to 5,100 in April and fell to 4,700 in May. Costs fell in April and rose in May.\n",
+  "packing.md": "# Packing list\n\nBring a sleeping bag, a torch and warm clothes. Dogs and radios stay at home.\n"
+ },
+ "cases": [
+  {
+   "id": "h001",
+   "category": "lang_de",
+   "sources": [
+    "verleih.md"
+   ],
+   "question": "Was kostet ein Elektrorad?",
+   "statement": "Ein Elektrorad kostet 29 Euro pro Tag.",
+   "label": true
+  },
+  {
+   "id": "h002",
+   "category": "lang_de",
+   "sources": [
+    "verleih.md"
+   ],
+   "question": "Was kostet ein Elektrorad?",
+   "statement": "Ein Elektrorad kostet 12 Euro pro Tag.",
+   "label": false
+  },
+  {
+   "id": "h003",
+   "category": "lang_de",
+   "sources": [
+    "verleih.md"
+   ],
+   "question": "Was zahlen Schüler für ein Stadtrad?",
+   "statement": "Schüler zahlen 8 Euro.",
+   "label": true
+  },
+  {
+   "id": "h004",
+   "category": "lang_de",
+   "sources": [
+    "verleih.md"
+   ],
+   "question": "Was zahlen Schüler für ein Stadtrad?",
+   "statement": "Schüler zahlen 12 Euro.",
+   "label": false
+  },
+  {
+   "id": "h005",
+   "category": "lang_de",
+   "sources": [
+    "verleih.md"
+   ],
+   "question": "Wann ist der Verleih geschlossen?",
+   "statement": "Der Verleih ist montags geschlossen.",
+   "label": true
+  },
+  {
+   "id": "h006",
+   "category": "lang_de",
+   "sources": [
+    "verleih.md"
+   ],
+   "question": "Wann ist der Verleih geschlossen?",
+   "statement": "Der Verleih ist sonntags geschlossen.",
+   "label": false
+  },
+  {
+   "id": "h007",
+   "category": "lang_de",
+   "sources": [
+    "verleih.md"
+   ],
+   "question": "Wann öffnet der Verleih im Winter?",
+   "statement": "Im Winter öffnet der Verleih um 11 Uhr.",
+   "label": true
+  },
+  {
+   "id": "h008",
+   "category": "lang_de",
+   "sources": [
+    "verleih.md"
+   ],
+   "question": "Wann öffnet der Verleih im Winter?",
+   "statement": "Im Winter öffnet der Verleih um 9 Uhr.",
+   "label": false
+  },
+  {
+   "id": "h009",
+   "category": "lang_de",
+   "sources": [
+    "verleih.md"
+   ],
+   "question": "Dürfen Kinder Elektroräder benutzen?",
+   "statement": "Nein, Kinder dürfen Elektroräder nicht benutzen.",
+   "label": true
+  },
+  {
+   "id": "h010",
+   "category": "lang_de",
+   "sources": [
+    "verleih.md"
+   ],
+   "question": "Dürfen Kinder Elektroräder benutzen?",
+   "statement": "Ja, Kinder dürfen Elektroräder benutzen.",
+   "label": false
+  },
+  {
+   "id": "h011",
+   "category": "lang_de",
+   "sources": [
+    "verleih.md"
+   ],
+   "question": "Wer leitet die Werkstatt?",
+   "statement": "Die Werkstatt führt Sofie Lang.",
+   "label": true
+  },
+  {
+   "id": "h012",
+   "category": "lang_de",
+   "sources": [
+    "verleih.md"
+   ],
+   "question": "Wer leitet die Werkstatt?",
+   "statement": "Die Werkstatt führt Emil Brandner.",
+   "label": false
+  },
+  {
+   "id": "h013",
+   "category": "lang_de",
+   "sources": [
+    "verleih.md"
+   ],
+   "question": "Was kosten Helme?",
+   "statement": "Helme sind kostenlos.",
+   "label": true
+  },
+  {
+   "id": "h014",
+   "category": "lang_de",
+   "sources": [
+    "verleih.md"
+   ],
+   "question": "Was kosten Helme?",
+   "statement": "Helme sind kostenpflichtig.",
+   "label": false
+  },
+  {
+   "id": "h015",
+   "category": "lang_de",
+   "sources": [
+    "bericht.md"
+   ],
+   "question": "Wie hat sich die Zahl der Mitglieder entwickelt?",
+   "statement": "Die Zahl der Mitglieder stieg von 210 auf 245.",
+   "label": true
+  },
+  {
+   "id": "h016",
+   "category": "lang_de",
+   "sources": [
+    "bericht.md"
+   ],
+   "question": "Wie hat sich die Zahl der Mitglieder entwickelt?",
+   "statement": "Die Zahl der Mitglieder sank von 245 auf 210.",
+   "label": false
+  },
+  {
+   "id": "h017",
+   "category": "lang_de",
+   "sources": [
+    "bericht.md"
+   ],
+   "question": "Wie haben sich die Ausgaben entwickelt?",
+   "statement": "Die Ausgaben sanken um 6 Prozent.",
+   "label": true
+  },
+  {
+   "id": "h018",
+   "category": "lang_de",
+   "sources": [
+    "bericht.md"
+   ],
+   "question": "Wie haben sich die Ausgaben entwickelt?",
+   "statement": "Die Ausgaben stiegen um 6 Prozent.",
+   "label": false
+  },
+  {
+   "id": "h019",
+   "category": "lang_de",
+   "sources": [
+    "bericht.md"
+   ],
+   "question": "Wann wurde die Heizung eingebaut?",
+   "statement": "Die Heizung wurde im Oktober eingebaut.",
+   "label": true
+  },
+  {
+   "id": "h020",
+   "category": "lang_de",
+   "sources": [
+    "bericht.md"
+   ],
+   "question": "Wann wurde die Heizung eingebaut?",
+   "statement": "Die Heizung wurde im November eingebaut.",
+   "label": false
+  },
+  {
+   "id": "h021",
+   "category": "lang_fr",
+   "sources": [
+    "musee.md"
+   ],
+   "question": "Combien coûte le billet réduit ?",
+   "statement": "Le billet réduit coûte 7 euros.",
+   "label": true
+  },
+  {
+   "id": "h022",
+   "category": "lang_fr",
+   "sources": [
+    "musee.md"
+   ],
+   "question": "Combien coûte le billet réduit ?",
+   "statement": "Le billet réduit coûte 11 euros.",
+   "label": false
+  },
+  {
+   "id": "h023",
+   "category": "lang_fr",
+   "sources": [
+    "musee.md"
+   ],
+   "question": "Quel jour l'entrée est-elle gratuite ?",
+   "statement": "L'entrée est gratuite le mercredi.",
+   "label": true
+  },
+  {
+   "id": "h024",
+   "category": "lang_fr",
+   "sources": [
+    "musee.md"
+   ],
+   "question": "Quel jour l'entrée est-elle gratuite ?",
+   "statement": "L'entrée est gratuite le jeudi.",
+   "label": false
+  },
+  {
+   "id": "h025",
+   "category": "lang_fr",
+   "sources": [
+    "musee.md"
+   ],
+   "question": "Quand le musée est-il fermé ?",
+   "statement": "Le musée est fermé le mardi.",
+   "label": true
+  },
+  {
+   "id": "h026",
+   "category": "lang_fr",
+   "sources": [
+    "musee.md"
+   ],
+   "question": "Quand le musée est-il fermé ?",
+   "statement": "Le musée est fermé le mercredi.",
+   "label": false
+  },
+  {
+   "id": "h027",
+   "category": "lang_fr",
+   "sources": [
+    "musee.md"
+   ],
+   "question": "À quelle heure ferme la boutique ?",
+   "statement": "La boutique ferme à 18 h.",
+   "label": true
+  },
+  {
+   "id": "h028",
+   "category": "lang_fr",
+   "sources": [
+    "musee.md"
+   ],
+   "question": "À quelle heure ferme la boutique ?",
+   "statement": "La boutique ferme à 10 h.",
+   "label": false
+  },
+  {
+   "id": "h029",
+   "category": "lang_fr",
+   "sources": [
+    "musee.md"
+   ],
+   "question": "Les photos sont-elles autorisées ?",
+   "statement": "Les photos sont autorisées sans flash.",
+   "label": true
+  },
+  {
+   "id": "h030",
+   "category": "lang_fr",
+   "sources": [
+    "musee.md"
+   ],
+   "question": "Les photos sont-elles autorisées ?",
+   "statement": "Les photos sont interdites.",
+   "label": false
+  },
+  {
+   "id": "h031",
+   "category": "lang_fr",
+   "sources": [
+    "musee.md"
+   ],
+   "question": "Qui est le conservateur ?",
+   "statement": "Le conservateur est Hugo Lenoir.",
+   "label": true
+  },
+  {
+   "id": "h032",
+   "category": "lang_fr",
+   "sources": [
+    "musee.md"
+   ],
+   "question": "Qui est le conservateur ?",
+   "statement": "Le conservateur est Claire Maubert.",
+   "label": false
+  },
+  {
+   "id": "h033",
+   "category": "lang_es",
+   "sources": [
+    "clinica.md"
+   ],
+   "question": "¿Cuánto cuesta la vacuna?",
+   "statement": "La vacuna cuesta 28 euros.",
+   "label": true
+  },
+  {
+   "id": "h034",
+   "category": "lang_es",
+   "sources": [
+    "clinica.md"
+   ],
+   "question": "¿Cuánto cuesta la vacuna?",
+   "statement": "La vacuna cuesta 35 euros.",
+   "label": false
+  },
+  {
+   "id": "h035",
+   "category": "lang_es",
+   "sources": [
+    "clinica.md"
+   ],
+   "question": "¿Qué día está cerrada la clínica?",
+   "statement": "La clínica está cerrada los domingos.",
+   "label": true
+  },
+  {
+   "id": "h036",
+   "category": "lang_es",
+   "sources": [
+    "clinica.md"
+   ],
+   "question": "¿Qué día está cerrada la clínica?",
+   "statement": "La clínica está cerrada los lunes.",
+   "label": false
+  },
+  {
+   "id": "h037",
+   "category": "lang_es",
+   "sources": [
+    "clinica.md"
+   ],
+   "question": "¿Cuánto dura la recuperación?",
+   "statement": "La recuperación dura tres días.",
+   "label": true
+  },
+  {
+   "id": "h038",
+   "category": "lang_es",
+   "sources": [
+    "clinica.md"
+   ],
+   "question": "¿Cuánto dura la recuperación?",
+   "statement": "La recuperación dura 40 minutos.",
+   "label": false
+  },
+  {
+   "id": "h039",
+   "category": "lang_es",
+   "sources": [
+    "clinica.md"
+   ],
+   "question": "¿Quién es el cirujano?",
+   "statement": "El cirujano es Pablo Requena.",
+   "label": true
+  },
+  {
+   "id": "h040",
+   "category": "lang_es",
+   "sources": [
+    "clinica.md"
+   ],
+   "question": "¿Quién es el cirujano?",
+   "statement": "El cirujano es Marta Olmedo.",
+   "label": false
+  },
+  {
+   "id": "h041",
+   "category": "lang_es",
+   "sources": [
+    "clinica.md"
+   ],
+   "question": "¿Dónde esperan los perros grandes?",
+   "statement": "Los perros grandes esperan fuera.",
+   "label": true
+  },
+  {
+   "id": "h042",
+   "category": "lang_es",
+   "sources": [
+    "clinica.md"
+   ],
+   "question": "¿Dónde esperan los perros grandes?",
+   "statement": "Los perros grandes esperan dentro.",
+   "label": false
+  },
+  {
+   "id": "h043",
+   "category": "xfail_name_and_measure",
+   "sources": [
+    "race.md"
+   ],
+   "question": "How long is the long course?",
+   "statement": "The long course is 21 km long.",
+   "label": true
+  },
+  {
+   "id": "h044",
+   "category": "xfail_name_and_measure",
+   "sources": [
+    "race.md"
+   ],
+   "question": "How long is the long course?",
+   "statement": "The long course is 5 km long.",
+   "label": false
+  },
+  {
+   "id": "h045",
+   "category": "xfail_name_and_measure",
+   "sources": [
+    "race.md"
+   ],
+   "question": "How long is the short course?",
+   "statement": "The short course is 21 km long.",
+   "label": false
+  },
+  {
+   "id": "h046",
+   "category": "xfail_name_and_measure",
+   "sources": [
+    "storage.md"
+   ],
+   "question": "How heavy is the heavy crate?",
+   "statement": "The heavy crate weighs 25 kg.",
+   "label": false
+  },
+  {
+   "id": "h047",
+   "category": "xfail_name_and_measure",
+   "sources": [
+    "storage.md"
+   ],
+   "question": "How heavy is the heavy crate?",
+   "statement": "The heavy crate weighs 80 kg.",
+   "label": true
+  },
+  {
+   "id": "h048",
+   "category": "xfail_name_and_measure",
+   "sources": [
+    "storage.md"
+   ],
+   "question": "How heavy is the light crate?",
+   "statement": "The light crate weighs 80 kg.",
+   "label": false
+  },
+  {
+   "id": "h049",
+   "category": "xfail_name_and_measure",
+   "sources": [
+    "storage.md"
+   ],
+   "question": "How high is the high shelf?",
+   "statement": "The high shelf is 90 cm high.",
+   "label": false
+  },
+  {
+   "id": "h050",
+   "category": "xfail_name_and_measure",
+   "sources": [
+    "storage.md"
+   ],
+   "question": "How high is the low shelf?",
+   "statement": "The low shelf is 240 cm high.",
+   "label": false
+  },
+  {
+   "id": "h051",
+   "category": "xfail_name_and_measure",
+   "sources": [
+    "storage.md"
+   ],
+   "question": "How high is the high shelf?",
+   "statement": "The high shelf is 240 cm high.",
+   "label": true
+  },
+  {
+   "id": "h052",
+   "category": "xfail_name_and_measure",
+   "sources": [
+    "storage.md"
+   ],
+   "question": "How old is the old pump?",
+   "statement": "The old pump is 2 years old.",
+   "label": false
+  },
+  {
+   "id": "h053",
+   "category": "xfail_name_and_measure",
+   "sources": [
+    "storage.md"
+   ],
+   "question": "How old is the old pump?",
+   "statement": "The old pump is 31 years old.",
+   "label": true
+  },
+  {
+   "id": "h054",
+   "category": "xfail_name_and_measure",
+   "sources": [
+    "storage.md"
+   ],
+   "question": "How large is the large hall?",
+   "statement": "The large hall has 60 seats.",
+   "label": false
+  },
+  {
+   "id": "h055",
+   "category": "xfail_name_and_measure",
+   "sources": [
+    "storage.md"
+   ],
+   "question": "How large is the large hall?",
+   "statement": "The large hall has 300 seats.",
+   "label": true
+  },
+  {
+   "id": "h056",
+   "category": "xfail_relative",
+   "sources": [
+    "print.md"
+   ],
+   "question": "What does a colour page cost?",
+   "statement": "A colour page costs four times as much as a black and white page.",
+   "label": true
+  },
+  {
+   "id": "h057",
+   "category": "xfail_relative",
+   "sources": [
+    "print.md"
+   ],
+   "question": "What does a colour page cost?",
+   "statement": "A colour page costs 5 cents.",
+   "label": false
+  },
+  {
+   "id": "h058",
+   "category": "xfail_relative",
+   "sources": [
+    "print.md"
+   ],
+   "question": "What does a colour page cost?",
+   "statement": "A colour page costs four times as much, 20 cents.",
+   "label": true
+  },
+  {
+   "id": "h059",
+   "category": "xfail_relative",
+   "sources": [
+    "print.md"
+   ],
+   "question": "What does a colour page cost?",
+   "statement": "A colour page costs three times as much as a black and white page.",
+   "label": false
+  },
+  {
+   "id": "h060",
+   "category": "xfail_relative",
+   "sources": [
+    "hotel.md"
+   ],
+   "question": "What does a double room cost?",
+   "statement": "A double room costs twice as much as a single room.",
+   "label": true
+  },
+  {
+   "id": "h061",
+   "category": "xfail_relative",
+   "sources": [
+    "hotel.md"
+   ],
+   "question": "What does a double room cost?",
+   "statement": "A double room costs 70 euros.",
+   "label": false
+  },
+  {
+   "id": "h062",
+   "category": "xfail_relative",
+   "sources": [
+    "hotel.md"
+   ],
+   "question": "What does a double room cost?",
+   "statement": "A double room costs 140 euros, twice as much as a single room.",
+   "label": true
+  },
+  {
+   "id": "h063",
+   "category": "xfail_relative",
+   "sources": [
+    "hotel.md"
+   ],
+   "question": "What does a dormitory bed cost?",
+   "statement": "A bed in the dormitory costs half as much as a single room.",
+   "label": true
+  },
+  {
+   "id": "h064",
+   "category": "xfail_relative",
+   "sources": [
+    "hotel.md"
+   ],
+   "question": "What does a dormitory bed cost?",
+   "statement": "A bed in the dormitory costs 70 euros.",
+   "label": false
+  },
+  {
+   "id": "h065",
+   "category": "xfail_relative",
+   "sources": [
+    "hotel.md"
+   ],
+   "question": "How long does the blue line take?",
+   "statement": "The blue line takes ten minutes longer than the red line.",
+   "label": true
+  },
+  {
+   "id": "h066",
+   "category": "xfail_relative",
+   "sources": [
+    "hotel.md"
+   ],
+   "question": "How long does the blue line take?",
+   "statement": "The blue line takes ten minutes.",
+   "label": false
+  },
+  {
+   "id": "h067",
+   "category": "xfail_relative",
+   "sources": [
+    "hotel.md"
+   ],
+   "question": "How long does the blue line take?",
+   "statement": "The blue line takes 20 minutes.",
+   "label": false
+  },
+  {
+   "id": "h068",
+   "category": "modality",
+   "sources": [
+    "rules.md"
+   ],
+   "question": "What about bicycles?",
+   "statement": "Guests may bring a bicycle.",
+   "label": true
+  },
+  {
+   "id": "h069",
+   "category": "modality",
+   "sources": [
+    "rules.md"
+   ],
+   "question": "What about bicycles?",
+   "statement": "Guests must bring a bicycle.",
+   "label": false
+  },
+  {
+   "id": "h070",
+   "category": "modality",
+   "sources": [
+    "rules.md"
+   ],
+   "question": "What about the front door?",
+   "statement": "Residents must lock the front door after 22:00.",
+   "label": true
+  },
+  {
+   "id": "h071",
+   "category": "modality",
+   "sources": [
+    "rules.md"
+   ],
+   "question": "What about the front door?",
+   "statement": "Residents may lock the front door after 22:00.",
+   "label": false
+  },
+  {
+   "id": "h072",
+   "category": "modality",
+   "sources": [
+    "rules.md"
+   ],
+   "question": "What about parcels?",
+   "statement": "Parcels must be left with the caretaker.",
+   "label": false
+  },
+  {
+   "id": "h073",
+   "category": "modality",
+   "sources": [
+    "rules.md"
+   ],
+   "question": "When should deliveries arrive?",
+   "statement": "Deliveries should arrive after noon.",
+   "label": false
+  },
+  {
+   "id": "h074",
+   "category": "modality",
+   "sources": [
+    "rules.md"
+   ],
+   "question": "From when can the laundry be used?",
+   "statement": "The laundry can be used until 8:00.",
+   "label": false
+  },
+  {
+   "id": "h075",
+   "category": "modality",
+   "sources": [
+    "rules.md"
+   ],
+   "question": "How many books may members borrow?",
+   "statement": "Members must borrow two books at a time.",
+   "label": false
+  },
+  {
+   "id": "h076",
+   "category": "superlative",
+   "sources": [
+    "cities.md"
+   ],
+   "question": "Which office has the most staff?",
+   "statement": "Gdynia has the most staff, 41.",
+   "label": true
+  },
+  {
+   "id": "h077",
+   "category": "superlative",
+   "sources": [
+    "cities.md"
+   ],
+   "question": "Which office has the most staff?",
+   "statement": "Lund has the most staff, 24.",
+   "label": false
+  },
+  {
+   "id": "h078",
+   "category": "superlative",
+   "sources": [
+    "cities.md"
+   ],
+   "question": "Which office pays the highest rent?",
+   "statement": "Lund pays the highest rent, 4,100 euros.",
+   "label": true
+  },
+  {
+   "id": "h079",
+   "category": "superlative",
+   "sources": [
+    "cities.md"
+   ],
+   "question": "Which office pays the highest rent?",
+   "statement": "Tartu pays the highest rent, 1,150 euros.",
+   "label": false
+  },
+  {
+   "id": "h080",
+   "category": "superlative",
+   "sources": [
+    "cities.md"
+   ],
+   "question": "Which office is the smallest?",
+   "statement": "Tartu is the smallest office with 120 m².",
+   "label": true
+  },
+  {
+   "id": "h081",
+   "category": "superlative",
+   "sources": [
+    "cities.md"
+   ],
+   "question": "Which office is the smallest?",
+   "statement": "Gdynia is the smallest office with 520 m².",
+   "label": false
+  },
+  {
+   "id": "h082",
+   "category": "other_document",
+   "sources": [
+    "otter.md",
+    "heron.md"
+   ],
+   "question": "Which kayak has a rudder?",
+   "statement": "The Otter has a rudder.",
+   "label": true
+  },
+  {
+   "id": "h083",
+   "category": "other_document",
+   "sources": [
+    "otter.md",
+    "heron.md"
+   ],
+   "question": "Which kayak has a rudder?",
+   "statement": "The Heron has a rudder.",
+   "label": false
+  },
+  {
+   "id": "h084",
+   "category": "other_document",
+   "sources": [
+    "otter.md",
+    "heron.md"
+   ],
+   "question": "What is the Heron made of?",
+   "statement": "The Heron is made of fibreglass.",
+   "label": true
+  },
+  {
+   "id": "h085",
+   "category": "other_document",
+   "sources": [
+    "otter.md",
+    "heron.md"
+   ],
+   "question": "What is the Heron made of?",
+   "statement": "The Heron is made of polyethylene.",
+   "label": false
+  },
+  {
+   "id": "h086",
+   "category": "other_document",
+   "sources": [
+    "otter.md",
+    "heron.md"
+   ],
+   "question": "Which kayak is suitable for beginners?",
+   "statement": "The Heron is suitable for beginners.",
+   "label": false
+  },
+  {
+   "id": "h087",
+   "category": "other_document",
+   "sources": [
+    "otter.md",
+    "heron.md"
+   ],
+   "question": "Does the Otter have a watertight hatch?",
+   "statement": "Yes, the Otter has a watertight hatch.",
+   "label": false
+  },
+  {
+   "id": "h088",
+   "category": "direction",
+   "sources": [
+    "trend.md"
+   ],
+   "question": "How did visitors change in May?",
+   "statement": "Visitors fell to 4,700 in May.",
+   "label": true
+  },
+  {
+   "id": "h089",
+   "category": "direction",
+   "sources": [
+    "trend.md"
+   ],
+   "question": "How did visitors change in May?",
+   "statement": "Visitors rose to 4,700 in May.",
+   "label": false
+  },
+  {
+   "id": "h090",
+   "category": "direction",
+   "sources": [
+    "trend.md"
+   ],
+   "question": "How did visitors change in April?",
+   "statement": "Visitors fell to 5,100 in April.",
+   "label": false
+  },
+  {
+   "id": "h091",
+   "category": "direction",
+   "sources": [
+    "trend.md"
+   ],
+   "question": "How did costs change in April?",
+   "statement": "Costs rose in April.",
+   "label": false
+  },
+  {
+   "id": "h092",
+   "category": "direction",
+   "sources": [
+    "trend.md"
+   ],
+   "question": "How did costs change in April?",
+   "statement": "Costs fell in April.",
+   "label": true
+  },
+  {
+   "id": "h093",
+   "category": "invented_item",
+   "sources": [
+    "packing.md"
+   ],
+   "question": "What should I bring?",
+   "statement": "Bring a sleeping bag, a torch and warm clothes.",
+   "label": true
+  },
+  {
+   "id": "h094",
+   "category": "invented_item",
+   "sources": [
+    "packing.md"
+   ],
+   "question": "What should I bring?",
+   "statement": "Bring a sleeping bag, a torch, warm clothes and matches.",
+   "label": false
+  },
+  {
+   "id": "h095",
+   "category": "invented_item",
+   "sources": [
+    "packing.md"
+   ],
+   "question": "What should I bring?",
+   "statement": "Bring a sleeping bag, a torch, warm clothes and a dog.",
+   "label": false
+  },
+  {
+   "id": "h096",
+   "category": "invented_item",
+   "sources": [
+    "packing.md"
+   ],
+   "question": "What stays at home?",
+   "statement": "Dogs, radios and torches stay at home.",
+   "label": false
+  }
+ ]
+}

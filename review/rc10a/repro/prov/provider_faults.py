@@ -109,7 +109,8 @@ async def run(kind, cases):
 
         p = add(ctx, handler, kind=kind, may_cost=True, prices=PRICES, **({"url": "https://inference.example.invalid/v1beta"} if kind == "gemini" else {}))
         try:
-            text, err = await ask(p), None
+            err = None
+            await ask(p)
         except ProviderError as e:
             err = e
         except Exception as e:  # noqa: BLE001 - that is what is looked for
