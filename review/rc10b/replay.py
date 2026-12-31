@@ -20,6 +20,7 @@ from airag.ops.backup import create_backup, restore_backup
 def trial(root, reverse):
     password = secrets.token_hex(20)
     location = root / "one"
+    settings = Settings(data_dir=location, connections="this_computer")
     data = {}
     for phase in ("install", "restart", "restore"):
         if phase == "restore":
@@ -69,7 +70,7 @@ def trial(root, reverse):
             m = client.get("/api/conversations/" + cid).json()["messages"]
             assert len(m) == 2 and m[-1]["content"] == turn["content"]
             assert [x["document_id"] for x in m[-1]["citations"]] == original
-            def ranks():
+            def ranks(route=route):
                 result = post(route + "/search", json={"query": "Clockwork system limit?", "mode": "keyword", "top_k": 5})
                 return [[row["path"], row["score"]] for row in result["results"]]
             hits = ranks()

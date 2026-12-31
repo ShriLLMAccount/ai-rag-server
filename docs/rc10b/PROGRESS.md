@@ -13,3 +13,7 @@
 Full coverage run survived interruption. 3,858 passed, 7 failed, 20 skipped, 2 expected failures, one warning. Command with locked Python 3.12 environment, Playwright 1.63 and sandbox image present was python -m coverage run --source=backend/airag -m pytest -q -ra --basetemp=<new-directory> --junitxml=<outside-tree>. Preserve failed cases for targeted recheck, no broad rerun. Browser I failure screenshot showed continued work, database later showed AWAITING_PATCH_APPROVAL.
 
 Rechecked concurrent duplicate uploads, fork deletion, orphan workspace, stale deleted index, undo, rollback, and fee omission. See storage.json and ac_cost_api.json. Completed lexical and semantic held-out evaluation, 12 replay trials and four disposable mutations. See review/rc10b scripts. Remaining work includes fresh host drill results, browser and generation checks, targeted failure triage, performance, finding adjudication and final reports. No other reviewer material accessed.
+
+## Evidence checkpoint
+
+Published first checkpoint 63702c9. Fresh host, crash and counter experiments completed. Real embedding and real generation finished and processes stopped. Five failed cases rechecked, 3.14 subset complete, independent browser and sequential scale trials completed through 10,000 files. See TEST_RESULTS, scale.json and findings.json. Next integrate architecture, operator guidance, coverage and handoff. No remediation.

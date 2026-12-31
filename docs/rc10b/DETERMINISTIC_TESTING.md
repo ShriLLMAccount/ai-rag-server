@@ -1,0 +1,10 @@
+# Reproducibility
+
+1. Application invariants use fixed documents, fresh accounts, repeated login, exact DB checks, independent oracle, script-controlled adapters and explicit barriers. Ignore random salts, wall clock and opaque IDs between installations. Within one lineage verify IDs still resolve, FK and integrity checks pass, projects and stored content match and a second user gets three 404s.
+2. Retrieval compares ordered paths and API-rounded scores, selected source hashes and lines. The API rounds these tied scores to 0.0. No inference of bitwise float equality. Exact fixture axes isolate embedding identity, cache and revision behavior.
+3. Simulated answer comparisons include full echo content, citation order and status. Agent and cost probes compare decisions, counts, attribution and transitions independently of time. Timed browser waits remain sensitive to scheduling.
+4. Real inference is sampled behavior. No seed or temperature can certify model determinism. The same holdout fed real vectors and a deterministic answer script, separately from the real generation smoke.
+
+[12 fresh installations](replays.json), three phases each, matched within every lineage across install, restart and fresh-directory restore. CPython 3.11.18, 3.12.14, 3.13.5 and 3.14.10, SQLite 3.53.1 except system 3.13 using 3.46.1. All eight ordinary runs yielded digest bfede9b2… and all four reversed runs 1272414a…. Import order changed tied paths and top-three citations. FTS orders by rank alone (retrieval/search.py:238). Rank tie stability across rebuilds is insufficiently specified. The reverse condition also changed seed and timezone. Independent delete/reinsert in rag_probes confirms order sensitivity. No cross-architecture equivalence claimed.
+
+[Mutation trials](mutations.json) killed restart-status, duplicate-admission and incremental-count errors. Immediate index deletion survived the selected test because it reindexes before checking (tests/integration/test_chat_and_retrieval.py:112-126). Test immediately after DELETE, then restart, then rebuild. Controls passed both test orders. This bounded sample measures specific tests only.

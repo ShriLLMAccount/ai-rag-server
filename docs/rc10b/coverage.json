@@ -1,0 +1,112 @@
+{
+  "baseline": "9b72d872ca64fb5bd80943173f8c0432e879d9ab",
+  "pytest": {
+    "passed": 3858,
+    "failed": 7,
+    "skipped": 20,
+    "xfailed": 2,
+    "xpassed": 0,
+    "deselected": 0,
+    "warnings": 1
+  },
+  "statements": {
+    "covered_lines": 29547,
+    "num_statements": 31937,
+    "percent_covered": 92.51651689263237,
+    "percent_covered_display": "93",
+    "missing_lines": 2390,
+    "excluded_lines": 60,
+    "percent_statements_covered": 92.51651689263237,
+    "percent_statements_covered_display": "93"
+  },
+  "covered_and_total": {
+    "__init__.py": [
+      1,
+      1
+    ],
+    "agent": [
+      8550,
+      9041
+    ],
+    "aio.py": [
+      8,
+      8
+    ],
+    "api": [
+      2610,
+      2797
+    ],
+    "auth": [
+      173,
+      190
+    ],
+    "cli.py": [
+      301,
+      543
+    ],
+    "config.py": [
+      298,
+      342
+    ],
+    "core": [
+      2236,
+      2408
+    ],
+    "db": [
+      198,
+      219
+    ],
+    "evaluation": [
+      1960,
+      2093
+    ],
+    "gitops": [
+      345,
+      401
+    ],
+    "grounding": [
+      2361,
+      2416
+    ],
+    "ops": [
+      1663,
+      1848
+    ],
+    "orchestration": [
+      891,
+      952
+    ],
+    "privacy": [
+      34,
+      37
+    ],
+    "providers": [
+      3500,
+      3668
+    ],
+    "research": [
+      319,
+      342
+    ],
+    "retrieval": [
+      1704,
+      1926
+    ],
+    "sample": [
+      11,
+      11
+    ],
+    "sandbox": [
+      625,
+      760
+    ],
+    "workers": [
+      442,
+      470
+    ],
+    "workspace": [
+      1317,
+      1464
+    ]
+  }
+}

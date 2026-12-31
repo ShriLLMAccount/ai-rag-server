@@ -1,0 +1,491 @@
+[
+  {
+    "id": "CODEX-01",
+    "title": "Both identical uploads disappear",
+    "severity": "P1",
+    "classification": "Confirmed defect",
+    "affected": "backend/airag/api/routes_chat.py",
+    "references": [
+      "backend/airag/api/routes_chat.py:664-667",
+      "backend/airag/core/files.py:153-157"
+    ],
+    "expected": "At least one retrievable file survives once=true.",
+    "observed": "Two concurrent 200 responses both reported duplicates. Both IDs returned 404 and zero blobs survived.",
+    "impact": "Silent loss on simultaneous import.",
+    "evidence": "storage.duplicate",
+    "reproduction": "Run python review/rc10b/recovery.py and inspect storage.duplicate",
+    "correction": "Serialize lookup and publication per project and digest.",
+    "regression": "Barrier both SELECTs, require one live shared ID.",
+    "confidence": "High for observed conditions"
+  },
+  {
+    "id": "CODEX-02",
+    "title": "Deleting the original project breaks a moved fork",
+    "severity": "P1",
+    "classification": "Confirmed defect",
+    "affected": "backend/airag/api/routes_chat.py",
+    "references": [
+      "backend/airag/api/routes_chat.py:193-211",
+      "backend/airag/api/routes_chat.py:622-634"
+    ],
+    "expected": "Attachments of retained history remain available or deletion warns.",
+    "observed": "After moving the fork and deleting its original project, two messages survived but attachment download changed from 200 to 404.",
+    "impact": "History loses its evidence.",
+    "evidence": "storage.fork",
+    "reproduction": "Run python review/rc10b/recovery.py and inspect storage.fork",
+    "correction": "Track references across projects and require an explicit disposition.",
+    "regression": "Fork with attachment, move and delete original, verify surviving bytes.",
+    "confidence": "High for observed conditions"
+  },
+  {
+    "id": "CODEX-03",
+    "title": "Deleted workspace enters a new backup",
+    "severity": "P1",
+    "classification": "Confirmed defect",
+    "affected": "backend/airag/api/routes_chat.py",
+    "references": [
+      "backend/airag/api/routes_chat.py:201-212",
+      "backend/airag/ops/backup.py:340-360"
+    ],
+    "expected": "Deletion either removes data or reports residuals.",
+    "observed": "With a readable nonwritable subdirectory, DELETE returned 200. Tidy left files and a new backup restored them with no problems.",
+    "impact": "Material believed removed can travel to another host.",
+    "evidence": "storage.residue",
+    "reproduction": "Run python review/rc10b/recovery.py and inspect storage.residue",
+    "correction": "Report cleanup failures and quarantine orphan trees outside export.",
+    "regression": "Run unprivileged with a 0500 child and inspect restored paths.",
+    "confidence": "High for observed conditions"
+  },
+  {
+    "id": "CODEX-04",
+    "title": "Image fees omitted from budget",
+    "severity": "P1",
+    "classification": "Confirmed defect",
+    "affected": "backend/airag/providers/openai_compatible.py",
+    "references": [
+      "backend/airag/providers/openai_compatible.py:250-264",
+      "backend/airag/providers/openai_compatible.py:849-858"
+    ],
+    "expected": "Known nonzero fees must count before dispatch.",
+    "observed": "With may_cost and zero daily budget, two images at advertised $0.40 each went to mock transport and settled as advertised_zero. Text tariff control blocked. Reported charge stopped only the second call.",
+    "impact": "Optional paid operation exceeds owner ceiling.",
+    "evidence": "ac_cost_api.image_zero",
+    "reproduction": "Run python review/rc10b/ac_cost_api.py and inspect ac_cost_api.image_zero",
+    "correction": "Include every applicable price or refuse an unbounded estimate.",
+    "regression": "Zero and small budgets with and without reported total.",
+    "confidence": "High for observed conditions"
+  },
+  {
+    "id": "CODEX-05",
+    "title": "Undo restores older policy and spend",
+    "severity": "P1",
+    "classification": "Design limitation",
+    "affected": "backend/airag/ops/backup.py",
+    "references": [
+      "backend/airag/ops/backup.py:844-846",
+      "backend/airag/ops/backup.py:900-914"
+    ],
+    "expected": "Offline choice and consumed budget should survive recovery operations.",
+    "observed": "After ordinary restore preserved spend, undo changed database policy from this_computer to normal and daily spend from $1 to $0.50. File exchange is documented. No network call observed.",
+    "impact": "Without a configuration floor the active policy can loosen and budget reopen.",
+    "evidence": "storage.undo",
+    "reproduction": "Run python review/rc10b/recovery_drill.py and inspect storage.undo",
+    "correction": "Carry safety state forward on undo or require explicit reconciliation before restart.",
+    "regression": "Restore, tighten, charge locally, undo and compare active limits.",
+    "confidence": "High for observed conditions"
+  },
+  {
+    "id": "CODEX-06",
+    "title": "Interruption leaves a deleted document searchable",
+    "severity": "P2",
+    "classification": "Confirmed defect",
+    "affected": "backend/airag/api/routes_chat.py",
+    "references": [
+      "backend/airag/api/routes_chat.py:709-721",
+      "backend/airag/retrieval/service.py:456-460"
+    ],
+    "expected": "Retry or restart reconciles removed uploads.",
+    "observed": "Process exit after deleting the upload left one search hit with no upload. Retry returned 404. Reindex cleared it.",
+    "impact": "Stale text can enter prompts.",
+    "evidence": "storage.interrupted_delete",
+    "reproduction": "Run python review/rc10b/recovery.py and inspect storage.interrupted_delete",
+    "correction": "Delete relational state in one transaction and reconcile blobs.",
+    "regression": "Stop after each delete boundary and search on startup.",
+    "confidence": "High for observed conditions"
+  },
+  {
+    "id": "CODEX-07",
+    "title": "Storage error incorrectly promises rollback",
+    "severity": "P2",
+    "classification": "Confirmed defect",
+    "affected": "backend/airag/api/routes_chat.py",
+    "references": [
+      "backend/airag/api/routes_chat.py:116-131",
+      "backend/airag/api/app.py:28-34"
+    ],
+    "expected": "Failure reports the actual commit state.",
+    "observed": "Injected ENOSPC during workspace creation produced 507 claiming nothing saved. One project existed and retry made two.",
+    "impact": "Misleading recovery and duplicate projects.",
+    "evidence": "storage.full",
+    "reproduction": "Run python review/rc10b/recovery.py and inspect storage.full",
+    "correction": "Roll back or return recoverable project ID.",
+    "regression": "Fault workspace creation and repeat request.",
+    "confidence": "High for observed conditions"
+  },
+  {
+    "id": "CODEX-08",
+    "title": "Verified backup preserves inconsistent upload",
+    "severity": "P2",
+    "classification": "Design limitation",
+    "affected": "backend/airag/ops/backup.py",
+    "references": [
+      "backend/airag/ops/backup.py:340-356",
+      "backend/airag/retrieval/service.py:613-621"
+    ],
+    "expected": "Distinguish intact archive from intact source.",
+    "observed": "Same-size damage before backup survived verification and restore. Indexed value 23 disagreed with downloaded 92 and incremental indexing skipped it.",
+    "impact": "Archive checks alone cannot establish source integrity.",
+    "evidence": "storage.corrupt",
+    "reproduction": "Run python review/rc10b/recovery.py and inspect storage.corrupt",
+    "correction": "Compare blobs to recorded digests during verification.",
+    "regression": "Alter bytes before backup and require an explicit discrepancy.",
+    "confidence": "High for observed conditions"
+  },
+  {
+    "id": "CODEX-09",
+    "title": "Upgrade retry reuses damaged recovery point",
+    "severity": "P2",
+    "classification": "Confirmed defect",
+    "affected": "backend/airag/ops/upgrade.py",
+    "references": [
+      "backend/airag/ops/upgrade.py:127-137",
+      "backend/airag/ops/upgrade.py:164-187"
+    ],
+    "expected": "A usable rollback archive exists before migration.",
+    "observed": "After interrupted upgrade and truncation, retry reached schema 18 reusing unreadable archive.",
+    "impact": "Automatic rollback assurance fails under compound fault.",
+    "evidence": "storage.migration",
+    "reproduction": "Run python review/rc10b/recovery_drill.py and inspect storage.migration",
+    "correction": "Reverify reused archive and fail closed.",
+    "regression": "Kill after checkpoint, truncate then retry.",
+    "confidence": "High for observed conditions"
+  },
+  {
+    "id": "CODEX-10",
+    "title": "Restore resets daily request counters",
+    "severity": "P2",
+    "classification": "Design limitation",
+    "affected": "backend/airag/ops/restored.py",
+    "references": [
+      "backend/airag/ops/restored.py:121-171",
+      "backend/airag/ops/backup.py:842-846"
+    ],
+    "expected": "Recent daily quotas should remain consumed.",
+    "observed": "After restoring an earlier snapshot, provider and research counts went from one to zero against limits of one.",
+    "impact": "Restoration can allow extra calls despite ledger preservation.",
+    "evidence": "drills.counters",
+    "reproduction": "Run python review/rc10b/recovery_drill.py and inspect drills.counters",
+    "correction": "Carry forward quota consumption across snapshots.",
+    "regression": "Exhaust both quotas then restore and check eligibility.",
+    "confidence": "High for observed conditions"
+  },
+  {
+    "id": "CODEX-11",
+    "title": "Warm vector lookup misses an updated file",
+    "severity": "P2",
+    "classification": "Confirmed defect",
+    "affected": "backend/airag/retrieval/service.py",
+    "references": [
+      "backend/airag/retrieval/service.py:638-660",
+      "backend/airag/retrieval/service.py:473-479",
+      "backend/airag/retrieval/service.py:754-758"
+    ],
+    "expected": "Current cached and cold results agree.",
+    "observed": "During indexing with complete coverage the warm lookup returned nothing, cold and keyword found a.txt. End of run recovered.",
+    "impact": "Temporary false negatives.",
+    "evidence": "rag_probes.cache",
+    "reproduction": "Run python review/rc10b/rag_probes.py and inspect rag_probes.cache",
+    "correction": "Version the cache at document commit.",
+    "regression": "Interleave update and warm and cold lookup at the same barrier.",
+    "confidence": "High for observed conditions"
+  },
+  {
+    "id": "CODEX-12",
+    "title": "Keyword-only preview raises an exception",
+    "severity": "P2",
+    "classification": "Confirmed defect",
+    "affected": "backend/airag/core/chat.py",
+    "references": [
+      "backend/airag/core/chat.py:628-635"
+    ],
+    "expected": "Preview works without embeddings.",
+    "observed": "None embedder dereferenced at semantic, HTTP 500. Hash controls and actual send succeeded.",
+    "impact": "Cannot inspect context before sending.",
+    "evidence": "rag_probes.preview",
+    "reproduction": "Run python review/rc10b/rag_probes.py and inspect rag_probes.preview",
+    "correction": "Guard absent embedder.",
+    "regression": "Preview with each supported embedder option.",
+    "confidence": "High for observed conditions"
+  },
+  {
+    "id": "CODEX-13",
+    "title": "Source clipping overruns token budget",
+    "severity": "P2",
+    "classification": "Confirmed defect",
+    "affected": "backend/airag/retrieval/service.py",
+    "references": [
+      "backend/airag/retrieval/service.py:921-938"
+    ],
+    "expected": "Estimated source size fits configured budget.",
+    "observed": "CJK fixture with 400 source tokens produced estimate 1234 and prompt 1381 for 1024 window.",
+    "impact": "Provider rejection or context loss.",
+    "evidence": "rag_probes.budget",
+    "reproduction": "Run python review/rc10b/rag_probes.py and inspect rag_probes.budget",
+    "correction": "Clip using actual estimator including wrapper.",
+    "regression": "Vary script and check final prompt plus reserved answer.",
+    "confidence": "High for observed conditions"
+  },
+  {
+    "id": "CODEX-14",
+    "title": "Strict mode accepts unsupported conclusions",
+    "severity": "P2",
+    "classification": "Design limitation",
+    "affected": "backend/airag/grounding/verify.py",
+    "references": [
+      "backend/airag/grounding/verify.py:1163-1192"
+    ],
+    "expected": "Unsupported claims should not be presented as grounded.",
+    "observed": "Four of six deliberately unsupported drafts answered, including reversed relations. One of three supported drafts withheld.",
+    "impact": "Citations can lend false confidence.",
+    "evidence": "rag_probes.verifier",
+    "reproduction": "Run python review/rc10b/rag_probes.py and inspect rag_probes.verifier",
+    "correction": "Surface limits and require stronger relation and unit matching.",
+    "regression": "Keep paired direction, amount and negation controls.",
+    "confidence": "High for observed conditions"
+  },
+  {
+    "id": "CODEX-15",
+    "title": "Same size and timestamp hide changed content",
+    "severity": "P2",
+    "classification": "Design limitation",
+    "affected": "backend/airag/retrieval/service.py",
+    "references": [
+      "backend/airag/retrieval/service.py:613-621"
+    ],
+    "expected": "Changed workspace text is found or marked uncertain.",
+    "observed": "Restoring modification time after same-length change left citation current and new word absent until forced rebuild.",
+    "impact": "Stale answers after file sync.",
+    "evidence": "rag_probes.incremental",
+    "reproduction": "Run python review/rc10b/rag_probes.py and inspect rag_probes.incremental",
+    "correction": "Offer digest verification on imports and restores.",
+    "regression": "Change bytes while preserving stat fields.",
+    "confidence": "High for observed conditions"
+  },
+  {
+    "id": "CODEX-16",
+    "title": "PDF citation omits final page",
+    "severity": "P3",
+    "classification": "Confirmed defect",
+    "affected": "backend/airag/retrieval/search.py",
+    "references": [
+      "backend/airag/retrieval/search.py:130-148"
+    ],
+    "expected": "Locator spans supporting pages.",
+    "observed": "Two-page chunk returned page 1 alone for page 2 evidence.",
+    "impact": "Manual verification harder.",
+    "evidence": "rag_probes.pdf",
+    "reproduction": "Run python review/rc10b/rag_probes.py and inspect rag_probes.pdf",
+    "correction": "Expose page_end or split on pages.",
+    "regression": "Check page-two-only phrase across boundary.",
+    "confidence": "High for observed conditions"
+  },
+  {
+    "id": "CODEX-17",
+    "title": "Local embedding approval error misidentifies host",
+    "severity": "P3",
+    "classification": "Confirmed defect",
+    "affected": "backend/airag/retrieval/service.py",
+    "references": [
+      "backend/airag/retrieval/service.py:713-718"
+    ],
+    "expected": "Explain classification denial.",
+    "observed": "Private-only local provider described as nonlocal for local_only query.",
+    "impact": "Misleading operator guidance.",
+    "evidence": "rag_probes.local_policy",
+    "reproduction": "Run python review/rc10b/rag_probes.py and inspect rag_probes.local_policy",
+    "correction": "Separate locality and approval reasons.",
+    "regression": "Keep denial and verify precise reason.",
+    "confidence": "High for observed conditions"
+  },
+  {
+    "id": "CODEX-18",
+    "title": "Partial usage becomes estimated zero",
+    "severity": "P2",
+    "classification": "Confirmed defect",
+    "affected": "backend/airag/providers/gemini.py",
+    "references": [
+      "backend/airag/providers/gemini.py:360-378",
+      "backend/airag/providers/costs.py:239-262"
+    ],
+    "expected": "Missing output usage remains unknown.",
+    "observed": "Two successful generated responses without output counts booked zero output and estimated zero despite $0.08 reservations.",
+    "impact": "Spending understated for output-priced models.",
+    "evidence": "ac_providers.native_partial_usage",
+    "reproduction": "Run python review/rc10b/ac_providers.py and inspect ac_providers.native_partial_usage",
+    "correction": "Retain unknown fields and conservative hold.",
+    "regression": "Omit completion counts after output.",
+    "confidence": "High for observed conditions"
+  },
+  {
+    "id": "CODEX-19",
+    "title": "Duplicate vector indices accepted",
+    "severity": "P2",
+    "classification": "Confirmed defect",
+    "affected": "backend/airag/providers/openai_compatible.py",
+    "references": [
+      "backend/airag/providers/openai_compatible.py:1036-1047"
+    ],
+    "expected": "Exactly one result per input position.",
+    "observed": "Duplicate indices returned two usable vectors as if distinct.",
+    "impact": "Wrong source association possible.",
+    "evidence": "ac_providers.embed",
+    "reproduction": "Run python review/rc10b/ac_providers.py and inspect ac_providers.embed",
+    "correction": "Validate complete permutation before returning.",
+    "regression": "Reject duplicate and missing indices while accepting shuffled results.",
+    "confidence": "High for observed conditions"
+  },
+  {
+    "id": "CODEX-20",
+    "title": "Embedding requests lack chat price cap",
+    "severity": "P2",
+    "classification": "Design limitation",
+    "affected": "backend/airag/providers/openai_compatible.py",
+    "references": [
+      "backend/airag/providers/openai_compatible.py:849-858",
+      "backend/airag/providers/openai_compatible.py:1026-1047"
+    ],
+    "expected": "Free-only protection should be explicit for each endpoint.",
+    "observed": "Mock chat had max_price zero, two embedding payloads lacked it.",
+    "impact": "List price cannot guarantee final cost. External behavior unverified.",
+    "evidence": "ac_providers.embed",
+    "reproduction": "Run python review/rc10b/ac_providers.py and inspect ac_providers.embed",
+    "correction": "Require enforceable endpoint limits or block unsupported routes.",
+    "regression": "Inspect payloads and admission for each capability.",
+    "confidence": "High for observed conditions"
+  },
+  {
+    "id": "CODEX-21",
+    "title": "Verified label exceeds test evidence",
+    "severity": "P2",
+    "classification": "Design limitation",
+    "affected": "backend/airag/agent/evidence.py",
+    "references": [
+      "backend/airag/agent/evidence.py:48-53",
+      "backend/airag/agent/evidence.py:706-760"
+    ],
+    "expected": "Distinguish a passing example from complete acceptance.",
+    "observed": "Red passed but rose failed hidden oracle while every requirement was labeled verified.",
+    "impact": "Owner might approve incorrect change.",
+    "evidence": "ac_agent.blind",
+    "reproduction": "Run python review/rc10b/ac_agent.py and inspect ac_agent.blind",
+    "correction": "Scope label to named tests and separate independent criteria.",
+    "regression": "Pair positive and nearby hidden cases.",
+    "confidence": "High for observed conditions"
+  },
+  {
+    "id": "CODEX-22",
+    "title": "Container memory ceiling ineffective on this host",
+    "severity": "P2",
+    "classification": "Unverified assumption",
+    "affected": "backend/airag/sandbox/spec.py",
+    "references": [
+      "backend/airag/sandbox/spec.py:122-130",
+      "tests/integration/test_sandbox_docker.py:134-139"
+    ],
+    "expected": "128 MiB limits the test container.",
+    "observed": "400 MiB allocation succeeded twice on rootless Docker with cgroup driver none.",
+    "impact": "Host memory exhaustion if execution enabled.",
+    "evidence": "suite.memory",
+    "reproduction": "Repeat the memory case in TEST_RESULTS.md",
+    "correction": "Gate execution on effective resource isolation.",
+    "regression": "Repeat on delegated cgroups and require bounded failure.",
+    "confidence": "High for observed conditions"
+  },
+  {
+    "id": "CODEX-23",
+    "title": "Restart test races approval state",
+    "severity": "P3",
+    "classification": "Test coverage gap",
+    "affected": "tests/e2e/acceptance_walk.cjs",
+    "references": [
+      "tests/e2e/acceptance_walk.cjs:23-33",
+      "tests/e2e/acceptance_walk.cjs:299-302"
+    ],
+    "expected": "Wait for new approval or report terminal state.",
+    "observed": "Undefined last title threw after Continue. Screenshot showed writing and database later awaited patch approval.",
+    "impact": "Journey failure obscures actual outcome.",
+    "evidence": "suite.restart",
+    "reproduction": "Repeat the restart case in TEST_RESULTS.md",
+    "correction": "Wait for transition past old pause before deciding.",
+    "regression": "Delay resume acknowledgement and inspect state.",
+    "confidence": "Medium"
+  },
+  {
+    "id": "CODEX-24",
+    "title": "Smoke test checks obsolete source wrapper",
+    "severity": "P3",
+    "classification": "Test coverage gap",
+    "affected": "scripts/real_inference_smoke.py",
+    "references": [
+      "scripts/real_inference_smoke.py:299-305",
+      "backend/airag/retrieval/service.py:895-899"
+    ],
+    "expected": "Check actual source markup and fact.",
+    "observed": "Requires SOURCE 1 and UNTRUSTED while RC9 builds numbered XML-like tags. Stage failed despite correct answer.",
+    "impact": "Misleading integration signal.",
+    "evidence": "real.5b",
+    "reproduction": "See the loopback smoke procedure in TEST_RESULTS.md",
+    "correction": "Parse recorded message structure and check exact excerpt.",
+    "regression": "Positive captured fixture and missing-context control.",
+    "confidence": "High for observed conditions"
+  },
+  {
+    "id": "CODEX-25",
+    "title": "Cancellation left a created sandbox container",
+    "severity": "P2",
+    "classification": "Suspected defect",
+    "affected": "backend/airag/sandbox/backends.py",
+    "references": [
+      "backend/airag/sandbox/backends.py:110-115",
+      "backend/airag/sandbox/backends.py:213-227",
+      "tests/integration/test_audit_rc2_sandbox.py:98-116"
+    ],
+    "expected": "Cancellation leaves no owned container.",
+    "observed": "Later global assertion found a Created container mounted from the earlier cancellation test directory. No running process observed.",
+    "impact": "Resource residue and order-sensitive tests.",
+    "evidence": "suite.orphan",
+    "reproduction": "Repeat the orphan case in TEST_RESULTS.md",
+    "correction": "Reconcile by execution label even if creation was interrupted.",
+    "regression": "Gate creation response and cancel on either side.",
+    "confidence": "Medium"
+  },
+  {
+    "id": "CODEX-26",
+    "title": "Provider walk reads a transient role",
+    "severity": "P3",
+    "classification": "Test coverage gap",
+    "affected": "tests/e2e/provider_walk.cjs",
+    "references": [
+      "tests/e2e/provider_walk.cjs:394-403",
+      "frontend/static/js/chat.js:615-642"
+    ],
+    "expected": "Verify routing after settled render.",
+    "observed": "Both walks read Assistant. Both persisted the answer to Who gets this under box / small-chat.",
+    "impact": "False alarm about where a message went.",
+    "evidence": "suite.provider",
+    "reproduction": "Repeat the provider case in TEST_RESULTS.md",
+    "correction": "Wait for final rendered identity and compare persisted provider.",
+    "regression": "Delay PATCH and final render independently.",
+    "confidence": "Medium"
+  }
+]

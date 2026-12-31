@@ -12,12 +12,11 @@ import json
 import logging
 import os
 import secrets
-import sqlite3
 import subprocess
 import sys
 import tempfile
 import threading
-from contextlib import asynccontextmanager, closing
+from contextlib import asynccontextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -28,7 +27,6 @@ from airag.api.app import create_app
 from airag.config import Settings
 from airag.core.context import build_context
 from airag.core.files import FileStore
-from airag.db.migrate import migrate
 from airag.ops import backup, datadir, upgrade
 
 RC8 = "a2778e1c2ae1a0524bec107c8b2054464c0174dd"
@@ -264,7 +262,7 @@ async def delete():
 asyncio.run(delete())
 """
     env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(ROOT / "backend"), str(Path(__file__).parent.resolve())])}
-    child = subprocess.run([sys.executable, "-c", script, str(path), fid], input=pw, text=True, env=env, timeout=60)
+    child = subprocess.run([sys.executable, "-c", script, str(path), fid], input=pw, text=True, env=env, timeout=60)  # noqa: ASYNC221 - serial fixture step outside the concurrent phase
     assert child.returncode == 71
     async with application(path, pw) as (ctx, c):
         retry = await c.delete("/api/files/" + fid)

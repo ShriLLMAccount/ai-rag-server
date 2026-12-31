@@ -21,22 +21,32 @@ from pathlib import Path
 from unittest.mock import patch
 
 import httpx
-
-from airag.agent.states import S, transition
-from airag.core.context import build_context
-from airag.research.service import ResearchError
 from recovery import (
-    RC8, ROOT, SAMPLE, api, application, conversation, digest, hits, index, project, settings, upload,
+    RC8,
+    ROOT,
+    SAMPLE,
+    api,
+    application,
+    conversation,
+    digest,
+    hits,
+    index,
+    project,
+    settings,
+    upload,
 )
 
 from airag import __version__
+from airag.agent.states import S, transition
 from airag.config import Settings
 from airag.core.connections import Connections
+from airag.core.context import build_context
 from airag.db import Database
 from airag.db.migrate import migrate
 from airag.ops import backup, datadir, upgrade
 from airag.providers.base import ProviderConfig, ProviderError
 from airag.providers.costs import CostLedger, Price
+from airag.research.service import ResearchError
 
 CHILD = """
 import asyncio, io, logging, os, secrets, sys
@@ -154,8 +164,8 @@ upgrade.bring_up_to_date(st)
 async def migration(path):
     old = path.parent / "release8"
     old.mkdir()
-    source = subprocess.check_output(["git", "archive", RC8, "backend"], cwd=ROOT)
-    subprocess.run(["tar", "-xf", "-", "-C", old], input=source, check=True)
+    source = subprocess.check_output(["git", "archive", RC8, "backend"], cwd=ROOT)  # noqa: ASYNC221 - serial fixture step outside the concurrent phase
+    subprocess.run(["tar", "-xf", "-", "-C", old], input=source, check=True)  # noqa: ASYNC221 - serial fixture step outside the concurrent phase
     process(CREATE8, path, expected=0, source=old)
     assert verify_db(path) == 9
     st = settings(path)
@@ -181,7 +191,7 @@ async def migration(path):
     process(KILL_UPGRADE, second)
     saved = Path(datadir.read_state(second)["before_upgrade"]["path"])
     assert backup.verify_backup(saved)["ok"]
-    saved.write_bytes(saved.read_bytes()[:128])
+    saved.write_bytes(saved.read_bytes()[:128])  # noqa: ASYNC240 - serial fixture step outside the concurrent phase
     assert rejected(backup.verify_backup, saved)
     retry = upgrade.bring_up_to_date(settings(second))
     try:
@@ -299,8 +309,8 @@ async def roundtrip(path):
         (repo / "link").symlink_to("readme.txt")
         (repo / "readme.txt").chmod(0o700)
         # Synthetic repository, files and object database wholly inside this test.
-        subprocess.run(["git", "init", "--template=", "--quiet", "--initial-branch=sample"], cwd=repo, check=True)
-        subprocess.run(["git", "add", "--", "readme.txt"], cwd=repo, check=True)
+        subprocess.run(["git", "init", "--template=", "--quiet", "--initial-branch=sample"], cwd=repo, check=True)  # noqa: ASYNC221 - serial fixture step outside the concurrent phase
+        subprocess.run(["git", "add", "--", "readme.txt"], cwd=repo, check=True)  # noqa: ASYNC221 - serial fixture step outside the concurrent phase
         (st.patch_backups_dir / "fixture").write_text("Previous content")
         assert (await index(c, pid))["indexed"] == 2
         cid, _, messages = await conversation(c, pid)
@@ -312,8 +322,8 @@ async def roundtrip(path):
         files = tree(path)
         result = backup.run_backup(st)
         archive = Path(result["path"])
-        assert archive.stat().st_mode & 0o777 == 0o600
-        assert digest(archive.read_bytes()) == result["sha256"]
+        assert archive.stat().st_mode & 0o777 == 0o600  # noqa: ASYNC240 - serial fixture step outside the concurrent phase
+        assert digest(archive.read_bytes()) == result["sha256"]  # noqa: ASYNC240 - serial fixture step outside the concurrent phase
         assert result["verified"] and not result["problem_count"] and result["point_in_time"]
         info = backup.verify_backup(archive)
         for table, values in before.items():
@@ -339,7 +349,7 @@ async def roundtrip(path):
         new_repo = target / "workspaces" / pid
         assert (new_repo / "empty").is_dir() and os.readlink(new_repo / "link") == "readme.txt"
         assert (new_repo / "readme.txt").stat().st_mode & 0o700 == 0o700
-        assert subprocess.check_output(["git", "show", ":readme.txt"], cwd=new_repo) == b"Synthetic repository note."
+        assert subprocess.check_output(["git", "show", ":readme.txt"], cwd=new_repo) == b"Synthetic repository note."  # noqa: ASYNC221 - serial fixture step outside the concurrent phase
         with closing(sqlite3.connect(target / "airag.db")) as db:
             for table in ("sessions", "worker_enrollments", "workers"):
                 assert db.execute(f"SELECT count(*) FROM {table}").fetchone() == (0,)  # noqa: S608
@@ -396,7 +406,7 @@ async def damage(path):
         target = path.parent / "unpacked"
         for suffix in ("truncated", "corrupt"):
             bad = path.parent / (suffix + ".tar.gz")
-            contents = bytearray(archive.read_bytes())
+            contents = bytearray(archive.read_bytes())  # noqa: ASYNC240 - serial fixture step outside the concurrent phase
             if suffix == "truncated":
                 contents = contents[:len(contents) // 2]
             else:

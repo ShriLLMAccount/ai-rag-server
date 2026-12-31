@@ -1,0 +1,58 @@
+{
+  "browser": "153.0.8010.12",
+  "errors": [],
+  "sizes": [
+    {
+      "width": 1280,
+      "theme": "light",
+      "over": 0,
+      "unlabelledButtons": 2
+    },
+    {
+      "width": 390,
+      "theme": "light",
+      "over": 0,
+      "unlabelledButtons": 2
+    },
+    {
+      "width": 320,
+      "theme": "light",
+      "over": 0,
+      "unlabelledButtons": 2
+    },
+    {
+      "width": 1280,
+      "theme": "dark",
+      "over": 0,
+      "unlabelledButtons": 2
+    },
+    {
+      "width": 390,
+      "theme": "dark",
+      "over": 0,
+      "unlabelledButtons": 2
+    },
+    {
+      "width": 320,
+      "theme": "dark",
+      "over": 0,
+      "unlabelledButtons": 2
+    }
+  ],
+  "tabToPassword": true,
+  "focusInDialog": true,
+  "dialogSemantics": 1,
+  "bytes": 208000,
+  "indexed": true,
+  "beforeRefresh": [
+    1,
+    0
+  ],
+  "afterRefresh": [
+    1,
+    1
+  ],
+  "sourceContainsFact": true,
+  "secondTabRowsAtLogout": 1,
+  "secondTabRowsAfterReload": 0
+}

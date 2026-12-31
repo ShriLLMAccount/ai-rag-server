@@ -1,0 +1,76 @@
+{
+  "counters": {
+    "after": [
+      0,
+      0
+    ],
+    "before": [
+      1,
+      1
+    ],
+    "invariant": false,
+    "provider_and_research_limits": [
+      1,
+      1
+    ]
+  },
+  "crashes": {
+    "aside_value": 3,
+    "committed_value": 1,
+    "journal_replays": 1,
+    "restored_value": 1,
+    "terminations": 3,
+    "tidied": 2,
+    "uncommitted_value_discarded": 2,
+    "visible_after_backup_kill": 0
+  },
+  "damage": {
+    "concurrent_backup_refused": true,
+    "corrupt_and_truncated_refused": 2,
+    "partial_installations": 0,
+    "simulated_low_space_refusals": 2,
+    "snapshot_attempts": 2,
+    "uploads_after_retry": 2,
+    "workspace_after_retry": "after"
+  },
+  "roundtrip": {
+    "active_restore_refused": true,
+    "archive_mode": "0600",
+    "empty_directory_link_mode_git_index_preserved": true,
+    "equal_before_start": {
+      "agent_approvals": 1,
+      "agent_runs": 2,
+      "chunks": 2,
+      "conversations": 1,
+      "documents": 2,
+      "embeddings": 2,
+      "evaluation_items": 1,
+      "evaluations": 1,
+      "files": 1,
+      "index_state": 1,
+      "messages": 2,
+      "projects": 1,
+      "providers": 2,
+      "users": 1
+    },
+    "files_matched": 7,
+    "pragmas": {
+      "busy_timeout": 10000,
+      "foreign_keys": 1,
+      "journal_mode": "wal",
+      "synchronous": 2
+    },
+    "restores": 2,
+    "schema": 18,
+    "sessions_workers_enrollments_after": [
+      0,
+      0,
+      0
+    ],
+    "startups_per_restore": 2,
+    "states_after_start": [
+      "AWAITING_PLAN_APPROVAL",
+      "PAUSED"
+    ]
+  }
+}

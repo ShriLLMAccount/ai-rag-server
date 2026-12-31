@@ -20,3 +20,18 @@ Rules fixed before the held-out run
 - Rank the top five chunks. For each answerable question divide distinct required sources found at ranks 1, 3 and 5 by required source count, then average across questions. Also count all-sources-found and first-hit reciprocal rank at depth five. Missing gives zero. Preserve ranks even for duplicates. Treat the two identical pier texts as one source for credit.
 - The simulated provider copies only the first numbered passage in its prompt with one marker. Compare this baseline with RC9 strict output, including pre-checks and any application-added quotations. A refusal means no passage for the baseline, or the abstained outcome for strict.
 - Require case-insensitive presence of every expected substring in the answer and supporting, matching cited evidence from all required sources. A proper nonempty subset with matching evidence is partial. Separately count false refusals, correct refusals and unresolved or off-target responses. A locator resolves if the number maps to a stored passage. Evidence credit requires relevant expected content, a stricter question-specific test than merely quoting faithfully. Inspect claim support separately. These are extractive metrics. They cannot establish that a natural-language explanation is correct or a realistic model would produce it.
+
+## Held-out results
+
+|Ranker|Recall@1|Recall@3|Recall@5|MRR@5|All sources at 1 / 3 / 5|
+|---|---:|---:|---:|---:|---|
+|Keyword|23/28|13/14|13/14|13/14|10 / 13 / 13 of 14|
+|Default hash hybrid|23/28|13/14|13/14|13/14|10 / 13 / 13 of 14|
+|Real vector|25/28|14/14|14/14|14/14|11 / 14 / 14 of 14|
+|Real hybrid|25/28|14/14|14/14|14/14|11 / 14 / 14 of 14|
+
+The mist-signal paraphrase h04 separates lexical and semantic search. This small, one-chunk-per-document split cannot establish general recall. Compare [lexical](rag_lexical.json) and [semantic](rag_semantic.json) with [development](rag_dev.json). Deterministic lexical runs matched with reversed mode order and seeds 11/999.
+
+Under strict checking with the copy-first script, each of the four rows gave 9/14 complete, 3/14 partial, 1 miss and 1 false refusal. Correct refusals out of four unsupported questions were 3, 2, 2, 2 respectively. The others are failures to abstain, not necessarily explicit false confirmations. Markers resolved 30/30, 32/32, 33/33, 32/32 with expected answer evidence in 25, 25, 24, 25 respectively. A resolved marker need not support an answer. See per-question records for raw vs screened output. The independent verifier challenge accepted 4/6 unsupported assertions and withheld 1/3 supported examples, reproducing the relation and amount limitations of RC9 known limitations §16. No frequency estimate for real models follows.
+
+[Probes](rag_probes.json) also show a changed revision stops incompatible search, but changing same-dimensional weights under unchanged identity reverses the hit. Pin revision or file digest, prefixes and dimensions, force rebuild and verify a sentinel query. Equal scores changed order on reinsertion. Overlap preserved lines 9–10 while a hard split lost a boundary term. Follow-up used history, removed an old marker and preserved the stored excerpt after source deletion. Treat chat as a separate retained copy. See CODEX-11–17.
