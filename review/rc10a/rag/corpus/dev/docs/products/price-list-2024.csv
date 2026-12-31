@@ -1,0 +1,10 @@
+sku,product,size_g,member_price_gbp,public_price_gbp,available_from,note
+HGL-340,Heatherglow,340,7.80,10.50,2024-10-05,limited to 2 jars per customer
+HGD-454,Heathergold,454,5.90,7.95,2024-01-02,all year
+CLV-454,Meadow Clover,454,5.20,6.95,2024-07-15,while stock lasts
+CMB-200,Cut comb piece,200,6.40,8.75,2024-08-20,keep cool and do not stack
+MED-750,Dry mead bottle,750,11.00,14.50,2024-03-01,sale to adults only
+MED-375,Dry mead half bottle,375,6.50,8.50,2024-03-01,sale to adults only
+WAX-100,Beeswax block,100,2.60,3.80,2024-01-02,not for food use
+CDL-SET,Candle set of four,180,7.00,9.90,2024-11-01,winter market only
+JAR-000,Returned empty jar,0,-0.20,-0.20,2024-01-02,refund per clean jar with lid

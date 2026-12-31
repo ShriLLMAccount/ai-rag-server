@@ -1,0 +1,39 @@
+{
+  "app_name": "hivetally",
+  "version": "1.4.2",
+  "web_port": 7070,
+  "language": "en",
+  "time_zone": "local",
+  "database": {
+    "file": "data/hivetally.sqlite",
+    "busy_timeout_ms": 2500,
+    "journal_mode": "wal"
+  },
+  "bookings": {
+    "weekly_limit_hours": 4,
+    "slot_minutes": 30,
+    "open_from": "07:00",
+    "open_until": "21:00",
+    "cancel_before_hours": 6
+  },
+  "treatments": {
+    "record_within_hours": 48,
+    "allowed_products": ["thymol strip", "oxalic drip"],
+    "warn_above_celsius": 30
+  },
+  "harvest": {
+    "unit": "kg",
+    "decimal_places": 1,
+    "moisture_limit_percent": {
+      "HGL": 20.5,
+      "HGD": 18.0,
+      "CLV": 18.5
+    }
+  },
+  "backup": {
+    "time": "02:15",
+    "keep_days": 30,
+    "folder": "backup"
+  },
+  "log_level": "info"
+}

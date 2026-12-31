@@ -1,0 +1,23 @@
+{
+  "title": "Berth depths, Kharrow Isles Ferry Trust",
+  "survey_date": "2025-03-27",
+  "surveyor": "Runa Dellforth",
+  "reference": "metres below chart datum (lowest tide)",
+  "note": "Add the height of tide to get the actual depth. Values from the 2021 survey are kept for comparison only and must not be used for planning.",
+  "berths": [
+    {"port": "Dunmarra", "berth": "1", "depth_m": 4.8, "depth_2021_m": 5.0, "seabed": "rock"},
+    {"port": "Dunmarra", "berth": "2", "depth_m": 4.4, "depth_2021_m": 4.5, "seabed": "rock"},
+    {"port": "Kharrow", "berth": "1", "depth_m": 4.1, "depth_2021_m": 4.3, "seabed": "sand"},
+    {"port": "Kharrow", "berth": "2", "depth_m": 2.7, "depth_2021_m": 3.0, "seabed": "sand"},
+    {"port": "Kharrow", "berth": "3", "depth_m": 4.6, "depth_2021_m": 4.6, "seabed": "gravel"},
+    {"port": "Brunnay", "berth": "1", "depth_m": 3.5, "depth_2021_m": 3.9, "seabed": "mud"},
+    {"port": "Brunnay", "berth": "2", "depth_m": 4.0, "depth_2021_m": 4.2, "seabed": "mud"},
+    {"port": "Little Brunnay", "berth": "jetty", "depth_m": 3.8, "depth_2021_m": 3.8, "seabed": "sand"}
+  ],
+  "dredging": {
+    "next_planned": "2026-05",
+    "port": "Brunnay",
+    "berth": "1",
+    "target_depth_m": 4.2
+  }
+}

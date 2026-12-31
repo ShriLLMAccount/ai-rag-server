@@ -1,0 +1,46 @@
+{
+  "app": "tidegate",
+  "config_format": 3,
+  "server": {
+    "host": "127.0.0.1",
+    "port": 8417,
+    "request_timeout_s": 12
+  },
+  "planner": {
+    "under_keel_clearance_m": 0.6,
+    "turnaround_minutes": 20,
+    "max_sailings_per_day": 40,
+    "allow_freight_on_passenger_berth": false
+  },
+  "tide_service": {
+    "url": "http://tides.internal/api/v2/heights",
+    "cache_ttl_s": 900,
+    "retry": {
+      "max_attempts": 4,
+      "base_delay_s": 0.5,
+      "factor": 2,
+      "max_delay_s": 8
+    }
+  },
+  "departure_board": {
+    "poll_interval_s": 20,
+    "stale_after_s": 90,
+    "rows": 6
+  },
+  "plans": {
+    "folder": "plans",
+    "keep_days": 400,
+    "file_mode": "0640"
+  },
+  "logging": {
+    "level": "info",
+    "file": "logs/tidegate.log",
+    "rotate_at_mb": 25,
+    "keep_files": 7
+  },
+  "vessels": [
+    {"code": "SWR", "name": "MV Saltwren", "draught_m": 2.9, "freight": false},
+    {"code": "SWG", "name": "MV Saltwing", "draught_m": 3.1, "freight": false},
+    {"code": "TOL", "name": "MV Tollander", "draught_m": 3.6, "freight": true}
+  ]
+}

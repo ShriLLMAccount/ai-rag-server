@@ -1,0 +1,12 @@
+fare_code,route,category,single_eur,return_eur,valid_from,valid_to,remark
+DK-AD,Dunmarra-Kharrow,adult,12.40,22.30,2025-01-01,2025-12-31,
+DK-CH,Dunmarra-Kharrow,child 5 to 15,6.20,11.20,2025-01-01,2025-12-31,
+DK-SR,Dunmarra-Kharrow,senior 65 and over,9.30,16.70,2025-01-01,2025-12-31,age limit lowered
+DK-CAR,Dunmarra-Kharrow,car up to 5 m with driver,36.50,65.50,2025-01-01,2025-12-31,
+DB-AD,Dunmarra-Brunnay,adult,14.80,26.60,2025-01-01,2025-12-31,
+DB-CH,Dunmarra-Brunnay,child 5 to 15,7.40,13.30,2025-01-01,2025-12-31,
+DB-SR,Dunmarra-Brunnay,senior 65 and over,11.10,20.00,2025-01-01,2025-12-31,age limit lowered
+DB-CAR,Dunmarra-Brunnay,car up to 5 m with driver,41.50,74.50,2025-01-01,2025-12-31,
+DL-AD,Dunmarra-Little Brunnay,adult,16.30,29.30,2025-01-01,2025-12-31,no cars
+DK-MON,Dunmarra-Kharrow,monthly pass adult,167.00,,2025-01-01,2025-12-31,not transferable
+DB-MON,Dunmarra-Brunnay,monthly pass adult,201.00,,2025-01-01,2025-12-31,not transferable

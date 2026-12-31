@@ -1,0 +1,16 @@
+dev docs 20 questions 40 {'exact': 2, 'paraphrase': 2, 'multi_document': 2, 'multi_step': 2, 'similar_names': 2, 'duplicate': 2, 'conflict': 2, 'outdated': 2, 'numeric': 3, 'money': 3, 'datetime': 2, 'units': 2, 'negation': 2, 'ambiguous': 2, 'unanswerable': 5, 'code': 2, 'multilingual': 3}
+  documents without a question: ['members/membership-rules-2022.md']
+heldout docs 48 questions 138 {'exact': 7, 'paraphrase': 8, 'multi_document': 7, 'multi_step': 7, 'similar_names': 7, 'duplicate': 7, 'conflict': 7, 'outdated': 7, 'numeric': 8, 'money': 7, 'datetime': 7, 'units': 7, 'negation': 7, 'ambiguous': 7, 'unanswerable': 21, 'code': 8, 'multilingual': 9}
+  documents without a question: ['fares/fares-2024.csv', 'handbook/refund-policy-2023.md', 'ops/storm-procedure-v2.md']
+capitalised words in both splits that never occur in lower case and are not listed as common: []
+INFO quotes that the 60 % rule also finds in another 120-word window of the same document: 5
+   dev-017 sites/apiary-lower-thrane.md; dev-029 sites/apiary-lower-thrane.md; ho-exact-07 fleet/lifeboat-inspection.csv; ho-mstep-02 ports/berth-depths.json; ho-mstep-02 tidegate/config.json
+WARN dev-001: short quote '**Treasurer:** Farid Okonsel'
+WARN dev-005: short quote '"HGL": 20.5'
+WARN dev-017: short quote '| Hive stands | 52 |'
+WARN dev-019: short quote '| July | 9 mites |'
+WARN dev-024: short quote '"time": "02:15"'
+WARN ho-mdoc-01: short quote '| **Total** | **€214,700** |'
+WARN ho-mdoc-01: short quote '| **Total** | **€241,300** |'
+WARN ho-mstep-02: short quote '"under_keel_clearance_m": 0.6'
+errors 0 warnings 8

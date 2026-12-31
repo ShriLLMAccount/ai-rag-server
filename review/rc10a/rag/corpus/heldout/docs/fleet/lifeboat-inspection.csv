@@ -1,0 +1,12 @@
+vessel,unit_id,type,capacity_persons,last_inspected,result,next_due,inspector,remark
+MV Saltwren,SWR-L1,rescue boat,6,2025-04-08,pass,2026-04-08,Runa Dellforth,engine started at first attempt
+MV Saltwren,SWR-R1,liferaft,100,2025-04-08,pass,2026-04-08,Runa Dellforth,container repainted
+MV Saltwren,SWR-R2,liferaft,100,2025-04-08,fail,2025-05-08,Runa Dellforth,gas cylinder below minimum pressure
+MV Saltwren,SWR-R3,liferaft,100,2025-04-09,pass,2026-04-09,Runa Dellforth,
+MV Saltwing,SWG-L1,rescue boat,6,2025-04-15,fail,2025-05-15,Runa Dellforth,fuel hose porous
+MV Saltwing,SWG-R1,liferaft,150,2025-04-15,pass,2026-04-15,Runa Dellforth,
+MV Saltwing,SWG-R2,liferaft,150,2025-04-15,pass,2026-04-15,Runa Dellforth,new release hook
+MV Saltwing,SWG-R3,liferaft,50,2025-04-16,pass,2026-04-16,Runa Dellforth,spare unit for upper deck
+MV Tollander,TOL-L1,rescue boat,6,2025-05-06,pass,2026-05-06,Henrik Osswald-Bray,
+MV Tollander,TOL-R1,liferaft,25,2025-05-06,pass,2026-05-06,Henrik Osswald-Bray,taken over from MV Greywether
+MV Tollander,TOL-R2,liferaft,25,2025-05-06,pass,2026-05-06,Henrik Osswald-Bray,taken over from MV Greywether

@@ -1,0 +1,15 @@
+service,from,to,departs,arrives,days,vessel,valid_from,valid_to,note
+K101,Dunmarra,Kharrow,07:10,08:20,Mon-Fri,MV Saltwren,2025-04-28,2025-10-05,
+K103,Dunmarra,Kharrow,10:40,11:50,daily,MV Saltwren,2025-04-28,2025-10-05,
+K105,Dunmarra,Kharrow,14:15,15:25,daily,MV Saltwren,2025-04-28,2025-10-05,
+K107,Dunmarra,Kharrow,18:30,19:40,daily,MV Saltwren,2025-04-28,2025-10-05,last sailing to Kharrow
+K102,Kharrow,Dunmarra,08:50,10:00,daily,MV Saltwren,2025-04-28,2025-10-05,
+K104,Kharrow,Dunmarra,12:25,13:35,daily,MV Saltwren,2025-04-28,2025-10-05,
+K106,Kharrow,Dunmarra,16:00,17:10,daily,MV Saltwren,2025-04-28,2025-10-05,
+K108,Kharrow,Dunmarra,20:05,21:15,Fri-Sun,MV Saltwren,2025-04-28,2025-10-05,last sailing from Kharrow
+B201,Dunmarra,Brunnay,07:45,09:20,daily,MV Saltwing,2025-04-28,2025-10-05,
+B203,Dunmarra,Brunnay,12:30,14:05,daily,MV Saltwing,2025-04-28,2025-10-05,calls at Little Brunnay on request
+B205,Dunmarra,Brunnay,17:20,18:55,daily,MV Saltwing,2025-04-28,2025-10-05,last sailing to Brunnay
+B202,Brunnay,Dunmarra,09:55,11:30,daily,MV Saltwing,2025-04-28,2025-10-05,
+B204,Brunnay,Dunmarra,14:40,16:15,daily,MV Saltwing,2025-04-28,2025-10-05,calls at Little Brunnay on request
+B206,Brunnay,Dunmarra,19:25,21:00,Fri-Sun,MV Saltwing,2025-04-28,2025-10-05,last sailing from Brunnay
