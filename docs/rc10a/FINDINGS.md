@@ -6,10 +6,10 @@ Written by `review/rc10a/tools/render_findings.py` from `findings.json`; change 
 |---|---|---|---|
 | P0 | blocks an isolated trial, or an immediate risk of losing much data | 0 | 0 |
 | P1 | must be resolved before real or private data | 3 | 3 |
-| P2 | important | 16 | 12 |
-| P3 | minor | 39 | 33 |
-| P4 | optional | 23 | 8 |
-| all | | 81 | 56 |
+| P2 | important | 21 | 17 |
+| P3 | minor | 43 | 37 |
+| P4 | optional | 24 | 8 |
+| all | | 91 | 65 |
 
 | Id | Severity | Kind | Finding |
 |---|---|---|---|
@@ -17,6 +17,7 @@ Written by `review/rc10a/tools/render_findings.py` from `findings.json`; change 
 | [CLAUDE-035](#claude-035) | P1 | confirmed defect | Text of a deleted document can be read back from the full-text index and from every later backup |
 | [CLAUDE-052](#claude-052) | P1 | confirmed defect | Edited, renamed or deleted workspace files stay in search and answers until somebody updates the index; nothing says so |
 | [CLAUDE-002](#claude-002) | P2 | confirmed defect | Strict mode confirms a statement about a thing that no source mentions when the question is worded a little differently |
+| [CLAUDE-003](#claude-003) | P2 | confirmed defect | Buttons that create something are not guarded: a double click runs a command twice, keeps a specification twice, starts a review twice, opens the code assistant twice |
 | [CLAUDE-015](#claude-015) | P2 | confirmed defect | Passwords and keys in JSON (quoted key names) and other common forms are not blacked out; they reach the index and the model |
 | [CLAUDE-017](#claude-017) | P2 | confirmed defect | git push ignores the data class: a local_only project can be pushed without a word |
 | [CLAUDE-025](#claude-025) | P2 | unverified assumption | The only live evidence is for local llama.cpp and Ollama: no cloud provider, no notebook service, no GPU or TPU and no second computer was ever tried |
@@ -32,8 +33,11 @@ Written by `review/rc10a/tools/render_findings.py` from `findings.json`; change 
 | [CLAUDE-058](#claude-058) | P2 | confirmed defect | HTML: cells of a table row, definition lists and options run together without a separator |
 | [CLAUDE-068](#claude-068) | P2 | confirmed defect | A review becomes 'completed' although a required reviewer failed, after a restart or a second round of the same stage |
 | [CLAUDE-069](#claude-069) | P2 | confirmed defect | One long write transaction stops the whole server: writes on the event loop wait up to 10 s for the database |
+| [CLAUDE-082](#claude-082) | P2 | confirmed defect | Saving an older provider or project form gives back a permission that was withdrawn in another tab |
+| [CLAUDE-083](#claude-083) | P2 | confirmed defect | A failing server at sign-in or at page load is shown as wrong credentials or as signed out |
+| [CLAUDE-084](#claude-084) | P2 | confirmed defect | After signing out and in again in one tab, every other tab is refused with 'CSRF token missing or invalid' until it is loaded again |
+| [CLAUDE-085](#claude-085) | P2 | confirmed defect | A conversation open in two tabs: the question goes to another provider than the page shows |
 | [CLAUDE-001](#claude-001) | P3 | confirmed defect | An error page of a proxy (403, 413, 429, 500) is shown to the user as raw HTML |
-| [CLAUDE-003](#claude-003) | P3 | confirmed defect | "Ask" pressed twice while the server is slow stores two sessions |
 | [CLAUDE-004](#claude-004) | P3 | confirmed defect | Right answers that list one or two names are withheld in strict mode |
 | [CLAUDE-007](#claude-007) | P3 | confirmed defect | check-config accepts numbers and names with which the application fails, or silently finds nothing |
 | [CLAUDE-008](#claude-008) | P3 | confirmed defect | Settings that are accepted and do nothing; log_prompts even announces that prompts will be logged |
@@ -71,6 +75,11 @@ Written by `review/rc10a/tools/render_findings.py` from `findings.json`; change 
 | [CLAUDE-074](#claude-074) | P3 | confirmed defect | A review stays 'running' for ever, and cannot be stopped or continued, if the database could not be written when its step ended |
 | [CLAUDE-077](#claude-077) | P3 | confirmed defect | undo-restore puts data of a newer schema back without a warning; after a rollback the older version then restarts for ever |
 | [CLAUDE-078](#claude-078) | P3 | confirmed defect | A backup that is restored or imported under another file name is not listed, not counted as a backup and never pruned |
+| [CLAUDE-086](#claude-086) | P3 | confirmed defect | When a session ends by itself, what was typed stays in the tab for the next person who signs in |
+| [CLAUDE-087](#claude-087) | P3 | confirmed defect | ARIA errors found by axe on the code and chat pages |
+| [CLAUDE-088](#claude-088) | P3 | confirmed defect | Text typed into some dialogs is lost when saving fails |
+| [CLAUDE-089](#claude-089) | P3 | confirmed defect | A message to a conversation that was deleted elsewhere waits for ever |
+| [CLAUDE-090](#claude-090) | P3 | confirmed defect | Only the newest 500 conversations are listed, without a word about the rest |
 | [CLAUDE-005](#claude-005) | P4 | confirmed defect | A bad request that quotes the words blocked_api_access is reported as a spending limit |
 | [CLAUDE-009](#claude-009) | P4 | confirmed defect | The switch of the sandbox has two names, and each is ignored without a word in one kind of installation |
 | [CLAUDE-012](#claude-012) | P4 | documentation discrepancy | Living documents contradict the code or each other in 17 of 94 checked claims |
@@ -94,6 +103,7 @@ Written by `review/rc10a/tools/render_findings.py` from `findings.json`; change 
 | [CLAUDE-079](#claude-079) | P4 | documentation discrepancy | The guide 'Without Docker' does not name the package python3-venv, without which its third command fails on Debian |
 | [CLAUDE-080](#claude-080) | P4 | documentation discrepancy | Decrypting a backup as documented leaves a copy that other users of the machine can read |
 | [CLAUDE-081](#claude-081) | P4 | documentation discrepancy | The upgrade guide that the README links does not mention RC8 or RC9 |
+| [CLAUDE-091](#claude-091) | P4 | test coverage gap | One test of the suite fails on Python 3.14, because the standard library reads with larger buffers |
 
 ## CLAUDE-006
 
@@ -158,6 +168,22 @@ Files: `backend/airag/grounding/verify.py:117`, `backend/airag/grounding/verify.
 * **Reproduction:** PYTHONPATH=backend python review/rc10a/repro/delta/names_and_provider.py
 * **Recommended correction:** Do not extend the pattern for questions once more. Treat a noun that comes only from the question and is the subject of the claim as unsupported by default, with a short list of allowed cases, and measure the additional refusals on the development set.
 * **Recommended test:** The six wordings, and the pairs of right answers that must stay supported.
+
+## CLAUDE-003
+
+**Buttons that create something are not guarded: a double click runs a command twice, keeps a specification twice, starts a review twice, opens the code assistant twice**
+
+P2, confirmed defect, confidence high, component: browser interface
+
+Files: `frontend/static/js/code.js:573`, `frontend/static/js/code.js:592`, `frontend/static/js/code.js:667`, `frontend/static/js/code.js:779`, `frontend/static/js/reviews.js:123`, `frontend/static/js/chat.js:113`, `frontend/static/js/specs.js:74`, `frontend/static/js/agent.js:848`
+
+* **Expected:** While a change is on its way the control that sent it cannot send it again, or the server recognises the repetition (as the agent form does with its key).
+* **Observed:** Run a command: 2 executions, the command's side effect happened twice; pressing Enter twice does the same. This and New conversation also happened with no added delay at all. Keep this specification: 2 made (700 ms delay). Project memory Add: 2 requests; 2 entries in two runs, 1 in another. Start a review: a double click on 'Check and start' opens two dialogs with the same content; a double click on 'Start review' then starts 2 reviews, a single click starts 1. Commit: one commit is made, but the page also shows the git error of the second request (index.lock exists, or 'git --literal-pathspecs failed'), so a success looks like a failure. Approve plan: one decision, second answer 'this was already decided (approved)'. Ask in the code editor: The guard that RC9 added stands after the list of sessions was loaded. While POST /api/conversations is slow, a second press sends a second one: 2 requests, 2 stored sessions. With a slow list there is 1.
+* **Impact:** A command that is not repeatable runs twice; a review with paid models is paid twice; empty duplicates.
+* **Evidence:** dup_scan.cjs: 227 double clicks with every request held and dropped; 14 of 42 distinct changing requests were sent twice (that counts requests, not effects). dup_effects.cjs: requests go through, objects counted through the API; three runs with 700 ms, one with 0 ms. Ask in the code editor: Counted in a real browser with a delayed answer.
+* **Reproduction:** python run.py dup_effects.cjs Ask in the code editor: Open a file in Code, delay POST /api/conversations by 3 s in the developer tools, press Ask twice, count the sessions.
+* **Recommended correction:** One helper for buttons that change something: busy until the answer; a request key for runs, reviews and executions.
+* **Recommended test:** Double click on every changing button with a delayed server; count the objects.
 
 ## CLAUDE-015
 
@@ -399,6 +425,70 @@ Files: `backend/airag/db/database.py:130-165`, `backend/airag/core/chat.py:604`,
 * **Recommended correction:** Delete large projects in small transactions (by document), and move the writes of async code to a thread (or use a short busy timeout with a retry off the loop).
 * **Recommended test:** Hold the write lock in a thread, send a question, and assert that /healthz answers within 1 s.
 
+## CLAUDE-082
+
+**Saving an older provider or project form gives back a permission that was withdrawn in another tab**
+
+P2, confirmed defect, confidence high, component: browser interface / settings
+
+Files: `frontend/static/js/providers.js:376`, `frontend/static/js/providers.js:367`, `frontend/static/js/routing.js:124`, `backend/airag/api/routes_providers.py:95`
+
+* **Expected:** A form that was opened before somebody else changed the same entry is refused, or the difference is shown, as it is for files (expected_sha256).
+* **Observed:** Tab B takes 'private' away from a provider and switches it off; tab A, whose form is older, only changes the name and saves: approved_classifications is again [public, private], enabled is true, and the page says 'Saved'. No dialog has to be open beforehand: a provider page that was merely loaded earlier is enough, and an approval of private data for a cloud provider, 'may cost' instead of 'free only' and the switch 'enabled' came back without the question 'May such data leave this computer?', because that question compares with the old copy in the page (providers.js:367). Same for a project whose settings dialog was open: B sets local_only, A renames it, the class is public again.
+* **Impact:** The control that decides what may leave the computer, or cost money, is silently undone. Needs an administrator with two tabs or devices and an older page, so it is rated P2; the direction (towards less protection, without a word) would justify P1 if the instance has more than one administrator. That a private text was then really sent was not tried; the approval was read through the API.
+* **Evidence:** review/rc10a/repro/ui/tabs.cjs (two real tabs) and review/rc10a/repro/ui/stale.cjs (cloud provider at an invented address, change made through the API in the meantime). After the rename: approved [public, private], rule may_cost, enabled true. Both run again after the restart with the same result. The lead reviewer read routes_providers.py:95-118 and agrees: the whole record is written, with no version to compare.
+* **Reproduction:** python review/rc10a/repro/ui/run.py review/rc10a/repro/ui/tabs.cjs; python review/rc10a/repro/ui/run.py review/rc10a/repro/ui/stale.cjs
+* **Recommended correction:** Send a version with the form (or only changed fields) and refuse with 409; show the difference.
+* **Recommended test:** Two sessions edit one provider and one project; the later save of an older form must not restore an approval.
+
+## CLAUDE-083
+
+**A failing server at sign-in or at page load is shown as wrong credentials or as signed out**
+
+P2, confirmed defect, confidence high, component: browser interface / sign-in
+
+Files: `frontend/static/js/app.js:23`, `frontend/static/js/app.js:59`
+
+* **Expected:** 'No connection' or 'the server does not answer', and a new attempt when it is back.
+* **Observed:** No connection, HTTP 500 and a proxy's 503 at sign-in all say 'Sign-in failed.'. A page loaded with a valid session while /api/auth/me answers 503 shows the sign-in form and still does 6.5 s after the server is back.
+* **Impact:** The owner of a headless laptop, whose server is restarting, doubts the password, although it is right.
+* **Evidence:** review/rc10a/repro/ui/sessions.cjs
+* **Reproduction:** python review/rc10a/repro/ui/run.py review/rc10a/repro/ui/sessions.cjs
+* **Recommended correction:** Treat only 401 as signed out; otherwise failed() with retry.
+* **Recommended test:** Start the page while the server is down, bring it up, expect the page.
+
+## CLAUDE-084
+
+**After signing out and in again in one tab, every other tab is refused with 'CSRF token missing or invalid' until it is loaded again**
+
+P2, confirmed defect, confidence high, component: browser interface / session
+
+Files: `frontend/static/js/api.js:2`, `frontend/static/js/app.js:23`, `backend/airag/api/deps.py:55`
+
+* **Expected:** The tab fetches the token of the present session once and repeats the request, or tells the person to load the page again.
+* **Observed:** Sending and every other change fail in the first tab with that text, also at the second try. The typed message stays in the field.
+* **Impact:** An ordinary situation with two tabs ends in a technical message that names no way out. No data is lost.
+* **Evidence:** review/rc10a/repro/ui/sessions.cjs
+* **Reproduction:** python review/rc10a/repro/ui/run.py review/rc10a/repro/ui/sessions.cjs
+* **Recommended correction:** On 403 for the token: read /api/auth/me once, retry once.
+* **Recommended test:** Two tabs, sign out and in in one, send in the other.
+
+## CLAUDE-085
+
+**A conversation open in two tabs: the question goes to another provider than the page shows**
+
+P2, confirmed defect, confidence high, component: browser interface / chat
+
+Files: `frontend/static/js/chat.js:567`
+
+* **Expected:** The provider and class shown beside the field are the ones that are used, or the page says that they changed.
+* **Observed:** Tab B changed the provider to 'slow'. Tab A still showed 'llm', sent, and 'slow' answered. New messages of the other tab are not shown either until something is sent.
+* **Impact:** The page misinforms about where a text goes. The server's own check of classes still holds.
+* **Evidence:** review/rc10a/repro/ui/tabs.cjs
+* **Reproduction:** python review/rc10a/repro/ui/run.py review/rc10a/repro/ui/tabs.cjs
+* **Recommended correction:** Send the provider and class the page shows; refuse if they differ.
+* **Recommended test:** Two tabs, change in one, send in the other.
+
 ## CLAUDE-001
 
 **An error page of a proxy (403, 413, 429, 500) is shown to the user as raw HTML**
@@ -414,22 +504,6 @@ Files: `frontend/static/js/api.js:7`, `frontend/static/js/api.js:33-37`
 * **Reproduction:** node review/rc10a/repro/delta/proxy_errors.mjs
 * **Recommended correction:** In refusal(): use a text that is not AIRAG's own only if the content type is text/plain and it is short; otherwise the status. Add a sentence of its own for 413.
 * **Recommended test:** The script as a unit test, for 403, 413, 429, 500 and 502 with an HTML body.
-
-## CLAUDE-003
-
-**"Ask" pressed twice while the server is slow stores two sessions**
-
-P3, confirmed defect, confidence high, component: frontend/code
-
-Files: `frontend/static/js/code.js:573`, `frontend/static/js/code.js:592`
-
-* **Expected:** One press more does not start a second session.
-* **Observed:** The guard that RC9 added stands after the list of sessions was loaded. While POST /api/conversations is slow, a second press sends a second one: 2 requests, 2 stored sessions. With a slow list there is 1.
-* **Impact:** An empty extra session in the list. No loss of data.
-* **Evidence:** Counted in a real browser with a delayed answer.
-* **Reproduction:** Open a file in Code, delay POST /api/conversations by 3 s in the developer tools, press Ask twice, count the sessions.
-* **Recommended correction:** Hold one promise for the assistant tab and hand it to the second call; or switch the button off until the tab is ready.
-* **Recommended test:** A browser test with a delayed POST that expects one request.
 
 ## CLAUDE-004
 
@@ -1023,6 +1097,86 @@ Files: `backend/airag/ops/backup.py:62`, `backend/airag/ops/backup.py:64`, `back
 * **Recommended correction:** Name an import after created_at_utc of its manifest, or list foreign names as kind 'imported'. Use a real archive name in both documents.
 * **Recommended test:** import under a foreign name, then list, preflight and prune know the file.
 
+## CLAUDE-086
+
+**When a session ends by itself, what was typed stays in the tab for the next person who signs in**
+
+P3, confirmed defect, confidence high, component: browser interface / session
+
+Files: `frontend/static/js/app.js:226`, `frontend/static/js/app.js:237`
+
+* **Expected:** As after 'Sign out': drafts and unsaved file text of another user are removed when somebody else signs in.
+* **Observed:** Drafts are removed only by the Sign out button. After an expired session another user signed in to the same tab and sessionStorage still had draft:c_a with the text of the first.
+* **Impact:** Only on a shared browser, and the text is readable through developer tools, not on the page as far as was seen.
+* **Evidence:** review/rc10a/repro/ui/sessions.cjs
+* **Reproduction:** python review/rc10a/repro/ui/run.py review/rc10a/repro/ui/sessions.cjs
+* **Recommended correction:** Compare the user at sign-in with the owner of the drafts.
+* **Recommended test:** Expire the session, sign in as another user, look at sessionStorage.
+
+## CLAUDE-087
+
+**ARIA errors found by axe on the code and chat pages**
+
+P3, confirmed defect, confidence high, component: accessibility
+
+Files: `frontend/static/js/code.js:119`, `frontend/static/js/code.js:397`, `frontend/static/js/chat.js:751`, `frontend/static/js/admin.js:21`, `frontend/static/js/agent.js:863`, `frontend/static/js/reviews.js:25`
+
+* **Expected:** No violation of a WCAG A/AA rule.
+* **Observed:** Separators without aria-valuenow (critical), close buttons inside a tablist (critical), list with children that are no items (serious), tables that scroll sideways and cannot be reached with the keyboard at 390 px (serious); skipped heading levels and empty table headers (best practice). Not from axe: the chosen sub-page of Agent, Reviews and Admin is marked by colour only, without aria-current (12 of 20 pages looked at); the main navigation does have it.
+* **Impact:** Screen readers announce these parts incompletely; at phone width a keyboard user cannot scroll some admin tables.
+* **Evidence:** review/rc10a/repro/ui/axe.cjs, axe-core 4.14.1 over 139 views, both themes, 1440 and 390 px, views affected: heading-order 70, empty-table-header 18, aria-required-attr 12, list 10, scrollable-region-focusable 8, aria-required-children 4; no colour-contrast and no label violation. review/rc10a/repro/ui/misc.cjs for aria-current.
+* **Reproduction:** AXE=.../axe.min.js python review/rc10a/repro/ui/run.py review/rc10a/repro/ui/axe.cjs
+* **Recommended correction:** Set the values, take the close button out of the tablist, keep group titles out of the list, tabindex=0 for table-wrap.
+* **Recommended test:** axe in the browser tests.
+
+## CLAUDE-088
+
+**Text typed into some dialogs is lost when saving fails**
+
+P3, confirmed defect, confidence high, component: browser interface / dialogs
+
+Files: `frontend/static/js/reviews.js:257`, `frontend/static/js/chat.js:488`, `frontend/static/js/agent.js:840`, `frontend/static/js/app.js:186`, `frontend/static/js/ui.js:106`
+
+* **Expected:** The dialog stays open with the text until the server has taken it, as the dialogs for providers, projects and workflows do.
+* **Observed:** Handoff record and conversation settings (system instructions): the dialog closes at the first press, the request fails, the page says 'No connection to AIRAG.' and the text is gone. The dialogs for a memory correction, the password and new names are built the same way (read, not run).
+* **Impact:** A long handoff text or system instruction has to be written again after one failed request.
+* **Evidence:** review/rc10a/repro/ui/recover.cjs: 2 of 3 dialogs tried lose the text; 'New workflow', which passes its save function to modal() as run, keeps it.
+* **Reproduction:** python review/rc10a/repro/ui/run.py review/rc10a/repro/ui/recover.cjs
+* **Recommended correction:** Pass the save as `run` of the button, as providers.js and routing.js do. This also stops the second press.
+* **Recommended test:** Let the save of every dialog fail once; the text must still be there.
+
+## CLAUDE-089
+
+**A message to a conversation that was deleted elsewhere waits for ever**
+
+P3, confirmed defect, confidence high, component: browser interface / chat
+
+Files: `frontend/static/js/chat.js:685`, `frontend/static/js/chat.js:567`
+
+* **Expected:** The page says that the conversation does not exist any more and puts the text back into the field.
+* **Observed:** The field is emptied; a short notice 'conversation not found' disappears; the page goes on showing the question and 'Waiting for the model…' with the mark 'streaming' (still so 12 s after the refusal). reopen() returns after a final error without drawing anything.
+* **Impact:** The page claims that an answer is on its way that nobody writes. The text can still be copied from the page.
+* **Evidence:** review/rc10a/repro/ui/gone.cjs; picture shots/deleted-elsewhere-waits-for-ever.png
+* **Reproduction:** python review/rc10a/repro/ui/run.py review/rc10a/repro/ui/gone.cjs
+* **Recommended correction:** In reopen(): on a final error remove the pending answer, say why, and restore the text.
+* **Recommended test:** Delete the open conversation through the API, send, expect no 'Waiting'.
+
+## CLAUDE-090
+
+**Only the newest 500 conversations are listed, without a word about the rest**
+
+P3, confirmed defect, confidence high, component: browser interface / chat
+
+Files: `backend/airag/core/conversations.py:55`, `frontend/static/js/chat.js:745`
+
+* **Expected:** The list says that there are more, or has pages, as the document list has.
+* **Observed:** With 1503 conversations 500 are shown and nothing says that 1003 are missing. They are found with the search. 'No project' is filtered in the page from those 500 (read), so older ones without a project can be missing there although fewer than 500 of them exist.
+* **Impact:** Older conversations look deleted. Reached only after long use.
+* **Evidence:** review/rc10a/repro/ui/lists.cjs
+* **Reproduction:** AIRAG_MANY=1500 python review/rc10a/repro/ui/run.py review/rc10a/repro/ui/lists.cjs
+* **Recommended correction:** Return the total or pages; filter 'No project' on the server.
+* **Recommended test:** 501 conversations: the page must say so.
+
 ## CLAUDE-005
 
 **A bad request that quotes the words blocked_api_access is reported as a spending limit**
@@ -1390,3 +1544,19 @@ Files: `docs/rc7/UPGRADE_AND_ROLLBACK.md:53`, `README.md:113`
 * **Reproduction:** grep -nE 'RC8|RC9' docs/rc7/UPGRADE_AND_ROLLBACK.md
 * **Recommended correction:** Add the rows for RC7 and RC8 and move the warning into this page.
 * **Recommended test:** none
+
+## CLAUDE-091
+
+**One test of the suite fails on Python 3.14, because the standard library reads with larger buffers**
+
+P4, test coverage gap, confidence high, component: tests / backup
+
+Files: `tests/integration/test_rc7_long_run.py:114`, `pyproject.toml:11`
+
+* **Expected:** requires-python is '>=3.11' without an upper end, so the suite passes on 3.14, or the supported versions are named.
+* **Observed:** test_small_files_are_read_with_small_buffers fails: 1,004,738 bytes for 'backup', the limit is 700,000. It passes on 3.11, 3.12 and 3.13.
+* **Impact:** None for the application. io.DEFAULT_BUFFER_SIZE is 131,072 since 3.14 (8,192 before), and the archive reader takes such buffers once for an archive, not for every file. The owner of a 3.14 installation sees a red test.
+* **Evidence:** The same test in four virtual environments. A separate measurement of the standard library with archives of 1 and 20,000 entries: peak 0.16 and 0.33 MB on 3.12 and 3.13, 0.44 and 0.70 MB on 3.14.
+* **Reproduction:** python3.14 -m pytest tests/integration/test_rc7_long_run.py -k small_buffers
+* **Recommended correction:** Measure the reading of one file more against the reading of one, not a fixed total; run the suite on the newest supported Python in CI.
+* **Recommended test:** The same test on 3.14.

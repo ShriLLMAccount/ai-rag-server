@@ -1,0 +1,1515 @@
+[
+ {
+  "area": "architecture",
+  "component": "Configuration",
+  "purpose": "Defaults, TOML file, environment, stored choices",
+  "invariants": [
+   "environment wins over file",
+   "unknown names are refused or reported",
+   "the stricter connection mode applies"
+  ],
+  "files_reviewed": [
+   "backend/airag/config.py",
+   ".env.example",
+   "configuration/airag.toml.example",
+   "compose.yaml",
+   "airagctl"
+  ],
+  "review_method": "read completely; script over all 107 settings; 20 combinations of values started",
+  "tests_executed": "review/rc10a/repro/arch/config_values_not_checked.py, settings_without_effect.py, settings_vs_docs.py; test_templates_and_examples",
+  "evidence": "NOTES, findings 2, 3, 4, 6",
+  "findings": [
+   "CLAUDE-007",
+   "CLAUDE-008",
+   "CLAUDE-009",
+   "CLAUDE-011"
+  ],
+  "limitations": "19 of 107 settings tried with wrong values",
+  "remaining_uncertainty": "other settings without a range are likely to behave the same way"
+ },
+ {
+  "area": "architecture",
+  "component": "Provider registry and costs",
+  "purpose": "Providers, routing, record of every request",
+  "invariants": [
+   "no request without a record",
+   "approval checked at the time of use",
+   "the providers file is the truth for its entries (violated)"
+  ],
+  "files_reviewed": [
+   "backend/airag/providers/registry.py",
+   "backend/airag/providers/costs.py",
+   "backend/airag/providers/base.py",
+   "backend/airag/api/routes_providers.py",
+   "frontend/static/js/providers.js"
+  ],
+  "review_method": "read; reproduction through the HTTP interface",
+  "tests_executed": "test_rc9_costs, test_rc9_connections, test_rc9_routing (passed)",
+  "evidence": "review/rc10a/repro/arch/stale_config_provider.py",
+  "findings": [
+   "CLAUDE-006"
+  ],
+  "limitations": "adapters read only where a claim needed it; no real service",
+  "remaining_uncertainty": "provider_usage against provider_requests under load"
+ },
+ {
+  "area": "architecture",
+  "component": "Module structure",
+  "purpose": "Dependencies between packages",
+  "invariants": [
+   "no circle at load time"
+  ],
+  "files_reviewed": [
+   "all 155 modules (by program)"
+  ],
+  "review_method": "syntax tree, radon, vulture, jscpd, formatters",
+  "tests_executed": "none",
+  "evidence": "review/rc10a/repro/arch/import_graph.py, NOTES Measurements",
+  "findings": [
+   "CLAUDE-013",
+   "CLAUDE-014"
+  ],
+  "limitations": "heuristics",
+  "remaining_uncertainty": "names used only dynamically"
+ },
+ {
+  "area": "architecture",
+  "component": "HTTP interface and page",
+  "purpose": "204 routes, 33 modules without a build step",
+  "invariants": [
+   "every address of the page exists",
+   "every route with an identifier is in the authorization matrix"
+  ],
+  "files_reviewed": [
+   "backend/airag/api/*.py",
+   "frontend/static/js/*.js"
+  ],
+  "review_method": "comparison by program; routes_chat, routes_providers read",
+  "tests_executed": "test_authorization_matrix (passed)",
+  "evidence": "review/rc10a/repro/arch/endpoints_vs_ui.py",
+  "findings": [
+   "CLAUDE-014"
+  ],
+  "limitations": "browser not used",
+  "remaining_uncertainty": "addresses built from data at run time"
+ },
+ {
+  "area": "architecture",
+  "component": "Conversations",
+  "purpose": "Question, sources, answer, versions",
+  "invariants": [
+   "question and answer row in one transaction",
+   "class = strictest of everything in the prompt, computed again after the search",
+   "an interrupted answer is marked at the start"
+  ],
+  "files_reviewed": [
+   "backend/airag/core/chat.py",
+   "backend/airag/core/generation.py",
+   "backend/airag/api/routes_chat.py"
+  ],
+  "review_method": "read completely (chat.py from line 400)",
+  "tests_executed": "test_rc9_conversations (passed)",
+  "evidence": "DIAGRAMS 3",
+  "findings": [],
+  "limitations": "quality of answers not examined",
+  "remaining_uncertainty": "none known"
+ },
+ {
+  "area": "architecture",
+  "component": "Retrieval",
+  "purpose": "Read, divide, search",
+  "invariants": [
+   "hidden or credential files are not indexed",
+   "documents and passages change together"
+  ],
+  "files_reviewed": [
+   "backend/airag/retrieval/service.py",
+   "backend/airag/retrieval/parsers.py"
+  ],
+  "review_method": "structure and writes read; walk reproduced",
+  "tests_executed": "test_rc9_documents, test_rc9_reranking (passed)",
+  "evidence": "review/rc10a/repro/arch/folders_left_out.py",
+  "findings": [
+   "CLAUDE-010"
+  ],
+  "limitations": "search.py and office.py not read completely",
+  "remaining_uncertainty": "files beyond 50,000"
+ },
+ {
+  "area": "architecture",
+  "component": "Coding agent",
+  "purpose": "State machine from task to patch",
+  "invariants": [
+   "one change of state wins",
+   "approval belongs to a hash",
+   "only the final approval writes into the project"
+  ],
+  "files_reviewed": [
+   "backend/airag/agent/states.py",
+   "backend/airag/agent/service.py",
+   "backend/airag/agent/workcopy.py"
+  ],
+  "review_method": "states completely, service: decisions about patch and result; engine, briefing, evidence by measurement only",
+  "tests_executed": "test_agent_api, test_agent_recovery, test_agent_faults (passed)",
+  "evidence": "DIAGRAMS 5",
+  "findings": [
+   "CLAUDE-013"
+  ],
+  "limitations": "engine.py and author.py not read line by line",
+  "remaining_uncertainty": "behaviour with real models"
+ },
+ {
+  "area": "architecture",
+  "component": "Patches and workspace",
+  "purpose": "Change files with a way back",
+  "invariants": [
+   "all files or none",
+   "a file changed meanwhile is never overwritten"
+  ],
+  "files_reviewed": [
+   "backend/airag/workspace/patches.py"
+  ],
+  "review_method": "apply, recover, rollback read",
+  "tests_executed": "test_patches, test_rc9_workspace (passed)",
+  "evidence": "DIAGRAMS workflows",
+  "findings": [
+   "CLAUDE-010"
+  ],
+  "limitations": "safefs and archives not read",
+  "remaining_uncertainty": "power cut during apply"
+ },
+ {
+  "area": "architecture",
+  "component": "Sandbox boundary",
+  "purpose": "Commands in containers through a broker",
+  "invariants": [
+   "off by default",
+   "limits cut to the configured ceilings"
+  ],
+  "files_reviewed": [
+   "backend/airag/sandbox/spec.py",
+   "backend/airag/sandbox/service.py",
+   "compose.yaml"
+  ],
+  "review_method": "read; compose config evaluated without starting anything",
+  "tests_executed": "none with containers",
+  "evidence": "review/rc10a/repro/arch/settings_without_effect.py",
+  "findings": [
+   "CLAUDE-008",
+   "CLAUDE-009"
+  ],
+  "limitations": "isolation is the subject of another reviewer",
+  "remaining_uncertainty": "–"
+ },
+ {
+  "area": "architecture",
+  "component": "Backup, restore, upgrade",
+  "purpose": "Way back and way forward",
+  "invariants": [
+   "the old database is untouched until the copy is checked",
+   "restored work waits for a person",
+   "budgets do not start again after a restore"
+  ],
+  "files_reviewed": [
+   "backend/airag/ops/backup.py",
+   "backend/airag/ops/upgrade.py",
+   "backend/airag/ops/restored.py"
+  ],
+  "review_method": "main functions read, not executed",
+  "tests_executed": "none",
+  "evidence": "DIAGRAMS 6",
+  "findings": [],
+  "limitations": "read only",
+  "remaining_uncertainty": "everything that only running shows"
+ },
+ {
+  "area": "architecture",
+  "component": "Documents",
+  "purpose": "README, status, guides, reports",
+  "invariants": [
+   "no broken link",
+   "numbers agree with their source"
+  ],
+  "files_reviewed": [
+   "README.md",
+   "CHANGELOG.md",
+   "docs/*.md",
+   "docs/rc9/*",
+   "docs/rc7/DEPLOYMENT_GUIDE.md"
+  ],
+  "review_method": "94 claims compared; links by program",
+  "tests_executed": "review/rc10a/repro/arch/doc_links_and_paths.py",
+  "evidence": "CLAIMS.md",
+  "findings": [
+   "CLAUDE-011",
+   "CLAUDE-012"
+  ],
+  "limitations": "audit and rc3 to rc8 not claim by claim",
+  "remaining_uncertainty": "8 claims not verifiable without GitHub or other runs"
+ },
+ {
+  "area": "defensive security",
+  "component": "Authorization of all routes",
+  "purpose": "Only the owner of an object, or an administrator for administration, gets an answer",
+  "invariants": [
+   "no route without session except 5",
+   "foreign ids answer 404",
+   "administrator cannot read content of others by API"
+  ],
+  "files_reviewed": [
+   "backend/airag/api/deps.py",
+   "backend/airag/api/app.py",
+   "backend/airag/api/routes_*.py",
+   "tests/security/test_authorization_matrix.py"
+  ],
+  "review_method": "read; every route enumerated from the application and called in each role",
+  "tests_executed": [
+   "review/rc10a/repro/sec/authorization_matrix.py",
+   "tests/security (135 of 136 passed; the other needs a .git directory)"
+  ],
+  "evidence": "authz.json: 213 method/path pairs, 0 deviations",
+  "findings": [
+   "CLAUDE-018"
+  ],
+  "limitations": "Of 199 positive controls 5 answered 404 because the fixture had no such object, 1 answered 503",
+  "remaining_uncertainty": "Ids inside request bodies were tried only where the fixtures had them"
+ },
+ {
+  "area": "defensive security",
+  "component": "Sessions and browser protection",
+  "purpose": "Sign-in, CSRF, origin, host, headers, throttling",
+  "invariants": [
+   "token hashed in the database",
+   "password change ends all sessions",
+   "foreign Origin and Host refused"
+  ],
+  "files_reviewed": [
+   "backend/airag/auth/*.py",
+   "backend/airag/api/middleware.py",
+   "backend/airag/api/routes_auth.py"
+  ],
+  "review_method": "read and tested over the API",
+  "tests_executed": [
+   "review/rc10a/repro/sec/sessions_and_browser.py"
+  ],
+  "evidence": "46 PASS",
+  "findings": [
+   "CLAUDE-021",
+   "CLAUDE-022",
+   "CLAUDE-023",
+   "CLAUDE-024"
+  ],
+  "limitations": "No real reverse proxy or TLS",
+  "remaining_uncertainty": "Behaviour behind Tailscale serve or cloudflared"
+ },
+ {
+  "area": "defensive security",
+  "component": "Credentials and redaction",
+  "purpose": "Keys do not leak; secrets in documents are hidden",
+  "invariants": [
+   "keys only by reference to a variable",
+   "no key in database, backup, log, answers, diagnostics"
+  ],
+  "files_reviewed": [
+   "backend/airag/core/redaction.py",
+   "backend/airag/core/logging.py",
+   "backend/airag/providers/registry.py",
+   "backend/airag/ops/checks.py"
+  ],
+  "review_method": "synthetic keys followed through all outputs; table of formats",
+  "tests_executed": [
+   "review/rc10a/repro/sec/secrets_flow.py",
+   "review/rc10a/repro/sec/redaction_corpus.py",
+   "review/rc10a/repro/sec/logging_and_shared_token.py"
+  ],
+  "evidence": "5 credentials absent everywhere in the default configuration; 25 of 45 formats of secrets in documents missed",
+  "findings": [
+   "CLAUDE-008",
+   "CLAUDE-015",
+   "CLAUDE-016",
+   "CLAUDE-020",
+   "CLAUDE-021"
+  ],
+  "limitations": "Formats and lines are chosen, not a sample",
+  "remaining_uncertainty": "How often it happens in real projects"
+ },
+ {
+  "area": "defensive security",
+  "component": "Data classes",
+  "purpose": "Text goes only to providers approved for its class",
+  "invariants": [
+   "local_only never leaves",
+   "a class of a passage outlives relabelling"
+  ],
+  "files_reviewed": [
+   "backend/airag/privacy/__init__.py",
+   "backend/airag/providers/registry.py",
+   "backend/airag/core/connections.py",
+   "backend/airag/gitops/service.py"
+  ],
+  "review_method": "recording server as provider; the same call with private as control",
+  "tests_executed": [
+   "review/rc10a/repro/sec/data_class_enforcement.py",
+   "review/rc10a/repro/sec/class_raised_later.py"
+  ],
+  "evidence": "11 ways out sent nothing for local_only, each with a control that did send; git push did send",
+  "findings": [
+   "CLAUDE-017"
+  ],
+  "limitations": "Recording server on loopback instead of a real provider",
+  "remaining_uncertainty": "Batch exports and evaluations with local_only data were read, not run"
+ },
+ {
+  "area": "defensive security",
+  "component": "Files and uploads",
+  "purpose": "Data is private to the user; untrusted files are harmless",
+  "invariants": [
+   "data directory 700",
+   "backups 600",
+   "active content is only downloaded",
+   "archives cannot write outside"
+  ],
+  "files_reviewed": [
+   "backend/airag/core/files.py",
+   "backend/airag/retrieval/parsers.py",
+   "backend/airag/ops/backup.py"
+  ],
+  "review_method": "run under umask 000, 022, 077; hostile archives and names",
+  "tests_executed": [
+   "review/rc10a/repro/sec/files_and_downloads.py"
+  ],
+  "evidence": "0 deviations",
+  "findings": [],
+  "limitations": "Office and PDF files made to attack a parser were not tried",
+  "remaining_uncertainty": "Unknown faults in pypdf; its process is limited but can read files of the user"
+ },
+ {
+  "area": "defensive security",
+  "component": "Sandbox and broker",
+  "purpose": "Commands run without network and without access to the machine",
+  "invariants": [
+   "no network, no capabilities, read-only system, .git read-only"
+  ],
+  "files_reviewed": [
+   "backend/airag/sandbox/*.py",
+   "sandbox/Dockerfile",
+   "compose.yaml"
+  ],
+  "review_method": "real containers looked at from outside and inside; effective compose settings",
+  "tests_executed": [
+   "review/rc10a/repro/sec/sandbox_policy.py",
+   "docker compose --profile sandbox config"
+  ],
+  "evidence": "16 PASS, 1 DEFECT",
+  "findings": [
+   "CLAUDE-019"
+  ],
+  "limitations": "x86-64 only, one Docker version",
+  "remaining_uncertainty": "Escape through the kernel; rootless Docker and gVisor not tried"
+ },
+ {
+  "area": "defensive security",
+  "component": "Approvals",
+  "purpose": "Nothing of a model is applied or run without a person",
+  "invariants": [
+   "patch proposals change nothing",
+   "commands of a model wait",
+   "push needs confirm"
+  ],
+  "files_reviewed": [
+   "backend/airag/sandbox/service.py",
+   "backend/airag/api/routes_code.py",
+   "backend/airag/agent/service.py (parts)"
+  ],
+  "review_method": "API calls",
+  "tests_executed": [
+   "review/rc10a/repro/sec/approvals.py"
+  ],
+  "evidence": "0 deviations",
+  "findings": [],
+  "limitations": "Agent approvals: read in parts only",
+  "remaining_uncertainty": "Other reviewers look at the agent"
+ },
+ {
+  "area": "defensive security",
+  "component": "Dependencies",
+  "purpose": "No known vulnerable versions",
+  "invariants": [
+   "versions and hashes pinned"
+  ],
+  "files_reviewed": [
+   "requirements.lock",
+   "deploy/build-tools.lock",
+   "docs/THIRD_PARTY_LICENSES.md",
+   "Dockerfile"
+  ],
+  "review_method": "pip-audit 2.10.1 against PyPI",
+  "tests_executed": [
+   "pip-audit"
+  ],
+  "evidence": "no known vulnerabilities in both lock files",
+  "findings": [
+   "CLAUDE-012"
+  ],
+  "limitations": "Debian packages of the image were not checked: the package server could not be reached",
+  "remaining_uncertainty": "State of git, OpenSSL and glibc in the image (Debian 12.15)"
+ },
+ {
+  "area": "providers, costs, notebooks",
+  "component": "Provider adapters",
+  "purpose": "Talk to model servers and turn every fault into a typed error",
+  "invariants": [
+   "an incomplete answer is not complete",
+   "no redirect is followed",
+   "an unknown cost is not zero"
+  ],
+  "files_reviewed": [
+   "backend/airag/providers/openai_compatible.py",
+   "backend/airag/providers/gemini.py",
+   "backend/airag/providers/ollama.py",
+   "backend/airag/providers/http_common.py",
+   "backend/airag/providers/base.py",
+   "backend/airag/providers/limits.py",
+   "backend/airag/providers/diagnostics.py"
+  ],
+  "review_method": "read in full; fault injection; comparison with public documentation",
+  "tests_executed": "review/rc10a/repro/prov/provider_faults.py; test_openai_compatible, test_provider_protocol_variants, test_rc8_provider_protocols, test_rc8_official_pages",
+  "evidence": "45 of 46 answers and 13 of 15 lists as expected",
+  "findings": [
+   "CLAUDE-028",
+   "CLAUDE-034"
+  ],
+  "limitations": "simulated transports",
+  "remaining_uncertainty": "behaviour of the real services"
+ },
+ {
+  "area": "providers, costs, notebooks",
+  "component": "Cost ledger and budgets",
+  "purpose": "Record every request that may cost money before it leaves; keep budgets",
+  "invariants": [
+   "record before request",
+   "unknown is not zero",
+   "parallel requests cannot exceed a budget together",
+   "killed requests are unknown"
+  ],
+  "files_reviewed": [
+   "backend/airag/providers/costs.py",
+   "frontend/static/js/costs.js (parts)",
+   "docs/rc9/COST_CONTROLS.md"
+  ],
+  "review_method": "read in full; parallel, clock and kill tests",
+  "tests_executed": "review/rc10a/repro/prov/budgets.py, review/rc10a/repro/prov/cost_records.py, review/rc10a/repro/prov/small_amounts.cjs; test_rc9_costs, test_rc9_review_costs",
+  "evidence": "10 of 200 parallel requests sent with a budget for 10",
+  "findings": [
+   "CLAUDE-026",
+   "CLAUDE-027",
+   "CLAUDE-029",
+   "CLAUDE-033"
+  ],
+  "limitations": "prices and usage are invented",
+  "remaining_uncertainty": "size of the error with real price lists"
+ },
+ {
+  "area": "providers, costs, notebooks",
+  "component": "Routing and fallbacks",
+  "purpose": "Choose the provider; never leave the approved ones",
+  "invariants": [
+   "only named fallbacks",
+   "no lower data class",
+   "no step from free to paid",
+   "no repeat after possible work in the cloud"
+  ],
+  "files_reviewed": [
+   "backend/airag/providers/registry.py",
+   "backend/airag/core/chat.py (routing, generation, summary)",
+   "backend/airag/privacy/__init__.py",
+   "backend/airag/orchestration/runner.py (part)",
+   "backend/airag/agent/engine.py (part)",
+   "backend/airag/evaluation/service.py (part)"
+  ],
+  "review_method": "read; matrix with an independent oracle",
+  "tests_executed": "review/rc10a/repro/prov/routing_matrix.py; test_rc9_routing, test_rc9_review_routing, test_privacy_and_routing",
+  "evidence": "576 questions, 755 requests, 0 forbidden",
+  "findings": [],
+  "limitations": "class of the conversation only; reviews and agent by reading",
+  "remaining_uncertainty": "combinations with attachments and retrieved passages"
+ },
+ {
+  "area": "providers, costs, notebooks",
+  "component": "Connection switch",
+  "purpose": "Offline modes for the whole application",
+  "invariants": [
+   "no connection and no name lookup to the outside"
+  ],
+  "files_reviewed": [
+   "backend/airag/core/connections.py",
+   "backend/airag/core/netpolicy.py",
+   "backend/airag/research/service.py",
+   "backend/airag/research/engines.py",
+   "backend/airag/gitops/service.py (outgoing part)"
+  ],
+  "review_method": "inventory of call sites; audit hook on sockets and name lookups",
+  "tests_executed": "review/rc10a/repro/prov/offline_all_operations.py, review/rc10a/repro/prov/ways_around.py; test_rc9_connections, test_rc9_research",
+  "evidence": "64 operations in two modes: 0 not allowed; control 46",
+  "findings": [
+   "CLAUDE-030",
+   "CLAUDE-031"
+  ],
+  "limitations": "processes that the application starts are seen only by their command",
+  "remaining_uncertainty": "change of a DNS answer between check and connection (documented)"
+ },
+ {
+  "area": "providers, costs, notebooks",
+  "component": "Batch jobs carried by hand",
+  "purpose": "Export, run elsewhere, import exactly once",
+  "invariants": [
+   "a result fits its job",
+   "imported at most once",
+   "an incomplete answer is no result",
+   "approval is checked again at download"
+  ],
+  "files_reviewed": [
+   "backend/airag/workers/batch.py",
+   "backend/airag/api/routes_batch.py",
+   "backend/airag/providers/batch_export.py",
+   "workers/common/airag_batch.py",
+   "docs/rc8/BATCH_WORKFLOW.md"
+  ],
+  "review_method": "read in full; round trip with faults",
+  "tests_executed": "review/rc10a/repro/prov/batch_carried.py; test_rc3_batch_jobs, test_rc8_batch, test_agent_notebook",
+  "evidence": "8 of 8 changes refused; 1 of 8 parallel imports taken",
+  "findings": [],
+  "limitations": "fake model server; digests are no signature (documented)",
+  "remaining_uncertainty": ""
+ },
+ {
+  "area": "providers, costs, notebooks",
+  "component": "Notebooks and memory estimates",
+  "purpose": "Run jobs on Kaggle, Colab or a local box",
+  "invariants": [
+   "models and program source pinned",
+   "nothing starts before the terms are confirmed",
+   "a model that does not fit is refused before the download"
+  ],
+  "files_reviewed": [
+   "scripts/build_notebooks.py",
+   "workers/common/airag_runtime.py",
+   "workers/common/airag_fit.py",
+   "docs/rc8/COLAB.md",
+   "docs/rc8/KAGGLE_GPU.md",
+   "docs/rc8/KAGGLE_TPU.md"
+  ],
+  "review_method": "read; regeneration check; manifests compared; arithmetic; comparison with public pages",
+  "tests_executed": "test_rc3_notebooks, test_rc8_review_notebooks, test_rc9_fit, test_notebook_model_verification; build_notebooks.py --check",
+  "evidence": "9 of 9 digests exist",
+  "findings": [
+   "CLAUDE-025"
+  ],
+  "limitations": "never run on the services; packages from PyPI without checksum; Kaggle's terms not readable for this review",
+  "remaining_uncertainty": "CUDA build, speed, memory, kind of TPU"
+ },
+ {
+  "area": "providers, costs, notebooks",
+  "component": "Connected workers (experimental)",
+  "purpose": "Jobs for workers that connect themselves",
+  "invariants": [
+   "a job ends with its lease",
+   "a stale lease is refused",
+   "withdrawn approval stops a waiting job"
+  ],
+  "files_reviewed": [
+   "backend/airag/workers/broker.py",
+   "backend/airag/providers/worker_pool.py",
+   "backend/airag/api/routes_worker.py",
+   "workers/common/airag_worker.py"
+  ],
+  "review_method": "read in full; lost answer simulated",
+  "tests_executed": "review/rc10a/repro/prov/worker_lost_claim.py; test_worker_protocol, test_worker_e2e, test_rc3_worker_bounds",
+  "evidence": "control 120 s; with a living worker never within 1770 s",
+  "findings": [
+   "CLAUDE-032"
+  ],
+  "limitations": "clock moved by hand",
+  "remaining_uncertainty": "behaviour over a real unreliable network"
+ },
+ {
+  "area": "database",
+  "component": "Database layer",
+  "purpose": "one SQLite file, one connection per thread",
+  "invariants": [
+   "foreign keys on",
+   "no await inside a transaction",
+   "confirmed writes flushed"
+  ],
+  "files_reviewed": [
+   "backend/airag/db/database.py"
+  ],
+  "review_method": "complete reading; syntax tree scan; execution",
+  "tests_executed": [
+   "scan_tx_await.py",
+   "startup_and_pragmas.py",
+   "concurrency_and_kill.py",
+   "interruptions.py",
+   "long_transaction.py"
+  ],
+  "evidence": "107 blocks clean; 15 SIGKILLs without error",
+  "findings": [
+   "CLAUDE-046",
+   "CLAUDE-047",
+   "CLAUDE-049",
+   "CLAUDE-069"
+  ],
+  "limitations": "no power loss",
+  "remaining_uncertainty": "behaviour on the target disk"
+ },
+ {
+  "area": "database",
+  "component": "Schema and migrations",
+  "purpose": "schema 1 to 18",
+  "invariants": [
+   "whole steps",
+   "same schema as a new database",
+   "refusal without change"
+  ],
+  "files_reviewed": [
+   "backend/airag/db/migrate.py",
+   "backend/airag/db/migrations/0001-0018",
+   "backend/airag/ops/upgrade.py"
+  ],
+  "review_method": "complete reading; execution",
+  "tests_executed": [
+   "migrations.py",
+   "schema_facts.py",
+   "tests/integration/test_rc6_migration.py"
+  ],
+  "evidence": "14 of 14 checks; 39 statements interrupted; 8 abrupt ends",
+  "findings": [
+   "CLAUDE-048"
+  ],
+  "limitations": "schema 9 rows were generated from column types; RC8 data from the repository",
+  "remaining_uncertainty": "older schemas with real data"
+ },
+ {
+  "area": "database",
+  "component": "Retrieval storage",
+  "purpose": "documents, passages, full-text index, vectors",
+  "invariants": [
+   "index matches documents",
+   "second run changes nothing",
+   "deleted means gone"
+  ],
+  "files_reviewed": [
+   "backend/airag/retrieval/service.py",
+   "backend/airag/retrieval/search.py (partly)",
+   "backend/airag/api/routes_documents.py"
+  ],
+  "review_method": "reading; execution; search through bytes",
+  "tests_executed": [
+   "lifecycle_consistency.py",
+   "deletion_search.py",
+   "fts_remains.py",
+   "interruptions.py"
+  ],
+  "evidence": "31 of 31 on SQLite 3.45.1 and 3.40.1",
+  "findings": [
+   "CLAUDE-035",
+   "CLAUDE-045"
+  ],
+  "limitations": "hash vectors only",
+  "remaining_uncertainty": "outside embedders"
+ },
+ {
+  "area": "database",
+  "component": "Uploads and attachments",
+  "purpose": "files in uploads/ and their rows",
+  "invariants": [
+   "row and file belong together",
+   "goes with its conversation"
+  ],
+  "files_reviewed": [
+   "backend/airag/core/files.py",
+   "backend/airag/api/routes_chat.py"
+  ],
+  "review_method": "reading; execution",
+  "tests_executed": [
+   "attachments_of_forks.py",
+   "lifecycle_consistency.py"
+  ],
+  "evidence": "see findings",
+  "findings": [
+   "CLAUDE-037",
+   "CLAUDE-039"
+  ],
+  "limitations": "",
+  "remaining_uncertainty": ""
+ },
+ {
+  "area": "database",
+  "component": "Conversations",
+  "purpose": "versions, fork, move, deletion, summary",
+  "invariants": [
+   "replaced_by stays in the conversation",
+   "deleting removes all"
+  ],
+  "files_reviewed": [
+   "backend/airag/core/conversations.py",
+   "backend/airag/core/chat.py (send, replace, summaries)"
+  ],
+  "review_method": "reading; execution",
+  "tests_executed": [
+   "message_deletion.py",
+   "deletion_search.py",
+   "almost_full.py",
+   "tests/integration/test_rc9_conversations.py"
+  ],
+  "evidence": "see findings",
+  "findings": [
+   "CLAUDE-040",
+   "CLAUDE-044"
+  ],
+  "limitations": "chat.py only partly read",
+  "remaining_uncertainty": "page not seen in a browser"
+ },
+ {
+  "area": "database",
+  "component": "Workspaces, patches, bin",
+  "purpose": "source files and reversible changes",
+  "invariants": [
+   "all or nothing",
+   "gone with the project"
+  ],
+  "files_reviewed": [
+   "backend/airag/workspace/service.py",
+   "backend/airag/workspace/patches.py (from line 640)",
+   "backend/airag/agent/workcopy.py (partly)"
+  ],
+  "review_method": "reading; execution on a full tmpfs",
+  "tests_executed": [
+   "almost_full.py",
+   "workspace_after_project_deletion.py",
+   "lifecycle_consistency.py"
+  ],
+  "evidence": "27 amounts of free space",
+  "findings": [
+   "CLAUDE-036",
+   "CLAUDE-038"
+  ],
+  "limitations": "safefs.py not reviewed here",
+  "remaining_uncertainty": "Git repositories"
+ },
+ {
+  "area": "database",
+  "component": "Data directory and clean-up",
+  "purpose": "locks, leftovers",
+  "invariants": [
+   "one server",
+   "what interrupted work left is removed"
+  ],
+  "files_reviewed": [
+   "backend/airag/ops/datadir.py",
+   "backend/airag/core/context.py",
+   "backend/airag/cli.py (partly)"
+  ],
+  "review_method": "reading; execution",
+  "tests_executed": [
+   "workspace_after_project_deletion.py",
+   "start_on_full_disk.py",
+   "storage_full.py"
+  ],
+  "evidence": "see findings",
+  "findings": [
+   "CLAUDE-042"
+  ],
+  "limitations": "restore journal only read",
+  "remaining_uncertainty": "network file systems"
+ },
+ {
+  "area": "database",
+  "component": "Errors when storage fails",
+  "purpose": "honest answers",
+  "invariants": [
+   "507/503 mean that nothing changed"
+  ],
+  "files_reviewed": [
+   "backend/airag/api/app.py",
+   "backend/airag/core/audit.py"
+  ],
+  "review_method": "execution on a full tmpfs; injection",
+  "tests_executed": [
+   "storage_full.py",
+   "interruptions.py",
+   "startup_and_pragmas.py"
+  ],
+  "evidence": "20 of 20 basic checks",
+  "findings": [
+   "CLAUDE-043"
+  ],
+  "limitations": "read-only only by injection",
+  "remaining_uncertainty": ""
+ },
+ {
+  "area": "database",
+  "component": "Worker jobs, reviews, tasks, users",
+  "purpose": "retention",
+  "invariants": [
+   "what the owner enters can be removed"
+  ],
+  "files_reviewed": [
+   "backend/airag/workers/broker.py (storage parts)",
+   "backend/airag/api/routes_workflows.py",
+   "backend/airag/auth/service.py"
+  ],
+  "review_method": "reading; execution",
+  "tests_executed": [
+   "worker_job_after_deletion.py",
+   "startup_and_pragmas.py"
+  ],
+  "evidence": "see findings",
+  "findings": [
+   "CLAUDE-041",
+   "CLAUDE-050"
+  ],
+  "limitations": "",
+  "remaining_uncertainty": "jobs under load"
+ },
+ {
+  "area": "concurrency",
+  "component": "Chat answers in the background",
+  "purpose": "Produce, stop, keep and recover answers",
+  "invariants": [
+   "an answer has a true end",
+   "nothing is sent twice by itself",
+   "text that arrived is kept",
+   "one edit/new answer at a time"
+  ],
+  "files_reviewed": [
+   "backend/airag/core/chat.py",
+   "backend/airag/core/generation.py",
+   "backend/airag/core/later.py",
+   "backend/airag/api/routes_chat.py"
+  ],
+  "review_method": "read, then real server process with a counting fake provider",
+  "tests_executed": "kill_chat.py, term_chat.py, overlap.py, soak.py, locked_end.py answer",
+  "evidence": "NOTES.md sections 1, 2, 5",
+  "findings": [
+   "CLAUDE-070",
+   "CLAUDE-072",
+   "CLAUDE-075"
+  ],
+  "limitations": "Fake provider; Stop during the grounding check only read (assisted ends 'complete', strict 'cancelled')",
+  "remaining_uncertainty": "Behaviour with worker pools and batch providers"
+ },
+ {
+  "area": "concurrency",
+  "component": "Cost reservations",
+  "purpose": "Keep budgets before anything is sent",
+  "invariants": [
+   "sum of reservations <= budget, also between processes",
+   "what was cut off counts as unknown",
+   "reservation covers max_tokens"
+  ],
+  "files_reviewed": [
+   "backend/airag/providers/costs.py",
+   "backend/airag/providers/registry.py",
+   "backend/airag/providers/openai_compatible.py (send paths)"
+  ],
+  "review_method": "read, then real server process with a counting fake provider and two more processes on the same database",
+  "tests_executed": "budget.py, kill_chat.py; tests/integration/test_rc9_costs.py (40 passed)",
+  "evidence": "NOTES.md section 3",
+  "findings": [],
+  "limitations": "free_only only through the existing tests",
+  "remaining_uncertainty": "Expiry of reservations of a dead command (read, not waited for)"
+ },
+ {
+  "area": "concurrency",
+  "component": "Review orchestration",
+  "purpose": "Drive reviews, recover them",
+  "invariants": [
+   "finished steps are kept",
+   "cloud requests are not repeated by themselves",
+   "a failed required reviewer pauses the review",
+   "Stop works"
+  ],
+  "files_reviewed": [
+   "backend/airag/orchestration/runner.py"
+  ],
+  "review_method": "read, then real server process with a counting fake provider",
+  "tests_executed": "kill_review.py (4 variants), review_required_lost.py, review_deleted.py, locked_end.py; test_orchestration.py (12 passed)",
+  "evidence": "NOTES.md sections 1, 4",
+  "findings": [
+   "CLAUDE-068",
+   "CLAUDE-073",
+   "CLAUDE-074"
+  ],
+  "limitations": "Mostly a one-stage plan",
+  "remaining_uncertainty": "Kill during cross review and synthesis; two resumes at once"
+ },
+ {
+  "area": "concurrency",
+  "component": "Evaluations",
+  "purpose": "Measure a model in steps that can be continued",
+  "invariants": [
+   "finished answers are kept",
+   "an uncertain request is repeated only on request",
+   "Stop works"
+  ],
+  "files_reviewed": [
+   "backend/airag/evaluation/service.py",
+   "backend/airag/evaluation/store.py"
+  ],
+  "review_method": "read, then real server process with a counting fake provider",
+  "tests_executed": "kill_evaluation.py (4 variants)",
+  "evidence": "NOTES.md section 1",
+  "findings": [
+   "CLAUDE-071"
+  ],
+  "limitations": "Data set 'basics-development' only",
+  "remaining_uncertainty": "Evaluations of the application itself and from the command line under a kill"
+ },
+ {
+  "area": "concurrency",
+  "component": "Index",
+  "purpose": "Index documents once, continue after an interruption",
+  "invariants": [
+   "no finished document is embedded again",
+   "no rows of deleted projects stay",
+   "search works meanwhile"
+  ],
+  "files_reviewed": [
+   "backend/airag/retrieval/service.py",
+   "backend/airag/retrieval/search.py (VectorCache)"
+  ],
+  "review_method": "read, then real server process with a counting fake provider",
+  "tests_executed": "kill_index.py (2 variants), overlap.py index, two_indexers.py, locked_end.py index",
+  "evidence": "NOTES.md sections 1, 2",
+  "findings": [
+   "CLAUDE-076"
+  ],
+  "limitations": "Small synthetic documents",
+  "remaining_uncertainty": "VectorCache: a load that began before invalidate() can put old vectors back until the version changes (read only; short)"
+ },
+ {
+  "area": "concurrency",
+  "component": "Event loop and database writer",
+  "purpose": "Stay responsive",
+  "invariants": [
+   "/healthz < 1 s under load"
+  ],
+  "files_reviewed": [
+   "backend/airag/db/database.py",
+   "backend/airag/aio.py",
+   "backend/airag/core/resources.py",
+   "backend/airag/core/activity.py"
+  ],
+  "review_method": "measurement of /healthz and of gaps between streamed pieces",
+  "tests_executed": "latency.py, latency_locked.py",
+  "evidence": "NOTES.md section 5",
+  "findings": [
+   "CLAUDE-069"
+  ],
+  "limitations": "Shared 4-core machine, not the target laptop",
+  "remaining_uncertainty": "Slow disks"
+ },
+ {
+  "area": "concurrency",
+  "component": "Start and stop",
+  "purpose": "Ordered start-up recovery and shutdown",
+  "invariants": [
+   "one server for each data directory",
+   "no stuck locks after kill -9"
+  ],
+  "files_reviewed": [
+   "backend/airag/core/context.py",
+   "backend/airag/cli.py",
+   "backend/airag/ops/datadir.py (locks only)"
+  ],
+  "review_method": "read, then real server process with a counting fake provider",
+  "tests_executed": "all kill_*.py, term_chat.py; test_rc7_faults.py (11 passed)",
+  "evidence": "NOTES.md sections 1, 4",
+  "findings": [
+   "CLAUDE-070"
+  ],
+  "limitations": "Not in a container",
+  "remaining_uncertainty": "docker stop"
+ },
+ {
+  "area": "concurrency",
+  "component": "Workers",
+  "purpose": "Leases of remote jobs",
+  "invariants": [
+   "a job has one holder"
+  ],
+  "files_reviewed": [
+   "backend/airag/workers/broker.py"
+  ],
+  "review_method": "read only",
+  "tests_executed": "none",
+  "evidence": "reading",
+  "findings": [],
+  "limitations": "Not executed; workers/batch.py and providers/worker_pool.py were not reviewed",
+  "remaining_uncertainty": "Kill of a worker or of the server with leased jobs"
+ },
+ {
+  "area": "backup and portability",
+  "component": "Backup, verify, export, import, retention",
+  "purpose": "Complete private archives that can be trusted",
+  "invariants": [
+   "only a verified archive gets the name of a backup",
+   "an interrupted or full-disk backup leaves no false backup",
+   "database from one moment; what changed is named",
+   "no sessions, worker tokens or provider keys",
+   "prune keeps the last good backup"
+  ],
+  "files_reviewed": [
+   "backend/airag/ops/backup.py",
+   "backend/airag/ops/datadir.py",
+   "airagctl"
+  ],
+  "review_method": "read in full; containers and command line with synthetic data",
+  "tests_executed": "review/rc10a/repro/dr/backup_faults.py (40 damaged archives, 23 kill points); full disk on tmpfs; 4 backups during writes; 5 prune cases; 4 sizes",
+  "evidence": "NOTES.md 3 and 4",
+  "findings": [
+   "CLAUDE-078"
+  ],
+  "limitations": "kills of the process, not loss of power; largest archive 500 MB",
+  "remaining_uncertainty": "slow disk, years of data"
+ },
+ {
+  "area": "backup and portability",
+  "component": "Restore, undo, disaster recovery",
+  "purpose": "The same installation on another machine, with nothing going on by itself",
+  "invariants": [
+   "old or new data after an interruption, never a mixture",
+   "sessions end, enrolments go, running work pauses",
+   "no request is repeated"
+  ],
+  "files_reviewed": [
+   "backend/airag/ops/backup.py",
+   "backend/airag/ops/datadir.py",
+   "backend/airag/ops/restored.py"
+  ],
+  "review_method": "read; two moves between container installations with other user, path, port and limits; recording model server",
+  "tests_executed": "46 kill points of restore, 21 of undo; comparison of 55 tables and 220 files",
+  "evidence": "NOTES.md 2 and 5",
+  "findings": [
+   "CLAUDE-077",
+   "CLAUDE-080"
+  ],
+  "limitations": "one real kernel, containers as machines; sandbox off",
+  "remaining_uncertainty": "physical machines, ARM64"
+ },
+ {
+  "area": "backup and portability",
+  "component": "Upgrade and rollback",
+  "purpose": "Reversible change of version",
+  "invariants": [
+   "the database in use is never migrated in place",
+   "every interruption can be continued or undone",
+   "a version that does not start is undone"
+  ],
+  "files_reviewed": [
+   "airagctl",
+   "backend/airag/ops/upgrade.py",
+   "docs/rc7/UPGRADE_AND_ROLLBACK.md"
+  ],
+  "review_method": "RC8 image and data through airagctl; RC2 to RC7 by the command line with data written by their own code",
+  "tests_executed": "upgrade, rollback, 9 valid interruptions, one image that does not start, 6 older versions",
+  "evidence": "NOTES.md 6",
+  "findings": [
+   "CLAUDE-077",
+   "CLAUDE-081"
+  ],
+  "limitations": "older versions ran with the present Python packages and a small data set; sandbox image exchange not run",
+  "remaining_uncertainty": "large databases"
+ },
+ {
+  "area": "backup and portability",
+  "component": "Installation and portability",
+  "purpose": "A first-time owner can install it on x86-64 and ARM64",
+  "invariants": [
+   "locked packages exist for both architectures",
+   "nothing of the machine is stored in the data"
+  ],
+  "files_reviewed": [
+   "compose.yaml",
+   "Dockerfile",
+   "sandbox/Dockerfile",
+   "deploy/systemd",
+   "requirements.lock",
+   ".env.example",
+   "docs/rc7/DEPLOYMENT_GUIDE.md",
+   "docs/DEPLOYMENT.md",
+   "docs/rc7/HARDWARE_COMPATIBILITY.md",
+   "docs/rc9/OWNER_TEST_CHECKLIST.md"
+  ],
+  "review_method": "followed the guide with and without Docker; resolved the lock for 4 Python versions and 2 architectures",
+  "tests_executed": "NOTES.md 1 and 7",
+  "evidence": "NOTES.md 1 and 7",
+  "findings": [
+   "CLAUDE-079"
+  ],
+  "limitations": "stock image not built (no Debian mirror); systemd units only checked by systemd-analyze",
+  "remaining_uncertainty": "Debian 13, its Docker packages, real ARM64"
+ },
+ {
+  "area": "retrieval and grounding",
+  "component": "retrieval/parsers.py, office.py",
+  "purpose": "Turn files into text",
+  "invariants": [
+   "text is kept or its loss reported",
+   "lines keep their numbers"
+  ],
+  "files_reviewed": [
+   "backend/airag/retrieval/parsers.py",
+   "backend/airag/retrieval/office.py"
+  ],
+  "review_method": "reading, generated files",
+  "tests_executed": "parsing_fidelity.py, office_fidelity.py, table_columns.py; test_rc9_documents.py 35 passed",
+  "findings": [
+   "CLAUDE-057",
+   "CLAUDE-058",
+   "CLAUDE-064"
+  ],
+  "limitations": "generated files only",
+  "remaining_uncertainty": "files of real Office programs",
+  "evidence": "see tests_executed and NOTES.md"
+ },
+ {
+  "area": "retrieval and grounding",
+  "component": "retrieval/chunking.py",
+  "purpose": "Divide text into passages",
+  "invariants": [
+   "passage equals its line range",
+   "no line lost"
+  ],
+  "files_reviewed": [
+   "backend/airag/retrieval/chunking.py"
+  ],
+  "review_method": "reading, property check",
+  "tests_executed": "fuzz_line_numbers.py: 4000 documents, 117650 passages, 0 violations",
+  "findings": [
+   "CLAUDE-065"
+  ],
+  "limitations": "random synthetic text",
+  "remaining_uncertainty": "sense of the borders for retrieval quality",
+  "evidence": "see tests_executed and NOTES.md"
+ },
+ {
+  "area": "retrieval and grounding",
+  "component": "retrieval/search.py",
+  "purpose": "Keyword, vector and combined search",
+  "invariants": [
+   "safe query",
+   "project filter",
+   "deterministic"
+  ],
+  "files_reviewed": [
+   "backend/airag/retrieval/search.py"
+  ],
+  "review_method": "reading, HTTP API",
+  "tests_executed": "keyword_queries.py, search_determinism.py; test_retrieval_units 19, test_vector_cache 3, test_retrieval_eval 6 passed",
+  "findings": [
+   "CLAUDE-060",
+   "CLAUDE-063",
+   "CLAUDE-066"
+  ],
+  "limitations": "small collections",
+  "remaining_uncertainty": "quality with a real embedding model",
+  "evidence": "see tests_executed and NOTES.md"
+ },
+ {
+  "area": "retrieval and grounding",
+  "component": "retrieval/service.py, embeddings.py",
+  "purpose": "Index and embeddings",
+  "invariants": [
+   "vectors of different models are not mixed",
+   "partial index not used silently",
+   "deleted text is gone"
+  ],
+  "files_reviewed": [
+   "backend/airag/retrieval/service.py",
+   "backend/airag/retrieval/embeddings.py",
+   "backend/airag/core/embedding.py",
+   "backend/airag/providers/openai_compatible.py"
+  ],
+  "review_method": "reading, loopback server with 11 kinds of answer",
+  "tests_executed": "scratch probes; test_rc3_embedding_consistency 17, test_rc8_embeddings 27, test_rc8_review_retrieval 26 passed",
+  "findings": [
+   "CLAUDE-052",
+   "CLAUDE-062"
+  ],
+  "limitations": "same-dimension swap not noticed (documented)",
+  "remaining_uncertainty": "concurrent runs, large collections",
+  "evidence": "see tests_executed and NOTES.md"
+ },
+ {
+  "area": "retrieval and grounding",
+  "component": "core/prompt.py, core/context.py",
+  "purpose": "Fit sources, files and history into the window",
+  "invariants": [
+   "prompt plus answer fits",
+   "what is left out is told",
+   "citation numbers without gaps"
+  ],
+  "files_reviewed": [
+   "backend/airag/core/prompt.py",
+   "backend/airag/core/chat.py"
+  ],
+  "review_method": "reading, function level and HTTP API",
+  "tests_executed": "api_findings.py part 3; 14 combinations of window and content",
+  "findings": [
+   "CLAUDE-059"
+  ],
+  "limitations": "token counts are estimates; core/context.py not reviewed in detail",
+  "remaining_uncertainty": "real tokenizers",
+  "evidence": "see tests_executed and NOTES.md"
+ },
+ {
+  "area": "retrieval and grounding",
+  "component": "grounding/*",
+  "purpose": "Check statements against sources",
+  "invariants": [
+   "false statements are not confirmed",
+   "true ones are shown"
+  ],
+  "files_reviewed": [
+   "backend/airag/grounding/answer.py",
+   "backend/airag/grounding/verify.py",
+   "backend/airag/grounding/evidence.py",
+   "backend/airag/grounding/relevance.py",
+   "backend/airag/grounding/modes.py",
+   "backend/airag/grounding/markers.py"
+  ],
+  "review_method": "377 labelled cases frozen before the run, probes, HTTP API",
+  "tests_executed": "run_grounding_cases.py, unit_case.py, table_columns.py; test_grounding*.py 733 passed 2 xfailed, test_grounding_modes 24 passed",
+  "findings": [
+   "CLAUDE-053",
+   "CLAUDE-054",
+   "CLAUDE-055",
+   "CLAUDE-056",
+   "CLAUDE-061"
+  ],
+  "limitations": "cases by one reviewer",
+  "remaining_uncertainty": "rate in real use",
+  "evidence": "see tests_executed and NOTES.md"
+ },
+ {
+  "area": "retrieval and grounding",
+  "component": "tests of this area",
+  "purpose": "Protect the behaviour",
+  "invariants": [
+   "a test exercises what it names"
+  ],
+  "files_reviewed": [
+   "tests/integration/test_rc9_review_security.py",
+   "tests/unit/test_grounding_rc5.py"
+  ],
+  "review_method": "spot check",
+  "tests_executed": "executed",
+  "findings": [
+   "CLAUDE-067"
+  ],
+  "limitations": "no systematic review of the tests",
+  "remaining_uncertainty": "-",
+  "evidence": "see tests_executed and NOTES.md"
+ },
+ {
+  "area": "browser",
+  "component": "Sign-in, session, routing",
+  "purpose": "Lets the user in and shows the page of the address",
+  "invariants": [
+   "Only 401 means signed out",
+   "Texts of one user are not left to another",
+   "The address survives a new sign-in"
+  ],
+  "files_reviewed": [
+   "frontend/static/js/app.js",
+   "frontend/static/js/api.js",
+   "frontend/static/js/start.js",
+   "frontend/static/js/focus.js",
+   "frontend/static/js/theme.js",
+   "frontend/static/index.html"
+  ],
+  "review_method": "read; run in the browser",
+  "tests_executed": "sessions.cjs, failures.cjs, misc.cjs",
+  "evidence": "Server away, 500 and 503 at sign-in and page load; expired session; sign-out in a second tab; back and forward",
+  "findings": [
+   "CLAUDE-083",
+   "CLAUDE-084",
+   "CLAUDE-086"
+  ],
+  "limitations": "Chromium only; scripted or simulated providers",
+  "remaining_uncertainty": "More than two tabs, long sessions"
+ },
+ {
+  "area": "browser",
+  "component": "Conversations",
+  "purpose": "Ask, read, stop, repeat, find again",
+  "invariants": [
+   "Nothing typed is lost",
+   "What the page shows is what the server has",
+   "The provider shown is the provider asked"
+  ],
+  "files_reviewed": [
+   "frontend/static/js/chat.js",
+   "frontend/static/js/markdown.js"
+  ],
+  "review_method": "read; run in the browser",
+  "tests_executed": "tabs.cjs, failures.cjs, slow.cjs, gone.cjs, lists.cjs, perf.cjs, agent_xss.cjs",
+  "evidence": "Kill and restart in the middle of an answer, stop, two tabs, 600 messages, 1503 conversations, harmless markup",
+  "findings": [
+   "CLAUDE-085",
+   "CLAUDE-088",
+   "CLAUDE-089",
+   "CLAUDE-090"
+  ],
+  "limitations": "Chromium only; scripted or simulated providers",
+  "remaining_uncertainty": "Images, notebook jobs and web research from the chat were not tried"
+ },
+ {
+  "area": "browser",
+  "component": "Documents",
+  "purpose": "Add, index and look at documents",
+  "invariants": [
+   "Counts are those of the server",
+   "Every file that is not read has a reason"
+  ],
+  "files_reviewed": [
+   "frontend/static/js/documents.js",
+   "frontend/static/js/indexing.js"
+  ],
+  "review_method": "read; run in the browser",
+  "tests_executed": "first_owner.cjs, lists.cjs",
+  "evidence": "16 files at once including empty, binary, too large, duplicate, same name; 1504 files with paging",
+  "findings": [],
+  "limitations": "Chromium only; scripted or simulated providers",
+  "remaining_uncertainty": "PDF and other formats belong to the review of the document engine"
+ },
+ {
+  "area": "browser",
+  "component": "Code workspace",
+  "purpose": "Files, editor, patches, git, commands",
+  "invariants": [
+   "A file changed elsewhere is not overwritten",
+   "One press runs a command once"
+  ],
+  "files_reviewed": [
+   "frontend/static/js/code.js",
+   "frontend/static/js/editor.js"
+  ],
+  "review_method": "read; run in the browser",
+  "tests_executed": "tabs.cjs, dup_scan.cjs, dup_effects.cjs, keyboard.cjs, editor_speed.cjs, slow.cjs",
+  "evidence": "Conflict dialog, double click with effects counted, keyboard, 200 to 20000 lines, 390 px",
+  "findings": [
+   "CLAUDE-003",
+   "CLAUDE-087"
+  ],
+  "limitations": "Chromium only; scripted or simulated providers; commands ran without the container sandbox",
+  "remaining_uncertainty": "Reverting a patch, import and export"
+ },
+ {
+  "area": "browser",
+  "component": "Coding agent pages",
+  "purpose": "Plan, decide, follow a run",
+  "invariants": [
+   "The page shows the state of the server",
+   "One decision counts once"
+  ],
+  "files_reviewed": [
+   "frontend/static/js/agent.js",
+   "frontend/static/js/specs.js"
+  ],
+  "review_method": "agent.js mostly read, specs.js in part; run in the browser",
+  "tests_executed": "agent_xss.cjs, dup_effects.cjs",
+  "evidence": "One run from task to applied change with a rejection and a reload: page and API agreed at 7 of 7 steps",
+  "findings": [
+   "CLAUDE-003"
+  ],
+  "limitations": "Chromium only; scripted or simulated providers",
+  "remaining_uncertainty": "Runs that stop at a limit, takeovers, notebook providers"
+ },
+ {
+  "area": "browser",
+  "component": "Reviews",
+  "purpose": "Several reviewers look at material",
+  "invariants": [
+   "One start makes one review"
+  ],
+  "files_reviewed": [
+   "frontend/static/js/reviews.js",
+   "frontend/static/js/review_run.js"
+  ],
+  "review_method": "read; start of a review run in the browser",
+  "tests_executed": "dup_effects.cjs, recover.cjs, shots.cjs",
+  "evidence": "Two dialogs after a double click; text lost when saving a handoff record fails",
+  "findings": [
+   "CLAUDE-003",
+   "CLAUDE-088"
+  ],
+  "limitations": "Chromium only; scripted or simulated providers",
+  "remaining_uncertainty": "Findings pages and export were only opened; review_edit.js not read"
+ },
+ {
+  "area": "browser",
+  "component": "Administration and settings",
+  "purpose": "Providers, embeddings, costs, status, audit, projects",
+  "invariants": [
+   "Protection is not lowered without a question"
+  ],
+  "files_reviewed": [
+   "frontend/static/js/admin.js",
+   "frontend/static/js/providers.js",
+   "frontend/static/js/routing.js"
+  ],
+  "review_method": "admin.js read, providers.js and routing.js in part; run in the browser",
+  "tests_executed": "tabs.cjs, stale.cjs, failures.cjs, slow.cjs",
+  "evidence": "Older form saved after a change elsewhere; every admin page with failing requests",
+  "findings": [
+   "CLAUDE-082"
+  ],
+  "limitations": "Chromium only; scripted or simulated providers",
+  "remaining_uncertainty": "Set-up of a real provider with a key; costs.js, reranking.js and models.js not read"
+ },
+ {
+  "area": "browser",
+  "component": "Accessibility and layout",
+  "purpose": "Usable by keyboard, at any width, in both themes",
+  "invariants": [
+   "Every control can be reached and seen",
+   "No page is wider than the window"
+  ],
+  "files_reviewed": [
+   "frontend/static/js/ui.js",
+   "frontend/static/js/focus.js",
+   "frontend/static/css/app.css"
+  ],
+  "review_method": "axe on 139 views; keyboard walk of 10 pages; layout of 110 views and 20 pages at 320 px",
+  "tests_executed": "axe.cjs, keyboard.cjs, layout.cjs, misc.cjs",
+  "evidence": "See the table of numbers in NOTES.md",
+  "findings": [
+   "CLAUDE-087"
+  ],
+  "limitations": "Chromium only; axe results marked incomplete not looked at",
+  "remaining_uncertainty": "Screen readers, touch, Firefox and Safari"
+ },
+ {
+  "area": "browser",
+  "component": "Safety of shown text (defensive)",
+  "purpose": "Text from models, files and people is not markup",
+  "invariants": [
+   "No element is created from text",
+   "No script from elsewhere"
+  ],
+  "files_reviewed": [
+   "frontend/static/js/markdown.js",
+   "frontend/static/js/ui.js",
+   "backend/airag/api/middleware.py"
+  ],
+  "review_method": "read in part; harmless markers in the browser",
+  "tests_executed": "agent_xss.cjs, first_owner.cjs",
+  "evidence": "9 pages without created elements; Content-Security-Policy read from the answer",
+  "findings": [],
+  "limitations": "Chromium only; scripted or simulated providers",
+  "remaining_uncertainty": "A handful of harmless markers, no search for bypasses; math.js and highlight.js not read"
+ }
+]
