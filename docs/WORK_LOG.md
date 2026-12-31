@@ -637,3 +637,23 @@ skipped ones need real models or servers. A process that really ends before or a
 not removed unasked. `DELETE /api/files/{id}` and the replacement of a document delete the file for every conversation, as before. Not run: other architectures and Python versions, a physical machine, a real power cut.
 
 **Next action:** the owner looks at the commit. Nothing was pushed and no pull request opened.
+
+### RC10D.1, second part (2026-12-31) — the first use of an attachment while its conversation is deleted (RC10D1-R1)
+
+**Objective:** only the race that the first part left open (`docs/KNOWN_ISSUES.md`, item 44).
+
+**Changes:**
+
+* `ChatService._check_again` runs in the transaction that stores a question: the conversation is there and in the same project, its attachments are there and allowed (the rules of `_load_attachments`), and nothing became stricter than what
+  the prompt was made for. Otherwise 409, and nothing is stored. The search, the prompt and the model stay outside the transaction.
+* The same check for a question that is stored although no provider may answer it.
+* The title, the time of the conversation and the count of used memory entries belong to the same transaction. When one of them failed, a question stayed there with an answer that nobody was writing.
+* `Conversations.fork` reads the original in the transaction that stores the copy. When the original was deleted between the two, the answer was an internal error.
+
+**Validation (development container, simulated provider, invented data):** 36 new tests in `tests/integration/test_rc10d1_durable_files.py`. On the code before (`1e8b116`) 23 of them fail and 13 pass; with the correction all pass, and so do the
+36 of the first part, which were not changed. With the check outside the transaction two of them fail. The whole suite, with the Docker sandbox and the browser: 3,941 passed, 0 failed, 16 skipped, 2 expected failures; compared with
+`f039762` test by test, only the new ones differ. Of the skipped ones 14 need real models or servers; two need shellcheck and passed when it was there. A process that really ends before or after the commit of a question was tried with a script, six cases. The check takes about 15 ms in a conversation with 5,000 messages that all name a file.
+
+**Limits:** `DELETE /api/files/{id}` and the replacement of a document still delete the file for every conversation. A document of the project that is deleted or gets a stricter class between the search and the storing is not looked at again.
+
+**Next action:** a draft pull request into the RC9 branch, for the owner to look at.

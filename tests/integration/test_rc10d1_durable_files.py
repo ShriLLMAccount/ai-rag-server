@@ -1,7 +1,8 @@
 """RC10D.1: a stored file stays as long as somebody needs it.
 
 CODEX-01: identical documents that arrive at the same moment (``once=true``) deleted each other. CODEX-02 / CLAUDE-037: the attachments of a
-conversation that goes on in another project were deleted with the project in which it began, and could not be used again before that.
+conversation that goes on in another project were deleted with the project in which it began, and could not be used again before that. RC10D1-R1: an
+attachment was lost if another conversation used it for the first time while its own one was deleted.
 
 EVIDENCE LEVEL: the application in this process with the simulated provider; invented texts in temporary directories. A restart is a new
 context on the same data, a restore uses the archive that the application makes.
@@ -10,12 +11,14 @@ context on the same data, a restore uses the archive that the application makes.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import os
 import threading
+import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -25,9 +28,12 @@ from fastapi.testclient import TestClient
 
 from airag.api import routes_chat
 from airag.api.app import create_app
+from airag.core import conversations
+from airag.core.chat import ChatService
 from airag.core.context import build_context
 from airag.core.files import FileStore
 from airag.ops import backup
+from airag.providers.base import ProviderConfig
 from conftest import TEST_PASSWORD, login, make_settings
 
 TEXT = b"Maplequartz. The inspection interval is 23 days.\n"
@@ -594,3 +600,298 @@ def test_defect_content_that_is_gone_is_reported_as_gone(app_ctx: Any, monkeypat
     assert "attachment unlucky.txt is no longer available" in got[-1] and "attachment deleted.txt is no longer available" in got[-1]
     assert again(client, f).status_code == 200
     assert client.post(f"/api/conversations/{f}/messages", json={"content": "x", "stream": False, "attachment_ids": [deleted]}).status_code == 404
+
+
+# --- the first use in another conversation, while the first one is deleted (RC10D1-R1) ---------------------------------------------
+def in_thread(what: Callable[[], Any], wait: float = 20) -> Any:
+    """Somebody else's request, on a connection of its own. ``wait``: how long to stay for it; it goes on by itself."""
+    pool = ThreadPoolExecutor(1)
+    f = pool.submit(what)
+    pool.shutdown(wait=False)
+    with suppress(TimeoutError):
+        f.result(timeout=wait)
+    return f
+
+
+def deletion(client: Any, ctx: Any, what: str, key: str) -> Callable[[], Any]:
+    """Deletes a project or a conversation without the event loop, which is busy with the question."""
+    user = ctx.auth.authenticate("alice", TEST_PASSWORD)
+    delete = routes_chat.delete_project if what == "project" else routes_chat.delete_conversation
+    return lambda: delete(key, SimpleNamespace(app=client.app), user)  # type: ignore[arg-type]
+
+
+def just_once(monkeypatch: Any, where: Any, name: str, event: Callable[[], Any], *, before: bool = False) -> list[str]:
+    """``event`` happens when this part of the application is reached for the first time: before it, or when it is done."""
+    real, seen = getattr(where, name), []
+
+    def happen() -> None:
+        if not seen:
+            seen.append(name)
+            event()
+
+    if inspect.iscoroutinefunction(real):
+        async def step(*args: Any, **kw: Any) -> Any:
+            if before:
+                happen()
+            out = await real(*args, **kw)
+            happen()
+            return out
+    else:
+        def step(*args: Any, **kw: Any) -> Any:  # type: ignore[misc]
+            if before:
+                happen()
+            out = real(*args, **kw)
+            happen()
+            return out
+    monkeypatch.setattr(where, name, step)
+    return seen
+
+
+def everything_fits(client: Any, ctx: Any) -> None:
+    """Every stored message names files that are there, and nothing is left that waits for an answer."""
+    named = {r[0] for r in ctx.db.query("SELECT json_extract(a.value, '$.id') FROM messages m, json_each(m.attachments_json) a")}
+    assert named <= {r[0] for r in ctx.db.query("SELECT id FROM files")}, "a message names a file that is gone"
+    assert {f"{r[0]}.bin" for r in ctx.db.query("SELECT id FROM files")} == set(on_disk(ctx))
+    assert ctx.db.scalar("SELECT COUNT(*) FROM messages WHERE status = 'streaming'") == 0
+    assert ctx.generations.active() == [] and ctx.generations._searching == []
+    assert ctx.db.query("PRAGMA foreign_key_check") == []
+
+
+def two_conversations(client: Any, what: str = "conversation") -> tuple[str, str, str]:
+    """(what is deleted, the attachment in it, another conversation with one question that has never used the attachment)"""
+    p, q = project(client), project(client, "Aspen")
+    first = ok(client.post("/api/conversations", json={"provider_id": "simulated", "project_id": p}))["id"]
+    # Without a project of its own: then a conversation of another project may use it, and can stay when this project is deleted.
+    fid = ok(client.post("/api/files", files={"file": ("leaf.txt", TEXT, "text/plain")}, data={"conversation_id": first}))["id"]
+    say(client, first, attachment_ids=[fid])
+    other = ok(client.post("/api/conversations", json={"provider_id": "simulated", "project_id": q}))["id"]
+    say(client, other, "Hello?")
+    return (p if what == "project" else first), fid, other
+
+
+def ask(client: Any, how: str, cid: str, fid: str, **kw: Any) -> Any:
+    """Each way in which a question can bring an attachment into a conversation."""
+    body = {"content": "What is the interval?", "stream": False, "attachment_ids": [fid], **kw}
+    if how == "edit":
+        return client.post(f"/api/messages/{messages(client, cid)[0]['id']}/edit", json=body)
+    return client.post(f"/api/conversations/{cid}/{'regenerate' if how == 'ask again' else 'messages'}", json=body)
+
+
+def stored(ctx: Any, cid: str) -> list[Any]:
+    return [tuple(r) for r in ctx.db.query("SELECT * FROM messages WHERE conversation_id = ? ORDER BY rowid", (cid,))]
+
+
+@pytest.mark.parametrize("what", ["conversation", "project"])
+@pytest.mark.parametrize("how", ["send", "edit", "ask again"])
+def test_defect_a_question_whose_attachment_is_deleted_first_is_refused_whole(app_ctx: Any, monkeypatch: Any, how: str, what: str) -> None:
+    client, ctx = app_ctx
+    gone, fid, other = two_conversations(client, what)
+    before, got = stored(ctx, other), heard(ctx, monkeypatch)
+    with monkeypatch.context() as m:
+        seen = just_once(m, ChatService, "_prepare", lambda: in_thread(deletion(client, ctx, what, gone)).result())
+        r = ask(client, how, other, fid, request_id="r1")
+    assert seen and r.status_code == 409 and "leaf.txt" in r.text and "not stored" in r.text, r.text
+    assert stored(ctx, other) == before and got == [], "no message, no earlier version, no request to a model"
+    assert bytes_of(client, fid) == 404 and ok(client.get(f"/api/conversations/{other}"))["searching"] == []
+    everything_fits(client, ctx)
+    assert ask(client, how, other, fid, attachment_ids=[]).status_code == 200
+    assert len(messages(client, other)) == (4 if how == "send" else 2), "asked again without it: one question and one answer"
+    everything_fits(client, ctx)
+
+
+@pytest.mark.parametrize("what", ["conversation", "project"])
+@pytest.mark.parametrize("how", ["send", "edit", "ask again"])
+def test_a_question_that_is_stored_first_keeps_its_attachment(app_ctx: Any, monkeypatch: Any, how: str, what: str) -> None:
+    client, ctx = app_ctx
+    gone, fid, other = two_conversations(client, what)
+    got = heard(ctx, monkeypatch)
+    with monkeypatch.context() as m:  # stored, and no model asked yet
+        seen = just_once(m, ChatService, "_run", lambda: in_thread(deletion(client, ctx, what, gone)).result(), before=True)
+        r = ask(client, how, other, fid)
+    assert seen and r.status_code == 200 and "23 days" in got[-1]
+    assert client.get(f"/api/{what}s/{gone}").status_code == 404
+    assert ctx.db.scalar("SELECT conversation_id FROM files WHERE id = ?", (fid,)) == other and bytes_of(client, fid) == TEXT
+    assert again(client, other).status_code == 200 and "23 days" in got[-1]
+    everything_fits(client, ctx)
+    ok(client.delete(f"/api/conversations/{other}"))
+    assert on_disk(ctx) == []
+
+
+def test_a_deletion_waits_for_a_question_that_is_being_stored(app_ctx: Any, monkeypatch: Any) -> None:
+    client, ctx = app_ctx
+    gone, fid, other = two_conversations(client)
+    waiting: list[Any] = []
+    with monkeypatch.context() as m:
+        # The attachment was looked at, and the message is not stored yet: the deletion must not come between the two.
+        just_once(m, ChatService, "_insert_user_message", lambda: waiting.append(in_thread(deletion(client, ctx, "conversation", gone), 0.5)), before=True)
+        r = ask(client, "send", other, fid)
+        waiting[0].result(timeout=20)
+    assert r.status_code == 200 and bytes_of(client, fid) == TEXT and again(client, other).status_code == 200
+    everything_fits(client, ctx)
+
+
+def test_defect_a_question_waits_for_a_deletion_that_has_begun(app_ctx: Any, monkeypatch: Any) -> None:
+    client, ctx = app_ctx
+    gone, fid, other = two_conversations(client)
+    before, inside, go_on, waiting = stored(ctx, other), threading.Event(), threading.Event(), []
+
+    def halfway() -> None:  # the record is deleted, but not for good
+        inside.set()
+        go_on.wait(20)
+
+    def begin() -> None:
+        waiting.append(in_thread(deletion(client, ctx, "conversation", gone), 0))
+        assert inside.wait(20)
+        threading.Timer(0.5, go_on.set).start()
+
+    with monkeypatch.context() as m:
+        just_once(m, FileStore, "release", halfway)
+        just_once(m, ChatService, "_prepare", begin)
+        r = ask(client, "send", other, fid)
+        waiting[0].result(timeout=20)
+    assert r.status_code == 409 and stored(ctx, other) == before and bytes_of(client, fid) == 404
+    everything_fits(client, ctx)
+
+
+def test_whoever_is_first_no_message_names_a_file_that_is_gone(app_ctx: Any) -> None:
+    client, ctx = app_ctx
+    seen = set()
+    for n in range(12):
+        gone, fid, other = two_conversations(client)
+        start = threading.Barrier(2)
+
+        def question(start: threading.Barrier = start, other: str = other, fid: str = fid) -> Any:
+            start.wait(20)
+            return ask(client, "send", other, fid)
+
+        def delete(start: threading.Barrier = start, gone: str = gone, late: float = n % 4 * 0.004) -> Any:
+            start.wait(20)
+            time.sleep(late)
+            return client.delete(f"/api/conversations/{gone}")
+
+        r, d = together(question, delete)
+        assert d.status_code == 200 and r.status_code in (200, 404, 409), r.text
+        assert (bytes_of(client, fid) == TEXT) == (r.status_code == 200) and len(messages(client, other)) == (4 if r.status_code == 200 else 2)
+        everything_fits(client, ctx)
+        seen.add(r.status_code)
+    assert seen
+
+
+# --- a question that nobody may answer is stored, too ---------------------------------------------------------------------------------
+def nobody_may(ctx: Any, client: Any, when: str) -> tuple[str, str, str]:
+    """A question that is refused at once, or only when the passages have been found: they are stricter than the question."""
+    ctx.providers.upsert(ProviderConfig(id="open", kind="simulated", display_name="open", locality="local", approved_classifications=["public", "private"]))
+    gone, fid, _ = two_conversations(client)
+    q = project(client, "Rowan")
+    if when == "after the search":
+        once(client, q, b"The maplequartz drill turns at 40 rpm.\n", classification="sensitive")
+        asyncio.run(ctx.retrieval.index_project(q))
+    other = ok(client.post("/api/conversations", json={"provider_id": "open", "project_id": q,
+                                                      "classification": "sensitive" if when == "at once" else "private"}))["id"]
+    return gone, fid, other
+
+
+@pytest.mark.parametrize("when", ["at once", "after the search"])
+def test_defect_a_refused_question_does_not_name_a_deleted_attachment(app_ctx: Any, monkeypatch: Any, when: str) -> None:
+    client, ctx = app_ctx
+    gone, fid, other = nobody_may(ctx, client, when)
+    with monkeypatch.context() as m:
+        event = lambda: in_thread(deletion(client, ctx, "conversation", gone)).result()  # noqa: E731
+        seen = just_once(m, ctx.providers, "route", event, before=True) if when == "at once" else just_once(m, ctx.retrieval, "search", event)
+        r = ask(client, "send", other, fid, content="How fast does the maplequartz drill turn?")
+    assert seen and r.status_code == 409 and "leaf.txt" in r.text and "not stored" in r.text, r.text
+    assert stored(ctx, other) == []
+    everything_fits(client, ctx)
+
+
+@pytest.mark.parametrize("when", ["at once", "after the search"])
+def test_a_refused_question_is_stored_once_and_keeps_its_attachment(app_ctx: Any, when: str) -> None:
+    client, ctx = app_ctx
+    gone, fid, other = nobody_may(ctx, client, when)
+    r = ask(client, "send", other, fid, content="How fast does the maplequartz drill turn?")
+    assert r.status_code == 409 and r.json()["detail"]["reasons"]
+    [m] = messages(client, other)
+    assert m["role"] == "user" and [a["id"] for a in m["attachments"]] == [fid]
+    ok(client.delete(f"/api/conversations/{gone}"))
+    assert bytes_of(client, fid) == TEXT
+    everything_fits(client, ctx)
+    before = stored(ctx, other)
+    assert ask(client, "edit", other, fid).status_code == 409 and stored(ctx, other) == before, "a refused change leaves the question as it was"
+
+
+# --- what holds at the moment in which the question is stored -------------------------------------------------------------------------
+@pytest.mark.parametrize("change", ["file moved", "conversation moved", "project stricter", "file stricter", "conversation stricter", "file of someone else"])
+def test_defect_what_was_allowed_before_is_checked_again(app_ctx: Any, monkeypatch: Any, change: str) -> None:
+    client, ctx = app_ctx
+    p, q = project(client), project(client, "Aspen")
+    first, [fid] = conversation(client, p, "leaf.txt")
+    other, _ = conversation(client, p)
+    bob_id = ctx.auth.create_user("bob", TEST_PASSWORD).id
+
+    def happen() -> None:
+        chat = ctx.chat.conversations
+        if change.endswith("moved"):
+            chat.move(ctx.chat.get_conversation(ctx.auth.authenticate("alice", TEST_PASSWORD).id, first if change.startswith("file") else other), {"id": q})
+        elif change == "file of someone else":
+            ctx.db.execute("UPDATE files SET owner_id = ? WHERE id = ?", (bob_id, fid))
+        else:
+            table, key = {"project": ("projects", p), "file": ("files", fid), "conversation": ("conversations", other)}[change.split()[0]]
+            ctx.db.execute(f"UPDATE {table} SET classification = 'local_only' WHERE id = ?", (key,))  # noqa: S608
+
+    before, got = stored(ctx, other), heard(ctx, monkeypatch)
+    with monkeypatch.context() as m:
+        just_once(m, ChatService, "_prepare", lambda: in_thread(happen).result())
+        r = ask(client, "send", other, fid)
+    assert r.status_code == 409 and "not stored" in r.text, r.text
+    assert stored(ctx, other) == before and got == []
+    everything_fits(client, ctx)
+    r = ask(client, "send", other, fid)
+    assert (r.status_code, r.json().get("classification")) == ((200, "local_only") if change.endswith("stricter") else (404 if "else" in change else 403, None))
+
+
+def test_an_attachment_that_only_changes_its_conversation_can_be_used(app_ctx: Any, monkeypatch: Any) -> None:
+    client, ctx = app_ctx
+    p = project(client)
+    first, [fid] = conversation(client, p, "leaf.txt")
+    heir, (other, _) = fork(client, first), conversation(client, p)
+    with monkeypatch.context() as m:
+        just_once(m, ChatService, "_prepare", lambda: in_thread(deletion(client, ctx, "conversation", first)).result())
+        assert ask(client, "send", other, fid).status_code == 200
+    ok(client.delete(f"/api/conversations/{heir}"))
+    assert bytes_of(client, fid) == TEXT and again(client, other).status_code == 200
+    everything_fits(client, ctx)
+
+
+# --- storing a question fails, or the original of a fork disappears ----------------------------------------------------------------------
+@pytest.mark.parametrize("how", ["send", "edit", "ask again"])
+@pytest.mark.parametrize("table", ["INSERT ON messages", "UPDATE ON conversations", "UPDATE ON project_memory"])
+def test_defect_a_question_is_stored_with_all_that_belongs_to_it_or_not_at_all(app_ctx: Any, monkeypatch: Any, table: str, how: str) -> None:
+    client, ctx = app_ctx
+    _, fid, other = two_conversations(client)
+    q = ok(client.get(f"/api/conversations/{other}"))["project_id"]
+    ok(client.post(f"/api/projects/{q}/memory", json={"kind": "convention", "text": "The interval is given in days."}))
+    before, got = stored(ctx, other), heard(ctx, monkeypatch)
+    only = " WHEN NEW.role = 'assistant'" if "messages" in table else ""
+    ctx.db.execute(f"CREATE TRIGGER refuse BEFORE {table}{only} BEGIN SELECT RAISE(ABORT, 'refused'); END")
+    assert ask(client, how, other, fid).status_code == 500
+    ctx.db.execute("DROP TRIGGER refuse")
+    assert stored(ctx, other) == before and got == []
+    everything_fits(client, ctx)
+    assert ask(client, how, other, fid).status_code == 200 and len(messages(client, other)) == (4 if how == "send" else 2)
+    everything_fits(client, ctx)
+
+
+def test_defect_a_fork_is_whole_or_refused_when_the_original_is_deleted(app_ctx: Any, monkeypatch: Any) -> None:
+    client, ctx = app_ctx
+    p = project(client)
+    first, [fid] = conversation(client, p, "leaf.txt")
+    last = messages(client, first)[-1]["id"]
+    waiting: list[Any] = []
+    with monkeypatch.context() as m:  # the messages have been read; the copy gets its name
+        just_once(m, conversations, "new_id", lambda: waiting.append(in_thread(deletion(client, ctx, "conversation", first), 0.5)))
+        r = client.post(f"/api/messages/{last}/fork")
+        waiting[0].result(timeout=20)
+    assert r.status_code in (200, 404), r.text
+    assert (bytes_of(client, fid) == TEXT) == (r.status_code == 200)
+    everything_fits(client, ctx)
+    assert client.post(f"/api/messages/{last}/fork").status_code == 404

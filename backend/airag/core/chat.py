@@ -307,6 +307,25 @@ class ChatService:
             out.append(f)
         return out
 
+    def _check_again(self, conv: dict[str, Any], attachments: list[dict[str, Any]], turn: Turn | None = None) -> None:
+        """Part of the transaction that stores a question. Finding passages takes time, and meanwhile an attachment can be deleted, or what
+        was allowed can change. Until the question is stored, nothing keeps its attachments. ``turn``: a model is to get it."""
+        current = self.get_conversation(conv["owner_id"], conv["id"])
+        files = []
+        for a in attachments:
+            try:
+                files += self._load_attachments(conv["owner_id"], current, [a["id"]])
+            except ChatError as exc:
+                raise ChatError(f"{a['filename']} was deleted or moved meanwhile. The question was not stored; send it again without this file", 409) from exc
+        if turn is None:
+            return
+        if current["project_id"] != conv["project_id"]:
+            raise ChatError("this conversation was moved to another project meanwhile. The question was not stored; send it again", 409)
+        project = self.db.scalar("SELECT classification FROM projects WHERE id = ?", (conv["project_id"],)) if conv["project_id"] else None
+        if privacy.most_restrictive([turn.classification, current["classification"], project, *(f["classification"] for f in files),
+                                     *self._history_classification(turn.history)]) != turn.classification:
+            raise ChatError("the classification became stricter meanwhile. The question was not stored; send it again", 409)
+
     def file_text(self, f: dict[str, Any], limit: int = 20_000) -> dict[str, Any]:
         """What the application can read in a file: the same text that a model would get, redacted in the same way."""
         if f["mime"] in IMAGE_MIMES:
@@ -589,7 +608,9 @@ class ChatService:
         def refused(attachments: list[dict[str, Any]]) -> None:
             # Persist the user message so nothing typed is lost, then report clearly.
             if not replaced and not self.generations.withdrawn(owner_id, opts.request_id):  # (what would have been replaced is still there)
-                self._insert_user_message(conversation_id, content, attachments)
+                with self.db.tx():
+                    self._check_again(conv, attachments)
+                    self._insert_user_message(conversation_id, content, attachments)
 
         turn, prompt, refusal = await self._prepare(conv, content, opts, history, refused=refused)
         if self.generations.withdrawn(owner_id, opts.request_id):  # nothing is stored, and no model is asked
@@ -597,7 +618,11 @@ class ChatService:
         assistant_id = new_id("m_")
         first, classification, mode = turn.candidates[0], turn.classification, turn.grounding
         provider_id, model = (first.provider.id, first.model) if refusal is None else (None, None)
+        title_update = None
+        if conv["title"] in ("", "New conversation"):
+            title_update = (content.strip().splitlines() or ["New conversation"])[0][:80] or "New conversation"
         with self.db.tx():
+            self._check_again(conv, turn.attachments, turn)
             t = now()  # taken inside the transaction: waiting for the write lock must not reorder the turn
             user_id = new_id("m_")
             if replace_message_ids:
@@ -612,14 +637,11 @@ class ChatService:
                 (assistant_id, conversation_id, "assistant", "", "streaming", provider_id, model,
                  dumps(turn.routing), dumps(_stored(prompt.citations)), t + 0.0001, t + 0.0001),
             )
-        title_update = None
-        if conv["title"] in ("", "New conversation"):
-            title_update = (content.strip().splitlines() or ["New conversation"])[0][:80] or "New conversation"
-        # Who has renamed it since the question was sent keeps that name.
-        self.db.execute("UPDATE conversations SET updated_at = ?, title = CASE WHEN title = ? THEN COALESCE(?, title) ELSE title END WHERE id = ?",
-                        (t, conv["title"], title_update, conversation_id))
-        if turn.routing["memory"] and self.notes is not None:
-            self.notes.memory.given([e["id"] for e in turn.routing["memory"]])
+            # Who has renamed it since the question was sent keeps that name.
+            self.db.execute("UPDATE conversations SET updated_at = ?, title = CASE WHEN title = ? THEN COALESCE(?, title) ELSE title END WHERE id = ?",
+                            (t, conv["title"], title_update, conversation_id))
+            if turn.routing["memory"] and self.notes is not None:
+                self.notes.memory.given([e["id"] for e in turn.routing["memory"]])
 
         gen = self.generations.create(assistant_id, owner_id)
         self.generations.begun(owner_id, opts.request_id, assistant_id)
