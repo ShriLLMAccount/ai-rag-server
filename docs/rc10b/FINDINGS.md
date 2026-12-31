@@ -387,7 +387,7 @@ Test coverage gap · High confidence within tested conditions · [scripts/real_i
 
 ## CODEX-25 · P2 · Cancellation left a created sandbox container
 
-Suspected defect · Medium confidence · [backend/airag/sandbox/backends.py:110-115](../../backend/airag/sandbox/backends.py#L110-L115) · [backend/airag/sandbox/backends.py:213-227](../../backend/airag/sandbox/backends.py#L213-L227) · [tests/integration/test_audit_rc2_sandbox.py:98-116](../../tests/integration/test_audit_rc2_sandbox.py#L98-L116)
+Suspected defect · Medium confidence · [backend/airag/sandbox/backends.py:110-115](../../backend/airag/sandbox/backends.py#L110-L115) · [backend/airag/sandbox/backends.py:213-227](../../backend/airag/sandbox/backends.py#L213-L227) · [tests/integration/test_audit_rc2_sandbox.py:98-115](../../tests/integration/test_audit_rc2_sandbox.py#L98-L115)
 
 **Expected** — Cancellation leaves no owned container.
 
@@ -416,3 +416,19 @@ Test coverage gap · Medium confidence · [tests/e2e/provider_walk.cjs:394-403](
 **Correction** — Wait for final rendered identity and compare persisted provider.
 
 **Regression** — Delay PATCH and final render independently.
+
+## CODEX-27 · P3 · Cost restoration test leaves two SQLite handles open
+
+Confirmed defect · High confidence within tested conditions · [tests/integration/test_rc9_late_review.py:142-151](../../tests/integration/test_rc9_late_review.py#L142-L151)
+
+**Expected** — Test-owned SQLite handles are explicitly closed.
+
+**Observed** — CPython 3.14 emitted two unclosed database warnings at collection. Both allocations traced to line 143, despite the passing assertion.
+
+**Impact** — Warning-sensitive runs can be noisy or fail. No production leak established.
+
+**Evidence** — suite.sqlite. Repeat the sqlite case in TEST_RESULTS.md.
+
+**Correction** — Wrap both connections in contextlib.closing as well as the transaction context.
+
+**Regression** — Collect after the test under explicit ResourceWarning capture and require silence.

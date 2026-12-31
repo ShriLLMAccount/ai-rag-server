@@ -17,3 +17,7 @@ Rechecked concurrent duplicate uploads, fork deletion, orphan workspace, stale d
 ## Evidence checkpoint
 
 Published first checkpoint 63702c9. Fresh host, crash and counter experiments completed. Real embedding and real generation finished and processes stopped. Five failed cases rechecked, 3.14 subset complete, independent browser and sequential scale trials completed through 10,000 files. See TEST_RESULTS, scale.json and findings.json. Next integrate architecture, operator guidance, coverage and handoff. No remediation.
+
+## Final review checkpoint
+
+Second publication ff822ea. Repeated both storage scripts after review-only lint cleanup. All 13 result groups matched the saved JSON. Python 3.14 warning trace located two unclosed handles in a test. Independent local proxy verified source delivery, history and continued keyword access during outage. Development CLI account, effective strict offline policy and verified backup succeeded. Final reports, reproduction instructions, matrix, owner plan and machine-readable evidence prepared. No managed deployment, external inference, production source changes or open PR. Remaining physical, cross-architecture and longer-duration validation belongs to the owner trial and subsequent authorized work.

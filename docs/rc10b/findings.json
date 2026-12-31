@@ -458,7 +458,7 @@
     "references": [
       "backend/airag/sandbox/backends.py:110-115",
       "backend/airag/sandbox/backends.py:213-227",
-      "tests/integration/test_audit_rc2_sandbox.py:98-116"
+      "tests/integration/test_audit_rc2_sandbox.py:98-115"
     ],
     "expected": "Cancellation leaves no owned container.",
     "observed": "Later global assertion found a Created container mounted from the earlier cancellation test directory. No running process observed.",
@@ -487,5 +487,23 @@
     "correction": "Wait for final rendered identity and compare persisted provider.",
     "regression": "Delay PATCH and final render independently.",
     "confidence": "Medium"
+  },
+  {
+    "id": "CODEX-27",
+    "title": "Cost restoration test leaves two SQLite handles open",
+    "severity": "P3",
+    "classification": "Confirmed defect",
+    "affected": "tests/integration/test_rc9_late_review.py",
+    "references": [
+      "tests/integration/test_rc9_late_review.py:142-151"
+    ],
+    "expected": "Test-owned SQLite handles are explicitly closed.",
+    "observed": "CPython 3.14 emitted two unclosed database warnings at collection. Both allocations traced to line 143, despite the passing assertion.",
+    "impact": "Warning-sensitive runs can be noisy or fail. No production leak established.",
+    "evidence": "suite.sqlite",
+    "reproduction": "Repeat the sqlite case in TEST_RESULTS.md",
+    "correction": "Wrap both connections in contextlib.closing as well as the transaction context.",
+    "regression": "Collect after the test under explicit ResourceWarning capture and require silence.",
+    "confidence": "High for observed conditions"
   }
 ]

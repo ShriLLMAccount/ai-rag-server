@@ -1,6 +1,6 @@
 # RC9 verification record
 
-[Statement summary](coverage.json) covers 29,547 of 31,937 backend statements (92.52%) in the instrumented parent. No branch, browser JS or comprehensive subprocess coverage. Full run 3381.96 s, 3,858 passed, 7 failed, 20 skipped, 0 deselected, 2 expected failures, 0 unexpected passes and one warning (Starlette TestClient httpx deprecation). Total 3,887 outcomes. Skips split into 13 live opt-ins, one runtime fixture, two shellcheck and four namespace prerequisites. Expected failures involve ambiguous length/name and relative quantity in test_grounding_rc5. RC9 reported journeys are distinct from pytest items.
+[Statement summary](coverage.json) covers 29,547 of 31,937 backend statements (92.52%) in the instrumented parent. No branch, browser JS or comprehensive subprocess coverage. Full run 3381.96 s, 3,858 passed, 7 failed, 20 skipped, 0 deselected, 2 expected failures, 0 unexpected passes and one warning (Starlette TestClient httpx deprecation). Total 3,887 outcomes. JUnit counts the two expected failures among its 22 skipped outcomes. Skips split into 13 live opt-ins, one runtime fixture, two shellcheck and four namespace prerequisites. Expected failures involve ambiguous length/name and relative quantity in test_grounding_rc5. RC9 reported journeys are distinct from pytest items.
 
 |Case|Full run and disposition|
 |---|---|
@@ -21,3 +21,11 @@ Targeted 3.12 rerun of five excluding restart and notebook gave two passes, thre
 Run one loopback server at a time. Use llama-server -m FILE --host 127.0.0.1 -c 4096 -np 1 -t 2 -ngl 0 --no-webui with --alias review --port 18760 for generation or --alias embedding --embedding --pooling mean --port 18761 for search (runtime caps slot at 2048). Stop after each. Run scripts/real_inference_smoke.py via Python with --upstream http://127.0.0.1:18760/v1 --model review --context-length 4096 --slots-url http://127.0.0.1:18760/slots. No key. Temperature 0 for factual questions, 0.7 cancellation, no fixed seed.
 
 Registration, discovery, six streamed deltas on arithmetic, restart persistence, correct second Tuesday at 03:40 UTC, top zephyr.md and appropriate negative answer observed. The model omitted an inline marker. Context stage 5b failed (CODEX-24). Strong indirect evidence for delivery, exact recorded payload not retained. Cancelled after five deltas and server idle confirmed. Long input 413. Unknown alias still generated. Missing-key stage is conditional and unknown-model and long-input stages are observational. The script's aggregate was false. Only two document questions. No external provider, larger generation model or real-model outage series. Disk space below the larger weight size.
+
+### sqlite recheck
+
+With the same 3.14 interpreter run `python -X tracemalloc=3 -m pytest -q -W always::ResourceWarning tests/integration/test_rc9_late_review.py::test_a_cost_that_was_learned_after_the_backup_is_not_unknown_again`. Both development mode and allocation-traced runs showed two unclosed database ResourceWarnings at GC outside the pytest warning summary. Allocation trace twice points to line 143. Each reported one passed and one captured Starlette warning. This reconciles the ordinary subset with the warning investigation (CODEX-27).
+
+### Independent context and outage control
+
+[context.json](context.json) records a second synthetic fixture via context_probe.py and the same local generation runtime. Recorded outbound messages contained the actual numbered source tag and the 37-hour fact, lacked legacy SOURCE 1 and included the prior assistant response on follow-up. First answer had [1], second preserved the fact. Stopping the private recording proxy before the next turn gave HTTP 200 SSE with terminal error. Keyword search still returned one result. Inspect terminal state, not HTTP status alone. This verifies delivery independently without altering the original failed assertion.

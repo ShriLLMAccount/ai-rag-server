@@ -1,0 +1,13 @@
+{
+  "source_tag": true,
+  "fact": true,
+  "legacy": false,
+  "history": true,
+  "answers": [
+    "The Violet spindle inspection is every 37 hours. [1]",
+    "The Violet spindle inspection is every 37 hours."
+  ],
+  "outage": "error",
+  "http": 200,
+  "keyword_hits": 1
+}
