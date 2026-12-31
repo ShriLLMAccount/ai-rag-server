@@ -66,6 +66,11 @@ Made from `coverage.json`, which has the files that were read, the invariants an
 | coding agent | briefing.py, testing.py |  | indirectly in all runs | none | The second half of briefing.py was not read. |
 | coding agent | scripts/coding_eval.py, scripts/coding_tasks.py, docs/rc6, docs/rc9 |  | review/rc10a/repro/agent/old_results.py; project: test_coding_eval | none | No earlier run was repeated. The held-out tasks were not opened, only the lists of request texts of the development and validation tasks. |
 | coding agent | review/rc10a/repro/agent/real_model_tasks.py |  | review/rc10a/repro/agent/try_real_model_tasks.py: 7 calls with a scripted local server | none | Never run with a real model. Runs the model's programs without a container. |
+| tests | Test suite: quality of assertions | AST census, systematic sample, plugin for empty all() | 1,945 tests with the plugin | 103, 104, 106 | browser scripts were not read as code |
+| tests | Test suite: strength | 80 hand-written mutants in four stages, survivors confirmed by own tests | about 3 stages per mutant, then 3,830 tests against 27 mutants at once | 100 | 114 prepared mutants not run; no Docker or browser tests |
+| tests | Test suite: independence | 4 shuffled runs, one in an empty network namespace | 4 x 943 tests | 105, 107 | a fifth of the files |
+| tests | Application: determinism | review/rc10a/repro/tests/deterministic_runner.py, 23 runs, 19 compared parts | 23 child runs | none | scripted model, made-up vectors, 18 passages |
+| tests | Index summary and worker withdrawal | standalone reproductions | 2 scripts | 101, 102 |  |
 | browser | Sign-in, session, routing | read; run in the browser | sessions.cjs, failures.cjs, misc.cjs | 083, 084, 086 | Chromium only; scripted or simulated providers |
 | browser | Conversations | read; run in the browser | tabs.cjs, failures.cjs, slow.cjs, gone.cjs, lists.cjs, perf.cjs, agent_xss.cjs | 085, 088, 089, 090 | Chromium only; scripted or simulated providers |
 | browser | Documents | read; run in the browser | first_owner.cjs, lists.cjs | none | Chromium only; scripted or simulated providers |

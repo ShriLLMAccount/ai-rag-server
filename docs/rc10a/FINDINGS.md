@@ -7,9 +7,9 @@ Written by `review/rc10a/tools/render_findings.py` from `findings.json`; change 
 | P0 | blocks an isolated trial, or an immediate risk of losing much data | 0 | 0 |
 | P1 | must be resolved before real or private data | 3 | 3 |
 | P2 | important | 23 | 19 |
-| P3 | minor | 48 | 40 |
-| P4 | optional | 25 | 9 |
-| all | | 99 | 71 |
+| P3 | minor | 49 | 40 |
+| P4 | optional | 32 | 11 |
+| all | | 107 | 73 |
 
 | Id | Severity | Kind | Finding |
 |---|---|---|---|
@@ -87,6 +87,7 @@ Written by `review/rc10a/tools/render_findings.py` from `findings.json`; change 
 | [CLAUDE-096](#claude-096) | P3 | confirmed defect | If nothing was changed, each point is still labelled "changed, not verified" |
 | [CLAUDE-097](#claude-097) | P3 | documentation discrepancy | The version under review was not measured with a model, and the pages do not say so |
 | [CLAUDE-098](#claude-098) | P3 | design limitation | In the comparison the single request gets no second try after an answer that cannot be used |
+| [CLAUDE-100](#claude-100) | P3 | test coverage gap | 26 of 77 behaviour-changing mutants survive every test that can run without Docker and a browser |
 | [CLAUDE-005](#claude-005) | P4 | confirmed defect | A bad request that quotes the words blocked_api_access is reported as a spending limit |
 | [CLAUDE-009](#claude-009) | P4 | confirmed defect | The switch of the sandbox has two names, and each is ignored without a word in one kind of installation |
 | [CLAUDE-012](#claude-012) | P4 | documentation discrepancy | Living documents contradict the code or each other in 17 of 94 checked claims |
@@ -112,6 +113,13 @@ Written by `review/rc10a/tools/render_findings.py` from `findings.json`; change 
 | [CLAUDE-081](#claude-081) | P4 | documentation discrepancy | The upgrade guide that the README links does not mention RC8 or RC9 |
 | [CLAUDE-091](#claude-091) | P4 | test coverage gap | One test of the suite fails on Python 3.14, because the standard library reads with larger buffers |
 | [CLAUDE-099](#claude-099) | P4 | confirmed defect | Some texts at a limit are hard to understand or do not name the way out |
+| [CLAUDE-101](#claude-101) | P4 | confirmed defect | The answer of an index run always says 0 redactions |
+| [CLAUDE-102](#claude-102) | P4 | confirmed defect | A stale worker whose token was withdrawn is refused but recorded as active again |
+| [CLAUDE-103](#claude-103) | P4 | test coverage gap | Six browser tests fail instead of being skipped where Node/Playwright is missing |
+| [CLAUDE-104](#claude-104) | P4 | test coverage gap | Real-Docker tests disappear without a trace in the result when Docker does not answer |
+| [CLAUDE-105](#claude-105) | P4 | test coverage gap | One test needs about 8 s of processor time and allows 20 s: it fails on a busy computer |
+| [CLAUDE-106](#claude-106) | P4 | test coverage gap | Assertions that cannot fail, or that check nothing at present |
+| [CLAUDE-107](#claude-107) | P4 | test coverage gap | The network guard of the tests does not cover every process that a test starts |
 
 ## CLAUDE-006
 
@@ -295,6 +303,7 @@ Files: `backend/airag/workspace/patches.py:874-887`, `backend/airag/api/app.py:2
 * **Reproduction:** review/rc10a/repro/db/almost_full.py (needs root for the tmpfs)
 * **Recommended correction:** Check the free space for backup, new files and roll-back before the first write; keep the PatchError text when the status cannot be written; let recovery also take 'failed' patches with incomplete roll-back.
 * **Recommended test:** Sweep the free space; after a refusal all files are as before or the answer names them.
+* **Checked a second time by the lead reviewer:** its script or an own experiment was run again against the frozen source, with the same result
 
 ## CLAUDE-051
 
@@ -898,6 +907,7 @@ Files: `backend/airag/core/chat.py:594-615`
 * **Reproduction:** review/rc10a/repro/db/almost_full.py
 * **Recommended correction:** Do the update in the same transaction.
 * **Recommended test:** Fail the second write; no message is 'streaming'.
+* **Checked a second time by the lead reviewer:** its script or an own experiment was run again against the frozen source, with the same result
 
 ## CLAUDE-045
 
@@ -1319,6 +1329,22 @@ Files: `scripts/coding_eval.py:234`, `scripts/coding_eval.py:278`
 * **Recommended correction:** Add a third way: a single request that is asked once more with the reason. repro/real_model_tasks.py has it (--ways single_retry).
 * **Recommended test:** A scripted server whose first answer has a wrong form: the third way must solve the task with two requests.
 
+## CLAUDE-100
+
+**26 of 77 behaviour-changing mutants survive every test that can run without Docker and a browser**
+
+P3, test coverage gap, confidence high, component: tests (protections without a test)
+
+Files: `backend/airag/auth/service.py:95`, `backend/airag/auth/service.py:125`, `backend/airag/api/middleware.py:86`, `backend/airag/api/middleware.py:109`, `backend/airag/core/chat.py:299`, `backend/airag/core/redaction.py:102`, `backend/airag/core/redaction.py:115`, `backend/airag/workers/broker.py:128`, `backend/airag/workers/broker.py:163`, `backend/airag/ops/backup.py:106`, `backend/airag/ops/backup.py:309`, `backend/airag/ops/backup.py:354`, `backend/airag/ops/backup.py:384`, `backend/airag/db/database.py:107`, `backend/airag/workspace/patches.py:136`, `backend/airag/workspace/patches.py:592`, `backend/airag/workspace/safefs.py:141`, `backend/airag/retrieval/search.py:237`, `backend/airag/retrieval/search.py:321`, `backend/airag/retrieval/search.py:337`, `backend/airag/retrieval/chunking.py:59`, `backend/airag/retrieval/chunking.py:79`, `backend/airag/providers/costs.py:112`, `backend/airag/providers/costs.py:230`, `backend/airag/agent/arbiter.py:116`, `backend/airag/agent/acceptance.py:409`
+
+* **Expected:** Removing a protection, or breaking a number, makes at least one test fail.
+* **Observed:** 80 of 194 prepared mutants were run in a fixed order (not chosen by result). 51 killed, 3 equivalent, 26 survived. Most important survivors: a disabled account can sign in (its session is still refused at the next request); sessions no longer end after a pause; no limit for the body of PATCH; a worker outlives its enrollment, and a stale worker whose token was withdrawn goes on; an attachment of another project is accepted; the backup no longer notices records without parents, no longer copies again what changed while it was read, and keeps links to other projects; an exchanged database file is not noticed; passages do not overlap; names of symbols do not count; cosines are wrong by a ninth.
+* **Impact:** The present source does the right thing in all 26 cases (each has a passing test in repro/test_for_survivors.py). A later correction or simplification could remove these protections and the suite would stay green; that matters because remediation and code reduction are planned next.
+* **Evidence:** All 26 survivors (and one that was killed) were applied at the same time and all 3,830 tests without the markers docker and browser were run: 1 failed, 3824 passed, 3 skipped, 2 xfailed in 758 s; the one failure belongs to the 27th mutant (P02). mutation_results.json
+* **Reproduction:** review/rc10a/repro/tests/run_mutants.py, review/rc10a/repro/tests/check_survivors.py (needs a disposable copy)
+* **Recommended correction:** Add the tests of repro/test_for_survivors.py (about 32 cases, 6 s) to the suite before any remediation.
+* **Recommended test:** repro/test_for_survivors.py
+
 ## CLAUDE-005
 
 **A bad request that quotes the words blocked_api_access is reported as a spending limit**
@@ -1718,3 +1744,115 @@ Files: `backend/airag/agent/budget.py:20`, `backend/airag/agent/context.py:35`, 
 * **Reproduction:** python review/rc10a/repro/agent/limits.py; python review/rc10a/repro/agent/limits2.py; python review/rc10a/repro/agent/raise_files.py
 * **Recommended correction:** Put the explanation in brackets, show at least 0, name the limit in the next step, and use the same check for all four totals.
 * **Recommended test:** Compare the texts of the four cases.
+
+## CLAUDE-101
+
+**The answer of an index run always says 0 redactions**
+
+P4, confirmed defect, confidence high, component: retrieval/service.py
+
+Files: `backend/airag/retrieval/service.py:434`, `backend/airag/retrieval/service.py:604`
+
+* **Expected:** POST /api/projects/{id}/index counts the secrets that were removed in this run in its field `redactions`.
+* **Observed:** The counter is set to 0 at the start and nothing ever adds to it. A document with one synthetic key is stored redacted, its row says redactions=1, the answer of the run says 0.
+* **Impact:** A person or program that reads the summary is told that no secret was found. The redaction itself works; the number per document is right.
+* **Evidence:** review/rc10a/repro/tests/index_redactions_zero.py prints DEFECT
+* **Reproduction:** AIRAG_SRC=... python review/rc10a/repro/tests/index_redactions_zero.py
+* **Recommended correction:** Add the count of each stored document to the statistics, or leave the field out.
+* **Recommended test:** Index one file with a synthetic key and compare the answer with the row of the document.
+
+## CLAUDE-102
+
+**A stale worker whose token was withdrawn is refused but recorded as active again**
+
+P4, confirmed defect, confidence high, component: workers/broker.py
+
+Files: `backend/airag/workers/broker.py:102`, `backend/airag/workers/broker.py:153`
+
+* **Expected:** Withdrawing an enrollment ends all its workers, also those that were not heard of for a while; their status is 'revoked'.
+* **Observed:** revoke_enrollment only changes workers with status 'active'. A stale one stays 'stale'; when it asks again, authenticate() sets it to 'active' and then refuses it because of the enrollment.
+* **Impact:** Nothing is given to the worker (the refusal works). Until the next clean-up the list shows an active worker and its models are counted for the pool. The refusal hangs on one line (163) that no test protects (mutant J03).
+* **Evidence:** status before, after the withdrawal, after the worker came back: stale, stale, active; refused: 'worker enrollment revoked'
+* **Reproduction:** AIRAG_SRC=... python review/rc10a/repro/tests/stale_worker_reactivated.py
+* **Recommended correction:** status IN ('active','stale') as in revoke_worker, and check the enrollment before the status is changed.
+* **Recommended test:** test_J03 in repro/test_for_survivors.py plus the status
+
+## CLAUDE-103
+
+**Six browser tests fail instead of being skipped where Node/Playwright is missing**
+
+P4, test coverage gap, confidence high, component: tests/e2e/test_browser.py
+
+Files: `tests/e2e/test_browser.py:295`, `tests/e2e/test_browser.py:309`, `tests/e2e/test_browser.py:324`, `tests/e2e/test_browser.py:337`, `tests/e2e/test_browser.py:354`, `tests/e2e/test_browser.py:373`
+
+* **Expected:** pyproject.toml: marker `browser` = 'drives headless Chromium via Node.js Playwright (skipped otherwise)'.
+* **Observed:** 14 of 20 browser tests carry the skipif mark, the six newest do not: FileNotFoundError.
+* **Impact:** A contributor or a host without Node sees 6 failures that mean nothing about the application. (Side effect: they are the only reason why the e2e job of CI would not be green if Playwright were missing.)
+* **Evidence:** run with a PATH without node and with one Docker module in the same command: '6 failed, 15 skipped' (14 browser tests and the module), exit 1
+* **Reproduction:** PATH=<dir with only python, git, sh> python -m pytest -q -ra tests/e2e
+* **Recommended correction:** One skip mark for the module, and in CI an option that turns skips into failures.
+* **Recommended test:** -
+
+## CLAUDE-104
+
+**Real-Docker tests disappear without a trace in the result when Docker does not answer**
+
+P4, test coverage gap, confidence high, component: tests/conftest.py, .github/workflows/ci.yml
+
+Files: `tests/conftest.py:99`, `tests/integration/test_sandbox_docker.py:29`, `.github/workflows/ci.yml:79`, `.github/workflows/ci.yml:327`
+
+* **Expected:** Where Docker is expected (CI, the acceptance run) the tests with real containers either run or fail.
+* **Observed:** If `docker info` does not answer within 10 s, four modules (21 tests, the only ones that prove the isolation of the sandbox with real containers) are skipped as '4 skipped', exit code 0. CI prints skips (-ra) but does not compare them.
+* **Impact:** A CI run without any sandbox test is green.
+* **Evidence:** AIRAG_SKIP_DOCKER_TESTS=1 with the four modules and one other: '3 passed, 4 skipped', exit 0
+* **Reproduction:** see evidence
+* **Recommended correction:** A variable such as AIRAG_REQUIRE_DOCKER=1 in CI that turns these skips into failures.
+* **Recommended test:** -
+
+## CLAUDE-105
+
+**One test needs about 8 s of processor time and allows 20 s: it fails on a busy computer**
+
+P4, test coverage gap, confidence high, component: tests/integration/test_rc8_review_providers.py
+
+Files: `tests/integration/test_rc8_review_providers.py:362`
+
+* **Expected:** Tests do not depend on the speed of the computer.
+* **Observed:** test_an_answer_of_endless_pieces_is_given_up[piece1] sends empty lines until 16 MB are reached, line by line: 8.1 s alone at load 4, 15 s at load 16, and TimeoutError after 20 s in 2 of 9 runs (both at a load of 8 to 20). The event loop is not blocked meanwhile (longest pause 0.02 s), so this is no defect of the application.
+* **Impact:** A false alarm on a slow or busy computer (the owner's MacBook of 2015, a shared CI runner).
+* **Evidence:** baseline runs of the mutation groups
+* **Reproduction:** PYTHONPATH=backend python -m pytest tests/integration/test_rc8_review_providers.py -k endless --durations=1 (with other load on the computer)
+* **Recommended correction:** Lower MAX_BODY_BYTES in the test with monkeypatch.
+* **Recommended test:** -
+
+## CLAUDE-106
+
+**Assertions that cannot fail, or that check nothing at present**
+
+P4, test coverage gap, confidence high, component: tests
+
+Files: `tests/integration/test_orchestration.py:80`, `tests/integration/test_orchestration.py:70`, `tests/integration/test_agent_review.py:172`, `tests/integration/test_sandbox_docker.py:167`, `tests/integration/test_rc6_review_context.py:303`, `tests/integration/test_rc5_review_state.py:281`
+
+* **Expected:** Every assertion can fail if the behaviour it names is broken.
+* **Observed:** orchestration:80 `"cloudy" in r.text or "b" in r.text` (nearly every text has a b); orchestration:70 `any(run id in ... or t["revision"])` is true for any task; agent_review:172 `... or found(run)`, found(run) was asserted above; sandbox_docker:167 `n >= 0` and no orphan is made before; rc6_review_context:303 `all(... for t in asked)` runs over an empty list, so 'a correction always shows what failed' only checks its alternative `context_too_small`; rc5_review_state (b11) checks only inside `if "/ 100" in ...` (the branch is taken today).
+* **Impact:** Small: the neighbouring assertions of these tests are real. The names promise more than is checked.
+* **Evidence:** Census of 4,816 assert statements in 2,044 functions; plugin review/rc10a/repro/tests/shuffle_plugin/vacuous_all.py saw the empty all() while running
+* **Reproduction:** read the lines; VACUOUS_LOG=... pytest -p vacuous_all tests/integration/test_rc6_review_context.py
+* **Recommended correction:** Say exactly what is expected (the reviewer's name in the reasons, the run id in the task, an orphan container that is made first).
+* **Recommended test:** -
+
+## CLAUDE-107
+
+**The network guard of the tests does not cover every process that a test starts**
+
+P4, test coverage gap, confidence high, component: tests/netguard/sitecustomize.py
+
+Files: `tests/netguard/sitecustomize.py:1`, `tests/netguard/sitecustomize.py:98`, `backend/airag/retrieval/parsers.py:309`, `tests/fixtures/agent_harness.py:99`
+
+* **Expected:** Its description: 'No test reaches a real service. Imported by conftest.py and, through PYTHONPATH, by every Python process that a test starts.'
+* **Observed:** Not guarded: Python with -I or -S or with its own PYTHONPATH (the document parser, the projects that the agent tests run), socket.sendmsg, and programs that are not Python (git, curl, node, Chromium, docker).
+* **Impact:** None seen: 940 tests in random order pass in a network namespace that has only 127.0.0.1. The guard is a second line that promises a little too much.
+* **Evidence:** review/rc10a/repro/tests/netguard_gaps.py; order run D (review/rc10a/repro/tests/only_loopback.py)
+* **Reproduction:** AIRAG_SRC=... unshare -n python review/rc10a/repro/tests/netguard_gaps.py
+* **Recommended correction:** Guard sendmsg, correct the description, and run the suite in CI once in `unshare -n`.
+* **Recommended test:** repro/netguard_gaps.py

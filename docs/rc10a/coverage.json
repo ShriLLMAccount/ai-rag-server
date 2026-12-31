@@ -1448,6 +1448,118 @@
   "findings": []
  },
  {
+  "area": "tests",
+  "component": "Test suite: quality of assertions",
+  "purpose": "Notice when behaviour breaks",
+  "invariants": [
+   "every assertion can fail",
+   "no hidden skips"
+  ],
+  "files_reviewed": [
+   "tests/ (137 files by census; 51 sampled functions and the hits of the small groups read in full)"
+  ],
+  "review_method": "AST census, systematic sample, plugin for empty all()",
+  "tests_executed": "1,945 tests with the plugin",
+  "evidence": "NOTES.md section 2, review/rc10a/repro/tests/test_suite_census.py",
+  "findings": [
+   "CLAUDE-103",
+   "CLAUDE-104",
+   "CLAUDE-106"
+  ],
+  "limitations": "browser scripts were not read as code",
+  "remaining_uncertainty": "large groups (or, private attributes) were read in part"
+ },
+ {
+  "area": "tests",
+  "component": "Test suite: strength",
+  "purpose": "Notice removed protections and wrong numbers",
+  "invariants": [
+   "a removed protection fails a test"
+  ],
+  "files_reviewed": [
+   "tests/",
+   "21 source files that were mutated"
+  ],
+  "review_method": "80 hand-written mutants in four stages, survivors confirmed by own tests",
+  "tests_executed": "about 3 stages per mutant, then 3,830 tests against 27 mutants at once",
+  "evidence": "mutation_results.json, review/rc10a/repro/tests/test_for_survivors.py",
+  "findings": [
+   "CLAUDE-100"
+  ],
+  "limitations": "114 prepared mutants not run; no Docker or browser tests",
+  "remaining_uncertainty": "areas with few mutants"
+ },
+ {
+  "area": "tests",
+  "component": "Test suite: independence",
+  "purpose": "The same result in any order and environment",
+  "invariants": [
+   "order",
+   "hash seed",
+   "time zone",
+   "no other computer needed"
+  ],
+  "files_reviewed": [
+   "tests/conftest.py",
+   "tests/netguard/sitecustomize.py",
+   "25 test files"
+  ],
+  "review_method": "4 shuffled runs, one in an empty network namespace",
+  "tests_executed": "4 x 943 tests",
+  "evidence": "NOTES.md sections 5 to 7",
+  "findings": [
+   "CLAUDE-105",
+   "CLAUDE-107"
+  ],
+  "limitations": "a fifth of the files",
+  "remaining_uncertainty": "the other files"
+ },
+ {
+  "area": "tests",
+  "component": "Application: determinism",
+  "purpose": "The same work gives the same records",
+  "invariants": [
+   "repeats, hash seed, time zone, locale, Python 3.11 to 3.13",
+   "budget day is UTC",
+   "restart, backup and restore change nothing"
+  ],
+  "files_reviewed": [
+   "retrieval/search.py",
+   "retrieval/service.py",
+   "providers/costs.py",
+   "ops/backup.py",
+   "ops/restored.py"
+  ],
+  "review_method": "review/rc10a/repro/tests/deterministic_runner.py, 23 runs, 19 compared parts",
+  "tests_executed": "23 child runs",
+  "evidence": "determinism_results.txt",
+  "findings": [],
+  "limitations": "scripted model, made-up vectors, 18 passages",
+  "remaining_uncertainty": "ARM64, other BLAS, Turkish locale"
+ },
+ {
+  "area": "tests",
+  "component": "Index summary and worker withdrawal",
+  "purpose": "Small defects met on the way",
+  "invariants": [
+   "the summary counts redactions",
+   "withdrawn workers are not active"
+  ],
+  "files_reviewed": [
+   "retrieval/service.py",
+   "workers/broker.py"
+  ],
+  "review_method": "standalone reproductions",
+  "tests_executed": "2 scripts",
+  "evidence": "review/rc10a/repro/tests/index_redactions_zero.py, review/rc10a/repro/tests/stale_worker_reactivated.py",
+  "findings": [
+   "CLAUDE-101",
+   "CLAUDE-102"
+  ],
+  "limitations": "",
+  "remaining_uncertainty": ""
+ },
+ {
   "area": "browser",
   "component": "Sign-in, session, routing",
   "purpose": "Lets the user in and shows the page of the address",

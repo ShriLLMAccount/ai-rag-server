@@ -1,0 +1,42 @@
+baseline: 3.12.3, 4.8 s, parts: agent d0625faa, answers 0c0651dc, approvals bba9a7c5, budget b9d5068a, changed by a restore 44136fa3, documents 4b1ffb2b, files 3a165856, index c50e67c5, messages 39ced796, money 6e3c64f8, passages 8dd09218, patches 10b262a2, rows f64bde0d, runs 383c8c03, same after a restart 8901b20b, same after a restore 8901b20b, search 28b23980, steps 441ac71d, times 2f42fbc5
+PASS  repeated 2: all 19 parts equal
+PASS  repeated 3: all 19 parts equal
+PASS  repeated 4: all 19 parts equal
+PASS  repeated 5: all 19 parts equal
+PASS  PYTHONHASHSEED=0: all 19 parts equal
+PASS  PYTHONHASHSEED=1: all 19 parts equal
+PASS  PYTHONHASHSEED=random: all 19 parts equal
+PASS  TZ=UTC: all 19 parts equal
+PASS  TZ=America/New_York: all 19 parts equal
+PASS  TZ=Asia/Kolkata: all 19 parts equal
+PASS  LC_ALL=C: all 19 parts equal
+PASS  LC_ALL=C.UTF-8: all 19 parts equal
+PASS  python3.11: all 19 parts equal
+PASS  python3.13: all 19 parts equal
+PASS  clock: noon: all 19 parts equal
+PASS  clock: 5 s before 00:00 UTC: all 19 parts equal
+PASS  clock: summer time begins in New York: all 19 parts equal
+PASS  clock: summer time ends in New York: all 19 parts equal
+DIFFERENT (examined, see notes)  documents uploaded in reversed order: 15 of 19 parts equal
+      answers[1][3][4]/chunk_id: 'twin-a.md#0' / 'twin-c.md#0'
+      answers[1][3][4]/path: 'twin-a.md' / 'twin-c.md'
+      answers[3][3][4]/chunk_id: 'twin-a.md#0' / 'twin-c.md#0'
+      ... 4 differences in answers
+      messages[1]/citations_json[4]/chunk_id: 'twin-a.md#0' / 'twin-c.md#0'
+      messages[1]/citations_json[4]/path: 'twin-a.md' / 'twin-c.md'
+      messages[3]/citations_json[4]/chunk_id: 'twin-a.md#0' / 'twin-c.md#0'
+      ... 4 differences in messages
+      rows[0]: 'harbour-crew.md#0' / 'twin-c.md#0'
+      rows[1]: 'harbour-prices.md#0' / 'twin-b.md#0'
+      rows[2]: 'harbour-prices.md#1' / 'twin-a.md#0'
+      ... 18 differences in rows
+      search/hybrid: InvoiceBook[3][0]: 'twin-a.md' / 'twin-c.md'
+      search/hybrid: InvoiceBook[5][0]: 'twin-c.md' / 'twin-a.md'
+      search/hybrid: TICKET MACHINE IN IZMIR[3][0]: 'twin-a.md' / 'twin-c.md'
+      ... 37 differences in search
+PASS  budget of the day begins again at 00:00 UTC with TZ=UTC: {'daily': 0.0, 'monthly': 0.009000000000000001}
+PASS  budget of the day begins again at 00:00 UTC with TZ=America/New_York: {'daily': 0.0, 'monthly': 0.009000000000000001}
+PASS  budget of the day begins again at 00:00 UTC with TZ=Asia/Kolkata: {'daily': 0.0, 'monthly': 0.009000000000000001}
+same after a restart: {'approvals': True, 'documents': True, 'files': True, 'messages': True, 'money': True, 'passages': True, 'patches': True, 'runs': True, 'search': True, 'steps': True}
+same after a restore: {'approvals': True, 'documents': True, 'files': True, 'messages': True, 'money': True, 'passages': True, 'patches': True, 'runs': True, 'search': True, 'steps': True}
+changed by a restore: {}
