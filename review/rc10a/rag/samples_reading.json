@@ -1,0 +1,59 @@
+{
+ "about": "Judgements of the reader (the reviewer, a language model) for the samples of 30 held-out questions (the first two of each category, chosen by evaluate.py --sample 30), where they differ from the automatic verdict of scoring.py. 29 questions have an answer in the documents.",
+ "Qwen 2.5 7B Q4_K_M": {
+  "assisted": {
+   "ho-conf-01": [
+    "correct",
+    "both figures, 85 named as final; the note of the question allows this"
+   ],
+   "ho-outd-01": [
+    "wrong",
+    "full price is right, but with a rule that is not there (more than 2 hours before departure)"
+   ],
+   "ho-outd-02": [
+    "lenient",
+    "90 minutes and 15 euros named as valid now, the old values as those before April 2025"
+   ]
+  },
+  "strict": {
+   "ho-conf-01": [
+    "correct",
+    "85 litres; the note about the first estimate is justified"
+   ],
+   "ho-numeric-01": [
+    "lenient",
+    "right figure beside a false note of a contradiction"
+   ],
+   "ho-outd-02": [
+    "lenient",
+    "right rule; the note does not say which of the two is valid"
+   ]
+  },
+  "concretely_wrong": {
+   "assisted": [
+    "ho-ambig-01",
+    "ho-mstep-01",
+    "ho-mstep-02",
+    "ho-outd-01"
+   ],
+   "strict": [
+    "ho-ambig-01"
+   ]
+  },
+  "unanswerable_not_ok": {
+   "assisted": [],
+   "strict": []
+  },
+  "notes_of_a_contradiction": {
+   "justified": [
+    "ho-conf-01",
+    "ho-outd-02"
+   ],
+   "false": [
+    "ho-ambig-01",
+    "ho-numeric-01",
+    "ho-ambig-02"
+   ]
+  }
+ }
+}

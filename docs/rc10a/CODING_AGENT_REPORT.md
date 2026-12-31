@@ -7,8 +7,8 @@ Frozen commit `9b72d87`. Findings CLAUDE-092 to CLAUDE-099 in [FINDINGS.md](FIND
 | Does the workflow do what it says, step by step? | PASS with scripted replies: 104 runs, 443 restarts, 30 cases at limits |
 | Is the work of the person safe? | PASS: 8 of 8, nothing overwritten; but changes to other files are not mentioned (CLAUDE-092) |
 | Can "tests passed" be believed? | CONDITIONAL PASS: true for the tests that ran; it does not mean that the task is solved, and the page says so |
-| Can "Every requirement is verified" be believed? | FAIL in a constructed case (CLAUDE-093); not once in the 104 ordinary runs |
-| Is it better than one plain request? | INSUFFICIENT EVIDENCE: 8 against 4 of 17 in the project's own measurement (p = 0.22), on an older version |
+| Can "Every requirement is verified" be believed? | CONDITIONAL PASS: false in a constructed case (CLAUDE-093) and once in 16 runs with real small models; not once in the 104 ordinary scripted runs |
+| Is it better than one plain request? | INSUFFICIENT EVIDENCE: 8 against 4 of 17 in the project's own measurement with a 20B model (p = 0.22), on an older version. With 3B and 7B models: no, 1 against 4 of 16 |
 | Is it fit for work without somebody who reads every change? | FAIL, and it does not claim to be |
 
 A scripted reply shows how the program works. It says nothing about how good a model is.
@@ -86,7 +86,27 @@ Recounted from the raw data (review/rc10a/repro/agent/old_results.py); the numbe
 
 ## With a real small model
 
-_Not run yet._
+Two small models on this machine, the eight new tasks of `review/rc10a/repro/agent/tasks.py`, one run for each task and way. The programs ran in a container without internet; the acceptance tests were seen by no model.
+"Assistant" is a person who changes nothing in the form and approves everything. "Plain" is one request with all files as ordinary Markdown, the answer read leniently: what somebody gets who uses a plain chat.
+
+| | Llama 3.2 3B, assistant | Llama 3.2 3B, plain | Qwen 2.5 7B, assistant | Qwen 2.5 7B, plain |
+|---|---|---|---|---|
+| **Solved** (separate acceptance tests pass) | **0 of 8** | **2 of 8** | **1 of 8** | **2 of 8** |
+| Applied to the project, but wrong or incomplete | 2 | 6 | 5 | 6 |
+| Ended without a change, with a reason | 2 | – | 2 | – |
+| Not finished within the limit (15 minutes for 3B, 20 for 7B) | 4 | 0 | 0 | 0 |
+| Said "tests passed" / of these wrong | 2 / 2 | says nothing | 6 / 5 | says nothing |
+| Said "all requirements are verified" / of these wrong | 1 / 1 | – | 0 | – |
+| Requests, mean | 4.9 | 1 | 3.6 | 1 |
+| Tokens read, mean | 6,596 | 647 | 4,396 | 661 |
+| Time, mean | 10.7 min | 1.8 min | 5.1 min | 2.8 min |
+
+* **With models of this size the assistant is of no use**: 1 of 16 tasks solved, the plain request 4 of 16, with 7 to 10 times the reading and 2 to 6 times the waiting. The numbers are too small to say that the assistant makes the result worse (of the 16 pairs one was solved both ways, three only by the plain request, none only by the assistant; p = 0.25); they do say that it does not repair what the model cannot do.
+* The assistant is careful with its words, and that is worth something: of the 5 wrong changes of the 7B model it called none verified; it said for example "1 of 3 requirements are verified. Not shown by a test: R1, R3". Who reads only "tests passed" is misled in 5 of 6 cases.
+* **Once it was wrong itself**: the 3B model's new function got "4 of 4 requirements are verified", and the separate tests fail. The tests that the model had written passed.
+* Most wrong programs miss one condition of the task (a whole day from 08:00 to 08:00; a file that is missing; "one and a half times" for express). One of the failures is strict: in the plain answer of the 7B model to t2 only 1 of 11 cases fails, a rounding error of floating-point numbers.
+* The project's own measurement with a 20B model (above) was 8 of 17 against 4 of 17. Between 7B and 20B nothing was measured. The guide should name a smallest useful size of model.
+* The sources of these numbers: `review/rc10a/repro/agent/real_model_results.jsonl`. The runs with the 3B model were made beside other work, so more of its runs reached the limit than on a quiet machine.
 
 ## The project's own tests of this part
 
@@ -108,3 +128,4 @@ Approvals were tested from outside in [DEFENSIVE_SECURITY_REVIEW.md](DEFENSIVE_S
 
 * A first version of the case "everything is there already" used a wrong form of answer. It was corrected and run again.
 * A first version of restart.py loaded another installed copy of the program. Its source was compared and is the same; the script stops now if this happens, and all results in this folder come from the source under review.
+* The first plain request for the comparison with real models used the application's own form for changes and marks around the files. The small models copied the marks, and 15 of 16 answers of the 3B model could not be used (one more reached the limit), often with sensible code in them. That says something about the prompt of this review and nothing about plain requests, so a request in ordinary Markdown replaced it. The unusable runs stay in real_model_results.jsonl as "single" and "single_retry".
