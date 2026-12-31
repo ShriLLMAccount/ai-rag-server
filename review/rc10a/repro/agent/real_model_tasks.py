@@ -5,7 +5,9 @@ acceptance tests, which no model sees.
     python real_model_tasks.py --table real.jsonl
 
 Ways (--ways): assistant (settings of a person who changes nothing in the form, and approves everything), single (one request with all files of the
-project, no second try), single_retry (the same, but asked once more if the answer cannot be used, with the reason).
+project in the application's own format, no second try), single_retry (the same, but asked once more if the answer cannot be used, with the reason),
+markdown (one request, files as a heading with a code block, read leniently: what a person gets who uses a plain chat). **markdown is the fair
+comparison**: small models copy the marks around the files in "single", and such answers cannot be used.
 One JSON line for each task and way. Start it again and it goes on: finished pairs are left out, pairs that ended with an error of this script or of the
 connection are tried again. A pair that reaches the time limit counts as finished ("time").
 
@@ -19,6 +21,7 @@ import argparse
 import asyncio
 import json
 import os
+import re
 import sys
 import time
 import traceback
@@ -48,6 +51,16 @@ some lines exactly as they are in the file
 the new lines
 >>>>>>> REPLACE
 EDIT>>>
+
+Do everything that the task asks for and nothing else. Do not change existing tests."""
+MARKDOWN = """You are a careful programmer. You get a task and all files of a small Python project. Make the change that the task asks for.
+
+For each file that you change or add, write its path as a heading and then the complete new text of the file in a code block, like this:
+
+### path/of/the/file.py
+```python
+the complete new text of the file
+```
 
 Do everything that the task asks for and nothing else. Do not change existing tests."""
 ANSWER = "Decide this yourself from the words of the task. There is nobody who can say more."
@@ -118,7 +131,25 @@ async def single(t, h, a, note, *, retry=False):
     return {"state": "UNUSABLE" if errors else "APPLIED", "reason": "; ".join(errors)[:400], "applied": not errors, "requests": n, **used}
 
 
-WAYS = {"assistant": assistant, "single": single, "single_retry": lambda *x: single(*x, retry=True)}
+async def markdown(t, h, a, note):
+    p = h.project(t.project)
+    note["pid"] = p["id"]
+    cand = h.ctx.providers.route("private", RoutingPolicy(provider_id="coder", model=a.model))[0]
+    files = "\n\n".join(f"### {k}\n```\n{v}```" for k, v in t.project.items())
+    text, usage = await h.ctx.providers.complete(cand, ChatRequest(messages=[{"role": "system", "content": MARKDOWN}, {"role": "user", "content": f"# Task\n{t.request}\n\n# Files of the project\n\n{files}"}],
+                                                                   model=cand.model, params=GenerationParams(max_tokens=a.answer, temperature=0.1), timeout_s=float(a.request_seconds)))
+    new = {}
+    for m in re.finditer(r"(?:^|\n)[#*\s]*`?([\w./-]+\.\w+)`?[*:]*[ \t]*\n+```[\w+-]*\n(.*?)\n?```", text, re.DOTALL):
+        path = m[1].removeprefix("./")
+        if not path.startswith("/") and ".." not in path.split("/"):
+            new[path] = m[2] + "\n"
+    for path, body in new.items():
+        h.ctx.workspace.write(p["id"], path, body)
+    return {"state": "APPLIED" if new else "UNUSABLE", "reason": "" if new else "no file with a heading and a code block in the answer", "applied": bool(new), "requests": 1,
+            "input_tokens": usage.get("prompt_tokens") or 0, "output_tokens": usage.get("completion_tokens") or 0, "text": text[:6000]}
+
+
+WAYS = {"markdown": markdown, "assistant": assistant, "single": single, "single_retry": lambda *x: single(*x, retry=True)}
 
 
 async def one(t, way, a):
