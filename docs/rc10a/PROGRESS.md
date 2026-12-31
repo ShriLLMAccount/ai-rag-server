@@ -16,15 +16,17 @@ Review and verification only. Production files stay identical to RC9.
 * Behaviour with a real model: streaming, history, stopping, a server that dies in the middle, return after a restart.
 * Trial plan for the laptop, order of corrections.
 
+* Whole suite on Python 3.11, 3.12, 3.13 and 3.14, browser tests, nine live tests with local models: [TEST_RESULTS.md](TEST_RESULTS.md).
+
 ## Running
 
-* Whole suite on Python 3.12, 3.11, 3.13 and 3.14, then the browser tests.
+* The remaining answers of a real 3B model to the held-out questions, strict and assisted.
+* Four hours of mixed work in containers.
 
 ## Next
 
-1. The remaining answers of real local models to the held-out questions, then reading by hand as `SCORING.md` demands; coding tasks with a real model.
-2. Hours of mixed load.
-3. Executive summary with the verdicts, final control.
+1. Reading of the answers by hand as `SCORING.md` demands; smaller samples with other models; coding tasks with a real model.
+2. Executive summary with the verdicts, final control.
 
 ## Changes to the review environment
 

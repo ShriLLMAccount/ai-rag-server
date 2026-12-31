@@ -7,9 +7,9 @@ Written by `review/rc10a/tools/render_findings.py` from `findings.json`; change 
 | P0 | blocks an isolated trial, or an immediate risk of losing much data | 0 | 0 |
 | P1 | must be resolved before real or private data | 3 | 3 |
 | P2 | important | 23 | 19 |
-| P3 | minor | 52 | 43 |
+| P3 | minor | 53 | 44 |
 | P4 | optional | 32 | 11 |
-| all | | 110 | 76 |
+| all | | 111 | 77 |
 
 | Id | Severity | Kind | Finding |
 |---|---|---|---|
@@ -91,6 +91,7 @@ Written by `review/rc10a/tools/render_findings.py` from `findings.json`; change 
 | [CLAUDE-108](#claude-108) | P3 | confirmed defect | The index takes the first 50,000 files of a workspace and leaves out the rest without a word |
 | [CLAUDE-109](#claude-109) | P3 | confirmed defect | When a sentence is withheld, the next one that refers to it is still shown: "This fine was imposed by …" without the fine |
 | [CLAUDE-110](#claude-110) | P3 | confirmed defect | "The documents disagree here" about different periods and about the minutes of two meetings |
+| [CLAUDE-111](#claude-111) | P3 | confirmed defect | The project's script for hours of mixed work cannot start since RC8, so its evidence for long running ends with RC7 |
 | [CLAUDE-005](#claude-005) | P4 | confirmed defect | A bad request that quotes the words blocked_api_access is reported as a spending limit |
 | [CLAUDE-009](#claude-009) | P4 | confirmed defect | The switch of the sandbox has two names, and each is ignored without a word in one kind of installation |
 | [CLAUDE-012](#claude-012) | P4 | documentation discrepancy | Living documents contradict the code or each other in 17 of 94 checked claims |
@@ -1395,6 +1396,22 @@ Files: `backend/airag/grounding/conflicts.py:57`, `backend/airag/grounding/confl
 * **Reproduction:** review/rc10a/repro/rag/leftovers_and_conflicts.py, cases 'next meeting' and 'passengers'
 * **Recommended correction:** If the question names a year or a date, compare only passages of that period, taken from the sentence, the heading or the file name; without a period in the question say "different values in different documents" and give the dates of the documents.
 * **Recommended test:** Both cases of the script, and one true contradiction for the same year that must still be reported.
+
+## CLAUDE-111
+
+**The project's script for hours of mixed work cannot start since RC8, so its evidence for long running ends with RC7**
+
+P3, confirmed defect, confidence high, component: scripts / evidence
+
+Files: `scripts/stability.py:487`, `scripts/migration_drill.py:253`, `backend/airag/providers/registry.py:359`, `docs/TEST_RESULTS.md:67`
+
+* **Expected:** `python scripts/stability.py --image … --work …` runs, as described in its header and in TEST_RESULTS.
+* **Observed:** It ends after the start of the containers: PUT /api/providers/drill answers 400, "model.example.invalid is not this computer, so the provider cannot be 'local'". The containers keep running. The check came with RC8; migration_drill.py was adapted, stability.py was not.
+* **Impact:** None for the application. But nobody ran this version for hours with this script, and TEST_RESULTS links to the RC7 report without saying that the script does not work with the present version.
+* **Evidence:** Run against an image of the frozen commit. With "private_remote" in that one line, in a disposable clone, it runs; see the long run in PERFORMANCE_REPORT.md.
+* **Reproduction:** python scripts/stability.py --image airag:rc9 --work DIR --hours 1
+* **Recommended correction:** The same second try as in migration_drill.py; stop the containers if the preparation fails; a run of a few minutes in CI.
+* **Recommended test:** CI starts the script with --hours 0.05.
 
 ## CLAUDE-005
 

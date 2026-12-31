@@ -1,6 +1,6 @@
 # Determinism and quality of the tests
 
-Frozen commit `9b72d87`. Findings CLAUDE-100 to CLAUDE-107 and CLAUDE-091 in [FINDINGS.md](FINDINGS.md). Scripts: `review/rc10a/repro/tests`.
+Frozen commit `9b72d87`. Findings CLAUDE-100 to CLAUDE-107, CLAUDE-111 and CLAUDE-091 in [FINDINGS.md](FINDINGS.md). Scripts: `review/rc10a/repro/tests`.
 
 ## Four kinds of tests that must not be mixed
 

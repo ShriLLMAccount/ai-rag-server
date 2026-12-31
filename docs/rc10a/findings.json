@@ -2224,5 +2224,26 @@
   "recommended_fix": "If the question names a year or a date, compare only passages of that period, taken from the sentence, the heading or the file name; without a period in the question say \"different values in different documents\" and give the dates of the documents.",
   "recommended_test": "Both cases of the script, and one true contradiction for the same year that must still be reported.",
   "confidence": "high"
+ },
+ {
+  "id": "CLAUDE-111",
+  "title": "The project's script for hours of mixed work cannot start since RC8, so its evidence for long running ends with RC7",
+  "severity": "P3",
+  "classification": "confirmed_defect",
+  "component": "scripts / evidence",
+  "files": [
+   "scripts/stability.py:487",
+   "scripts/migration_drill.py:253",
+   "backend/airag/providers/registry.py:359",
+   "docs/TEST_RESULTS.md:67"
+  ],
+  "expected_behavior": "`python scripts/stability.py --image … --work …` runs, as described in its header and in TEST_RESULTS.",
+  "observed_behavior": "It ends after the start of the containers: PUT /api/providers/drill answers 400, \"model.example.invalid is not this computer, so the provider cannot be 'local'\". The containers keep running. The check came with RC8; migration_drill.py was adapted, stability.py was not.",
+  "impact": "None for the application. But nobody ran this version for hours with this script, and TEST_RESULTS links to the RC7 report without saying that the script does not work with the present version.",
+  "evidence": "Run against an image of the frozen commit. With \"private_remote\" in that one line, in a disposable clone, it runs; see the long run in PERFORMANCE_REPORT.md.",
+  "reproduction": "python scripts/stability.py --image airag:rc9 --work DIR --hours 1",
+  "recommended_fix": "The same second try as in migration_drill.py; stop the containers if the preparation fails; a run of a few minutes in CI.",
+  "recommended_test": "CI starts the script with --hours 0.05.",
+  "confidence": "high"
  }
 ]
