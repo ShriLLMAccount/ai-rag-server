@@ -1,5 +1,5 @@
 """Purpose: run one browser script of this folder against a fresh temporary server.
-How:  AIRAG_SRC=<repo copy> python run.py dup_clicks.cjs   (needs Node with playwright+Chromium; axe checks need AXE=<path to axe.min.js>)
+How:  AIRAG_SRC=<repo copy> python run.py dup_effects.cjs   (needs Node with playwright+Chromium; axe checks need AXE=<path to axe.min.js>)
 Environment for the server can be given as AIRAG_* variables. Everything is removed afterwards."""
 import os, socket, subprocess, sys, tempfile, time, urllib.request
 from pathlib import Path

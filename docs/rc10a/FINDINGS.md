@@ -6,10 +6,10 @@ Written by `review/rc10a/tools/render_findings.py` from `findings.json`; change 
 |---|---|---|---|
 | P0 | blocks an isolated trial, or an immediate risk of losing much data | 0 | 0 |
 | P1 | must be resolved before real or private data | 3 | 3 |
-| P2 | important | 21 | 17 |
-| P3 | minor | 43 | 37 |
-| P4 | optional | 24 | 8 |
-| all | | 91 | 65 |
+| P2 | important | 23 | 19 |
+| P3 | minor | 48 | 40 |
+| P4 | optional | 25 | 9 |
+| all | | 99 | 71 |
 
 | Id | Severity | Kind | Finding |
 |---|---|---|---|
@@ -37,6 +37,8 @@ Written by `review/rc10a/tools/render_findings.py` from `findings.json`; change 
 | [CLAUDE-083](#claude-083) | P2 | confirmed defect | A failing server at sign-in or at page load is shown as wrong credentials or as signed out |
 | [CLAUDE-084](#claude-084) | P2 | confirmed defect | After signing out and in again in one tab, every other tab is refused with 'CSRF token missing or invalid' until it is loaded again |
 | [CLAUDE-085](#claude-085) | P2 | confirmed defect | A conversation open in two tabs: the question goes to another provider than the page shows |
+| [CLAUDE-092](#claude-092) | P2 | confirmed defect | The last decision does not say that other files of the project were changed during the run |
+| [CLAUDE-093](#claude-093) | P2 | confirmed defect | "Every requirement is verified" although the new part was not made, if the sentence also asks for compatibility |
 | [CLAUDE-001](#claude-001) | P3 | confirmed defect | An error page of a proxy (403, 413, 429, 500) is shown to the user as raw HTML |
 | [CLAUDE-004](#claude-004) | P3 | confirmed defect | Right answers that list one or two names are withheld in strict mode |
 | [CLAUDE-007](#claude-007) | P3 | confirmed defect | check-config accepts numbers and names with which the application fails, or silently finds nothing |
@@ -80,6 +82,11 @@ Written by `review/rc10a/tools/render_findings.py` from `findings.json`; change 
 | [CLAUDE-088](#claude-088) | P3 | confirmed defect | Text typed into some dialogs is lost when saving fails |
 | [CLAUDE-089](#claude-089) | P3 | confirmed defect | A message to a conversation that was deleted elsewhere waits for ever |
 | [CLAUDE-090](#claude-090) | P3 | confirmed defect | Only the newest 500 conversations are listed, without a word about the rest |
+| [CLAUDE-094](#claude-094) | P3 | confirmed defect | "Do not change src/app.py" is not read as a restriction if the path has no backticks |
+| [CLAUDE-095](#claude-095) | P3 | confirmed defect | An empty text "" in a task joins several sentences into one point |
+| [CLAUDE-096](#claude-096) | P3 | confirmed defect | If nothing was changed, each point is still labelled "changed, not verified" |
+| [CLAUDE-097](#claude-097) | P3 | documentation discrepancy | The version under review was not measured with a model, and the pages do not say so |
+| [CLAUDE-098](#claude-098) | P3 | design limitation | In the comparison the single request gets no second try after an answer that cannot be used |
 | [CLAUDE-005](#claude-005) | P4 | confirmed defect | A bad request that quotes the words blocked_api_access is reported as a spending limit |
 | [CLAUDE-009](#claude-009) | P4 | confirmed defect | The switch of the sandbox has two names, and each is ignored without a word in one kind of installation |
 | [CLAUDE-012](#claude-012) | P4 | documentation discrepancy | Living documents contradict the code or each other in 17 of 94 checked claims |
@@ -104,6 +111,7 @@ Written by `review/rc10a/tools/render_findings.py` from `findings.json`; change 
 | [CLAUDE-080](#claude-080) | P4 | documentation discrepancy | Decrypting a backup as documented leaves a copy that other users of the machine can read |
 | [CLAUDE-081](#claude-081) | P4 | documentation discrepancy | The upgrade guide that the README links does not mention RC8 or RC9 |
 | [CLAUDE-091](#claude-091) | P4 | test coverage gap | One test of the suite fails on Python 3.14, because the standard library reads with larger buffers |
+| [CLAUDE-099](#claude-099) | P4 | confirmed defect | Some texts at a limit are hard to understand or do not name the way out |
 
 ## CLAUDE-006
 
@@ -120,6 +128,7 @@ Files: `backend/airag/providers/registry.py:460`, `backend/airag/api/routes_prov
 * **Reproduction:** Run review/rc10a/repro/arch/stale_config_provider.py (AIRAG_SRC=<checkout>)
 * **Recommended correction:** At the start, switch off every row with managed_by = 'config' whose id is not in the loaded file (keep the row for history), log it, and let the interface show 'no longer in the file' with Delete. Decide the case 'file unset' explicitly.
 * **Recommended test:** Start with a file with two entries, restart with one and with none: the removed one is not enabled, is not a candidate, and can be deleted in the interface.
+* **Checked a second time by the lead reviewer:** its script or an own experiment was run again against the frozen source, with the same result
 
 ## CLAUDE-035
 
@@ -136,6 +145,7 @@ Files: `backend/airag/db/migrations/0001_initial.sql`, `frontend/static/js/docum
 * **Reproduction:** review/rc10a/repro/db/fts_remains.py; review/rc10a/repro/db/deletion_search.py
 * **Recommended correction:** Run the FTS5 command 'optimize' after deletions (or in the hourly clean-up) and on the copy that goes into a backup. The FTS5 option secure-delete needs SQLite 3.42 or newer; the image has 3.40.1.
 * **Recommended test:** Delete a document, then search all bytes of airag.db and of a new archive for a unique word.
+* **Checked a second time by the lead reviewer:** its script or an own experiment was run again against the frozen source, with the same result
 
 ## CLAUDE-052
 
@@ -152,6 +162,7 @@ Files: `backend/airag/api/routes_code.py:70`, `backend/airag/api/routes_code.py:
 * **Reproduction:** review/rc10a/repro/rag/api_findings.py
 * **Recommended correction:** Drop or re-read the document on write, rename and delete; or compare size and time of cited files and show 'changed since it was indexed'.
 * **Recommended test:** Edit, rename, delete, then search and ask without indexing.
+* **Checked a second time by the lead reviewer:** its script or an own experiment was run again against the frozen source, with the same result
 
 ## CLAUDE-002
 
@@ -200,6 +211,7 @@ Files: `backend/airag/core/redaction.py:20-50`, `backend/airag/core/redaction.py
 * **Reproduction:** review/rc10a/repro/sec/redaction_corpus.py, review/rc10a/repro/sec/secrets_flow.py
 * **Recommended correction:** Allow an optional quote after the name in both assignment patterns; add prefixes of the services that have presets (gsk_) and of common ones (glpat-, npm_, pypi-, xai-), 'Bearer <value>', and names ending in token/pass. Say in the interface that hiding is a help and no guarantee. Rebuild the index afterwards, because stored passages keep their text.
 * **Recommended test:** A table of formats with and without quoted keys, and one test through index and attachment to a recording server.
+* **Checked a second time by the lead reviewer:** its script or an own experiment was run again against the frozen source, with the same result
 
 ## CLAUDE-017
 
@@ -216,6 +228,7 @@ Files: `backend/airag/gitops/service.py:529-564`, `backend/airag/api/routes_code
 * **Reproduction:** review/rc10a/repro/sec/data_class_enforcement.py
 * **Recommended correction:** Refuse a push for local_only (409); for private and sensitive, name the class and the target in the question and in the audit entry. Or change the sentence in the interface and the documentation.
 * **Recommended test:** Push of a local_only project is refused and nothing arrives at the bare repository.
+* **Checked a second time by the lead reviewer:** its script or an own experiment was run again against the frozen source, with the same result
 
 ## CLAUDE-025
 
@@ -248,6 +261,7 @@ Files: `backend/airag/api/routes_chat.py:194-211`, `backend/airag/ops/datadir.py
 * **Reproduction:** review/rc10a/repro/db/workspace_after_project_deletion.py
 * **Recommended correction:** Use remove_tree(), report failure, and let the clean-up remove workspaces/p_* without a project row.
 * **Recommended test:** Delete a project with a 0555 directory, and kill between row and directory; after tidy() no directory is left.
+* **Checked a second time by the lead reviewer:** its script or an own experiment was run again against the frozen source, with the same result
 
 ## CLAUDE-037
 
@@ -264,6 +278,7 @@ Files: `backend/airag/core/conversations.py:140-181`, `backend/airag/api/routes_
 * **Reproduction:** review/rc10a/repro/db/attachments_of_forks.py (checks 1, 2)
 * **Recommended correction:** Decide ownership of shared attachments by the messages that use them, in project deletion and move as in of_conversation(); or copy the row on fork.
 * **Recommended test:** Fork, move, delete the old project: attachment of the fork is still downloadable and usable.
+* **Checked a second time by the lead reviewer:** its script or an own experiment was run again against the frozen source, with the same result
 
 ## CLAUDE-038
 
@@ -312,6 +327,7 @@ Files: `backend/airag/grounding/evidence.py:151`, `backend/airag/grounding/evide
 * **Reproduction:** review/rc10a/repro/rag/table_columns.py (function level, all formats); review/rc10a/repro/rag/api_findings.py (through the HTTP API)
 * **Recommended correction:** Read 'row N: a | b' of an .xlsx as a table row with the first row of the sheet as header; detect ';' and tab for .csv/.tsv (csv.Sniffer on the header, or the reader hands over the delimiter).
 * **Recommended test:** One table in every format that parsers.py reads, with every wrong column and every wrong row as statement: same result for all formats.
+* **Checked a second time by the lead reviewer:** its script or an own experiment was run again against the frozen source, with the same result
 
 ## CLAUDE-054
 
@@ -328,6 +344,7 @@ Files: `backend/airag/grounding/verify.py:92`, `backend/airag/grounding/verify.p
 * **Reproduction:** review/rc10a/repro/rag/api_findings.py; review/rc10a/repro/rag/unit_case.py
 * **Recommended correction:** Match the units of _NO_UNIT without regard to case, and treat an unknown word after the number as a reason not to assume a series unless the name occurs with several numbers and no unit.
 * **Recommended test:** The three plans with GB/gb, EUR/euros, kWh; a German price list.
+* **Checked a second time by the lead reviewer:** its script or an own experiment was run again against the frozen source, with the same result
 
 ## CLAUDE-055
 
@@ -344,6 +361,7 @@ Files: `backend/airag/grounding/verify.py:74`, `backend/airag/grounding/verify.p
 * **Reproduction:** review/rc10a/repro/rag/run_grounding_cases.py --cases grounding_cases_targeted.json --show
 * **Recommended correction:** Compare the modal class (obligation / permission / ability) of the matched clause like negation.
 * **Recommended test:** must/may/can/should pairs both ways.
+* **Checked a second time by the lead reviewer:** its script or an own experiment was run again against the frozen source, with the same result
 
 ## CLAUDE-056
 
@@ -376,6 +394,7 @@ Files: `backend/airag/retrieval/parsers.py:131`
 * **Reproduction:** review/rc10a/repro/rag/parsing_fidelity.py
 * **Recommended correction:** Try cp1252 (or a small detector) for the fallback, replace single bad bytes of an otherwise valid UTF-8 file, and set note = 'not UTF-8; read as ...'.
 * **Recommended test:** One file per encoding: content right or note present.
+* **Checked a second time by the lead reviewer:** its script or an own experiment was run again against the frozen source, with the same result
 
 ## CLAUDE-058
 
@@ -408,6 +427,7 @@ Files: `backend/airag/orchestration/runner.py:650-676`
 * **Reproduction:** review/rc10a/repro/conc/review_required_lost.py
 * **Recommended correction:** Before leaving a stage, decide from the database: any required step of this seq in 'failed' that the owner did not release -> pause. Do it before the 'continue' for the budget, too.
 * **Recommended test:** Kill/restart test with one failed required step and one running step; budget round test with a failed required step.
+* **Checked a second time by the lead reviewer:** the code was read and shows the described behaviour
 
 ## CLAUDE-069
 
@@ -440,6 +460,7 @@ Files: `frontend/static/js/providers.js:376`, `frontend/static/js/providers.js:3
 * **Reproduction:** python review/rc10a/repro/ui/run.py review/rc10a/repro/ui/tabs.cjs; python review/rc10a/repro/ui/run.py review/rc10a/repro/ui/stale.cjs
 * **Recommended correction:** Send a version with the form (or only changed fields) and refuse with 409; show the difference.
 * **Recommended test:** Two sessions edit one provider and one project; the later save of an older form must not restore an approval.
+* **Checked a second time by the lead reviewer:** its script or an own experiment was run again against the frozen source, with the same result
 
 ## CLAUDE-083
 
@@ -456,6 +477,7 @@ Files: `frontend/static/js/app.js:23`, `frontend/static/js/app.js:59`
 * **Reproduction:** python review/rc10a/repro/ui/run.py review/rc10a/repro/ui/sessions.cjs
 * **Recommended correction:** Treat only 401 as signed out; otherwise failed() with retry.
 * **Recommended test:** Start the page while the server is down, bring it up, expect the page.
+* **Checked a second time by the lead reviewer:** its script or an own experiment was run again against the frozen source, with the same result
 
 ## CLAUDE-084
 
@@ -472,6 +494,7 @@ Files: `frontend/static/js/api.js:2`, `frontend/static/js/app.js:23`, `backend/a
 * **Reproduction:** python review/rc10a/repro/ui/run.py review/rc10a/repro/ui/sessions.cjs
 * **Recommended correction:** On 403 for the token: read /api/auth/me once, retry once.
 * **Recommended test:** Two tabs, sign out and in in one, send in the other.
+* **Checked a second time by the lead reviewer:** its script or an own experiment was run again against the frozen source, with the same result
 
 ## CLAUDE-085
 
@@ -488,6 +511,41 @@ Files: `frontend/static/js/chat.js:567`
 * **Reproduction:** python review/rc10a/repro/ui/run.py review/rc10a/repro/ui/tabs.cjs
 * **Recommended correction:** Send the provider and class the page shows; refuse if they differ.
 * **Recommended test:** Two tabs, change in one, send in the other.
+* **Checked a second time by the lead reviewer:** its script or an own experiment was run again against the frozen source, with the same result
+
+## CLAUDE-092
+
+**The last decision does not say that other files of the project were changed during the run**
+
+P2, confirmed defect, confidence high, component: coding assistant: final decision
+
+Files: `backend/airag/agent/service.py:528`, `backend/airag/agent/service.py:1333`, `backend/airag/agent/workcopy.py:194`, `frontend/static/js/agent.js:557`
+
+* **Expected:** If the person changed any file of the project since the run began, the last decision names these files and offers to take them over and to run the tests again, because the tests ran without them.
+* **Observed:** Only files that the assistant changed as well are compared. A new module and its test, written by the person during the run, are not mentioned (drift is an empty list, so the button "Take my changes over" is not shown). The result is applied, and the run ends with "tests passed: 3 passed, 0 failed", although a test of the project fails afterwards.
+* **Impact:** The person believes in a tested result that was never tested together with their own work. Nothing of theirs is overwritten. The run can be long with a local model, so parallel work is likely.
+* **Evidence:** review/rc10a/repro/agent/other_file.out: the person's test passes with the old program and fails after the result was applied; the application names no file. The same function without the restriction to the changed files finds both files. If take_over is called first, the application runs the tests with them, finds the failure (3 passed, 1 failed) and applies nothing.
+* **Reproduction:** python review/rc10a/repro/agent/other_file.py; also the last case of review/rc10a/repro/agent/person.py
+* **Recommended correction:** Compare all files for the last decision (copies.drift(run) without a list). Keep the refusal for files that both sides changed. For the others show a notice with the names and offer the existing take-over with a new run of the tests.
+* **Recommended test:** Change a file that the assistant did not touch, while the run waits for the last decision. Expect its name in the approval, and after the take-over a new run of the tests.
+* **Checked a second time by the lead reviewer:** the code was read and shows the described behaviour
+
+## CLAUDE-093
+
+**"Every requirement is verified" although the new part was not made, if the sentence also asks for compatibility**
+
+P2, confirmed defect, confidence high, component: coding assistant: evidence for a requirement
+
+Files: `backend/airag/agent/evidence.py:487`, `backend/airag/agent/requirements.py:349`
+
+* **Expected:** A point that asks for something new is verified only by a test that failed without the change. If no test contains a name that the point asks for, the state is "look at it", as it is for all other points.
+* **Observed:** A sentence such as "Give `price` an optional parameter `express` ..., but existing calls must keep working" becomes one point of the type compatibility. For this type a test that passes before and after the change is enough. The test only called the old form, the change was one word in a comment, and the run ended with "Every requirement is verified. 1 of 1 requirements are verified." The check for missing names is made for other proofs, not in this branch.
+* **Impact:** This is the strongest statement of the assistant, and it is false here. Two signs work against it: a warning at the approval of the tests ("no test looks at express"), and the sentence "No test is new and none failed before". The last decision has no warning. It needs a weak test, a change that misses the point, and a mixed sentence. In the quick strategy without tests from the task it did not happen.
+* **Evidence:** review/rc10a/repro/agent/compat.out (standard strategy) and the first line of review/rc10a/repro/agent/points.out. In both the separate acceptance tests fail.
+* **Reproduction:** python review/rc10a/repro/agent/compat.py; python review/rc10a/repro/agent/points.py
+* **Recommended correction:** In the branch for compatibility, return "look" if names of the point are in no test (the value `missing` is there already). Better: split "..., but existing ... must ..." into two points.
+* **Recommended test:** One mixed sentence, a test that passes before and after, and a change that does nothing: the level must not be "verified".
+* **Checked a second time by the lead reviewer:** the code was read and shows the described behaviour
 
 ## CLAUDE-001
 
@@ -888,6 +946,7 @@ Files: `backend/airag/core/prompt.py:61`, `backend/airag/core/prompt.py:121`, `b
 * **Reproduction:** review/rc10a/repro/rag/api_findings.py
 * **Recommended correction:** Cut with one helper that walks the text until estimate_tokens reaches the budget.
 * **Recommended test:** For each of the three places: estimate_tokens(prompt) + answer <= window with CJK text.
+* **Checked a second time by the lead reviewer:** its script or an own experiment was run again against the frozen source, with the same result
 
 ## CLAUDE-060
 
@@ -936,6 +995,7 @@ Files: `backend/airag/retrieval/service.py:902`
 * **Reproduction:** review/rc10a/repro/rag/api_findings.py
 * **Recommended correction:** Remove equal texts in the search, before top_k.
 * **Recommended test:** 12 copies plus one other document.
+* **Checked a second time by the lead reviewer:** its script or an own experiment was run again against the frozen source, with the same result
 
 ## CLAUDE-063
 
@@ -984,6 +1044,7 @@ Files: `backend/airag/retrieval/chunking.py:49`
 * **Reproduction:** review/rc10a/repro/rag/api_findings.py
 * **Recommended correction:** Cut at the last blank before the limit and overlap.
 * **Recommended test:** A number across position 1,800.
+* **Checked a second time by the lead reviewer:** its script or an own experiment was run again against the frozen source, with the same result
 
 ## CLAUDE-070
 
@@ -1112,6 +1173,7 @@ Files: `frontend/static/js/app.js:226`, `frontend/static/js/app.js:237`
 * **Reproduction:** python review/rc10a/repro/ui/run.py review/rc10a/repro/ui/sessions.cjs
 * **Recommended correction:** Compare the user at sign-in with the owner of the drafts.
 * **Recommended test:** Expire the session, sign in as another user, look at sessionStorage.
+* **Checked a second time by the lead reviewer:** its script or an own experiment was run again against the frozen source, with the same result
 
 ## CLAUDE-087
 
@@ -1176,6 +1238,86 @@ Files: `backend/airag/core/conversations.py:55`, `frontend/static/js/chat.js:745
 * **Reproduction:** AIRAG_MANY=1500 python review/rc10a/repro/ui/run.py review/rc10a/repro/ui/lists.cjs
 * **Recommended correction:** Return the total or pages; filter 'No project' on the server.
 * **Recommended test:** 501 conversations: the page must say so.
+
+## CLAUDE-094
+
+**"Do not change src/app.py" is not read as a restriction if the path has no backticks**
+
+P3, confirmed defect, confidence high, component: coding assistant: points of a task
+
+Files: `backend/airag/agent/requirements.py:87`, `backend/airag/agent/requirements.py:95`
+
+* **Expected:** The guide says that "Do not change ..." is looked up afterwards (docs/rc6/USER_GUIDE.md:22). A path in plain words is looked up as well.
+* **Observed:** With backticks the point is a restriction, and a forbidden change gives "Not fulfilled: R4" and has to be confirmed. Without them it is an ordinary point, and the same change ends with "Not shown by a test: R4". 5 of 7 wordings that were tried were not recognised.
+* **Impact:** A clear order of the person is broken, and the person is not told so. A softer hint exists if the plan does not name the file ("is not among the files named in the plan"), and every change is shown before it is approved.
+* **Evidence:** review/rc10a/repro/agent/points.out, review/rc10a/repro/agent/forbidden.out
+* **Reproduction:** python review/rc10a/repro/agent/points.py; python review/rc10a/repro/agent/forbidden.py
+* **Recommended correction:** Accept words that look like a path (with a slash or a known file ending) in the rule for restrictions, and "the file X".
+* **Recommended test:** The seven sentences of repro/points.py, with a change of the named file.
+
+## CLAUDE-095
+
+**An empty text "" in a task joins several sentences into one point**
+
+P3, confirmed defect, confidence high, component: coding assistant: points of a task
+
+Files: `backend/airag/agent/requirements.py:42`, `backend/airag/agent/requirements.py:184`
+
+* **Expected:** Each sentence is a point of its own, also if the task contains "".
+* **Observed:** The rule for quoted text needs at least one character. For "" the second mark is paired with the next quotation mark up to 200 characters later, and the full stops between them are not seen. Four demands became one point. With one test for the first of them and a change that made only this one, the headline is "Everything that can be tested is verified. The rest needs your eyes." With the words "an empty text" in place of "" it is "Only a part of the requirements is verified."
+* **Impact:** Single demands are not listed, so the main purpose of the list is lost for such a task, and the headline is better than the result. In tasks about programs "" is common. It needs a second quotation mark later in the paragraph. The state of the joined point stayed careful ("look") in this example.
+* **Evidence:** review/rc10a/repro/agent/merged.out, first two lines of review/rc10a/repro/agent/points.out
+* **Reproduction:** python review/rc10a/repro/agent/merged.py
+* **Recommended correction:** Allow zero characters: {0,200} in place of {1,200}. Tried without changing the source: the two example tasks then give 5 and 3 points instead of 2 and 1.
+* **Recommended test:** A paragraph with "" twice and four sentences gives four points.
+
+## CLAUDE-096
+
+**If nothing was changed, each point is still labelled "changed, not verified"**
+
+P3, confirmed defect, confidence high, component: coding assistant: result and report
+
+Files: `backend/airag/agent/evidence.py:26`, `backend/airag/agent/evidence.py:522`
+
+* **Expected:** If the model answers that everything is there already and no file changes, the points say that nothing was changed for them.
+* **Observed:** The headline is right ("Nothing was changed.", "not tested"), but the table below it says "changed, not verified" and "Look at it in the change" for every point. The state of the run is COMPLETED.
+* **Impact:** Two statements on one page contradict each other. No wrong claim about tests.
+* **Evidence:** review/rc10a/repro/agent/nothing_changed.out; the case "says done, no change" in review/rc10a/repro/agent/workflow.jsonl: 8 of 8 tasks have the level "empty" and points in the state "implemented".
+* **Reproduction:** python review/rc10a/repro/agent/nothing_changed.py
+* **Recommended correction:** Give points without a changed file the state "open", or a label such as "nothing changed".
+* **Recommended test:** A run whose model only reports that it is done: no point may be labelled as changed.
+
+## CLAUDE-097
+
+**The version under review was not measured with a model, and the pages do not say so**
+
+P3, documentation discrepancy, confidence medium, component: documentation of the evaluation
+
+Files: `README.md:28`, `README.md:60`, `docs/rc9/FEATURE_MATRIX.md:67`, `docs/rc6/CODING_EVALUATION.md:154`
+
+* **Expected:** Where results are quoted, the page names the measured version and says that the assistant has changed since.
+* **Observed:** The last measured version is 8ccd7bd. From there to 9b72d87 the folder of the assistant changed in 10 files (485 lines added, 70 removed; 332 of the added lines are one new file, roadmap.py). The other changes include rules that sort the sentences of a task and that look up restrictions. The table of RC9 calls the assistant "unchanged" and points to the results of RC6. No page was found that says the numbers are from an older version.
+* **Impact:** Readers take the numbers for the present version. The changes look small, so the numbers may still be about right; nobody knows. Also, the advantage over a single request was not proven even then (8 against 4 of 17, p = 0.22); docs/rc6 says so openly.
+* **Evidence:** git diff --stat 8ccd7bd 9b72d87 -- backend/airag/agent; search of README.md and docs/. docs/rc9/EVALUATION_RESULTS.md:43 has no result for programming tasks.
+* **Reproduction:** Read the named lines and run the command above.
+* **Recommended correction:** Add one sentence with the measured version where the results are quoted, and run a small new measurement with fresh tasks (repro/real_model_tasks.py can be a start).
+* **Recommended test:** None; a point for the release list.
+
+## CLAUDE-098
+
+**In the comparison the single request gets no second try after an answer that cannot be used**
+
+P3, design limitation, confidence high, component: scripts/coding_eval.py
+
+Files: `scripts/coding_eval.py:234`, `scripts/coding_eval.py:278`
+
+* **Expected:** The comparison shows how much comes from the assistant's method and how much from simply asking again.
+* **Observed:** The assistant asks again up to 3 times if an answer has a syntax error, a missing import or an edit that does not fit. The single request ends as "unusable". In the second round this was so for 8 of 17 tasks. 6 of the 8 were such errors of form; in the other 2 a question or no change was the right answer.
+* **Impact:** The result of the second round (8 against 4 solved) depends on it: if the 6 answers had been repaired, the single request could have solved between 4 and 10 tasks. How many is unknown. The difference between the ways is a fact; what causes it is open.
+* **Evidence:** docs/rc6/results/coding/heldout2-gptoss-single.jsonl, counted again with review/rc10a/repro/agent/old_results.py
+* **Reproduction:** python review/rc10a/repro/agent/old_results.py <source>; read the field `reason` of the lines with the outcome "unusable answer".
+* **Recommended correction:** Add a third way: a single request that is asked once more with the reason. repro/real_model_tasks.py has it (--ways single_retry).
+* **Recommended test:** A scripted server whose first answer has a wrong form: the third way must solve the task with two requests.
 
 ## CLAUDE-005
 
@@ -1560,3 +1702,19 @@ Files: `tests/integration/test_rc7_long_run.py:114`, `pyproject.toml:11`
 * **Reproduction:** python3.14 -m pytest tests/integration/test_rc7_long_run.py -k small_buffers
 * **Recommended correction:** Measure the reading of one file more against the reading of one, not a fixed total; run the suite on the newest supported Python in CI.
 * **Recommended test:** The same test on 3.14.
+
+## CLAUDE-099
+
+**Some texts at a limit are hard to understand or do not name the way out**
+
+P4, confirmed defect, confidence high, component: coding assistant: messages at limits
+
+Files: `backend/airag/agent/budget.py:20`, `backend/airag/agent/context.py:35`, `backend/airag/agent/report.py:30`, `backend/airag/agent/service.py:1545`
+
+* **Expected:** The reason is a clear sentence, and the next step names the limit to raise.
+* **Observed:** (1) Output tokens: "the limit of 500 output tokens in total; looked at before each request, so the last one can go beyond it is reached". (2) A very small window: "has room for about -44". (3) Too many files or lines: the reason names the limit, but the next step says "Continue to try again, choose another model, or leave the step out"; raising the limit is what helped. (4) If the next request would exceed the input tokens, "continue" without a higher limit is accepted and stops again at once; the other three totals refuse it with a reason.
+* **Impact:** Small. The limits themselves were kept in every case, and the page opens the list of limits for raising them.
+* **Evidence:** review/rc10a/repro/agent/limits.jsonl, review/rc10a/repro/agent/limits2.jsonl, review/rc10a/repro/agent/raise_files.out
+* **Reproduction:** python review/rc10a/repro/agent/limits.py; python review/rc10a/repro/agent/limits2.py; python review/rc10a/repro/agent/raise_files.py
+* **Recommended correction:** Put the explanation in brackets, show at least 0, name the limit in the next step, and use the same check for all four totals.
+* **Recommended test:** Compare the texts of the four cases.

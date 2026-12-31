@@ -17,7 +17,7 @@ const L = require('./lib.cjs'), seed = require('./seed.cjs'), fs = require('fs')
   const pages = ['#/start', '#/chat', '#/chat/c_a', '#/documents/p_00000000000000000000000000000001', '#/code|assistant', '#/code|agent', '#/code|patches', '#/code|run', '#/code|git', '#/code|search', '#/agent', `#/agent/run/${s.run.id}`, '#/agent/new/p_00000000000000000000000000000002', '#/agent/specs', `#/agent/specs/${s.spec.id}`, '#/agent/memory/p_00000000000000000000000000000001', '#/reviews', '#/reviews/new', '#/reviews/workflows', '#/reviews/tasks', `#/reviews/runs/${s.review.id}`, '#/tasks', '#/evaluation', '#/evaluation/new', '#/admin/status', '#/admin/providers', '#/admin/embeddings', '#/admin/usage', '#/admin/costs', '#/admin/workers', '#/admin/jobs', '#/admin/batch', '#/admin/audit'];
   for (const [theme, w] of [['light', 1440], ['dark', 1440], ['light', 390], ['dark', 390]]) {
     await p.setViewportSize({ width: w, height: 900 });
-    for (const at of pages) {
+    for (const at of pages.filter((x) => !process.argv[2] || x.includes(process.argv[2]))) { // first argument: only addresses with this text (the whole takes more than two minutes)
       const [hash, tab] = at.split('|');
       await p.evaluate(([t, th]) => { sessionStorage.setItem('code.project', 'p_00000000000000000000000000000001'); localStorage.setItem('theme', th); if (t) sessionStorage.setItem('code.tab', t); }, [tab, theme]);
       await p.goto('about:blank'); await p.goto(L.BASE + '/' + hash); await p.waitForSelector('#topbar:not([hidden])'); await p.waitForTimeout(500);

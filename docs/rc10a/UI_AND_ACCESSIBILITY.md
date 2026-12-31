@@ -31,7 +31,7 @@ Frozen commit `9b72d87`, Chromium only. Findings CLAUDE-003 and CLAUDE-082 to CL
 | Check | Result |
 |---|---|
 | Double clicks, requests held and dropped (dup_scan) | 227 double clicks, 42 distinct changing requests, 14 sent twice, 28 once |
-| Double clicks with effect (dup_effects) | 6 of 8 actions made two objects at least once; Commit and Approve plan made one |
+| Double clicks with effect (dup_effects) | 6 of 8 actions made two objects at least once (memory Add not in every run; a review only if the second dialog button is pressed twice too); Commit and Approve plan made one, with an error message on the page |
 | axe | 139 views, 0 colour-contrast, 0 label; views by rule: heading-order 70 (moderate), empty-table-header 18 (minor), aria-required-attr 12 (critical), list 10 (serious), scrollable-region-focusable 8 (serious), aria-required-children 4 (critical) |
 | Layout 390/768/1024/1440 px and 200 % (light) | 110 views, 0 pages wider than the window, 0 controls outside it |
 | Layout 320 px | 20 pages, 0 wider than the window |
@@ -77,7 +77,12 @@ Frozen commit `9b72d87`, Chromium only. Findings CLAUDE-003 and CLAUDE-082 to CL
 
 ## Second runs
 
-SECOND
+* With valid ids: tabs, sessions, dup_effects gave the same results as before. layout: again 110 views, 0 problems. axe: only the addresses with
+  `#/code` and `#/agent` (50 views, 25 each); the same rules with the same counts for the code pages. The other pages were not repeated.
+* dup_scan was started again for the code pages only and hit the time limit twice on the loaded machine, so its numbers are those of the first
+  run. The important cases are confirmed independently by dup_effects.
+* dup_scan tries only the first of several buttons with the same name on a page and at most 70 a page, and not the form for a new
+  specification. 14 is therefore a lower bound.
 
 ## Not examined
 

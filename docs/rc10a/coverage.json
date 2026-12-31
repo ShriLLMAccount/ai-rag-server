@@ -1314,6 +1314,140 @@
   "evidence": "see tests_executed and NOTES.md"
  },
  {
+  "area": "coding agent",
+  "component": "states.py, service.py, engine.py",
+  "purpose": "Steps of a run, decisions of the person, stopping and going on",
+  "files_reviewed": [
+   "backend/airag/agent/states.py",
+   "backend/airag/agent/service.py",
+   "backend/airag/agent/engine.py"
+  ],
+  "tests_executed": [
+   "review/rc10a/repro/agent/workflow.py (56 runs)",
+   "review/rc10a/repro/agent/authored.py (48 runs)",
+   "review/rc10a/repro/agent/restart.py (48 runs in 24 pairs, 3 restarts in the middle of work)",
+   "project: test_agent_runs, test_agent_recovery, test_agent_faults"
+  ],
+  "evidence": "workflow.jsonl, authored.jsonl, restart.jsonl, during.out, project_tests.log",
+  "limitations": "Scripted replies, tests run without a container, one run at a time. Races between two windows and a full disk were not tried by the review.",
+  "findings": []
+ },
+ {
+  "area": "coding agent",
+  "component": "workcopy.py, take-over",
+  "purpose": "Working copy, changes of the person",
+  "files_reviewed": [
+   "backend/airag/agent/workcopy.py"
+  ],
+  "tests_executed": [
+   "review/rc10a/repro/agent/person.py (8 cases)",
+   "review/rc10a/repro/agent/other_file.py (2 cases)"
+  ],
+  "evidence": "person.jsonl, other_file.out",
+  "limitations": "A file saved in the very moment of writing was not tried. Large files, links and other line ends were not tried.",
+  "findings": []
+ },
+ {
+  "area": "coding agent",
+  "component": "proposal.py, protocol.py",
+  "purpose": "Reading and checking an answer",
+  "files_reviewed": [
+   "backend/airag/agent/proposal.py",
+   "backend/airag/agent/protocol.py (lines 1-130)"
+  ],
+  "tests_executed": [
+   "broken syntax and an edit without a place: 32 runs",
+   "project: test_agent_parts"
+  ],
+  "evidence": "workflow.jsonl",
+  "limitations": "Only Python projects.",
+  "findings": []
+ },
+ {
+  "area": "coding agent",
+  "component": "requirements.py, evidence.py, author.py, strategy.py",
+  "purpose": "Points of a task, tests from the task, what counts as shown",
+  "files_reviewed": [
+   "backend/airag/agent/requirements.py",
+   "backend/airag/agent/evidence.py (lines 180-763)",
+   "backend/airag/agent/author.py (lines 100-330)",
+   "backend/airag/agent/strategy.py"
+  ],
+  "tests_executed": [
+   "review/rc10a/repro/agent/authored.py",
+   "review/rc10a/repro/agent/points.py",
+   "review/rc10a/repro/agent/compat.py",
+   "review/rc10a/repro/agent/merged.py",
+   "review/rc10a/repro/agent/forbidden.py",
+   "review/rc10a/repro/agent/nothing_changed.py"
+  ],
+  "evidence": "authored.jsonl and the .out files",
+  "limitations": "English tasks only. No measurement of how often the wrong readings occur in real tasks.",
+  "findings": []
+ },
+ {
+  "area": "coding agent",
+  "component": "budget.py, context.py",
+  "purpose": "Limits and size of a request",
+  "files_reviewed": [
+   "backend/airag/agent/budget.py",
+   "backend/airag/agent/context.py"
+  ],
+  "tests_executed": [
+   "review/rc10a/repro/agent/limits.py (18 cases)",
+   "review/rc10a/repro/agent/limits2.py (12 cases)"
+  ],
+  "evidence": "limits.jsonl, limits2.jsonl",
+  "limitations": "Token numbers are estimates of the application. The time for one run of the tests and its memory were not tried.",
+  "findings": []
+ },
+ {
+  "area": "coding agent",
+  "component": "briefing.py, testing.py",
+  "purpose": "Content of a request, reading of test output",
+  "files_reviewed": [
+   "backend/airag/agent/testing.py",
+   "backend/airag/agent/briefing.py (lines 1-440)"
+  ],
+  "tests_executed": [
+   "indirectly in all runs"
+  ],
+  "evidence": "requests recorded by the scripts",
+  "limitations": "The second half of briefing.py was not read.",
+  "findings": []
+ },
+ {
+  "area": "coding agent",
+  "component": "scripts/coding_eval.py, scripts/coding_tasks.py, docs/rc6, docs/rc9",
+  "purpose": "Earlier measurements",
+  "files_reviewed": [
+   "scripts/coding_eval.py",
+   "scripts/coding_tasks.py",
+   "docs/rc6/CODING_EVALUATION.md",
+   "docs/rc9/EVALUATION_RESULTS.md",
+   "docs/rc6/results/coding (8 files)"
+  ],
+  "tests_executed": [
+   "review/rc10a/repro/agent/old_results.py",
+   "project: test_coding_eval"
+  ],
+  "evidence": "old_results.out",
+  "limitations": "No earlier run was repeated. The held-out tasks were not opened, only the lists of request texts of the development and validation tasks.",
+  "findings": []
+ },
+ {
+  "area": "coding agent",
+  "component": "review/rc10a/repro/agent/real_model_tasks.py",
+  "purpose": "Measurement with a real model, for later",
+  "files_reviewed": [],
+  "tests_executed": [
+   "review/rc10a/repro/agent/try_real_model_tasks.py: 7 calls with a scripted local server"
+  ],
+  "evidence": "Output of the try-out: ok",
+  "limitations": "Never run with a real model. Runs the model's programs without a container.",
+  "findings": []
+ },
+ {
   "area": "browser",
   "component": "Sign-in, session, routing",
   "purpose": "Lets the user in and shows the page of the address",

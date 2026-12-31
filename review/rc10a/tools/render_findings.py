@@ -23,7 +23,7 @@ def check(items: list[dict]) -> list[str]:
     bad += [f"id used twice: {i}" for i, n in Counter(ids).items() if n > 1]
     for f in items:
         bad += [f"{f.get('id')}: {k} is missing" for k in FIELDS if not f.get(k)]
-        bad += [f"{f.get('id')}: unknown field {k}" for k in f if k not in FIELDS]
+        bad += [f"{f.get('id')}: unknown field {k}" for k in f if k not in [*FIELDS, "rechecked_by_lead"]]
         if f.get("severity") not in SEVERITY or f.get("classification") not in KINDS or f.get("confidence") not in {"high", "medium", "low"}:
             bad.append(f"{f['id']}: severity, classification or confidence has no known value")
         if not re.fullmatch(r"CLAUDE-\d{3}", str(f.get("id"))):
@@ -53,6 +53,10 @@ def render(items: list[dict]) -> str:
                 "Files: " + ", ".join(f"`{x}`" for x in f["files"]), ""]
         out += [f"* **{label}:** {f[k]}" for k, label in (("expected_behavior", "Expected"), ("observed_behavior", "Observed"), ("impact", "Impact"), ("evidence", "Evidence"),
                                                           ("reproduction", "Reproduction"), ("recommended_fix", "Recommended correction"), ("recommended_test", "Recommended test"))]
+        if f.get("rechecked_by_lead"):
+            out.append(f"* **Checked a second time by the lead reviewer:** {f['rechecked_by_lead']}")
+        elif f["severity"] in ("P0", "P1"):
+            sys.exit(f"{f['id']}: a P0 or P1 finding needs a second check")
     return "\n".join(out) + "\n"
 
 
