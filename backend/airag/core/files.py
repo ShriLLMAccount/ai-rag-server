@@ -6,6 +6,7 @@ filenames are only metadata. Size is enforced while streaming to disk.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
 import re
@@ -71,6 +72,14 @@ def sniff_mime(filename: str, head: bytes) -> str:
     return "text/plain"
 
 
+def hand_over(db: Database, f: Any, conversation_id: str, project_id: str | None) -> None:
+    """Part of a transaction: from now on this is an attachment of that conversation, in its project. When it leaves a project, the
+    protection that came from there stays with it."""
+    old = db.scalar("SELECT classification FROM projects WHERE id = ?", (f["project_id"],)) if f["project_id"] != project_id else None
+    db.execute("UPDATE files SET kind = 'attachment', conversation_id = ?, project_id = ?, classification = ? WHERE id = ?",
+               (conversation_id, project_id, privacy.most_restrictive([f["classification"], old]), f["id"]))
+
+
 class FileStore:
     def __init__(self, db: Database, uploads_dir: Path, max_bytes: int) -> None:
         self.db = db
@@ -78,7 +87,8 @@ class FileStore:
         self.max_bytes = max_bytes
 
     def save(self, owner_id: str, stream: BinaryIO, filename: str, *, project_id: str | None,
-             conversation_id: str | None, classification: str, kind: str) -> dict[str, Any]:
+             conversation_id: str | None, classification: str, kind: str, once: bool = False) -> dict[str, Any]:
+        """``once``: if the project has a document with this content, that one is returned (``already_there``), and nothing is stored."""
         fid = new_id("f_")
         storage = f"{fid}.bin"
         dest = self.dir / storage
@@ -111,20 +121,32 @@ class FileStore:
             raise
         name = sanitize_filename(filename)
         mime = sniff_mime(name, head)
-        t = now()
+        rec = {"id": fid, "filename": name, "mime": mime, "size": size, "sha256": h.hexdigest(),
+               "project_id": project_id, "conversation_id": conversation_id, "classification": classification,
+               "kind": kind, "created_at": now()}
         try:
-            self.db.execute(
-                "INSERT INTO files(id, owner_id, project_id, conversation_id, filename, mime, size, sha256, storage_name,"
-                " classification, kind, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-                (fid, owner_id, project_id, conversation_id, name, mime, size, h.hexdigest(), storage, classification,
-                 kind, t),
-            )
+            # Looked up and recorded in one transaction: of several requests at the same moment, one stores it and the others find it.
+            with self.db.tx():
+                same = self.same_as(owner_id, project_id, rec["sha256"]) if once and project_id else None
+                if same is None:
+                    self.db.execute(
+                        "INSERT INTO files(id, owner_id, project_id, conversation_id, filename, mime, size, sha256, storage_name,"
+                        " classification, kind, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (fid, owner_id, project_id, conversation_id, name, mime, size, rec["sha256"], storage, classification,
+                         kind, rec["created_at"]),
+                    )
+                elif (cls := privacy.most_restrictive([same["classification"], classification])) != same["classification"]:
+                    same["classification"] = cls
+                    self.db.execute("UPDATE files SET classification = ? WHERE id = ?", (cls, same["id"]))
+                    self.db.execute("UPDATE documents SET classification = ? WHERE project_id = ? AND source = 'upload' AND source_ref = ?",
+                                    (cls, project_id, same["id"]))
         except BaseException:
             dest.unlink(missing_ok=True)  # no record would ever lead to it
             raise
-        return {"id": fid, "filename": name, "mime": mime, "size": size, "sha256": h.hexdigest(),
-                "project_id": project_id, "conversation_id": conversation_id, "classification": classification,
-                "kind": kind, "created_at": t}
+        if same is not None:
+            dest.unlink(missing_ok=True)
+            return {**{k: same[k] for k in rec}, "already_there": True}
+        return rec
 
     def get(self, owner_id: str, file_id: str) -> dict[str, Any] | None:
         r = self.db.one("SELECT * FROM files WHERE id = ? AND owner_id = ?", (file_id, owner_id))
@@ -138,23 +160,41 @@ class FileStore:
         (self.dir / f["storage_name"]).unlink(missing_ok=True)
         return True
 
-    def of_conversation(self, conversation_id: str) -> tuple[list[dict[str, Any]], dict[str, str]]:
-        """The attachments of a conversation that nobody else needs, and those that a conversation continued from it needs (id: that one)."""
-        alone, elsewhere = [], {}
-        for f in self.db.query("SELECT * FROM files WHERE conversation_id = ? AND kind = 'attachment'", (conversation_id,)):
-            other = self.db.scalar("SELECT m.conversation_id FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE c.owner_id = ? AND c.id != ?"
-                                   " AND m.attachments_json != '[]' AND instr(m.attachments_json, ?) LIMIT 1", (f["owner_id"], conversation_id, f["id"]))
-            if other:
-                elsewhere[f["id"]] = other
+    def release(self, owner_id: str, project_id: str | None, conversation_id: str | None = None) -> list[dict[str, Any]]:
+        """Part of the transaction that deletes this project, or only this conversation of it. An attachment that a conversation which stays
+        still uses goes to that one. The records of the others are deleted; the caller removes their contents once that is settled."""
+        goes, key = ("c.id = ?", conversation_id) if conversation_id else ("c.project_id = ?", project_id)
+        files = self.db.query(f"SELECT f.*, c.project_id AS used_in, c.id IS NOT NULL AND ({goes}) IS NOT 1 AS used FROM files f"  # noqa: S608 - fixed texts
+                              f" LEFT JOIN conversations c ON c.id = f.conversation_id AND f.kind = 'attachment' WHERE f.owner_id = ? AND ({goes}"
+                              + ("" if conversation_id else " OR f.project_id = ?") + ")", (key, owner_id, key, *([] if conversation_id else [project_id])))
+        users: dict[str, tuple[str, str | None]] = {}  # looked up once for all files: a project can have thousands
+        for r in self.db.query("SELECT json_extract(a.value, '$.id') AS file_id, c.id, c.project_id FROM conversations c"  # noqa: S608
+                               " JOIN messages m ON m.conversation_id = c.id, json_each(m.attachments_json) a"
+                               f" WHERE c.owner_id = ? AND ({goes}) IS NOT 1 ORDER BY c.project_id IS NOT ?, c.created_at",
+                               (owner_id, key, project_id)) if files else []:
+            users.setdefault(r["file_id"], (r["id"], r["project_id"]))
+        gone = []
+        for f in files:
+            if user := (f["conversation_id"], f["used_in"]) if f["used"] else users.get(f["id"]):
+                hand_over(self.db, f, *user)
             else:
-                alone.append(dict(f))
-        return alone, elsewhere
+                self.db.execute("DELETE FROM files WHERE id = ?", (f["id"],))
+                gone.append(dict(f))
+        return gone
 
-    def same_as(self, project_id: str, file_id: str, sha256: str) -> dict[str, Any] | None:
-        """Another document of the project with exactly this content."""
-        r = self.db.one("SELECT id, filename FROM files WHERE project_id = ? AND kind = 'document' AND sha256 = ? AND id != ? ORDER BY created_at LIMIT 1",
-                        (project_id, sha256, file_id))
-        return dict(r) if r else None
+    def remove_contents(self, files: list[dict[str, Any]]) -> None:
+        """Of records that are deleted. What an interruption leaves is found by the clean-up, because no record names it."""
+        for f in files:
+            self.path(f).unlink(missing_ok=True)
+
+    def same_as(self, owner_id: str, project_id: str, sha256: str) -> dict[str, Any] | None:
+        """A document of the project with exactly this content, which is really there."""
+        for r in self.db.query("SELECT * FROM files WHERE owner_id = ? AND project_id = ? AND kind = 'document' AND sha256 = ? ORDER BY created_at",
+                               (owner_id, project_id, sha256)):
+            with contextlib.suppress(OSError), self.path(dict(r)).open("rb") as content:
+                if hashlib.file_digest(content, "sha256").hexdigest() == sha256:
+                    return dict(r)
+        return None
 
     def replace(self, owner_id: str, old: dict[str, Any], new: dict[str, Any]) -> None:
         """``new`` takes the place of ``old`` in the index, and never with less protection."""

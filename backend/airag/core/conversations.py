@@ -8,6 +8,7 @@ from typing import Any
 from .. import privacy
 from ..db import Database, dumps, loads, new_id, now
 from .basis import basis
+from .files import hand_over
 
 JSON_FIELDS = ("routing_json", "citations_json", "attachments_json", "usage_json", "grounding_json")
 MAX_WORDS = 8
@@ -139,18 +140,18 @@ class Conversations:
 
     def fork(self, owner_id: str, message_id: str) -> str:
         """A new conversation with everything up to this message, as it was when the message was written. The old one stays as it is."""
-        m = self.db.one("SELECT m.* FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE m.id = ? AND c.owner_id = ?",
-                        (message_id, owner_id))
-        if m is None:
-            raise ConversationError("message not found", 404)
-        conv = self.db.one("SELECT * FROM conversations WHERE id = ?", (m["conversation_id"],))
-        rows = self.db.query("SELECT * FROM messages WHERE conversation_id = ? AND (created_at < ? OR id = ?) AND"
-                             " (replaced_at IS NULL OR replaced_at > ?) ORDER BY created_at, rowid",
-                             (m["conversation_id"], m["created_at"], message_id, m["created_at"]))
-        if any(r["status"] == "streaming" for r in rows):
-            raise ConversationError("an answer is still being written; wait for it, or stop it first", 409)
-        cid, t = new_id("c_"), now()
-        with self.db.tx():
+        with self.db.tx():  # the original can be deleted at any moment: its attachments stay only if the copy is stored before that
+            m = self.db.one("SELECT m.* FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE m.id = ? AND c.owner_id = ?",
+                            (message_id, owner_id))
+            if m is None:
+                raise ConversationError("message not found", 404)
+            conv = self.db.one("SELECT * FROM conversations WHERE id = ?", (m["conversation_id"],))
+            rows = self.db.query("SELECT * FROM messages WHERE conversation_id = ? AND (created_at < ? OR id = ?) AND"
+                                 " (replaced_at IS NULL OR replaced_at > ?) ORDER BY created_at, rowid",
+                                 (m["conversation_id"], m["created_at"], message_id, m["created_at"]))
+            if any(r["status"] == "streaming" for r in rows):
+                raise ConversationError("an answer is still being written; wait for it, or stop it first", 409)
+            cid, t = new_id("c_"), now()
             self.db.execute(
                 "INSERT INTO conversations(id, owner_id, project_id, mode, title, classification, system_prompt, provider_id, model, settings_json,"
                 " forked_from, created_at, updated_at) SELECT ?, owner_id, project_id, mode, ?, classification, system_prompt, provider_id, model,"
@@ -178,7 +179,8 @@ class Conversations:
             cls = privacy.most_restrictive([conv["classification"], old])
             to = project["id"] if project else None
             self.db.execute("UPDATE conversations SET project_id = ?, classification = ? WHERE id = ?", (to, cls, conv["id"]))
-            self.db.execute("UPDATE files SET project_id = ? WHERE conversation_id = ? AND kind = 'attachment'", (to, conv["id"]))
+            for f in self.db.query("SELECT * FROM files WHERE conversation_id = ? AND kind = 'attachment'", (conv["id"],)):
+                hand_over(self.db, f, conv["id"], to)
         return {"project_id": to, "classification": cls}
 
 

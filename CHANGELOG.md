@@ -29,6 +29,9 @@ migrates it after its backup. Evidence and limits: `docs/rc9/`. **Not production
 - Reranking (experimental, off), `workers/common/airag_fit.py` (estimates which model fits which machine), *First steps* with a demonstration that needs no model.
 
 ### Fixed
+- After the review of RC9 (RC10D.1): identical documents that arrived at the same moment could delete each other. Attachments of a conversation that goes on in another project were deleted with the first project, and could not be
+  used again there. A document that is sent again with a stricter class, and an attachment that leaves a project, keep the stricter protection.
+  An attachment that another conversation used for the first time while its own one was deleted could be lost; now the question keeps it, or is refused (409) and not stored.
 - Two requests at the same time could both pass a limit; the cost of a stopped answer was not seen.
 - `max_cost_usd` of a review was accepted and ignored.
 - Reading a run in the moment in which it ends was an internal error.
