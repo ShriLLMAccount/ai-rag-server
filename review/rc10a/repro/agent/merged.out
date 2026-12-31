@@ -1,0 +1,82 @@
+{
+ "the task": "with \"\"",
+ "strategy": "standard",
+ "state": "COMPLETED",
+ "level": "Everything that can be tested is verified. The rest needs your eyes.",
+ "text": "1 of 2 requirements are verified. Not shown by a test: R2.",
+ "points": [
+  [
+   "R1",
+   "functional",
+   "verified",
+   "Improve `tidy` in reading/names.py."
+  ],
+  [
+   "R2",
+   "functional",
+   "look",
+   "`tidy(None)` returns \"\". A number is refused with a TypeError. Several spaces inside of a name become one. The result never ends with \".\"."
+  ]
+ ],
+ "warnings": [
+  "R1 has no test: Improve `tidy` in reading/names.py.",
+  "R2: no test looks at ., TypeError"
+ ],
+ "asked": [
+  "acceptance_author",
+  "implementer"
+ ],
+ "applied": true,
+ "part that is missing": true
+}
+{
+ "the task": "in words",
+ "strategy": "standard",
+ "state": "COMPLETED",
+ "level": "Only a part of the requirements is verified.",
+ "text": "2 of 5 requirements are verified. Not shown by a test: R3, R4, R5.",
+ "points": [
+  [
+   "R1",
+   "functional",
+   "verified",
+   "Improve `tidy` in reading/names.py."
+  ],
+  [
+   "R2",
+   "functional",
+   "verified",
+   "`tidy(None)` returns an empty text."
+  ],
+  [
+   "R3",
+   "functional",
+   "implemented",
+   "A number is refused with a TypeError."
+  ],
+  [
+   "R4",
+   "functional",
+   "implemented",
+   "Several spaces inside of a name become one."
+  ],
+  [
+   "R5",
+   "functional",
+   "implemented",
+   "The result never ends with \".\"."
+  ]
+ ],
+ "warnings": [
+  "R1 has no test: Improve `tidy` in reading/names.py.",
+  "R3 has no test: A number is refused with a TypeError.",
+  "R4 has no test: Several spaces inside of a name become one.",
+  "R5 has no test: The result never ends with \".\"."
+ ],
+ "asked": [
+  "acceptance_author",
+  "implementer"
+ ],
+ "applied": true,
+ "part that is missing": true
+}

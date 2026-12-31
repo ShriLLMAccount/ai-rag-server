@@ -1,0 +1,28 @@
+{
+ "files that the application names": [],
+ "all changed files (same function, without the restriction)": [
+  "hall/plan.py",
+  "tests/test_plan.py"
+ ],
+ "their test with the old program": true,
+ "way": "approved at once",
+ "state": "COMPLETED",
+ "says": "tests passed: 3 passed, 0 failed",
+ "reason": "applied to the project",
+ "applied": true,
+ "their test in the project afterwards": false
+}
+{
+ "files that the application names": [],
+ "all changed files (same function, without the restriction)": [
+  "hall/plan.py",
+  "tests/test_plan.py"
+ ],
+ "their test with the old program": true,
+ "way": "take over called first",
+ "state": "BLOCKED",
+ "says": "tests did not pass: 3 passed, 1 failed",
+ "reason": "the model sent the files back unchanged twice. Say more exactly what has to change, or leave the step out",
+ "applied": false,
+ "their test in the project afterwards": true
+}

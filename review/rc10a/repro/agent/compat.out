@@ -1,0 +1,38 @@
+{
+ "strategy": "standard",
+ "types": {
+  "R1": "compatibility"
+ },
+ "level_name": "Every requirement is verified.",
+ "level_text": "1 of 1 requirements are verified.",
+ "tests_text": "tests passed: 3 passed, 0 failed",
+ "tests_show": "No test is new and none failed before. This shows that nothing else broke, not that the task is done.",
+ "points": {
+  "R1": "verified"
+ },
+ "why": [
+  "1 test(s) for this pass, before the change and after it."
+ ],
+ "hidden tests": false,
+ "warnings on the way": [
+  [
+   "plan",
+   []
+  ],
+  [
+   "patch",
+   [
+    "R1: no test looks at express",
+    "expected values that the task does not contain word for word, please work them out: test_r1_existing_calls (450)"
+   ]
+  ],
+  [
+   "patch",
+   []
+  ],
+  [
+   "final",
+   []
+  ]
+ ]
+}

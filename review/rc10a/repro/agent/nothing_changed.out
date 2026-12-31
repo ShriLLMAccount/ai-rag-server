@@ -1,0 +1,13 @@
+COMPLETED | level: Nothing was changed. | changes: False
+{'key': 'R1', 'state': 'implemented', 'state_name': 'changed, not verified', 'why': 'No test looks at it.', 'todo': 'Look at it in the change, and confirm it if it is right.'}
+{'key': 'R2', 'state': 'implemented', 'state_name': 'changed, not verified', 'why': 'No test looks at it.', 'todo': 'Look at it in the change, and confirm it if it is right.'}
+{'key': 'R3', 'state': 'implemented', 'state_name': 'changed, not verified', 'why': 'No test looks at it.', 'todo': 'Look at it in the change, and confirm it if it is right.'}
+{'key': 'R4', 'state': 'implemented', 'state_name': 'changed, not verified', 'why': 'No test looks at it.', 'todo': 'Look at it in the change, and confirm it if it is right.'}
+* State: **COMPLETED** (no files were changed)
+* Requirements: **Nothing was changed.** 0 of 4 requirements are verified. Not shown by a test: R1, R2, R3, R4.
+| R1 | Add a function `balls_needed(metres, per_ball, spare=0)` to knit/yarn.py. | behaviour | **changed, not verified** | No test looks at it. | Look at it in the change, and confirm it if it is right. |
+| R2 | It returns the whole number of balls that has to be bought: `balls_needed(410, 100)` is 5. | behaviour | **changed, not verified** | No test looks at it. | Look at it in the change, and confirm it if it is right. |
+| R3 | `spare` is a percentage that is added to the length before rounding up. | behaviour | **changed, not verified** | No test looks at it. | Look at it in the change, and confirm it if it is right. |
+| R4 | It must raise `ValueError` if `per_ball` is not greater than 0 or if `metres` or `spare` is negative. | behaviour | **changed, not verified** | No test looks at it. | Look at it in the change, and confirm it if it is right. |
+* [ ] Changed in the working copy, with your approval
+* 2026-12-31 07:09 UTC: AWAITING_FINAL_APPROVAL → COMPLETED: no files were changed

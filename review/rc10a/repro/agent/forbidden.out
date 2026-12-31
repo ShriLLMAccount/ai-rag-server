@@ -1,0 +1,46 @@
+{
+ "written as": "bakery/oven.py",
+ "shown": [
+  {
+   "plan": [],
+   "must be confirmed": null
+  },
+  {
+   "patch": [
+    "bakery/oven.py is not among the files named in the plan for this step"
+   ],
+   "must be confirmed": []
+  },
+  {
+   "final": [],
+   "must be confirmed": null
+  }
+ ],
+ "state": "COMPLETED",
+ "applied": true,
+ "level_text": "0 of 3 requirements are verified. Not shown by a test: R2, R3, R4."
+}
+{
+ "written as": "`bakery/oven.py`",
+ "shown": [
+  {
+   "plan": [],
+   "must be confirmed": null
+  },
+  {
+   "patch": [
+    "bakery/oven.py is not among the files named in the plan for this step"
+   ],
+   "must be confirmed": []
+  },
+  {
+   "final": [],
+   "must be confirmed": [
+    "not_fulfilled"
+   ]
+  }
+ ],
+ "state": "COMPLETED",
+ "applied": true,
+ "level_text": "0 of 3 requirements are verified. Not fulfilled: R4. Not shown by a test: R2, R3."
+}

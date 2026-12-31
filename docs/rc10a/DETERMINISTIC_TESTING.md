@@ -16,7 +16,7 @@ A passing suite is a reliable sign here: no test without meaning was found in a 
 
 ## The runner
 
-review/rc10a/review/rc10a/repro/tests/tests/deterministic_runner.py is reusable: standard library plus the application, `AIRAG_SRC=... python deterministic_runner.py [--quick] [--python NAME=PATH] [--locale X] [--json FILE]`, exit code 1 on an unexpected difference. About 5 s per run.
+review/rc10a/repro/tests/deterministic_runner.py is reusable: standard library plus the application, `AIRAG_SRC=... python deterministic_runner.py [--quick] [--python NAME=PATH] [--locale X] [--json FILE]`, exit code 1 on an unexpected difference. About 5 s per run.
 It builds a new installation, uploads 12 documents, indexes with fixed vectors from a small local server, searches 8 questions in 3 modes, asks a scripted model (assisted, strict), spends a budget, applies and rejects patches, drives an agent run to COMPLETED and leaves one waiting, restarts, makes a backup and restores it. 19 parts are compared.
 Normalized (reasons in its docstring): random ids (numbered in order of appearance), times and durations, row numbers in citations, digests of approvals (they contain random ids), the temporary path; scores to 9 decimals. Not normalized: texts, hashes of documents and patches, bytes of the vectors, order, scores, states, messages, costs.
 | Condition | Result (determinism_results.txt) |
@@ -37,7 +37,7 @@ Not covered: ARM64, other BLAS kernels, a real embedding model, concurrent reque
 
 ## Order, hash seed, time zone
 
-25 of the test files (every 5th in alphabetical order, without Docker files), 943 tests, only the outer run shuffled (review/rc10a/review/rc10a/repro/tests/tests/shuffle_plugin/shuffle_outer.py):
+25 of the test files (every 5th in alphabetical order, without Docker files), 943 tests, only the outer run shuffled (review/rc10a/repro/tests/shuffle_plugin/shuffle_outer.py):
 | Run | Order | Environment | Result |
 |---|---|---|---|
 | A | files and tests shuffled, seed 1 | hash seed 0, Asia/Kolkata | 940 passed, 3 skipped |
@@ -85,7 +85,7 @@ Skips: 3 in my runs (2 shellcheck, 1 a real model file). Others depend on git, D
 
 ## Mutation testing
 
-**Planned 194 mutants by hand in 21 areas (review/rc10a/review/rc10a/repro/tests/tests/mutants.py), executed 80.** Order: the areas take turns (position i/n of each area), fixed before the run; the first 80 were taken when the time was limited, whatever they showed. 114 were not run.
+**Planned 194 mutants by hand in 21 areas (review/rc10a/repro/tests/mutants.py), executed 80.** Order: the areas take turns (position i/n of each area), fixed before the run; the first 80 were taken when the time was limited, whatever they showed. 114 were not run.
 Per mutant: first the 2 closest test files, then the rest of its group (3 to 10 files); survivors again with 2 to 13 further files that mention the subject; at last all survivors of that together against the whole suite without Docker, browser, live and speed tests.
 | Result | Number |
 |---|---|
