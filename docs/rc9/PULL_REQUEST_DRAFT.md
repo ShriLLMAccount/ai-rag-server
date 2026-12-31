@@ -35,7 +35,7 @@ The defaults stay: loopback only, no default account, no sandbox, no telemetry, 
 
 | | |
 |---|---|
-| Tests on GitHub ([run 52865856558](https://github.com/ShriLLMAccount/ai-rag-server/actions/runs/52865856558)) | Python 3.12 with Docker sandbox: 3,851 passed on x86-64 and 3,851 on **native ARM64**; Python 3.11: 3,775 passed; browser: 20 passed; none failed |
+| Tests on GitHub ([run 52876227487](https://github.com/ShriLLMAccount/ai-rag-server/actions/runs/52876227487)) | Python 3.12 with Docker sandbox: 3,851 passed on x86-64 and 3,851 on **native ARM64**; Python 3.11: 3,775 passed; browser: 20 passed; none failed |
 | Whole journeys | 23 steps from a first conversation to a restored backup, with the real application, a real browser, real containers and played models |
 | Fixed situations of the application | 29 of 29, twice the same, also inside the image |
 | Moves and upgrades (containers) | from RC8, RC7 and RC6 92 of 92 checks each, from RC5 34 of 34, on x86-64 and ARM64 |

@@ -58,7 +58,7 @@ file. **Not supported on purpose:** a terminal of the host, opening web pages by
 
 ## 4. Tests
 
-GitHub Actions on commit `84a8d57`, the last one that changed code or tests: all seven jobs passed ([run 52865856558](https://github.com/ShriLLMAccount/ai-rag-server/actions/runs/52865856558)). The commits after it change documents only.
+GitHub Actions on commit `8cb16c8`, the last one that changed code or tests: all seven jobs passed ([run 52876227487](https://github.com/ShriLLMAccount/ai-rag-server/actions/runs/52876227487)). The commits after it change documents only.
 
 | Where | Passed | Skipped | Expected failures | Failed |
 |---|---|---|---|---|
@@ -66,8 +66,8 @@ GitHub Actions on commit `84a8d57`, the last one that changed code or tests: all
 | GitHub, **native ARM64**, Python 3.12, with Docker sandbox | 3,851 | 14 | 2 | 0 |
 | GitHub, x86-64, Python 3.11 in a container without git and Docker | 3,775 | 72 | 2 | 0 |
 | GitHub, browser: 19 ways of a user and the journeys A to T (headless Chromium, played models) | 20 | 0 | 0 | 0 |
-| Development container, Python 3.13, everything except the browser, commit `84a8d57` | 3,849 | 16 | 2 | 0 |
-| Development container, browser, commit `84a8d57` | 20 | 0 | 0 | 0 |
+| Development container, Python 3.13, everything except the browser, commit `8cb16c8` | 3,849 | 16 | 2 | 0 |
+| Development container, browser, commit `8cb16c8` | 20 | 0 | 0 | 0 |
 
 RC8 had 3,106 tests, RC9 has 3,887.
 
