@@ -228,6 +228,35 @@ walk([/ERR_FAILED/, /No connection to AIRAG/, /HTTP 409 POST .*\/messages$/, /st
     must(!(await page.textContent('.side-panel')).includes('Found before'), 'they were found in the new index');
     must(await page.inputValue('.side-panel select[aria-label="Way of searching"]') === 'keyword', 'the chosen way stays');
   });
+  await step('the part Search, opened twice over a slow connection, shows what is found', async () => {
+    await page.unrouteAll({ behavior: 'wait' });
+    let asked = 0;
+    await page.route(/\/api\/projects\/[^/]+\/index$/, async (r) => { if (r.request().method() === 'GET' && !asked++) await new Promise((f) => setTimeout(f, 900)); await r.continue(); }); // only the first answer is late
+    await page.click('.side-panel [role=tab]:has-text("Search")');
+    await page.click('.side-panel [role=tab]:has-text("Search")');
+    await page.waitForSelector('.side-panel input[aria-label="Search"]');
+    must(asked === 2, 'both were on their way');
+    await page.waitForTimeout(1200); // the late one has arrived
+    must(await page.locator('.side-panel .source').count() > 0, 'what was found before is shown');
+    await page.fill('.side-panel input[aria-label="Search"]', 'notawordofthisproject');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.side-panel :text("No results.")', { timeout: 3000 });
+  });
+  await step('the assistant, opened twice over a slow connection, shows the session that is chosen', async () => {
+    await page.unrouteAll({ behavior: 'wait' });
+    const old = await api('post', '/api/conversations', { title: 'about the crane', project_id: PROJECT, mode: 'code', provider_id: 'slow' });
+    await api('post', `/api/conversations/${old.id}/messages`, { content: 'what does the crane do?', stream: false });
+    await api('post', '/api/conversations', { title: 'nothing yet', project_id: PROJECT, mode: 'code', provider_id: 'slow' });
+    let asked = 0;
+    await page.route(/\/api\/conversations\?project_id=.*mode=code$/, async (r) => { if (!asked++) await new Promise((f) => setTimeout(f, 900)); await r.continue(); });
+    await page.click('.side-panel [role=tab]:has-text("Assistant")');
+    await page.click('.side-panel [role=tab]:has-text("Assistant")');
+    await page.waitForSelector('.side-panel select[aria-label="Session with the assistant"]');
+    must(asked === 2, 'both were on their way');
+    await page.waitForTimeout(1200); // the late one has arrived
+    await page.selectOption('.side-panel select[aria-label="Session with the assistant"]', old.id);
+    await page.waitForSelector('.side-panel .msg.user:has-text("what does the crane do?")', { timeout: 3000 });
+  });
   await step('the page is quick again', () => page.unrouteAll({ behavior: 'wait' }));
   await step('a file that git cannot be told about is not ticked, and the others are committed', async () => {
     await page.click('.side-panel [role=tab]:has-text("Git")');

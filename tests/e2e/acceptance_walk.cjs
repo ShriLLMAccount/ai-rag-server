@@ -179,8 +179,11 @@ walk(EXPECTED, async ({ page, step, must, shot, sizes, api, BASE }) => {
     await page.click('.explorer :text("calc/prices.py")');
     await page.waitForFunction(() => [...document.querySelectorAll('textarea')].some((x) => x.value.includes('def discounted')));
     await page.click('.side-panel .tabs button:has-text("Search")');
+    // The answer to this click, not only the message: the one about the documents of the step before can still be on the page.
+    const updated = page.waitForResponse((r) => /\/index\?/.test(r.url()) && r.request().method() === 'POST', { timeout: 15000 });
     await page.click('.side-panel button:has-text("Update index")');
-    await page.waitForSelector('.toast.ok:has-text("Index updated")', { timeout: 15000 });
+    await updated;
+    await page.waitForSelector('.toast.ok:has-text("Index updated")');
     await page.fill('.side-panel input[aria-label="Search"]', 'total');
     await page.keyboard.press('Enter');
     await page.waitForSelector('.side-panel .source');

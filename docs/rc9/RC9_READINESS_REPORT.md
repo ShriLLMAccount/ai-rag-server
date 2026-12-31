@@ -119,7 +119,7 @@ Known and left: [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md). The ones that matt
 * Nothing was tried with a real account. The first real answer can show a difference that no prepared server knows.
 * The check of statements (*Strict*) compares words, not meaning. It lets some wrong statements through and withholds some right ones.
 * Grading by rules makes mistakes in both directions; a person can overrule it.
-* The very last corrections (L43 to L47 in the list of the reviews) were tested, but not reviewed again.
+* The very last corrections (from L43 in the list of the reviews, and those for Groq) were tested, but not reviewed again.
 * Users of one installation are separated, but one user can occupy the machine.
 
 ## 8. Dependencies, database, configuration

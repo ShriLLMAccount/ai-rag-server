@@ -570,6 +570,7 @@ class CodeView {
   async tabAssistant(body) {
     if (this.chat) this.chat.destroy();
     const convs = await get(`/api/conversations?project_id=${this.pid}&mode=code`);
+    if (!body.isConnected) return; // drawn again meanwhile: a second assistant that nobody sees would take what is chosen here
     const sel = select([{ value: "", label: "— new session —" }, ...convs.map((c) => ({ value: c.id, label: `${c.title} (${fmtTime(c.updated_at)})` }))],
       sessionStorage.getItem(`code.conv.${this.pid}`) || (convs[0] && convs[0].id) || "", { "aria-label": "Session with the assistant" });
     const holder = h("div", { class: "assistant-pane" });
@@ -802,6 +803,7 @@ class CodeView {
 
   async tabSearch(body, given) {
     const st = given || await indexStatus(this.pid);
+    if (!body.isConnected) return; // drawn again meanwhile: this one must not take the results of the next search
     const text = h("input", { type: "search", placeholder: "Exact text in all files", "aria-label": "Text in files" });
     const hits = h("div");
     const find = async () => {

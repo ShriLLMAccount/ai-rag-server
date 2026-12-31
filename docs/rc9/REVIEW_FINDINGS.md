@@ -272,9 +272,19 @@ The same context looked once more at what was made of its findings (`de94918..ba
 | L47 | low | "Tickets from 9 € 2 days in advance" was read as 2 euros (correction of L38) | corrected |
 | L48 | low | In English without small words ("SEM images show 3 cracks") a right answer that leaves out "SEM" is withheld | left on purpose, on the safe side |
 
+Two more came from a failed run on GitHub (`c186aa5`), not from a reviewer. The run failed because the journeys took the message "Index updated" of the step before for the one that they waited for, and searched too early: a mistake of the test, which waits for the
+answer to its own click now. It was shown by slowing the index down: the old test fails in the same way, the new one passes. The search for the cause found two mistakes of the page:
+
+| | Severity | What was wrong | State |
+|---|---|---|---|
+| L49 | medium | In the workspace, if the part *Search* was opened twice over a slow connection, the late first drawing took the results of the next search, and the page went on showing older ones | corrected |
+| L50 | medium | The same with *Assistant*: a second assistant, which nobody saw, took the session that was chosen. By the code, a question about marked lines could also begin two sessions (read, not tried) | corrected |
+
+Both have a step in `late_walk.cjs` that fails without the correction.
+
 **Tests for L25 to L48:** 79 new cases in `test_rc9_late_review.py` and eight steps in `late_walk.cjs`. 31 of the cases fail on `e330e5e` and 21 on `ba2b8af`; the others hold what one of the versions had right. The collections of this context (3,274 rows)
 were run again on the last state. The 48 stored answers of the real models get the same grades with `rules/4`, and the check of documents gives the same verdict for all 2,599 stored statements.
 
-**These last corrections, from L43 on, were not looked at again.**
+**These last corrections, from L43 on, were not looked at again**, nor were those for Groq and Cloudflare in [WORK_LOG.md](WORK_LOG.md).
 
 **What this says:** the check of statements and the grading by rules are patterns for language, and every correction of a pattern has had a gap so far. Independent reviews should look there first, with sentences of their own.

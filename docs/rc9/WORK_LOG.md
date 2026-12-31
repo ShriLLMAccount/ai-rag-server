@@ -183,3 +183,9 @@ tests that need it are marked. This one is marked now too. It runs in the Python
 * Neither service was asked. All of this is after documentation and against imitations.
 * On `84a8d57`, with these corrections: 3,849 passed, 16 skipped, 2 expected failures in the development container; all browser walks and the 23 steps of the journeys passed. All seven jobs of GitHub Actions passed
   ([run 52865856558](https://github.com/ShriLLMAccount/ai-rag-server/actions/runs/52865856558)): 3,851 on x86-64 and on ARM64, 3,775 on Python 3.11, 20 in the browser.
+
+## 2026-12-31 — a failed run on GitHub
+
+* On `c186aa5`, which changes documents only, one step of the journeys failed in the browser job; the other six jobs passed. It was not repeated until it is green, but reproduced: the test took an old message for a new one, which happens only on a quick machine.
+* The search for the cause found two mistakes of the workspace over slow connections (L49 and L50 in [REVIEW_FINDINGS.md](REVIEW_FINDINGS.md)). Both are corrected.
+* All other places where a walk through the browser waits for a message were looked at; none has the same mistake.
