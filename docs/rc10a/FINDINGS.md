@@ -6,10 +6,10 @@ Written by `review/rc10a/tools/render_findings.py` from `findings.json`; change 
 |---|---|---|---|
 | P0 | blocks an isolated trial, or an immediate risk of losing much data | 0 | 0 |
 | P1 | must be resolved before real or private data | 3 | 3 |
-| P2 | important | 14 | 10 |
-| P3 | minor | 32 | 26 |
-| P4 | optional | 18 | 7 |
-| all | | 67 | 46 |
+| P2 | important | 16 | 12 |
+| P3 | minor | 37 | 31 |
+| P4 | optional | 20 | 8 |
+| all | | 76 | 54 |
 
 | Id | Severity | Kind | Finding |
 |---|---|---|---|
@@ -30,6 +30,8 @@ Written by `review/rc10a/tools/render_findings.py` from `findings.json`; change 
 | [CLAUDE-056](#claude-056) | P2 | documentation discrepancy | Other languages than English: more wrong confirmations, documentation says only that more is withheld |
 | [CLAUDE-057](#claude-057) | P2 | confirmed defect | Text files in other encodings than UTF-8/UTF-16 are indexed as garbled text and reported as read without a remark |
 | [CLAUDE-058](#claude-058) | P2 | confirmed defect | HTML: cells of a table row, definition lists and options run together without a separator |
+| [CLAUDE-068](#claude-068) | P2 | confirmed defect | A review becomes 'completed' although a required reviewer failed, after a restart or a second round of the same stage |
+| [CLAUDE-069](#claude-069) | P2 | confirmed defect | One long write transaction stops the whole server: writes on the event loop wait up to 10 s for the database |
 | [CLAUDE-001](#claude-001) | P3 | confirmed defect | An error page of a proxy (403, 413, 429, 500) is shown to the user as raw HTML |
 | [CLAUDE-003](#claude-003) | P3 | confirmed defect | "Ask" pressed twice while the server is slow stores two sessions |
 | [CLAUDE-004](#claude-004) | P3 | confirmed defect | Right answers that list one or two names are withheld in strict mode |
@@ -62,6 +64,11 @@ Written by `review/rc10a/tools/render_findings.py` from `findings.json`; change 
 | [CLAUDE-063](#claude-063) | P3 | confirmed defect | A long question that begins with pasted text is searched only by its first 24 words |
 | [CLAUDE-064](#claude-064) | P3 | confirmed defect | Spreadsheet and Word details are changed or dropped without a remark |
 | [CLAUDE-065](#claude-065) | P3 | confirmed defect | Overlong lines are cut in the middle of words and numbers, without overlap |
+| [CLAUDE-070](#claude-070) | P3 | confirmed defect | A stop of the server marks answers in progress as 'cancelled' (stopped by the user) and takes more than 10 s |
+| [CLAUDE-071](#claude-071) | P3 | confirmed defect | An evaluation that waits for another one cannot be stopped until that other one ends |
+| [CLAUDE-072](#claude-072) | P3 | confirmed defect | Deleting a conversation or project while a question in it is being prepared or answered gives an internal error (500) |
+| [CLAUDE-073](#claude-073) | P3 | confirmed defect | Deleting a project leaves its running review at work: the open model request goes on and the task ends with an unhandled error |
+| [CLAUDE-074](#claude-074) | P3 | confirmed defect | A review stays 'running' for ever, and cannot be stopped or continued, if the database could not be written when its step ended |
 | [CLAUDE-005](#claude-005) | P4 | confirmed defect | A bad request that quotes the words blocked_api_access is reported as a spending limit |
 | [CLAUDE-009](#claude-009) | P4 | confirmed defect | The switch of the sandbox has two names, and each is ignored without a word in one kind of installation |
 | [CLAUDE-012](#claude-012) | P4 | documentation discrepancy | Living documents contradict the code or each other in 17 of 94 checked claims |
@@ -80,6 +87,8 @@ Written by `review/rc10a/tools/render_findings.py` from `findings.json`; change 
 | [CLAUDE-049](#claude-049) | P4 | documentation discrepancy | KNOWN_ISSUES describes weaker durability than the code has |
 | [CLAUDE-066](#claude-066) | P4 | design limitation | Search order and hits depend on the order in which files were indexed |
 | [CLAUDE-067](#claude-067) | P4 | test coverage gap | A test for attachments sends a field that does not exist |
+| [CLAUDE-075](#claude-075) | P4 | future enhancement | The same question sent twice with one request_id is stored and asked twice |
+| [CLAUDE-076](#claude-076) | P4 | confirmed defect | 'airag reindex' beside a server that indexes the same project embeds every document twice |
 
 ## CLAUDE-006
 
@@ -352,6 +361,38 @@ Files: `backend/airag/retrieval/parsers.py:155`
 * **Reproduction:** review/rc10a/repro/rag/parsing_fidelity.py; review/rc10a/repro/rag/table_columns.py
 * **Recommended correction:** Add ' | ' (or a tab) for td/th and a line break for dt/dd/option/article/header/footer.
 * **Recommended test:** Compact HTML table: every cell is a word of the text.
+
+## CLAUDE-068
+
+**A review becomes 'completed' although a required reviewer failed, after a restart or a second round of the same stage**
+
+P2, confirmed defect, confidence high, component: orchestration/runner.py
+
+Files: `backend/airag/orchestration/runner.py:650-676`
+
+* **Expected:** A failed required reviewer always pauses the review ('a required reviewer failed; fix the provider and resume, or go on without it').
+* **Observed:** The decision rests on the in-memory results of one asyncio.gather. The loop reads only steps in 'pending'/'running'. If the server ends (executed with kill -9) after the required step was stored as 'failed' and before the other steps of the stage are done, the failed step is not looked at after the restart: the review ends 'completed' with error None. The same happens without a restart when one step of the round is held back by the cost limit: the 'budget' + 'completed' branch repeats the loop before 'failed_required' is examined, and the second round no longer sees the failed step.
+* **Impact:** The owner sees status 'completed' without an error and is never asked to fix the provider or to go on without the reviewer (for example the security reviewer). Mitigation: the step list and one line of the report ('indep / security: failed - ...') still name the missing reviewer.
+* **Evidence:** Control case: paused with the message. After kill -9 and restart: completed | None | security: failed. With max_cost_usd and max_parallel 3, no restart: completed | None | security: failed. Reproduced 3 times (2 before, 1 after a restart of the machine). No existing test names 'failed_required'. The lead reviewer read runner.py:650-676 and agrees: only results of the present round are looked at.
+* **Reproduction:** review/rc10a/repro/conc/review_required_lost.py
+* **Recommended correction:** Before leaving a stage, decide from the database: any required step of this seq in 'failed' that the owner did not release -> pause. Do it before the 'continue' for the budget, too.
+* **Recommended test:** Kill/restart test with one failed required step and one running step; budget round test with a failed required step.
+
+## CLAUDE-069
+
+**One long write transaction stops the whole server: writes on the event loop wait up to 10 s for the database**
+
+P2, confirmed defect, confidence high, component: db/database.py, core/chat.py, providers/costs.py, orchestration, api
+
+Files: `backend/airag/db/database.py:130-165`, `backend/airag/core/chat.py:604`, `backend/airag/core/chat.py:683`, `backend/airag/core/chat.py:726-755`, `backend/airag/api/routes_chat.py:194-216`, `backend/airag/core/chat.py:594`, `backend/airag/db/database.py:148`, `docs/rc7/OPERATIONAL_RUNBOOK.md:58`
+
+* **Expected:** While one request writes for long, other requests, /healthz and running answers go on.
+* **Observed:** async handlers and background tasks call the synchronous SQLite writer on the event loop (BEGIN IMMEDIATE, busy_timeout 10 s). If a thread or another process holds the write lock, the first such write stops the loop until its turn. Deletion of a large project is one single transaction.
+* **Impact:** Nobody gets any answer, streams stand still and /healthz does not respond for the length of the write, up to 10 s for each waiting write; then the waiting question ends with 503. No data is lost. The container's health check (5 s limit, 3 failures 30 s apart) would normally not restart anything. The realistic trigger inside AIRAG is the deletion of a large project; the time on the 2015 laptop was not measured and is expected to be longer. Would be P3 if projects stay below about 10,000 passages (5,599 passages: no stall above 0.1 s).
+* **Evidence:** Deletion of a project with 59,640 passages (database 249 MB) while a question was sent: 7.9 s, longest /healthz 7.1 s (busy machine, load about 18); second run 4.6 s, longest 4.2 s (load below 8). p50 stayed at 2-3 ms. External writer for 5 s: longest /healthz 4.8 s; for 14 s: 10.3 s in both runs and one question ended 503. Without a write on the loop at that moment (index 400 documents, upload 45 MB, delete 5,599 passages) /healthz stayed below 0.3 s. Found by a second reviewer as well: While another write transaction runs, a question stops the whole server.
+* **Reproduction:** review/rc10a/repro/conc/latency_locked.py
+* **Recommended correction:** Delete large projects in small transactions (by document), and move the writes of async code to a thread (or use a short busy timeout with a retry off the loop).
+* **Recommended test:** Hold the write lock in a thread, send a question, and assert that /healthz answers within 1 s.
 
 ## CLAUDE-001
 
@@ -865,6 +906,86 @@ Files: `backend/airag/retrieval/chunking.py:49`
 * **Recommended correction:** Cut at the last blank before the limit and overlap.
 * **Recommended test:** A number across position 1,800.
 
+## CLAUDE-070
+
+**A stop of the server marks answers in progress as 'cancelled' (stopped by the user) and takes more than 10 s**
+
+P3, confirmed defect, confidence high, component: cli.py, core/generation.py
+
+Files: `backend/airag/cli.py:98-120`, `backend/airag/core/generation.py:126-131`, `backend/airag/core/context.py:183-203`
+
+* **Expected:** SIGTERM ends the open streams soon, and answers that it cut off are 'interrupted', as after a kill -9.
+* **Observed:** The servers are stopped first and wait for the open streams for the full 10 s, during which the answers go on; ctx.shutdown runs only afterwards and sets the same flag as the Stop button, so the answers are stored as 'cancelled' without a reason.
+* **Impact:** Wrong history in the conversation and activity (looks as if the person had stopped it); every update or restart with an open answer takes 10 s longer. Text is kept, nothing is lost.
+* **Evidence:** SIGTERM without work 0.49 s; with two held answers 10.88 s, exit 0, both rows ('cancelled', 'piece0 piece1 ', None).
+* **Reproduction:** review/rc10a/repro/conc/term_chat.py
+* **Recommended correction:** Tell the running generations at the signal that the server ends (own reason, status 'interrupted'), then stop the servers.
+* **Recommended test:** SIGTERM with a held stream: ends within 3 s, status interrupted with a reason.
+
+## CLAUDE-071
+
+**An evaluation that waits for another one cannot be stopped until that other one ends**
+
+P3, confirmed defect, confidence high, component: evaluation/service.py
+
+Files: `backend/airag/evaluation/service.py:395-404`, `backend/airag/evaluation/service.py:424-431`
+
+* **Expected:** Stop ends a waiting evaluation at once.
+* **Observed:** cancel() sets an event, but _work waits in 'async with self._turn' and looks at the event only after it has the turn. Status stays 'queued', stopping: true.
+* **Impact:** With a slow local model the first evaluation can take hours; the second one cannot be stopped or removed in that time. Nothing is sent for it.
+* **Evidence:** 3 s after the stop: ('queued', stopping True), 4 of 4 runs; it became 'cancelled' only when the first one was stopped.
+* **Reproduction:** review/rc10a/repro/conc/kill_evaluation.py (last part)
+* **Recommended correction:** Wait for the turn and the cancel event together, or finish a queued one directly in cancel().
+* **Recommended test:** Two evaluations, the first held; cancel the second and expect 'cancelled' within 1 s.
+
+## CLAUDE-072
+
+**Deleting a conversation or project while a question in it is being prepared or answered gives an internal error (500)**
+
+P3, confirmed defect, confidence high, component: core/chat.py, api/routes_chat.py
+
+Files: `backend/airag/core/chat.py:604`, `backend/airag/core/chat.py:683`, `backend/airag/api/routes_chat.py:491-498`
+
+* **Expected:** The waiting request gets a clear answer (404/409: deleted meanwhile).
+* **Observed:** During the search stage: the insert of the messages fails on the foreign key -> 500 'internal server error' with a traceback in the log. With stream=false during the answer: the row is gone and r['content'] raises TypeError -> 500.
+* **Impact:** Confusing message and alarming log entries. No model request is sent in the first case, the stream is closed in the second, and no rows stay behind.
+* **Evidence:** 3 of 3 cases 500; model requests 0; provider saw the connection closed.
+* **Reproduction:** review/rc10a/repro/conc/overlap.py delete
+* **Recommended correction:** Check that the conversation still exists in the insert transaction, and handle a missing row in _respond.
+* **Recommended test:** Delete during a held search: expect 404/409.
+
+## CLAUDE-073
+
+**Deleting a project leaves its running review at work: the open model request goes on and the task ends with an unhandled error**
+
+P3, confirmed defect, confidence high, component: api/routes_chat.py, orchestration/runner.py
+
+Files: `backend/airag/api/routes_chat.py:194-216`, `backend/airag/orchestration/runner.py:595-626`, `backend/airag/orchestration/runner.py:684-689`
+
+* **Expected:** Deletion stops the review as it stops answers and agent runs: the request to the model is closed.
+* **Observed:** The rows of the review are removed by the cascade, but nobody tells the orchestrator. The request stays open until the model has answered; then the usage update finds no row: TypeError, logged as 'workflow run failed', again in _finish, and 'Task exception was never retrieved'.
+* **Impact:** One request (at most max_parallel) goes on, is paid for and keeps a local model busy; a frightening log. No further request leaves, and later reviews work.
+* **Evidence:** Provider still had 1 open stream 1.5 s after the deletion; requests before/after 2/2; next review completed; ledger has nothing open.
+* **Reproduction:** review/rc10a/repro/conc/review_deleted.py
+* **Recommended correction:** Cancel the runs of the project (event) before the rows are deleted, and let _drive end quietly when its run is gone.
+* **Recommended test:** Delete the project of a held review: the stream closes within 1 s, no ERROR in the log.
+
+## CLAUDE-074
+
+**A review stays 'running' for ever, and cannot be stopped or continued, if the database could not be written when its step ended**
+
+P3, confirmed defect, confidence high, component: orchestration/runner.py
+
+Files: `backend/airag/orchestration/runner.py:595-602`, `backend/airag/orchestration/runner.py:606-616`, `backend/airag/orchestration/runner.py:684-694`
+
+* **Expected:** As for answers and evaluations: the end is written later, or somebody notices that nobody works on it.
+* **Observed:** If the write of the result and the one in the exception handler (_finish) both fail, the task ends and the row stays 'running'. _loop picks up only 'pending'; Stop is accepted (200) without effect; Go on gives 409. Only a restart of the server settles it. The answer that arrived is not stored.
+* **Impact:** Rare: needs a database that is locked for more than about 30 s, or a write error such as a full disk (the disk case was not executed, only read). Workaround: restart; the answered request is asked again or left as failed.
+* **Evidence:** Lock held 48 s: ('running', step 'running'), Stop 200 and still running, Go on 409; after a restart settled (as cancelled, because Stop had been pressed). Lock held 24 s: completed. Chat answer and index run with 24 s: right end.
+* **Reproduction:** review/rc10a/repro/conc/locked_end.py review 48
+* **Recommended correction:** Write the end through the same 'Later' writer that answers use, and let the loop look for 'running' rows without a task.
+* **Recommended test:** Let two writes in a row fail at the end of a step; expect a terminal state without a restart.
+
 ## CLAUDE-005
 
 **A bad request that quotes the words blocked_api_access is reported as a spending limit**
@@ -1152,3 +1273,35 @@ Files: `tests/integration/test_rc9_review_security.py:149`
 * **Reproduction:** send a message with 'attachments' and look at the prompt
 * **Recommended correction:** Rename the field; refuse unknown fields in SendBody.
 * **Recommended test:** -
+
+## CLAUDE-075
+
+**The same question sent twice with one request_id is stored and asked twice**
+
+P4, future enhancement, confidence high, component: api/routes_chat.py, core/generation.py
+
+Files: `backend/airag/api/routes_chat.py:450`, `backend/airag/core/generation.py`
+
+* **Expected:** A client that repeats a POST after a lost connection could rely on its request_id.
+* **Observed:** request_id is documented in the code only as the name for a stop before the answer; it does not prevent a repetition: 2 requests to the model, 4 messages. The page itself has no automatic repetition of POST.
+* **Impact:** Only for scripts or a proxy that repeat requests: double cost for one question.
+* **Evidence:** requests to the model: 2, messages: 4, http [200, 200]
+* **Reproduction:** review/rc10a/repro/conc/overlap.py same
+* **Recommended correction:** Refuse or join a request whose request_id is already known for this user.
+* **Recommended test:** Two identical POSTs: one model request.
+
+## CLAUDE-076
+
+**'airag reindex' beside a server that indexes the same project embeds every document twice**
+
+P4, confirmed defect, confidence high, component: retrieval/service.py, cli.py
+
+Files: `backend/airag/retrieval/service.py:398-411`, `backend/airag/cli.py:517-537`
+
+* **Expected:** The second one says that the index is being updated already.
+* **Observed:** The mark 'already running' lives in the memory of one process. The command starts a second run.
+* **Impact:** Double work, and double cost with an embedding service that charges. The result is right.
+* **Evidence:** 12 of 12 documents embedded twice; 12 documents, 12 passages, 12 vectors, state idle.
+* **Reproduction:** review/rc10a/repro/conc/two_indexers.py
+* **Recommended correction:** Look at index_state 'indexing' with a sign of life, as evaluations do with holder/alive_until.
+* **Recommended test:** Command beside a held server run: 'already_running'.
