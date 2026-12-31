@@ -296,9 +296,15 @@ class ChatService:
             r = self.db.one("SELECT * FROM files WHERE id = ? AND owner_id = ?", (fid, owner_id))
             if r is None:
                 raise ChatError(f"attachment {fid} not found", 404)
-            if r["project_id"] and r["project_id"] != conversation.get("project_id"):
-                raise ChatError("attachment belongs to a different project", 403)
-            out.append(dict(r))
+            f = dict(r)
+            if f["project_id"] and f["project_id"] != conversation.get("project_id"):
+                # A conversation that goes on from another one shares its attachments, also after one of the two has moved.
+                if self.db.one("SELECT 1 FROM messages m, json_each(m.attachments_json) a WHERE m.conversation_id = ?"
+                               " AND json_extract(a.value, '$.id') = ?", (conversation["id"], fid)) is None:
+                    raise ChatError("attachment belongs to a different project", 403)
+                f["classification"] = privacy.most_restrictive(
+                    [f["classification"], self.db.scalar("SELECT classification FROM projects WHERE id = ?", (f["project_id"],))])
+            out.append(f)
         return out
 
     def file_text(self, f: dict[str, Any], limit: int = 20_000) -> dict[str, Any]:

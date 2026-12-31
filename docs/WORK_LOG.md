@@ -611,3 +611,29 @@ models; first steps and a demonstration. Database schema 18.
 **Limits:** no key was used, no outside provider and no search service was asked, nothing ran on the computer of the owner or on a GPU: [rc9/KNOWN_LIMITATIONS.md](rc9/KNOWN_LIMITATIONS.md).
 
 **Next action:** independent reviews ([rc9/HANDOFF.md](rc9/HANDOFF.md)), then the owner's checklist ([rc9/OWNER_TEST_CHECKLIST.md](rc9/OWNER_TEST_CHECKLIST.md)).
+
+## RC10D.1 (2026-12-31) — a stored file stays as long as somebody needs it
+
+Branch `claude/rc10d1-document-durability`, from the frozen RC9 commit `9b72d87`. First batch of corrections after the two reviews of RC9 (RC10A, RC10B). The review branches were read, not merged. No change of the database schema.
+
+**Objective:** only CODEX-01 (identical documents that arrive at the same moment) and CODEX-02 / CLAUDE-037 (attachments of a conversation that goes on in another project).
+
+**Changes:**
+
+* `FileStore.save(once=True)` looks for the same content and records the new file in one write transaction. Of several requests one stores the document, the others get it. The answer describes the document that is there. If the
+  document is sent with a stricter class, the stored one gets that class. A record whose content is missing or damaged does not stand for the document; it is not removed.
+* `FileStore.release` decides, in the transaction that deletes a project or a conversation, by the messages of the conversations that stay: a file that one of them uses goes to that conversation and its project; the records of the others
+  are deleted in the same transaction, and their contents after it.
+* A conversation can use an attachment of another project again if one of its own messages has it. All others are refused as before.
+* An attachment that leaves a project takes the class of that project along (`hand_over`).
+* The download of a file whose content is gone answers 404 and says so; it was an internal error.
+
+**Validation (development container, simulated provider, invented data):** `tests/integration/test_rc10d1_durable_files.py`, 36 tests. On the code of RC9 25 of them fail and 11 pass (safeguards that must stay; one of
+them, many requests without coordination, failed there in one of three runs). With the corrections all pass. The whole suite, with the Docker sandbox and
+the browser: 3,905 passed, 16 skipped, 2 expected failures. RC9 on the same machine: 3,868 passed, 1 failed, 16 skipped, 2 expected failures; the failure was step I of the acceptance journeys, which passed when it was repeated. The
+skipped ones need real models or servers. A process that really ends before or after the commit of a deletion was tried with a script, four cases.
+
+**Limits:** what RC9 has already deleted cannot be brought back; the message still names it, and the application says that it is gone. Files that RC9 left without a project and a conversation stay in the list of files; they are
+not removed unasked. `DELETE /api/files/{id}` and the replacement of a document delete the file for every conversation, as before. Not run: other architectures and Python versions, a physical machine, a real power cut.
+
+**Next action:** the owner looks at the commit. Nothing was pushed and no pull request opened.

@@ -8,6 +8,7 @@ from typing import Any
 from .. import privacy
 from ..db import Database, dumps, loads, new_id, now
 from .basis import basis
+from .files import hand_over
 
 JSON_FIELDS = ("routing_json", "citations_json", "attachments_json", "usage_json", "grounding_json")
 MAX_WORDS = 8
@@ -178,7 +179,8 @@ class Conversations:
             cls = privacy.most_restrictive([conv["classification"], old])
             to = project["id"] if project else None
             self.db.execute("UPDATE conversations SET project_id = ?, classification = ? WHERE id = ?", (to, cls, conv["id"]))
-            self.db.execute("UPDATE files SET project_id = ? WHERE conversation_id = ? AND kind = 'attachment'", (to, conv["id"]))
+            for f in self.db.query("SELECT * FROM files WHERE conversation_id = ? AND kind = 'attachment'", (conv["id"],)):
+                hand_over(self.db, f, conv["id"], to)
         return {"project_id": to, "classification": cls}
 
 

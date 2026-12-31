@@ -194,13 +194,14 @@ def update_project(project_id: str, body: ProjectPatch, request: Request, user: 
 def delete_project(project_id: str, request: Request, user: User = Depends(current_user)) -> dict:
     ctx = get_ctx(request)
     owned_project(ctx, user.id, project_id)
-    files = ctx.db.query("SELECT storage_name FROM files WHERE project_id = ?", (project_id,))
     patches = ctx.db.query("SELECT id FROM patches WHERE project_id = ?", (project_id,))
     _end_answers(ctx, "conversation_id IN (SELECT id FROM conversations WHERE project_id = ?)", project_id)
     ctx.agent.remove_project_runs(project_id)
-    ctx.db.execute("DELETE FROM projects WHERE id = ?", (project_id,))
-    for f in files:
-        (ctx.settings.uploads_dir / f["storage_name"]).unlink(missing_ok=True)
+    store = FileStore(ctx.db, ctx.settings.uploads_dir, 0)
+    with ctx.db.tx():
+        files = store.release(user.id, project_id)
+        ctx.db.execute("DELETE FROM projects WHERE id = ?", (project_id,))
+    store.remove_contents(files)
     for p in patches:
         shutil.rmtree(ctx.settings.patch_backups_dir / p["id"], ignore_errors=True)
     ws = ctx.settings.workspaces_dir / project_id
@@ -362,17 +363,15 @@ def update_conversation(conversation_id: str, body: ConversationPatch, request: 
 def delete_conversation(conversation_id: str, request: Request, user: User = Depends(current_user)) -> dict:
     """The conversation, what was attached to it, and an answer that is being written: nobody would read it, and it can cost money."""
     ctx = get_ctx(request)
-    if ctx.db.one("SELECT 1 FROM conversations WHERE id = ? AND owner_id = ?", (conversation_id, user.id)) is None:
+    conv = ctx.db.one("SELECT project_id FROM conversations WHERE id = ? AND owner_id = ?", (conversation_id, user.id))
+    if conv is None:
         raise HTTPException(status_code=404, detail="conversation not found")
     _end_answers(ctx, "conversation_id = ?", conversation_id)
     store = FileStore(ctx.db, ctx.settings.uploads_dir, 0)
     with ctx.db.tx():
-        alone, elsewhere = store.of_conversation(conversation_id)
-        for fid, other in elsewhere.items():
-            ctx.db.execute("UPDATE files SET conversation_id = ? WHERE id = ?", (other, fid))
+        alone = store.release(user.id, conv["project_id"], conversation_id)
         ctx.db.execute("DELETE FROM conversations WHERE id = ?", (conversation_id,))
-    for f in alone:
-        store.delete(user.id, f["id"])
+    store.remove_contents(alone)
     return {"ok": True, "attachments": len(alone)}
 
 
@@ -658,12 +657,12 @@ def upload_file(request: Request, file: UploadFile = File(...), project_id: str 
     store = FileStore(ctx.db, ctx.settings.uploads_dir, ctx.settings.max_upload_mb * 1024 * 1024)
     try:
         rec = store.save(user.id, file.file, file.filename or "upload", project_id=project_id,
-                         conversation_id=conversation_id, classification=cls, kind=kind)
+                         conversation_id=conversation_id, classification=cls, kind=kind,
+                         once=once and kind == "document")
     except UploadError as exc:
         raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
-    if kind == "document" and project_id and once and (same := store.same_as(project_id, rec["id"], rec["sha256"])):
-        store.delete(user.id, rec["id"])
-        return {**rec, **same, "already_there": True}
+    if rec.get("already_there"):
+        return rec
     audit(ctx.db, user.id, "file_uploaded", "file", rec["id"], size=rec["size"], kind=kind)
     return rec
 
@@ -691,6 +690,8 @@ def download_file(file_id: str, request: Request, user: User = Depends(current_u
     f = store.get(user.id, file_id)
     if f is None:
         raise HTTPException(status_code=404, detail="file not found")
+    if not store.path(f).is_file():
+        raise HTTPException(status_code=404, detail="the content of this file is no longer on the server")
     inline_ok = f["mime"] in ("image/png", "image/jpeg", "image/gif", "image/webp")
     return FileResponse(store.path(f), media_type=f["mime"] if inline_ok else "application/octet-stream",
                         filename=f["filename"], content_disposition_type="inline" if inline_ok else "attachment")
