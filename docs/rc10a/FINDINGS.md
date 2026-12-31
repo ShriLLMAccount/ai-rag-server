@@ -7,9 +7,9 @@ Written by `review/rc10a/tools/render_findings.py` from `findings.json`; change 
 | P0 | blocks an isolated trial, or an immediate risk of losing much data | 0 | 0 |
 | P1 | must be resolved before real or private data | 3 | 3 |
 | P2 | important | 16 | 12 |
-| P3 | minor | 37 | 31 |
-| P4 | optional | 20 | 8 |
-| all | | 76 | 54 |
+| P3 | minor | 39 | 33 |
+| P4 | optional | 23 | 8 |
+| all | | 81 | 56 |
 
 | Id | Severity | Kind | Finding |
 |---|---|---|---|
@@ -69,6 +69,8 @@ Written by `review/rc10a/tools/render_findings.py` from `findings.json`; change 
 | [CLAUDE-072](#claude-072) | P3 | confirmed defect | Deleting a conversation or project while a question in it is being prepared or answered gives an internal error (500) |
 | [CLAUDE-073](#claude-073) | P3 | confirmed defect | Deleting a project leaves its running review at work: the open model request goes on and the task ends with an unhandled error |
 | [CLAUDE-074](#claude-074) | P3 | confirmed defect | A review stays 'running' for ever, and cannot be stopped or continued, if the database could not be written when its step ended |
+| [CLAUDE-077](#claude-077) | P3 | confirmed defect | undo-restore puts data of a newer schema back without a warning; after a rollback the older version then restarts for ever |
+| [CLAUDE-078](#claude-078) | P3 | confirmed defect | A backup that is restored or imported under another file name is not listed, not counted as a backup and never pruned |
 | [CLAUDE-005](#claude-005) | P4 | confirmed defect | A bad request that quotes the words blocked_api_access is reported as a spending limit |
 | [CLAUDE-009](#claude-009) | P4 | confirmed defect | The switch of the sandbox has two names, and each is ignored without a word in one kind of installation |
 | [CLAUDE-012](#claude-012) | P4 | documentation discrepancy | Living documents contradict the code or each other in 17 of 94 checked claims |
@@ -89,6 +91,9 @@ Written by `review/rc10a/tools/render_findings.py` from `findings.json`; change 
 | [CLAUDE-067](#claude-067) | P4 | test coverage gap | A test for attachments sends a field that does not exist |
 | [CLAUDE-075](#claude-075) | P4 | future enhancement | The same question sent twice with one request_id is stored and asked twice |
 | [CLAUDE-076](#claude-076) | P4 | confirmed defect | 'airag reindex' beside a server that indexes the same project embeds every document twice |
+| [CLAUDE-079](#claude-079) | P4 | documentation discrepancy | The guide 'Without Docker' does not name the package python3-venv, without which its third command fails on Debian |
+| [CLAUDE-080](#claude-080) | P4 | documentation discrepancy | Decrypting a backup as documented leaves a copy that other users of the machine can read |
+| [CLAUDE-081](#claude-081) | P4 | documentation discrepancy | The upgrade guide that the README links does not mention RC8 or RC9 |
 
 ## CLAUDE-006
 
@@ -986,6 +991,38 @@ Files: `backend/airag/orchestration/runner.py:595-602`, `backend/airag/orchestra
 * **Recommended correction:** Write the end through the same 'Later' writer that answers use, and let the loop look for 'running' rows without a task.
 * **Recommended test:** Let two writes in a row fail at the end of a step; expect a terminal state without a restart.
 
+## CLAUDE-077
+
+**undo-restore puts data of a newer schema back without a warning; after a rollback the older version then restarts for ever**
+
+P3, confirmed defect, confidence high, component: backup / airagctl
+
+Files: `backend/airag/ops/backup.py:883`, `airagctl:627`, `backend/airag/cli.py:464`
+
+* **Expected:** undo-restore compares the schema of the data it is about to bring back with what the running version knows, as `backup restore` does (_check_version), and refuses before stopping the application.
+* **Observed:** After `upgrade` RC8->RC9 and `rollback` to RC8, `./airagctl undo-restore` stopped RC8, exchanged the data and started RC8 on schema 18. It stopped again right after each start ('the data was used by a newer version (database schema 18, this version knows 9)'); airagctl ended with code 1. The dry run shown before the confirmation says nothing about the version. The output of the rollback itself recommends the command: './airagctl undo-restore exchanges them again'.
+* **Impact:** Outage of a self-made kind at a moment of stress. No data is lost: a second undo-restore brought RC8 back (healthy after 3 s). The closing message suggests './airagctl start completes it', which does not help.
+* **Evidence:** Containers: airag:rc8 image with the RC9 airagctl, real RC8 data. Isolated with RC9 alone: review/rc10a/repro/dr/recovery_defects.py, first line.
+* **Reproduction:** AIRAG_SRC=<checkout> python review/rc10a/repro/dr/recovery_defects.py; or: upgrade RC8->RC9, rollback, undo-restore.
+* **Recommended correction:** In undo_restore (also in the dry run) read the schema of <aside>/airag.db and refuse if it is newer than newest_schema(); in rollback_now replace the hint about undo-restore by one that names `upgrade`.
+* **Recommended test:** undo_restore of an aside directory with a schema above the newest is refused and changes nothing.
+
+## CLAUDE-078
+
+**A backup that is restored or imported under another file name is not listed, not counted as a backup and never pruned**
+
+P3, confirmed defect, confidence high, component: backup
+
+Files: `backend/airag/ops/backup.py:62`, `backend/airag/ops/backup.py:64`, `backend/airag/ops/backup.py:918`, `docs/rc7/BACKUP_AND_RECOVERY.md:43`, `docs/rc7/DEPLOYMENT_GUIDE.md:90`
+
+* **Expected:** An archive that the application accepts, verifies and copies into its backups directory appears in `airagctl backups`, in the warnings about backups and in `prune`; or the import gives it a standard name.
+* **Observed:** import accepts any *.tar.gz name, list_backups only those with the application's own names. After 'imported and verified: from-old-laptop.tar.gz' the list says 'no backups' and preflight 'there is no backup yet', while the file stays in backups/. The documentation leads there: its encryption example is called backup.tar.gz. Its move checklist uses /path/file, which taken literally is refused with a clear message ('the name has to end in .tar.gz').
+* **Impact:** After a move the owner is told that there is no backup, and each such import keeps the full size of an archive on the disk for ever: `prune`, the documented way to make room, does not see it. The file can still be restored and verified by its name.
+* **Evidence:** Seen in three restores in containers (moved.tar.gz, old8.tar.gz, backup.tar.gz) and in review/rc10a/repro/dr/recovery_defects.py, third line.
+* **Reproduction:** AIRAG_SRC=<checkout> python review/rc10a/repro/dr/recovery_defects.py
+* **Recommended correction:** Name an import after created_at_utc of its manifest, or list foreign names as kind 'imported'. Use a real archive name in both documents.
+* **Recommended test:** import under a foreign name, then list, preflight and prune know the file.
+
 ## CLAUDE-005
 
 **A bad request that quotes the words blocked_api_access is reported as a spending limit**
@@ -1305,3 +1342,51 @@ Files: `backend/airag/retrieval/service.py:398-411`, `backend/airag/cli.py:517-5
 * **Reproduction:** review/rc10a/repro/conc/two_indexers.py
 * **Recommended correction:** Look at index_state 'indexing' with a sign of life, as evaluations do with holder/alive_until.
 * **Recommended test:** Command beside a held server run: 'already_running'.
+
+## CLAUDE-079
+
+**The guide 'Without Docker' does not name the package python3-venv, without which its third command fails on Debian**
+
+P4, documentation discrepancy, confidence high, component: docs
+
+Files: `docs/rc7/DEPLOYMENT_GUIDE.md:108`
+
+* **Expected:** The requirements name everything that the commands need.
+* **Observed:** The text asks for 'Python 3.11 or newer, and Git'. With Debian's own python3 `python3 -m venv` ends with code 1 and asks for python3-venv. With another Python 3.12 every following command worked as written, up to a verified backup.
+* **Impact:** One extra step; Debian's message says what to install.
+* **Evidence:** Ran in python:3.12-bookworm with /usr/bin/python3 (Debian 12, 3.11.2). Debian 13 was not tried; it is assumed to split the package in the same way.
+* **Reproduction:** docker run --rm python:3.12-bookworm /usr/bin/python3 -m venv /tmp/v
+* **Recommended correction:** Add 'apt install python3-venv git'.
+* **Recommended test:** none
+
+## CLAUDE-080
+
+**Decrypting a backup as documented leaves a copy that other users of the machine can read**
+
+P4, documentation discrepancy, confidence high, component: docs
+
+Files: `docs/rc7/BACKUP_AND_RECOVERY.md:43`
+
+* **Expected:** The instructions keep the privacy that the application gives its archives (mode 0600).
+* **Observed:** With the usual umask 022 the file that gpg wrote had mode 0644. It holds all conversations, documents and password hashes. The text does not mention the mode, nor deleting that copy after the restore.
+* **Impact:** Only matters where other people have an account on the target machine or the directory is shared.
+* **Evidence:** ls -l after gpg -d in the drill. The same is expected of age, which was not run.
+* **Reproduction:** umask 022; gpg -o backup.tar.gz -d backup.tar.gz.gpg; stat -c %a backup.tar.gz
+* **Recommended correction:** Put 'umask 077' before the commands and say that the decrypted file is to be deleted.
+* **Recommended test:** none
+
+## CLAUDE-081
+
+**The upgrade guide that the README links does not mention RC8 or RC9**
+
+P4, documentation discrepancy, confidence high, component: docs
+
+Files: `docs/rc7/UPGRADE_AND_ROLLBACK.md:53`, `README.md:113`
+
+* **Expected:** The current guide covers the upgrade that the owner will make, RC8 -> RC9, and says that its schema changes (9 -> 18), so that a rollback restores the backup from before.
+* **Observed:** The page and its table 'From which versions' end at RC7. That there is no way back with the data of RC9 is only in docs/rc9/KNOWN_LIMITATIONS.md, number 31. The commands themselves are right.
+* **Impact:** An owner may take 'Same schema: nothing is lost' for the present upgrade. airagctl corrects this before it acts: it says that later work is moved aside, and asks.
+* **Evidence:** grep for RC8 and RC9 in the page finds nothing; the procedure was carried out.
+* **Reproduction:** grep -nE 'RC8|RC9' docs/rc7/UPGRADE_AND_ROLLBACK.md
+* **Recommended correction:** Add the rows for RC7 and RC8 and move the warning into this page.
+* **Recommended test:** none

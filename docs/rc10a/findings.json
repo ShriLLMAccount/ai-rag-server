@@ -1494,5 +1494,102 @@
   "recommended_fix": "Look at index_state 'indexing' with a sign of life, as evaluations do with holder/alive_until.",
   "recommended_test": "Command beside a held server run: 'already_running'.",
   "confidence": "high"
+ },
+ {
+  "id": "CLAUDE-077",
+  "title": "undo-restore puts data of a newer schema back without a warning; after a rollback the older version then restarts for ever",
+  "severity": "P3",
+  "classification": "confirmed_defect",
+  "component": "backup / airagctl",
+  "files": [
+   "backend/airag/ops/backup.py:883",
+   "airagctl:627",
+   "backend/airag/cli.py:464"
+  ],
+  "expected_behavior": "undo-restore compares the schema of the data it is about to bring back with what the running version knows, as `backup restore` does (_check_version), and refuses before stopping the application.",
+  "observed_behavior": "After `upgrade` RC8->RC9 and `rollback` to RC8, `./airagctl undo-restore` stopped RC8, exchanged the data and started RC8 on schema 18. It stopped again right after each start ('the data was used by a newer version (database schema 18, this version knows 9)'); airagctl ended with code 1. The dry run shown before the confirmation says nothing about the version. The output of the rollback itself recommends the command: './airagctl undo-restore exchanges them again'.",
+  "impact": "Outage of a self-made kind at a moment of stress. No data is lost: a second undo-restore brought RC8 back (healthy after 3 s). The closing message suggests './airagctl start completes it', which does not help.",
+  "evidence": "Containers: airag:rc8 image with the RC9 airagctl, real RC8 data. Isolated with RC9 alone: review/rc10a/repro/dr/recovery_defects.py, first line.",
+  "reproduction": "AIRAG_SRC=<checkout> python review/rc10a/repro/dr/recovery_defects.py; or: upgrade RC8->RC9, rollback, undo-restore.",
+  "recommended_fix": "In undo_restore (also in the dry run) read the schema of <aside>/airag.db and refuse if it is newer than newest_schema(); in rollback_now replace the hint about undo-restore by one that names `upgrade`.",
+  "recommended_test": "undo_restore of an aside directory with a schema above the newest is refused and changes nothing.",
+  "confidence": "high"
+ },
+ {
+  "id": "CLAUDE-078",
+  "title": "A backup that is restored or imported under another file name is not listed, not counted as a backup and never pruned",
+  "severity": "P3",
+  "classification": "confirmed_defect",
+  "component": "backup",
+  "files": [
+   "backend/airag/ops/backup.py:62",
+   "backend/airag/ops/backup.py:64",
+   "backend/airag/ops/backup.py:918",
+   "docs/rc7/BACKUP_AND_RECOVERY.md:43",
+   "docs/rc7/DEPLOYMENT_GUIDE.md:90"
+  ],
+  "expected_behavior": "An archive that the application accepts, verifies and copies into its backups directory appears in `airagctl backups`, in the warnings about backups and in `prune`; or the import gives it a standard name.",
+  "observed_behavior": "import accepts any *.tar.gz name, list_backups only those with the application's own names. After 'imported and verified: from-old-laptop.tar.gz' the list says 'no backups' and preflight 'there is no backup yet', while the file stays in backups/. The documentation leads there: its encryption example is called backup.tar.gz. Its move checklist uses /path/file, which taken literally is refused with a clear message ('the name has to end in .tar.gz').",
+  "impact": "After a move the owner is told that there is no backup, and each such import keeps the full size of an archive on the disk for ever: `prune`, the documented way to make room, does not see it. The file can still be restored and verified by its name.",
+  "evidence": "Seen in three restores in containers (moved.tar.gz, old8.tar.gz, backup.tar.gz) and in review/rc10a/repro/dr/recovery_defects.py, third line.",
+  "reproduction": "AIRAG_SRC=<checkout> python review/rc10a/repro/dr/recovery_defects.py",
+  "recommended_fix": "Name an import after created_at_utc of its manifest, or list foreign names as kind 'imported'. Use a real archive name in both documents.",
+  "recommended_test": "import under a foreign name, then list, preflight and prune know the file.",
+  "confidence": "high"
+ },
+ {
+  "id": "CLAUDE-079",
+  "title": "The guide 'Without Docker' does not name the package python3-venv, without which its third command fails on Debian",
+  "severity": "P4",
+  "classification": "documentation_discrepancy",
+  "component": "docs",
+  "files": [
+   "docs/rc7/DEPLOYMENT_GUIDE.md:108"
+  ],
+  "expected_behavior": "The requirements name everything that the commands need.",
+  "observed_behavior": "The text asks for 'Python 3.11 or newer, and Git'. With Debian's own python3 `python3 -m venv` ends with code 1 and asks for python3-venv. With another Python 3.12 every following command worked as written, up to a verified backup.",
+  "impact": "One extra step; Debian's message says what to install.",
+  "evidence": "Ran in python:3.12-bookworm with /usr/bin/python3 (Debian 12, 3.11.2). Debian 13 was not tried; it is assumed to split the package in the same way.",
+  "reproduction": "docker run --rm python:3.12-bookworm /usr/bin/python3 -m venv /tmp/v",
+  "recommended_fix": "Add 'apt install python3-venv git'.",
+  "recommended_test": "none",
+  "confidence": "high"
+ },
+ {
+  "id": "CLAUDE-080",
+  "title": "Decrypting a backup as documented leaves a copy that other users of the machine can read",
+  "severity": "P4",
+  "classification": "documentation_discrepancy",
+  "component": "docs",
+  "files": [
+   "docs/rc7/BACKUP_AND_RECOVERY.md:43"
+  ],
+  "expected_behavior": "The instructions keep the privacy that the application gives its archives (mode 0600).",
+  "observed_behavior": "With the usual umask 022 the file that gpg wrote had mode 0644. It holds all conversations, documents and password hashes. The text does not mention the mode, nor deleting that copy after the restore.",
+  "impact": "Only matters where other people have an account on the target machine or the directory is shared.",
+  "evidence": "ls -l after gpg -d in the drill. The same is expected of age, which was not run.",
+  "reproduction": "umask 022; gpg -o backup.tar.gz -d backup.tar.gz.gpg; stat -c %a backup.tar.gz",
+  "recommended_fix": "Put 'umask 077' before the commands and say that the decrypted file is to be deleted.",
+  "recommended_test": "none",
+  "confidence": "high"
+ },
+ {
+  "id": "CLAUDE-081",
+  "title": "The upgrade guide that the README links does not mention RC8 or RC9",
+  "severity": "P4",
+  "classification": "documentation_discrepancy",
+  "component": "docs",
+  "files": [
+   "docs/rc7/UPGRADE_AND_ROLLBACK.md:53",
+   "README.md:113"
+  ],
+  "expected_behavior": "The current guide covers the upgrade that the owner will make, RC8 -> RC9, and says that its schema changes (9 -> 18), so that a rollback restores the backup from before.",
+  "observed_behavior": "The page and its table 'From which versions' end at RC7. That there is no way back with the data of RC9 is only in docs/rc9/KNOWN_LIMITATIONS.md, number 31. The commands themselves are right.",
+  "impact": "An owner may take 'Same schema: nothing is lost' for the present upgrade. airagctl corrects this before it acts: it says that later work is moved aside, and asks.",
+  "evidence": "grep for RC8 and RC9 in the page finds nothing; the procedure was carried out.",
+  "reproduction": "grep -nE 'RC8|RC9' docs/rc7/UPGRADE_AND_ROLLBACK.md",
+  "recommended_fix": "Add the rows for RC7 and RC8 and move the warning into this page.",
+  "recommended_test": "none",
+  "confidence": "high"
  }
 ]
