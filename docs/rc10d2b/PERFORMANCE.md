@@ -40,3 +40,23 @@ Backup, check, restore and the upgrade itself differ by 0.09 s at most, 1 to 4 p
 **`verify --trial-restore`** is new and takes as long as a restore, with room for everything in the archive.
 
 **Not measured:** slow disks, the target laptop, tens of gigabytes. An earlier run of this comparison reported the memory of the program that started the steps (112 MB for each); the numbers above are those of the steps themselves.
+
+## Many backups
+
+`tests/rc10d2b_measure_many.py`, after the independent review: this version against `5eb0230`, each step in a process of its own, median of three rounds (fastest to slowest). One archive is 50 MB and is there many times under the names of other days. The files were in the memory of the system, so the disk is not in the numbers.
+
+| | Backups | `5eb0230` | now | Memory before / now |
+|---|---|---|---|---|
+| List (also the one of the page) | 10 | 0.001 s | 0.001 s | 29 / 29 MB |
+| | 100 | 0.003 s | 0.003 s | 29 / 29 MB |
+| | 400 | 0.008 s (0.008–0.008) | 0.008 s (0.008–0.013) | 30 / 30 MB |
+| `preflight` | 10 | 0.121 s (0.120–0.126) | 0.128 s (0.121–0.174) | 40 / 40 MB |
+| | 400 | 0.131 s (0.127–0.133) | 0.127 s (0.127–0.153) | 40 / 41 MB |
+| `prune 7`, the newest is complete | 10 | 0.54 s (0.54–0.56) | 0.63 s (0.61–0.65) | 30 / 32 MB |
+| | 100 | 0.54 s (0.53–0.54) | 0.62 s (0.62–0.63) | 30 / 32 MB |
+| `prune 7`, the 20 newest lack a file | 100 | 1.48 s (1.44–1.49) | 1.60 s (1.57–1.66) | 30 / 32 MB |
+
+* **The list and the page open no archive.** They ask the file system for one more property of a file that they asked for before.
+* **`prune` looks into the database of each archive that it relies on**, which it did before only for some: 0.09 s more for seven. How many it reads depends on how many it keeps, not on how many there are, unless the newest ones are incomplete: then it reads on to the newest complete one. In the worst case, when none is complete, it reads all, once a day with
+  the timer. About 0.08 s for each 50 MB here, if the disk keeps up.
+* **`export-backup`** reads the archive once more: as long as a `verify`.

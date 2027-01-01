@@ -10,7 +10,7 @@ file and compare its SHA-256. CI runs them on x86-64 and ARM64. What needs Docke
 | C | Restore ended by force, at 16 of its 43 steps | after the next start either all of before or all of the backup; every decision holds |
 | D | Upgrade ended by force, at 8 of 184 steps, twice each | completes at the third attempt, and a verified way back to schema 6 exists |
 | E | Undoing ended by force, at 17 of 36 steps | one whole state each time; every decision holds |
-| F | The newest backup is damaged | refused and named; `prune` deletes nothing; the older one restores |
+| F | The newest backup is damaged, with its size and time unchanged; later two that lack different files | not called good any more, refused and named; `prune` deletes nothing; then it keeps the last complete one, and that one restores |
 | G | The recovery point of an upgrade is damaged between two attempts | a second one is made before the migration; `rollback` finds the good one |
 | H | Another (simulated) machine, after work on the first one went on | content complete; own network only until the operator entered what was used; lower numbers refused |
 | I | Restore and undo, again and again | 8 exchanges and 3 further restores: every cost there once, every decision holds |

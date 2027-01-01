@@ -25,11 +25,13 @@ Where it is shown: `airag backup create`, `verify`, `list`; `./airagctl backup`,
 * **A file that cannot be read stops it** (a bad sector, for example). Its content is unknown, and the disk may be failing. The message names the file; what was there before stays.
 * **Nothing damaged is deleted, repaired or replaced** by the application: no upload, no backup, no recovery point.
 * **A manifest is not believed if it knows less than can be seen.** The check counts what is missing itself. If the manifest says more, that counts.
-* **A result belongs to one file.** It is stored with size and modification time, and is void if either differs.
+* **A result belongs to one file, and to the past.** It is stored with size, time of modification, time of the last change of the entry (`ctime`) and the number of the file, as they were before the check began to read, and is void if one of them differs. It is shown as what was found then.
+* **Nobody relies on a stored result.** Restore, trial, upgrade, `prune` and `export-backup` read the archive. The list, the page and the reminder open none.
 * **Missing originals of a patch** make a remark, not an incomplete backup: no work is lost, only an "undo".
 
 ## What this does not prove
 
+* **That a backup that was good is good now.** A disk can damage it without changing any time. Only reading it says so: `./airagctl verify NAME`.
 * **Who wrote an archive.** Checksums are in the archive; whoever changes one changes the other. There is no signature. Restore only what you have made.
 * **That a file in a workspace is right.** The database has no checksum of it. Git has its own (`git fsck`).
 * **That the search finds what it should.** The structure of the index is checked, not its quality.

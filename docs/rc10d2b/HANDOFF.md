@@ -1,7 +1,7 @@
 # Handoff of RC10D.2B
 
-Backup integrity, recovery, safe upgrades, and rules that do not go back in time. Built on the exact commit `6f8cabb` (RC10D.2A) on branch `claude/great-allen-mz9tc5`, the name that the environment assigned. **No pull request was opened**; its text is in
-[PULL_REQUEST_DRAFT.md](PULL_REQUEST_DRAFT.md). Nothing was merged, released, tagged or deployed. RC10D.2C was not begun.
+Backup integrity, recovery, safe upgrades, and rules that do not go back in time. Built on the exact commit `6f8cabb` (RC10D.2A) on branch `claude/great-allen-mz9tc5`, the name that the environment assigned. An independent review
+of `5eb0230` found three more mistakes, which are corrected: [FINDINGS.md](FINDINGS.md#the-review-of-rc10d2b-itself). The owner has permitted a **draft** pull request once everything is green; its text is in [PULL_REQUEST_DRAFT.md](PULL_REQUEST_DRAFT.md). Nothing was merged, released, tagged or deployed. RC10D.2C was not begun.
 
 ## Read in this order
 
@@ -16,17 +16,22 @@ Backup integrity, recovery, safe upgrades, and rules that do not go back in time
 | | |
 |---|---|
 | **Verified with real commands** | restore, undo, upgrade by the server and by `airag`, all drills; `airagctl` with real containers in `upgrade_drill.py` and `migration_drill.py` |
-| **Simulated** | providers and their costs, a second machine (directories and containers), a full disk in some tests, a disk error, a clock that was set back |
+| **Simulated** | providers and their costs, a second machine (directories and containers), a full disk in some tests, a disk error, a clock that was set back, the silent damage of an archive |
 | **Documented, not run** | `age`, `gpg`, the copy to another disk |
 | **Not tested** | loss of power, the target laptop, large real data, a storage service |
 
-## Decisions for the owner
+## What the owner has decided
 
-1. **Is it right that nothing leaves the own network after a restore on another machine, until `airagctl reconcile --confirm`?** It is the careful answer to "nobody knows what was spent"; it costs one step at each move.
-2. **Is it right that an upgrade that changes the schema refuses damaged or missing uploads?** `--accept-incomplete-backup` is the way past it. One file that was lost long ago is enough to be asked at each such upgrade.
-3. **Passwords go back with a restore.** The alternative, keeping the present ones, protects better against an old password and can lock everybody out if the present data is the problem.
-4. **Whether and how archives are encrypted**, and where the second copy lives.
-5. Whether to merge the chain RC10D.1 → RC10D.2A → RC10D.2B, and in which order.
+1. After a move to another machine, or when the present state is not known, `airagctl reconcile --confirm` is needed before anything leaves the own network.
+2. An upgrade that changes the schema refuses an incomplete recovery point. `--accept-incomplete-backup` stays and names what cannot be brought back. Nothing sets it by itself.
+3. The present passwords stay where it is surely the same installation and account. Elsewhere there is a procedure by hand, and a design for RC10D.3: [SIGN_IN_AFTER_RECOVERY.md](SIGN_IN_AFTER_RECOVERY.md).
+4. There will be an encrypted second copy outside the machine, with what opens it kept apart. [How](../rc7/BACKUP_AND_RECOVERY.md#the-second-copy-on-another-disk).
+
+## Open for the owner
+
+1. **Which disk or place** holds the second copy, before the application is put to use.
+2. **The proposal for RC10D.3** about sign-in on another machine, and whether it is one step with the reconciliation.
+3. Whether to merge the chain RC10D.1 → RC10D.2A → RC10D.2B, and in which order.
 
 ## To go on working
 
@@ -39,11 +44,15 @@ Backup integrity, recovery, safe upgrades, and rules that do not go back in time
 ```
 
 ```bash
-.venv/bin/python tests/rc10d2b_mutations.py             # puts 28 faults back, one by one; each has to be noticed
+.venv/bin/python tests/rc10d2b_mutations.py             # puts 46 faults back, one by one; each has to be noticed
 ```
 
 ```bash
 .venv/bin/python tests/rc10d2b_measure.py OTHER_CHECKOUT EMPTY_DIRECTORY
 ```
 
-A new kind of permission, limit or counter in the database has to be added to `ops/policy.py` (`read`, `stricter`, `write`, or `COUNTERS`); otherwise a restore brings the old one back. A new way to connect to something outside has to ask `Connections`; otherwise the wait after a restore does not hold for it.
+```bash
+.venv/bin/python tests/rc10d2b_measure_many.py OTHER_CHECKOUT EMPTY_DIRECTORY     # many backups
+```
+
+A new kind of permission, limit or counter in the database has to be added to `ops/policy.py` (`read`, `stricter`, `write`, or `COUNTERS`); otherwise a restore brings the old one back. A limit per day has to count `day >= today`, not `=`. A new way to connect to something outside has to ask `Connections`; otherwise the wait after a restore does not hold for it.

@@ -19,7 +19,7 @@ Before earlier data takes its place, it is compared with the present data (`ops/
 | Costs | the union, request by request. The same request is there once |
 | Requests and questions per day | the greater of both, for each day |
 | A provider "only free" that has reported a cost | stands still |
-| Passwords | **those of the data that comes back**; the accounts are named |
+| Passwords | the present one for an account that is surely the same; otherwise that of the data that comes back, and it is said: [SIGN_IN_AFTER_RECOVERY.md](SIGN_IN_AFTER_RECOVERY.md) |
 
 Every difference is printed. Whoever wants the looser rule sets it again by hand.
 
@@ -30,8 +30,8 @@ takes over only what has changed **since** the restore. Restore and undo at once
 
 ## Not known is not zero
 
-Nothing can be compared if the data directory is empty (another machine), its database is damaged or lost, it belongs to another installation, the backup is from before RC9 and has no record of costs while providers were used, or uses are recorded on days that the clock
-says are still to come. Then **nothing leaves the own network** (mode *own network*, whatever is chosen), until somebody on the machine says what applies:
+Nothing can be compared if the data directory is empty (another machine), its database is damaged or lost, it belongs to another installation, the backup is from before RC9 and has no record of costs while providers were used, or uses or costs are recorded on a day that the clock
+says is still to come, from tomorrow (UTC) on. Then **nothing leaves the own network** (mode *own network*, whatever is chosen), until somebody on the machine says what applies:
 
 ```bash
 ./airagctl reconcile                 # why, and for each account outside what is recorded. Changes nothing
@@ -49,6 +49,7 @@ says are still to come. Then **nothing leaves the own network** (mode *own netwo
 ## Limits
 
 * The comparison needs the present database to be readable. If it is not, the wait above is the answer.
+* Use on days to come counts as used today, with and without a restore, until those days have passed. So a limit can be reached early after the clock was wrong; it is never open twice. A clock that runs ahead gives a new allowance each "day", and nothing can notice that before it is set right.
 * Whether two databases belong to the same installation is decided by common accounts. If neither has any, they count as the same.
 * Content that was **deleted** since comes back with a restore, as it always did. If it is a provider or an account it is switched off.
 * Costs that the other machine causes *after* you have reconciled are not seen. Do not run both.

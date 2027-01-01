@@ -22,12 +22,13 @@
 
 Otherwise a new one is made before the first migration, the old file stays, and its failed check is noted. If there is no room for the check or for a new one, the upgrade stops and the data is as it was.
 
-**Incomplete data:** if an upload or a workspace is missing or damaged, the recovery point lacks it too. Then only `--accept-incomplete-backup` starts a migration. A server that finds older data stops with the same message and decides nothing.
+**Incomplete data:** if an upload or a workspace is missing or damaged, the recovery point lacks it too. Then only `--accept-incomplete-backup` starts a migration; the command, its result and the log name then what cannot be brought back. Nothing sets it by itself. A server that finds older data stops with the same message and decides nothing.
 
 ## Undoing a restore
 
 * Refused, with exit code 1 and before `airagctl` stops the application, if what would come back has a newer schema, another migration, no database, or a damaged one. `--force` only helps for a database that is damaged and can still be read.
 * The earlier data learns first what was decided and used since: [PRIVACY_AND_SPENDING.md](PRIVACY_AND_SPENDING.md).
+* Who can sign in with which password: [SIGN_IN_AFTER_RECOVERY.md](SIGN_IN_AFTER_RECOVERY.md).
 * All sessions, worker tokens and enrolments end, and unfinished runs wait, as after a restore.
 * Any number of times in both directions.
 

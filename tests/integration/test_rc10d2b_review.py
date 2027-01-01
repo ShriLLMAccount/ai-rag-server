@@ -700,6 +700,7 @@ def test_defect_an_accepted_incomplete_recovery_point_is_named_again(tmp_path: P
         monkeypatch.setattr(m, "available_migrations", lambda: more)
     with pytest.raises(upgrade.UpgradeError, match="accept-incomplete-backup"):
         upgrade.bring_up_to_date(s)
+    caplog.set_level("WARNING", logger="airag")  # an earlier test may have left it at ERROR
     done = upgrade.bring_up_to_date(s, accept_incomplete=True)
     assert len(done["cannot_be_brought_back"]) == 1 and "f_" + "a" * 32 in done["cannot_be_brought_back"][0]
     assert any("cannot be brought back" in r.getMessage() for r in caplog.records)

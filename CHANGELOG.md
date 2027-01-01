@@ -20,6 +20,10 @@ migrates it after its backup. Evidence and limits: `docs/rc9/`. **Not production
 - **An upgrade that changes the schema is refused if its backup would be incomplete** (an upload or a workspace is missing or damaged), before anything is stopped. `--accept-incomplete-backup` accepts it.
 - `undo-restore` keeps what was decided and used since, ends all sessions like a restore, and refuses data that this version cannot use. `--force` is for a damaged database that can still be read.
 - `verify` and the page name the state of a backup: good, incomplete, damaged, not checked. An undamaged archive whose upload is not what was uploaded counts as incomplete, no longer as good.
+- **A restore over the same installation keeps the present passwords.** On another machine those of the backup are valid, and the restore says what to do: `docs/rc10d2b/SIGN_IN_AFTER_RECOVERY.md`.
+- `prune` keeps the newest complete backup of each kind, also if it is older than asked for, and deletes nothing where it cannot find out which one is complete. `export-backup` reads the whole archive first.
+- The list of backups and the page say what the last check found *then*, and that a file has changed since. Backups that an older version has checked count as not checked until the next `verify`.
+- Requests that are counted on a day still to come (the clock was set back) count as used today, and hold connections outside after a restore.
 - The first start after RC10D.1 or earlier cleans remains of earlier deletions out of the search index. There is no migration of the schema.
 
 ### Added

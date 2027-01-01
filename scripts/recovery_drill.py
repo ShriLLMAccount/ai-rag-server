@@ -315,9 +315,12 @@ def f_newest_damaged(w: Path) -> str:
     time.sleep(1.1)  # the name of a backup has whole seconds
     newest = m.backup()
     p = m.data / "backups" / newest
-    raw = bytearray(p.read_bytes())
+    raw, st = bytearray(p.read_bytes()), p.stat()
     raw[len(raw) // 2] ^= 0xFF
     p.write_bytes(raw)
+    os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))  # the same size and time as when it was found good
+    said = m("backup", "list").stdout
+    assert "changed since its check" in said and said.count("good when it was checked") == 1, said
     rename(m, "changed since")
     r = m("backup", "restore", newest, "--force", code=1)
     assert "Traceback" not in r.stderr and db(m.data, "SELECT title FROM conversations")[0][0] == "changed since" and not m.aside()
@@ -325,9 +328,24 @@ def f_newest_damaged(w: Path) -> str:
     assert "Nothing was deleted" in r.stderr and (m.data / "backups" / older).is_file(), r.stderr
     listed = {b["name"]: b["condition"] for b in json.loads(m("backup", "list", "--json").stdout)}
     assert listed == {older: "good", newest: "damaged"}, listed
+    p.unlink()
+    for held in (older, *_two_that_lack_different_files(m)):
+        assert (m.data / "backups" / held).is_file()
+    done = json.loads(m("backup", "prune", "--keep", "1").stdout)
+    assert done["kept_as_last_complete"] == [older] and older not in done["deleted"], done
     m("backup", "restore", older, "--force")
     works(m, ids)
-    return "the damaged one is refused and named, prune deletes nothing, the older one restores"
+    return "the damaged one is not called good, refused and named; prune deletes nothing, and keeps the last complete one when two later ones lack different files; that one restores"
+
+
+def _two_that_lack_different_files(m: Machine) -> list[str]:
+    made, user = [], db(m.data, "SELECT id FROM users")[0][0]
+    for c in "ab":
+        db(m.data, "DELETE FROM files WHERE id LIKE 'f_lost%'",
+           ("INSERT INTO files(id, owner_id, filename, size, sha256, storage_name, created_at) VALUES (?,?,'n',1,?,?,1)", (f"f_lost{c * 26}", user, c * 64, f"f_lost{c * 26}.bin")))
+        time.sleep(1.1)
+        made.append(m.backup())
+    return made
 
 
 def g_damaged_recovery_point(w: Path) -> str:

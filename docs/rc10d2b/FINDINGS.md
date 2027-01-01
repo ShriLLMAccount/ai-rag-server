@@ -93,3 +93,41 @@ end. `NAME.part` of an interrupted export goes too. `backups/` has mode 0700.
 | A file that cannot be read (bad sector) ended a backup with an error that did not name it | named |
 | An upgrade whose recovery point would be incomplete went ahead with a remark in the log | refused before anything is stopped, unless accepted |
 | `rollback` by image only would have made an older version forget that a reconciliation is owed (an effect of this batch itself) | refused while it is owed |
+
+## The review of RC10D.2B itself
+
+An independent review of `5eb0230` found three mistakes in this batch. All three were confirmed through the real commands and the page before anything was changed, and are **corrected**. "Before" in this section is `5eb0230`.
+
+### R1: `prune` could delete the last complete backup (P1)
+
+**Cause.** `_to_keep` stopped when the kept ones *together* had every file that the newest lacks. The oldest backup complete, the middle one without B, the newest without A: with "keep 1" and "keep 2" the complete one was to be deleted, although neither of the others brings back an installation. On a full disk an archive of an older version that says "none missing" was
+taken for complete, although it says nothing about damaged files.
+**Now.** Of each kind the newest backup that is undamaged, lacks nothing and can be used by this version stays (`kept_as_last_complete`); in addition, as before, the newest one for each file that the newest lacks. Each archive that is relied on is read then and there, database included. An archive of this version can also be judged on a full disk, because what was missing is
+written in it. If an older one would have to be unpacked and there is no room, nothing is deleted. Imported or renamed backups without the files of projects do not replace one that has them. If none is complete, at least the newest usable one stays.
+**The same way everywhere.** The command, `--dry-run`, `./airagctl prune` and the daily timer (`deploy/systemd/airag-backup.service`) use one function. There is no other place that deletes backups.
+**Does not grow without end.** When a complete backup is among those kept, nothing else stays longer than before.
+**Shown by.** `test_rc10d2b_review.py`, first part: one to five incomplete ones in a row with different and overlapping files, damaged ones between them, each of the four kinds, archives in the format of older versions, a newer schema, a full disk; dry run and real run compared each time.
+
+### R2: a clock that is one day behind opened the allowance again (P2)
+
+**Cause.** `clock_is_behind` asked for days after *tomorrow*. The test of it said "tomorrow" and used the day after. **Worse, found while confirming it:** also where it was noticed, the limits themselves asked only for the count of *today*, so after `reconcile`, and without any restore, the allowance was open again.
+**Now.** A day after today (UTC) is enough. The record of costs is asked too, and the greatest time in it is the basis when costs are carried over, so a clock that runs ahead does not leave them behind. The limits per day of providers and research services count what lies on days to come as used today. Budgets did that already. `reconcile` adds only the
+difference, and says what lies ahead. `preflight` and the page warn.
+**Does not stay for ever.** Once those days have passed they count on their own day only. The next day brings a new allowance, as it should.
+**Stays.** A clock that runs *ahead* gives a new allowance each "day"; nothing in the machine can know better. The warning comes when it is set right.
+**Shown by.** Second part: yesterday, today, tomorrow, two and forty days; seconds before and after midnight; the end of a month; restore, undo, restore again, reconcile; renewal on the next day.
+
+### R3: the result of an old check was shown for changed content (P2)
+
+**Cause.** A result was bound to size and time of modification, and both can stay the same when the content changes. `list` and the page said `good`, the reminder was satisfied. Restore and upgrade were not affected: they read the archive.
+**Now.** A result also has the number of the file and the time at which its entry on the disk was last changed (`ctime`), taken *before* the check reads, so a file that is exchanged during its check gets no result. If anything differs, the list and the page say "changed since its check", the earlier result is only in `earlier_check`, the file does not count for the
+reminder, and health warns. Results of older versions lack this and count as not checked. What was found is called what was found *then*. `export-backup` reads the archive first, which it did not before.
+**No hashing for the page.** The list and the page open no archive: [PERFORMANCE.md](PERFORMANCE.md#many-backups).
+**Stays.** A disk that changes content silently changes no time. So the page can show `good when it was checked` for a file that is damaged now. Whoever can write as root to the disk or set the clock can forge it. Therefore everything that relies on a backup reads it.
+**Shown by.** Third part: changed in place, replaced, damaged during the check, records of older versions, a backup at another path, and each way in which it is shown; in the browser `recovery_walk.cjs`.
+
+### Decisions of the owner that came with it
+
+* Passwords: [SIGN_IN_AFTER_RECOVERY.md](SIGN_IN_AFTER_RECOVERY.md).
+* `--accept-incomplete-backup` stays, is never set by itself (neither by the server nor by `airagctl`), and names after the upgrade once more, and in the log, what cannot be brought back.
+* Encrypted second copy outside the machine: [../rc7/BACKUP_AND_RECOVERY.md](../rc7/BACKUP_AND_RECOVERY.md#the-second-copy-on-another-disk).

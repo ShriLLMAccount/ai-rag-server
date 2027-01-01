@@ -97,7 +97,7 @@ On the new machine:
 - [ ] The data directory exists, if `init` could not make it. `./airagctl build`. Images are not moved between architectures; they are built.
 - [ ] Compare the SHA-256, then `./airagctl restore /path/file` and `./airagctl start`. Do not create an administrator; the accounts come with the data.
 - [ ] `./airagctl reconcile`. This machine cannot know what was decided and used after the backup, so nothing leaves your own network until you have confirmed it: look at the accounts at the providers, enter what was used since, compare Admin → Providers and Users, then `./airagctl reconcile --confirm` ([why](BACKUP_AND_RECOVERY.md#how-a-restore-works)).
-- [ ] Sign in with the old password. Admin → Users: only people who should have access, because accounts are those of the backup. Everybody has to sign in again, and workers have to be enrolled again.
+- [ ] Sign in with the password of the time of the backup. An account whose password was changed since, or that should not come in any more: [change or lock it](BACKUP_AND_RECOVERY.md#passwords-after-a-restore-on-another-machine) before others can reach the machine. Admin → Users: only people who should have access, because accounts are those of the backup. Everybody has to sign in again, and workers have to be enrolled again.
 - [ ] Look at the provider addresses. An address in a home network (`192.168.…`) can be another machine, or nobody, in the new network. Diagnose every provider before it is used.
 - [ ] Admin → Status: what was running at the time of the backup is paused and waits for you. Nothing continues by itself.
 - [ ] Backups by timer are set up on the new machine. Keep the old one until it has made its first own backup and you have checked it.

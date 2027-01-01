@@ -31,6 +31,16 @@ Development container: 4 vCPU, 16 GB, Python 3.12.3, SQLite 3.45.1, Docker. Simu
 | `test_rc9_late_review.py` with Python 3.13 and `ResourceWarning` | the same | before: 2 connections not closed; now: none |
 | Time, memory and disk | measured in turn with `6f8cabb` | [rc10d2b/PERFORMANCE.md](rc10d2b/PERFORMANCE.md) |
 
+### After the independent review of `5eb0230` (the same day)
+
+| Run | Kind | Result |
+|---|---|---|
+| The 71 new tests on `5eb0230` | regression | 44 failed, 27 passed |
+| Everything except the browser, with the corrections | unit, integration, security, Docker sandbox | 4,270 passed, 0 failed, 14 skipped, 2 expected failures |
+| 46 faults put back one by one | mutation | 46 noticed |
+| Drills A to L | real commands and server | 12 of 12 |
+| 10 to 400 backups | measured in turn with `5eb0230` | [rc10d2b/PERFORMANCE.md](rc10d2b/PERFORMANCE.md#many-backups) |
+
 ## RC10D.2A after the independent review (2027-01-01, same branch)
 
 The same container and the same limits as in the next section. Commit `6135ffc`; only documents were changed after it.

@@ -25,7 +25,7 @@ A backup on the same disk does not survive that disk. Copy it to another machine
 for the reminder on the page, and a restore of it leaves the present workspaces where they are.
 
 If a workspace or an upload that the database knows is missing on the disk, or an upload is not what was uploaded any more, the backup is made all the same, says `INCOMPLETE`, and is marked, see
-[below](#what-a-check-proves-and-what-not). `prune` keeps the newest backups that have what the newest one lacks.
+[below](#what-a-check-proves-and-what-not). `prune` keeps the newest complete backup in any case, and the newest ones that have what the newest one lacks.
 
 Everything that can be made again: the search index (`airag reindex`; it is in the archive all the same, because making it again costs time and, with an embedding provider, money), images, logs, `tmp/`.
 
@@ -36,6 +36,18 @@ Everything that can be made again: the search index (`airag reindex`; it is in t
 1. `.env` and the TOML files that you made in `configuration/`, in a password manager or on an encrypted disk.
 2. The address and commit of the repository, and with changes of your own a copy of the checkout.
 3. Where provider keys can be made again. After a move to another machine that you do not trust fully, make new ones.
+
+## The second copy, on another disk
+
+What lies in `backups/` dies with the disk of the machine. The owner has decided that there is an encrypted copy outside the machine, and that what opens it is kept apart from it. **Which disk or place that is, is chosen before the application is put to use.** The intervals are a suggestion:
+
+1. Once a week, and before every upgrade, one backup that is called `good` goes to a disk that is not in the machine, **encrypted** with a tool made for it (next section). `export-backup` reads the whole backup first and refuses a damaged one.
+2. **What opens it is kept somewhere else than the copy**: the passphrase in a password manager that does not depend on this machine, or written down in another building. Not on the same disk, and not only in a backup.
+3. Keep two disks and change them, so that one is never connected. Keep as many old copies as fit, at least two; the application does not count or delete them.
+4. Every three months, and after each change of passphrase or disk: get one back, `verify NAME --trial-restore`, and write the day down. **A copy that was never read back is a hope.**
+5. `.env` and `configuration/` go the same way, in a file of their own. They hold keys, so never without encryption.
+
+Nothing of that is done by the application, nothing is sent anywhere, and no service is needed. A storage service would be one more place that has your data; encrypted before it leaves, it learns only size and time.
 
 ## Encryption
 
@@ -91,7 +103,11 @@ A backup that is killed leaves nothing that looks like one; the next start remov
 **How much disk?** Every backup is complete; nothing is shared between them. `backups × size of one archive` for the backups, once the size of the data for a restore, and as much again while the former data is still
 beside it. Text and code shrink to about a quarter, PDF files and pictures hardly at all: look at the size of the first one. `./airagctl prune 7` deletes all but the newest seven; those that upgrades made
 (`airag-before-upgrade-…`) are only deleted by `./airagctl prune 1 --before-upgrade`, and those that came from elsewhere or that somebody has renamed only by `./airagctl prune 1 --imported`. First with `--dry-run`: it names what would go.
-A damaged archive does not count as one that is kept and is never deleted; its name is under `damaged`. If the newest backup is damaged, nothing is deleted at all.
+A damaged archive that `prune` comes upon does not count as one that is kept and is not deleted; its name is under `damaged`. What is older than all that stays is deleted without a look. If the newest backup is damaged, nothing is deleted at all.
+
+**What stays although it is older than asked for.** Of each kind (daily, without workspaces, before upgrades, imported or renamed) the newest backup that is complete and that this version can use, named under `kept_as_last_complete`. Two that lack different files do not replace it, also if they have
+everything together, because neither of them brings back an installation. And the newest one for each file that the newest backup lacks. As soon as a new complete backup exists the old ones go as usual, so at most a few stay longer. `prune` reads each of these archives; what a check has found earlier is not
+enough for it. If the disk is too full to look into an archive of a version before RC10D.2B, and that could be the only complete one, nothing is deleted: move an old one to another disk yourself.
 
 ## What a check proves, and what not
 
@@ -114,7 +130,9 @@ backup has the file: `verify` names it, `unpack` gets it out. The application do
 
 Not compared is what the database has no checksum of: files in workspaces (Git has its own, `git fsck`) and the originals of patches. And a checksum is no signature, see [Limits](#limits-said-plainly).
 
-`./airagctl backups` shows for each backup its kind, when it was made, and what its last check has found: `good`, `incomplete`, `damaged`, or `not checked`. A result belongs to one file: if its size or time is another one, it is `not checked` again. A backup with a foreign name
+`./airagctl backups` shows for each backup its kind, when it was made, and what its last check has found **at that time**: `good when it was checked`, `incomplete`, `damaged`, or `not checked`. That is history and no guarantee: a disk can damage a file without any trace. So restoring, upgrading, `prune` and `export-backup`
+read an archive from beginning to end, whatever an earlier check has said. A result belongs to one file: if its size, its times or its place on the disk is another one, the list and the page say that it has changed since its check, and it does not count for the reminder; `verify` it. Also harmless things change that: `chown`, `chmod`, a hard link, a file that was
+copied back. What an older version has checked is `not checked`, because it did not write down well enough which file it was. A backup with a foreign name
 counts for the reminder about old backups after it was checked once; before that nobody knows what it is or when it was made.
 
 ## How a restore works
@@ -126,8 +144,9 @@ counts for the reminder about old backups after it was checked once; before that
 The first start after a restore:
 
 * Everybody signs in again. Workers are enrolled again.
-* **Accounts and passwords are those of the backup**, with two exceptions: somebody whom you locked out or deleted since then stays locked out (`airag user enable NAME`), and who lost the rights of an administrator does not get them back. An old password is valid
-  again; the restore names those accounts.
+* **Accounts are those of the backup**, with exceptions: somebody whom you locked out or deleted since then stays locked out (`airag user enable NAME`), and who lost the rights of an administrator does not get them back.
+* **Passwords: the present ones stay** if it is surely the same account: the same installation, its table of accounts undamaged, the same number and the same name. Otherwise, on a new machine for example, nobody can know whether a password was changed since. Then those of the backup are valid, and the restore says how many, and whose
+  it knows to be older. What to do then: [below](#passwords-after-a-restore-on-another-machine).
 * **What protects privacy and money does not go back in time** (since RC10D.2B). Of the present and the restored data the stricter applies, and every difference is named:
   * offline mode; providers and search services that were switched off or deleted; what a provider may receive; "only free" and "nobody has decided"; budgets and limits; a provider whose address, kind or key has changed is switched off until you have looked at it;
   * the confidentiality of projects, conversations and files, and the consent to send documents to an embedding model;
@@ -163,6 +182,17 @@ directory; set `AIRAG_HOST_DATA_DIR` to it.
 | After a restore no provider outside answers | "offline mode … since data was restored": `./airagctl reconcile` |
 | No administrator can sign in after a restore | The one in the backup was locked out since. On the machine: `airag user enable NAME`, or `airag user create --admin NAME` |
 | The restore says that the server uses the data | Stop it. `airagctl restore` does that itself |
+
+## Passwords after a restore on another machine
+
+The passwords of the backup are valid there, also one that was changed later because somebody else knew it. The application does not lock everybody out because of that: if the only administrator were locked out, nobody could help. So, on the machine, **before anybody else can reach it**:
+
+1. After `./airagctl restore`, and before you open a tunnel, a firewall or a proxy: is there an account whose password was changed since the backup, or a person who should not come in any more?
+2. For each: `docker compose exec app airag user set-password NAME`, or `docker compose exec app airag user disable NAME`. If you are not sure, do it for all.
+3. No password is known any more: `docker compose exec app airag user create --admin NAME`. That needs access to the machine and nothing else, so nobody is locked out for good.
+4. Sessions have ended with the restore. Workers need new tokens.
+
+The same when a restore over present data says that an account has the earlier password again.
 
 ## Limits, said plainly
 

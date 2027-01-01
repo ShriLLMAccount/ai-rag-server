@@ -216,7 +216,10 @@ are internal to the AI-assisted process; no independent external review has been
 
 * **A restore, its undoing and the return to an older version do not loosen anything.** Of the present and the coming data the stricter rule applies to connections, providers, search services, budgets, limits, confidentiality, consent, locked accounts and administrators; what was used counts on.
 * **If the present state is not known, nothing leaves the own network** until an administrator on the machine has confirmed it (`airag reconcile --confirm`). No page and no request can do that.
-* Passwords are those of the backup. Sessions, worker tokens and enrolments never come back.
+* **Passwords:** an account that is surely the same one (same installation, undamaged table of accounts, same number and name) keeps its present password. Elsewhere that of the backup is valid, and the operator is told to change or lock what was given up; nothing enforces that yet: [rc10d2b/SIGN_IN_AFTER_RECOVERY.md](rc10d2b/SIGN_IN_AFTER_RECOVERY.md).
+  Sessions, worker tokens and enrolments never come back.
+* Use that is counted on a day that is still to come counts as used today, so setting the clock back opens no allowance.
+* The stored result of a check is history. What relies on a backup reads it.
 * A check says separately whether an archive is undamaged, whether it has everything, and whether this version can use it. **None of that is authenticity:** whoever can write an archive can write its checksums.
 * Unpacked copies of the database are in directories that only the user of the application can read. They go when the command ends or is stopped, and at the next start after a sudden end. Archives are not encrypted by the application;
   [rc7/BACKUP_AND_RECOVERY.md](rc7/BACKUP_AND_RECOVERY.md#encryption) shows how to encrypt without leaving a readable copy, and names every place where data lies readable. Details: [rc10d2b/REMEDIATION_REPORT.md](rc10d2b/REMEDIATION_REPORT.md).

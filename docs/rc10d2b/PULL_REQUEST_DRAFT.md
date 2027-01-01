@@ -1,6 +1,6 @@
 # Text of the pull request
 
-**Not opened. It waits for the owner's approval.**
+**Permitted by the owner as a draft, after all checks are green. Not to be merged without a further decision.** The description on GitHub has the final evidence.
 
 **Title:** RC10D.2B: recovery that loses no protection, and backups that say what they lack
 
@@ -18,6 +18,8 @@ Corrects nine findings of the two reviews of RC9 about backup, restore, upgrade 
 * **An upgrade trusts no recovery point that it has not read** (CODEX-09), and does not begin if its way back would be incomplete, unless that is accepted.
 * **`undo-restore` and `rollback` refuse what cannot work, before anything stops** (CLAUDE-077).
 * **Imported and renamed backups are listed, checked and counted** (CLAUDE-078), and deleted only on request.
+* **After an independent review of this batch:** `prune` always keeps the newest complete backup; use on a day that is still to come holds connections and counts as used today; the result of a check belongs to one file and is called what was found then. Confirmed on `5eb0230` first, with 42 failing tests.
+* **Passwords:** the present one stays for an account that is surely the same. On another machine: a procedure, and a design for RC10D.3.
 * **No readable copy is left** by stopped commands; encryption through a pipe; a guide that says what lies readable where (CLAUDE-080). Upgrade guide up to this version (CLAUDE-081). Connections in tests are closed (CODEX-27).
 
 ## What an operator notices
@@ -25,6 +27,9 @@ Corrects nine findings of the two reviews of RC9 about backup, restore, upgrade 
 * After a move to another machine: one more step, `./airagctl reconcile`.
 * A backup can say `INCOMPLETE` that said `ok` before.
 * `./airagctl upgrade` can refuse because of a damaged upload; `--accept-incomplete-backup`.
+* `./airagctl prune` can keep one or a few more than asked for, and says why.
+* Backups that an older version has checked are shown as not checked until the next `verify`.
+* `./airagctl export-backup` takes as long as a `verify` more.
 
 ## Evidence
 

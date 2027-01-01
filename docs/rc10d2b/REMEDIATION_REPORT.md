@@ -22,7 +22,8 @@ A backup is a picture of the past. RC9 and RC10D.2A treated it as the truth in t
 | Six properties of a backup are told apart, and it says what it lacks | `ops/backup.py`, [INTEGRITY_AND_GUARANTEES.md](INTEGRITY_AND_GUARANTEES.md) |
 | A recovery point is read completely before it is trusted. One that lacks something does not permit an upgrade by itself | `ops/upgrade.py`, [RECOVERY_AND_ROLLBACK.md](RECOVERY_AND_ROLLBACK.md) |
 | What cannot work is refused before anything stops | `ops/schema.py`, `airagctl` |
-| Nothing damaged or unknown is deleted without being asked for | `prune`, `--imported` |
+| Nothing unknown is deleted without being asked for, a damaged backup is named, and the newest complete one always stays | `prune`, `--imported` |
+| A limit counts what lies on a day that is still to come as used today | `providers/registry.py`, `research/service.py`, `ops/policy.py` |
 | A copy of the data in the clear ends with the command that made it | `ops/datadir.py`, `cli.py`, `airagctl` |
 
 ## Interface
@@ -88,5 +89,37 @@ rightly not in it. With file names in random order the failure appeared here in 
 * **Carry over, do not ask.** A restore happens in a bad moment. The stricter rule needs no answer and can be loosened in peace.
 * **One wait for everything unknown** instead of many limits of zero. It uses offline mode, which every way out already asks.
 * **A damaged upload does not stop a backup, and an unreadable one does.** See [INTEGRITY_AND_GUARANTEES.md](INTEGRITY_AND_GUARANTEES.md#decisions).
+* **Keep the present password where it is surely the same account** (the owner's decision after the review): [SIGN_IN_AFTER_RECOVERY.md](SIGN_IN_AFTER_RECOVERY.md).
+* **What a check has found is history.** Whatever relies on a backup reads it again; what only shows it says when it was found.
 * **Encryption stays outside**, with tools made for it. The application only makes it possible without a file in the clear.
 * **No signature.** It would need a key that is kept somewhere else, and that is the owner's decision.
+
+## After the independent review
+
+The review of commit `5eb0230` accepted the batch for the time being and found three more mistakes. The numbers above are those of `5eb0230`; these are of the corrected version. Cause, correction and limits of each: [FINDINGS.md](FINDINGS.md#the-review-of-rc10d2b-itself).
+
+| Finding | On `5eb0230`, by the real commands | Now |
+|---|---|---|
+| `prune` with the oldest backup complete, the next without B, the newest without A | "keep 1" and "keep 2" would delete the complete one | it stays, `kept_as_last_complete` |
+| 50 requests counted tomorrow | no wait after a restore; 0 used today. Two days ahead: a wait, and still 0 used today | a wait; 50 used today |
+| An archive with one other byte, or another file, and the same size and time | list and page `good`, health "ok" | "changed since its check", health warns; `verify` finds the damage, as before |
+
+| Test, in the development container unless said otherwise | Result |
+|---|---|
+| The 71 new tests (69 and 2 for the export) on `5eb0230` | 44 failed, 27 passed |
+| The same now | all pass |
+| Everything except the browser | 4,270 passed, 0 failed, 14 skipped, 2 expected failures |
+| Browser: the two walks that show backups | pass; one has a new step for a file that was changed since its check |
+| Faults put back, 18 new ones among them | 46 of 46 noticed |
+| Drills A to L; F is longer now | 12 of 12 |
+| `ruff`, `shellcheck`, `secret_scan.py`, `build_notebooks.py --check` | clean |
+
+Of the 27 that pass on both, most are controls: yesterday and today, renewal on the next day, a complete one among those kept, accounts that are not the same. They guard against correcting too much.
+
+**Tests that were changed**, none of them weakened: the test "a clock that was set back" uses the next day now, as its text always said; `test_rc7_reviews.py` says why an account with an unreadable password gets that of the backup; and one test of this batch is turned round. It had demanded that on a full disk archives of older versions are deleted if they say "none is
+missing", which was the guess that the review objected to. It now demands that nothing is deleted there, and that with room the same archives are.
+
+**Results on GitHub** are in the description of the pull request, because a commit cannot hold those of itself. Commit `1251f1b`, which has all corrections of the code: on Python 3.11 4,192 tests passed and one new one failed, and the browser, the image, the scans and the installation on x86-64 passed.
+The test looked for a line in the log, and an earlier test in the same process had switched that logger to "critical only". The application was right; the test sets the level itself now. The whole suite here had found the same a little earlier.
+
+**Cost:** the list and the page take as long as before, also with 400 backups; `prune` 0.1 s more for seven backups of 50 MB: [PERFORMANCE.md](PERFORMANCE.md#many-backups). No migration, no new dependency, no new variable.
