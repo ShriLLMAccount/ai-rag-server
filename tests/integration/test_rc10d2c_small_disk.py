@@ -6,122 +6,21 @@ and changes to several files (CLAUDE-038, CLAUDE-042). It exists in memory, only
 from __future__ import annotations
 
 import json
-import os
 import signal
-import socket
 import subprocess
-import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any
 
 import httpx
 import pytest
 
 from conftest import TEST_PASSWORD
-from integration.test_rc7_data_safety import CLI, env_for
 from integration.test_rc7_faults import SMALL, client, until
+from rc10d2c_disk import CLI, Disk
 
 pytestmark = pytest.mark.skipif(not SMALL, reason="needs mount namespaces for users")
-
-
-class Disk:
-    """A file system of its own, and programs that run on it. Other programs of this computer do not see it."""
-
-    def __init__(self, tmp: Path, options: str = "size=24m") -> None:
-        self.tmp, self.mount = tmp, tmp / "small"
-        self.mount.mkdir()
-        self.data = self.mount / "data"
-        self.holder = subprocess.Popen(["unshare", "-rm", "sh", "-c", f"mount -t tmpfs -o {options} small {self.mount} && mkdir {self.data} && echo there && exec sleep 900"],
-                                       stdout=subprocess.PIPE, text=True)
-        assert self.holder.stdout is not None and self.holder.stdout.readline() == "there\n"
-        self.port, self.worker = (self._port() for _ in range(2))
-        self.url = f"http://127.0.0.1:{self.port}"
-        self.server: subprocess.Popen[bytes] | None = None
-        self.log = tmp / "serve.log"
-
-    @staticmethod
-    def _port() -> int:
-        with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
-            return int(s.getsockname()[1])
-
-    def _inside(self, *args: str) -> list[str]:
-        return ["nsenter", "-t", str(self.holder.pid), "-U", "-m", "--preserve-credentials", *args]
-
-    def env(self) -> dict[str, str]:
-        return env_for(self.data, AIRAG_PORT=str(self.port), AIRAG_WORKER_PORT=str(self.worker), AIRAG_SEED_SIMULATED_PROVIDER="true")
-
-    def airag(self, *args: str, stdin: str = "") -> subprocess.CompletedProcess[str]:
-        return subprocess.run(self._inside(*CLI, *args), env=self.env(), input=stdin, capture_output=True, text=True, timeout=90, check=False)
-
-    def sh(self, script: str) -> str:
-        r = subprocess.run(self._inside("sh", "-c", script), capture_output=True, text=True, timeout=60, check=False)
-        assert r.returncode == 0, r.stderr
-        return r.stdout
-
-    def python(self, code: str) -> str:
-        r = subprocess.run(self._inside(sys.executable, "-c", code), capture_output=True, text=True, timeout=60, check=False)
-        assert r.returncode == 0, r.stderr
-        return r.stdout.strip()
-
-    def sql(self, statement: str) -> str:
-        return self.python(f"import sqlite3; c = sqlite3.connect({str(self.data / 'airag.db')!r}); print(c.execute({statement!r}).fetchall()); c.commit()")
-
-    def serve(self) -> Disk:
-        with open(self.log, "ab") as out:
-            self.server = subprocess.Popen(self._inside(*CLI, "serve"), env=self.env(), stdout=out, stderr=out)
-        return self
-
-    def answers(self, path: str, status: int, seconds: float = 20) -> Any:
-        """Waits until this page answers with this status. The server must not end meanwhile."""
-        end, last = time.monotonic() + seconds, None
-        while time.monotonic() < end:
-            assert self.server is not None and self.server.poll() is None, self.log.read_text()[-2000:]
-            try:
-                last = httpx.get(self.url + path, timeout=5, trust_env=False)
-                if last.status_code == status:
-                    return last
-            except httpx.HTTPError:
-                pass
-            time.sleep(0.05)
-        raise AssertionError(f"{path}: {last and last.status_code} instead of {status}\n{self.log.read_text()[-2000:]}")
-
-    def stop(self, sig: int = signal.SIGTERM) -> int:
-        assert self.server is not None
-        self.server.send_signal(sig)
-        return self.server.wait(timeout=30)
-
-    def fill(self, leave: int = 0) -> None:
-        """Until nothing fits any more, then ``leave`` bytes are given back. Each processor keeps a little room of this file system to itself."""
-        self.python(f"""
-import os
-for cpu in sorted(os.sched_getaffinity(0)) * 2:
-    os.sched_setaffinity(0, [cpu])
-    fd = os.open({str(self.mount / 'ballast')!r}, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-    for size in (1 << 16, 4096):
-        try:
-            while True:
-                os.write(fd, bytes(size))
-        except OSError:
-            pass
-os.ftruncate(fd, os.fstat(fd).st_size - {leave})
-""")
-
-    def free(self) -> None:
-        self.sh(f"rm -f {self.mount}/ballast*")
-
-    def left(self) -> int:
-        st = os.statvfs(f"/proc/{self.holder.pid}/root{self.mount}")
-        return st.f_bavail * st.f_frsize
-
-    def close(self) -> None:
-        for p in (self.server, self.holder):
-            if p is not None and p.poll() is None:
-                p.kill()
-                p.wait()
 
 
 @pytest.fixture
@@ -130,8 +29,7 @@ def disk(tmp_path: Path) -> Iterator[Callable[..., Disk]]:
 
     def make(options: str = "size=24m") -> Disk:
         made.append(d := Disk(tmp_path, options))
-        r = d.airag("user", "create", "--admin", "alice", "--password-stdin", stdin=TEST_PASSWORD + "\n")
-        assert r.returncode == 0, r.stderr
+        d.user()
         return d
 
     yield make
@@ -190,7 +88,7 @@ def test_defect_a_server_waits_for_room_and_goes_on_by_itself(disk: Callable[...
     assert d.stop() == 0
 
 
-def test_a_server_that_waits_can_be_stopped(disk: Callable[..., Disk]) -> None:
+def test_defect_a_server_that_waits_can_be_stopped(disk: Callable[..., Disk]) -> None:
     d = disk()
     d.fill()
     for sig in (signal.SIGTERM, signal.SIGINT):
@@ -256,7 +154,7 @@ def test_defect_the_operator_gets_the_true_reason_and_can_make_room(disk: Callab
     assert d.sh(f"ls -A {d.data}/backups").split() == names[-1:] and d.airag("status").returncode == 0
 
 
-def test_cleanup_says_so_if_there_is_nothing_that_it_may_remove(disk: Callable[..., Disk]) -> None:
+def test_defect_cleanup_says_so_if_there_is_nothing_that_it_may_remove(disk: Callable[..., Disk]) -> None:
     d = disk()
     d.fill()
     r = d.airag("cleanup")

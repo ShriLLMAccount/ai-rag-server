@@ -419,6 +419,11 @@ def unknown_workspaces(data_dir: Path, projects: set[str], deleted_projects: set
     return [p for p in _workspaces(data_dir) if p.name not in projects and p.name not in deleted_projects]
 
 
+def empty_workspaces(data_dir: Path, projects: set[str]) -> set[str]:
+    """Folders that hold nothing and belong to no project, older than an hour: the server was killed while it created the project."""
+    return {p.name for p in _workspaces(data_dir) if p.name not in projects and p.stat().st_mtime < time.time() - 3600 and not any(p.iterdir())}
+
+
 def remove_half_written(data_dir: Path, before: float) -> int:
     """Files that a killed server had begun to write into a workspace. ``before``: when this server started."""
     n = 0

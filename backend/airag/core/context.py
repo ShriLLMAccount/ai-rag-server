@@ -222,10 +222,11 @@ class AppContext:
 
     def known_files(self) -> tuple[set[str], set[str], set[str]]:
         """Names of the uploads that the database knows, of the patches whose originals can still be needed (not after an undo: it ends with all of them
-        back in their place), and of projects that were deleted: the audit log says so."""
+        back in their place), and of projects that were deleted (the audit log says so) or never came into being."""
         return ({r["storage_name"] for r in self.db.query("SELECT storage_name FROM files")}, {r["id"] for r in self.db.query("SELECT id FROM patches WHERE status != 'reverted'")},
                 {r["target_id"] for r in self.db.query("SELECT target_id FROM audit_log WHERE action = 'project_deleted'"
-                                                       " AND target_id NOT IN (SELECT id FROM projects)")})
+                                                       " AND target_id NOT IN (SELECT id FROM projects)")}
+                | datadir.empty_workspaces(self.settings.data_dir, {r["id"] for r in self.db.query("SELECT id FROM projects")}))
 
     def unclear_files(self) -> dict[str, Any]:
         """What nothing leads to any more and what nevertheless nobody is known to have deleted. It is shown, and a person decides."""
@@ -270,8 +271,8 @@ class AppContext:
         try:
             if await asyncio.to_thread(forget.scrub_owed, self.db):
                 await asyncio.to_thread(forget.scrub, self.db, lambda: time.monotonic() > end, limit_s)
-        except Exception:
-            log.exception("the search index could not be cleaned of deleted text at the end; it is done after the next start")
+        except Exception as exc:
+            log.error("the search index could not be cleaned of deleted text at the end; it is done after the next start", exc_info=None if outcome.storage_trouble(exc) else exc)
 
 
 def build_context(settings: Settings) -> AppContext:
