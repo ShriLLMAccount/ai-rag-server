@@ -10,9 +10,7 @@ transaction that deletes on (``owe_scrub``), so a restart does not lose it. A ba
 
 from __future__ import annotations
 
-import hashlib
 import logging
-import os
 import sqlite3
 import threading
 import time
@@ -21,7 +19,6 @@ from pathlib import Path
 from typing import Any
 
 from ..db import Database, dumps, loads, now
-from ..workspace import safefs
 
 log = logging.getLogger("airag.forget")
 
@@ -109,9 +106,13 @@ def scrub(db: Database, stop: Callable[[], bool] = lambda: False, wait_s: float 
         _scrubbing.release()
 
 
-def clean_copy(db_file: Path, workspaces: Path) -> None:
+def clean_copy(db_file: Path, sha_of: Callable[[str, str, bool], str | None]) -> None:
     """For a copy of the database that nobody else uses, and that can be of any earlier version: it is about to become a backup. Deleted text leaves
-    its search index at once, and so do passages of files that are not there any more or have changed since they were read."""
+    its search index at once, and so do the passages, vectors and titles of files that are not there any more or have other content now.
+
+    ``sha_of(project, path, compare)`` says what the content of a file of a workspace is, and not only when it was changed: size and time can be the same
+    after a change. "": there is no such file. None: that cannot be told, because the whole workspace is missing or the file cannot be read. Then nothing
+    confirms the passages either, and they go; the document stays known. Without ``compare`` any other answer will do if the file is there."""
     conn = sqlite3.connect(db_file, isolation_level=None)
     try:
         there = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
@@ -120,24 +121,21 @@ def clean_copy(db_file: Path, workspaces: Path) -> None:
         conn.execute("PRAGMA foreign_keys=ON")
         conn.execute("PRAGMA secure_delete=ON")
         gone, changed = [], []
-        for i, project, ref, size, mtime, sha, status in conn.execute("SELECT id, project_id, source_ref, size, mtime, sha256, status FROM documents WHERE source = 'workspace'"):
-            root = str(workspaces / project)
-            if not os.path.isdir(root):
-                continue  # nothing can be compared
-            try:
-                st = safefs.lstat(root, ref)
-                if status == "indexed" and (st.st_size != size or (
-                        abs(st.st_mtime - mtime) > 1e-6 and hashlib.sha256(safefs.read_file(root, ref, size + 1)).hexdigest() != sha)):
-                    changed.append((i,))
-            except (FileNotFoundError, NotADirectoryError):
+        for i, project, ref, sha, indexed in conn.execute("SELECT id, project_id, source_ref, sha256, status = 'indexed' FROM documents WHERE source = 'workspace'"):
+            now_ = sha_of(project, ref, bool(indexed))
+            if now_ == "":
                 gone.append((i,))
-            except (OSError, safefs.PathError):
+            elif indexed and now_ != sha:
                 changed.append((i,))
+        waiting = "status = 'pending', sha256 = '', mtime = 0, chunk_count = 0, title = '', error = NULL, redactions = 0"  # as in ``documents`` below
+        waiting += "".join(f", {c} = ''" for c in ("embedding_key", "chunk_format") if c in {r[1] for r in conn.execute("PRAGMA table_info(documents)")})
         conn.execute("BEGIN IMMEDIATE")
+        conn.execute("DELETE FROM documents WHERE source = 'upload' AND NOT EXISTS (SELECT 1 FROM files f WHERE f.id = source_ref)")
+        changed += conn.execute("SELECT d.id FROM documents d JOIN files f ON f.id = d.source_ref WHERE d.source = 'upload' AND d.status = 'indexed'"
+                                " AND d.sha256 NOT IN ('', f.sha256)").fetchall()
         conn.executemany("DELETE FROM documents WHERE id = ?", gone)
         conn.executemany("DELETE FROM chunks WHERE document_id = ?", changed)
-        conn.executemany("UPDATE documents SET status = 'pending', sha256 = '', mtime = 0, chunk_count = 0 WHERE id = ?", changed)
-        conn.execute("DELETE FROM documents WHERE source = 'upload' AND NOT EXISTS (SELECT 1 FROM files f WHERE f.id = source_ref)")
+        conn.executemany(f"UPDATE documents SET {waiting} WHERE id = ?", changed)  # noqa: S608 - only names of columns
         conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES ('optimize')")
         conn.execute("COMMIT")
     finally:

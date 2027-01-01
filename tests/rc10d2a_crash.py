@@ -141,6 +141,7 @@ OPERATIONS: dict[str, tuple[Callable[..., Any], set[str]]] = {
     "index": (_index_after_edit, set()),
     "clean the index": (_scrub, set()),
     "backup": (_backup, set()),
+    "backup of a changed file": (_backup, set()),  # by another program, with the same size and time
 }
 
 
@@ -194,6 +195,12 @@ def do(name: str, data: Path, ids: dict[str, str], step: int, report: Path) -> N
     with World(data) as w:
         if name in ("index",):
             (w.settings.workspaces_dir / ids["p"] / "w.md").write_text(f"Now {NEW}.\n")
+        if name == "backup of a changed file":
+            f = w.settings.workspaces_dir / ids["p"] / "w.md"
+            st = f.stat()
+            f.write_text(WAS.replace(GONE, NEW))
+            os.utime(f, ns=(st.st_atime_ns, st.st_mtime_ns))
+            assert f.stat().st_size == st.st_size
         if name in ("clean the index", "backup"):
             ok(w.client.delete(f"/api/files/{ids['gone']}"))
         counting.append(True)
@@ -212,13 +219,17 @@ def check(name: str, data: Path, ids: dict[str, str]) -> list[str]:
         if hasattr(w.ctx.retrieval, "look_at_all"):  # (not in the version that this is compared with)
             w.ctx.retrieval.look_at_all()
         c, state = w.client, look(w, ids)
-        if name == "backup":  # what has the name of a backup is a whole one, and does not have the deleted text
+        if name.startswith("backup"):  # what has the name of a backup is a whole one, and does not have the deleted text
             for n, f in enumerate(w.settings.backups_dir.glob("*.tar.gz")):
                 backup.verify_backup(f, scratch=w.settings.tmp_dir)
                 backup.restore_backup(f, there := data.parent / f"restored{n}")
                 with contextlib.closing(sqlite3.connect(there / "airag.db")) as conn:
                     names = {r[0] for r in conn.execute("SELECT path FROM documents")}
-                if "valve.md" in names or not {"pump.md", "w.md"} <= names:
+                    passages = " ".join(r[0] for r in conn.execute("SELECT c.text FROM chunks c JOIN documents d ON d.id = c.document_id WHERE d.path = 'w.md'"))
+                if name != "backup":
+                    if GONE in passages or KEPT not in passages:
+                        wrong.append("the index in the backup that was made has the text from before the change")
+                elif "valve.md" in names or not {"pump.md", "w.md"} <= names:
                     wrong.append(f"the backup that was made has the documents {sorted(names)}")
         halves = {state[k] for k in goes}
         if len(halves) > 1:

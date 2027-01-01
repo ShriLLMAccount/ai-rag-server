@@ -17,7 +17,8 @@ from pathlib import Path
 import pytest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "rc10d2a_crash.py"
-OPERATIONS = ["document", "replace", "message", "conversation", "project", "workspace file", "edit", "rename", "index", "clean the index", "backup"]
+OPERATIONS = ["document", "replace", "message", "conversation", "project", "workspace file", "edit", "rename", "index", "clean the index", "backup",
+              "backup of a changed file"]
 
 
 @pytest.mark.parametrize("operation", OPERATIONS)
