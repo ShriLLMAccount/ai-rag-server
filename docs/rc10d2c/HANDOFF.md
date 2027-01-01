@@ -38,7 +38,7 @@ Full and failing storage, interrupted writes, and messages that say what has hap
 ```
 
 ```bash
-.venv/bin/python tests/rc10d2c_mutations.py             # puts 32 mistakes into a copy, one by one; each has to be noticed
+.venv/bin/python tests/rc10d2c_mutations.py             # puts 33 mistakes into a copy, one by one; each has to be noticed
 ```
 
 ```bash

@@ -11,7 +11,7 @@ test something that did not exist ([DRILLS.md](DRILLS.md#tests-on-the-version-be
 | [CLAUDE-044](#claude-044) an answer stays `streaming` although nobody writes it | the original cause was already corrected in RC9 (`6799445`); three remaining ways found | **corrected** |
 | [CODEX-07](#codex-07) a project is created, 507 is reported, a repetition makes a second one | reproduced | **corrected** |
 | [`/healthz` waits for the write lock](#healthz) | reproduced, two causes | **corrected** |
-| [Found on the way](#found-on-the-way) | – | eleven more, corrected |
+| [Found on the way](#found-on-the-way) | – | twelve more, corrected |
 
 ## CLAUDE-038
 
@@ -68,3 +68,5 @@ Two causes, neither of them that of the other findings. **First**, `/healthz` ra
 9. `preflight` and `status` called a full disk a database that cannot be opened.
 10. An import that failed and could not be taken back was answered with 400, like a wrong archive. Found by putting mistakes into the code.
 11. An answer that waited for room was not in the conversation when that was opened: the page showed an empty one that was "streaming", again and again. Found by looking at the page in a browser. Now it is there in full, marked "not stored yet".
+12. **A finished review could lose a finding.** Opening a running review joins what was reported so far; if that took longer than the rest of the review, its incomplete list replaced the complete one, for good. Also in `b754d85`, but there only for a moment so short that no test met it; storing each answer on its own made it longer, and the
+    browser test of the reviews failed once on GitHub. Whoever joins now looks again inside the transaction. `test_who_opens_a_running_review_does_not_take_away_a_finding` fails on both versions without the correction.

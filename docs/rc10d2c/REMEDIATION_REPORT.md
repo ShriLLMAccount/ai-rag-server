@@ -33,11 +33,22 @@ twelve drills of RC10D.2B pass.
 
 ## Tests
 
-@@TESTS@@
+| | Before (`b754d85`) | Now |
+|---|---|---|
+| Development container, Python 3.12, with Docker, without the browser | 4,269 passed, 16 skipped, 2 expected failures | @@LOCAL@@ |
+| The 118 new tests | 103 fail, 15 pass | 118 pass |
+| Faults put into the code | – | 33 of 33 noticed |
+| Drills A to O / recovery drills A to L | – / 12 of 12 | 15 of 15 / 12 of 12 |
+| Browser | 21 passed | @@BROWSER@@ |
+| GitHub, Python 3.12 (x86-64) | 4,271 passed, 14 skipped, 2 expected failures | @@CI312@@ |
+| GitHub, ARM64 | 4,271 passed, 14 skipped, 2 expected failures | @@CIARM@@ |
+| GitHub, Python 3.11 | 4,194 passed, 73 skipped, 2 expected failures | @@CI311@@ |
+
+GitHub: @@CI@@. Lint, notebooks, scan for secrets (also the history), audit of dependencies, ShellCheck, the image, installation, migration from RC5 to RC8, upgrades that fail and the way back are part of these jobs. Details of faults, drills and the reviewers' scripts: [DRILLS.md](DRILLS.md).
 
 ### Counts compared with RC10D.2B
 
-@@COUNTS@@
+4,271 + 118 new = 4,389. In the browser 21 + 1 new = 22. In the development container two tests were skipped on `b754d85` only because ShellCheck was not installed then; with it the count is that of GitHub. No test was removed, skipped or marked as an expected failure. @@NOTE311@@
 
 ### Older tests that were changed
 

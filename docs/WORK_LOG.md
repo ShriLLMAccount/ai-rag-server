@@ -723,3 +723,25 @@ Details: [rc10d2b/FINDINGS.md](rc10d2b/FINDINGS.md#the-review-of-rc10d2b-itself)
 * SQLite's `integrity_check` can answer differently through a read-only connection when only a rule (`CHECK`) is broken. Damaged pages and indexes, which are what matters here, it finds both ways. A first test used the former and showed nothing.
 
 **Next action:** the owner looks at the draft pull request. RC10D.2C was not begun.
+
+## RC10D.2C (2027-01-01) — full and failing storage
+
+Branch `claude/adoring-cerf-v8uog2` (assigned by the environment), from the exact RC10D.2B commit `b754d85`. The review branches were read, not merged. No change of the database schema.
+
+**Objective:** CLAUDE-038, -042, -043, -044, CODEX-07, the waiting of `/healthz`, and faults in the same paths. Nothing else.
+
+**Changes, tests, measurements:** [rc10d2c/REMEDIATION_REPORT.md](rc10d2c/REMEDIATION_REPORT.md). **Each finding:** [rc10d2c/FINDINGS.md](rc10d2c/FINDINGS.md). **Limits:** [rc10d2c/KNOWN_LIMITATIONS.md](rc10d2c/KNOWN_LIMITATIONS.md).
+
+**What was learned on the way:**
+
+* A sentence about an error is a claim like any other. "Nothing was saved" has to be known by whoever says it, and the handler at the edge of the application knows nothing.
+* The way back must not need what has run out. Names and moves need no room, contents do.
+* SQLite promises that a transaction is not stored when it says "full" or "busy". When it says "input/output error" at a commit, it promises nothing.
+* `/healthz` had two causes, and the one that was reported (a full pool of threads) was the smaller one: a write on the event loop stopped everything.
+* Mistakes that nobody noticed were worth more than those that were: looking for a test that would notice one showed a real fault in the import of archives.
+* All tests of the interface were green, and the page still showed an empty answer with the advice to copy it. Somebody has to look at the page.
+* A simulated fault has to be put where the code works now. After a change of the way patches write, three older tests simulated a fault that nobody met any more. They failed for that reason, which is how it was seen; a test that only asks that nothing bad happens would have stayed green.
+* A browser test that failed once on GitHub looked like a slow machine. It was a finding of a finished review that was lost for good; the gap was old, and this batch had made it wider.
+* `asyncio.wait_for` must not be used here (Python 3.11 can swallow a cancellation), and a test said so.
+
+**Next action:** the owner reads [rc10d2c/HANDOFF.md](rc10d2c/HANDOFF.md) and decides about the pull request. RC10D.3 was not begun.

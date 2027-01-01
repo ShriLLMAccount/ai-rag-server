@@ -459,20 +459,27 @@ class Orchestrator:
         return out
 
     def _consolidate(self, run_id: str) -> None:
-        """Join what has been reported so far. What the user decided about a finding, and its id, stay with it."""
+        """Join what has been reported so far. What the user decided about a finding, and its id, stay with it. The page and the review itself can do this
+        at the same time; whoever finds that an answer has arrived meanwhile joins again, so that no finding of a later answer is lost."""
         inp = loads(self.db.scalar("SELECT input_json FROM workflow_runs WHERE id=?", (run_id,)), {})
-        found = F.consolidate(self.reports(run_id, inp), self._material(inp))[:500]
-        with self.db.tx() as c:
-            before = self.findings(run_id)
-            c.execute("DELETE FROM review_findings WHERE run_id=?", (run_id,))
-            for n, f in enumerate(found, 1):
-                old = next((o for o in before if F.same(o, f)), None)
-                if old is not None:
-                    before.remove(old)
-                else:
-                    old = {"id": new_id("rf_"), "status": "open", "note": "", "decided_at": None}
-                c.execute("INSERT INTO review_findings(id, run_id, ordinal, data_json, status, note, decided_at) VALUES (?,?,?,?,?,?,?)",
-                          (old["id"], run_id, n, dumps(f), old["status"], old["note"], old["decided_at"]))
+        material = self._material(inp)
+        while True:
+            reports = self.reports(run_id, inp)
+            found = F.consolidate(loads(dumps(reports)), material)[:500]  # a copy: joining may change what it gets
+            with self.db.tx() as c:
+                if self.reports(run_id, inp) != reports:
+                    continue
+                before = self.findings(run_id)
+                c.execute("DELETE FROM review_findings WHERE run_id=?", (run_id,))
+                for n, f in enumerate(found, 1):
+                    old = next((o for o in before if F.same(o, f)), None)
+                    if old is not None:
+                        before.remove(old)
+                    else:
+                        old = {"id": new_id("rf_"), "status": "open", "note": "", "decided_at": None}
+                    c.execute("INSERT INTO review_findings(id, run_id, ordinal, data_json, status, note, decided_at) VALUES (?,?,?,?,?,?,?)",
+                              (old["id"], run_id, n, dumps(f), old["status"], old["note"], old["decided_at"]))
+            return
 
     def decide(self, owner_id: str, run_id: str, finding_id: str, status: str, note: str = "") -> dict[str, Any]:
         """What the user thinks of a finding. Nothing else ever sets this."""

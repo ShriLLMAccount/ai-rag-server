@@ -56,11 +56,11 @@ The new test files were run unchanged on `b754d85`:
 | `test_rc10d2c_health.py` | 13 | 11 | no `/livez`, `/readyz`, `storage`; the page waits for the device |
 | **Together** | **117** | **102** | |
 
-88 of the 102 show a wrong behaviour (`test_defect_…`). The other 14 fail because they test something that did not exist there, for example the order of waiting audit entries; they say nothing about the older version. 15 hold on both: seven kinds of requests that were one transaction already, and controls.
+88 of the 102 show a wrong behaviour (`test_defect_…`). The other 14 fail because they test something that did not exist there, for example the order of waiting audit entries; they say nothing about the older version. One more test, in `test_rc9_reviews.py` (a finished review loses a finding), fails there as well. 15 hold on both: seven kinds of requests that were one transaction already, and controls.
 
 ## Do the tests notice a mistake?
 
-`tests/rc10d2c_mutations.py` puts 32 mistakes into a copy of the code, one at a time. **32 of 32 are noticed.** In the first run four were not:
+`tests/rc10d2c_mutations.py` puts 33 mistakes into a copy of the code, one at a time. **33 of 33 are noticed.** In the first run four were not:
 
 * *Changes of files are not noted*: no test had a failure after a change of files alone. Looking for one showed a mistake: an import that could not be taken back was answered with 400, like a wrong archive. Corrected; two tests.
 * *The end of a stream does not say that the answer is not stored*: a test now.

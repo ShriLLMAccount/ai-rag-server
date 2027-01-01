@@ -12,6 +12,23 @@ target laptop, a GPU, a TPU, or against a live inference provider.
 | Py3.11 container | `python:3.11-slim` (digest-pinned) inside the dev container and in CI; no git, no Docker inside. |
 | GitHub runner | `ubuntu-24.04` hosted runner, Python 3.12.3, Docker, non-root user `runner`. |
 
+## RC10D.2C results (2027-01-01, branch `claude/adoring-cerf-v8uog2`)
+
+Development container: 4 vCPU, 16 GB, Python 3.12.3, SQLite 3.45.1, Docker. Simulated providers, invented content. What each number means: [rc10d2c/REMEDIATION_REPORT.md](rc10d2c/REMEDIATION_REPORT.md#tests).
+
+| Run | Kind | Result |
+|---|---|---|
+| Everything except the browser, on `b754d85` (before) | unit, integration, security, Docker sandbox | 4,269 passed, 16 skipped (two of them because ShellCheck was missing then), 2 expected failures |
+| The same with this batch | the same, with ShellCheck | @@LOCAL@@ |
+| The 118 new tests on `b754d85` | regression | 103 failed, 15 passed |
+| 33 faults put into the code one by one | mutation | 33 noticed |
+| Processes ended at every step of a patch, its undoing, its way back and its recovery | 434 ends | no mixture, no lost original |
+| Drills A to O, `scripts/storage_drill.py` | real server and commands, file systems that are really full | 15 of 15; six of them also on ext4 |
+| `scripts/recovery_drill.py` (RC10D.2B) | real commands and server | 12 of 12 |
+| Data left in the middle of work, exchanged with RC10D.2B in both directions | the real code of each commit | 2 of 2 |
+| Ways of a user and acceptance journeys | headless Chromium, real application, played models | @@BROWSER@@ |
+| GitHub Actions | all seven jobs | @@CI@@ |
+
 ## RC10D.2B results (2027-01-01, branch `claude/great-allen-mz9tc5`)
 
 Development container: 4 vCPU, 16 GB, Python 3.12.3, SQLite 3.45.1, Docker. Simulated providers, invented content. What each number means: [rc10d2b/REMEDIATION_REPORT.md](rc10d2b/REMEDIATION_REPORT.md#tests).

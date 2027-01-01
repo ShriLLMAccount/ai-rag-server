@@ -10,7 +10,7 @@
 
 ## What this does
 
-Corrects CLAUDE-038, -042, -043, -044, CODEX-07 and the waiting of `/healthz`, and eleven more mistakes on the same paths.
+Corrects CLAUDE-038, -042, -043, -044, CODEX-07 and the waiting of `/healthz`, and twelve more mistakes on or beside the same paths.
 
 * **A failure is reported as what it is**: `rejected`, `partial` with names, or `unknown`. A repetition is recommended only in the first case. A missing audit entry no longer turns a success into an error; it waits, is announced, and is written later.
 * **A patch changes all its files or none.** Everything that needs room happens before the first file is touched; putting back needs none. Later edits of others are never replaced.

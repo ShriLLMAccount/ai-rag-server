@@ -44,6 +44,7 @@ MUTATIONS: list[tuple[str, str, str, str, str]] = [
     ("an answer that is under way is ended", f"{A}/core/chat.py", 'if ((gen := self.generations.get(r["id"])) is None or gen.done) and not', "if not", "answers: under_way"),
     ("it is not said that an answer waits for room", f"{A}/core/chat.py", '"stored": stored})', '"stored": True})', "answers"),
     ("an answer that waits for room cannot be read", f"{A}/core/chat.py", 'if m["status"] == "streaming" and (g :=', 'if False and (g :=', "answers: can_be_read"),
+    ("who opens a running review stores what was read before its end", f"{A}/orchestration/runner.py", "                if self.reports(run_id, inp) != reports:\n", "                if False:\n", "rc9_reviews: take_away"),
     ("a model is asked although its answer cannot be kept", f"{A}/core/chat.py", '            await asyncio.to_thread(self.db.execute, "UPDATE messages SET provider_id = ?',
      '            with contextlib.suppress(sqlite3.Error): await asyncio.to_thread(self.db.execute, "UPDATE messages SET provider_id = ?', "answers: every_step"),
     ("an answer of a review is not kept until it can be stored", f"{A}/core/later.py", "        if not await self.store(key, work) and key in self._waiting:", "        work()\n        if False:", "answers: review"),
@@ -73,7 +74,7 @@ def trial(n: int, work: Path) -> tuple[int, str, str, float]:
             return n, "NOT APPLIED", f"found {text.count(old)} times", 0.0
         p.write_text(text.replace(old, new), encoding="utf-8")
         name, _, only = tests.partition(": ")
-        r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", "--basetemp", str(work / f"t{n}"), f"tests/integration/test_rc10d2c_{name}.py", *(["-k", only] if only else [])], cwd=there, capture_output=True, text=True, check=False)
+        r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", "--basetemp", str(work / f"t{n}"), f"tests/integration/test_{name if name.startswith('rc') else 'rc10d2c_' + name}.py", *(["-k", only] if only else [])], cwd=there, capture_output=True, text=True, check=False)
         failed = [x.split("::")[1].split(" ")[0] for x in r.stdout.splitlines() if x.startswith("FAILED")]
         return n, "noticed" if r.returncode == 1 and failed else "NOT NOTICED", ", ".join(failed) or r.stdout[-300:], time.monotonic() - start
     finally:
