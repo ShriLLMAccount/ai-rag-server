@@ -39,6 +39,8 @@ The **twelve drills of RC10D.2B** (`scripts/recovery_drill.py`) were run again: 
 | Updating the index, a review by several models | the same | every step | ends with a state; nobody is asked twice |
 | Uploads, archives, patches, backups with a few kB more or less | really full | see `test_rc10d2c_small_disk.py`, `test_rc10d2c_patches.py` | no half file, nothing left in `tmp/` |
 
+**In the browser** (`test_what_the_page_says_when_the_storage_refuses`, simulated): a patch that stops half way names its file, the button fails as long as nothing can be moved and then puts it back; a saved file with a missing audit entry; an answer that is not stored is shown, marked, still there after reloading the page, and stored when there is room.
+
 Negative controls: with room, and without a fault, each of these goes through. Damage of the database is still reported as damage and not as a full disk.
 
 ## Tests on the version before
@@ -58,7 +60,7 @@ The new test files were run unchanged on `b754d85`:
 
 ## Do the tests notice a mistake?
 
-`tests/rc10d2c_mutations.py` puts 31 mistakes into a copy of the code, one at a time. **31 of 31 are noticed.** In the first run four were not:
+`tests/rc10d2c_mutations.py` puts 32 mistakes into a copy of the code, one at a time. **32 of 32 are noticed.** In the first run four were not:
 
 * *Changes of files are not noted*: no test had a failure after a change of files alone. Looking for one showed a mistake: an import that could not be taken back was answered with 400, like a wrong archive. Corrected; two tests.
 * *The end of a stream does not say that the answer is not stored*: a test now.

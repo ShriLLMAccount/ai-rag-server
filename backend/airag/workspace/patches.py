@@ -631,6 +631,7 @@ class PatchService:
         self.ws = ws
         self.backups_dir = backups_dir
         self._at_work: set[str] = set()  # patches that are being applied by this process
+        self._stopped_here: set[str] = set()  # interrupted by the storage while this server ran, and not by its end
         self._as_before: set[str] = set()  # taken back because the disk was full, and not even that could be recorded
         self._unwanted: set[str] = set()  # records of deletions that did not take place and could not be removed yet
         self._at_work_lock = threading.Lock()
@@ -966,6 +967,7 @@ class PatchService:
                 self._note(patch_id, user_id, "failed", msg, "patch_failed", error=type(exc).__name__)
             else:  # it stays "applying", which is what ``recover`` looks for
                 self._note(patch_id, user_id, "applying", msg, "patch_failed", error=type(exc).__name__)
+            self._stopped_here.add(patch_id)
             changed = {*back.left, *back.edited, *back.lost}
             raise PatchError(msg, 507 if outcome.storage_trouble(exc) == outcome.FULL else 500, whole=False, outcome=outcome.PARTIAL,
                              files={"as_before": [f["path"] for f in files if f["path"] not in changed], "still_changed": back.left,
@@ -1162,7 +1164,7 @@ class PatchService:
         except (OSError, WorkspaceError) as exc:
             back = _Back(left=[f["path"] for f in files], why=str(exc)[:100])
         whole = not (back.left or back.edited or back.lost)
-        status, msg = "failed", "interrupted while applying (server restart); changes were rolled back"
+        status, msg = "failed", f"interrupted while applying{'' if pid in self._stopped_here else ' (server restart)'}; changes were rolled back"
         if not whole:
             msg += f", but not all of them: {back.in_words()}"
         if back.left:

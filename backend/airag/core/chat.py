@@ -262,8 +262,13 @@ class ChatService:
                             has_project=project is not None, code=conv.get("mode") == "code")
 
     def history(self, conversation_id: str) -> list[dict[str, Any]]:
-        """The conversation as it stands now, without what was replaced."""
-        return self.conversations.messages(conversation_id)
+        """The conversation as it stands now, without what was replaced. An answer that waits for room on the disk stands in it as it was given."""
+        waiting = {g.message_id: g for g in self.generations.ended() if self._later.waiting(self._key(g.message_id))}  # before the rows: what is stored in between is right there
+        found = self.conversations.messages(conversation_id)
+        for m in found:
+            if m["status"] == "streaming" and (g := waiting.get(m["id"])) is not None:
+                m |= {"content": g.text, "stored": False, **{k: g.final[k] for k in ("status", "error", "usage", "grounding")}}
+        return found
 
     def basis(self, message: dict[str, Any]) -> dict[str, Any] | None:
         """What an answer is based on. (Answers from before 0.1.0rc9 do not say themselves whether they were simulated.)"""

@@ -284,6 +284,7 @@ export class ChatPanel {
       h("span", { class: "role" }, m.role === "user" ? "You" : (m.provider_id ? `${m.provider_id}${m.model ? " / " + m.model : ""}`
         : ((m.routing || {}).answered_by === "application" ? "Application" : "Assistant"))),
       m.status && m.status !== "complete" ? statusBadge(m.status) : null,
+      m.stored === false ? badge("not stored yet", "warn") : null,
       h("span", { class: "muted small" }, fmtTime(m.created_at)));
     const stored = !String(m.id).startsWith("pending");
     const actions = h("div", { class: "msg-actions" },

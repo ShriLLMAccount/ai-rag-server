@@ -108,6 +108,9 @@ class GenerationRegistry:
     def active(self) -> list[Generation]:
         return [g for g in self._gens.values() if not g.done]
 
+    def ended(self) -> list[Generation]:
+        return [g for g in list(self._gens.values()) if g.done]
+
     def cancel(self, message_id: str) -> bool:
         g = self._gens.get(message_id)
         if g is None or g.done:

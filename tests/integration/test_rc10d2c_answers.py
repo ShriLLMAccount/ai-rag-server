@@ -125,6 +125,8 @@ def test_defect_an_answer_that_waits_for_room_can_be_read_and_is_said_to_wait(ap
         assert r.status_code == 200 and r.json()["status"] == "complete" and r.json()["content"] and r.json()["stored"] is False
         assert r.headers["X-AIRAG-Incomplete"] == "answer" and len(asked) == 1
         mid = r.json()["message_id"]
+        seen = messages(c, cid)[-1]  # what the page shows when it is opened now
+        assert seen["status"] == "complete" and seen["content"] == r.json()["content"] and seen["stored"] is False
         c.post(f"/api/messages/{mid}/cancel")  # nothing is left to stop; the answer must not be marked as stopped
     asyncio.run(_finish(ctx))
     assert messages(c, cid)[-1]["status"] == "complete" and messages(c, cid)[-1]["content"] == r.json()["content"] and len(asked) == 1

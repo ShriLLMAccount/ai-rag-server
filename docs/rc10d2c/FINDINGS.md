@@ -11,7 +11,7 @@ test something that did not exist ([DRILLS.md](DRILLS.md#tests-on-the-version-be
 | [CLAUDE-044](#claude-044) an answer stays `streaming` although nobody writes it | the original cause was already corrected in RC9 (`6799445`); three remaining ways found | **corrected** |
 | [CODEX-07](#codex-07) a project is created, 507 is reported, a repetition makes a second one | reproduced | **corrected** |
 | [`/healthz` waits for the write lock](#healthz) | reproduced, two causes | **corrected** |
-| [Found on the way](#found-on-the-way) | – | nine more, corrected |
+| [Found on the way](#found-on-the-way) | – | eleven more, corrected |
 
 ## CLAUDE-038
 
@@ -66,3 +66,5 @@ Two causes, neither of them that of the other findings. **First**, `/healthz` ra
 7. Cancelling a run of the coding agent on a full disk was refused although nothing stood in its way.
 8. A probe file that was left in `tmp/` by a kill was not cleaned up.
 9. `preflight` and `status` called a full disk a database that cannot be opened.
+10. An import that failed and could not be taken back was answered with 400, like a wrong archive. Found by putting mistakes into the code.
+11. An answer that waited for room was not in the conversation when that was opened: the page showed an empty one that was "streaming", again and again. Found by looking at the page in a browser. Now it is there in full, marked "not stored yet".

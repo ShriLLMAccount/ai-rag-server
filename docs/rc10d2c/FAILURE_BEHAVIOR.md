@@ -39,7 +39,7 @@ Old clients: the field `detail` is still a text, and the status numbers are thos
 | Undo a patch | works: the originals are moved, not copied | `partial` with names | can be repeated |
 | Ask a question | refused as a whole; **no model is asked** | same | question and answer are both there, or neither |
 | – the model is about to be asked, and its answer could not be kept | the answer ends with "… was not asked"; the question is stored | same | `interrupted`; nobody is asked again by itself |
-| – the answer is complete and cannot be stored | it is shown in full, `stored: false`, and stored when there is room | same | **lost** if the server is killed before there is room |
+| – the answer is complete and cannot be stored | it is shown in full, marked "not stored yet" (`stored: false`), and stored when there is room | same | **lost** if the server is killed before there is room |
 | Stop an answer | works | works | – |
 | A review by several models | answers that arrived wait in memory and are stored; the review ends with a state | same | a step at a provider outside waits for you; it is not asked again by itself |
 | The coding agent, commands, evaluation, worker jobs | as before this batch: the last stored state holds; a request that may have been paid for is not repeated by itself | same | same |

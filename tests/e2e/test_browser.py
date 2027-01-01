@@ -13,6 +13,7 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
@@ -132,6 +133,43 @@ def test_workspace_walkthrough(tmp_path: Path) -> None:
     ctx.workspace.write("p_1", "notes.md", "# Notes\n\nNothing yet.\n")
     ctx.patches.propose("p_1", {"extra.py": "EXTRA = 1\n", "notes.md": "changed\n"}, title="Two changes", created_by=user.id)
     _walk(ctx, SCRIPT.with_name("code_walk.cjs"), tmp_path / "screenshots", PROJECT="p_1")
+
+
+@pytest.mark.skipif(not _playwright_available(), reason="Node.js Playwright is not available")
+def test_what_the_page_says_when_the_storage_refuses(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Simulated: statements and moves that contain what the walk has written into a file end like on a full disk."""
+    from airag.db import Database
+    from airag.workspace import safefs
+
+    ctx = build_context(make_settings(tmp_path))
+    user = ctx.auth.create_user("admin", TEST_PASSWORD, is_admin=True)
+    ctx.db.execute("INSERT INTO projects(id, owner_id, name, classification, created_at, updated_at) VALUES ('p_1', ?, 'Shop', 'public', 1, 1)", (user.id,))
+    ctx.db.execute("INSERT INTO conversations(id, owner_id, title, provider_id, created_at, updated_at) VALUES ('c_1', ?, 'one', 'simulated', 1, 1)", (user.id,))
+    for name in "ab":
+        ctx.workspace.write("p_1", f"{name}.py", f"{name} = 1\n")
+    ctx.patches.propose("p_1", {"a.py": "a = 2\n", "b.py": "b = 2\n"}, title="Two changes", created_by=user.id)
+    fault, execute, put, moved = tmp_path / "fault", Database.execute, safefs.put, []
+
+    def refused() -> str:
+        return fault.read_text() if fault.exists() else ""
+
+    def full_db(self: Any, sql: str, *a: Any, **k: Any) -> Any:
+        if (what := refused()) and what in sql:
+            exc = sqlite3.OperationalError("database or disk is full")
+            exc.sqlite_errorcode = sqlite3.SQLITE_FULL  # type: ignore[misc]
+            raise exc
+        return execute(self, sql, *a, **k)
+
+    def full_disk(*a: Any, **k: Any) -> None:
+        if refused() == "put":
+            moved.append(1)
+            if len(moved) > 1:  # the first file is exchanged, and then nothing more, also not back
+                raise OSError(28, "No space left on device")
+        put(*a, **k)
+
+    monkeypatch.setattr(Database, "execute", full_db)
+    monkeypatch.setattr(safefs, "put", full_disk)
+    _walk(ctx, SCRIPT.with_name("storage_walk.cjs"), tmp_path / "screenshots", PROJECT="p_1", FAULT=str(fault))
 
 
 @pytest.mark.skipif(not _playwright_available(), reason="Node.js Playwright is not available")

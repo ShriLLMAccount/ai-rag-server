@@ -43,6 +43,7 @@ MUTATIONS: list[tuple[str, str, str, str, str]] = [
     ("an answer that nobody writes stays", f"{A}/core/chat.py", "        for mid in left:\n            self.db.execute(", "        for mid in []:\n            self.db.execute(", "answers: nobody_writes"),
     ("an answer that is under way is ended", f"{A}/core/chat.py", 'if ((gen := self.generations.get(r["id"])) is None or gen.done) and not', "if not", "answers: under_way"),
     ("it is not said that an answer waits for room", f"{A}/core/chat.py", '"stored": stored})', '"stored": True})', "answers"),
+    ("an answer that waits for room cannot be read", f"{A}/core/chat.py", 'if m["status"] == "streaming" and (g :=', 'if False and (g :=', "answers: can_be_read"),
     ("a model is asked although its answer cannot be kept", f"{A}/core/chat.py", '            await asyncio.to_thread(self.db.execute, "UPDATE messages SET provider_id = ?',
      '            with contextlib.suppress(sqlite3.Error): await asyncio.to_thread(self.db.execute, "UPDATE messages SET provider_id = ?', "answers: every_step"),
     ("an answer of a review is not kept until it can be stored", f"{A}/core/later.py", "        if not await self.store(key, work) and key in self._waiting:", "        work()\n        if False:", "answers: review"),
