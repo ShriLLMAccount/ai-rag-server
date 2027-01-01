@@ -33,7 +33,9 @@ The **twelve drills of RC10D.2B** (`scripts/recovery_drill.py`) were run again: 
 
 | | Real or simulated | Extent | Result |
 |---|---|---|---|
-| A patch is applied, undone, put back after a failure, recovered at a start; on one and on two file systems | process ended with `_exit` before each write, flush, link, move and removal, and then again in the recovery | 217 steps, each once alone and once with an edit by somebody else in between: 434 ends | always all files as before or all as after; never a mixture, never a lost original |
+| The same, and before the next start somebody makes by hand what the patch had not done yet (same content, new files), or saves all its files again without a change, or deletes them | the same | 309 steps, three times each: 927 ends | every one of these files is still there, still the same file; what was deleted stays deleted |
+| Somebody saves right before a file is moved, and the process ends after each change of a name from there on; applying, taking back, undoing; files changed, made and deleted; also without an exchange in one step and without hard links | ended by an exception that nothing catches | 27 combinations, every step | what was saved last is in its place after the next start |
+| A patch is applied, undone, put back after a failure, recovered at a start; on one and on two file systems | process ended with `_exit` before each write, flush, link, exchange, move and removal | 305 steps, each once alone and once with an edit by somebody else in between: 610 ends | always all files as before or all as after; never a mixture, never a lost original |
 | 23 kinds of requests | the statement or file operation fails, and so does everything after it; "full" and "device error" | every step of each | what the answer claims is what is stored; a repetition after `rejected` does it once |
 | A question, streamed and not | the same | every step | the model is asked at most once; a given answer is never lost; no answer stays "being written" |
 | Updating the index, a review by several models | the same | every step | ends with a state; nobody is asked twice |
@@ -42,6 +44,14 @@ The **twelve drills of RC10D.2B** (`scripts/recovery_drill.py`) were run again: 
 **In the browser** (`test_what_the_page_says_when_the_storage_refuses`, simulated): a patch that stops half way names its file, the button fails as long as nothing can be moved and then puts it back; a saved file with a missing audit entry; an answer that is not stored is shown, marked, still there after reloading the page, and stored when there is room.
 
 Negative controls: with room, and without a fault, each of these goes through. Damage of the database is still reported as damage and not as a full disk.
+
+## A second program that really saves
+
+`tests/rc10d2c_rivals.py`: two processes, the real kernel, nothing arranged. In each of 150 rounds one program saves a file at a random moment while a patch to 25 files is applied and undone.
+
+| | `40b56b4` | now |
+|---|---|---|
+| Rounds in which the version that was saved last is nowhere any more | 24 and 31 of 150, in two runs | 0 of 150, in both |
 
 ## Tests on the version before
 
@@ -58,9 +68,13 @@ The new test files were run unchanged on `b754d85`:
 
 88 of the 102 show a wrong behaviour (`test_defect_…`). The other 14 fail because they test something that did not exist there, for example the order of waiting audit entries; they say nothing about the older version. One more test, in `test_rc9_reviews.py` (a finished review loses a finding), fails there as well. 15 hold on both: seven kinds of requests that were one transaction already, and controls.
 
+The tests of the second review, unchanged on `40b56b4`: of 227 in `test_rc10d2c_independent.py` 207 fail, and the one about two real file systems in `test_rc10d2c_small_disk.py` fails. Most run three times, on the real file system and on two imitated ones that lack a step of the kernel; `40b56b4` does not use that step, so for it
+these are one case and not three. Nine fail only because they test something that did not exist there (the room for copies, the part beside the workspaces, versions that are kept).
+
 ## Do the tests notice a mistake?
 
-`tests/rc10d2c_mutations.py` puts 33 mistakes into a copy of the code, one at a time. **33 of 33 are noticed.** In the first run four were not:
+`tests/rc10d2c_mutations.py` puts 50 mistakes into a copy of the code, one at a time. **50 of 50 are noticed.** 17 of them are corrections of SR-1 to SR-3 that look right and are not: looking before and not after; keeping what was taken by mistake instead of giving it back; telling files apart by content; hard links as originals; originals that are not compared. Two of these were not
+noticed at first. In one a second check caught the mistake, so the wrong place had been chosen; the other showed that the test of the room did not test the room for the originals. In the first run of the 33 older ones four were not noticed:
 
 * *Changes of files are not noted*: no test had a failure after a change of files alone. Looking for one showed a mistake: an import that could not be taken back was answered with 400, like a wrong archive. Corrected; two tests.
 * *The end of a stream does not say that the answer is not stored*: a test now.

@@ -62,5 +62,5 @@ The first submission was `40b56b4`. A second review found three ways in which a 
 .venv/bin/python tests/rc10d2c_rivals.py EMPTY_DIRECTORY     # a second program saves while patches are applied and undone
 ```
 
-Rules for new code: nothing in a project is replaced or removed after a mere look at it; `workspace/moving.py` moves first and looks then. whatever makes something permanent outside of `Database.tx` and `safefs` has to say so (`outcome.file_changed`, `outcome.made`), or a failure after it is called "nothing was changed". An action and its audit entry belong in one transaction where the action is one. A state that means "under way" needs somebody who ends it
+Rules for new code: nothing in a project is replaced or removed after a mere look at it; `workspace/moving.py` moves first and looks then. Whatever makes something permanent outside of `Database.tx` and `safefs` has to say so (`outcome.file_changed`, `outcome.made`), or a failure after it is called "nothing was changed". An action and its audit entry belong in one transaction where the action is one. A state that means "under way" needs somebody who ends it
 while the server runs, not only at its start. What somebody has paid for goes through `Later`.

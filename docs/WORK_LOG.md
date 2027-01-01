@@ -745,4 +745,19 @@ Branch `claude/adoring-cerf-v8uog2` (assigned by the environment), from the exac
 * The ARM64 job was stopped by its own time limit of 45 minutes. Its log, compared with that of RC10D.2B test by test, shows that nothing became slower: the new tests take about five minutes, and 41 were used before.
 * `asyncio.wait_for` must not be used here (Python 3.11 can swallow a cancellation), and a test said so.
 
-**Next action:** the owner reads [rc10d2c/HANDOFF.md](rc10d2c/HANDOFF.md) and decides about the pull request. RC10D.3 was not begun.
+### After the second review, of `40b56b4` (the same day)
+
+**Objective:** three findings about patches (an undo that replaces what is saved meanwhile, a way back that removes files the patch had not made, originals that can change), the same assumption elsewhere, and four decisions of the owner. Nothing else. Confirmed first through the interface of the real application in a checkout of `40b56b4`;
+then the tests, then the correction. Details: [rc10d2c/FINDINGS.md](rc10d2c/FINDINGS.md#the-second-review-sr-1-sr-2-sr-3), numbers: [rc10d2c/REMEDIATION_REPORT.md](rc10d2c/REMEDIATION_REPORT.md).
+
+**What was learned on the way:**
+
+* To look and then to act is always a guess about the time between. To act in a way that can be turned back, and to look then, is not.
+* The same content is no proof of the same file. The number of a file is one only as long as another name keeps it from being given away.
+* The first design took a file to a new name when it had to go back. A new name can need room, and the disk was full. Everything that a way back uses has to be there before the way out begins.
+* A hard link as a copy had been the clever part of the first submission: no room, no time. It was not a copy.
+* A marker that says "this is under way" needs room, too. The drill with the disk that is really full found that; the tests with a simulated one had not. It is a change of name now.
+* What an installation is when it has been restored from a backup is not what it was: every file has another number. It cannot prove anything then, and says so.
+* Two of the mistakes that were put into the code on purpose were not noticed. One was caught by a second check; the other showed a test that had never tested its subject.
+
+**Next action:** the draft pull request on top of RC10D.2B, when the last commit has passed on GitHub; then the owner looks at it. RC10D.3 was not begun.

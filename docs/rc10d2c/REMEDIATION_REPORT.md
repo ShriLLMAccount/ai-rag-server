@@ -4,11 +4,12 @@ Built on the exact commit `b754d85` (RC10D.2B), on branch `claude/adoring-cerf-v
 
 ## What the findings had in common
 
-Three assumptions, each of them nearly always right:
+Four assumptions, each of them nearly always right:
 
 1. **"If it failed, nothing happened."** One handler answered every failure of the storage with the same sentence. It could not know what the request had already confirmed.
 2. **"What failed can be undone."** Undoing needed what had just run out: room, and a database that can be written.
-3. **"Whoever sets a state will also clear it."** `applying`, `streaming`, `running`, `indexing` were cleared by the same code that the storage had just stopped. Then only a restart helped.
+3. **"What I looked at is still so."** A file was compared and then replaced, and one with the same content was taken for the same file. This one the second review found (SR-1 to SR-3).
+4. **"Whoever sets a state will also clear it."** `applying`, `streaming`, `running`, `indexing` were cleared by the same code that the storage had just stopped. Then only a restart helped.
 
 ## What changed
 
@@ -17,6 +18,9 @@ Three assumptions, each of them nearly always right:
 | **What a request has done is noted where it happens** | `outcome.py` (new). `Database.tx` notes each confirmed or unclear transaction, `safefs` each change to a file. `api/app.py` answers from that |
 | **Audit entries wait** | `core/audit.py`: an entry that belongs to a finished action and cannot be written waits in memory, in order, limited in number, and is announced in the answer and the log |
 | **Patches prepare first** | `workspace/patches.py`, `workspace/safefs.py`: room is checked and everything is written before the first exchange; exchange and way back are moves. `recover()` can be repeated and runs every 20 seconds if something is open |
+| **Files change places and are looked at then** | `workspace/moving.py` (new), `workspace/safefs.py`: one step of the kernel (`renameat2`), then the look; what belongs to somebody else goes back. Used by patches, their undo and recovery, and by imports |
+| **Whose file it is** | a second name of each new file until the patch has ended, and the numbers of the files in the list; no longer the content |
+| **Originals** | independent copies with room asked for first, compared at each use; what was written into a replaced file is kept and named |
 | **Archives** | `workspace/archives.py`: what an import replaces is moved aside, not read into memory, and moved back. An import that cannot be taken back is a failure of the storage (507/503/500) with names, no longer 400 |
 | **Questions and answers** | `core/chat.py`, `api/routes_chat.py`: question and empty answer in one transaction; provider and sources are stored before the model is asked; no question to a model whose answer could not be kept; storing happens in threads |
 | **What has to be stored in the end** | `core/later.py`: tried again until it is stored, now also for reviews |
@@ -35,25 +39,31 @@ twelve drills of RC10D.2B pass.
 
 | | Before (`b754d85`) | Now |
 |---|---|---|
-| Development container, Python 3.12, with Docker, without the browser | 4,269 passed, 16 skipped, 2 expected failures | 4,389 passed, 14 skipped, 2 expected failures |
-| The 118 new tests | 103 fail, 15 pass | 118 pass |
-| Faults put into the code | – | 33 of 33 noticed |
+| Development container, Python 3.12, with Docker, without the browser | 4,269 passed, 16 skipped, 2 expected failures | 4,617 passed, 14 skipped, 2 expected failures |
+| The 118 new tests of the first submission | 103 fail, 15 pass | 118 pass |
+| The 228 tests of the second review, on `40b56b4` | 208 fail, 20 pass | 228 pass |
+| Faults put into the code | – | 50 of 50 noticed |
 | Drills A to O / recovery drills A to L | – / 12 of 12 | 15 of 15 / 12 of 12 |
 | Browser | 21 passed | 22 passed (here and on GitHub) |
-| GitHub, Python 3.12 (x86-64) | 4,271 passed, 14 skipped, 2 expected failures | 4,389 passed, 14 skipped, 2 expected failures |
-| GitHub, ARM64 | 4,271 passed, 14 skipped, 2 expected failures | 4,389 passed, 14 skipped, 2 expected failures |
-| GitHub, Python 3.11 | 4,194 passed, 73 skipped, 2 expected failures | 4,302 passed, 83 skipped, 2 expected failures |
+| GitHub, Python 3.12 (x86-64), first submission | 4,271 passed, 14 skipped, 2 expected failures | 4,389 passed, 14 skipped, 2 expected failures |
+| GitHub, ARM64, first submission | 4,271 passed, 14 skipped, 2 expected failures | 4,389 passed, 14 skipped, 2 expected failures |
+| GitHub, Python 3.11, first submission | 4,194 passed, 73 skipped, 2 expected failures | 4,302 passed, 83 skipped, 2 expected failures |
 
-GitHub: all seven jobs of run [53193185347](https://github.com/ShriLLMAccount/ai-rag-server/actions/runs/53193185347) at `cfb8522` passed; after it only documents changed. On the way there, run 53185773784 showed finding 12, and in run 53187537571 the ARM64 job was stopped by its limit of 45 minutes, without a failure: it had needed 41 for RC10D.2B, and the new tests and drills take about six. Its limit is 75 now, and that of the two other long jobs 60 instead of 40 (Python 3.12 took between 31 and 43). Lint, notebooks, scan for secrets (also the history), audit of dependencies, ShellCheck, the image, installation, migration from RC5 to RC8, upgrades that fail and the way back are part of these jobs. Details of faults, drills and the reviewers' scripts: [DRILLS.md](DRILLS.md).
+**After the second review:** the numbers of GitHub for the last commit are in the description of the draft pull request. Those of the development container come from two runs: in the first one Docker was not running, and its files were repeated with it.
+
+First submission: all seven jobs of run [53193185347](https://github.com/ShriLLMAccount/ai-rag-server/actions/runs/53193185347) at `cfb8522` passed; after it only documents changed. On the way there, run 53185773784 showed finding 12, and in run 53187537571 the ARM64 job was stopped by its limit of 45 minutes, without a failure: it had needed 41 for RC10D.2B, and the new tests and drills take about six. Its limit is 75 now, and that of the two other long jobs 60 instead of 40 (Python 3.12 took between 31 and 43). Lint, notebooks, scan for secrets (also the history), audit of dependencies, ShellCheck, the image, installation, migration from RC5 to RC8, upgrades that fail and the way back are part of these jobs. Details of faults, drills and the reviewers' scripts: [DRILLS.md](DRILLS.md).
 
 ### Counts compared with RC10D.2B
 
-4,271 + 118 new = 4,389. In the browser 21 + 1 new = 22. In the development container two tests were skipped on `b754d85` only because ShellCheck was not installed then; with it the count is that of GitHub. No test was removed, skipped or marked as an expected failure. On Python 3.11: 4,194 + 108 = 4,302 passed and 73 + 10 = 83 skipped. The ten are the tests on a small file system of their own, which the container of that job may not mount; they run on Python 3.12 on both architectures. One of the 118 belongs to a fault that the browser test of the reviews met on GitHub ([FINDINGS.md](FINDINGS.md), number 12).
+4,271 + 118 new = 4,389. In the browser 21 + 1 new = 22. In the development container two tests were skipped on `b754d85` only because ShellCheck was not installed then; with it the count is that of GitHub. No test was removed, skipped or marked as an expected failure. After the second review 4,389 + 228 = 4,617. On Python 3.11: 4,194 + 108 = 4,302 passed and 73 + 10 = 83 skipped. The ten are the tests on a small file system of their own, which the container of that job may not mount; they run on Python 3.12 on both architectures. One of the 118 belongs to a fault that the browser test of the reviews met on GitHub ([FINDINGS.md](FINDINGS.md), number 12).
 
 ### Older tests that were changed
 
 In three tests only the place of the simulated fault was added, because patches and imports now move prepared files (`safefs.put`) instead of writing them (`safefs.write_file`). Every assertion is as it was:
 `test_agent_recovery.py`, `test_rc9_review_workspace.py` (`test_an_import_that_fails_half_way_puts_back_what_was_there`), `test_audit_rc2_reliability.py` (`test_patch_rollback_failure_is_reported_honestly`). All other tests that simulate a fault in `write_file` were looked through: they write directly, or fail if the fault does not occur.
+
+In the second review the place of the simulated fault or of the damage was changed in three more, for the same reason: `test_rc10d2c_patches.py` (`test_defect_an_undo_without_originals_touches_nothing` now removes both originals, because one good one is enough), `test_rc10d2c_outcomes.py` (an import takes back with `safefs.take`), and the tools
+that end or stop the process at each step know the new step. No assertion was weakened or removed.
 
 ## Changes of the development environment
 

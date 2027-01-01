@@ -26,7 +26,7 @@ test something that did not exist ([DRILLS.md](DRILLS.md#tests-on-the-version-be
 **Before.** `error: the database cannot be opened: disk I/O error`, and the process ends; its supervisor starts it again and again.
 **Cause.** After an orderly stop SQLite has to create its two files beside the database again.
 **Now.** The file system is asked. If it is full, out of files, or a quota is used up, the server stays, answers 503 with the reason, and goes on with the start when there is room. The commands `status`, `preflight`, `cleanup` say that this is no sign of damage, and `prune` and `cleanup` work meanwhile ([FULL_DISK_RUNBOOK.md](FULL_DISK_RUNBOOK.md)).
-**Not promised.** Reading, or signing in, on such a disk before there is room. A reserve file that is given up in an emergency was considered and left to the owner ([HANDOFF.md](HANDOFF.md#decisions-for-the-owner)).
+**Not promised.** Reading, or signing in, on such a disk before there is room. A reserve file that is given up in an emergency was considered and left to the owner, who has decided against one for now ([HANDOFF.md](HANDOFF.md#what-the-owner-has-decided)).
 **Shown by.** Tests and drills J, K on a file system without a free byte and without free inodes; damage is still called damage. `start_on_full_disk.py` of the review still says "does not start", because it waits for a 200 of `/healthz` on the full disk.
 
 ## CLAUDE-043
