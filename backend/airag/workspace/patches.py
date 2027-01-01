@@ -52,6 +52,7 @@ from pathlib import Path
 from typing import Any, NoReturn
 
 from .. import outcome
+from ..config import Settings
 from ..core.audit import audit
 from ..db import Database, dumps, loads, new_id, now
 from . import moving, safefs
@@ -63,8 +64,13 @@ log = logging.getLogger("airag.patches")
 MAX_PATCH_FILES = 200
 ROOM_TO_RECORD = 1 << 20  # beside the files themselves: for the record of the end in the database
 FAR = ".airag-patch-"
-UNDOING = "undoing"  # in the folder of the patch, as long as its undo is under way: which file lay in which slot when it began
+LIST, UNDOING = "manifest.json", "undoing.json"  # the list has the second name as long as an undo is under way: a mark that needs no room
 MOST = 5000  # entries of a folder that is deleted so that it can be brought back
+
+
+def folders(settings: Settings, patch_id: str) -> tuple[Path, Path]:
+    """Everything that is kept for a patch. The second one exists only with two file systems."""
+    return settings.patch_backups_dir / patch_id, settings.workspaces_dir / f"{FAR}{patch_id}"
 
 
 class PatchError(Exception):
@@ -1107,7 +1113,11 @@ class PatchService:
             if f["op"] != "create":
                 with contextlib.suppress(OSError, PathError):
                     old += safefs.lstat(root, f["path"]).st_size // 4096 * 4096 + 8192
-        for where, need in ((bdir, ROOM_TO_RECORD + 2 * record + old + (new if stage == bdir else 0)), *([] if stage == bdir else [(stage, new)])):
+        wanted: dict[int, tuple[Path, int]] = {}  # for each file system what is written to it: usually there is only one
+        for where, need in ((self.backups_dir.parent, ROOM_TO_RECORD + 2 * record), (bdir, old), (stage, new)):
+            dev = where.stat().st_dev
+            wanted[dev] = (where, wanted.get(dev, (where, 0))[1] + need)
+        for where, need in wanted.values():
             room, count = safefs.room(where)
             if room < need or count < 3 * len(files) + 2:
                 raise OSError(errno.ENOSPC, f"not enough room to prepare the patch ({need} bytes needed, {room} free)")
@@ -1141,7 +1151,7 @@ class PatchService:
             raise _Drifted(", ".join(drifted))
         for p in written:  # one after the other at the end: the first one takes most of the others along
             safefs.flush(p)
-        safefs.save_beside(bdir / "manifest.json", json.dumps(listed).encode())
+        safefs.save_beside(bdir / LIST, json.dumps(listed).encode())
         for d in {stage, bdir, bdir.parent, stage.parent}:
             safefs.sync_dir(d)
 
@@ -1163,7 +1173,7 @@ class PatchService:
         repeated; does nothing twice. What has happened to a file is read from what lies in the folder of the patch, and not from ``reached``, the number
         of the file at which the attempt has ended: that only says which folders it cannot have made."""
         back = _Back()
-        if not (bdir / "manifest.json").exists():
+        if not (bdir / LIST).exists():
             return back  # it ended before the list was written, and so before any file was touched
         listed = self._listed(bdir)
         for i, f in reversed(list(enumerate(files))):
@@ -1197,7 +1207,7 @@ class PatchService:
         # From a backup, no file is the very file of before. Then the content has to do, where it is certain that the patch had placed its file; and
         # what is taken away is kept, because somebody may have saved the same content.
         copied = bool(entry) and (stage.stat().st_ino != entry["at"] or (proof is not None and proof.ino != entry.get("ino")))
-        gone = bool(entry.get("far")) and stage == bdir  # of two file systems, the backup holds only this one
+        gone = bool(entry.get("far")) and stage == bdir  # the part beside the workspaces is missing, for example after a restore without them
 
         def new(s: moving.Seen) -> bool:
             """The file of this patch, whatever is in it now. That another one has the same content is not enough."""
@@ -1307,12 +1317,16 @@ class PatchService:
         st = orig.stat()
         os.utime(part, ns=(st.st_atime_ns, st.st_mtime_ns))
         os.rename(part, slot)
+        with contextlib.suppress(OSError):
+            (stage / f"{i}.from").unlink(missing_ok=True)
+            safefs.second_name(slot, stage / f"{i}.from")
         return True
 
     @staticmethod
     def _listed(bdir: Path) -> dict[int, dict[str, Any]]:
         try:
-            return {int(e["i"]): e for e in json.loads((bdir / "manifest.json").read_text())}
+            there = bdir / UNDOING
+            return {int(e["i"]): e for e in json.loads((there if there.exists() else bdir / LIST).read_text())}
         except (OSError, ValueError, LookupError, TypeError, AttributeError):
             return {}  # interrupted before it was written: then no file of the workspace was touched either
 
@@ -1335,7 +1349,9 @@ class PatchService:
             except (OSError, sqlite3.Error, WorkspaceError, PathError) as exc:
                 log.error("the undo of patch %s that was interrupted could not be looked after: %s", mark.parent.name, exc)
         for far in self.ws.base.glob(f"{FAR}*"):  # the server ended right after the end of a patch
-            if self.db.scalar("SELECT status FROM patches WHERE id=?", (far.name.removeprefix(FAR),)) != "applying" and not self._kept(far):
+            status = self.db.scalar("SELECT status FROM patches WHERE id=?", (far.name.removeprefix(FAR),))
+            # One that is "failed" has files that were not put back: what stood there may be nowhere else. What no patch leads to: see ops/datadir.py
+            if status not in (None, "applying", "failed") and not self._kept(far) and not (self.backups_dir / far.name.removeprefix(FAR) / UNDOING).exists():
                 shutil.rmtree(far, ignore_errors=True)
         return n
 
@@ -1471,7 +1487,7 @@ class PatchService:
         if lost := [f["path"] for i, f in todo if not good.get(i, True)]:
             raise PatchError(f"there is no complete original of {', '.join(lost)[:300]} any more, so this cannot be undone; nothing was changed. What is there is kept", 409)
         bdir.mkdir(parents=True, exist_ok=True)  # (a patch that only makes files, after a restore)
-        stage, slots = self._make_stage(root, bdir), {}
+        stage = self._make_stage(root, bdir)
         need = 0 if stage == bdir else sum((bdir / f"{i}.orig").stat().st_size // 4096 * 4096 + 8192 for i, f in todo
                    if f["op"] != "create" and _content(moving.look(stage / f"{i}.swap")) != f["base_sha256"])
         if need and safefs.room(stage)[0] < need:
@@ -1485,9 +1501,10 @@ class PatchService:
                 moving.keep(slot)  # somebody has written into the replaced file afterwards: not the original any more, and not ours to remove
             if f["op"] != "create":
                 self._from_copy(bdir, stage, i, f, listed.get(i, {}))
-                slots[str(i)] = slot.stat().st_ino
-        (bdir / UNDOING).unlink(missing_ok=True)
-        safefs.save_beside(bdir / UNDOING, json.dumps(slots).encode())
+        if (bdir / LIST).exists():
+            os.rename(bdir / LIST, bdir / UNDOING)
+        elif not (bdir / UNDOING).exists():
+            safefs.save_beside(bdir / UNDOING, b"[]")
         safefs.sync_dir(bdir)
         return stage
 
@@ -1532,21 +1549,22 @@ class PatchService:
     def _settle_undo(self, root: str, patch_id: str, files: list[dict[str, Any]]) -> None:
         """An undo has ended between taking a file and looking at it: what somebody had saved there gets its place again."""
         bdir = self.backups_dir / patch_id
-        try:
-            slots = json.loads((bdir / UNDOING).read_text())
-        except (OSError, ValueError):
+        if not (bdir / UNDOING).exists():
             return
+        listed, stage = self._listed(bdir), self._stage(patch_id)
         for i, f in enumerate(files):
-            slot = self._stage(patch_id) / f"{i}.swap"
+            slot = stage / f"{i}.swap"
             moving.close_gap(root, f["path"], slot)
             held, here = moving.look(slot), moving.look_at(root, f["path"])
             if held is None or held.content in (f["base_sha256"], _wrote(f)):
                 continue
+            # The originals that can have come from the slot: the file itself of before the patch, or its copy.
+            originals = [listed.get(i, {}).get("was"), *(s.ino for p in (bdir / f"{i}.orig", stage / f"{i}.from") if (s := moving.look(p)) is not None)]
             if f["op"] == "create" and here is None:
                 moving.bring_or_keep(root, f["path"], slot)
-            elif f["op"] != "modify" or here is None or here.ino != slots.get(str(i)) or not moving.exchange(root, f["path"], slot, lambda s, here=here: s == here):  # type: ignore[misc]
+            elif f["op"] != "modify" or here is None or here.ino not in originals or not moving.exchange(root, f["path"], slot, lambda s, here=here: s == here):  # type: ignore[misc]
                 moving.keep(slot)
-        (bdir / UNDOING).unlink(missing_ok=True)
+        os.rename(bdir / UNDOING, bdir / LIST)
 
     def _undo_stopped(self, root: str, patch_id: str, files: list[dict[str, Any]], user_id: str, said: str) -> None:
         """The patch is still shown as applied; what is true of its files stands beside that."""

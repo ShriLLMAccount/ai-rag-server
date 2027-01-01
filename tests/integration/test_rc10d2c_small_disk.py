@@ -256,3 +256,48 @@ def test_defect_many_who_compete_for_the_last_room(disk: Callable[..., Disk]) ->
 
     assert until(written, 30), "an entry in the audit log for each, as soon as there is room"
     assert "Traceback" not in d.log.read_text()
+
+
+def test_originals_on_another_file_system(disk: Callable[..., Disk]) -> None:
+    """Two real file systems: nothing can be moved from one to the other. What has to be moved lies beside the workspaces, and the room of both is asked
+    for before the first file changes. Also after the server was killed in the middle."""
+    d = disk("size=64m")
+    far, old, new = d.data / "patch-backups", {f"f{i}.txt": f"old {i}\n" * 40_000 for i in range(4)}, {f"f{i}.txt": f"new {i}\n" * 50_000 for i in range(4)}
+    d.sh(f"mkdir -p {far} && mount -t tmpfs -o size=4m two {far}")
+    d.serve(obeys=True).answers("/readyz", 200)
+    c, pid = _work(d)
+    url = f"/api/projects/{pid}"
+
+    def texts() -> dict[str, str]:
+        return {p: client(d.url).get(f"{url}/files/content", params={"path": p}).json()["content"] for p in old}
+
+    def propose() -> str:
+        return str(c.post(f"{url}/patches", json={"edits": new}).raise_for_status().json()["id"])
+
+    for p, text in old.items():
+        c.put(f"{url}/files/content", json={"path": p, "content": text}).raise_for_status()
+    pt = propose()
+    for fill, free in ((lambda: d.sh(f"head -c 3500000 /dev/zero > {far}/ballast"), lambda: d.sh(f"rm {far}/ballast")), (lambda: d.fill(300_000), d.free)):
+        fill()
+        r = c.post(f"{url}/patches/{pt}/decision", json={"approve": True})
+        assert r.status_code == 507 and r.json()["outcome"] == "rejected" and texts() == old, r.text
+        free()
+    c.post(f"{url}/patches/{pt}/decision", json={"approve": True}).raise_for_status()
+    assert texts() == new and not d.sh(f"ls -A {d.data}/workspaces | grep airag || true"), "nothing stays beside the workspaces"
+    d.fill()
+    r = c.post(f"{url}/patches/{pt}/revert")
+    assert r.status_code == 507 and texts() == new, r.text
+    d.free()
+    c.post(f"{url}/patches/{pt}/revert").raise_for_status()
+    assert texts() == old
+    for file in ("f1.txt", "f3.txt"):
+        pt = propose()
+        d.order("kill", "rename ", file)
+        with pytest.raises(httpx.HTTPError):
+            c.post(f"{url}/patches/{pt}/decision", json={"approve": True})
+        d.ended()
+        assert d.free_hand()
+        d.serve(obeys=True).answers("/readyz", 200)
+        c = client(d.url)
+        assert until(lambda pt=pt, c=c: c.get(f"{url}/patches/{pt}").json()["status"] == "failed") and texts() == old  # type: ignore[misc]
+    assert not d.sh(f"ls -A {d.data}/workspaces | grep airag || true")

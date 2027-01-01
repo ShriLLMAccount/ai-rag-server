@@ -69,4 +69,6 @@ If it then says that the database is damaged: [../rc10d2b/RECOVERY_AND_ROLLBACK.
 * Keep more free than the last backup is large, and at least 2 GB. Below that `/readyz` and Admin → Status say `low`.
 * `./airagctl --yes prune 6` before the daily backup, as the timer in `deploy/systemd/` does.
 * Ask `/readyz` from outside. AIRAG sends no messages by itself.
-* If other programs fill the same disk: a partition or a volume of its own for `data/`.
+* **Recommended: a partition or a volume of its own for `data/`.** Then nothing else can fill it, and it cannot fill the disk of the system.
+* There is no reserve file that the application gives up in an emergency; the owner has decided against one for now. What does the same by hand: backups on another disk (`export-backup`), log rotation, `airagctl prune` with a number that fits, a quota or a volume for the other programs, or a file of your own that you delete when `/readyz` says `full`.
+* Applied patches keep their originals, twice the size of the files that they changed. They go with an undo or with the project.

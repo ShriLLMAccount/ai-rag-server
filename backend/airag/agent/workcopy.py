@@ -18,6 +18,7 @@ from typing import Any
 from ..core.redaction import is_secret_path
 from ..db import Database, loads, new_id, now
 from ..workspace import safefs
+from ..workspace.patches import folders
 from ..workspace.safefs import remove_tree
 from ..workspace.service import WorkspaceService, sha256
 
@@ -236,7 +237,8 @@ class WorkCopies:
         for pid in self._of(run["id"]):
             remove_tree(Path(self.ws.root(pid)))
             for r in self.db.query("SELECT id FROM patches WHERE project_id=?", (pid,)):
-                shutil.rmtree(self.ws.settings.patch_backups_dir / r["id"], ignore_errors=True)
+                for d in folders(self.ws.settings, r["id"]):
+                    shutil.rmtree(d, ignore_errors=True)
             for table in ("repo_refs", "repo_symbols", "repo_files"):
                 self.db.execute(f"DELETE FROM {table} WHERE project_id=?", (pid,))  # noqa: S608 - fixed names
 
@@ -252,7 +254,8 @@ class WorkCopies:
                 log.warning("the working copy %s could not be removed; the next start tries again", pid)
                 continue  # its record leads to it, see remove_orphans
             for p in patches:
-                shutil.rmtree(self.ws.settings.patch_backups_dir / p, ignore_errors=True)
+                for d in folders(self.ws.settings, p):
+                    shutil.rmtree(d, ignore_errors=True)
             self.db.execute("DELETE FROM projects WHERE id=? AND kind='agent_copy'", (pid,))
 
     def remove_orphans(self) -> int:

@@ -404,6 +404,9 @@ def leftovers(data_dir: Path, known_uploads: set[str] | None = None, known_patch
     if known_patches is not None and (data_dir / "patch-backups").is_dir():
         found += [p for p in (data_dir / "patch-backups").iterdir() if PATCH_ID.fullmatch(p.name) and p.name not in known_patches
                   and p.is_dir() and not p.is_symlink() and p.lstat().st_mtime < now - 3600]
+    if known_patches is not None:  # the part of a patch that had to be on the file system of the workspaces, see workspace/patches.py
+        found += [p for p in (data_dir / "workspaces").glob(".airag-patch-*") if PATCH_ID.fullmatch(name := p.name.removeprefix(".airag-patch-"))
+                  and name not in known_patches and p.is_dir() and not p.is_symlink() and p.lstat().st_mtime < now - 3600]
     found += [p for p in _workspaces(data_dir) if p.name in (deleted_projects or ())]
     return sorted(found)
 

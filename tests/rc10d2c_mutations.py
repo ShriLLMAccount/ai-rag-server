@@ -39,7 +39,7 @@ MUTATIONS: list[tuple[str, str, str, str, str]] = [
     ("a link in the place of a file is an error of the program", f"{A}/workspace/patches.py", '            return "no file"\n', "            raise\n", "patches: link"),
     ("the files keep no rights", f"{A}/workspace/patches.py", "                mode = entry[\"mode\"] if mode is None else mode\n", "", "patches"),
     ("an import that cannot be taken back is called a mistake of the user", f"{A}/workspace/archives.py", "            failed.status = {", "            _ = {", "outcomes: archive_that"),
-    # CLAUDE-049, 050, 051: corrections that look right and are not
+    # SR-1, SR-2, SR-3: corrections that look right and are not
     ("files are compared before they are replaced, and not looked at afterwards", f"{A}/workspace/moving.py", "    if out is not None and fits(out):\n        return True\n    _newest_first", "    if True:\n        return True\n    _newest_first", "independent"),
     ("the same when a file is taken away", f"{A}/workspace/moving.py", "    if out is not None and fits(out):\n        return True\n    bring_or_keep", "    if True:\n        return True\n    bring_or_keep", "independent"),
     ("what was taken by mistake is kept, and does not go back", f"{A}/workspace/moving.py", "    _newest_first(root, rel, slot, mine, out)\n", "    keep(slot)\n", "independent"),
@@ -47,7 +47,7 @@ MUTATIONS: list[tuple[str, str, str, str, str]] = [
     ("taking back does not ask whether the patch had come to the file", f"{A}/workspace/patches.py", "            return \"\"  # it lies ready: this file was not reached, or is back already\n", "            held = None\n", "independent: same"),
     ("a new file takes its place whatever is there", f"{A}/workspace/safefs.py", "        _renameat2(_AT_FDCWD, src, dfd, n, _NOREPLACE)\n", "        os.rename(src, n, dst_dir_fd=dfd)\n", "independent"),
     ("the originals are second names of the files", f"{A}/workspace/patches.py", "                written.append(orig)\n", "                written.append(orig); orig.unlink(); os.link(f\"{root}/{f['path']}\", orig)\n", "independent: original"),
-    ("an undo does not compare the originals", f"{A}/workspace/patches.py", "        if _content(moving.look(slot)) == f[\"base_sha256\"]:\n            return True\n", "        if slot.exists():\n            return True\n", "independent: original"),
+    ("an undo does not compare the originals", f"{A}/workspace/patches.py", "any(_content(moving.look(p)) == f[\"base_sha256\"] for p in", "any(p.exists() for p in", "independent: original"),
     ("what was written into the replaced file is thrown away", f"{A}/workspace/patches.py", "                moving.keep(slot)  # somebody has written into", "                slot.unlink()  # somebody has written into", "independent: original"),
     ("the replaced files are not looked at again before the end", f"{A}/workspace/patches.py", "            if late := [f[\"path\"]", "            if late := [] and [f[\"path\"]", "independent: lost"),
     ("an undo does not look again before its end", f"{A}/workspace/patches.py", "            changed += [p for p in self._changed_since(", "            changed += [] and [p for p in self._changed_since(", "independent: undone"),
@@ -56,7 +56,7 @@ MUTATIONS: list[tuple[str, str, str, str, str]] = [
     ("the clean-up removes what was kept for somebody", f"{A}/core/context.py", " OR error IS NOT NULL", "", "independent: original"),
     ("a failed import takes back files of others", f"{A}/workspace/archives.py", "                return s == new\n", "                return True\n", "independent: import"),
     ("an import replaces what came after its beginning", f"{A}/workspace/archives.py", "lambda s, old=old: s == old)", "lambda s: True)", "independent: import"),
-    ("the room for the originals is not asked for", f"{A}/workspace/patches.py", "ROOM_TO_RECORD + 2 * record + old +", "ROOM_TO_RECORD + 2 * record +", "independent: fit"),
+    ("the room for the originals is not asked for", f"{A}/workspace/patches.py", "(bdir, old), (stage, new)", "(stage, new)", "independent: fit"),
     # CLAUDE-044: answers and other work
     ("an answer that nobody writes stays", f"{A}/core/chat.py", "        for mid in left:\n            self.db.execute(", "        for mid in []:\n            self.db.execute(", "answers: nobody_writes"),
     ("an answer that is under way is ended", f"{A}/core/chat.py", 'if ((gen := self.generations.get(r["id"])) is None or gen.done) and not', "if not", "answers: under_way"),

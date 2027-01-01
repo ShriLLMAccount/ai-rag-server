@@ -2,7 +2,7 @@
 that gets lost. Somebody else: an editor, a command, another program. It knows nothing of the locks of this application.
 
 Nothing here depends on time: the other one acts at a chosen step of the application, in the same thread. ``test_defect_…``: fails on 40b56b4, the
-first submission of RC10D.2C (CLAUDE-049 to CLAUDE-051)."""
+first submission of RC10D.2C (findings SR-1, SR-2 and SR-3, docs/rc10d2c/FINDINGS.md)."""
 
 from __future__ import annotations
 
@@ -136,7 +136,7 @@ def fail_at_the_end(mp: pytest.MonkeyPatch, do: Callable[[], Any] = lambda: None
     mp.setattr(safefs, "sync_dirs", once)
 
 
-# -- CLAUDE-049: an undo and the work of somebody else --------------------------------------------------------------------
+# -- SR-1: an undo and the work of somebody else --------------------------------------------------------------------
 HOW = {"saved": save, "written into": write_into}
 
 
@@ -203,7 +203,7 @@ def test_defect_what_is_written_into_a_file_of_the_patch_while_it_is_undone_stay
     assert r.status_code == 409 and r.json()["files"]["edited_since"] == [A] and project[A] == "a = 2\nand more\n" and project[B] == FILES[B]
 
 
-# -- CLAUDE-050: whose file is it? ------------------------------------------------------------------------------------------
+# -- SR-2: whose file is it? ------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("at", [A, B, C])
 @pytest.mark.parametrize("how", HOW)
 def test_defect_a_file_that_somebody_makes_with_the_same_content_stays(project: Project, monkeypatch: pytest.MonkeyPatch, at: str, how: str) -> None:
@@ -383,7 +383,7 @@ def test_defect_an_end_between_moving_and_looking_loses_nothing(project: Project
     assert step > 1
 
 
-# -- CLAUDE-051: originals that change ---------------------------------------------------------------------------------------
+# -- SR-3: originals that change ---------------------------------------------------------------------------------------
 @pytest.mark.parametrize("through", ["a file that was open", "a second name"])
 def test_defect_an_original_does_not_change_after_the_patch(project: Project, tmp_path: Path, through: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """Somebody has the old file open, or knows it under another name, and writes into it after the patch has replaced it."""
@@ -458,11 +458,14 @@ def test_defect_without_one_good_original_nothing_is_called_restored(project: Pr
 
 
 def test_originals_that_do_not_fit_are_refused_before_the_first_file(project: Project, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Independent originals need room. It is asked for before anything is touched."""
+    """Independent originals need room. It is asked for before anything is touched: here all fits, except the original of 3 MB."""
+    from airag.workspace import patches
+
     save(project.root / A, "x" * 3_000_000)
     project.propose({A: "a = 2\n", B: "b = 2\n"})
+    record = project.ctx.db.scalar("SELECT length(files_json) + length(diff_text) FROM patches WHERE id=?", (project.id,))
     with monkeypatch.context() as mp:
-        mp.setattr(safefs, "room", lambda p: (2_500_000, 1 << 30))
+        mp.setattr(safefs, "room", lambda p: (patches.ROOM_TO_RECORD + 2 * record + 2_500_000, 1 << 30))
         for name in MOVES:
             mp.setattr(safefs, name, lambda *a, **k: pytest.fail("a file was touched"), raising=False)
         r = project.apply()
@@ -570,8 +573,46 @@ def test_defect_an_import_does_not_replace_what_is_saved_meanwhile(project: Proj
     assert (project[A], project[C]) == ("a = 3\n", "c = 3\n") and not list(project.ctx.settings.workspaces_dir.glob(".airag*"))
 
 
+# -- what lies beside the workspaces, with the originals on another file system ------------------------------------------------
+def far_away(mp: pytest.MonkeyPatch) -> None:
+    mp.setattr(safefs, "can_move", lambda folder, root: "patch-backups" not in str(folder))
+
+
+def test_an_unresolved_patch_keeps_the_part_beside_the_workspaces(app_ctx: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Somebody saves right before the exchange, the process ends, and somebody saves again: the first version exists only there."""
+    project = Project(*app_ctx, files=FILES).propose({A: "a = 2\n", B: "b = 2\n"})
+    far_away(monkeypatch)
+    with monkeypatch.context() as mp:
+        act(mp, B, lambda: (save(project.root / B, "first version\n"), end_at(mp, 1)))
+        with pytest.raises(Ended):
+            project.ctx.patches.apply(project.pid, project.id, "u")
+    save(project.root / B, "second version\n")
+    for _ in range(3):
+        project.ctx.patches.recover_on_startup()
+    far = project.ctx.settings.workspaces_dir / f".airag-patch-{project.id}"
+    assert project[A] == FILES[A] and project[B] == "second version\n" and project.patch["status"] == "failed"
+    assert "first version\n" in [p.read_text() for p in far.iterdir()]
+    ok(project.client.delete(f"{project.url}"))
+    assert not far.exists() and not project.folder.exists(), "deleted with its project"
+
+
+def test_what_is_left_beside_the_workspaces_of_a_deleted_project_is_cleaned_up(app_ctx: Any) -> None:
+    import time
+
+    from airag.ops import datadir
+
+    project = Project(*app_ctx, files=FILES).propose({A: "a = 2\n"})
+    mine, nobodys = (project.ctx.settings.workspaces_dir / f".airag-patch-{pt}" for pt in (project.id, "pt_" + "a" * 32))
+    for far in (mine, nobodys):
+        far.mkdir()
+        (far / "0.kept-1").write_text("x")
+        os.utime(far, (time.time() - 7200,) * 2)
+    datadir.remove_leftovers(project.ctx.settings.data_dir, *project.ctx.known_files())
+    assert mine.exists() and not nobodys.exists()
+
+
 # -- a backup of a patch that is not in order --------------------------------------------------------------------------------
-@pytest.mark.parametrize("kind", ["applying", "half undone"])
+@pytest.mark.parametrize("kind", ["applying", "applying, two file systems", "half undone"])
 def test_a_backup_keeps_a_patch_that_is_not_in_order(app_ctx: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
     """In a restored installation no file is the very file of before. What the patch had done can still be told, and is taken back; but what is taken
     away is kept, because it cannot be told from a file that somebody has saved with the same content."""
@@ -585,7 +626,9 @@ def test_a_backup_keeps_a_patch_that_is_not_in_order(app_ctx: Any, tmp_path: Pat
     (project.root / "run.sh").chmod(0o755)
     project.propose({A: "a = 2\n", B: None, "n/new.py": "n\n", "run.sh": "echo 2\n"})
     with monkeypatch.context() as mp:
-        if kind == "applying":
+        if "two" in kind:  # then a part of it lies beside the workspaces
+            mp.setattr(safefs, "can_move", lambda folder, root: "patch-backups" not in str(folder))
+        if "applying" in kind:
             fail_at_the_end(mp)
             mp.setattr(patches.PatchService, "_put_back", lambda self, *a: patches._Back(left=[A]))
             assert project.apply().status_code == 500
@@ -604,10 +647,10 @@ def test_a_backup_keeps_a_patch_that_is_not_in_order(app_ctx: Any, tmp_path: Pat
         save(root / "n/new.py", "n\n")
         again.patches.revert(project.pid, project.id, "u")
         status = again.db.scalar("SELECT status FROM patches WHERE id=?", (project.id,))
-    assert status == ("failed" if kind == "applying" else "reverted")
+    assert status == ("reverted" if kind == "half undone" else "failed"), again.db.scalar("SELECT error FROM patches WHERE id=?", (project.id,))
     assert {p: read(root / p) for p in (*FILES, "run.sh", "n/new.py")} == {**FILES, "run.sh": "echo\n", "n/new.py": None}
-    if kind == "applying":
-        assert sorted(p.read_text() for p in (again.settings.patch_backups_dir / project.id).glob("*.kept-*")) == ["a = 2\n", "echo 2\n", "n\n"]
+    if "applying" in kind:
+        assert sorted(p.read_text() for p in again.settings.data_dir.rglob("*.kept-*")) == ["a = 2\n", "echo 2\n", "n\n"]
         assert "Kept on the server" in again.db.scalar("SELECT error FROM patches WHERE id=?", (project.id,))
     assert stat.S_IMODE((root / "run.sh").stat().st_mode) & 0o100
     again.db.close()

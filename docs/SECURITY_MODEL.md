@@ -231,4 +231,5 @@ are internal to the AI-assisted process; no independent external review has been
 * **Costs:** a model is not asked when the storage has just refused the row of its answer. An answer that was given waits for room and is not asked for again; after a restart nothing is asked again by itself. Approvals, budgets and limits are unchanged.
 * **`/readyz` needs no sign-in, like `/healthz`.** Both give fixed words (`ok`, `low`, `not_writable`, `no_answer` and the like), no path, size or message of an error.
 * **Nothing is deleted to make room.** What belongs to nobody, or has been changed since, is named and left.
+* **Files in a project belong to whoever saved them last.** A patch, its undo, its recovery and an import take back only the very files that they have placed. What they take out by mistake goes back or is kept in `patch-backups/`, readable for the account of the server only, and is deleted with the project. Links are moved, never followed.
 * A full disk is not a way in: without room nobody can sign in, and no check is left out. Details: [rc10d2c/REMEDIATION_REPORT.md](rc10d2c/REMEDIATION_REPORT.md).

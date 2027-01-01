@@ -26,6 +26,7 @@ from ..core.files import FileStore, UploadError
 from ..db import dumps, loads, new_id, now
 from ..grounding.modes import MODES, STRICT
 from ..retrieval.service import ConsentError
+from ..workspace.patches import folders
 from ..workspace.safefs import remove_tree
 from .deps import current_user, get_ctx, owned_project
 
@@ -225,7 +226,7 @@ def delete_project(project_id: str, request: Request, user: User = Depends(curre
     left = store.remove_contents(files)
     # Whoever is writing into the workspace at this moment comes first.
     with ctx.workspace.lock(project_id):
-        left += sum(not remove_tree(d) for d in (*(ctx.settings.patch_backups_dir / p["id"] for p in patches), *(ctx.settings.workspaces_dir / p for p in (project_id, *copies)))
+        left += sum(not remove_tree(d) for d in (*(d for p in patches for d in folders(ctx.settings, p["id"])), *(ctx.settings.workspaces_dir / p for p in (project_id, *copies)))
                     if d.is_dir() and not d.is_symlink())
     return {"ok": True, **_left(left)}
 

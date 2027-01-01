@@ -55,6 +55,44 @@ Two causes, neither of them that of the other findings. **First**, `/healthz` ra
 **Now.** Health has a thread of its own and a limit of two seconds. Questions, answers and usage of providers are stored in threads. `/livez` and `/readyz` are new. Measured: [PERFORMANCE.md](PERFORMANCE.md#health-while-another-program-holds-the-write-lock).
 **Left.** Steps of the coding agent, reviews, commands, indexing and the cost reservation still write on the event loop: another program that holds the lock for ten seconds can stop requests for that long while one of these runs. Changing them means changing the order in which costs are reserved, which is no narrow correction ([KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md), 9).
 
+## The second review: SR-1, SR-2, SR-3
+
+After the first submission (`40b56b4`) a second independent review found three ways in which a patch loses the work of somebody else. All three were reproduced at `40b56b4` through the interface of the real application, in a checkout of its own, before anything was changed; then the tests were written, then the correction.
+"Somebody else" is a program that knows nothing of the locks of the application. A fourth case, the import of archives, was found by looking for the same assumption.
+
+**What they had in common.** The code compared a file and then replaced or removed it, and took two files with the same content for the same file.
+
+### SR-1
+
+**An undo replaces what is saved while it goes on (P1).** All files were compared first, and then treated one after the other without a further look.
+**At `40b56b4`.** `b.py` is saved after `a.py` was restored: 200, `reverted`, and the saved work is gone. If the patch had made `b.py`, the saved file is deleted. With a real second process that saves at random moments, many of 150 rounds lost what was saved last (`tests/rc10d2c_rivals.py`).
+**Now.** The file is exchanged in one step of the kernel and looked at afterwards; what belongs to somebody else goes back. The undo stops there with 409, `partial`, and three lists: as before, still as the patch left them, changed by somebody. The patch stays `applied` and says the same. Originals stay, and repeating never replaces newer work.
+No lock of the database is held meanwhile. What no program can close: [CONSISTENCY_GUARANTEES.md](CONSISTENCY_GUARANTEES.md#where-they-end).
+
+### SR-2
+
+**Taking a patch back removes files that it had not made (P1).** `_put_back` removed or replaced each file that had the content of the patch; that the patch had not come to it was known (`reached`) and used only for files with *other* content.
+**At `40b56b4`.** Somebody makes `b.py` with exactly the proposed content before the patch comes to it: `stale`, "nothing was written", and `b.py` is gone. The same after a kill, where not even `reached` is known. Besides: a file that somebody had deleted at that moment was made again by the patch.
+**Now.** The prepared file has a second name until the patch has come to its end. Only a file that *is* that one is taken back. Which file was reached is read from names that change in the same step as the file, so that a recovery after a kill knows as much as the running server. What cannot be known stays and is named.
+**Also in the import of archives:** a failed import took back every file that it had placed, whatever somebody had done to it since, and replaced what had been saved between the copy and the exchange. Corrected with the same means; the original of a file that somebody has changed since stays beside it (`….before-import`).
+Looked through as well: restoring from the bin (an undo, so corrected), granting single files of a patch (a patch of its own), work copies of the agent (nobody else works in them), restore of a backup (the server is stopped). Saving in the editor of the page: [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md), 8b.
+
+### SR-3
+
+**Originals can change after the patch (P2; the loss is broader than reported).** `i.orig` was a second name of the file. Whoever had that open, or knew it under another name, changed the original too. For such originals the undo did not compare the digest.
+**At `40b56b4`.** A program writes into the file that it had opened before: the undo puts that there and says `reverted`. The same with a hard link, and in the recovery after an interruption. The true original was nowhere any more, so this was a loss of data and not only a wrong message.
+**Now.** `i.orig` is an independent copy, made and flushed before the first file is touched, with its room asked for. Every original is compared whenever it is used. What was written into the replaced file is kept and named. Without a good original nothing is touched, and nothing is called restored.
+
+| Possibility | Room | Safe against later writing | Decision |
+|---|---|---|---|
+| Hard link, not compared (`40b56b4`) | none | no | wrong |
+| Hard link, compared | none | it is noticed, but the original is gone | only for patches that an older version has applied |
+| Refuse when the file has several names, or is open | none | no: nobody can see reliably whether a file is open | not chosen |
+| Copy on write (`FICLONE`) | none until something changes | yes | not chosen now: only btrfs and XFS have it, none of them could be tested here, and the files of a patch are at most 5 MB each. Can be added in `safefs.keep` without any other change |
+| **Independent copy** | the size of the originals, for as long as the patch can be undone | yes | **chosen** |
+
+The advantages of the first submission stay: putting back and undoing need no room, also on a disk that is full; a patch that does not fit is refused before its first file.
+
 ## Found on the way
 
 1. A failed deletion (that can be undone) left its internal proposal behind.

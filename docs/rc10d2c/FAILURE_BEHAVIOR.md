@@ -35,8 +35,8 @@ Old clients: the field `detail` is still a text, and the status numbers are thos
 | Replace a document | the old one or the new one, never both, never none | same | same |
 | Update the index | 507; what was indexed stays; the state becomes `interrupted` within half a minute after there is room | same, 503 | goes on at the next update |
 | Propose a patch | refused; no proposal stays | same | there or not |
-| Apply a patch | **refused before the first file is changed**; it stays a proposal | files are put back; if that fails: `partial` with names, and the server goes on trying | all files as before, patch `failed` ([PATCH_RECOVERY.md](PATCH_RECOVERY.md)) |
-| Undo a patch | works: the originals are moved, not copied | `partial` with names | can be repeated |
+| Apply a patch | **refused before the first file is changed**; it stays a proposal | files are put back; if that fails: `partial` with names, and the server goes on trying. A file that somebody else has changed meanwhile is not touched, and named | all files as before, patch `failed` ([PATCH_RECOVERY.md](PATCH_RECOVERY.md)) |
+| Undo a patch | works: the originals are moved, not copied | `partial` with names. If somebody saves one of the files meanwhile: 409, `partial`, and the undo stops before that file | can be repeated; the next start says how far it came |
 | Ask a question | refused as a whole; **no model is asked** | same | question and answer are both there, or neither |
 | – the model is about to be asked, and its answer could not be kept | the answer ends with "… was not asked"; the question is stored | same | `interrupted`; nobody is asked again by itself |
 | – the answer is complete and cannot be stored | it is shown in full, marked "not stored yet" (`stored: false`), and stored when there is room | same | **lost** if the server is killed before there is room |
