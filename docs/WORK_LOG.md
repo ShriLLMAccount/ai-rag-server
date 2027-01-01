@@ -741,7 +741,8 @@ Branch `claude/adoring-cerf-v8uog2` (assigned by the environment), from the exac
 * Mistakes that nobody noticed were worth more than those that were: looking for a test that would notice one showed a real fault in the import of archives.
 * All tests of the interface were green, and the page still showed an empty answer with the advice to copy it. Somebody has to look at the page.
 * A simulated fault has to be put where the code works now. After a change of the way patches write, three older tests simulated a fault that nobody met any more. They failed for that reason, which is how it was seen; a test that only asks that nothing bad happens would have stayed green.
-* A browser test that failed once on GitHub looked like a slow machine. It was a finding of a finished review that was lost for good; the gap was old, and this batch had made it wider.
+* A browser test that failed once on GitHub looked like a slow machine. It was a finding of a finished review that was lost for good, and the gap is in `b754d85` too.
+* The ARM64 job was stopped by its own time limit of 45 minutes. Its log, compared with that of RC10D.2B test by test, shows that nothing became slower: the new tests take about five minutes, and 41 were used before.
 * `asyncio.wait_for` must not be used here (Python 3.11 can swallow a cancellation), and a test said so.
 
 **Next action:** the owner reads [rc10d2c/HANDOFF.md](rc10d2c/HANDOFF.md) and decides about the pull request. RC10D.3 was not begun.

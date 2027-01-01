@@ -19,15 +19,15 @@ Development container: 4 vCPU, 16 GB, Python 3.12.3, SQLite 3.45.1, Docker. Simu
 | Run | Kind | Result |
 |---|---|---|
 | Everything except the browser, on `b754d85` (before) | unit, integration, security, Docker sandbox | 4,269 passed, 16 skipped (two of them because ShellCheck was missing then), 2 expected failures |
-| The same with this batch | the same, with ShellCheck | @@LOCAL@@ |
+| The same with this batch | the same, with ShellCheck | 4,389 passed, 14 skipped, 2 expected failures |
 | The 118 new tests on `b754d85` | regression | 103 failed, 15 passed |
 | 33 faults put into the code one by one | mutation | 33 noticed |
 | Processes ended at every step of a patch, its undoing, its way back and its recovery | 434 ends | no mixture, no lost original |
 | Drills A to O, `scripts/storage_drill.py` | real server and commands, file systems that are really full | 15 of 15; six of them also on ext4 |
 | `scripts/recovery_drill.py` (RC10D.2B) | real commands and server | 12 of 12 |
 | Data left in the middle of work, exchanged with RC10D.2B in both directions | the real code of each commit | 2 of 2 |
-| Ways of a user and acceptance journeys | headless Chromium, real application, played models | @@BROWSER@@ |
-| GitHub Actions | all seven jobs | @@CI@@ |
+| Ways of a user and acceptance journeys | headless Chromium, real application, played models | 22 passed |
+| GitHub Actions | all seven jobs | Python 3.12 x86-64: 4,389 passed, 14 skipped, 2 expected failures. Python 3.11: 4,302 passed, 83 skipped, 2 expected failures. ARM64: drills passed, tests stopped by the time limit at 70 % without a failure, to be repeated. Browser: 22 passed. Drills on both architectures: 12 of 12 and 15 of 15. Moves of data: 100 of 100 three times, upgrades 34 of 34 |
 
 ## RC10D.2B results (2027-01-01, branch `claude/great-allen-mz9tc5`)
 

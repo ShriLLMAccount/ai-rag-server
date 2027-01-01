@@ -223,3 +223,12 @@ are internal to the AI-assisted process; no independent external review has been
 * A check says separately whether an archive is undamaged, whether it has everything, and whether this version can use it. **None of that is authenticity:** whoever can write an archive can write its checksums.
 * Unpacked copies of the database are in directories that only the user of the application can read. They go when the command ends or is stopped, and at the next start after a sudden end. Archives are not encrypted by the application;
   [rc7/BACKUP_AND_RECOVERY.md](rc7/BACKUP_AND_RECOVERY.md#encryption) shows how to encrypt without leaving a readable copy, and names every place where data lies readable. Details: [rc10d2b/REMEDIATION_REPORT.md](rc10d2b/REMEDIATION_REPORT.md).
+
+## RC10D.2C additions: full and failing storage
+
+* **Audit:** the entry of an action is in the transaction of the action where the action is one. Where it comes after (a file is deleted already) and cannot be stored, it waits in memory, is written to the log of the server at once, named in the answer and counted on Admin → Status. A kill meanwhile loses it in the audit log, not in the log of the server.
+  Failed sign-ins, which anybody can cause, can take at most a fifth of the places.
+* **Costs:** a model is not asked when the storage has just refused the row of its answer. An answer that was given waits for room and is not asked for again; after a restart nothing is asked again by itself. Approvals, budgets and limits are unchanged.
+* **`/readyz` needs no sign-in, like `/healthz`.** Both give fixed words (`ok`, `low`, `not_writable`, `no_answer` and the like), no path, size or message of an error.
+* **Nothing is deleted to make room.** What belongs to nobody, or has been changed since, is named and left.
+* A full disk is not a way in: without room nobody can sign in, and no check is left out. Details: [rc10d2c/REMEDIATION_REPORT.md](rc10d2c/REMEDIATION_REPORT.md).
