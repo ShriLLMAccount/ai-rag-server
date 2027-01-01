@@ -71,6 +71,8 @@ def test_defect_every_step_of_a_question_that_fails(app_ctx: Any, asked: list[st
         where = f"{step} ({faults.steps[step - 1]}): {r.status_code} {str(said)[:160]}"
         caught_up(ctx)
         found = wait(c, cid)
+        if asked and "SET provider_id" in faults.steps[step - 1]:
+            wrong.append(f"{where}: the model was asked although nothing could be stored at that moment")
         if len(asked) > 1:
             wrong.append(f"{where}: the model was asked {len(asked)} times")
         if any(m["status"] == "streaming" for m in found):
@@ -101,6 +103,17 @@ async def _soon(self_key: str, work: Any) -> None:
         with contextlib.suppress(sqlite3.Error):
             work()
             return
+
+
+def test_defect_the_end_of_a_stream_says_that_its_answer_waits_for_room(app_ctx: Any, asked: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    """The page shows the answer from the stream; it has to know that the answer is not stored."""
+    c, ctx = app_ctx
+    cid = conversation(c)
+    for only, stored in (("SET content = ?, status", False), ("nothing at all", True)):
+        with Faults(ctx, monkeypatch).armed(only=only):
+            [end] = [e for e in sse_events(ask(c, cid, stream=True).text) if e["type"] == "end"]
+        assert end["status"] == "complete" and end["stored"] is stored, end
+        asyncio.run(_finish(ctx))
 
 
 def test_defect_an_answer_that_waits_for_room_can_be_read_and_is_said_to_wait(app_ctx: Any, asked: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
@@ -194,6 +207,19 @@ def test_defect_waiting_for_the_write_lock_holds_up_nobody_else(tmp_path: Any, a
             assert slowest < 2, f"{when}: {slowest:.1f} s"
             assert got[0].status_code == 200 and got[0].json()["status"] == "complete" and len(asked) == 1, got[0].text
         lock.close()
+
+
+async def test_what_is_stored_in_the_end_waits_in_a_thread() -> None:
+    """Who stores waits for the write lock, and here for the event loop itself: it goes on, or this never ends well."""
+    import threading
+
+    from airag.core.later import Later
+
+    goes_on, got = threading.Event(), []
+    later = Later()
+    asyncio.get_running_loop().call_later(0.05, goes_on.set)
+    assert await later.store("x", lambda: got.append(goes_on.wait(5))) and got == [True]
+    await later.aclose()
 
 
 def test_the_limit_for_an_answer_that_nobody_writes_is_longer_than_a_slow_start() -> None:

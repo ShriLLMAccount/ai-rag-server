@@ -38,11 +38,13 @@ MUTATIONS: list[tuple[str, str, str, str, str]] = [
     ("a patch is taken back while it is being applied", f"{A}/workspace/patches.py", "                    if pid in self._at_work:\n                        continue\n", "", "patches"),
     ("a link in the place of a file is an error of the program", f"{A}/workspace/patches.py", '            return "no file"\n', "            raise\n", "patches: link"),
     ("the files keep no rights", f"{A}/workspace/patches.py", "                mode = entry[\"mode\"] if mode is None else mode\n", "", "patches"),
+    ("an import that cannot be taken back is called a mistake of the user", f"{A}/workspace/archives.py", "            failed.status = {", "            _ = {", "outcomes: archive_that"),
     # CLAUDE-044: answers and other work
     ("an answer that nobody writes stays", f"{A}/core/chat.py", "        for mid in left:\n            self.db.execute(", "        for mid in []:\n            self.db.execute(", "answers: nobody_writes"),
     ("an answer that is under way is ended", f"{A}/core/chat.py", 'if ((gen := self.generations.get(r["id"])) is None or gen.done) and not', "if not", "answers: under_way"),
     ("it is not said that an answer waits for room", f"{A}/core/chat.py", '"stored": stored})', '"stored": True})', "answers"),
-    ("a model is asked although its answer cannot be kept", f"{A}/core/chat.py", "            raise _NotAsked(f\"{why}, so", "            log.error(f\"{why}, so", "answers: every_step"),
+    ("a model is asked although its answer cannot be kept", f"{A}/core/chat.py", '            await asyncio.to_thread(self.db.execute, "UPDATE messages SET provider_id = ?',
+     '            with contextlib.suppress(sqlite3.Error): await asyncio.to_thread(self.db.execute, "UPDATE messages SET provider_id = ?', "answers: every_step"),
     ("an answer of a review is not kept until it can be stored", f"{A}/core/later.py", "        if not await self.store(key, work) and key in self._waiting:", "        work()\n        if False:", "answers: review"),
     ("indexing that broke off is shown as going on", f"{A}/retrieval/service.py", "            self._broke_off.add(project_id)", "            pass", "answers: indexing"),
     # CLAUDE-042: the start
@@ -53,7 +55,7 @@ MUTATIONS: list[tuple[str, str, str, str, str]] = [
     # health
     ("the health page waits for the device", f"{A}/ops/storage.py", "        done, _ = await asyncio.wait({f}, timeout=self.wait_s)\n", "        done, _ = await asyncio.wait({f})\n", "health: device"),
     ("a question that is stored holds up the server", f"{A}/core/chat.py", "                await asyncio.to_thread(store)\n", "                store()\n", "answers: write_lock"),
-    ("an end that is stored holds up the server", f"{A}/core/later.py", "                await asyncio.to_thread(work)\n                return True\n", "                work()\n                return True\n", "answers: write_lock"),
+    ("an end that is stored holds up the server", f"{A}/core/later.py", "                await asyncio.to_thread(work)\n                return True\n", "                work()\n                return True\n", "answers: in_a_thread"),
     ("a full disk is ready", f"{A}/ops/storage.py", '"full" if free < NOTHING', '"low" if free < NOTHING', "health: state_of"),
     ("an empty folder of no project stays", f"{A}/core/context.py", "                | datadir.empty_workspaces(", "                | set() and datadir.empty_workspaces(", "patches: never_came"),
 ]
