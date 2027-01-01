@@ -1,9 +1,11 @@
 # Handoff
 
-For the next person or agent picking this up. Last updated 2027-01-01 (RC10D.2A).
+For the next person or agent picking this up. Last updated 2027-01-01 (RC10D.2B).
 
 ## Where things stand
 
+* **RC10D.2B (branch `claude/great-allen-mz9tc5`)** corrects what the reviews of RC9 found about backups, restores, upgrades and the way back, and proves it with drills. It is built on the exact commit `6f8cabb` of RC10D.2A. An independent review of it found three more mistakes; they are corrected, and the owner has permitted a draft pull request. Start with
+  [rc10d2b/HANDOFF.md](rc10d2b/HANDOFF.md). It waits for the owner; no pull request was opened, its text is prepared.
 * **RC10D.2A (branch `claude/dazzling-dijkstra-nr200u`)** corrects what the reviews of RC9 found about deletion and about a search that did not follow the files. It is built on RC10D.1 (`claude/rc10d1-document-durability`, `8e006b2`, draft pull
   request #10), which is built on RC9. Start with [rc10d2a/REMEDIATION_REPORT.md](rc10d2a/REMEDIATION_REPORT.md). After an independent review of `b51b365` the index in backups was corrected too. It waits for the owner as a draft pull request on top of #10. The other findings of the reviews are not part of it.
 * **RC9 (branch `claude/quirky-babbage-8603mm`, version `0.1.0rc9`)** is about costs under control, conversations, the workspace, long work and evaluation, and is built on the exact RC8 commit `a2778e1`. Start with

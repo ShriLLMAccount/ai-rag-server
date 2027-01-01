@@ -22,7 +22,9 @@ import re
 import shutil
 import sqlite3
 import stat
+import tempfile
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -321,6 +323,7 @@ def finish_interrupted_restore(data_dir: Path) -> bool:
 
 # -- leftovers -------------------------------------------------------------------------------------------------------
 _LEFT_IN_BACKUPS = re.compile(r"(\.airag-verify-.+|.+\.partial)")
+_LOCKED = ".airag-verify-locked-"  # a directory that is locked as long as somebody works in it; versions before RC10D.2B have others
 _LEFT_IN_TMP = re.compile(r"(airag-backup-|import-|\.airag-verify-).+")
 _HALF_WRITTEN = re.compile(r"\.airag-tmp-[0-9a-f]{12}")  # see workspace/safefs.py
 _UPLOAD = re.compile(r"f_[0-9a-f]{32}\.bin")
@@ -345,6 +348,39 @@ def _remove(p: Path) -> int | None:
         return None
 
 
+@contextlib.contextmanager
+def scratch(where: Path | None) -> Iterator[Path]:
+    """A directory for an unpacked copy. It is locked while somebody works in it, so that one whose process was killed is known at once: the whole database
+    may lie there, readable."""
+    with tempfile.TemporaryDirectory(prefix=_LOCKED, dir=where) as tmp:
+        fd = os.open(tmp, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            with contextlib.suppress(OSError):  # not every network file system can do it; then time decides
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            yield Path(tmp)
+        finally:
+            os.close(fd)
+
+
+def _abandoned(p: Path, now: float) -> bool:
+    """A verification takes no lock of the installation: it may still be at work."""
+    if p.name.startswith(_LOCKED) and p.lstat().st_mtime < now - 60:  # (between making and locking it)
+        try:
+            fd = os.open(p, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        except OSError:
+            return False
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except BlockingIOError:
+            return False
+        except OSError:
+            pass
+        finally:
+            os.close(fd)
+    return p.lstat().st_mtime < now - 86400
+
+
 def leftovers(data_dir: Path, known_uploads: set[str] | None = None, known_patches: set[str] | None = None,
               deleted_projects: set[str] | None = None) -> list[Path]:
     """Temporary files of operations that were killed. Only with the operations lock held: otherwise they may be in use.
@@ -361,8 +397,7 @@ def leftovers(data_dir: Path, known_uploads: set[str] | None = None, known_patch
         d = data_dir / sub
         if d.is_dir() and not d.is_symlink():
             found += [p for p in d.iterdir() if pattern.fullmatch(p.name)
-                      # A verification or an import takes no lock: it may still be at work.
-                      and (not p.name.startswith((".airag-verify-", "import-")) or p.lstat().st_mtime < now - 86400)]
+                      and (not p.name.startswith((".airag-verify-", "import-")) or _abandoned(p, now))]
     if known_uploads is not None and (data_dir / "uploads").is_dir():
         found += [p for p in (data_dir / "uploads").iterdir()
                   if _UPLOAD.fullmatch(p.name) and p.name not in known_uploads and p.lstat().st_mtime < now - 3600]

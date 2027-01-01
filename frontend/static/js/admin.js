@@ -151,24 +151,30 @@ function operationsPart(o, show) {
     backupsPart(o.backups, show)];
 }
 
+const lacks = (c) => [c.missing ? `${plural(c.missing, "upload or workspace", "uploads or workspaces")} missing` : "", c.damaged ? `${plural(c.damaged, "upload")} not what was uploaded` : ""].filter(Boolean).join(", ");
+
 function backupsPart(b, show) {
   // Not "disabled" while one is at work: the button would lose the focus of the keyboard.
   const act = async (path) => { if (b.running) return; try { await post(path); await show(); } catch (e) { errorToast(e); } };
   const r = b.last_result, off = b.running ? "true" : null;
   const running = b.running ? badge(b.running.what === "backup" ? "making a backup…" : "checking…", "info") : null;
   const last = !b.last || !b.last.created_at ? "No backup was made here yet."
-    : `The last backup was made ${ago(b.last.created_at)} (${fmtBytes(b.last.bytes)}, ${b.last.seconds} s)${b.last.verified ? " and passed its check then." : "; it was not checked."}${b.last.there ? "" : " Its file is not here any more."}`;
+    : `The last backup was made ${ago(b.last.created_at)} (${fmtBytes(b.last.bytes)}, ${b.last.seconds} s)${b.last.verified ? " and passed its check then." : "; it was not checked."}${b.last.there ? "" : " Its file is not here any more."}${b.last.unchanged === false ? " The file has changed since." : ""}`;
   return h("section", { class: "card", id: "backups" },
     h("div", { class: "row wrap" }, h("h3", {}, "Backups"), h("span", { class: "spacer" }), running,
       h("button", { class: "primary", "data-key": "backup", "aria-disabled": off, onclick: () => act("/api/admin/backups") }, "Make a backup now")),
     h("p", {}, last),
     r && !r.ok ? h("div", { class: "warn-box" }, tidings({ last_result: r })) : null,
-    r && r.ok && r.problems ? h("p", { class: "warn small" }, `${r.name}: ${plural(r.problems, "remark")}; ./airagctl verify shows them.`) : null,
+    r && r.ok && r.state === "degraded" ? h("div", { class: "warn-box" }, h("strong", {}, `${r.name} is incomplete. `), `The archive is undamaged, but ${lacks(r)}. ./airagctl verify names them; an older backup may have them.`)
+      : r && r.ok && r.problems ? h("p", { class: "warn small" }, `${r.name}: ${plural(r.problems, "remark")}; ./airagctl verify shows them.`) : null,
     b.files.length ? h("div", { class: "table-wrap" }, h("table", { class: "grid" }, h("thead", {}, h("tr", {}, ...["Backup", "Made", "Size", "Last check", ""].map((x) => h("th", {}, x)))),
-      h("tbody", {}, ...b.files.map((f) => h("tr", {}, h("td", { class: "wrap-any" }, f.name, f.kind === "backup" ? null : h("span", {}, " ", f.kind === "before-upgrade" ? badge("before an upgrade", "muted") : badge("without the files of projects", "warn"))), h("td", {}, fmtTime(f.created_at)), h("td", {}, fmtBytes(f.bytes)),
-        h("td", {}, f.check ? badge(`${f.check.ok ? "good" : "damaged"}, ${ago(f.check.at)}`, f.check.ok ? "ok" : "error") : h("span", { class: "muted" }, "not recorded")),
+      h("tbody", {}, ...b.files.map((f) => h("tr", {}, h("td", { class: "wrap-any" }, f.name, f.kind === "backup" ? null : h("span", {}, " ", f.kind === "before-upgrade" ? badge("before an upgrade", "muted") : f.kind === "imported" ? badge("imported or renamed", "muted") : badge("without the files of projects", "warn"))), h("td", {}, fmtTime(f.created_at), f.created_known ? null : h("span", { class: "muted" }, " (time of the file)")), h("td", {}, fmtBytes(f.bytes)),
+        h("td", {}, f.check ? badge(`${f.condition}, ${ago(f.check.at)}`, { good: "ok", incomplete: "warn" }[f.condition] || "error")
+          : f.changed_since_check ? badge("changed since its check", "warn") : h("span", { class: "muted" }, f.earlier_check ? "not checked by this version" : "not checked"),
+          f.condition === "incomplete" ? h("span", { class: "small" }, ` ${lacks(f.check)}`) : null),
         h("td", {}, h("button", { "data-key": `check-${f.name}`, "aria-label": `Check ${f.name}`, "aria-disabled": off, onclick: () => act(`/api/admin/backups/${encodeURIComponent(f.name)}/verify`) }, "Check"))))))) : null,
     b.count > b.files.length ? h("p", { class: "small muted" }, `${b.count - b.files.length} older ones are not shown.`) : null,
+    b.files.length ? h("p", { class: "small muted" }, "A check says what was found when it was made. A disk can damage a file later without a trace, so restoring, upgrading, pruning and exporting read the whole backup again.") : null,
     h("p", { class: "small muted" }, "These files are on the same disk as the data. Copy them to another machine: ./airagctl export-backup. Restoring and deleting are done on the machine with ./airagctl restore and prune."));
 }
 

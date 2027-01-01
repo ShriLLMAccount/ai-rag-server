@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import compileall
+import contextlib
 import io
 import json
 import os
@@ -140,7 +141,7 @@ async def test_a_cost_that_was_learned_after_the_backup_is_not_unknown_again(ctx
     ctx.db.execute("UPDATE provider_requests SET cost_kind = 'reported', cost_usd = 0.25 WHERE model = 'learned'")
     ctx.db.execute("UPDATE provider_requests SET cost_kind = 'refused' WHERE model = 'refused'")
     for other, kind in ((now, "unknown"), (old, "unknown")):  # two requests in the same moment: one of them was learned
-        with sqlite3.connect(other) as db:
+        with contextlib.closing(sqlite3.connect(other)) as db, db:  # "with db" alone commits and leaves it open
             db.executemany(SQL, [("twice", "settled", kind, None, t - 60, t)] * 2)
             if other is old:
                 db.execute("UPDATE provider_requests SET cost_kind = 'reported', cost_usd = 1 WHERE id = (SELECT max(id) FROM provider_requests)")

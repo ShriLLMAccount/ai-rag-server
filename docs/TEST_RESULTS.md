@@ -12,6 +12,36 @@ target laptop, a GPU, a TPU, or against a live inference provider.
 | Py3.11 container | `python:3.11-slim` (digest-pinned) inside the dev container and in CI; no git, no Docker inside. |
 | GitHub runner | `ubuntu-24.04` hosted runner, Python 3.12.3, Docker, non-root user `runner`. |
 
+## RC10D.2B results (2027-01-01, branch `claude/great-allen-mz9tc5`)
+
+Development container: 4 vCPU, 16 GB, Python 3.12.3, SQLite 3.45.1, Docker. Simulated providers, invented content. What each number means: [rc10d2b/REMEDIATION_REPORT.md](rc10d2b/REMEDIATION_REPORT.md#tests).
+
+| Run | Kind | Result |
+|---|---|---|
+| Everything except the browser, on `6f8cabb` (before) | unit, integration, security, Docker sandbox | 4,079 passed, 14 skipped, 2 expected failures, the same as on GitHub |
+| The same with this batch | the same | 4,199 passed, 0 failed, 14 skipped, 2 expected failures |
+| The 120 new tests on `6f8cabb` | regression | 95 failed, 25 passed |
+| 28 faults put back one by one | mutation | 28 noticed |
+| Processes ended before every step of a restore, an undo and an upgrade | 41, 34 and 184 ends | no half state, no lost decision, no lost cost |
+| Drills A to L, `scripts/recovery_drill.py` | real commands and server, several directories | 12 of 12 |
+| `scripts/upgrade_drill.py` from RC5 | real containers | 29 of 29 |
+| Archives exchanged with RC9, RC10D.1 and RC10D.2A, in both directions | the real code of each commit | 6 of 6 |
+| The reviewers' three scripts for recovery, unchanged | on both versions | before: 2 DEFECT, 3 broken invariants; now: none |
+| Ways of a user and acceptance journeys | headless Chromium, real application, played models | 21 passed |
+| `test_rc9_late_review.py` with Python 3.13 and `ResourceWarning` | the same | before: 2 connections not closed; now: none |
+| Time, memory and disk | measured in turn with `6f8cabb` | [rc10d2b/PERFORMANCE.md](rc10d2b/PERFORMANCE.md) |
+
+### After the independent review of `5eb0230` (the same day)
+
+| Run | Kind | Result |
+|---|---|---|
+| The 72 new tests on `5eb0230` | regression | 44 failed, 28 passed |
+| Everything except the browser, with the corrections | unit, integration, security, Docker sandbox | 4,271 passed, 0 failed, 14 skipped, 2 expected failures |
+| 46 faults put back one by one | mutation | 46 noticed |
+| Each of the 18,524 bytes of an archive changed once | exhaustive, one archive | 18,515 refused; the other 9 change nothing that is unpacked |
+| Drills A to L | real commands and server | 12 of 12 |
+| 10 to 400 backups | measured in turn with `5eb0230` | [rc10d2b/PERFORMANCE.md](rc10d2b/PERFORMANCE.md#many-backups) |
+
 ## RC10D.2A after the independent review (2027-01-01, same branch)
 
 The same container and the same limits as in the next section. Commit `6135ffc`; only documents were changed after it.

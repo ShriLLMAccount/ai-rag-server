@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 log = logging.getLogger("airag.ops")
 MEASURE_AGAIN_S = 60.0  # adding up the files of a large installation takes a while
 # A backup is not a reason against an upgrade (the upgrade makes one), and these are not about the machine.
-_NOT_ABOUT_UPGRADES = {"backup", "configuration", "credentials", "sandbox", "git"}
+_NOT_ABOUT_UPGRADES = {"backup", "after a restore", "configuration", "credentials", "sandbox", "git"}
 
 
 class Busy(Exception):
@@ -71,7 +71,8 @@ class Operations:
     def make_backup(self) -> dict[str, Any]:
         def work() -> dict[str, Any]:
             info = backup.run_backup(self.ctx.settings)
-            return {"name": Path(info["path"]).name, "problems": len(info["problems"])}
+            return {"name": Path(info["path"]).name, "problems": len(info["problems"]), "missing": info["missing"], "damaged": info["damaged"],
+                    "state": "degraded" if info["missing"] or info["damaged"] else "healthy"}
         return self.start("backup", work)
 
     def check_backup(self, name: str) -> dict[str, Any]:
@@ -85,8 +86,8 @@ class Operations:
             except backup.BackupError as exc:
                 backup.note_failed_check(s, name, exc)
                 raise
-            backup.note_check(s, name, True)
-            return {"name": name, "restorable_here": info["restorable_here"], "problems": len(info["problems"])}
+            backup.note_check(s, name, True, info=info)
+            return {"name": name, "restorable_here": info["restorable_here"], "problems": len(info["problems"]), "state": info["state"], "missing": info["missing"], "damaged": info["damaged"]}
         return self.start("check", work, name=name)
 
     def storage(self) -> dict[str, Any]:
@@ -102,14 +103,23 @@ class Operations:
         return {**known, "disk_total": du.total, "disk_free": du.free, "disk_used": du.used}
 
 
+def _still_that_file(last: dict[str, Any]) -> dict[str, Any]:
+    """``unchanged``: ``None`` if an older version has not written down which file it was."""
+    try:
+        now_ = backup.identity(Path(str(last.get("path"))).stat())
+    except OSError:
+        return {"there": False, "unchanged": None}
+    return {"there": True, "unchanged": now_ == last["file"] if isinstance(last.get("file"), list) else None}
+
+
 def _backups(ctx: AppContext) -> dict[str, Any]:
     running, last_result = ctx.operations.present()  # first: whoever reads "nothing is running" must also get what the last one wrote
     s, state = ctx.settings, datadir.read_state(ctx.settings.data_dir)
     found = backup.list_backups(s.backups_dir)
-    last, checked = state.get("last_backup") or {}, state.get("checks") or {}
-    return {"files": [{**b, "check": checked.get(b["name"])} for b in found[:20]], "count": len(found), "bytes": sum(b["bytes"] for b in found),
-            "last": {k: last.get(k) for k in ("created_at", "seconds", "bytes", "files", "point_in_time", "verified", "missing")}
-            | {"there": Path(str(last.get("path"))).is_file()} if last else None,
+    last = state.get("last_backup") or {}
+    return {"files": found[:20], "count": len(found), "bytes": sum(b["bytes"] for b in found),
+            "last": {k: last.get(k) for k in ("created_at", "seconds", "bytes", "files", "point_in_time", "verified", "missing", "damaged")}
+            | _still_that_file(last) if last else None,
             "running": running, "last_result": last_result}
 
 

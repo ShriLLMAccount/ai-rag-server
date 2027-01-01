@@ -19,7 +19,7 @@ Limits of deployment, backup and operation. Limits of search, models and the cod
 9. A backup is always complete; there are no increments. Its size and time grow with the data.
 10. A restore needs free space for a second copy of the data, because the present data is kept. `cleanup --previous-data` removes it when you no longer need it.
 11. `.env` and the configuration files are not in a backup, on purpose. If you do not keep them yourself, keys and settings have to be entered again.
-12. **A restore brings the past back**, with accounts that were removed since, old passwords, and approvals of providers. The restore names those that it can compare. Provider addresses are in the backup too: an address in a private network can belong to another machine after a move; the application cannot know that. Look at them before you use them.
+12. **A restore brings the past back**, with what was deleted since, and on another machine with the passwords of that time. Since RC10D.2B rules that protect privacy and money, locked accounts and what was used do not go back; on another machine, where nothing can be compared, nothing leaves the own network until you have confirmed it. Provider addresses are in the backup too: an address in a private network can belong to another machine after a move; the application cannot know that. Look at them before you use them.
 13. Files that are changed by other programs during a backup can be from two moments. The archive names them.
 
 ## Upgrade

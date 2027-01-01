@@ -8,7 +8,12 @@ A backup is a gzip-compressed tar archive:
 * The search index in the database is a copy of text from these files. The database is added after them, with the passages of exactly the bytes that are
   in the archive and of nothing else.
 * ``manifest.json``, written last: format, versions, SHA-256, size and time of every file, empty directories and links,
-  whether anything changed while the backup ran, and the names (never the values) of credentials that the installation uses.
+  whether anything changed while the backup ran, what the database knows and the archive does not have or has with other content,
+  and the names (never the values) of credentials that the installation uses.
+
+The checksums prove that an archive is what was written. They say nothing about who wrote it, and nothing about whether the files were right when they were
+read: an upload that the disk has damaged is archived as it is. So every upload is compared with the SHA-256 that the database has of it since it was
+uploaded, when a backup is made and whenever one is verified. An archive can be undamaged (``ok``) and still be ``degraded``.
 
 Logs, temporary files, older backups, the configuration file and the environment are not part of a backup.
 Archives contain conversations, documents and password hashes. They are made with mode 0600; encrypt them before they
@@ -40,6 +45,7 @@ import time
 import zlib
 from collections.abc import Callable, Iterator
 from pathlib import Path, PurePosixPath
+from types import SimpleNamespace
 from typing import Any
 
 from .. import __version__
@@ -47,13 +53,13 @@ from ..config import Settings
 from ..core import forget
 from ..core.redaction import is_secret_path
 from ..workspace import safefs
-from . import datadir, restored
+from . import datadir, restored, schema
 from .datadir import DataDirError, InUse
 
 log = logging.getLogger("airag.ops")
 
 FORMAT_VERSION = 1
-FORMAT_MINOR = 1  # additions that an older version may ignore
+FORMAT_MINOR = 2  # additions that an older version may ignore
 MANIFEST = "manifest.json"
 DB_MEMBER = "data/airag.db"
 MAX_MEMBER_BYTES = 50 * 1024**3
@@ -126,15 +132,45 @@ def _counts(db_file: Path) -> dict[str, int]:
         conn.close()
 
 
-def _uploads_in(db_file: Path) -> dict[str, str]:
-    """Stored name -> id of every uploaded file that the database knows."""
+def _uploads_in(db_file: Path) -> dict[str, tuple[str, int, str]]:
+    """Stored name -> id, size and SHA-256 of every uploaded file that the database knows."""
     conn = _readonly(db_file)
     try:
-        return {r[0]: r[1] for r in conn.execute("SELECT storage_name, id FROM files")}
+        return {r[0]: (r[1], r[2], r[3]) for r in conn.execute("SELECT storage_name, id, size, sha256 FROM files")}
     except sqlite3.DatabaseError:
         return {}
     finally:
         conn.close()
+
+
+def _undo_copies(db_file: Path) -> set[str]:
+    """Patches that can be undone as long as the files of before are there."""
+    return _ids(db_file, "SELECT id FROM patches WHERE status = 'applied' AND backup_ref IS NOT NULL AND backup_ref <> ''") or set()
+
+
+def _lacking(db_file: Path, files: dict[str, tuple[int, str]], others: set[str], *, workspaces: bool) -> tuple[dict[str, str], dict[str, str], list[str]]:
+    """What the database promises and the archived files do not keep: (missing, damaged), each as a member or directory of the archive and a sentence. And remarks:
+    a patch that cannot be undone any more has lost no work, so a backup without its copies is not called incomplete.
+
+    ``files``: size and SHA-256 of every archived file. ``others``: archived directories and links."""
+    missing, damaged = {}, {}
+    for name, (i, size, digest) in _uploads_in(db_file).items():
+        found = files.get(f"data/uploads/{name}")
+        if found is None:
+            missing[f"data/uploads/{name}"] = f"uploaded file is missing on the disk: {i}"
+        elif found[0] != size or (re.fullmatch(r"[0-9a-f]{64}", str(digest)) and found[1] != digest):
+            damaged[f"data/uploads/{name}"] = f"uploaded file differs from its record: {i} ({found[0]} bytes, {size} were uploaded)" if found[0] != size \
+                else f"uploaded file differs from its record: {i} (the same length, other content)"
+    there = {tuple(a.split("/")[1:3]) for a in (*files, *others)}
+    remarks = [f"patch {p} cannot be undone any more: the files of before it are missing on the disk" for p in sorted(_undo_copies(db_file)) if ("patch-backups", p) not in there]
+    if workspaces:
+        missing |= {f"data/workspaces/{p}": f"the workspace of project {p} is missing on the disk" for p in sorted(_projects(db_file)) if ("workspaces", p) not in there}
+    return missing, damaged, remarks
+
+
+def _without_files(db_file: Path, files: dict[str, tuple[int, str]]) -> set[str]:
+    there = {a.split("/")[2] for a in files if a.startswith("data/workspaces/")}
+    return {f"data/workspaces/{p}" for p in _projects(db_file) - there}
 
 
 def newest_schema() -> int:
@@ -196,7 +232,7 @@ class _HashingReader:
         self.h = hashlib.sha256()
 
     def read(self, n: int = -1) -> bytes:
-        data = self.fh.read(n)
+        data: bytes = self.fh.read(n)
         self.h.update(data)
         return data
 
@@ -292,6 +328,22 @@ def fingerprint(settings: Settings) -> str:
     return h.hexdigest()
 
 
+def what_is_lacking(settings: Settings) -> list[str]:
+    """What a backup of the present data would lack or hold damaged, in words. Reads every upload; the application may be running."""
+    files: dict[str, tuple[int, str]] = {}
+    for name in _uploads_in(settings.db_path):
+        p = settings.uploads_dir / name
+        try:
+            if p.is_file() and not p.is_symlink():
+                files[f"data/uploads/{name}"] = p.stat().st_size, _sha256(p)
+        except OSError as exc:
+            raise BackupError(f"cannot read data/uploads/{name}: {exc.strerror or exc}") from exc
+    dirs = {f"data/{d.name}/{p.name}" for d in (settings.workspaces_dir, settings.patch_backups_dir) if d.is_dir() for p in d.iterdir() if p.is_dir() and not p.is_symlink()}
+    missing, damaged, _ = _lacking(settings.db_path, files, dirs, workspaces=True)
+    missing = {k: v for k, v in missing.items() if k.split("/")[1] != "uploads" or k.split("/")[2] in _uploads_in(settings.db_path)}  # deleted meanwhile
+    return [*missing.values(), *damaged.values()]
+
+
 def _add_file(tar: tarfile.TarFile, src: Path, arc: str) -> dict[str, Any] | None:
     """Archive one regular file; the manifest entry describes the bytes actually archived.
 
@@ -313,8 +365,15 @@ def _add_file(tar: tarfile.TarFile, src: Path, arc: str) -> dict[str, Any] | Non
         ti.mtime = int(st.st_mtime)
         ti.mode = 0o700 if st.st_mode & stat.S_IXUSR else 0o600  # owner-only; executable bit preserved
         reader = _HashingReader(fh)
+
+        def read(n: int = -1) -> bytes:
+            try:
+                return reader.read(n)
+            except OSError as exc:  # a bad sector, for example. Whoever reads the message has to know which file it is
+                raise BackupError(f"cannot read {arc}: {exc.strerror or exc}. The disk may be failing; nothing was written in its place") from exc
+
         try:
-            tar.addfile(ti, reader)  # type: ignore[arg-type]
+            tar.addfile(ti, SimpleNamespace(read=read))  # type: ignore[arg-type]
         except OSError as exc:
             if exc.errno is not None:
                 raise
@@ -430,10 +489,6 @@ def _write_archive(settings: Settings, partial: Path, stamp: str, *, include_wor
                 else:
                     problems.append(f"link not kept, because it leads out of the workspace: {a}")
             problems += [f"not a regular file, not kept: {a}" for a in t.special]
-        lost: list[str] = []  # the database knows it, and the disk does not have it
-        if include_workspaces:
-            lost += [f"the workspace of project {p} is missing on the disk" for p in sorted(_projects(db_copy))
-                     if not (settings.workspaces_dir / p).is_dir()]
 
         fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         try:
@@ -451,13 +506,12 @@ def _write_archive(settings: Settings, partial: Path, stamp: str, *, include_wor
                     have = {f["path"] for f in files}
                     changed = [c for n, t in before.items()
                                for c in t.changes(_Tree(trees[n], f"data/{n}").without(left_out.get(n, set())))]
-                    missing = [n for n in known if f"data/uploads/{n}" not in have]
-                    if missing and set(missing) - set(_uploads_in(settings.db_path)):
+                    lost, damaged, remarks = _lacking(db_copy, {f["path"]: (f["size"], f["sha256"]) for f in files}, {*dirs, *(x["path"] for x in links)}, workspaces=include_workspaces)
+                    if {a.split("/")[2] for a in lost if a.startswith("data/uploads/")} - set(_uploads_in(settings.db_path)):
                         changed.append("data/uploads")  # deleted by a user while the backup ran
                     if changed and not last_try:
                         raise _Changed(f"{changed[0]} changed while it was being backed up")
-                    lost += [f"uploaded file is missing on the disk: {known[n]}" for n in missing]
-                    problems = lost + problems
+                    problems = [*lost.values(), *damaged.values(), *remarks, *problems]
                     manifest = {
                         "format": FORMAT_VERSION,
                         "minor": FORMAT_MINOR,
@@ -472,6 +526,8 @@ def _write_archive(settings: Settings, partial: Path, stamp: str, *, include_wor
                         "problems": problems[:200],
                         "problem_count": len(problems),
                         "missing": len(lost),
+                        "damaged": len(damaged),
+                        "lacking": sorted({*lost, *damaged}),
                         "credentials_removed": list(restored.CREDENTIAL_TABLES),
                         "credentials_used": _credentials_used(settings, db_copy),
                         "credential_like_files": sum(is_secret_path(a.split("/", 3)[-1]) for a in have if a.startswith("data/workspaces/")),
@@ -492,7 +548,7 @@ def _write_archive(settings: Settings, partial: Path, stamp: str, *, include_wor
             raise
     return {"bytes": sink.size, "sha256": sink.h.hexdigest(), "files": len(files),
             "data_bytes": sum(f["size"] for f in files), "point_in_time": not changed, "changed_count": len(changed),
-            "problems": manifest["problems"], "problem_count": len(problems), "missing": len(lost), "includes_workspaces": include_workspaces,
+            "problems": manifest["problems"], "problem_count": len(problems), "missing": len(lost), "damaged": len(damaged), "includes_workspaces": include_workspaces,
             "credential_like_files": manifest["credential_like_files"]}
 
 
@@ -533,7 +589,7 @@ def run_backup(settings: Settings, out: Path | None = None, *, include_workspace
             raise BackupError(f"{out} already exists")
         if any(out.resolve().is_relative_to(d.resolve()) for d in (settings.uploads_dir, settings.workspaces_dir, settings.patch_backups_dir)):
             raise BackupError("a backup cannot be written into the directories that it copies")
-        out.parent.mkdir(parents=True, exist_ok=True)
+        out.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         start = time.monotonic()
         try:
             for attempt in (1, 2, 3):
@@ -546,8 +602,8 @@ def run_backup(settings: Settings, out: Path | None = None, *, include_workspace
                         raise
             info["seconds"] = round(time.monotonic() - start, 2)
             try:
-                if verify:
-                    verify_backup(partial, scratch=settings.tmp_dir)  # an archive that cannot be restored is worse than none
+                checked = verify_backup(partial, scratch=settings.tmp_dir) if verify else None  # an archive that cannot be restored is worse than none
+                if checked is not None:
                     info["verified"], info["verify_seconds"] = True, round(time.monotonic() - start - info["seconds"], 2)
                 os.replace(partial, out)  # only what was checked has the name of a backup
                 datadir.fsync_dir(out.parent)
@@ -566,18 +622,38 @@ def run_backup(settings: Settings, out: Path | None = None, *, include_workspace
         except DataDirError as exc:
             raise BackupError(str(exc)) from exc
         info["created_at"] = time.time()
-        datadir.note_state(data, last_backup={k: v for k, v in info.items() if k != "problems"})
-        if verify and out.parent == settings.backups_dir.absolute():
-            note_check(settings, out.name, True)
+        datadir.note_state(data, last_backup={k: v for k, v in info.items() if k != "problems"} | {"file": identity(out.stat())})
+        if checked is not None and out.parent == settings.backups_dir.absolute():
+            note_check(settings, out.name, True, info=checked, renamed=True)
     return info
 
 
-def note_check(settings: Settings, name: str, ok: bool, error: str = "") -> None:
-    """The result of the last check of every backup that is still there."""
+def identity(st: os.stat_result) -> list[int]:
+    """Which file it is, and as it is. Whoever changes a file can set its size and time of modification back, but not the time of the change of its inode; and another file
+    has another number. That nothing of this has changed is no proof that the disk still gives back what was written."""
+    return [st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino]
+
+
+_NOTED = ("state", "missing", "damaged", "created_at_utc", "includes_workspaces", "app_version", "restorable_here")
+
+
+def note_check(settings: Settings, name: str, ok: bool, error: str = "", info: dict[str, Any] | None = None, *, renamed: bool = False) -> None:
+    """The result of the last check of every backup that is still there, and of which file it was: a result does not hold for another one, nor after a change.
+
+    ``info``: what ``verify_backup`` has found, with the file as it was when that began. ``renamed``: by the caller since, which also counts as a change."""
     known = datadir.read_state(settings.data_dir).get("checks")
-    there = {b["name"] for b in list_backups(settings.backups_dir)}
-    kept = {k: v for k, v in known.items() if k in there} if isinstance(known, dict) else {}
-    datadir.note_state(settings.data_dir, checks=kept | {name: {"at": time.time(), "ok": ok} | ({"error": error[:300]} if error else {})})
+    kept = {k: v for k, v in known.items() if (settings.backups_dir / k).is_file()} if isinstance(known, dict) else {}
+    was = kept.get(name) if isinstance(kept.get(name), dict) else {}
+    new: dict[str, Any] = {"at": time.time(), "ok": ok} | ({"error": error[:300]} if error else {}) | {k: info[k] for k in _NOTED if info and k in info}
+    with contextlib.suppress(OSError):
+        new["file"] = identity((settings.backups_dir / name).stat())
+        if info and (seen := info.get("file")) and not (renamed and [*seen[:2], seen[3]] == [*new["file"][:2], new["file"][3]]):
+            new["file"] = seen
+        if was.get("tried") and was.get("file") == new["file"]:
+            new["tried"] = was["tried"]
+    if info and info.get("trial_restore"):
+        new["tried"] = time.time()
+    datadir.note_state(settings.data_dir, checks=kept | {name: new})
 
 
 def note_failed_check(settings: Settings, name: str, exc: BackupError) -> None:
@@ -593,6 +669,7 @@ def import_backup(settings: Settings, source: Any, name: str) -> dict[str, Any]:
         raise BackupError("the name of an archive has to end in .tar.gz and may hold only letters, digits, dots, - and _; rename the file")
     where = settings.backups_dir
     where.mkdir(parents=True, exist_ok=True, mode=0o700)
+    settings.tmp_dir.mkdir(exist_ok=True, mode=0o700)
     with datadir.operation(settings.data_dir, "import of a backup"):
         partial = where / f"{name}.partial"
         partial.unlink(missing_ok=True)  # of an import that was killed: the lock is ours
@@ -609,6 +686,7 @@ def import_backup(settings: Settings, source: Any, name: str) -> dict[str, Any]:
                 p = where / final
                 if p.is_file() and not p.is_symlink() and p.stat().st_size == sink.size and _sha256(p) == digest:
                     partial.unlink()
+                    note_check(settings, final, True, info={k: v for k, v in info.items() if k != "file"})  # it was read just now, and is the same
                     return info | {"name": final, "sha256": digest, "was_there": True}
                 n += 1
                 final = f"{stem}-{n}.tar.gz"
@@ -619,7 +697,7 @@ def import_backup(settings: Settings, source: Any, name: str) -> dict[str, Any]:
         finally:
             with contextlib.suppress(OSError):
                 partial.unlink(missing_ok=True)
-        note_check(settings, final, True)
+        note_check(settings, final, True, info=info, renamed=True)
     return info | {"name": final, "sha256": digest, "was_there": False}
 
 
@@ -770,18 +848,22 @@ def _read_archive(archive: Path, unpack: _Unpacker | _Nowhere, everything: bool)
     return manifest, sum(n for n, _ in seen.values())
 
 
-def verify_backup(archive: Path, *, scratch: Path | None = None, _extract_to: Path | None = None) -> dict[str, Any]:
+def verify_backup(archive: Path, *, scratch: Path | None = None, _extract_to: Path | None = None, _with_manifest: bool = False) -> dict[str, Any]:
     """Check structure, member safety and checksums, then test the database copy.
 
     ``scratch``: where the database copy may be unpacked for testing; otherwise beside the archive. (Not in the system's
-    temporary directory if it can be avoided: in a container that is a small RAM disk.) Raises ``BackupError`` on any problem.
+    temporary directory if it can be avoided: in a container that is a small RAM disk.) Raises ``BackupError`` if the archive is damaged.
+
+    What is ``ok`` can still be ``degraded``: the archive is what was written, and the database in it knows files that it lacks or that are not
+    what was uploaded. ``properties`` says one by one what was found. That it can be restored is only proved by ``trial_restore``.
     """
     archive = Path(archive)
     if not archive.is_file():
         raise BackupError(f"{archive} is not a file")
-    places = [p for p in (_extract_to, archive.parent, scratch) if p is not None and p.is_dir() and os.access(p, os.W_OK)]
-    with _said_plainly(), tempfile.TemporaryDirectory(prefix=".airag-verify-", dir=places[0] if places else None) as tmp:
-        base = _extract_to or Path(tmp)
+    file = identity(archive.stat())
+    places = [p for p in (_extract_to, scratch, archive.parent) if p is not None and p.is_dir() and os.access(p, os.W_OK)]
+    with _said_plainly(), datadir.scratch(places[0] if places else None) as tmp:
+        base = _extract_to or tmp
         manifest, total = _read_archive(archive, _Unpacker(base), everything=_extract_to is not None)
         db_file = base / DB_MEMBER
         integrity = _integrity(db_file)
@@ -790,27 +872,70 @@ def verify_backup(archive: Path, *, scratch: Path | None = None, _extract_to: Pa
         versions = _schema_versions(db_file)
         if not versions:
             raise BackupError("database in archive has no schema migrations table")
-        have = {f["path"] for f in manifest["files"]}
-        lost = [i for n, i in _uploads_in(db_file).items() if f"data/uploads/{n}" not in have]
-    newest = newest_schema()
+        have = {f["path"]: (f["size"], f["sha256"]) for f in manifest["files"]}
+        whole = manifest.get("includes_workspaces") is not False and "dirs" in manifest  # older ones do not say which workspaces were empty
+        lost, damaged, remarks = _lacking(db_file, have, {*manifest.get("dirs", []), *(x["path"] for x in manifest.get("links", []))}, workspaces=whole)
+        unclear = sorted(a for a in _without_files(db_file, have) if "dirs" not in manifest and manifest.get("includes_workspaces") is not False)
+        why_not, version = schema.why_not(db_file)
+    known = manifest.get("missing")
+    missing = max(len(lost), known if isinstance(known, int) else 0)  # the manifest may know more than can be seen, and is not believed if it knows less
+    said = [str(p) for p in manifest.get("problems") or []]
+    own = [p for a, p in (lost | damaged).items() if not any(a.split("/")[2].removesuffix(".bin") in x for x in said)] + [r for r in remarks if r not in said]
     consistency = manifest.get("consistency") if isinstance(manifest.get("consistency"), dict) else {}
     return {
         "ok": True,
         "app_version": manifest.get("app_version"),
         "created_at_utc": manifest.get("created_at_utc"),
         "schema_versions": versions,
-        "restorable_here": max(int(v) for v in versions) <= newest,
+        "restorable_here": not why_not,
+        "why_not": why_not,
+        "schema": version["schema"],
+        "state": "degraded" if missing or damaged else "healthy",
+        "properties": {"readable": True, "matches_manifest": True, "database": True, "records_match_files": not damaged, "complete": not missing, "restorable_here": not why_not},
         "files": len(have),
         "bytes": total,
         "includes_workspaces": manifest.get("includes_workspaces"),
-        "missing": manifest["missing"] if isinstance(manifest.get("missing"), int) else len(lost),
+        "missing": missing,
+        "damaged": len(damaged),
+        "lacking": sorted({*lost, *damaged}),
+        "unclear": unclear,  # workspaces without files, in an archive that does not say whether they were empty
+        "file": file,
         "point_in_time": consistency.get("point_in_time"),  # None: made by a version that did not record it
-        "problems": [*(manifest.get("problems") or []), *([] if manifest.get("minor") else
-                                                          [f"uploaded file is missing in the backup: {i}" for i in lost])],
+        "problems": [*own, *said],
         "credentials_used": manifest.get("credentials_used", []),
         "settings": manifest.get("settings", {}),
         "counts": manifest.get("counts", {}),
-    } | ({"_manifest": manifest} if _extract_to is not None else {})
+    } | ({"_manifest": manifest} if _extract_to is not None or _with_manifest else {})
+
+
+def trial_restore(settings: Settings, archive: Path) -> dict[str, Any]:
+    """Restore into a directory of its own, bring that to this version, look at it, and throw it away: the only proof that an installation comes out."""
+    from .upgrade import _migrated
+
+    settings.tmp_dir.mkdir(mode=0o700, exist_ok=True)
+    start = time.monotonic()
+    with _said_plainly(), datadir.scratch(settings.tmp_dir) as tmp:
+        target = tmp / "data"
+        info = restore_backup(archive, target)
+        db_file = target / "airag.db"
+        before = int(info["schema"])
+        if schema.state_of(db_file)["state"] == "pending":
+            _migrated(db_file)
+        if (found := _integrity(db_file)) != "ok":
+            raise BackupError(f"the restored database failed its check: {found}")
+        conn = sqlite3.connect(db_file)
+        try:
+            conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES ('integrity-check')")
+        finally:
+            conn.close()
+        wrong = []
+        for name, (i, size, digest) in _uploads_in(db_file).items():
+            p = target / "uploads" / name
+            if not p.is_file() or p.stat().st_size != size or _sha256(p) != digest:
+                wrong.append(i)
+        out = {"usable": True, "schema": schema.state_of(db_file)["schema"], "schema_in_backup": before, "projects": len(_projects(db_file)),
+               "uploads": len(_uploads_in(db_file)), "uploads_not_as_recorded": len(wrong)}
+    return out | {"seconds": round(time.monotonic() - start, 2)}
 
 
 # -- restoring -------------------------------------------------------------------------------------------------------
@@ -872,7 +997,8 @@ def _check_target(target: Path, names: tuple[str, ...] = datadir.REPLACED) -> No
 def restore_backup(archive: Path, target_dir: Path, *, force: bool = False, dry_run: bool = False) -> dict[str, Any]:
     """Restore into ``target_dir``, the data directory of a *stopped* installation.
 
-    With ``force``, data that is there is moved to ``target_dir/pre-restore-<time>/``, never deleted.
+    With ``force``, data that is there is moved to ``target_dir/pre-restore-<time>/``, never deleted. What was decided and used since the backup holds on, and
+    where that is not known nothing leaves the own network until it is reconciled: see ``restored.carry_over``.
     """
     archive, target = Path(archive), Path(target_dir)
     if not archive.is_file():
@@ -888,7 +1014,7 @@ def restore_backup(archive: Path, target_dir: Path, *, force: bool = False, dry_
         raise BackupError(f"{target} is not empty and holds files that are not from this application ({', '.join(others[:3])}). If it is"
                           " the right directory, use --force; those files stay as they are")
     if dry_run:
-        info = verify_backup(archive)
+        info = verify_backup(archive, scratch=target / "tmp" if (target / "tmp").is_dir() else None)
         _check_version(info)
         if there:
             _check_target(target, _replaced(info))
@@ -916,11 +1042,14 @@ def restore_backup(archive: Path, target_dir: Path, *, force: bool = False, dry_
             if info["includes_workspaces"] is not False:  # an older version may have left passages in it that its files do not have
                 forget.clean_copy(staging / DB_MEMBER, _content(staging / "data" / "workspaces", manifest["files"]))
             info["seconds_to_unpack"] = round(time.monotonic() - start, 2)
-            info["revived"] = restored.revived(target / "airag.db", staging / DB_MEMBER) if occupied else []
-            info["carried_over"] = restored.carry_over(target / "airag.db", staging / DB_MEMBER) if occupied else []
+            present, aside = target / "airag.db", datadir.new_aside(target)
+            info["carried_over"] = restored.carry_over(present if occupied else None, staging / DB_MEMBER, aside=aside.name if occupied else "")
+            info["revived"], info["earlier_passwords"] = restored.revived(present if occupied else None, staging / DB_MEMBER)
+            info["held"] = restored.held(staging / DB_MEMBER)
+            info["no_way_back"] = schema.why_not(present)[0] if occupied else ""
             incoming = [n for n in replaced if (staging / "data" / n).exists()]
             os.sync()  # the new files must be on the disk before the old ones are moved away
-            datadir.write_journal(target, source=f"{staging.name}/data", aside=datadir.new_aside(target), incoming=incoming, replaced=replaced,
+            datadir.write_journal(target, source=f"{staging.name}/data", aside=aside, incoming=incoming, replaced=replaced,
                                   archive=archive.name)
             done = datadir.put_in_place(target)
             assert done is not None
@@ -945,9 +1074,13 @@ def restore_backup(archive: Path, target_dir: Path, *, force: bool = False, dry_
 
 
 def _check_version(info: dict[str, Any]) -> None:
-    if not info["restorable_here"]:
+    if info["restorable_here"]:
+        return
+    newest = max(int(v) for v in info["schema_versions"])
+    if newest > newest_schema():
         raise BackupError(f"this backup was made by a newer version ({info['app_version']}, database schema"
-                          f" {info['schema_versions'][-1]}); install that version or a newer one to restore it")
+                          f" {newest}); install that version or a newer one to restore it")
+    raise BackupError(f"this backup cannot be used by this version: {info['why_not']}. Nothing was changed")
 
 
 def _replaced(info: dict[str, Any]) -> tuple[str, ...]:
@@ -955,8 +1088,11 @@ def _replaced(info: dict[str, Any]) -> tuple[str, ...]:
     return tuple(n for n in datadir.REPLACED if n != "workspaces" or info["includes_workspaces"] is not False)
 
 
-def undo_restore(data: Path, name: str = "", *, dry_run: bool = False) -> dict[str, Any]:
-    """Exchange the data of a stopped installation with what a restore has moved aside. What is there now is moved aside in turn."""
+def undo_restore(data: Path, name: str = "", *, dry_run: bool = False, force: bool = False) -> dict[str, Any]:
+    """Exchange the data of a stopped installation with what a restore has moved aside. What is there now is moved aside in turn.
+
+    Refused, before anything is touched, if this version cannot use what would come back. ``force``: also if its database is damaged but can be read.
+    Like a backup, the earlier data learns what was decided and used since, and nobody stays signed in."""
     if not dry_run:
         datadir.finish_interrupted_restore(data)
     there = sorted((p for p in data.glob(datadir.ASIDE + "*") if p.is_dir() and not p.is_symlink()), key=lambda p: p.stat().st_mtime)
@@ -964,20 +1100,39 @@ def undo_restore(data: Path, name: str = "", *, dry_run: bool = False) -> dict[s
     if before is None or not (before / "airag.db").is_file():
         raise BackupError(f"there is no data from before a restore in {data}" + (f" with the name {name}" if name else "")
                           + (f"; there are: {', '.join(p.name for p in there)}" if there and name else ""))
+    coming = before / "airag.db"
+    why, version = schema.why_not(coming)
+    if why:
+        raise BackupError(f"{before.name} cannot be brought back: {why}. Nothing was changed; the files stay in {before}")
+    found = _integrity(coming)
+    if found != "ok" and not force:
+        raise BackupError(f"the database in {before.name} is damaged ({found[:200]}). Nothing was changed. To bring it back all the same: --force")
     try:
         journal = json.loads((before / datadir.JOURNAL).read_text(encoding="utf-8"))
         moved = set(map(str, journal["replaced"]))
     except (OSError, ValueError, KeyError, TypeError):
         journal, moved = {}, set(datadir.REPLACED) - ({"workspaces"} if not (before / "workspaces").exists() else set())
     replaced = tuple(n for n in datadir.REPLACED if n in moved)
-    out = {"bring_back": before.name, "was_replaced_by": journal.get("archive", ""), "at": journal.get("started_at")}
+    out = {"bring_back": before.name, "was_replaced_by": journal.get("archive", ""), "at": journal.get("started_at"),
+           "schema": version["schema"], "state": version["state"], "database": found}
     if dry_run:
         return out | {"dry_run": True, "in_use": datadir.server_runs(data)}
     with datadir.operation(data, "undoing a restore"), datadir.exclusive(data, "undoing a restore"):
         if datadir.database_in_use(data / "airag.db"):
             raise InUse(f"another process has {data / 'airag.db'} open; stop the application first")
         _check_target(data, replaced)
-        datadir.write_journal(data, source=before.name, aside=datadir.new_aside(data), replaced=replaced, archive="",
+        present, aside = data / "airag.db", datadir.new_aside(data)
+        try:
+            if datadir.database_in_use(coming):  # this also brings a write-ahead log home that came along
+                raise InUse(f"another process has {coming} open")
+            restored.prepare(coming, archive=before.name, created="", undone=True)
+            out["carried_over"] = restored.carry_over(present, coming, aside=aside.name, back_from=before.name)
+            out["revived"], out["earlier_passwords"] = restored.revived(present, coming)
+            out["held"] = restored.held(coming)
+        except (OSError, sqlite3.Error) as exc:
+            raise BackupError(f"{before.name} could not be prepared ({exc}), and without that it would forget what was decided and spent since. The present"
+                              " data was not changed") from exc
+        datadir.write_journal(data, source=before.name, aside=aside, replaced=replaced, archive="",
                               incoming=[n for n in replaced if os.path.lexists(before / n)])
         try:
             done = datadir.put_in_place(data)
@@ -990,63 +1145,202 @@ def undo_restore(data: Path, name: str = "", *, dry_run: bool = False) -> dict[s
 
 
 # -- keeping order ---------------------------------------------------------------------------------------------------
+def _begins_like_one(p: Path) -> bool:
+    """Whether a file with another name holds what this application archives. Only its beginning is read."""
+    try:
+        with gzip.open(p, "rb") as gz, tarfile.open(fileobj=gz, mode="r|", tarinfo=_Member) as tar:
+            first = tar.next()
+            return first is not None and bool(_safe_member_name(first.name))
+    except (OSError, EOFError, zlib.error, tarfile.TarError, BackupError):
+        return False
+
+
+def _condition(check: dict[str, Any]) -> str:
+    """What a check has found: good | incomplete | damaged. ``incomplete``: the archive is undamaged, and lacks something or holds a damaged upload."""
+    return "damaged" if not check.get("ok") else "incomplete" if check.get("state") == "degraded" else "good"
+
+
 def list_backups(directory: Path) -> list[dict[str, Any]]:
-    """Newest first; only files with the names that this application gives."""
+    """Newest first. Also those that came from elsewhere or were renamed: ``kind`` is then ``imported``, and ``created_known`` says whether a check has read when
+    they were made; before that only the time of the file is known.
+
+    ``condition`` is what the last check of this file found when it was made, or ``not checked``. It is history, not a guarantee: no archive is opened here, and whatever relies
+    on a backup reads it again. If the file is not the one that was checked, or an older version has not written down which one that was, the result is
+    only in ``earlier_check``; ``changed_since_check`` says that it is known to be another one, or to have been changed."""
     found = []
+    checks = datadir.read_state(directory.parent).get("checks")
+    checks = checks if isinstance(checks, dict) else {}
     if directory.is_dir():
         for p in directory.iterdir():
-            if (m := _ARCHIVE.fullmatch(p.name)) and p.is_file() and not p.is_symlink():
-                st = p.stat()
-                found.append({"name": p.name, "created_at_utc": m[2], "bytes": st.st_size, "mtime": st.st_mtime, "kind": _KIND[m[1]],
-                              "created_at": calendar.timegm(time.strptime(m[2], "%Y%m%dT%H%M%SZ"))})  # a copy has a new file time
+            m = _ARCHIVE.fullmatch(p.name)
+            if p.is_symlink() or not p.is_file() or not (m or (_IMPORTABLE.fullmatch(p.name) and _begins_like_one(p))):
+                continue
+            st, check = p.stat(), checks.get(p.name)
+            check = check if isinstance(check, dict) else None
+            file = check.get("file") if check else None
+            holds = check is not None and file == identity(st)
+            changed = isinstance(file, list) and file != identity(st)[:len(file)]  # an older version has noted size and time only
+            noted = str(check.get("created_at_utc")) if check and holds else ""
+            stamp = m[2] if m else noted if re.fullmatch(r"\d{8}T\d{6}Z", noted) else ""  # a copy has a new file time
+            created = calendar.timegm(time.strptime(stamp, "%Y%m%dT%H%M%SZ")) if stamp else st.st_mtime
+            found.append({"name": p.name, "created_at_utc": stamp or time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(st.st_mtime)), "created_known": bool(stamp),
+                          "bytes": st.st_size, "mtime": st.st_mtime, "kind": _KIND[m[1]] if m else "imported", "created_at": created,
+                          "condition": _condition(check) if check and holds else "not checked", "check": check if holds else None, "changed_since_check": changed,
+                          "earlier_check": {"at": check.get("at"), "condition": _condition(check)} if check and not holds else None})
     return sorted(found, key=lambda b: (b["created_at_utc"], b["mtime"], b["name"]), reverse=True)
 
 
-def _lacks_files(settings: Settings, name: str) -> bool:
-    """Whether an archive, which has to be undamaged, was made without files that the database knows."""
+def not_recognised(directory: Path) -> list[str]:
+    """Archives beside the backups that are none, or cannot be read from their first byte on. They are never counted and never deleted."""
+    known = {b["name"] for b in list_backups(directory)}
+    return sorted(p.name for p in directory.iterdir() if p.name.endswith((".tar.gz", ".tgz")) and p.name not in known) if directory.is_dir() else []
+
+
+_UNNAMED = "a file that the archive does not name"
+_PROJECTS = "data/workspaces"  # the files of all projects
+
+
+@dataclasses.dataclass
+class _Seen:
+    """What one archive that is undamaged would bring back: members of ``uploads``, and directories."""
+
+    usable: bool            # with this version
+    lacks: set[str] | None  # missing or damaged. ``None``: it cannot be found out
+    holds: set[str]         # as it should be
+
+
+def _look(settings: Settings, name: str, *, projects: bool) -> _Seen:
+    """Read a backup from beginning to end; what an earlier check has found is not asked. ``projects``: without the files of projects it lacks something."""
     archive = settings.backups_dir / name
     try:
-        with _said_plainly():
-            manifest, _ = _read_archive(archive, _Nowhere(), everything=False)
-        missing = manifest.get("missing")
-        if not isinstance(missing, int):  # made before 0.1.0rc7: only the database in it can tell
-            missing = verify_backup(archive, scratch=settings.tmp_dir)["missing"]
+        try:
+            info = verify_backup(archive, scratch=settings.tmp_dir, _with_manifest=True)
+            manifest, usable = info.pop("_manifest"), bool(info["restorable_here"])
+            lacks: set[str] | None = {*info["lacking"], *info["unclear"]} | ({_UNNAMED} if info["missing"] + info["damaged"] > len(info["lacking"]) else set())
+            note_check(settings, name, True, info=info)
+        except NotEnoughSpace:  # a full disk is the reason to come here. What was found when the archive was made is in it, and its checksums say that it still is that archive
+            with _said_plainly():
+                manifest, _ = _read_archive(archive, _Nowhere(), everything=False)
+            versions, lacking, number = manifest.get("schema_versions"), manifest.get("lacking"), manifest.get("missing")
+            usable = isinstance(versions, list) and all(str(v).isdigit() and int(v) <= newest_schema() for v in versions)
+            # Made before RC10D.2B: only the database in it can tell.
+            lacks = {str(x) for x in lacking} | ({_UNNAMED} if number > len(lacking) else set()) if isinstance(lacking, list) and isinstance(number, int) else None
     except BackupError as exc:
         note_failed_check(settings, name, exc)
         raise
-    return bool(missing)
+    there = {"/".join(a.split("/")[:3]) for a in (*(f["path"] for f in manifest["files"]), *manifest.get("dirs", []))}
+    if manifest.get("includes_workspaces") is not False:
+        there.add(_PROJECTS)
+    elif projects and lacks is not None:
+        lacks.add(_PROJECTS)
+    return _Seen(usable, lacks, set() if lacks is None else there - lacks if lacks else there | {_UNNAMED})
 
 
-def prune_backups(settings: Settings, keep: int, *, before_upgrade: bool = False, dry_run: bool = False) -> dict[str, Any]:
-    """Delete all but the newest ``keep`` backups, and as many of those without workspaces.
+@dataclasses.dataclass
+class _Kept:
+    names: set[str]
+    damaged: list[str] = dataclasses.field(default_factory=list)
+    for_files: list[str] = dataclasses.field(default_factory=list)  # older than asked for, and the newest to hold what the newest one lacks
+    complete: str = ""  # older than asked for, and the newest that brings back everything
 
-    Backups made before an upgrade are only deleted when they are asked for: with ``before_upgrade``, and then nothing else.
-    If the newest one lacks files that the database knows, the newest one that has everything is kept as well: it may be the
-    only copy of what was lost since. The checks need no space, because a full disk is the reason to come here.
+
+def _to_keep(settings: Settings, group: list[dict[str, Any]], keep: int) -> _Kept:
+    """The newest ``keep`` undamaged ones. Then the newest that is complete and can be used by this version: two that lack different files do not replace it, because
+    neither brings back an installation. And for every file that the newest one lacks, the newest that has it. What cannot be found out is not guessed."""
+    if len(group) <= keep:
+        return _Kept({b["name"] for b in group})
+    out = _Kept(set())
+    wanted: set[str] = set()
+    complete = usable = ""
+    number, unclear = 0, False
+    for b in group:
+        if number >= keep and complete and not wanted:
+            break
+        name = b["name"]
+        try:
+            seen = _look(settings, name, projects=b["kind"] != "without-workspaces")
+        except NotEnoughSpace:
+            raise
+        except BackupError as exc:
+            if not number:
+                raise BackupError(f"the newest backup, {name}, is damaged ({exc}). Nothing was deleted, because an older one may be"
+                                  " the only good one. Make a new backup, or delete the damaged file, then try again") from exc
+            out.damaged.append(name)
+            continue
+        if seen.lacks is None and (number == 0 or number >= keep):
+            raise _cannot_tell(name)
+        if number == 0:
+            wanted = set(seen.lacks or ())
+        unclear = unclear or seen.lacks is None
+        usable = usable or (name if seen.usable else "")
+        found, whole = wanted & seen.holds, not complete and seen.usable and seen.lacks == set()
+        if whole:
+            complete = name
+        if number < keep:
+            out.names.add(name)
+            number += 1
+        elif found or whole:
+            out.names.add(name)
+            if found:
+                out.for_files.append(name)
+            if whole:
+                out.complete = name
+        wanted -= found
+        if _PROJECTS in found:  # from here on that one stands for the files of projects, so what it lacks is looked for as well
+            wanted |= {x for x in seen.lacks or () if x.startswith(_PROJECTS + "/")}
+    if not complete:
+        if unclear:
+            raise _cannot_tell("one of them")
+        out.names |= {usable} - {""}  # none is complete: then at least one that can be used
+    return out
+
+
+def _cannot_tell(name: str) -> NotEnoughSpace:
+    return NotEnoughSpace(f"{name} was made by an older version and has to be unpacked to find out whether it is complete, but there is not enough free space."
+                          " Nothing was deleted, because it may be the only complete one. Move an old backup to another disk yourself, then try again")
+
+
+def prune_backups(settings: Settings, keep: int, *, before_upgrade: bool = False, imported: bool = False, dry_run: bool = False) -> dict[str, Any]:
+    """Delete all but the newest ``keep`` undamaged backups, and as many of those without workspaces.
+
+    Backups made before an upgrade, and those that came from elsewhere or have another name, are only deleted when they are asked for, and then nothing else.
+    Of each kind, the newest one that is complete stays in any case, and the newest ones that have what the newest lacks: see ``_to_keep``. A damaged archive does
+    not count as one that is kept, and is named instead of deleted: a person decides. Every archive that is relied on is read now. On a full disk, which is
+    the reason to come here, that needs no space for archives of this version; where an older one cannot tell whether it is complete, nothing is deleted.
     """
     if keep < 1:
         raise BackupError("at least one backup has to be kept")
     with datadir.operation(settings.data_dir, "prune backups"):
-        kinds = ("before-upgrade", "") if before_upgrade else ("backup", "without-workspaces")
-        full, slim = ([b for b in list_backups(settings.backups_dir) if b["kind"] == k] for k in kinds)
-        old, complete = full[keep:], None
-        if old:
-            try:
-                lacking = _lacks_files(settings, full[0]["name"])
-            except NotEnoughSpace as exc:
-                raise NotEnoughSpace(f"{full[0]['name']} was made by an older version and has to be unpacked for its check, but there is not"
-                                     " enough free space. Nothing was deleted. Move or delete an old backup yourself, then try again") from exc
-            except BackupError as exc:
-                raise BackupError(f"the newest backup, {full[0]['name']}, is damaged ({exc}). Nothing was deleted, because an older one may be"
-                                  " the only good one. Make a new backup, or delete the damaged file, then try again") from exc
-            for b in full[1:] if lacking else ():
-                with contextlib.suppress(BackupError):
-                    if not _lacks_files(settings, b["name"]):
-                        complete = b
-                        break
-        old = [b for b in old if b is not complete] + slim[keep:]
+        every = list_backups(settings.backups_dir)
+        old: list[dict[str, Any]] = []
+        kept: list[_Kept] = []
+        for kind in ("imported",) if imported else ("before-upgrade",) if before_upgrade else ("backup", "without-workspaces"):
+            group = [b for b in every if b["kind"] == kind]
+            kept.append(k := _to_keep(settings, group, keep))
+            old += [b for b in group if b["name"] not in k.names and b["name"] not in k.damaged]
         if not dry_run:
             for b in old:
                 (settings.backups_dir / b["name"]).unlink()
+    files, complete, damaged = [n for k in kept for n in k.for_files], [k.complete for k in kept if k.complete], [n for k in kept for n in k.damaged]
     return {"deleted" if not dry_run else "would_delete": [b["name"] for b in old], "bytes": sum(b["bytes"] for b in old), "kept": keep} | (
-        {"kept_because_newer_ones_lack_files": complete["name"]} if complete and complete in full[keep:] else {})
+        {"kept_because_newer_ones_lack_files": ", ".join(files)} if files else {}) | ({"kept_as_last_complete": complete} if complete else {}) | ({"damaged": damaged} if damaged else {})
+
+
+def recovery_point(settings: Settings, version: int, prefer: str = "") -> tuple[str, list[str]]:
+    """The newest backup from before an upgrade that is undamaged and has this schema, or ``prefer`` if that one is. And why others were passed over."""
+    passed: list[str] = []
+    found = [b["name"] for b in list_backups(settings.backups_dir) if b["kind"] == "before-upgrade"]
+    for name in sorted(found, key=lambda n: n != prefer):
+        try:
+            info = verify_backup(settings.backups_dir / name, scratch=settings.tmp_dir)
+        except NotEnoughSpace:
+            raise
+        except BackupError as exc:
+            note_failed_check(settings, name, exc)
+            passed.append(f"{name} is damaged: {exc}")
+            continue
+        note_check(settings, name, True, info=info)
+        if info["schema"] == version:
+            return name, passed + ([f"{name} is incomplete: {info['missing']} file(s) missing, {info['damaged']} damaged"] if info["state"] != "healthy" else [])
+        passed.append(f"{name} has schema {info['schema']}")
+    raise BackupError(f"there is no usable backup from before an upgrade with database schema {version}" + (f" ({'; '.join(passed)})" if passed else ""))

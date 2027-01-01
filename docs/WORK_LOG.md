@@ -689,3 +689,37 @@ Branch `claude/dazzling-dijkstra-nr200u`, from the exact RC10D.1 commit `8e006b2
 * A first form of the test for a file that changes during a backup passed on the old code, because the file was different already at the last attempt. The change has to happen within the last attempt.
 
 **Next action:** the owner looks at the draft pull request. Nothing was merged, and RC10D.2B was not begun.
+
+## RC10D.2B (2027-01-01) — recovery that loses no protection
+
+Branch `claude/great-allen-mz9tc5` (assigned by the environment), from the exact RC10D.2A commit `6f8cabb`. The review branches were read, not merged. No change of the database schema.
+
+**Objective:** CODEX-05, -08, -09, -10, -27 and CLAUDE-077, -078, -080, -081, and faults in the same paths of backup, restore, upgrade and return. Nothing else.
+
+**Changes, tests, measurements:** [rc10d2b/REMEDIATION_REPORT.md](rc10d2b/REMEDIATION_REPORT.md). **Each finding:** [rc10d2b/FINDINGS.md](rc10d2b/FINDINGS.md). **Limits:** [rc10d2b/KNOWN_LIMITATIONS.md](rc10d2b/KNOWN_LIMITATIONS.md).
+
+**What was learned on the way:**
+
+* A fixture that had been used since RC7 had a wrong checksum for its upload. Nobody noticed, because nobody compared it: the fixture showed the finding before the test did.
+* Carrying over the stricter rule in both directions makes an undo punish: limits that were lower only because the backup was old would have stayed. The restored data has to remember what nobody has decided.
+* A marker file beside an unpacked copy is no proof that somebody works on it: if the process is ended while it cleans up, the marker goes first. A lock on the directory ends with its process.
+* A correction can open the gap that it closes: data that waits for a reconciliation would have been free again after a rollback to a version that does not know the wait. Exchanging archives with the older versions showed it.
+* To look more closely needs room. `prune`, which one runs because the disk is full, could not look any more; the test from RC7 found that.
+* The measuring script reported the same memory for every step; it was that of the program that had started them.
+
+
+### After the independent review of `5eb0230` (the same day)
+
+**Objective:** three findings of the review (the last complete backup could be pruned, a clock one day behind was not noticed, an old result was shown for changed content), and four decisions of the owner. Nothing else. Confirmed with the real commands first; then 72 tests, then the corrections.
+Details: [rc10d2b/FINDINGS.md](rc10d2b/FINDINGS.md#the-review-of-rc10d2b-itself), numbers: [rc10d2b/REMEDIATION_REPORT.md](rc10d2b/REMEDIATION_REPORT.md).
+
+**What was learned on the way:**
+
+* A test can say one thing and do another: it was called "tomorrow" and used the day after, and it passed for that reason. Two helpers with the same name counted in opposite directions. The limit itself has to be in a test, not a day well beyond it.
+* A warning is no protection. The wait after a restore noticed a clock that was two days behind, and after the confirmation the limit was open all the same, because it asked only for the count of today.
+* "Together they have everything" is true for files and not for an installation.
+* A test that damages something has to make sure that it did. One byte in about six thousand of a compressed archive can be another one without any effect, and GitHub found one.
+* A message about the past that reads like one about the present is wrong even if every word was true once.
+* SQLite's `integrity_check` can answer differently through a read-only connection when only a rule (`CHECK`) is broken. Damaged pages and indexes, which are what matters here, it finds both ways. A first test used the former and showed nothing.
+
+**Next action:** the owner looks at the draft pull request. RC10D.2C was not begun.

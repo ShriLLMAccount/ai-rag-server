@@ -15,6 +15,7 @@ import os
 import signal
 import sqlite3
 import sys
+import threading
 import time
 from collections.abc import Iterator
 from dataclasses import replace
@@ -206,18 +207,52 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
             raise datadir.DataDirError(f"there is no installation in {s.data_dir}; nothing to upgrade")
         s.ensure_dirs()  # ``migrate`` has always created a new database
     if getattr(args, "dry_run", False):
-        found = upgrade.rehearse(s)
+        found = upgrade.rehearse(s, accept_incomplete=args.accept_incomplete_backup)
         _show(found)
+        for p in found.get("lacking") or []:
+            print(f"ACCEPTED: the backup before the upgrade will be incomplete: {p}", file=sys.stderr)
         for pid, why in (found.get("providers") or {}).items():
             print(f"NOTE: provider {pid}: {why}", file=sys.stderr)
         return 0
     datadir.finish_interrupted_restore(s.data_dir)
-    st = upgrade.bring_up_to_date(s)
+    st = upgrade.bring_up_to_date(s, accept_incomplete=getattr(args, "accept_incomplete_backup", False))
     print(f"applied: {st['applied'] or 'none'}; schema version {st['schema']}")
     if st.get("backup"):
         print(f"the state before the upgrade is in {st['backup']}")
+    for p in st.get("cannot_be_brought_back") or []:
+        print(f"WARNING: you have accepted that this cannot be brought back from it: {p}", file=sys.stderr)
     for pid, why in _not_as_stored(s).items():
         print(f"NOTE: provider {pid}: {why}", file=sys.stderr)
+    return 0
+
+
+def cmd_reconcile(args: argparse.Namespace) -> int:
+    from .ops import reconcile
+
+    with _ctx(args) as ctx:
+        if args.confirm:
+            done = reconcile.confirm(ctx, spent_today=args.spent_today, spent_month=args.spent_month, requests_today=args.requests_today)
+            for line in done["noted"]:
+                print(f"noted: {line}")
+            print(f"reconciled. In force now: {ctx.connections.to_dict()['label']}" if done["was_held"] else "noted; nothing was waiting for a reconciliation")
+            return 0
+        found = reconcile.report(ctx)
+        if args.json:
+            _show(found)
+            return 0
+        if not found["held"]:
+            print("nothing is waiting for a reconciliation")
+            return 0
+        print("Nothing leaves your own network at present, because")
+        for why in found["held"]["why"]:
+            print(f"  - {why}")
+        print("\nWhat this installation knows (days and months in UTC). Compare it with your accounts there:")
+        for line in found["lines"]:
+            print(f"  {line}")
+        if not found["lines"]:
+            print("  no provider or search service outside your network is set up")
+        print("\nWhat was used in the meantime can be added, for example: --spent-today NAME=1.50 --spent-month NAME=20 --requests-today NAME=40"
+              "\nCorrect what should not be allowed any more under Admin, Providers. When everything is right: airag reconcile --confirm")
     return 0
 
 
@@ -398,6 +433,30 @@ def cmd_try(args: argparse.Namespace) -> int:
     return 0 if v["works"] else 1
 
 
+def _incomplete(info: dict[str, Any]) -> str:
+    return (f"INCOMPLETE: the archive itself is undamaged, but {info['missing']} file(s) or workspace(s) that the database knows are missing in it, and {info['damaged']}"
+            " uploaded file(s) are not what was uploaded. They were missing or damaged on the disk when it was made; an older backup may have them")
+
+
+def _say_what_was_kept(info: dict[str, Any]) -> None:
+    from .core import resources
+    from .ops import checks
+
+    if n := info["earlier_passwords"]:
+        user = "docker compose exec app airag user" if resources.in_container() else "airag user"
+        print(f"  PASSWORDS: {n} account(s) can sign in with the password of the time of the backup. Is there one that was changed since, because somebody else knew it for"
+              f" example? Then, before you let anybody in: {user} set-password NAME, or {user} disable NAME")
+
+    for r in info["revived"]:
+        print(f"  attention: {ascii(r)[1:-1]}")
+    for r in info["carried_over"]:
+        print(f"  kept from the present data: {ascii(r)[1:-1]}")
+    if info["held"]:
+        print("  NOT CONNECTED: nothing leaves your own network until you have said what was used in the meantime: " + checks.command("reconcile", "reconcile"))
+        for why in info["held"]:
+            print(f"    because {ascii(why)[1:-1]}")
+
+
 def cmd_backup(args: argparse.Namespace) -> int:
     from .ops import backup, checks, datadir
 
@@ -415,6 +474,8 @@ def cmd_backup(args: argparse.Namespace) -> int:
         if not info["point_in_time"]:
             print(f"  note: {info['changed_count']} file(s) were changed while the backup ran, so files and database may be some seconds"
                   " apart. For an exact state, make the backup while the application is stopped or idle", file=sys.stderr)
+        if info["missing"] or info["damaged"]:
+            print(f"  {_incomplete(info)}", file=sys.stderr)
         for p in info["problems"][:10]:
             print(f"  note: {ascii(p)[1:-1]}", file=sys.stderr)
         if info["credential_like_files"]:
@@ -426,24 +487,44 @@ def cmd_backup(args: argparse.Namespace) -> int:
             _show(found)
         else:
             for b in found:
-                print(f"{b['name']}\t{b['bytes']} bytes")
+                seen = b["check"] or {}
+                lacks = f" ({seen.get('missing', 0)} missing, {seen.get('damaged', 0)} damaged)" if b["condition"] == "incomplete" else ""
+                made = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(b["created_at"])) + ("" if b["created_known"] else " (time of the file)")
+                day = lambda c: time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(c["at"])) if c.get("at") else "at a time that is not known"  # noqa: E731
+                if b["check"]:
+                    found_then = f"{b['condition']}{lacks} when it was checked, {day(seen)}"
+                elif b["changed_since_check"]:
+                    found_then = f"not checked: the file has changed since its check, {day(b['earlier_check'])}"
+                elif b["earlier_check"]:
+                    found_then = f"not checked by this version: an older version has noted a check, {day(b['earlier_check'])}, but not of which file"
+                else:
+                    found_then = "not checked"
+                print(f"{b['name']}\t{b['bytes']} bytes\t{b['kind']}\tmade {made}\t{found_then}")
             if not found:
                 print(f"no backups in {s.backups_dir}")
+            if others := backup.not_recognised(s.backups_dir):
+                print(f"not recognised as backups, and never counted or deleted: {', '.join(ascii(x)[1:-1] for x in others[:10])}", file=sys.stderr)
     elif args.backup_cmd == "verify":
         scratch = s.tmp_dir if s.tmp_dir.is_dir() else None
-        archive = Path(args.archive)
+        archive = Path(args.archive)  # one that was only carried here is not among the backups
         if not archive.is_file() and archive.name == args.archive and (s.backups_dir / archive).is_file():
             archive = s.backups_dir / archive
         ours = archive.resolve().parent == s.backups_dir.resolve()
         try:
             info = backup.verify_backup(archive, scratch=scratch)
+            if args.trial_restore:
+                info["trial_restore"] = backup.trial_restore(s, archive)
         except backup.BackupError as exc:
             if ours and archive.is_file():
                 backup.note_failed_check(s, archive.name, exc)
             raise
         if ours:
-            backup.note_check(s, archive.name, True)
+            backup.note_check(s, archive.name, True, info=info)
         _show(info)
+        if info["state"] != "healthy":
+            print(_incomplete(info), file=sys.stderr)
+        if info["why_not"]:
+            print(f"this version cannot restore it: {info['why_not']}", file=sys.stderr)
     elif args.backup_cmd == "import":
         info = backup.import_backup(s, sys.stdin.buffer, args.name)
         print(f"{'the same file is there already' if info['was_there'] else 'imported and verified'}: {info['name']}")
@@ -460,14 +541,14 @@ def cmd_backup(args: argparse.Namespace) -> int:
             return 0
         print(f"restored into {target}")
         if info["previous_moved_to"]:
-            print(f"  the data that was there is now in {info['previous_moved_to']};"
-                  f" {checks.command('undo-restore', 'backup undo-restore')} exchanges them again")
+            print(f"  the data that was there is now in {info['previous_moved_to']};" + (
+                f" it cannot be brought back with this version: {info['no_way_back']}" if info["no_way_back"] else
+                f" {checks.command('undo-restore', 'backup undo-restore')} exchanges them again"))
+        if info["state"] != "healthy":
+            print(f"  {_incomplete(info)}")
         if info["includes_workspaces"] is False:
             print("  this backup was made without workspaces: " + ("the present ones were left as they are" if info["kept"] else "the projects have no files"))
-        for r in info["revived"]:
-            print(f"  attention: {ascii(r)[1:-1]}")
-        for r in info["carried_over"]:
-            print(f"  kept from the present data: {ascii(r)[1:-1]}")
+        _say_what_was_kept(info)
         for p in info["problems"][:10]:
             print(f"  note: {ascii(p)[1:-1]}")
         if info["credentials_used"]:
@@ -475,18 +556,27 @@ def cmd_backup(args: argparse.Namespace) -> int:
         if info["settings"].get("changed") or info["settings"].get("set_again"):
             print("  the configuration is not part of a backup. Settings that differed from the defaults: "
                   + checks.command("verify NAME", "backup verify ARCHIVE"))
-        print("  accounts, passwords and the permissions of providers are those of the backup too")
+        print("  accounts and settings are those of the backup too; what was forbidden, limited or used since then stays so")
         print("  everybody has to sign in again, workers need new tokens, and unfinished runs wait until you continue them (in 0.1.0rc7 or newer)")
     elif args.backup_cmd == "undo-restore":
-        info = backup.undo_restore(s.data_dir, args.name or "", dry_run=args.dry_run)
+        info = backup.undo_restore(s.data_dir, args.name or "", dry_run=args.dry_run, force=args.force)
         if args.dry_run:
             _show(info)
             return 0
         print(f"the data of {info['bring_back']} is back in its place")
         if info["previous_moved_to"]:
             print(f"  the data that was there is now in {info['previous_moved_to']}")
+        if info["database"] != "ok":
+            print(f"  attention: its database is damaged: {ascii(info['database'])[1:-1][:300]}")
+        _say_what_was_kept(info)
+        print("  everybody has to sign in again, workers need new tokens, and unfinished runs wait until you continue them")
+    elif args.backup_cmd == "recovery-point":
+        name, passed = backup.recovery_point(s, args.schema, args.prefer or "")
+        for p in passed:
+            print(f"note: {p}", file=sys.stderr)
+        print(name)
     elif args.backup_cmd == "prune":
-        _show(backup.prune_backups(s, args.keep, before_upgrade=args.before_upgrade, dry_run=args.dry_run))
+        _show(backup.prune_backups(s, args.keep, before_upgrade=args.before_upgrade, imported=args.imported, dry_run=args.dry_run))
     return 0
 
 
@@ -616,7 +706,15 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("check-config", help="validate configuration").set_defaults(func=cmd_check_config)
     ug = sub.add_parser("upgrade", help="bring the data of an older version up to date, after a verified backup")
     ug.add_argument("--dry-run", action="store_true", help="try it on a copy and change nothing")
+    ug.add_argument("--accept-incomplete-backup", action="store_true", help="upgrade although files are missing or damaged, so that the backup before it, the only way back, lacks them")
     ug.set_defaults(func=cmd_upgrade)
+    rc = sub.add_parser("reconcile", help="after a restore that could not learn what has happened since the backup: say what was used, and end the offline mode that it began with")
+    rc.add_argument("--spent-today", action="append", default=[], metavar="PROVIDER=USD", help="what the account shows for today (UTC). Only ever raises what is recorded")
+    rc.add_argument("--spent-month", action="append", default=[], metavar="PROVIDER=USD", help="the same for this month, with today")
+    rc.add_argument("--requests-today", action="append", default=[], metavar="NAME=N", help="requests to a provider, or questions to a search service, today (UTC)")
+    rc.add_argument("--confirm", action="store_true", help="I have looked at providers, permissions, limits and accounts, and they are right")
+    rc.add_argument("--json", action="store_true")
+    rc.set_defaults(func=cmd_reconcile)
     sub.add_parser("migrate", help="the same as upgrade; also creates a new database").set_defaults(func=cmd_upgrade)
     sub.add_parser("status", help="print status summary").set_defaults(func=cmd_status)
     pf = sub.add_parser("preflight", help="check the machine, the data directory and the configuration; changes nothing")
@@ -636,6 +734,10 @@ def build_parser() -> argparse.ArgumentParser:
     bs.add_parser("list").add_argument("--json", action="store_true")
     bv = bs.add_parser("verify")
     bv.add_argument("archive")
+    bv.add_argument("--trial-restore", action="store_true", help="also restore it into a temporary directory and look at the result; needs room for everything in it")
+    rp = bs.add_parser("recovery-point", help="the newest undamaged backup from before an upgrade, for a rollback")
+    rp.add_argument("--schema", type=int, required=True, help="the database schema that the earlier version needs")
+    rp.add_argument("--prefer", help="this one, if it is good")
     br = bs.add_parser("restore")
     br.add_argument("archive")
     br.add_argument("--target-dir", help="default: the configured data directory")
@@ -646,9 +748,11 @@ def build_parser() -> argparse.ArgumentParser:
     bu = bs.add_parser("undo-restore", help="exchange the data with what the last restore has moved aside")
     bu.add_argument("name", nargs="?", help="pre-restore-...; default: the newest")
     bu.add_argument("--dry-run", action="store_true")
+    bu.add_argument("--force", action="store_true", help="also if the database that comes back is damaged, as long as it can be read")
     bk = bs.add_parser("prune", help="delete all but the newest backups")
     bk.add_argument("--keep", type=int, required=True)
     bk.add_argument("--before-upgrade", action="store_true", help="those that were made before upgrades, instead of the others")
+    bk.add_argument("--imported", action="store_true", help="those that came from elsewhere or have another name, instead of the others")
     bk.add_argument("--dry-run", action="store_true")
     bp.set_defaults(func=cmd_backup)
 
@@ -698,6 +802,24 @@ def cmd_sandbox_broker(args: argparse.Namespace) -> int:
     return run_broker(load_settings(config_file=args.config), args.host, args.port)
 
 
+@contextlib.contextmanager
+def _tidy_when_stopped() -> Iterator[None]:
+    """SIGTERM and a closed terminal end the command like Ctrl-C does, so that no unpacked copy of the database stays behind. (Against SIGKILL nothing helps: ``airag cleanup``.)"""
+    def stop(number: int, _: Any) -> None:
+        for n in there:
+            signal.signal(n, signal.SIG_IGN)  # the tidying is not interrupted again
+        raise SystemExit(128 + number)
+
+    there = {n: signal.getsignal(n) for n in (signal.SIGTERM, signal.SIGHUP) if signal.getsignal(n) != signal.SIG_IGN} if threading.current_thread() is threading.main_thread() else {}
+    for n in there:
+        signal.signal(n, stop)
+    try:
+        yield
+    finally:
+        for n, was in there.items():
+            signal.signal(n, was)
+
+
 def main(argv: list[str] | None = None) -> int:
     """Exit codes: 1 the operation failed, 2 wrong configuration or usage, 3 the data directory is in use."""
     from .ops.datadir import DataDirError, InUse
@@ -705,7 +827,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
-        return int(args.func(args) or 0)
+        with _tidy_when_stopped() if args.func in (cmd_backup, cmd_upgrade, cmd_cleanup) else contextlib.nullcontext():
+            return int(args.func(args) or 0)
     except ConfigError as exc:
         print(f"configuration error: {exc}", file=sys.stderr)
         return 2

@@ -52,7 +52,8 @@ def test_a_backup_from_the_page_is_made_checked_and_shown(app_ctx: Any) -> None:
     assert backup.verify_backup(ctx.settings.backups_dir / name)["ok"]
     assert c.get("/api/admin/operations").json()["storage"]["backups_bytes"] >= b["files"][0]["bytes"], "measured again"
     assert c.post(f"/api/admin/backups/{name}/verify").status_code == 202
-    assert wait(c)["last_result"] | {"since": 0, "until": 0} == {"what": "check", "since": 0, "until": 0, "ok": True, "name": name, "restorable_here": True, "problems": 0}
+    assert wait(c)["last_result"] | {"since": 0, "until": 0} == {"what": "check", "since": 0, "until": 0, "ok": True, "name": name, "restorable_here": True, "problems": 0,
+                                                                        "state": "healthy", "missing": 0, "damaged": 0}
     archive = ctx.settings.backups_dir / name
     archive.write_bytes(archive.read_bytes()[:-200])
     c.post(f"/api/admin/backups/{name}/verify")

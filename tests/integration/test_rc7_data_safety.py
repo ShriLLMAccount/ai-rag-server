@@ -7,6 +7,7 @@ name begins with ``test_defect_`` fails there.
 from __future__ import annotations
 
 import gzip
+import hashlib
 import io
 import json
 import os
@@ -94,7 +95,7 @@ def fill(data: Path, title: str = "first") -> dict[str, str]:
     ctx.workspace.write(pid, "src/main.py", f"print({title!r})\n")
     (s.uploads_dir / f"{fid}.bin").write_bytes(b"synthetic upload")
     ctx.db.execute("INSERT INTO files(id, owner_id, project_id, filename, size, sha256, storage_name, created_at) VALUES (?,?,?,?,?,?,?,?)",
-                   (fid, u.id, pid, "note.txt", 16, "0" * 64, f"{fid}.bin", t))
+                   (fid, u.id, pid, "note.txt", 16, hashlib.sha256(b"synthetic upload").hexdigest(), f"{fid}.bin", t))
     ctx.db.close()
     return {"user": u.id, "project": pid, "conversation": cid, "file": fid}
 

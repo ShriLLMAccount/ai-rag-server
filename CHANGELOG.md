@@ -16,6 +16,14 @@ migrates it after its backup. Evidence and limits: `docs/rc9/`. **Not production
 - `DELETE /api/files/{id}` refuses (409, with the names) to delete an attachment that other conversations use too, unless `anyway=true` is given. Answers to deletions have the new field `left`.
 - An answer ends with an error if one of its sources was changed or deleted before the request left; no other provider is asked with the old text.
 - A backup could hold passages of a file from before a change that kept its size and time, and so could an installation restored from it. Now the index in an archive fits the files in the same archive, and a restore puts archives of older versions right.
+- **After a restore on another machine, into an empty directory or over a damaged database nothing leaves the own network** until `airagctl reconcile --confirm`. The application cannot know there what was decided and used since the backup.
+- **An upgrade that changes the schema is refused if its backup would be incomplete** (an upload or a workspace is missing or damaged), before anything is stopped. `--accept-incomplete-backup` accepts it.
+- `undo-restore` keeps what was decided and used since, ends all sessions like a restore, and refuses data that this version cannot use. `--force` is for a damaged database that can still be read.
+- `verify` and the page name the state of a backup: good, incomplete, damaged, not checked. An undamaged archive whose upload is not what was uploaded counts as incomplete, no longer as good.
+- **A restore over the same installation keeps the present passwords.** On another machine those of the backup are valid, and the restore says what to do: `docs/rc10d2b/SIGN_IN_AFTER_RECOVERY.md`.
+- `prune` keeps the newest complete backup of each kind, also if it is older than asked for, and deletes nothing where it cannot find out which one is complete. `export-backup` reads the whole archive first.
+- The list of backups and the page say what the last check found *then*, and that a file has changed since. Backups that an older version has checked count as not checked until the next `verify`.
+- Requests that are counted on a day still to come (the clock was set back) count as used today, and hold connections outside after a restore.
 - The first start after RC10D.1 or earlier cleans remains of earlier deletions out of the search index. There is no migration of the schema.
 
 ### Added
@@ -36,6 +44,9 @@ migrates it after its backup. Evidence and limits: `docs/rc9/`. **Not production
 - After the review of RC9 (RC10D.1): identical documents that arrived at the same moment could delete each other. Attachments of a conversation that goes on in another project were deleted with the first project, and could not be
   used again there. A document that is sent again with a stricter class, and an attachment that leaves a project, keep the stricter protection.
   An attachment that another conversation used for the first time while its own one was deleted could be lost; now the question keeps it, or is refused (409) and not stored.
+- After the review of RC9 (RC10D.2B), recovery: undoing a restore brought older rules for privacy and lower spending back; a restore began the daily counters of providers and research again; a backup passed although an upload was damaged;
+  an interrupted upgrade used a damaged backup again; a rollback recommended a way to a newer schema; backups with a foreign name were missing in the list and in `prune`; a killed check left the unpacked database for up to a day. New:
+  `airagctl reconcile`, `verify --trial-restore`, `prune --imported`, `export-backup NAME -` and `import-backup -`. Evidence: `docs/rc10d2b/`.
 - After the review of RC9 (RC10D.2A), deletion: words of deleted documents stayed readable in the search index and in new backups; workspaces of deleted projects could stay on the disk and enter new backups; attachments, summaries and the
   text of notebook and worker jobs outlived their question; an interruption could bring a deleted or replaced document back into the search. Now records go in one transaction, the answer says what the disk did not give up, and
   `airag cleanup` shows and removes what is left. Rules: `docs/rc10d2a/OWNERSHIP_AND_DELETION.md`.
