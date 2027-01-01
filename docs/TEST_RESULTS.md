@@ -22,8 +22,9 @@ In a development container (4 vCPU, 16 GB, Python 3.13, SQLite 3.55.0, Docker st
 | The commit before the work, `8e006b2`, same machine | the same | 3,921 passed, 0 failed, 16 skipped, 2 expected failures |
 | Ways of a user and acceptance journeys | headless Chromium, real application, played models | 20 passed |
 | The 128 new tests on `8e006b2` | regression | 118 failed, 10 passed (safeguards) |
-| The process ended before each of 184 steps of eleven operations | real processes, no power failure | no half state |
+| The process ended before each step of eleven operations: 215 with Python 3.13, 211 with 3.12 | real processes, no power failure | no half state |
 | The new tests and those of RC10D.1 with Python 3.11 and SQLite 3.40.1 | in `python:3.11-slim-bookworm` | 199 passed, 1 skipped (no git there) |
+| The 128 new tests with Python 3.12.3 and SQLite 3.45.1 | the same | 128 passed |
 | `shellcheck airagctl`, and the 50 tests of `airagctl` with it | static, integration | clean, 50 passed |
 | Data written by RC9 and RC10D.1, opened by this version | drill with the old code itself | 20 of 20 checks each |
 

@@ -1,16 +1,20 @@
 """Ends the application at every single step of one operation, and looks at what is left. Started by test_rc10d2a_interruptions.py in a process of its
 own: python rc10d2a_crash.py <operation> <empty directory>. Prints one line of JSON.
 
-A step is an SQL statement or the removal of a file or directory. The process that does the operation ends with ``os._exit`` right before that step:
+A step is a writing SQL statement on any connection (a backup has its own), a file that gets its final name, is flushed or is removed, a directory that
+is removed, or an entry of an archive. The process that does the operation ends with ``os._exit`` right before that step:
 no ``finally``, no commit, no flush, like a process that is killed. (Not a power failure: what the kernel has got is not lost.) Each step gets a
 fresh copy of the same data, so the trials do not depend on one another."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
+import sqlite3
 import sys
+import tarfile
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -142,8 +146,6 @@ OPERATIONS: dict[str, tuple[Callable[..., Any], set[str]]] = {
 
 def end_at(step: int) -> tuple[list[str], list[bool]]:
     """As soon as something is in the second list, every step is counted, and the process ends right before number ``step`` (0: never)."""
-    import airag.db.database as database
-
     steps: list[str] = []
     counting: list[bool] = []
 
@@ -154,14 +156,14 @@ def end_at(step: int) -> tuple[list[str], list[bool]]:
         if len(steps) == step:
             os._exit(KILLED)
 
-    connect = database.Database._connect
+    connect = sqlite3.connect
 
-    def traced(self: Any) -> Any:
-        conn = connect(self)
+    def traced(*a: Any, **kw: Any) -> Any:
+        conn = connect(*a, **kw)
         conn.set_trace_callback(lambda sql: count(" ".join(sql.split())[:80]) if not sql.startswith(("SELECT", "PRAGMA", "--", "WITH")) else None)
         return conn
 
-    database.Database._connect = traced  # type: ignore[method-assign]
+    sqlite3.connect = traced  # type: ignore[assignment]
     unlink, rmtree = os.unlink, shutil.rmtree
 
     def unlink_(path: Any, *a: Any, **kw: Any) -> None:
@@ -173,7 +175,16 @@ def end_at(step: int) -> tuple[list[str], list[bool]]:
         rmtree(path, *a, **kw)
         count(f"after rmtree {Path(path).name[:12]}")
 
+    def before(what: str, f: Callable[..., Any]) -> Callable[..., Any]:
+        def counted(*a: Any, **kw: Any) -> Any:
+            count(what)
+            return f(*a, **kw)
+        return counted
+
     os.unlink, shutil.rmtree = unlink_, rmtree_  # type: ignore[assignment]
+    for name in ("replace", "rename", "link", "fsync"):
+        setattr(os, name, before(name, getattr(os, name)))
+    tarfile.TarFile.addfile = before("entry of an archive", tarfile.TarFile.addfile)  # type: ignore[method-assign]
     return steps, counting
 
 
@@ -201,6 +212,14 @@ def check(name: str, data: Path, ids: dict[str, str]) -> list[str]:
         if hasattr(w.ctx.retrieval, "look_at_all"):  # (not in the version that this is compared with)
             w.ctx.retrieval.look_at_all()
         c, state = w.client, look(w, ids)
+        if name == "backup":  # what has the name of a backup is a whole one, and does not have the deleted text
+            for n, f in enumerate(w.settings.backups_dir.glob("*.tar.gz")):
+                backup.verify_backup(f, scratch=w.settings.tmp_dir)
+                backup.restore_backup(f, there := data.parent / f"restored{n}")
+                with contextlib.closing(sqlite3.connect(there / "airag.db")) as conn:
+                    names = {r[0] for r in conn.execute("SELECT path FROM documents")}
+                if "valve.md" in names or not {"pump.md", "w.md"} <= names:
+                    wrong.append(f"the backup that was made has the documents {sorted(names)}")
         halves = {state[k] for k in goes}
         if len(halves) > 1:
             wrong.append(f"half done: {state}")

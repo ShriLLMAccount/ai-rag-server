@@ -69,12 +69,16 @@ Of the 16 that are skipped, 14 need real models or servers and two need `shellch
 except the browser tests in the first row, which are the second.
 
 **GitHub.** The first run (`e28f231`) refused the change of times in the database that is described above; it failed for RC8 data on x86-64 and ARM64. On `a5e189f` the installation, and the drills with data of RC8, RC7, RC6 and RC5, passed on
-ARM64; the same job on x86-64 ended earlier, while Git fetched the old versions ("shallow file has changed since we read it"). The results for the commit that holds this text are on its page of GitHub Actions.
+ARM64; the same job on x86-64 ended earlier, while Git fetched the old versions ("shallow file has changed since we read it"). On `de7ba07` (the same code)
+five of the seven jobs passed: the browser (20), the installation and all drills on x86-64, the image, Python 3.11 (3,974 passed) and the scans. The drills on ARM64 passed too. The tests with Python 3.12 on x86-64 and ARM64 had one failure each (4,050 passed): the test of an interrupted backup expected at least
+five steps and counted two. The application was right at both; the script was not good enough. It saw only the removal of temporary files, and how many of these there are depends on the version of Python. It counts the real steps of a backup now, 30 or
+more, and restores what was made. The expectation was not lowered. The results for the commit that holds this text are on its page of GitHub Actions.
 
 What passes before as well are safeguards: they show that the corrections do not delete or refuse too much. A few of the failures before have the reason that a function or a field does not exist there. No existing test was changed or skipped.
 
-**Interruptions.** `tests/rc10d2a_crash.py` ends a real process (`_exit`, nothing is cleaned up) before every write to the database and every deletion of a file of eleven operations, starts the application again and looks: 184 ends, no half state
-found, every operation could be repeated, a new backup was right. **At the same time:** five threads change things, two search, one indexes, one cleans; no search that began after a confirmed change returned the old text. The version before
+**Interruptions.** `tests/rc10d2a_crash.py` ends a real process (`_exit`, nothing is cleaned up) before every writing statement, every file that is flushed, gets its final name or is removed, and every entry of an archive, in eleven operations. Then it starts the application
+again and looks: 215 ends with Python 3.13 and 211 with 3.12, no half state found, every operation could be repeated, a new backup was right. Of the 9 operations that fail on `8e006b2`, 7 leave a wrong state there; cleaning the index does not
+exist there, and a move has only one step there and is right in this test. **At the same time:** five threads change things, two search, one indexes, one cleans; no search that began after a confirmed change returned the old text. The version before
 returned it 138 to 191 times in each of three trials.
 
 **Upgrade.** Data written by the code of RC9 (`9b72d87`) and of RC10D.1, with a half deleted document, a workspace left by a deleted project and one of unknown origin, then opened by the new code: 20 of 20 checks each, with backup and restore. The
