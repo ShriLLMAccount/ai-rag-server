@@ -295,9 +295,12 @@ jobs:
         run: |
           set -euo pipefail
           auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
-          for v in rc8=a2778e1c2ae1a0524bec107c8b2054464c0174dd rc7=7f5260027f3485ac1445f72822a2e18c9bd0419e rc6=8ec0a6cbb4e996b3515aec220041eafabee4740a rc5=fc962efb06adea7b34b9dc6866b04fa507f30af7; do
-            GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.$SERVER/.extraheader" GIT_CONFIG_VALUE_0="$auth" \
-              git fetch -q --no-tags --depth=1 origin "${v#*=}"
+          versions="rc8=a2778e1c2ae1a0524bec107c8b2054464c0174dd rc7=7f5260027f3485ac1445f72822a2e18c9bd0419e rc6=8ec0a6cbb4e996b3515aec220041eafabee4740a rc5=fc962efb06adea7b34b9dc6866b04fa507f30af7"
+          # In one call and without maintenance in the background: one after another, git has stopped here with "shallow file has changed since we read it".
+          # shellcheck disable=SC2046
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.$SERVER/.extraheader" GIT_CONFIG_VALUE_0="$auth" \
+            git -c maintenance.auto=false -c gc.auto=0 fetch -q --no-tags --depth=1 origin $(for v in $versions; do echo "${v#*=}"; done)
+          for v in $versions; do
             git archive --prefix="old-${v%%=*}/" "${v#*=}" | tar -x -C "$RUNNER_TEMP"
           done
 
@@ -317,6 +320,9 @@ jobs:
 
       - name: Upgrades from RC5 that go wrong, and the way back (scripts/upgrade_drill.py)
         run: sudo .venv/bin/python scripts/upgrade_drill.py --old airag:rc5 --new airag:ci --work "$RUNNER_TEMP/upgrade" --kills 6
+
+      - name: Twelve ways in which a recovery can go wrong, with the real commands (scripts/recovery_drill.py)
+        run: .venv/bin/python scripts/recovery_drill.py
 
       - name: Allow the tests a small file system of their own (a disk that is really full or read-only)
         if: matrix.arch == 'ARM64'
