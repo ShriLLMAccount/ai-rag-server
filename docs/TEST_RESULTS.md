@@ -27,7 +27,7 @@ Development container: 4 vCPU, 16 GB, Python 3.12.3, SQLite 3.45.1, Docker. Simu
 | `scripts/recovery_drill.py` (RC10D.2B) | real commands and server | 12 of 12 |
 | Data left in the middle of work, exchanged with RC10D.2B in both directions | the real code of each commit | 2 of 2 |
 | Ways of a user and acceptance journeys | headless Chromium, real application, played models | 22 passed |
-| GitHub Actions | all seven jobs | Python 3.12 x86-64: 4,389 passed, 14 skipped, 2 expected failures. Python 3.11: 4,302 passed, 83 skipped, 2 expected failures. ARM64: drills passed, tests stopped by the time limit at 70 % without a failure, to be repeated. Browser: 22 passed. Drills on both architectures: 12 of 12 and 15 of 15. Moves of data: 100 of 100 three times, upgrades 34 of 34 |
+| GitHub Actions | all seven jobs | Python 3.12 x86-64: 4,389 passed, 14 skipped, 2 expected failures. Python 3.11: 4,302 passed, 83 skipped, 2 expected failures. ARM64: 4,389 passed, 14 skipped, 2 expected failures. Browser: 22 passed. Drills on both architectures: 12 of 12 and 15 of 15. Moves of data: 100 of 100 three times, upgrades 34 of 34 |
 
 ## RC10D.2B results (2027-01-01, branch `claude/great-allen-mz9tc5`)
 

@@ -41,10 +41,10 @@ twelve drills of RC10D.2B pass.
 | Drills A to O / recovery drills A to L | – / 12 of 12 | 15 of 15 / 12 of 12 |
 | Browser | 21 passed | 22 passed (here and on GitHub) |
 | GitHub, Python 3.12 (x86-64) | 4,271 passed, 14 skipped, 2 expected failures | 4,389 passed, 14 skipped, 2 expected failures |
-| GitHub, ARM64 | 4,271 passed, 14 skipped, 2 expected failures | drills passed; tests stopped by the time limit at 70 % without a failure, to be repeated |
+| GitHub, ARM64 | 4,271 passed, 14 skipped, 2 expected failures | 4,389 passed, 14 skipped, 2 expected failures |
 | GitHub, Python 3.11 | 4,194 passed, 73 skipped, 2 expected failures | 4,302 passed, 83 skipped, 2 expected failures |
 
-GitHub: run [53187537571](https://github.com/ShriLLMAccount/ai-rag-server/actions/runs/53187537571) at `5ce48ca`: six of seven jobs passed. The seventh (ARM64) passed the installation, the moves of data and both sets of drills, and was stopped in the middle of the tests, at 70 % and without a failure, by its limit of 45 minutes; it had needed 41 for RC10D.2B, and the new tests take about five. The limit is now 75 minutes. Lint, notebooks, scan for secrets (also the history), audit of dependencies, ShellCheck, the image, installation, migration from RC5 to RC8, upgrades that fail and the way back are part of these jobs. Details of faults, drills and the reviewers' scripts: [DRILLS.md](DRILLS.md).
+GitHub: all seven jobs of run [53193185347](https://github.com/ShriLLMAccount/ai-rag-server/actions/runs/53193185347) at `cfb8522` passed; after it only documents changed. On the way there, run 53185773784 showed finding 12, and in run 53187537571 the ARM64 job was stopped by its limit of 45 minutes, without a failure: it had needed 41 for RC10D.2B, and the new tests and drills take about six. Its limit is 75 now, and that of the two other long jobs 60 instead of 40 (Python 3.12 took between 31 and 43). Lint, notebooks, scan for secrets (also the history), audit of dependencies, ShellCheck, the image, installation, migration from RC5 to RC8, upgrades that fail and the way back are part of these jobs. Details of faults, drills and the reviewers' scripts: [DRILLS.md](DRILLS.md).
 
 ### Counts compared with RC10D.2B
 
