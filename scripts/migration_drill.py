@@ -388,6 +388,16 @@ def arrive(h: Host, archive: Path, reference: dict[str, Any], ids: dict[str, Any
     al, bo, _ = (h.login(u) for u in PASSWORDS)
     check(f"{n}: everybody signs in with the old password", True)
 
+    # This machine has never seen what was decided and spent on the other one after the backup
+    c = good(al.get("/api/connections"))
+    check(f"{n}: nothing leaves the own network until somebody has said what was used since the backup", c["held"] and c["mode"] == "own_network", c)
+    check(f"{n}: a choice of the mode does not end that", good(al.put("/api/connections", json={"mode": "normal"}))["mode"] == "own_network")
+    said = h.ctl("reconcile")
+    check(f"{n}: what is known is shown, and nothing is changed by looking", "--confirm" in said.stdout and good(al.get("/api/connections"))["held"], said.stdout)
+    h.ctl("reconcile", "--confirm")
+    c = good(al.get("/api/connections"))
+    check(f"{n}: after the reconciliation the chosen mode applies, while the application runs", not c["held"] and c["mode"] == "normal", c)
+
     # What each person had
     for user, c in h.clients.items():
         have = {x["id"] for x in good(c.get("/api/projects"))}

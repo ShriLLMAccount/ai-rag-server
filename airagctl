@@ -546,14 +546,17 @@ cmd_backup() {
 }
 cmd_backups() { need_command; airag backup list; }
 cmd_verify() {
-    [[ $# == 1 && $1 != */* ]] || usage_error "verify NAME, a name from ./airagctl backups"
+    local more=()
+    [[ ${2-} != --trial-restore ]] || { more=(--trial-restore); set -- "$1"; }
+    [[ $# == 1 && $1 != */* ]] || usage_error "verify NAME [--trial-restore], a name from ./airagctl backups"
     need_env; need_docker; need_image
-    airag backup verify "/data/backups/$1"
+    airag backup verify "/data/backups/$1" "${more[@]}"
 }
 cmd_prune() {
     local what="backup(s)" more=()
     [[ ${2-} != --before-upgrade ]] || { more=(--before-upgrade); what="backup(s) from before upgrades"; set -- "$1"; }
-    [[ $# == 1 && $1 =~ ^[1-9][0-9]*$ ]] || usage_error "prune N [--before-upgrade], the number of backups to keep"
+    [[ ${2-} != --imported ]] || { more=(--imported); what="backup(s) that came from elsewhere or have another name"; set -- "$1"; }
+    [[ $# == 1 && $1 =~ ^[1-9][0-9]*$ ]] || usage_error "prune N [--before-upgrade|--imported], the number of backups to keep"
     need_command
     ((DRY)) && more+=(--dry-run)
     ((DRY)) || confirm "Delete all but the newest $1 $what?"
@@ -566,25 +569,46 @@ cmd_export_backup() {
     [[ $1 != */* ]] || usage_error "export-backup takes a name from ./airagctl backups"
     need_env; need_docker; need_image
     local to want have
+    if [[ $2 == - ]]; then  # into a program that encrypts it, so that it never lies on a disk in the clear
+        if ((DRY)); then note "would write backup $1 to standard output"; return; fi
+        # shellcheck disable=SC2016
+        want=$(in_container 'cd /data/backups && exec sha256sum "./$1"' sh "$1") || die "there is no backup $1"
+        # shellcheck disable=SC2016
+        { have=$(in_container 'exec cat "/data/backups/$1"' sh "$1" | tee /dev/fd/3 | sha256sum); } 3>&1 || die "it was not written completely"
+        [[ ${have%% *} == "${want%% *}" ]] || die "what was written differs from the backup. Do not use it"
+        note "sha256 ${want%% *}"
+        return
+    fi
     to=$(from_caller "$2")
     [[ -d $to ]] && to=${to%/}/$1
     [[ ! -e $to ]] || die "$to exists already"
     if ((DRY)); then say "would copy backup $1 to $to"; return; fi
     # shellcheck disable=SC2016  # the shell in the container reads $1
     want=$(in_container 'cd /data/backups && exec sha256sum "./$1"' sh "$1") || die "there is no backup $1"
+    [[ ! -e $to.part ]] || die "$to.part is there already, from an attempt that was interrupted or from another one that is under way. Look at it, then delete it"
+    UNFINISHED=$to.part  # a part of a backup in the clear is not left behind
     # shellcheck disable=SC2016
     (umask 077 && in_container 'exec cat "/data/backups/$1"' sh "$1" >"$to.part") || { rm -f "$to.part"; die "it was not copied"; }
     sync "$to.part"  # it may be on a disk that is pulled out next
     have=$(sha256sum <"$to.part")
     [[ ${have%% *} == "${want%% *}" ]] || { rm -f "$to.part"; die "the copy differs from the backup; is $(dirname "$to") damaged or full?"; }
     mv -n "$to.part" "$to"
+    UNFINISHED=
     say "copied to $to"
     say "sha256 ${want%% *}"
 }
 IMPORTED=
 cmd_import_backup() {
-    [[ $# == 1 ]] || usage_error "import-backup FILE"
+    [[ $# == 1 ]] || usage_error "import-backup FILE, or - for standard input"
     local file name said
+    if [[ $1 == - ]]; then
+        need_command
+        name=imported-$(date -u +%Y%m%dT%H%M%SZ).tar.gz
+        if ((DRY)); then say "would copy standard input to $(data_dir)/backups and verify it"; return; fi
+        said=$(airag_alone backup import "$name") || die "it was not imported"
+        say "$said"
+        return
+    fi
     file=$(from_caller "$1") name=$(basename "$1")
     [[ -f $file && -r $file ]] || die "$file is not a file that this user can read"
     need_command
@@ -621,14 +645,14 @@ cmd_restore() {
         checked=$(airag_alone backup restore "/data/backups/$name" "${args[@]}" --dry-run)
         [[ $checked != *'"includes_workspaces": false'* ]] || files=" This backup has no files of projects; the present ones stay as they are."
     fi
-    confirm "Replace the data in $(data_dir) by $name? What is there now is moved aside, not deleted. Accounts, passwords and permissions of providers become those of the backup too.$files"
+    confirm "Replace the data in $(data_dir) by $name? What is there now is moved aside, not deleted. Accounts and passwords become those of the backup too; what was forbidden, limited or used since then stays so.$files"
     exchange_data "the restore" "/data/backups/$name" "${args[@]}"
 }
 cmd_undo_restore() {
-    [[ $# -le 1 ]] || usage_error "undo-restore [pre-restore-...]"
+    [[ $# -le 2 ]] || usage_error "undo-restore [pre-restore-...] [--force]"
     need_command
     if ((DRY)); then airag_alone backup undo-restore "$@" --dry-run; return; fi
-    airag_alone backup undo-restore "$@" --dry-run
+    airag_alone backup undo-restore "$@" --dry-run || die "nothing was changed, and the application was not stopped"
     confirm "Exchange the data in $(data_dir) with this? What is there now is moved aside, not deleted."
     exchange_data "undoing a restore" "$@"
 }
@@ -655,11 +679,12 @@ image_id() { docker image inspect -f '{{.Id}}' "$1" 2>/dev/null; }
 half_done() { [[ -n $(record new) && -z $(record "done") && -z $(record undone) && $(image_id "$(image)") == "$(record new)" ]]; }
 
 cmd_upgrade() {
-    local build=1 back=1 img before='' after='' now='' old='' point='' report
+    local build=1 back=1 img before='' after='' now='' old='' point='' report accept=()
     while (($#)); do
         case $1 in
             --no-build) build=0 ;;
             --no-rollback) back=0 ;;
+            --accept-incomplete-backup) accept=(--accept-incomplete-backup) ;;
             *) usage_error "upgrade: unknown option $1" ;;
         esac
         shift
@@ -696,7 +721,7 @@ cmd_upgrade() {
     fi
     keep_going
     say "== trying the upgrade on a copy"
-    report=$(AIRAG_IMAGE=$new airag_alone upgrade --dry-run) || die "the new version cannot use this data; nothing was changed"
+    report=$(AIRAG_IMAGE=$new airag_alone upgrade "${accept[@]}" --dry-run) || die "the new version does not upgrade this data, for the reason above; nothing was changed"
     AIRAG_IMAGE=$new airag_alone check-config || die "the new version does not accept the configuration; nothing was changed"
     now=$(json_number schema <<<"$report") after=$(json_number newest <<<"$report")
     say "   database schema: $now, needed: $after"
@@ -726,7 +751,7 @@ cmd_upgrade() {
     if [[ $before == "$after" ]]; then
         airag_alone backup create --before-upgrade || good=0
     fi
-    ((good)) && { airag_alone upgrade || good=0; }
+    ((good)) && { airag_alone upgrade "${accept[@]}" || good=0; }
     if ((good)); then
         # Only for the message and as a short cut: a rollback finds the backup itself.
         point=$(airag_alone backup list | sed -nE 's/^(airag-before-upgrade-[^[:space:]]+).*/\1/p' | sed -n 1p) || true
@@ -747,8 +772,22 @@ cmd_upgrade() {
     say "Upgraded. The state before it is in the backup $point; to return: ./airagctl rollback"
 }
 
+by_newer() { AIRAG_IMAGE=airag-undone:$(project) airag_alone "$@"; }
+# The newest undamaged backup from before an upgrade with this database schema: in POINT, or nothing is done at all.
+POINT=
+way_back() {
+    local code=0
+    POINT=$(by_newer backup recovery-point --schema "$1" ${2:+--prefer "$2"}) || code=$?
+    if ((code == 2)); then  # the newer version is from before RC10D.2B and has no such command
+        POINT=$2
+        [[ -n $POINT ]] || POINT=$(by_newer backup list | sed -nE 's/^(airag-before-upgrade-[^[:space:]]+).*/\1/p' | head -n 1)
+        [[ -z $POINT ]] || by_newer backup verify "/data/backups/$POINT" >/dev/null || POINT=
+    else POINT=$(sed -nE 's/^(airag-before-upgrade-[^[:space:]]+)$/\1/p' <<<"$POINT" | tail -n 1); fi
+    [[ -n $POINT ]] || die "the database was upgraded, and there is no usable backup from before it with schema $1, so the previous version cannot use it. Nothing was changed; if the application is stopped, ./airagctl start starts the present version"
+}
+
 rollback_now() {
-    local img before now point old new
+    local img before now point old new was=0
     img=$(record image)
     before=$(record schema_before) point=$(record backup) old=$(record old) new=$(record new)
     [[ $img == "$(image)" ]] || die "the upgrade was made with AIRAG_IMAGE=$img, and .env has $(image) now. Set it back first; nothing was changed"
@@ -757,16 +796,19 @@ rollback_now() {
     docker tag "$old" "$(previous_image)"
     # The newer version knows both schemas. It is asked by its own name: after an interrupted attempt the usual one means the older one.
     docker tag "$new" "airag-undone:$(project)"
-    compose stop
-    now=$(AIRAG_IMAGE=airag-undone:$(project) airag_alone upgrade --dry-run | json_number schema) || true
-    [[ -n $now ]] || die "the state of the database cannot be read, so it is not known what the previous version needs. ./airagctl start starts the present version again"
+    # Everything that can be found out before the application is stopped: a rollback that cannot be finished must not begin.
+    now=$(by_newer upgrade --dry-run | json_number schema) || true
+    [[ -n $now ]] || now=$(by_newer upgrade --accept-incomplete-backup --dry-run | json_number schema) || true
+    [[ -n $now ]] || die "the state of the database cannot be read, so it is not known what the previous version needs. Nothing was changed; if the application is stopped, ./airagctl start starts the present version"
     if [[ $now != "$before" ]]; then
-        [[ -n $point ]] || point=$(airag_alone backup list | sed -nE 's/^(airag-before-upgrade-[^[:space:]]+).*/\1/p' | head -n 1)
-        [[ -n $point ]] || die "the database was upgraded and there is no backup from before; the previous version cannot use it"
-        say "the database has schema $now, the previous version needs $before: restoring $point"
-        AIRAG_IMAGE=airag-undone:$(project) airag_alone backup restore "/data/backups/$point" --force
-    else
-        say "the previous version can use the database as it is"
+        way_back "$before" "$point"
+        say "the database has schema $now, the previous version needs $before: restoring $POINT"
+    else say "the previous version can use the database as it is"; fi
+    running && was=1
+    compose stop
+    if [[ $now != "$before" ]] && ! by_newer backup restore "/data/backups/$POINT" --force; then
+        ((was)) && { note "It failed, and the data is as it was; starting the application again."; compose up --detach --no-build; }
+        die "the backup was not restored, for the reason above. The version is the present one still"
     fi
     docker tag "$old" "$img"
     ! sandbox_on || ! have_image "airag-sandbox-previous:$(project)" || docker tag "airag-sandbox-previous:$(project)" "$SANDBOX_IMAGE"
@@ -792,6 +834,12 @@ cmd_rollback() {
     keep_going
     STEP="the version was being exchanged. To go on: ./airagctl rollback; what was said is in $HERE/$RECORD/last.log"
     rollback_now
+}
+
+cmd_reconcile() {
+    need_command
+    if ((DRY)); then airag reconcile; return; fi
+    airag reconcile "$@"
 }
 
 cmd_cleanup() {
@@ -841,16 +889,21 @@ Operation
 Backups
   backup [--no-workspaces]    make and verify a backup, while the application runs
   backups                     list them
-  verify NAME
-  prune N [--before-upgrade]  delete all but the newest N; those from before upgrades only with --before-upgrade
-  export-backup NAME FILE     copy one out, for another disk or machine
-  import-backup FILE          copy one in, and verify it
+  verify NAME [--trial-restore]
+                              read it from beginning to end; --trial-restore also restores it into a temporary directory
+  prune N [--before-upgrade|--imported]
+                              delete all but the newest N; those from before upgrades, or from elsewhere, only if asked for
+  export-backup NAME FILE     copy one out, for another disk or machine; FILE - writes it to standard output, for encryption
+  import-backup FILE          copy one in, and verify it; - reads it from standard input
   restore NAME|FILE           replace the data; what was there is moved aside
-  undo-restore                exchange the data with what the last restore has moved aside
+  undo-restore [--force]      exchange the data with what the last restore has moved aside
+  reconcile [--spent-today PROVIDER=USD] [--spent-month PROVIDER=USD] [--requests-today NAME=N] [--confirm]
+                              after a restore that could not learn what has happened since the backup: shows what is known;
+                              --confirm ends the offline mode that the restored data began with
   unpack NAME DIR             into an empty directory, to take out single files
 
 New versions
-  upgrade [--no-build] [--no-rollback]
+  upgrade [--no-build] [--no-rollback] [--accept-incomplete-backup]
                               after git pull: build, try on a copy, back up, upgrade, start, check; undone if that fails
   rollback                    return to the version before the last upgrade
   uninstall                   remove containers and images; data and .env stay
@@ -904,7 +957,7 @@ esac
 
 case $command in
     preflight | init | build | start | stop | restart | status | health | logs | try | diagnostics | backup | backups | verify | prune | restore \
-        | upgrade | rollback | cleanup | uninstall | unpack | help) "cmd_$command" "$@" ;;
+        | upgrade | rollback | reconcile | cleanup | uninstall | unpack | help) "cmd_$command" "$@" ;;
     create-admin | check-config | export-backup | import-backup | undo-restore) "cmd_${command//-/_}" "$@" ;;
     *) usage_error "unknown command $command" ;;
 esac

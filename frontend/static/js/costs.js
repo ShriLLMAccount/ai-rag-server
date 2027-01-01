@@ -24,6 +24,8 @@ function connections(c, again) {
   });
   const word = (ok) => (ok ? "goes on" : "stopped");
   return h("section", { class: "card" }, h("h3", {}, "Connections"), h("label", {}, "AIRAG may connect to", mode),
+    c.held ? h("div", { class: "warn-box", id: "held" }, h("p", {}, "Data was restored, and nothing leaves your own network until an administrator has said what was used in the meantime, because"),
+      h("ul", {}, ...c.held.why.map((w) => h("li", {}, w))), h("p", {}, "On the machine: ./airagctl reconcile shows what is known and how to go on.")) : null,
     c.configured !== "normal" ? h("p", { class: "info-box small" }, "The configuration of this installation demands at least this mode. It can be made stricter here, not more open.") : null,
     h("p", { class: "muted small" }, "An answer that is on its way when you switch is not called back. A provider outside is asked for its list of models only when somebody asks for it, unless its entry says otherwise."),
     h("details", {}, h("summary", { class: "small" }, "What the offline modes stop"), table(["", "Offline", "Strictly offline"], c.operations.map((o) => h("tr", {}, h("td", {}, o.what),

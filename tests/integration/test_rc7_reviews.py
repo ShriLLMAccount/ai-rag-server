@@ -262,7 +262,8 @@ def test_a_check_before_a_restore_says_that_the_version_is_too_old(tmp_path: Pat
         restore_backup(archive, tmp_path / "x", dry_run=True)
 
 
-def test_a_restore_says_which_accounts_and_providers_it_gives_back(tmp_path: Path) -> None:
+def test_a_restore_keeps_what_was_withdrawn_since_and_says_so(tmp_path: Path) -> None:
+    """Until RC10D.2B these were only named, and in force again. Only the earlier password still is: nobody is told it, and the owner of the account knows it (CODEX-05)."""
     data = tmp_path / "data"
     fill(data)
     s = make_settings(tmp_path, data_dir=data)
@@ -282,10 +283,16 @@ def test_a_restore_says_which_accounts_and_providers_it_gives_back(tmp_path: Pat
     conn.close()
     r = airag(data, "backup", "restore", archive.name, "--force")
     assert r.returncode == 0, r.stderr
-    said = [x for x in r.stdout.splitlines() if "attention" in x]
-    assert [x.split("attention: ")[1].split(":")[0] for x in said] == [
-        "alice is an administrator again", "bob can sign in again", "carol has the earlier password again",
-        "provider cloud-a is enabled again", "provider cloud-b may receive private data again"], said
+    assert [x.strip() for x in r.stdout.splitlines() if "attention" in x] == ["attention: carol has the earlier password again"]
+    for x in ("alice stays without the rights of an administrator", "bob stays disabled: the account was disabled since", "no administrator can sign in",
+              "provider cloud-a stays disabled: it was disabled since", "provider cloud-b: nothing that is private goes there"):
+        assert x in r.stdout, r.stdout
+    conn = sqlite3.connect(data / "airag.db")
+    assert dict(conn.execute("SELECT username, disabled FROM users")) == {"alice": 0, "bob": 1, "carol": 0, "dora": 0}
+    assert conn.execute("SELECT is_admin FROM users WHERE username='alice'").fetchone() == (0,)
+    assert conn.execute("SELECT id, enabled, approved_classifications_json FROM providers WHERE id LIKE 'cloud-%' ORDER BY id").fetchall() == [
+        ("cloud-a", 0, '["public", "private"]'), ("cloud-b", 1, '["public"]')]
+    conn.close()
 
 
 def test_old_backups_from_before_upgrades_can_be_deleted(tmp_path: Path) -> None:

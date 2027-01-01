@@ -7,6 +7,7 @@ All content is synthetic. The ids and times differ with every call."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import sqlite3
 import sys
@@ -45,7 +46,7 @@ def main() -> None:
         data = Path(tmp) / "data"
         runs = asyncio.run(make(data))
         db = next(data.rglob("*.db"))
-        with sqlite3.connect(db) as con:
+        with contextlib.closing(sqlite3.connect(db)) as con:
             con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
             sql = list(con.iterdump())
         files = {str(f.relative_to(data)): f.read_text() for f in sorted(data.rglob("*")) if f.is_file() and not f.name.startswith(db.name)}

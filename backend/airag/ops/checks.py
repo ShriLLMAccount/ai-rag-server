@@ -163,10 +163,12 @@ def _care(settings: Settings, now: float) -> Iterator[tuple[str, str, str]]:
         return
     from .backup import list_backups
 
-    backups = [b for b in list_backups(settings.backups_dir) if b["kind"] == "backup"]
-    last, checks = state.get("last_backup") or {}, state.get("checks") or {}
-    bad = [b["name"] for b in backups if (checks.get(b["name"]) or {}).get("ok") is False]
-    good = [b["created_at"] for b in backups if b["name"] not in bad]
+    backups = [b for b in list_backups(settings.backups_dir) if b["kind"] in ("backup", "imported")]
+    last = state.get("last_backup") or {}
+    bad = [b["name"] for b in backups if b["condition"] == "damaged"]
+    unseen = [b["name"] for b in backups if b["kind"] == "imported" and b["condition"] == "not checked"]  # nobody knows yet what it is
+    usable = [b for b in backups if b["name"] not in (*bad, *unseen) and (b["check"] or {}).get("includes_workspaces") is not False]
+    good = [b["created_at"] for b in usable]
     # One that was written to another place counts too, as long as it is there; what was moved away cannot be known.
     if (p := str(last.get("path") or "")) and Path(p).parent != settings.backups_dir.absolute() and last.get("includes_workspaces") and Path(p).is_file():
         good.append(float(last.get("created_at") or 0))
@@ -174,14 +176,35 @@ def _care(settings: Settings, now: float) -> Iterator[tuple[str, str, str]]:
     if bad:
         yield "backup", WARN, f"{len(bad)} backup(s) did not pass the last check: {', '.join(bad[:3])}"
     if not newest:
-        yield "backup", WARN, "there is no usable backup" if bad else "there is no backup yet" if not last else "the backups that were made are not here any more"
+        yield "backup", WARN, "there is no usable backup" if bad else "the only backup(s) have another name and have not been checked" if unseen else "there is no backup yet" if not last else "the backups that were made are not here any more"
     elif now - newest > BACKUP_AGE_DAYS * DAY:
         yield "backup", WARN, f"the last backup is {int((now - newest) / DAY)} days old"
     else:
         yield "backup", OK, f"the last backup is {(now - newest) / 3600:.0f} hours old"
-        if last.get("missing") and not bad:
-            yield "backup", WARN, (f"the last backup lacks {last['missing']} upload(s) or workspace(s) that the database knows, because they are missing"
-                                   f" on the disk. An older backup may have them; {command('verify', 'backup verify')} says what a backup lacks")
+    if unseen:
+        yield "backup", WARN, f"{len(unseen)} file(s) among the backups have another name and have not been checked: {', '.join(unseen[:3])}; {command('verify NAME', 'backup verify NAME')}"
+    of = (usable[0]["check"] or {}) if usable and usable[0]["created_at"] == newest else last if newest else {}
+    if of.get("missing"):
+        yield "backup", WARN, (f"the last backup lacks {of['missing']} upload(s) or workspace(s) that the database knows, because they are missing"
+                               f" on the disk. An older backup may have them; {command('verify', 'backup verify')} says what a backup lacks")
+    if of.get("damaged"):
+        yield "backup", WARN, (f"in the last backup {of['damaged']} file(s) are damaged: they are not what was uploaded, and were like that on the disk already. An older backup may"
+                               f" have them undamaged; {command('verify', 'backup verify')} names them")
+
+
+def _held(settings: Settings) -> Iterator[tuple[str, str, str]]:
+    """After a restore that could not learn what has happened since."""
+    from .restored import held
+
+    if not settings.db_path.is_file():
+        return
+    try:
+        why = held(settings.db_path)
+    except (sqlite3.Error, ValueError, OSError):  # said elsewhere
+        return
+    if why:
+        yield "after a restore", WARN, (f"nothing leaves your own network until you have reconciled it, because {why[0]}."
+                                        f" {command('reconcile', 'reconcile')} shows what is known and how to go on")
 
 
 def _configuration(settings: Settings) -> Iterator[tuple[str, str, str]]:
@@ -239,7 +262,7 @@ def preflight(settings: Settings, *, now: float | None = None, previous_data_byt
     """``[{"name", "status": ok|warn|fail, "message"}]``. "fail" means that the application would not work.
     ``previous_data_bytes``: known already, so that nothing has to be measured."""
     out = []
-    for part in (_machine(settings), _data(settings, previous_data_bytes), _configuration(settings), _care(settings, time.time() if now is None else now)):
+    for part in (_machine(settings), _data(settings, previous_data_bytes), _configuration(settings), _held(settings), _care(settings, time.time() if now is None else now)):
         out += [{"name": n, "status": s, "message": m} for n, s, m in part]
     return out
 

@@ -151,6 +151,8 @@ function operationsPart(o, show) {
     backupsPart(o.backups, show)];
 }
 
+const lacks = (c) => [c.missing ? `${plural(c.missing, "upload or workspace", "uploads or workspaces")} missing` : "", c.damaged ? `${plural(c.damaged, "upload")} not what was uploaded` : ""].filter(Boolean).join(", ");
+
 function backupsPart(b, show) {
   // Not "disabled" while one is at work: the button would lose the focus of the keyboard.
   const act = async (path) => { if (b.running) return; try { await post(path); await show(); } catch (e) { errorToast(e); } };
@@ -163,10 +165,12 @@ function backupsPart(b, show) {
       h("button", { class: "primary", "data-key": "backup", "aria-disabled": off, onclick: () => act("/api/admin/backups") }, "Make a backup now")),
     h("p", {}, last),
     r && !r.ok ? h("div", { class: "warn-box" }, tidings({ last_result: r })) : null,
-    r && r.ok && r.problems ? h("p", { class: "warn small" }, `${r.name}: ${plural(r.problems, "remark")}; ./airagctl verify shows them.`) : null,
+    r && r.ok && r.state === "degraded" ? h("div", { class: "warn-box" }, h("strong", {}, `${r.name} is incomplete. `), `The archive is undamaged, but ${lacks(r)}. ./airagctl verify names them; an older backup may have them.`)
+      : r && r.ok && r.problems ? h("p", { class: "warn small" }, `${r.name}: ${plural(r.problems, "remark")}; ./airagctl verify shows them.`) : null,
     b.files.length ? h("div", { class: "table-wrap" }, h("table", { class: "grid" }, h("thead", {}, h("tr", {}, ...["Backup", "Made", "Size", "Last check", ""].map((x) => h("th", {}, x)))),
-      h("tbody", {}, ...b.files.map((f) => h("tr", {}, h("td", { class: "wrap-any" }, f.name, f.kind === "backup" ? null : h("span", {}, " ", f.kind === "before-upgrade" ? badge("before an upgrade", "muted") : badge("without the files of projects", "warn"))), h("td", {}, fmtTime(f.created_at)), h("td", {}, fmtBytes(f.bytes)),
-        h("td", {}, f.check ? badge(`${f.check.ok ? "good" : "damaged"}, ${ago(f.check.at)}`, f.check.ok ? "ok" : "error") : h("span", { class: "muted" }, "not recorded")),
+      h("tbody", {}, ...b.files.map((f) => h("tr", {}, h("td", { class: "wrap-any" }, f.name, f.kind === "backup" ? null : h("span", {}, " ", f.kind === "before-upgrade" ? badge("before an upgrade", "muted") : f.kind === "imported" ? badge("imported or renamed", "muted") : badge("without the files of projects", "warn"))), h("td", {}, fmtTime(f.created_at), f.created_known ? null : h("span", { class: "muted" }, " (time of the file)")), h("td", {}, fmtBytes(f.bytes)),
+        h("td", {}, f.check ? badge(`${f.condition}, ${ago(f.check.at)}`, { good: "ok", incomplete: "warn" }[f.condition] || "error") : h("span", { class: "muted" }, "not checked"),
+          f.condition === "incomplete" ? h("span", { class: "small" }, ` ${lacks(f.check)}`) : null),
         h("td", {}, h("button", { "data-key": `check-${f.name}`, "aria-label": `Check ${f.name}`, "aria-disabled": off, onclick: () => act(`/api/admin/backups/${encodeURIComponent(f.name)}/verify`) }, "Check"))))))) : null,
     b.count > b.files.length ? h("p", { class: "small muted" }, `${b.count - b.files.length} older ones are not shown.`) : null,
     h("p", { class: "small muted" }, "These files are on the same disk as the data. Copy them to another machine: ./airagctl export-backup. Restoring and deleting are done on the machine with ./airagctl restore and prune."));

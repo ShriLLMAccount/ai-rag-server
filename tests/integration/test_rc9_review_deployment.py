@@ -70,10 +70,16 @@ def test_offline_mode_and_the_record_of_costs_do_not_go_back_in_time(after: Path
     db.close()
 
 
-def test_what_was_tightened_after_the_backup_is_named(after: Path, tmp_path: Path) -> None:
+def test_what_was_tightened_after_the_backup_holds_and_is_named(after: Path, tmp_path: Path) -> None:
+    """Until RC10D.2B it was only named: the earlier budget, "may cost money" and the search service were in force again (CODEX-05)."""
     said = (tmp_path / "said").read_text()
-    for x in ("provider far has its earlier budget per day again: 5 instead of 1", "provider near may cost money again", "search service sx is enabled again: it was disabled"):
+    for x in ("provider far keeps the present budget per day: 1 instead of 5", "provider near stays at what is free", "search service sx stays disabled: it was disabled"):
         assert x in said, said
+    db = Database(after / "airag.db")
+    cfg = {r["id"]: json.loads(r["config_json"]) for r in db.query("SELECT id, config_json FROM providers")}
+    assert cfg["far"]["daily_budget_usd"] == 1 and cfg["far"]["monthly_budget_usd"] == 50 and cfg["near"]["free_only"] is True and "may_cost" not in cfg["near"], cfg
+    assert db.scalar("SELECT enabled FROM research_services WHERE id='sx'") == 0
+    db.close()
     assert "budget per month" not in said and "env:SEARCH_API_KEY" in said, "the key of the search service is named among the credentials"
 
 

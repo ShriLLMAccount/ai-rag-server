@@ -16,6 +16,7 @@ from ..config import CONNECTIONS
 from ..db import Database, dumps, loads, now
 
 KEY = "connections"
+HOLD = "recovery_hold"  # after a restore that could not learn what has happened since the backup, see ops/policy.py
 LABELS = {"normal": "As approved for each provider", "own_network": "Offline mode: this computer and your own network only",
           "this_computer": "Strict offline mode: this computer only"}
 OUTSIDE = "outside"     # a place, like the localities of a provider: git hosts, search services
@@ -40,7 +41,7 @@ OPERATIONS = [
 
 
 class Connections:
-    """The stricter of what the configuration demands and what an administrator chose."""
+    """The strictest of what the configuration demands, what an administrator chose, and what holds after a restore until it is reconciled."""
 
     def __init__(self, db: Database, configured: str = "normal") -> None:
         self.db = db
@@ -52,8 +53,16 @@ class Connections:
             return "normal"
         return v if v in CONNECTIONS else "this_computer"  # a value that nobody understands must not open anything
 
+    def held(self) -> dict[str, Any] | None:
+        """Why nothing leaves the own network after a restore, until ``airag reconcile``. No choice of a mode ends it."""
+        v = self.db.scalar("SELECT value_json FROM settings WHERE key = ?", (HOLD,))
+        if v is None:
+            return None
+        d = loads(v, None)
+        return {"at": d.get("at"), "why": [str(x) for x in d["why"]]} if isinstance(d, dict) and isinstance(d.get("why"), list) else {"at": None, "why": ["the reason cannot be read"]}
+
     def mode(self) -> str:
-        return max(self.configured, self.chosen(), key=CONNECTIONS.index)
+        return max(self.configured, self.chosen(), "own_network" if self.held() else "normal", key=CONNECTIONS.index)
 
     def choose(self, mode: str) -> None:
         if mode not in CONNECTIONS:
@@ -66,10 +75,12 @@ class Connections:
         mode = self.mode()
         if place not in _BLOCKED[mode]:
             return ""
-        return "offline mode is on: AIRAG connects to " + ("nothing but this computer" if mode == "this_computer" else "nothing outside your own network")
+        return "offline mode is on: AIRAG connects to " + ("nothing but this computer" if mode == "this_computer" else "nothing outside your own network") + (
+            ". It holds since data was restored, until an administrator says what was used in the meantime: airag reconcile" if self.held() else "")
 
     def to_dict(self) -> dict[str, Any]:
-        mode = self.mode()
-        return {"mode": mode, "label": LABELS[mode], "chosen": self.chosen(), "configured": self.configured, "offline": mode != "normal",
-                "modes": [{"value": m, "label": LABELS[m], "possible": CONNECTIONS.index(m) >= CONNECTIONS.index(self.configured)} for m in CONNECTIONS],
+        mode, held = self.mode(), self.held()
+        least = max(self.configured, "own_network" if held else "normal", key=CONNECTIONS.index)
+        return {"mode": mode, "label": LABELS[mode], "chosen": self.chosen(), "configured": self.configured, "offline": mode != "normal", "held": held,
+                "modes": [{"value": m, "label": LABELS[m], "possible": CONNECTIONS.index(m) >= CONNECTIONS.index(least)} for m in CONNECTIONS],
                 "operations": OPERATIONS}

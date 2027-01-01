@@ -4,6 +4,9 @@ The database that is in use is never migrated in place. With the data directory 
 backup, migrates a copy, checks the copy, and exchanges the two by renaming. Whatever fails before that moment leaves the
 old database as it was, so the previous version can be started again.
 
+The backup is the only way back, so it has to be good at the moment when it is needed. One of an earlier attempt is used again only after it has been
+read from beginning to end. One that lacks files, or holds damaged ones, does not permit an upgrade by itself: the operator has to say so.
+
 There is no way back through migrations: to return to an older version after the exchange, restore the backup that was made
 before it (docs/rc7/UPGRADE_AND_ROLLBACK.md).
 """
@@ -25,8 +28,18 @@ from .. import __version__
 from ..config import Settings
 from ..db import Database
 from ..db.migrate import MigrationError, available_migrations, migrate
-from . import datadir
-from .backup import _integrity, fingerprint, run_backup
+from . import datadir, schema
+from .backup import (
+    BackupError,
+    NotEnoughSpace,
+    _integrity,
+    fingerprint,
+    note_check,
+    note_failed_check,
+    run_backup,
+    verify_backup,
+    what_is_lacking,
+)
 from .datadir import DataDirError, InUse
 
 log = logging.getLogger("airag.ops")
@@ -38,34 +51,10 @@ class UpgradeError(DataDirError):
 
 def inspect(settings: Settings) -> dict[str, Any]:
     """``state``: new | current | pending | newer | damaged. Changes nothing."""
-    newest = max(v for v, _, _ in available_migrations())
-    out: dict[str, Any] = {"state": "new", "schema": None, "newest": newest, "pending": []}
-    db = settings.db_path
-    if not db.is_file() or db.stat().st_size == 0:
-        return out
     try:
-        conn = sqlite3.connect(f"{db.resolve().as_uri()}?mode=rw", uri=True, timeout=10)
-        try:
-            tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-            applied = {r[0]: r[1] for r in conn.execute("SELECT version, checksum FROM schema_migrations")} \
-                if "schema_migrations" in tables else {}
-        finally:
-            conn.close()
+        return schema.state_of(settings.db_path, available_migrations())
     except sqlite3.OperationalError as exc:
         raise UpgradeError(f"the database cannot be opened: {exc}") from exc
-    except sqlite3.DatabaseError as exc:
-        return out | {"state": "damaged", "error": str(exc)}
-    if not applied:
-        # Interrupted while it was being created; or not a database of this application.
-        return out if tables <= {"schema_migrations"} else out | {"state": "damaged", "error": "it was not made by this application"}
-    out["schema"] = max(applied)
-    known = {v: hashlib.sha256(sql.encode()).hexdigest() for v, _, sql in available_migrations()}
-    if unknown := sorted(set(applied) - set(known)):
-        return out | {"state": "newer", "unknown": unknown}
-    if other := [v for v, c in applied.items() if known[v] != c]:
-        return out | {"state": "damaged", "error": f"migration {other[0]} is not the one that this version contains"}
-    out["pending"] = [n for v, n, _ in available_migrations() if v not in applied]
-    return out | {"state": "pending" if out["pending"] else "current"}
 
 
 def _refuse(settings: Settings, st: dict[str, Any]) -> None:
@@ -97,13 +86,23 @@ def _migrated(db_file: Path) -> list[str]:
     return applied
 
 
-def rehearse(settings: Settings) -> dict[str, Any]:
+def _incomplete(lacking: list[str], what: str) -> str:
+    return (f"{what}: {'; '.join(lacking[:5])}{f' and {len(lacking) - 5} more' if len(lacking) > 5 else ''}. After an upgrade it would be the only way back. Nothing"
+            " was changed. Put the files back first, from an older backup for example. To upgrade all the same: airag upgrade --accept-incomplete-backup"
+            " (./airagctl upgrade --accept-incomplete-backup)")
+
+
+def rehearse(settings: Settings, *, accept_incomplete: bool = False) -> dict[str, Any]:
     """Migrate a snapshot and throw it away. The application may be running."""
     st = inspect(settings)
     _refuse(settings, st)
     size = settings.db_path.stat().st_size if settings.db_path.exists() else 0
     out = {**st, "app_version": __version__, "database_bytes": size, "free_bytes": shutil.disk_usage(settings.data_dir).free}
     if st["state"] == "pending":
+        lacking = what_is_lacking(settings)
+        if lacking and not accept_incomplete:  # found here, before anybody stops the version that runs
+            raise UpgradeError(_incomplete(lacking, "a backup of this data would be incomplete"))
+        out["lacking"] = lacking
         datadir.check_space(settings.data_dir, 2 * size, "the rehearsal")
         # The lock keeps the hourly clean-up of a running server away from the copy.
         with datadir.operation(settings.data_dir, "rehearsal of an upgrade", wait_s=30), \
@@ -124,21 +123,53 @@ def rehearse(settings: Settings) -> dict[str, Any]:
     return out
 
 
-def _recovery_point(settings: Settings, schema: int) -> dict[str, Any]:
-    """The backup to return to. Repeated attempts on the same, unchanged data share one: the same database and the same files."""
-    same = [fingerprint(settings), schema]
-    last = datadir.read_state(settings.data_dir).get("before_upgrade") or {}
-    if last.get("of") == same and Path(str(last.get("path"))).is_file():
-        return dict(last)
-    info = run_backup(settings, name="airag-before-upgrade", locked=True)
-    if not info.get("verified"):
-        raise UpgradeError("the backup before the upgrade was not verified")
-    kept = {"path": info["path"], "bytes": info["bytes"], "sha256": info["sha256"], "of": same, "schema": schema, "at": time.time()}
-    datadir.note_state(settings.data_dir, before_upgrade=kept)
+def _still_good(settings: Settings, last: dict[str, Any], version: int) -> dict[str, Any] | None:
+    """Whether the backup of an earlier attempt can be read from beginning to end and is the one that was made then, and what it says. What is not stays where it is, and is noted."""
+    path = Path(str(last.get("path")))
+    if path.parent != settings.backups_dir.absolute() or path.is_symlink() or not path.is_file():
+        log.warning("the backup of the last attempt is not there any more: %s", path.name)
+        return None
+    try:
+        with open(path, "rb") as fh:
+            same = hashlib.file_digest(fh, "sha256").hexdigest() == last.get("sha256")
+        info = verify_backup(path, scratch=settings.tmp_dir)
+        if not same:
+            raise BackupError("it is not the file that was written at the last attempt")
+        if info["schema"] != version or info["includes_workspaces"] is False:
+            raise BackupError(f"it has schema {info['schema']}, and the data has {version}")
+    except NotEnoughSpace:
+        raise
+    except (BackupError, OSError) as exc:
+        note_failed_check(settings, path.name, exc if isinstance(exc, BackupError) else BackupError(f"cannot read it: {exc.strerror or exc}"))
+        log.warning("the backup of the last attempt is not used: %s: %s. A new one is made; the old file stays for you to look at", path.name, exc)
+        return None
+    note_check(settings, path.name, True, info=info)
+    return info
+
+
+def _lacks(info: dict[str, Any]) -> dict[str, Any]:
+    return {"missing": info["missing"], "damaged": info["damaged"], "lacking": info["problems"][:info["missing"] + info["damaged"]]}
+
+
+def _recovery_point(settings: Settings, version: int, accept_incomplete: bool) -> dict[str, Any]:
+    """The backup to return to. Repeated attempts on the same, unchanged data share one: the same database and the same files. It is checked every time."""
+    same = [fingerprint(settings), version]
+    last = datadir.read_state(settings.data_dir).get("before_upgrade")
+    if isinstance(last, dict) and last.get("of") == same and (found := _still_good(settings, last, version)):
+        kept = last | _lacks(found)  # a version before RC10D.2B has not written down what it lacks
+    else:
+        info = run_backup(settings, name="airag-before-upgrade", locked=True)
+        if not info.get("verified"):
+            raise UpgradeError("the backup before the upgrade was not verified")
+        kept = {"path": info["path"], "bytes": info["bytes"], "sha256": info["sha256"], "of": same, "schema": version, "at": time.time()} | _lacks(info)
+    if kept != last:
+        datadir.note_state(settings.data_dir, before_upgrade=kept)
+    if (kept["missing"] or kept["damaged"]) and not accept_incomplete:
+        raise UpgradeError(_incomplete(kept["lacking"], f"the backup before the upgrade, {Path(kept['path']).name}, is incomplete"))
     return kept
 
 
-def bring_up_to_date(settings: Settings, *, wait_s: float = 30.0) -> dict[str, Any]:
+def bring_up_to_date(settings: Settings, *, wait_s: float = 30.0, accept_incomplete: bool = False) -> dict[str, Any]:
     """Create, upgrade or accept the database. Raises instead of starting with data that does not fit."""
     st = inspect(settings)
     if st["state"] == "current":
@@ -163,7 +194,7 @@ def bring_up_to_date(settings: Settings, *, wait_s: float = 30.0) -> dict[str, A
         log.warning("the database has schema %s, this version needs %s: making a backup, then upgrading", st["schema"], st["newest"])
         size = settings.db_path.stat().st_size
         datadir.check_space(data, 2 * size, "the upgrade")
-        point = _recovery_point(settings, st["schema"])
+        point = _recovery_point(settings, st["schema"], accept_incomplete)
         start = time.monotonic()
         try:
             with tempfile.TemporaryDirectory(prefix=datadir.UPGRADE, dir=data) as tmp:
