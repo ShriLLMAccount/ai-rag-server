@@ -215,7 +215,9 @@ def bring_up_to_date(settings: Settings, *, wait_s: float = 30.0, accept_incompl
             raise UpgradeError(f"the upgrade failed: {exc}. The data is unchanged: the previous version can be started again. A backup"
                                f" is in {point['path']}") from exc
         done = {"from_schema": st["schema"], "to_schema": st["newest"], "applied": applied, "backup": point["path"],
-                "seconds": round(time.monotonic() - start, 2), "at": time.time(), "app_version": __version__}
+                "seconds": round(time.monotonic() - start, 2), "at": time.time(), "app_version": __version__, "cannot_be_brought_back": point["lacking"]}
         datadir.note_state(data, last_upgrade=done)
         log.warning("upgraded the database to schema %s; to return to the previous version, restore %s", st["newest"], Path(point["path"]).name)
+        if point["missing"] or point["damaged"]:
+            log.warning("this was accepted although that backup is incomplete. What cannot be brought back from it: %s", "; ".join(point["lacking"]))
         return inspect(settings) | done

@@ -817,9 +817,12 @@ class ProviderRegistry:
                 "capability_report": capability_report(p, model, tested) if p else None}
 
     def usage_today(self, provider_id: str) -> dict[str, Any]:
-        day = datetime.fromtimestamp(now(), UTC).strftime("%Y-%m-%d")
-        r = self.db.one("SELECT * FROM provider_usage WHERE provider_id = ? AND day = ?", (provider_id, day))
-        return dict(r) if r else {"requests": 0, "errors": 0, "prompt_tokens": 0, "completion_tokens": 0}
+        """Since midnight in UTC. What was counted on a day that is still to come is among it: then the clock was set back, and a limit that was used up does not begin anew."""
+        r = self.db.one("SELECT COALESCE(SUM(requests), 0) AS requests, COALESCE(SUM(errors), 0) AS errors, COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,"
+                        " COALESCE(SUM(completion_tokens), 0) AS completion_tokens, COALESCE(SUM(total_latency_ms), 0) AS total_latency_ms FROM provider_usage"
+                        " WHERE provider_id = ? AND day >= ?", (provider_id, datetime.fromtimestamp(now(), UTC).strftime("%Y-%m-%d")))
+        assert r is not None
+        return dict(r)
 
     def usage_days(self, n: int = 30) -> list[dict[str, Any]]:
         """What was sent on each of the last days (UTC), as counted here. Tokens are those that the providers have reported; one that reports none adds none."""

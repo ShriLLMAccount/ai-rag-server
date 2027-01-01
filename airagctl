@@ -569,6 +569,8 @@ cmd_export_backup() {
     [[ $1 != */* ]] || usage_error "export-backup takes a name from ./airagctl backups"
     need_env; need_docker; need_image
     local to want have
+    # What leaves this machine is read from beginning to end first: a check of some days ago does not know what the disk has done since.
+    ((DRY)) || airag_alone backup verify "/data/backups/$1" >/dev/null || die "the backup cannot be used, so it is not copied"
     if [[ $2 == - ]]; then  # into a program that encrypts it, so that it never lies on a disk in the clear
         if ((DRY)); then note "would write backup $1 to standard output"; return; fi
         # shellcheck disable=SC2016
@@ -645,7 +647,7 @@ cmd_restore() {
         checked=$(airag_alone backup restore "/data/backups/$name" "${args[@]}" --dry-run)
         [[ $checked != *'"includes_workspaces": false'* ]] || files=" This backup has no files of projects; the present ones stay as they are."
     fi
-    confirm "Replace the data in $(data_dir) by $name? What is there now is moved aside, not deleted. Accounts and passwords become those of the backup too; what was forbidden, limited or used since then stays so.$files"
+    confirm "Replace the data in $(data_dir) by $name? What is there now is moved aside, not deleted. Accounts become those of the backup too, with the present passwords as far as it is surely the same account; what was forbidden, limited or used since then stays so.$files"
     exchange_data "the restore" "/data/backups/$name" "${args[@]}"
 }
 cmd_undo_restore() {

@@ -60,6 +60,7 @@ def service(data: Path, sid: str = "sx", *, enabled: bool = True, limit: int = 5
 
 
 def today(back: int = 0) -> str:
+    """``back`` days ago, so -1 is tomorrow. (``policy.today`` in the application counts the other way round.)"""
     return datetime.fromtimestamp(time.time() - back * 86400, UTC).strftime("%Y-%m-%d")
 
 

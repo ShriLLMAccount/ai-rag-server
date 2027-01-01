@@ -219,6 +219,8 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
     print(f"applied: {st['applied'] or 'none'}; schema version {st['schema']}")
     if st.get("backup"):
         print(f"the state before the upgrade is in {st['backup']}")
+    for p in st.get("cannot_be_brought_back") or []:
+        print(f"WARNING: you have accepted that this cannot be brought back from it: {p}", file=sys.stderr)
     for pid, why in _not_as_stored(s).items():
         print(f"NOTE: provider {pid}: {why}", file=sys.stderr)
     return 0
@@ -437,7 +439,13 @@ def _incomplete(info: dict[str, Any]) -> str:
 
 
 def _say_what_was_kept(info: dict[str, Any]) -> None:
+    from .core import resources
     from .ops import checks
+
+    if n := info["earlier_passwords"]:
+        user = "docker compose exec app airag user" if resources.in_container() else "airag user"
+        print(f"  PASSWORDS: {n} account(s) can sign in with the password of the time of the backup. Is there one that was changed since, because somebody else knew it for"
+              f" example? Then, before you let anybody in: {user} set-password NAME, or {user} disable NAME")
 
     for r in info["revived"]:
         print(f"  attention: {ascii(r)[1:-1]}")
@@ -482,8 +490,16 @@ def cmd_backup(args: argparse.Namespace) -> int:
                 seen = b["check"] or {}
                 lacks = f" ({seen.get('missing', 0)} missing, {seen.get('damaged', 0)} damaged)" if b["condition"] == "incomplete" else ""
                 made = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(b["created_at"])) + ("" if b["created_known"] else " (time of the file)")
-                print(f"{b['name']}\t{b['bytes']} bytes\t{b['kind']}\tmade {made}\t{b['condition']}{lacks}"
-                      + (f", checked {time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime(seen['at']))}" if seen.get("at") else ""))
+                day = lambda c: time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(c["at"])) if c.get("at") else "at a time that is not known"  # noqa: E731
+                if b["check"]:
+                    found_then = f"{b['condition']}{lacks} when it was checked, {day(seen)}"
+                elif b["changed_since_check"]:
+                    found_then = f"not checked: the file has changed since its check, {day(b['earlier_check'])}"
+                elif b["earlier_check"]:
+                    found_then = f"not checked by this version: an older version has noted a check, {day(b['earlier_check'])}, but not of which file"
+                else:
+                    found_then = "not checked"
+                print(f"{b['name']}\t{b['bytes']} bytes\t{b['kind']}\tmade {made}\t{found_then}")
             if not found:
                 print(f"no backups in {s.backups_dir}")
             if others := backup.not_recognised(s.backups_dir):
@@ -540,7 +556,7 @@ def cmd_backup(args: argparse.Namespace) -> int:
         if info["settings"].get("changed") or info["settings"].get("set_again"):
             print("  the configuration is not part of a backup. Settings that differed from the defaults: "
                   + checks.command("verify NAME", "backup verify ARCHIVE"))
-        print("  accounts, passwords and settings are those of the backup too; what was forbidden, limited or used since then stays so")
+        print("  accounts and settings are those of the backup too; what was forbidden, limited or used since then stays so")
         print("  everybody has to sign in again, workers need new tokens, and unfinished runs wait until you continue them (in 0.1.0rc7 or newer)")
     elif args.backup_cmd == "undo-restore":
         info = backup.undo_restore(s.data_dir, args.name or "", dry_run=args.dry_run, force=args.force)

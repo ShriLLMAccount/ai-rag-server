@@ -33,6 +33,13 @@ const EXPECTED = [/HTTP 401 GET .*\/api\/auth\/me$/, /Failed to load resource/];
     await page.goto(BASE + '/#/admin/status');
     await page.waitForSelector('.attention li:has-text("airag reconcile")');
   });
+  await step('a backup that was changed since its check is not called good', page, async () => {
+    await page.waitForSelector('#backups .badge.warn:has-text("changed since its check")');
+    await page.waitForSelector('#backups :text("A check says what was found when it was made")');
+    await page.waitForSelector('#backups :text("The file has changed since")');
+    if (await page.$('#backups .badge:has-text("good")')) throw new Error('it is called good');
+    await inside(page); await contrast(page);
+  });
   await step('an incomplete backup is not called good, and it is said what it lacks', page, async () => {
     await page.click('button:has-text("Make a backup now")');
     await page.waitForSelector('#backups .badge:has-text("incomplete, just now")');

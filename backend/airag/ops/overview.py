@@ -103,6 +103,15 @@ class Operations:
         return {**known, "disk_total": du.total, "disk_free": du.free, "disk_used": du.used}
 
 
+def _still_that_file(last: dict[str, Any]) -> dict[str, Any]:
+    """``unchanged``: ``None`` if an older version has not written down which file it was."""
+    try:
+        now_ = backup.identity(Path(str(last.get("path"))).stat())
+    except OSError:
+        return {"there": False, "unchanged": None}
+    return {"there": True, "unchanged": now_ == last["file"] if isinstance(last.get("file"), list) else None}
+
+
 def _backups(ctx: AppContext) -> dict[str, Any]:
     running, last_result = ctx.operations.present()  # first: whoever reads "nothing is running" must also get what the last one wrote
     s, state = ctx.settings, datadir.read_state(ctx.settings.data_dir)
@@ -110,7 +119,7 @@ def _backups(ctx: AppContext) -> dict[str, Any]:
     last = state.get("last_backup") or {}
     return {"files": found[:20], "count": len(found), "bytes": sum(b["bytes"] for b in found),
             "last": {k: last.get(k) for k in ("created_at", "seconds", "bytes", "files", "point_in_time", "verified", "missing", "damaged")}
-            | {"there": Path(str(last.get("path"))).is_file()} if last else None,
+            | _still_that_file(last) if last else None,
             "running": running, "last_result": last_result}
 
 

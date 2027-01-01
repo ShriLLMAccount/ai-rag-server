@@ -203,6 +203,18 @@ def test_defect_a_backup_can_go_into_a_program_that_encrypts_and_come_back_witho
     assert {p.name for p in set(tmp_path.rglob("*")) - before} <= {"imported"}
 
 
+@pytest.mark.parametrize("to", ["-", "x.tar.gz"])
+def test_defect_a_damaged_backup_does_not_leave_the_machine(ctl: Machine, tmp_path: Path, to: str) -> None:  # noqa: F811
+    """What was found at an earlier check is not asked: it is read before it is copied, and nothing of it is written if it is damaged."""
+    ctl.ready(tmp_path)
+    docker = ctl.bin / "docker"
+    docker.write_text(docker.read_text().replace('*"exec cat"*) printf archive ;;', '*"exec cat"*) printf archive ;;\n    *"backup verify /data/backups/"*) echo "checksum mismatch" >&2; exit 1 ;;'))
+    out = tmp_path / "disk"
+    out.mkdir()
+    r = ctl("export-backup", NAME, to, cwd=out)
+    assert r.returncode != 0 and r.stdout == "" and "checksum mismatch" in r.stderr and list(out.iterdir()) == [], r.stdout + r.stderr
+
+
 def test_what_damage_looks_like_names_no_content(data: Path, tmp_path: Path) -> None:
     damage_upload(data)
     r = airag(data, "backup", "create")

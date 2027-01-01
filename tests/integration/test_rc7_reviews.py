@@ -263,7 +263,8 @@ def test_a_check_before_a_restore_says_that_the_version_is_too_old(tmp_path: Pat
 
 
 def test_a_restore_keeps_what_was_withdrawn_since_and_says_so(tmp_path: Path) -> None:
-    """Until RC10D.2B these were only named, and in force again. Only the earlier password still is: nobody is told it, and the owner of the account knows it (CODEX-05)."""
+    """Until RC10D.2B these were only named, and in force again. An account keeps its
+    present password too since the owner decided so. Only 'other', which no password can match, does not take the place of one that works."""
     data = tmp_path / "data"
     fill(data)
     s = make_settings(tmp_path, data_dir=data)

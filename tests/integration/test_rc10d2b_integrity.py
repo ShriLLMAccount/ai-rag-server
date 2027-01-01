@@ -332,8 +332,9 @@ def test_what_is_no_backup_is_not_called_one_and_stays(tmp_path: Path) -> None:
     assert {"photos.tar.gz", "notes.txt", "link.tar.gz"} <= {p.name for p in s.backups_dir.iterdir()}
 
 
-def test_a_full_disk_does_not_keep_old_backups_from_being_deleted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Archives of RC7 to RC10D.2A say how many files are missing, not which. To find out, the database has to be unpacked, and a full disk is why one deletes."""
+def test_archives_that_cannot_tell_are_not_deleted_on_a_full_disk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Archives of RC7 to RC10D.2A say how many files are missing, not which, and not that one is damaged. To find out, the database has to be unpacked. On a full disk
+    nothing is deleted then: until the review of RC10D.2B "none is missing" was taken for "complete"."""
     data = tmp_path / "data"
     fill(data)
     s = make_settings(tmp_path, data_dir=data)
@@ -356,6 +357,10 @@ def test_a_full_disk_does_not_keep_old_backups_from_being_deleted(tmp_path: Path
     def full(*a: Any, **kw: Any) -> None:
         raise backup.NotEnoughSpace("not enough free space")
 
-    monkeypatch.setattr(backup, "verify_backup", full)
+    with monkeypatch.context() as m:
+        m.setattr(backup, "verify_backup", full)
+        with pytest.raises(backup.NotEnoughSpace, match="Nothing was deleted"):
+            backup.prune_backups(s, 1)
+    assert len(list((data / "backups").glob("*.tar.gz"))) == 4
     found = backup.prune_backups(s, 1)
     assert sorted(found["deleted"]) == [oldest, lacks] and sorted(p.name for p in (data / "backups").glob("*.tar.gz")) == [whole, newest]

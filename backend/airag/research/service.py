@@ -125,7 +125,8 @@ class Research:
         return self.db.execute("DELETE FROM research_services WHERE id = ?", (service_id,)).rowcount > 0
 
     def used_today(self, service_id: str) -> int:
-        return int(self.db.scalar("SELECT requests FROM research_usage WHERE service_id = ? AND day = ?", (service_id, _today())) or 0)
+        """Since midnight in UTC, and on days that are still to come: then the clock was set back, and the limit does not begin anew."""
+        return int(self.db.scalar("SELECT SUM(requests) FROM research_usage WHERE service_id = ? AND day >= ?", (service_id, _today())) or 0)
 
     def unusable(self, s: dict[str, Any]) -> str:
         """Why this service is not asked at present, whoever wants it. '' if nothing is in the way."""
@@ -213,7 +214,7 @@ class Research:
             qid, text = new_id("rq_"), " ".join(query.split())
             with self.db.tx() as c:  # counted before it leaves, so that a crash or a second question at the same time cannot pass the limit
                 c.execute("INSERT INTO research_usage(service_id, day, requests) VALUES (?,?,1) ON CONFLICT(service_id, day) DO UPDATE SET requests = requests + 1", (s["id"], _today()))
-                if c.execute("SELECT requests FROM research_usage WHERE service_id = ? AND day = ?", (s["id"], _today())).fetchone()[0] > s["config"]["daily_limit"]:
+                if self.used_today(s["id"]) > s["config"]["daily_limit"]:
                     raise ResearchError("the limit of questions a day is reached", 409)
                 c.execute("INSERT INTO research_queries(id, conversation_id, owner_id, service_id, service_name, host, query, status, asked_at) VALUES (?,?,?,?,?,?,?,'sent',?)",
                           (qid, conv["id"], conv["owner_id"], s["id"], s["display_name"], out.host, text, now()))

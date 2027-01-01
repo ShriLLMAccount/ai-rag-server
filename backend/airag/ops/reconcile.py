@@ -38,6 +38,8 @@ def report(ctx: AppContext) -> dict[str, Any]:
                      f" ${used['daily']:.4f} and {requests} request(s), this month ${used['monthly']:.4f}; limits: {', '.join(limits) or 'none'}")
     for s in ctx.research.services():
         lines.append(f"search service {s['id']}: {'enabled' if s['enabled'] else 'disabled'}; recorded today {ctx.research.used_today(s['id'])} question(s) of {s['config']['daily_limit']}")
+    if policy.clock_is_behind(ctx.db.conn):
+        lines.append(f"some of this is counted on days that are still to come: here it is {policy.today()} (UTC). Is that right? If not, set the clock first. Until those days have passed it counts as used today")
     return {"held": ctx.connections.held(), "lines": lines, "mode_afterwards": max(ctx.connections.configured, ctx.connections.chosen(), key=policy.CONNECTIONS.index)}
 
 
@@ -79,7 +81,8 @@ def confirm(ctx: AppContext, *, spent_today: list[str], spent_month: list[str], 
             have = ctx.providers.usage_today(name)["requests"] if name in providers else ctx.research.used_today(name)
             if n < have:
                 raise ReconcileError(f"--requests-today {name}: {have} are recorded already, and a recorded number is not lowered. Nothing was changed")
-            c.execute(f"INSERT INTO {table}({key}, day, requests) VALUES (?,?,?) ON CONFLICT({key}, day) DO UPDATE SET requests = excluded.requests", (name, policy.today(), int(n)))  # noqa: S608
+            c.execute(f"INSERT INTO {table}({key}, day, requests) VALUES (?,?,?) ON CONFLICT({key}, day) DO UPDATE SET requests = requests + excluded.requests",  # noqa: S608
+                      (name, policy.today(), int(n) - have))  # what lies on days that are still to come is among those we have
             noted.append(f"{name}: {int(n)} request(s) today")
         for name in {**day, **month}:
             cfg, have_usd = providers[name], ctx.providers.costs.spent(providers[name])

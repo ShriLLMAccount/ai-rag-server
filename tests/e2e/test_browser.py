@@ -100,6 +100,10 @@ def test_what_is_seen_after_a_restore_on_another_machine(tmp_path: Path) -> None
     first.db.close()
     second = make_settings(tmp_path / "second")
     restore_backup(archive, second.data_dir)
+    checked = create_backup(second)
+    st = checked.stat()
+    checked.write_bytes(checked.read_bytes()[:-1] + b"x")  # other content, and the same size and time as when it was checked
+    os.utime(checked, ns=(st.st_atime_ns, st.st_mtime_ns))
     upload = next(second.uploads_dir.glob(f"{saved['id']}*"))
     upload.write_bytes(upload.read_bytes().replace(b"23", b"32"))
     _walk(build_context(second), SCRIPT.with_name("recovery_walk.cjs"), tmp_path / "screenshots")

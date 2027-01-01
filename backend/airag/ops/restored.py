@@ -53,8 +53,9 @@ def prepare(db_file: Path, *, archive: str, created: str, undone: bool = False) 
     remove_credentials(db_file, mark={"archive": archive, "created_at_utc": created, "at": time.time()} | ({"undone": True} if undone else {}))
 
 
-def revived(present: Path, coming: Path) -> list[str]:
-    """What comes back although it was changed since, and is not held back by ``policy``. The names are for the person who restores."""
+def revived(present: Path | None, coming: Path) -> tuple[list[str], int]:
+    """Passwords that come back: in words, those that are known to have been changed since; and how many accounts can sign in with one that is not the present one, as far
+    as anybody can tell. To be asked after ``carry_over``."""
     def read(db_file: Path) -> dict[str, tuple[Any, ...]]:
         conn = _readonly(db_file)
         try:
@@ -62,12 +63,14 @@ def revived(present: Path, coming: Path) -> list[str]:
         finally:
             conn.close()
 
+    old_users = read(coming)
     try:
-        users, old_users = read(present), read(coming)
+        users = read(present) if present is not None and present.is_file() else {}
     except (sqlite3.Error, OSError):  # the present data may be damaged; that is why one restores
-        return []
-    return [f"{name} has the earlier password again" for name, (disabled, password) in sorted(old_users.items())
-            if not disabled and (now_ := users.get(name)) is not None and not now_[0] and now_[1] != password]
+        users = {}
+    return ([f"{name} has the earlier password again" for name, (disabled, password) in sorted(old_users.items())
+             if not disabled and (now_ := users.get(name)) is not None and not now_[0] and now_[1] != password],
+            sum(not disabled and (name not in users or users[name][1] != password) for name, (disabled, password) in old_users.items()))
 
 
 def _readonly(db_file: Path) -> sqlite3.Connection:
@@ -78,7 +81,8 @@ def _costs(old: sqlite3.Connection, new: sqlite3.Connection, say: Callable[[str]
     """The record of every single request, without which a budget would begin again at zero. Returns whether it is lost."""
     if "provider_requests" not in _tables(old):
         return False
-    since = time.time() - 62 * 86400  # more than any budget looks back
+    newest = old.execute("SELECT MAX(started_at) FROM provider_requests").fetchone()[0]
+    since = min(time.time(), newest or time.time()) - 62 * 86400  # more than any budget looks back; also if the clock runs ahead at present
     columns = [r[1] for r in old.execute("PRAGMA table_info(provider_requests)") if r[1] != "id"]
     there = [r[1] for r in new.execute("PRAGMA table_info(provider_requests)")] if "provider_requests" in _tables(new) else []
     use = [c for c in columns if c in there]
@@ -167,6 +171,8 @@ def _merge(old: sqlite3.Connection, new: sqlite3.Connection, aside: str, back_fr
         in_both = {k: {i: v for i, v in rows.items() if i in now_[k] and k not in ("users", "consent", "choices")} for k, rows in before.items()}
         after = {k: before[k] | rows for k, rows in policy.stricter(now_, in_both, {}, say).items()}
     policy.write(new, before, after)
+    if same and (n := policy.passwords(old, new, undone=bool(back_from))):
+        say(f"{n} account(s) keep their present password")
     lost = _costs(old, new, say)
     lost = policy.counters(old, new) or lost
     policy.stops(old, new)
@@ -178,7 +184,7 @@ def _merge(old: sqlite3.Connection, new: sqlite3.Connection, aside: str, back_fr
     if lost:
         why.append("the backup is from a version that did not record costs or questions, so what was asked and spent since is not in it")
     if policy.clock_is_behind(new):
-        why.append("requests are counted on days that the clock of this machine says are still to come, so nobody can tell what was used today")
+        why.append("requests are counted on days that are still to come, as the clock of this machine says, so nobody can tell what was used today")
     if why:
         policy.hold(new, why)
     if aside:

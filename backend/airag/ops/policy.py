@@ -14,7 +14,8 @@ database takes its place, it is told what has happened since:
 Undoing a restore needs one thing more. The restored data is stricter in places only because the backup was older, and nobody has decided that. So the
 restored database remembers where it differs from what it has replaced (``BASE``), and only what has changed since counts as a decision.
 
-Passwords are not among it: they are those of the data that comes back, and the person is told.
+Passwords: the present one stays, for an account that is surely the same one (``passwords``). Otherwise nobody knows which is the newer one; then it is that of the
+data that comes back, and the person is told.
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
+from ..auth.passwords import readable
 from ..config import CONNECTIONS
 from ..core.connections import HOLD, KEY
 
@@ -304,8 +306,30 @@ def today(days: int = 0) -> str:
 
 
 def clock_is_behind(conn: sqlite3.Connection) -> bool:
-    """Something was counted on a day that has not come yet. Then nobody knows which day it is, and the allowance of today may be used up already."""
-    return any(t in tables(conn) and conn.execute(f"SELECT 1 FROM {t} WHERE day > ? AND requests > 0", (today(1),)).fetchone() for t in COUNTERS)  # noqa: S608
+    """Something was counted or paid for on a day (UTC) that has not come yet. Then nobody knows which day it is, and the allowance of today may be used up already.
+
+    The limits themselves count what lies on such a day as used today (``ProviderRegistry.usage_today``, ``Research.used_today``, ``costs._midnight``)."""
+    there, day = tables(conn), today()
+    if any(t in there and conn.execute(f"SELECT 1 FROM {t} WHERE day > ? AND requests > 0 LIMIT 1", (day,)).fetchone() for t in COUNTERS):  # noqa: S608
+        return True
+    tomorrow = datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=UTC).timestamp() + 86400
+    return "provider_requests" in there and conn.execute("SELECT 1 FROM provider_requests WHERE started_at >= ? AND cost_kind <> 'refused' LIMIT 1", (tomorrow,)).fetchone() is not None
+
+
+# -- who signs in ------------------------------------------------------------------------------------------------------------------------
+def passwords(old: sqlite3.Connection, new: sqlite3.Connection, *, undone: bool) -> int:
+    """An account with the same number and the same name is the same one, if the present table of accounts is undamaged. It keeps the present password, so a restore does not
+    bring back one that was given up. Returns for how many it was another one. Whether they may sign in is decided elsewhere.
+
+    ``undone``: a restore is taken back. Then the later change counts, because a restore by an older version has put the password of the backup in place of a newer one."""
+    if str(old.execute("PRAGMA integrity_check(users)").fetchone()[0]) != "ok":
+        return 0
+    ask = "SELECT id, username, password_hash, updated_at FROM users"
+    there = {(r[0], r[1]): r[2:] for r in new.execute(ask)}
+    other = [(h, at, i) for i, name, h, at in old.execute(ask)
+             if (c := there.get((i, name))) is not None and c[0] != h and readable(h) and not (undone and at < c[1])]
+    new.executemany("UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?", other)
+    return len(other)
 
 
 # -- not known -----------------------------------------------------------------------------------------------------------------------

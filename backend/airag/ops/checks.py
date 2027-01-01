@@ -161,26 +161,39 @@ def _care(settings: Settings, now: float) -> Iterator[tuple[str, str, str]]:
         yield "clock", WARN, "the clock is behind the last start of the server. Set it before going on: sign-ins and schedules depend on it"
     if not settings.db_path.is_file():
         return
-    from .backup import list_backups
+    from .backup import identity, list_backups
+    from .policy import clock_is_behind
+
+    with contextlib.suppress(sqlite3.Error, OSError), contextlib.closing(sqlite3.connect(f"{settings.db_path.resolve().as_uri()}?mode=ro", uri=True)) as conn:
+        if clock_is_behind(conn):
+            yield "clock", WARN, ("requests are counted on days that are still to come, so the clock is behind, or was ahead for some time. Until those days have passed these"
+                                  " requests count as used today, and no limit begins anew")
 
     backups = [b for b in list_backups(settings.backups_dir) if b["kind"] in ("backup", "imported")]
     last = state.get("last_backup") or {}
     bad = [b["name"] for b in backups if b["condition"] == "damaged"]
     unseen = [b["name"] for b in backups if b["kind"] == "imported" and b["condition"] == "not checked"]  # nobody knows yet what it is
-    usable = [b for b in backups if b["name"] not in (*bad, *unseen) and (b["check"] or {}).get("includes_workspaces") is not False]
+    changed = [b["name"] for b in backups if b["changed_since_check"]]
+    usable = [b for b in backups if b["name"] not in (*bad, *unseen, *changed) and (b["check"] or {}).get("includes_workspaces") is not False]
     good = [b["created_at"] for b in usable]
     # One that was written to another place counts too, as long as it is there; what was moved away cannot be known.
-    if (p := str(last.get("path") or "")) and Path(p).parent != settings.backups_dir.absolute() and last.get("includes_workspaces") and Path(p).is_file():
+    if (p := str(last.get("path") or "")) and Path(p).parent != settings.backups_dir.absolute() and last.get("includes_workspaces") and Path(p).is_file() \
+            and last.get("file", identity(Path(p).stat())) == identity(Path(p).stat()):
         good.append(float(last.get("created_at") or 0))
     newest = max(good, default=0.0)
     if bad:
         yield "backup", WARN, f"{len(bad)} backup(s) did not pass the last check: {', '.join(bad[:3])}"
+    if changed:
+        yield "backup", WARN, (f"{len(changed)} backup(s) changed since they were checked, or other files are in their place: {', '.join(changed[:3])}. What the check found does not hold for"
+                               f" them; {command('verify NAME', 'backup verify NAME')}")
     if not newest:
-        yield "backup", WARN, "there is no usable backup" if bad else "the only backup(s) have another name and have not been checked" if unseen else "there is no backup yet" if not last else "the backups that were made are not here any more"
+        yield "backup", WARN, "there is no usable backup" if bad or changed else "the only backup(s) have another name and have not been checked" if unseen else "there is no backup yet" if not last else "the backups that were made are not here any more"
     elif now - newest > BACKUP_AGE_DAYS * DAY:
         yield "backup", WARN, f"the last backup is {int((now - newest) / DAY)} days old"
     else:
         yield "backup", OK, f"the last backup is {(now - newest) / 3600:.0f} hours old"
+    if usable and usable[0]["created_at"] == newest and usable[0]["condition"] == "not checked":
+        yield "backup", WARN, f"the last backup, {usable[0]['name']}, has not been checked by this version, so nobody knows whether it is good; {command('verify NAME', 'backup verify NAME')}"
     if unseen:
         yield "backup", WARN, f"{len(unseen)} file(s) among the backups have another name and have not been checked: {', '.join(unseen[:3])}; {command('verify NAME', 'backup verify NAME')}"
     of = (usable[0]["check"] or {}) if usable and usable[0]["created_at"] == newest else last if newest else {}

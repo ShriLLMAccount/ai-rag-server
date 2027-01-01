@@ -383,7 +383,7 @@ def test_defect_a_backup_without_a_record_of_costs_is_held(data: Path) -> None:
 def test_defect_a_clock_that_was_set_back_is_noticed(data: Path) -> None:
     """The counters of "tomorrow" say that today is not what the clock claims. Without them the allowance would begin anew."""
     db(data, "DELETE FROM provider_usage", "DELETE FROM research_usage")
-    used(data, 50, day=today(-2))
+    used(data, 50, day=today(-1))  # the next day, which was not noticed at first: test_rc10d2b_review.py
     name = made(data)
     said = restore(data, name)
     assert mode(data) == "own_network" and "clock" in said, said

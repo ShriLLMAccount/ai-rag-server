@@ -70,6 +70,15 @@ def verify_password(password: str, encoded: str) -> bool:
     return hmac.compare_digest(dk, expected)
 
 
+def readable(encoded: object) -> bool:
+    """Whether a password can match it at all. One that is damaged would lock its owner out."""
+    try:
+        scheme, log2_n, r, p, salt, key = str(encoded).split("$")
+        return scheme == "scrypt" and 0 < int(log2_n) < 25 and int(r) > 0 and int(p) > 0 and len(base64.b64decode(salt, validate=True)) >= 8 and len(base64.b64decode(key, validate=True)) >= 16
+    except ValueError:
+        return False
+
+
 # A precomputed hash used to equalize timing when the username does not exist.
 _DUMMY_HASH: str | None = None
 
