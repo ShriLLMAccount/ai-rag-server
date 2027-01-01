@@ -375,12 +375,12 @@ def _snapshot(settings: Settings, copy: Path) -> None:
     restored.remove_credentials(copy)
 
 
-def _content(settings: Settings, files: list[dict[str, Any]] | None) -> Callable[[str, str, bool], str | None]:
+def _content(workspaces: Path, files: list[dict[str, Any]] | None, max_bytes: int = 0) -> Callable[[str, str, bool], str | None]:
     """Hash of a file of a workspace, for ``forget.clean_copy``: of what the archive holds, or if it holds no workspaces of what is on the disk."""
     archived = {f["path"]: f["sha256"] for f in files} if files is not None else None
 
     def sha_of(project: str, ref: str, compare: bool) -> str | None:
-        root = settings.workspaces_dir / project
+        root = workspaces / project
         if archived is not None and (sha := archived.get(f"data/workspaces/{project}/{ref}")) is not None:
             return str(sha)
         if root.is_symlink() or not root.is_dir():
@@ -391,7 +391,7 @@ def _content(settings: Settings, files: list[dict[str, Any]] | None) -> Callable
             if not compare:
                 safefs.lstat(str(root), ref)
                 return "-"
-            return hashlib.sha256(safefs.read_file(str(root), ref, settings.retrieval.max_file_bytes)).hexdigest()
+            return hashlib.sha256(safefs.read_file(str(root), ref, max_bytes)).hexdigest()
         except (FileNotFoundError, NotADirectoryError):
             return ""
         except (OSError, safefs.PathError):
@@ -441,7 +441,7 @@ def _write_archive(settings: Settings, partial: Path, stamp: str, *, include_wor
                 sink = _Sink(raw, partial.parent)
                 with tarfile.open(fileobj=sink, mode="w:gz", compresslevel=6) as tar:  # type: ignore[arg-type]
                     files = [m for src, arc in members if (m := _add_file(tar, src, arc)) is not None]
-                    forget.clean_copy(db_copy, _content(settings, files if include_workspaces else None))
+                    forget.clean_copy(db_copy, _content(settings.workspaces_dir, files if include_workspaces else None, settings.retrieval.max_file_bytes))
                     integrity = _integrity(db_copy)
                     if integrity != "ok":
                         raise BackupError(f"database integrity check failed: {integrity}")
@@ -913,6 +913,8 @@ def restore_backup(archive: Path, target_dir: Path, *, force: bool = False, dry_
             _check_target(target, replaced)
             info["problems"] += _finish_tree(staging, manifest)
             restored.prepare(staging / DB_MEMBER, archive=archive.name, created=str(info["created_at_utc"] or ""))
+            if info["includes_workspaces"] is not False:  # an older version may have left passages in it that its files do not have
+                forget.clean_copy(staging / DB_MEMBER, _content(staging / "data" / "workspaces", manifest["files"]))
             info["seconds_to_unpack"] = round(time.monotonic() - start, 2)
             info["revived"] = restored.revived(target / "airag.db", staging / DB_MEMBER) if occupied else []
             info["carried_over"] = restored.carry_over(target / "airag.db", staging / DB_MEMBER) if occupied else []

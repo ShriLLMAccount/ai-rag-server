@@ -275,23 +275,54 @@ def test_an_answer_keeps_what_it_cites_and_undo_keeps_its_copy(app_ctx: Any, tmp
     assert set(in_database(s.db_path, GONE)) <= {"messages", "conversations", "message_context", "requests"}, "nothing that the search uses"
 
 
-def test_an_older_backup_with_obsolete_passages_is_put_right_by_its_first_start(app_ctx: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Such backups exist, and nothing changes them. After a restore the files count."""
+def older_backup(ctx: Any, monkeypatch: pytest.MonkeyPatch, **kw: Any) -> Path:
+    """As versions before this one make it. Such backups exist, and nothing changes them."""
+    with monkeypatch.context() as m:
+        m.setattr(backup.forget, "clean_copy", lambda *_: None)
+        return made(ctx, **kw)
+
+
+def test_defect_an_older_backup_with_obsolete_passages_is_put_right_when_it_is_restored(app_ctx: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     client, ctx = app_ctx
     p = two_files(client)
     edit(path(ctx, p), NOW, keep_times=True)
-    with monkeypatch.context() as m:
-        m.setattr(backup.forget, "clean_copy", lambda *a, **kw: None)
-        archive = made(ctx)
+    archive = older_backup(ctx, monkeypatch)
+    content = archive.read_bytes()
     assert GONE in Held(archive, tmp_path).found
     s = make_settings(tmp_path / "other")
     backup.restore_backup(archive, s.data_dir, force=True)
+    assert in_files(s.data_dir, GONE) == [] and in_database(s.db_path, GONE) == [], "before its first start, whichever version that will be"
+    assert archive.read_bytes() == content
+    with TestClient(create_app(build_context(s), background=False), base_url="http://testserver") as c:
+        login(c)
+        assert KEPT in texts(c, p, f"{KEPT} pump")
+
+
+def test_a_backup_without_workspaces_is_compared_with_the_files_that_are_there_at_the_first_start(app_ctx: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """It has no files that its passages could be compared with, and the restore leaves the present workspaces alone. To throw passages away only because the
+    workspaces are brought later could cost money."""
+    client, ctx = app_ctx
+    p = two_files(client)
+    archive = made(ctx, include_workspaces=False)
+    s = make_settings(tmp_path / "other")
+    backup.restore_backup(archive, s.data_dir, force=True)
+    assert GONE in in_text(s.db_path) and KEPT in in_text(s.db_path), "nothing is thrown away"
+    shutil.copytree(ctx.settings.workspaces_dir / p, s.workspaces_dir / p, dirs_exist_ok=True)  # with its times, as an owner would bring them
+    edit(s.workspaces_dir / p / "valve.md", NOW, keep_times=True)
     fresh = build_context(s)
     with TestClient(create_app(fresh, background=False), base_url="http://testserver") as c:
         login(c)
         assert GONE not in texts(c, p, f"{GONE} valve") and KEPT in texts(c, p, f"{KEPT} pump")
         fresh.retrieval.look_at_all()
-    assert GONE not in str(sqlite3.connect(s.db_path).execute("SELECT group_concat(text) FROM chunks").fetchone())
+    assert GONE not in in_text(s.db_path) and KEPT in in_text(s.db_path)
+
+
+def in_text(db_file: Path) -> str:
+    conn = sqlite3.connect(db_file)
+    try:
+        return " ".join(r[0] for r in conn.execute("SELECT text FROM chunks"))
+    finally:
+        conn.close()
 
 
 # --- backups that are interrupted, and the one before an upgrade -------------------------------------------------------------------------
