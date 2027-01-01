@@ -1,17 +1,21 @@
 """A request that the storage stops is reported as what it is (CLAUDE-043, CODEX-07), at every step at which it can be stopped.
 
-``test_defect_…``: fails on RC10D.2B (docs/rc10d2c/FAULT_INJECTION.md says with what)."""
+``test_defect_…``: fails on RC10D.2B (docs/rc10d2c/DRILLS.md says with what)."""
 
 from __future__ import annotations
 
+import errno
 import io
 import json
+import os
 import zipfile
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import pytest
 
+from airag.workspace import safefs
 from rc10d2c_tools import Faults, audits, caught_up, difference, says, stored
 
 
@@ -225,6 +229,52 @@ def test_sign_ins_that_fail_cannot_push_out_what_users_did(app_ctx: Any, monkeyp
     assert "deed4" in caplog.text, "the log of the server has all of them"
     a.store_waiting(ctx.db)
     assert json.loads(ctx.db.scalar("SELECT details_json FROM audit_log WHERE action='audit_entries_lost'")) == {"entries": 9}
+
+
+def test_defect_an_archive_that_cannot_be_taken_back_names_what_is_there(app_ctx: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Files alone, no transaction: what was done to them is noted, too, and nobody is told that nothing was changed."""
+    c, ctx = app_ctx
+    s = _with_files(c)
+    real, calls = safefs.put, []
+
+    def put(root: str, rel: str, src: Any, **kw: Any) -> None:
+        calls.append(rel)
+        if len(calls) > 2:
+            raise OSError(errno.ENOSPC, "No space left on device")
+        real(root, rel, src, **kw)
+
+    def delete(*_a: Any, **_k: Any) -> None:
+        raise OSError(errno.EIO, "Input/output error")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(safefs, "put", put)
+        mp.setattr(safefs, "delete", delete)
+        r = c.post(f"{_base(s)}/archive/import", files={"file": ("x.zip", _zip())}, data={"overwrite": "true"})
+    said, root = r.json(), ctx.workspace.root(s["p"])
+    there = [n for n in ("a.py", "x/y.py", "z.py") if (Path(root) / n).is_file() and "archive" in (Path(root) / n).read_text()]
+    assert there == ["a.py", "x/y.py"] and r.status_code == 507, r.text
+    assert said["outcome"] == "partial" and all(n in str(said["files"]) and n in said["detail"] for n in there), r.text
+
+
+def test_defect_a_deletion_that_stops_in_the_middle_is_not_called_undone(app_ctx: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Deleting for ever is no transaction either."""
+    c, _ctx = app_ctx
+    s = _with_files(c)
+    ok(c.put(f"{_base(s)}/files/content", json={"path": "d/d.py", "content": "d = 1\n"}))
+    real, gone = os.unlink, []
+
+    def unlink(name: Any, *a: Any, **k: Any) -> None:
+        if str(name) in ("c.py", "d.py"):
+            if gone:
+                raise OSError(errno.EIO, "Input/output error")
+            gone.append(name)
+        real(name, *a, **k)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(os, "unlink", unlink)
+        r = c.post(f"{_base(s)}/files/delete", json={"path": "d", "forever": True})
+    assert gone and r.status_code == 503 and r.json()["outcome"] == "partial" and "d was deleted in part" in r.json()["files"], r.text
+    assert "nothing" not in r.json()["detail"].lower()
 
 
 def test_defect_a_commit_whose_end_is_not_known_is_not_called_undone(app_ctx: Any, monkeypatch: pytest.MonkeyPatch) -> None:

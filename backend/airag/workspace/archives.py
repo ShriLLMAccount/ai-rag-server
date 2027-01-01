@@ -40,7 +40,8 @@ log = logging.getLogger("airag.archives")
 
 
 class ArchiveError(ValueError):
-    pass
+    status = 400
+    more: dict[str, Any] | None = None  # goes into the answer beside the text
 
 
 @dataclass
@@ -325,8 +326,11 @@ def _put_all(root: str, plan: list[tuple[_Entry, str]], beside: Path, overwrite:
         safefs.remove_empty(root, made)
         if left:
             log.error("an import could not be taken back completely: %s", ", ".join(left))
-            raise ArchiveError(f"the import failed ({type(exc).__name__}) and could not be taken back completely. These files are as in the archive:"
-                               f" {', '.join(left)[:400]}") from exc
+            failed = ArchiveError(f"the import failed ({type(exc).__name__}) and could not be taken back completely. These files are as in the archive:"
+                                  f" {', '.join(left)[:400]}")
+            failed.status = {"": 500, outcome.FULL: 507}.get(outcome.storage_trouble(exc), 503)
+            failed.more = {"outcome": outcome.PARTIAL, "files": left}
+            raise failed from exc
         outcome.undone(before)
         raise
 

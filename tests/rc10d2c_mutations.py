@@ -22,7 +22,7 @@ MUTATIONS: list[tuple[str, str, str, str, str]] = [
     # CODEX-07, CLAUDE-043: what is said of a failure
     ("it is always said that nothing was changed", f"{A}/outcome.py", "return UNKNOWN if self.unknown else PARTIAL if self.commits or self.files else REJECTED", "return REJECTED", "outcomes"),
     ("a commit of which nobody knows whether it is stored counts as refused", f"{A}/outcome.py", "        o.unknown = True\n", "        pass\n", "outcomes"),
-    ("files of a workspace are not noted", f"{A}/outcome.py", "        o.files.append(what)\n", "        pass\n", "outcomes"),
+    ("files of a workspace are not noted", f"{A}/outcome.py", "        o.files.append(what)\n", "        pass\n", "outcomes: deletion_that"),
     ("the entry in the audit log is no part of creating a project", f"{A}/api/routes_chat.py", '            audit(ctx.db, user.id, "project_created", "project", pid)\n            if ctx.workspace',
      "            if ctx.workspace", "outcomes: project"),
     ("a missing entry in the audit log makes the request fail", f"{A}/core/audit.py", "        if not outcome.storage_trouble(exc):\n            raise\n", "        raise\n", "outcomes"),

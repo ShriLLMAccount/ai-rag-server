@@ -174,7 +174,7 @@ def import_archive(project_id: str, request: Request, file: UploadFile = File(..
 
         report = ctx.workspace.import_archive(project_id, Path(tmp), prefix=prefix, overwrite=overwrite)
     except (ArchiveError, WorkspaceError) as exc:
-        raise HTTPException(status_code=getattr(exc, "status", 400), detail=str(exc)) from exc
+        raise _err(exc) from exc
     finally:
         try:
             os.unlink(tmp)
