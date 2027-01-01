@@ -182,7 +182,8 @@ def test_the_data_was_changed_after_the_recovery_point(old: Path, tmp_path: Path
     if what == "database":
         db(old, "UPDATE projects SET name='worked on since'")
     elif what == "workspace":
-        next(p for p in (old / "workspaces").rglob("*") if p.is_file()).write_text("worked on since\n")
+        known = {str(r[0]) for r in db(old, "SELECT id FROM projects WHERE parent_id IS NULL")}  # a backup leaves out the test copies of runs: they are made anew before every use
+        min(p for p in (old / "workspaces").rglob("*") if p.is_file() and p.relative_to(old).parts[1] in known).write_text("worked on since\n")
     else:
         u, raw = db(old, "SELECT id FROM users")[0][0], b"uploaded since"
         import hashlib

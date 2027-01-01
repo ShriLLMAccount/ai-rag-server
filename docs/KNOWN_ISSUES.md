@@ -167,3 +167,10 @@ Status: experimental release candidate. Ordered roughly by impact. "Security" it
 46. **A test of the browser can fail without a fault in the application (CODEX-23).** In step I of the acceptance journeys the helper `decide` asks for the state of the run right after "Continue" was pressed. If the request has not arrived yet, it
     still sees `PAUSED`, returns without a decision, and the test ends with `Cannot read properties of undefined`. Not changed here; the correction is to wait until the state is no longer `PAUSED`. How it was shown:
     [rc10d2a/REMEDIATION_REPORT.md](rc10d2a/REMEDIATION_REPORT.md#the-browser-journey-step-i-codex-23).
+
+## Corrected in RC10D.2B
+
+47. **Recovery could make things worse**: undoing a restore brought back older rules for privacy and lower spending, a restore began the daily counters again, a backup passed its check although an upload was damaged, an interrupted upgrade trusted a damaged backup,
+    the way back could exchange the data for a newer schema that the older version cannot open, and backups with a foreign name were not seen. What was wrong, what holds now and how it was shown: [rc10d2b/REMEDIATION_REPORT.md](rc10d2b/REMEDIATION_REPORT.md).
+    *What stays, on purpose or not:* [rc10d2b/KNOWN_LIMITATIONS.md](rc10d2b/KNOWN_LIMITATIONS.md). The most important ones: archives are neither signed nor encrypted by the application; files in workspaces have no checksum in the database, so a change of them by the disk
+    is not noticed; passwords are those of the backup; versions before RC10D.2B do not know that a reconciliation is still owed; no real loss of power was tried.

@@ -193,7 +193,7 @@ are internal to the AI-assisted process; no independent external review has been
 * **Evaluation:** a preview with a token for every start, public sets only, a limit of costs; programs written by a model wait until a person has read them, and then run in the sandbox.
 * **Reranking** goes only to a server on this computer. **Project memory** holds only what a person wrote or confirmed.
 * **Work of users:** switching off an account ends its running work; budgets, prices and use of the installation are shown to administrators only.
-* **Restore:** an older backup does not loosen the connection mode, the rules about costs or the budgets that hold now.
+* **Restore:** an older backup does not loosen the connection mode, the rules about costs or the budgets that hold now. RC10D.2B extends that to everything that protects privacy and money, see below.
 
 ## Known gaps (see [KNOWN_ISSUES.md](KNOWN_ISSUES.md))
 
@@ -211,3 +211,12 @@ are internal to the AI-assisted process; no independent external review has been
 * Deleted rows are overwritten (`secure_delete`), and the full-text index is written anew after a deletion. **This is not forensic erasure**; what is not promised is in
   [rc10d2a/OWNERSHIP_AND_DELETION.md](rc10d2a/OWNERSHIP_AND_DELETION.md#how-text-leaves-the-disk).
 * What belongs to nobody, and what nobody is known to have deleted, is shown to an administrator and never deleted unasked.
+
+## RC10D.2B additions: recovery
+
+* **A restore, its undoing and the return to an older version do not loosen anything.** Of the present and the coming data the stricter rule applies to connections, providers, search services, budgets, limits, confidentiality, consent, locked accounts and administrators; what was used counts on.
+* **If the present state is not known, nothing leaves the own network** until an administrator on the machine has confirmed it (`airag reconcile --confirm`). No page and no request can do that.
+* Passwords are those of the backup. Sessions, worker tokens and enrolments never come back.
+* A check says separately whether an archive is undamaged, whether it has everything, and whether this version can use it. **None of that is authenticity:** whoever can write an archive can write its checksums.
+* Unpacked copies of the database are in directories that only the user of the application can read. They go when the command ends or is stopped, and at the next start after a sudden end. Archives are not encrypted by the application;
+  [rc7/BACKUP_AND_RECOVERY.md](rc7/BACKUP_AND_RECOVERY.md#encryption) shows how to encrypt without leaving a readable copy, and names every place where data lies readable. Details: [rc10d2b/REMEDIATION_REPORT.md](rc10d2b/REMEDIATION_REPORT.md).

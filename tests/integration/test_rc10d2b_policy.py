@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import re
 import shutil
 import sqlite3
 import time
@@ -303,7 +304,7 @@ def test_defect_an_unknown_state_sends_nothing_out_until_somebody_has_looked(dat
         else:
             (data / "airag.db").unlink()
         said = restore(data, name)
-    assert mode(new) == "own_network" and "airag reconcile" in said, said
+    assert mode(new) == "own_network" and re.search(r"airag(ctl)? reconcile", said), said  # in a container with the name that is used from outside
     s = make_settings(tmp_path, data_dir=new)
     assert any(c["name"] == "after a restore" and "reconcile" in c["message"] for c in checks.preflight(s)), "and it says so everywhere"
     ctx = build_context(s)
@@ -391,7 +392,7 @@ def test_defect_a_clock_that_was_set_back_is_noticed(data: Path) -> None:
 def test_a_restore_over_the_same_healthy_installation_needs_no_reconciliation(data: Path) -> None:
     """The negative control: where everything is known, nobody is bothered."""
     said = restore(data, made(data))
-    assert mode(data) == "normal" and "airag reconcile" not in said and setting(data, "recovery_hold") is None and "kept from the present" not in said, said
+    assert mode(data) == "normal" and "reconcile" not in said and setting(data, "recovery_hold") is None and "kept from the present" not in said, said
 
 
 def test_an_installation_without_any_account_is_not_taken_for_another_one(data: Path) -> None:

@@ -8,7 +8,7 @@ For a running installation. Installation: [DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE
 |---|---|
 | Daily, by timer | `./airagctl --yes prune 6` and `./airagctl backup`, so there are seven (`deploy/systemd/airag-backup.*`) |
 | Weekly | Look at Admin → Status. It names what needs attention: an old backup, little space, paused work |
-| Monthly | Copy a backup to another machine. Once in a while restore it there, or into an empty directory |
+| Monthly | `./airagctl verify NAME --trial-restore` for the newest backup, then copy it to another machine. Once in a while restore it there, or into an empty directory |
 | After a change of `.env` | `./airagctl check-config && ./airagctl restart` |
 
 For monitoring, `./airagctl health` ends with 0 or 1, and `GET /healthz` answers 200 or 503. Both tell whether the server answers and its database can be read; they do not tell whether a provider works.
@@ -20,7 +20,7 @@ For monitoring, `./airagctl health` ends with 0 or 1, and `GET /healthz` answers
 | Is it running? | `./airagctl status` |
 | What happened? | `./airagctl logs`, `./airagctl logs -f`; one JSON object for each line, without texts of conversations |
 | Start, stop, restart | `./airagctl start`, `stop`, `restart`. A stop ends running answers and commands in order; it takes up to 30 seconds |
-| Make room | `./airagctl prune N`, `./airagctl prune 1 --before-upgrade`, `./airagctl cleanup --previous-data` (data from before restores), `docker image prune`. What interrupted work and deleted projects have left is removed by itself, at the start and every hour; `./airagctl cleanup --dry-run` shows it |
+| Make room | `./airagctl prune N`, `./airagctl prune 1 --before-upgrade`, `./airagctl prune 1 --imported` (each first with `--dry-run`), `./airagctl cleanup --previous-data` (data from before restores), `docker image prune`. What interrupted work and deleted projects have left is removed by itself, at the start and every hour; `./airagctl cleanup --dry-run` shows it |
 | Something could not be deleted | The answer to a deletion says so (`left`), and so does the log. Nothing uses it any more, and it is tried again every hour. If it stays: `./airagctl cleanup --dry-run` names it, and `./airagctl cleanup` says under `not_removed` what still resists, usually files of another user |
 | What belongs to nobody | `./airagctl cleanup --dry-run` shows `workspaces_without_project` and `attachments_without_message`. **Look at them first**: a workspace without a project can also mean that the database was exchanged for an older one. Then `cleanup --unknown-workspaces`, `cleanup --unused-attachments` |
 | Deleted text out of the search index at once | `./airagctl cleanup`; it says `deleted_text_in_search_index`. By itself it happens some seconds after a deletion and at a stop. What that means and what not: [../rc10d2a/OWNERSHIP_AND_DELETION.md](../rc10d2a/OWNERSHIP_AND_DELETION.md#how-text-leaves-the-disk) |
@@ -44,7 +44,7 @@ its promise depends on the disk. At the next start:
 | A patch that was half written | Rolled back from its saved originals |
 | A review | Goes on with the step that was missing. The question of that step is sent once more, within the number of requests that you allowed for the review |
 | A job for a worker | Ended as failed; a late answer is refused. When only the worker was lost, the job is given to another one |
-| A backup, an import or a check of one | Its unfinished files are removed after a day, or at the next start. Make a new one |
+| A backup, an import or a check of one | Its unfinished files, among them an unpacked copy of the database, are removed at the next start, by the hourly clean-up, or by `./airagctl cleanup`. Make a new one |
 | A restore | Finished. See [BACKUP_AND_RECOVERY.md](BACKUP_AND_RECOVERY.md) |
 | An upgrade | Before the exchange: the old data is untouched, and it is tried again. After it: finished |
 

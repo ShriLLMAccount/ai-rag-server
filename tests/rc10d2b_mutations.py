@@ -78,6 +78,8 @@ def main() -> int:
     ap.add_argument("--only", default="")
     ap.add_argument("--work", type=Path)
     args = ap.parse_args()
+    if args.work:
+        args.work.mkdir(parents=True, exist_ok=True)
     which = [int(x) for x in args.only.split(",")] if args.only else list(range(len(MUTATIONS)))
     bad = 0
     with tempfile.TemporaryDirectory(dir=args.work) as tmp, ThreadPoolExecutor(args.at_once) as pool:

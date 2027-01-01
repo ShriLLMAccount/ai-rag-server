@@ -466,6 +466,8 @@ def main() -> int:
     ap.add_argument("--only", default="")
     ap.add_argument("--work", type=Path)
     args = ap.parse_args()
+    if args.work:
+        args.work.mkdir(parents=True, exist_ok=True)
     for key in args.only.split(",") if args.only else DRILLS:
         what, drill = DRILLS[key]
         start = time.monotonic()
