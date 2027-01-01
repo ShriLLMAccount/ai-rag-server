@@ -169,15 +169,19 @@ def waiting_app(why: str) -> Any:
     return app
 
 
-def _may_try(data_dir: Path, before: int, since: float) -> bool:
+def _short(free: int, files: int) -> bool:
+    return free < ENOUGH or files < 16
+
+
+def _may_try(data_dir: Path, before: tuple[int, int], since: float) -> bool:
     """There is room again. Where there was room by the numbers and it failed all the same (a quota), more of it, or some time."""
     try:
         free, files, only_read = room(data_dir)
     except OSError:
         return False
-    if only_read or files < 16 or free < ENOUGH:
+    if only_read or _short(free, files):
         return False
-    return (before < ENOUGH or free >= before + ENOUGH or time.monotonic() - since > 60) and writable(data_dir, 1 << 20)
+    return (_short(*before) or free >= before[0] + ENOUGH or time.monotonic() - since > 60) and writable(data_dir, 1 << 20)
 
 
 def wait_for_room(settings: Settings, why: str, *, every_s: float = 3.0) -> bool:
@@ -190,9 +194,9 @@ def wait_for_room(settings: Settings, why: str, *, every_s: float = 3.0) -> bool
     if (hosts := effective_allowed_hosts(settings.allowed_hosts, settings.public_base_url)) is not None:
         app = HostAllowlistMiddleware(app, allowed=hosts)
     try:
-        before = room(settings.data_dir)[0]
+        before = room(settings.data_dir)[:2]
     except OSError:
-        before = 0
+        before = 0, 0
     log.error("the data in %s %s: the server cannot start and answers every request with that. This is no sign of a damaged database."
               " Make room outside of AIRAG, or with: airag backup prune (never removes the last complete backup). The start goes on by itself then",
               settings.data_dir, why)

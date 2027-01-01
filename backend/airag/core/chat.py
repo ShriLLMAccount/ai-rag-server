@@ -861,7 +861,7 @@ class ChatService:
         disk. They are marked as interrupted. No model is asked again; that is for a person to decide, because it can cost money."""
         left = [r["id"] for r in self.db.query("SELECT id FROM messages WHERE conversation_id = ? AND status = 'streaming' AND updated_at < ?",
                                                (conversation_id, now() - NOBODY_WRITES_S))
-                if self.generations.get(r["id"]) is None and not self._later.waiting(self._key(r["id"]))]
+                if ((gen := self.generations.get(r["id"])) is None or gen.done) and not self._later.waiting(self._key(r["id"]))]
         for mid in left:
             self.db.execute("UPDATE messages SET status = 'interrupted', error = COALESCE(error, ?), updated_at = ? WHERE id = ? AND status = 'streaming'",
                             ("nobody is writing this answer any more", now(), mid))

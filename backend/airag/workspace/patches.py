@@ -836,6 +836,15 @@ class PatchService:
             out.append(d)
         return out
 
+    def _hash(self, project_id: str, path: str) -> str | None:
+        """The content that stands there now, ``None`` if nothing does. Something that is no file, such as a link, is no content that a patch knows."""
+        try:
+            return self.ws.current_hash(project_id, path)
+        except WorkspaceError as exc:
+            if isinstance(exc.__cause__, OSError):
+                raise
+            return "no file"
+
     # -- decisions ---------------------------------------------------------------------------
     def check_stale(self, project_id: str, patch_id: str) -> list[str]:
         r = self.db.one("SELECT files_json FROM patches WHERE id = ? AND project_id = ?", (patch_id, project_id))
@@ -843,7 +852,7 @@ class PatchService:
             raise PatchError("patch not found", 404)
         changed = []
         for f in loads(r["files_json"], []):
-            if self.ws.current_hash(project_id, f["path"]) != f["base_sha256"]:
+            if self._hash(project_id, f["path"]) != f["base_sha256"]:
                 changed.append(f["path"])
         return changed
 
@@ -879,6 +888,9 @@ class PatchService:
 
     def _refuse_unfinished(self, project_id: str, patch_id: str) -> None:
         r = self.db.one("SELECT status, error FROM patches WHERE id=? AND project_id=?", (patch_id, project_id))
+        if r is not None and r["status"] == "applying" and patch_id in self._as_before:
+            raise PatchError("not applied: the server's storage does not take anything at present. All files are as they were before this patch. Free disk space, then"
+                             " try again", 507, outcome=outcome.REJECTED)
         if r is not None and r["status"] == "applying":
             raise PatchError("an earlier attempt to apply this patch is not in order yet" + (f": {r['error']}" if r["error"] else
                              ". All its files were looked at, but the result cannot be recorded at present") + ". Free disk space, then try again", 507, whole=False,
@@ -915,7 +927,7 @@ class PatchService:
             c.execute("UPDATE patches SET status='applying', decided_at=?, decided_by=? WHERE id=?",
                       (now(), user_id, patch_id))
         files = loads(r["files_json"], [])
-        stale = [f["path"] for f in files if self.ws.current_hash(project_id, f["path"]) != f["base_sha256"]]
+        stale = [f["path"] for f in files if self._hash(project_id, f["path"]) != f["base_sha256"]]
         if stale:
             self._note(patch_id, user_id, "stale", f"files changed since the patch was generated: {', '.join(stale)[:500]}", "patch_stale", files=stale)
             raise PatchError("patch is stale: files changed since it was generated", 409)
@@ -923,15 +935,17 @@ class PatchService:
         bdir = self.backups_dir / patch_id
         before = outcome.files_so_far()
         try:
-            self._prepare(root, bdir, files)
+            self._prepare(root, bdir, files, len(r["files_json"]) + len(r["diff_text"]))
         except Exception as exc:
             shutil.rmtree(bdir, ignore_errors=True)
             if isinstance(exc, _Drifted):
                 self._stale(patch_id, user_id, str(exc), exc)
             self._give_up(patch_id, user_id, exc, f"could not back up files before applying: {type(exc).__name__}", "could not back up files; nothing was changed")
+        reached = 0
         try:
-            for i, f in enumerate(files):
-                self._place(root, bdir, i, f)
+            for reached, f in enumerate(files):
+                self._place(root, bdir, reached, f)
+            reached = len(files)
             safefs.sync_dirs(root, [f["path"] for f in files])
             with self.db.tx():  # if this cannot be written, the files go back too: both or nothing
                 self.db.execute("UPDATE patches SET status='applied', applied_at=?, backup_ref=?, error=NULL WHERE id=?",
@@ -939,7 +953,7 @@ class PatchService:
                 audit(self.db, user_id, "patch_applied", "patch", patch_id, project_id=project_id,
                       files=[f["path"] for f in files])
         except Exception as exc:
-            back = self._put_back(root, bdir, files, project_id)
+            back = self._put_back(root, bdir, files, project_id, reached)
             if not (back.left or back.edited or back.lost):
                 outcome.undone(before)
                 shutil.rmtree(bdir, ignore_errors=True)
@@ -987,13 +1001,14 @@ class PatchService:
             self._as_before.add(patch_id)
         raise PatchError(f"{error}. {then}", code, outcome=outcome.REJECTED) from exc
 
-    def _prepare(self, root: str, bdir: Path, files: list[dict[str, Any]]) -> None:
-        """Everything that needs room, before the first file of the workspace is touched."""
+    def _prepare(self, root: str, bdir: Path, files: list[dict[str, Any]], record: int) -> None:
+        """Everything that needs room, before the first file of the workspace is touched. ``record``: how large the record of the patch is; SQLite writes it
+        anew with every change of its state."""
         if bdir.exists():
             shutil.rmtree(bdir)
         bdir.mkdir(parents=True)
         room, count = safefs.room(bdir)
-        need = ROOM_TO_RECORD + sum(len(f["new_content"].encode("utf-8")) // 4096 * 4096 + 8192 for f in files if f["new_content"] is not None)
+        need = ROOM_TO_RECORD + 2 * record + sum(len(f["new_content"].encode("utf-8")) // 4096 * 4096 + 8192 for f in files if f["new_content"] is not None)
         if room < need or count < 2 * len(files) + 2:
             raise OSError(errno.ENOSPC, f"not enough room to prepare the patch ({need} bytes needed, {room} free)")
         listed, drifted = [], []
@@ -1039,20 +1054,24 @@ class PatchService:
             except FileExistsError as exc:  # appeared since the comparison: it must not be silently replaced
                 raise _Drifted(path) from exc
 
-    def _put_back(self, root: str, bdir: Path, files: list[dict[str, Any]], project_id: str) -> _Back:
+    def _put_back(self, root: str, bdir: Path, files: list[dict[str, Any]], project_id: str, reached: int | None = None) -> _Back:
         """Every file as it was before the patch, from wherever an attempt has ended. Can be repeated; does nothing twice. Only a file that holds exactly
-        what the patch has written (or that it has deleted, and nobody has made again) is touched."""
+        what the patch has written (or that it has deleted, and nobody has made again) is touched. ``reached``: the file at which the attempt ended;
+        ``None``: it is not known, because the server was ended."""
         back, listed = _Back(), self._listed(bdir)
+        copied = any(e.get("same_file") is False for e in listed.values())
         for i, f in reversed(list(enumerate(files))):
             path, orig, entry = f["path"], bdir / f"{i}.orig", listed.get(i, {})
             try:
-                cur = self.ws.current_hash(project_id, path)
+                cur = self._hash(project_id, path)
                 if cur == f["base_sha256"]:
                     continue  # never written, or back already
                 if cur != (None if f["op"] == "delete" else sha256(f["new_content"].encode("utf-8"))):
-                    if not (bdir / f"{i}.new").exists() and not self._same_file(root, path, orig):
+                    # If the patch had not come to this file yet, there is nothing to put back. A file that lies ready is moved to its place, and
+                    # then it is gone here; where it has to be copied, that does not say anything.
+                    untouched = i >= reached if reached is not None else not copied and ((bdir / f"{i}.new").exists() or self._same_file(root, path, orig))
+                    if not untouched:
                         back.edited.append(path)
-                    # Otherwise the patch had not come to this file yet: what stands there is what somebody has written, and nothing to put back.
                 elif f["op"] == "create":
                     safefs.delete(root, path)
                     safefs.remove_empty(root, entry.get("new_dirs", []))
@@ -1185,7 +1204,7 @@ class PatchService:
         files = loads(r["files_json"], [])
         back = set()
         for f in files:
-            cur = self.ws.current_hash(project_id, f["path"])
+            cur = self._hash(project_id, f["path"])
             expected = None if f["op"] == "delete" else sha256(f["new_content"].encode("utf-8"))
             if cur != expected and cur == f["base_sha256"]:
                 back.add(f["path"])
