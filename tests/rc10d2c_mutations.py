@@ -1,0 +1,100 @@
+"""Do the tests of RC10D.2C notice when the code is wrong? Each entry puts one mistake into a copy of the repository and runs the tests that should fail.
+
+    python tests/rc10d2c_mutations.py [--at-once 3] [--only 3,7] [--work DIR]
+
+Not part of the test run: it takes some minutes. The result is in docs/rc10d2c/REMEDIATION_REPORT.md. The repository itself is not touched."""
+
+from __future__ import annotations
+
+import argparse
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+A = "backend/airag"
+# what is wrong, file, what is replaced, by what, tests (of test_rc10d2c_*.py): which of them
+MUTATIONS: list[tuple[str, str, str, str, str]] = [
+    # CODEX-07, CLAUDE-043: what is said of a failure
+    ("it is always said that nothing was changed", f"{A}/outcome.py", "return UNKNOWN if self.unknown else PARTIAL if self.commits or self.files else REJECTED", "return REJECTED", "outcomes"),
+    ("a commit of which nobody knows whether it is stored counts as refused", f"{A}/outcome.py", "        o.unknown = True\n", "        pass\n", "outcomes"),
+    ("files of a workspace are not noted", f"{A}/outcome.py", "        o.files.append(what)\n", "        pass\n", "outcomes"),
+    ("the entry in the audit log is no part of creating a project", f"{A}/api/routes_chat.py", '            audit(ctx.db, user.id, "project_created", "project", pid)\n            if ctx.workspace',
+     "            if ctx.workspace", "outcomes: project"),
+    ("a missing entry in the audit log makes the request fail", f"{A}/core/audit.py", "        if not outcome.storage_trouble(exc):\n            raise\n", "        raise\n", "outcomes"),
+    ("a missing entry in the audit log is not said", f"{A}/core/audit.py", '        outcome.missing("audit")\n', "", "outcomes"),
+    ("a missing entry in the audit log is forgotten", f"{A}/core/audit.py", "                db.unaudited.append(entry)\n", "                pass\n", "outcomes"),
+    # CLAUDE-038: patches
+    ("a patch begins without room for all of it", f"{A}/workspace/patches.py", "            self._prepare(root, bdir, files, len(r[\"files_json\"]) + len(r[\"diff_text\"]))\n        except Exception as exc:",
+     "            self._prepare(root, bdir, files[:1], 0)\n        except Exception as exc:", "patches"),
+    ("nothing is put back when a patch stops half way", f"{A}/workspace/patches.py", "            back = self._put_back(root, bdir, files, project_id, reached)\n", "            back = _Back()\n", "patches"),
+    ("putting back replaces what somebody has edited since", f"{A}/workspace/patches.py", '                if cur != (None if f["op"] == "delete" else sha256(f["new_content"].encode("utf-8"))):', "                if False:", "patches"),
+    ("files that could not be put back are not named", f"{A}/workspace/patches.py", "                back.left.append(path)\n", "                pass\n", "patches"),
+    ("nobody finishes an interrupted patch while the server runs", f"{A}/core/context.py", "if self.patches is not None and self.patches.unfinished() and (n := self.patches.recover()):", "if (n := 0):", "patches"),
+    ("a patch is taken back while it is being applied", f"{A}/workspace/patches.py", "                    if pid in self._at_work:\n                        continue\n", "", "patches"),
+    ("a link in the place of a file is an error of the program", f"{A}/workspace/patches.py", '            return "no file"\n', "            raise\n", "patches: link"),
+    ("the files keep no rights", f"{A}/workspace/patches.py", "                mode = entry[\"mode\"] if mode is None else mode\n", "", "patches"),
+    # CLAUDE-044: answers and other work
+    ("an answer that nobody writes stays", f"{A}/core/chat.py", "        for mid in left:\n            self.db.execute(", "        for mid in []:\n            self.db.execute(", "answers: nobody_writes"),
+    ("an answer that is under way is ended", f"{A}/core/chat.py", 'if ((gen := self.generations.get(r["id"])) is None or gen.done) and not', "if not", "answers: under_way"),
+    ("it is not said that an answer waits for room", f"{A}/core/chat.py", '"stored": stored})', '"stored": True})', "answers"),
+    ("a model is asked although its answer cannot be kept", f"{A}/core/chat.py", "            raise _NotAsked(f\"{why}, so", "            log.error(f\"{why}, so", "answers: every_step"),
+    ("an answer of a review is not kept until it can be stored", f"{A}/core/later.py", "        if not await self.store(key, work) and key in self._waiting:", "        work()\n        if False:", "answers: review"),
+    ("indexing that broke off is shown as going on", f"{A}/retrieval/service.py", "            self._broke_off.add(project_id)", "            pass", "answers: indexing"),
+    # CLAUDE-042: the start
+    ("a full disk is an error of the database", f"{A}/ops/storage.py", '        return "is on a file system that is full"\n', '        return ""\n', "small_disk: waits_for_room"),
+    ("used up inodes are an error of the database", f"{A}/ops/storage.py", '        return "is on a file system on which no more files can be made (its inodes are used up)"\n', '        return ""\n', "small_disk: no_more_files"),
+    ("the server does not go on by itself", f"{A}/ops/storage.py", "            again = not told.is_set() and await asyncio.to_thread(_may_try, settings.data_dir, before, since)\n", "            pass\n", "small_disk: waits_for_room"),
+    ("damage counts as a full disk", f"{A}/ops/storage.py", '        return "is on a file system that is full"\n    return ', '        return "is on a file system that is full"\n    return "is full" or ', "health: told_apart"),
+    # health
+    ("the health page waits for the device", f"{A}/ops/storage.py", "        done, _ = await asyncio.wait({f}, timeout=self.wait_s)\n", "        done, _ = await asyncio.wait({f})\n", "health: device"),
+    ("a question that is stored holds up the server", f"{A}/core/chat.py", "                await asyncio.to_thread(store)\n", "                store()\n", "answers: write_lock"),
+    ("an end that is stored holds up the server", f"{A}/core/later.py", "                await asyncio.to_thread(work)\n                return True\n", "                work()\n                return True\n", "answers: write_lock"),
+    ("a full disk is ready", f"{A}/ops/storage.py", '"full" if free < NOTHING', '"low" if free < NOTHING', "health: state_of"),
+    ("an empty folder of no project stays", f"{A}/core/context.py", "                | datadir.empty_workspaces(", "                | set() and datadir.empty_workspaces(", "patches: never_came"),
+]
+
+
+def trial(n: int, work: Path) -> tuple[int, str, str, float]:
+    what, file, old, new, tests = MUTATIONS[n]
+    there, start = work / f"m{n}", time.monotonic()
+    shutil.copytree(ROOT, there, symlinks=True, ignore=shutil.ignore_patterns(".git", ".venv", "__pycache__", "node_modules", ".pytest_cache"))
+    try:
+        p = there / file
+        text = p.read_text(encoding="utf-8")
+        if text.count(old) != 1:
+            return n, "NOT APPLIED", f"found {text.count(old)} times", 0.0
+        p.write_text(text.replace(old, new), encoding="utf-8")
+        name, _, only = tests.partition(": ")
+        r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", "--basetemp", str(work / f"t{n}"), f"tests/integration/test_rc10d2c_{name}.py", *(["-k", only] if only else [])], cwd=there, capture_output=True, text=True, check=False)
+        failed = [x.split("::")[1].split(" ")[0] for x in r.stdout.splitlines() if x.startswith("FAILED")]
+        return n, "noticed" if r.returncode == 1 and failed else "NOT NOTICED", ", ".join(failed) or r.stdout[-300:], time.monotonic() - start
+    finally:
+        shutil.rmtree(there, ignore_errors=True)
+        shutil.rmtree(work / f"t{n}", ignore_errors=True)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--at-once", type=int, default=3)
+    ap.add_argument("--only", default="")
+    ap.add_argument("--work", type=Path)
+    args = ap.parse_args()
+    if args.work:
+        args.work.mkdir(parents=True, exist_ok=True)
+    which = [int(x) for x in args.only.split(",")] if args.only else list(range(len(MUTATIONS)))
+    bad = 0
+    with tempfile.TemporaryDirectory(dir=args.work) as tmp, ThreadPoolExecutor(args.at_once) as pool:
+        for n, result, detail, seconds in pool.map(lambda n: trial(n, Path(tmp)), which):
+            bad += result != "noticed"
+            print(f"{n:2} {result}: {MUTATIONS[n][0]} ({seconds:.0f} s): {detail}", flush=True)
+    print(f"{len(which) - bad} of {len(which)} noticed")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

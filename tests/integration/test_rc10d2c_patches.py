@@ -286,3 +286,24 @@ def test_an_archive_takes_back_everything_by_moving(place: Place, monkeypatch: p
     r = place.client.post(f"/api/projects/{place.pid}/archive/import", files={"file": ("x.zip", out.getvalue())}, data={"overwrite": "true"})
     assert r.status_code == 507 and r.json()["outcome"] == "rejected" and tree(place.root) == place.before
     assert (place.root / "a.py").stat().st_ino == inode and not [p for p in (place.ctx.settings.data_dir / "tmp").iterdir() if p.name.startswith("import-")]
+
+
+def test_an_empty_folder_of_a_project_that_never_came_into_being_is_removed(app_ctx: Any) -> None:
+    """The server was killed between the folder and the record. A folder that holds something is never removed, and neither is the one of a project."""
+    import os
+    import time
+
+    from airag.ops import datadir
+
+    c, ctx = app_ctx
+    there = str(c.post("/api/projects", json={"name": "empty"}).json()["id"])
+    ids = {n: f"p_{n * 32}" for n in "abc"}
+    for n, pid in ids.items():
+        (ctx.settings.workspaces_dir / pid).mkdir()
+        if n == "b":
+            (ctx.settings.workspaces_dir / pid / "x.txt").write_text("whose is this?")
+    for pid in (there, ids["a"], ids["b"]):
+        os.utime(ctx.settings.workspaces_dir / pid, (time.time() - 7200,) * 2)
+    assert [p.name for p in ctx.unclear_files()["workspaces"]] == [ids["b"], ids["c"]]
+    datadir.remove_leftovers(ctx.settings.data_dir, *ctx.known_files())
+    assert sorted(p.name for p in ctx.settings.workspaces_dir.iterdir()) == sorted([there, ids["b"], ids["c"]]), "c is young: it may be on its way"

@@ -149,8 +149,11 @@ def test_defect_the_operator_gets_the_true_reason_and_can_make_room(disk: Callab
     d.fill()
     r = d.airag("backup", "prune", "--keep", "1")
     assert d.sh(f"ls {d.data}/backups").split() == names[-1:] and r.returncode == 0
+    d.serve().answers("/livez", 200)  # the same commands while the server waits
     r = d.airag("cleanup")
     assert r.returncode == 0 and "removed first: .upgrade-x" in r.stderr, r.stderr
+    d.sh(f"truncate -s -9M {d.mount}/ballast")
+    d.answers("/healthz", 200)
     assert d.sh(f"ls -A {d.data}/backups").split() == names[-1:] and d.airag("status").returncode == 0
 
 

@@ -1,0 +1,68 @@
+# Finding by finding
+
+"Before" is commit `b754d85` (RC10D.2B). Each finding was reproduced there first, in a checkout of its own, with the reviewers' scripts unchanged and on file systems of a few megabytes in memory. Tests whose names begin with `test_defect_` fail on that commit; the few others hold on both, or
+test something that did not exist ([DRILLS.md](DRILLS.md#tests-on-the-version-before)).
+
+| Finding | Before | State |
+|---|---|---|
+| [CLAUDE-038](#claude-038) an almost full disk leaves a patch half applied | reproduced | **corrected** |
+| [CLAUDE-042](#claude-042) after an orderly stop the server does not start on a full disk | reproduced | **corrected as far as possible**: it waits, explains, and starts by itself. It does not work without room |
+| [CLAUDE-043](#claude-043) 507 says "nothing was partially saved" when something was | reproduced | **corrected** |
+| [CLAUDE-044](#claude-044) an answer stays `streaming` although nobody writes it | the original cause was already corrected in RC9 (`6799445`); three remaining ways found | **corrected** |
+| [CODEX-07](#codex-07) a project is created, 507 is reported, a repetition makes a second one | reproduced | **corrected** |
+| [`/healthz` waits for the write lock](#healthz) | reproduced, two causes | **corrected** |
+| [Found on the way](#found-on-the-way) | – | nine more, corrected |
+
+## CLAUDE-038
+
+**Before.** With 0.9 to 1.5 MB free a patch to five files changed some of them, the answer was 507 with "nothing was partially saved", and the patch stayed `applying` until a restart. Undoing was refused (409).
+**Cause.** Files were written one after the other, each needing room at that moment. The way back needed room as well, and so did writing down that it had failed.
+**Now.** Everything that needs room is done before the first file is touched; exchanging and putting back only move files. A patch that the storage refuses stays a proposal. Where putting back fails all the same, the files are named, and the server tries again every 20 seconds and on request
+([PATCH_RECOVERY.md](PATCH_RECOVERY.md)).
+**Shown by.** `almost_full.py` of the review: 27 amounts of free space, before a mixture in several, now none. Its last check still prints DEFECT, because it expects the old contents after applying again; there is nothing to repair any more, so the patch is simply applied, as asked. Processes killed at every single step of applying, undoing, putting back and recovering, on one and on two file systems; drills C, D, E.
+
+## CLAUDE-042
+
+**Before.** `error: the database cannot be opened: disk I/O error`, and the process ends; its supervisor starts it again and again.
+**Cause.** After an orderly stop SQLite has to create its two files beside the database again.
+**Now.** The file system is asked. If it is full, out of files, or a quota is used up, the server stays, answers 503 with the reason, and goes on with the start when there is room. The commands `status`, `preflight`, `cleanup` say that this is no sign of damage, and `prune` and `cleanup` work meanwhile ([FULL_DISK_RUNBOOK.md](FULL_DISK_RUNBOOK.md)).
+**Not promised.** Reading, or signing in, on such a disk before there is room. A reserve file that is given up in an emergency was considered and left to the owner ([HANDOFF.md](HANDOFF.md#decisions-for-the-owner)).
+**Shown by.** Tests and drills J, K on a file system without a free byte and without free inodes; damage is still called damage. `start_on_full_disk.py` of the review still says "does not start", because it waits for a 200 of `/healthz` on the full disk.
+
+## CLAUDE-043
+
+**Before.** One sentence for every 507, whatever had happened.
+**Cause.** The handler of the error did not know what the request had done.
+**Now.** Each transaction and each change to a file is noted where it happens. The answer says nothing / a part, with names / cannot be said, and recommends a repetition only in the first case ([FAILURE_BEHAVIOR.md](FAILURE_BEHAVIOR.md)).
+**Shown by.** 23 kinds of requests, each repeated with a failure at its first, second, … last storing step, for "full" and "device error". After each the database and all files are compared with those of before, and with what the answer claims.
+
+## CLAUDE-044
+
+**Before.** The cause in the review, a failing write right after the question was stored, was already handled in RC9. What was left: the one who asked disappeared between the stored question and the start of the answer; a failure between two writes showed `internal: OperationalError` or a 500; and a row that was left by an older version stayed until a restart.
+**Now.** Question and start of the answer belong together and cannot be separated by a lost connection. If the storage refuses right before the model is asked, **it is not asked**, and the answer says so. An answer that cannot be stored is shown in full, marked as not stored, and stored later. A row without a writer becomes `interrupted` when the conversation is opened.
+**Shown by.** A failure at every step of a question, streamed and not, with a count of what the model was asked; drills F and G with a model on this computer that counts.
+
+## CODEX-07
+
+**Before.** One project after the failure, two after the repetition.
+**Cause.** Record, folder and audit entry were three steps, and the last one turned a success into an error.
+**Now.** One unit. For actions that are no transaction, such as writing a file, a missing audit entry does not turn the success into an error any more: it waits and is announced.
+**Shown by.** `recovery.py full` of the review: `invariant` false → true, projects after the repetition 2 → 1. Drills A, B.
+
+## healthz
+
+Two causes, neither of them that of the other findings. **First**, `/healthz` ran in the same pool of threads as requests that wait for the write lock. **Second**, and worse, storing a question or an answer waited for the lock on the event loop, which stopped *every* request.
+**Now.** Health has a thread of its own and a limit of two seconds. Questions, answers and usage of providers are stored in threads. `/livez` and `/readyz` are new. Measured: [PERFORMANCE.md](PERFORMANCE.md#health-while-another-program-holds-the-write-lock).
+**Left.** Steps of the coding agent, reviews, commands, indexing and the cost reservation still write on the event loop: another program that holds the lock for ten seconds can stop requests for that long while one of these runs. Changing them means changing the order in which costs are reserved, which is no narrow correction ([KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md), 9).
+
+## Found on the way
+
+1. A failed deletion (that can be undone) left its internal proposal behind.
+2. A patch that stopped because of a device error became `failed` although it could be applied unchanged later.
+3. A symbolic link in the place of a file: 500, and the patch stayed `applying` until a restart.
+4. Originals of undone patches stayed for ever.
+5. An index whose update broke off on a full disk was shown as "indexing" until a restart, was not compared with its files, and delayed the removal of deleted text.
+6. A review whose step could not be stored stayed "running" until a restart; an answer that had arrived, perhaps a paid one, was lost.
+7. Cancelling a run of the coding agent on a full disk was refused although nothing stood in its way.
+8. A probe file that was left in `tmp/` by a kill was not cleaned up.
+9. `preflight` and `status` called a full disk a database that cannot be opened.

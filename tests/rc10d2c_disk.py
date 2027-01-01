@@ -1,4 +1,4 @@
-"""A small file system of its own in memory (needs mount namespaces for users), and the server and the commands of AIRAG on it.
+"""A small file system of its own in memory (needs mount namespaces for users; with AIRAG_DRILL_FS=ext4 and as root, one on a disk image), and the server and the commands of AIRAG on it.
 
 For test_rc10d2c_small_disk.py and scripts/storage_drill.py. What is full here is really full: the errors come from the kernel and from SQLite."""
 
@@ -31,7 +31,12 @@ class Disk:
         self.tmp, self.mount = tmp, tmp / "small"
         self.mount.mkdir()
         self.data = self.mount / "data"
-        self.holder = subprocess.Popen(["unshare", "-rm", "sh", "-c", f"mount -t tmpfs -o {options} small {self.mount} && mkdir {self.data} && echo there && exec sleep 900"],
+        make, alone = f"mount -t tmpfs -o {options} small {self.mount}", ["unshare", "-rm"]
+        if os.environ.get("AIRAG_DRILL_FS") == "ext4" and "inodes" not in options:  # needs root and loop devices
+            size = options.removeprefix("size=")
+            make = f"truncate -s {size} {tmp}/image && mkfs.ext4 -q -m 0 {tmp}/image && mount -o loop {tmp}/image {self.mount} && rmdir {self.mount}/lost+found"
+            alone = ["unshare", "-m"]
+        self.holder = subprocess.Popen([*alone, "sh", "-c", f"{make} && mkdir {self.data} && echo there && exec sleep 900"],
                                        stdout=subprocess.PIPE, text=True)
         assert self.holder.stdout is not None and self.holder.stdout.readline() == "there\n"
         self.port, self.worker = (self._port() for _ in range(2))
@@ -46,7 +51,8 @@ class Disk:
             return int(s.getsockname()[1])
 
     def _inside(self, *args: str) -> list[str]:
-        return ["nsenter", "-t", str(self.holder.pid), "-U", "-m", "--preserve-credentials", *args]
+        own = ["-U", "--preserve-credentials"] if self.holder.args[1] == "-rm" else []  # type: ignore[index]
+        return ["nsenter", "-t", str(self.holder.pid), *own, "-m", *args]
 
     def env(self) -> dict[str, str]:
         return {k: v for k, v in os.environ.items() if k.lower() not in ("http_proxy", "https_proxy", "all_proxy") and not k.startswith("AIRAG_")} | {
