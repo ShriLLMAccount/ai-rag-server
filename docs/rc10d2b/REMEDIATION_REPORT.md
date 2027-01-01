@@ -106,20 +106,23 @@ The review of commit `5eb0230` accepted the batch for the time being and found t
 
 | Test, in the development container unless said otherwise | Result |
 |---|---|
-| The 71 new tests (69 and 2 for the export) on `5eb0230` | 44 failed, 27 passed |
+| The 72 new tests (70 and 2 for the export) on `5eb0230` | 44 failed, 28 passed |
 | The same now | all pass |
-| Everything except the browser | 4,270 passed, 0 failed, 14 skipped, 2 expected failures |
+| Everything except the browser | 4,271 passed, 0 failed, 14 skipped, 2 expected failures |
 | Browser: the two walks that show backups | pass; one has a new step for a file that was changed since its check |
 | Faults put back, 18 new ones among them | 46 of 46 noticed |
 | Drills A to L; F is longer now | 12 of 12 |
 | `ruff`, `shellcheck`, `secret_scan.py`, `build_notebooks.py --check` | clean |
 
-Of the 27 that pass on both, most are controls: yesterday and today, renewal on the next day, a complete one among those kept, accounts that are not the same. They guard against correcting too much.
+Of the 28 that pass on both, most are controls: yesterday and today, renewal on the next day, a complete one among those kept, accounts that are not the same. They guard against correcting too much.
 
 **Tests that were changed**, none of them weakened: the test "a clock that was set back" uses the next day now, as its text always said; `test_rc7_reviews.py` says why an account with an unreadable password gets that of the backup; and one test of this batch is turned round. It had demanded that on a full disk archives of older versions are deleted if they say "none is
 missing", which was the guess that the review objected to. It now demands that nothing is deleted there, and that with room the same archives are.
 
 **Results on GitHub** are in the description of the pull request, because a commit cannot hold those of itself. Commit `1251f1b`, which has all corrections of the code: on Python 3.11 4,192 tests passed and one new one failed, and the browser, the image, the scans and the installation on x86-64 passed.
 The test looked for a line in the log, and an earlier test in the same process had switched that logger to "critical only". The application was right; the test sets the level itself now. The whole suite here had found the same a little earlier.
+Commit `9daa8d2`, with that corrected: six of seven jobs passed (Python 3.12: 4,270 tests, 3.11: 4,193, browser 21, image 29, moves 3 × 100 of 100, upgrades 34 of 34). On ARM64 the same moves, upgrades and the twelve drills passed, and one of 4,270 tests failed: an archive with one other byte had been restored. That would be a hole, so it was looked into before
+anything else: each of the 18,524 bytes of a real archive was changed once. The application refused all but nine: six in the head of the file that only say when and where it was packed, and three after which every file in it unpacks exactly as before (in a row of zeros, two references back to earlier text give the same). So what was restored was right, and the test
+had damaged nothing. The tests and drills of this batch now look for a byte that matters, and a new test demands that a changed byte is noticed or changes nothing. `test_rc7_last_review.py` has the same small chance to fail (about 1 in 6,000) and was left as it is.
 
 **Cost:** the list and the page take as long as before, also with 400 backups; `prune` 0.1 s more for seven backups of 50 MB: [PERFORMANCE.md](PERFORMANCE.md#many-backups). No migration, no new dependency, no new variable.

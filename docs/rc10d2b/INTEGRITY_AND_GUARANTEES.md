@@ -31,6 +31,7 @@ Where it is shown: `airag backup create`, `verify`, `list`; `./airagctl backup`,
 
 ## What this does not prove
 
+* **That no byte of the file is another one.** What is compared is what comes out of it. A few bytes can differ without any effect (the time in the head of the file, for example); then the check says `ok`, and that is right.
 * **That a backup that was good is good now.** A disk can damage it without changing any time. Only reading it says so: `./airagctl verify NAME`.
 * **Who wrote an archive.** Checksums are in the archive; whoever changes one changes the other. There is no signature. Restore only what you have made.
 * **That a file in a workspace is right.** The database has no checksum of it. Git has its own (`git fsck`).

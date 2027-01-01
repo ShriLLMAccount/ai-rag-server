@@ -35,9 +35,10 @@ Development container: 4 vCPU, 16 GB, Python 3.12.3, SQLite 3.45.1, Docker. Simu
 
 | Run | Kind | Result |
 |---|---|---|
-| The 71 new tests on `5eb0230` | regression | 44 failed, 27 passed |
-| Everything except the browser, with the corrections | unit, integration, security, Docker sandbox | 4,270 passed, 0 failed, 14 skipped, 2 expected failures |
+| The 72 new tests on `5eb0230` | regression | 44 failed, 28 passed |
+| Everything except the browser, with the corrections | unit, integration, security, Docker sandbox | 4,271 passed, 0 failed, 14 skipped, 2 expected failures |
 | 46 faults put back one by one | mutation | 46 noticed |
+| Each of the 18,524 bytes of an archive changed once | exhaustive, one archive | 18,515 refused; the other 9 change nothing that is unpacked |
 | Drills A to L | real commands and server | 12 of 12 |
 | 10 to 400 backups | measured in turn with `5eb0230` | [rc10d2b/PERFORMANCE.md](rc10d2b/PERFORMANCE.md#many-backups) |
 

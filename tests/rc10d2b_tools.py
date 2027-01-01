@@ -11,6 +11,7 @@ import json
 import sqlite3
 import tarfile
 import time
+import zlib
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -24,6 +25,19 @@ from integration.test_rc7_data_safety import fill
 URL = "https://api.example.invalid/v1"
 REQUEST = ("INSERT INTO provider_requests(provider_id, account, model, purpose, free_only, state, cost_kind, cost_usd, holder, started_at, expires_at)"
            " VALUES (?,?,?,'chat',0,?,?,?,'server',?,?)")
+
+
+def damaged_in_the_middle(raw: bytes) -> bytes:
+    """One other byte, and it matters. About one byte in six thousand does not: in a row of zeros two references back to earlier text can give the same content."""
+    content = gzip.decompress(raw)
+    for i in range(len(raw) // 2, len(raw)):
+        other = raw[:i] + bytes([raw[i] ^ 0xFF]) + raw[i + 1:]
+        try:
+            if gzip.decompress(other) != content:
+                return other
+        except (OSError, EOFError, zlib.error):
+            return other
+    raise AssertionError("nothing in it matters")
 
 
 def cloud(pid: str = "far", **more: Any) -> ProviderConfig:

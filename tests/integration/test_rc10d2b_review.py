@@ -28,7 +28,20 @@ from airag.ops import backup, checks, datadir, policy
 from airag.ops.backup import BackupError, create_backup
 from conftest import TEST_PASSWORD, make_settings
 from integration.test_rc7_data_safety import airag, fill
-from rc10d2b_tools import cloud, counted, db, newer, put, repack, service, setting, spent, used, world
+from rc10d2b_tools import (
+    cloud,
+    counted,
+    damaged_in_the_middle,
+    db,
+    newer,
+    put,
+    repack,
+    service,
+    setting,
+    spent,
+    used,
+    world,
+)
 
 DAY = 86400.0
 
@@ -447,11 +460,6 @@ def test_defect_the_page_says_that_the_clock_is_behind(quiet: Path, tmp_path: Pa
 
 
 # -- 3. what a check proves, and for how long ----------------------------------------------------------------------------------------------
-def flip(raw: bytes) -> bytes:
-    """Damaged in the middle."""
-    return raw[: len(raw) // 2] + bytes([raw[len(raw) // 2] ^ 255]) + raw[len(raw) // 2 + 1:]
-
-
 def other_time(raw: bytes) -> bytes:
     """Another archive of the same length that is good as well: gzip writes down when it was made."""
     return raw[:4] + b"\x01\x02\x03\x04" + raw[8:]
@@ -470,7 +478,7 @@ def tamper(p: Path, change: Callable[[bytes], bytes], how: str) -> None:
     assert (p.stat().st_size, p.stat().st_mtime_ns) == (st.st_size, st.st_mtime_ns)
 
 
-@pytest.mark.parametrize("change", [flip, other_time])
+@pytest.mark.parametrize("change", [damaged_in_the_middle, other_time])
 @pytest.mark.parametrize("how", ["in place", "another file"])
 def test_defect_the_result_of_a_check_ends_with_the_file_that_was_checked(tmp_path: Path, how: str, change: Callable[[bytes], bytes]) -> None:
     data = tmp_path / "data"
@@ -487,9 +495,9 @@ def test_defect_the_result_of_a_check_ends_with_the_file_that_was_checked(tmp_pa
     said = [c for c in checks.preflight(s) if c["name"] == "backup"]
     assert said and all(c["status"] == "warn" for c in said) and any(name in c["message"] and "changed since" in c["message"] for c in said), said
     r = airag(data, "backup", "verify", name)
-    assert r.returncode == (1 if change is flip else 0), "only reading it tells"
+    assert r.returncode == (1 if change is damaged_in_the_middle else 0), "only reading it tells"
     b = json.loads(ok(data, "backup", "list", "--json"))[0]
-    assert b["condition"] == ("damaged" if change is flip else "good") and not b["changed_since_check"]
+    assert b["condition"] == ("damaged" if change is damaged_in_the_middle else "good") and not b["changed_since_check"]
 
 
 def test_defect_the_administration_does_not_call_it_good(app_ctx: Any) -> None:
@@ -497,7 +505,7 @@ def test_defect_the_administration_does_not_call_it_good(app_ctx: Any) -> None:
     name = Path(backup.run_backup(ctx.settings)["path"]).name
     f = client.get("/api/admin/operations").json()["backups"]["files"][0]
     assert f["condition"] == "good" and f["check"]["at"] and not f["changed_since_check"]
-    tamper(ctx.settings.backups_dir / name, flip, "in place")
+    tamper(ctx.settings.backups_dir / name, damaged_in_the_middle, "in place")
     o = client.get("/api/admin/operations").json()
     f = o["backups"]["files"][0]
     assert f["condition"] == "not checked" and f["changed_since_check"] and f["check"] is None
@@ -535,13 +543,29 @@ def test_defect_a_file_that_is_replaced_during_its_check_does_not_get_the_result
     real = backup._integrity
 
     def meanwhile(f: Path) -> str:
-        tamper(a, flip, "another file")
+        tamper(a, damaged_in_the_middle, "another file")
         return real(f)
 
     monkeypatch.setattr(backup, "_integrity", meanwhile)
     info = backup.verify_backup(a, scratch=s.tmp_dir)
     backup.note_check(s, a.name, True, info=info)
     assert backup.list_backups(s.backups_dir)[0]["condition"] == "not checked"
+
+
+def test_a_damaged_byte_is_noticed_or_changes_nothing(quiet: Path, tmp_path: Path) -> None:
+    """Every fortieth byte. A run on GitHub has shown that an archive can be accepted although a byte is another one: what came out of it was the same."""
+    s = make_settings(tmp_path, data_dir=quiet)
+    raw, one = create_backup(s).read_bytes(), tmp_path / "one.tar.gz"
+    content, noticed, tried = gzip.decompress(raw), 0, range(0, len(raw), 40)
+    for i in tried:
+        one.write_bytes(raw[:i] + bytes([raw[i] ^ 0xFF]) + raw[i + 1:])
+        try:
+            backup.verify_backup(one)
+        except BackupError:
+            noticed += 1
+        else:
+            assert gzip.decompress(one.read_bytes()) == content, i
+    assert noticed > len(tried) * 0.9
 
 
 def test_what_depends_on_a_backup_reads_it_whatever_the_record_says(tmp_path: Path) -> None:
@@ -552,7 +576,7 @@ def test_what_depends_on_a_backup_reads_it_whatever_the_record_says(tmp_path: Pa
     (data / "backups" / old).rename(data / "backups" / "airag-backup-20260101T000000Z.tar.gz")
     name = made_by(data)
     p = data / "backups" / name
-    tamper(p, flip, "in place")
+    tamper(p, damaged_in_the_middle, "in place")
     s = make_settings(tmp_path, data_dir=data)
     backup.note_check(s, name, True)
     assert backup.list_backups(s.backups_dir)[0]["condition"] == "good", "so the record says"
@@ -593,7 +617,7 @@ def test_defect_one_in_another_place_counts_only_as_long_as_it_is_that_file(tmp_
     a = create_backup(s, tmp_path / "disk" / "b.tar.gz")
     said = lambda: [c["status"] for c in checks.preflight(s) if c["name"] == "backup"]  # noqa: E731
     assert said() == ["ok"]
-    tamper(a, flip, "another file")
+    tamper(a, damaged_in_the_middle, "another file")
     assert said() == ["warn"]
 
 

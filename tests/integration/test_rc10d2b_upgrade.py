@@ -20,7 +20,7 @@ from airag.ops.backup import BackupError, create_backup, restore_backup, undo_re
 from conftest import make_settings
 from integration.test_rc7_data_safety import Server, airag, fill, one
 from integration.test_rc7_upgrade import NEWEST, broken_migration, contents, old, schema  # noqa: F401 - fixtures
-from rc10d2b_tools import damage_upload, db, newer, repack, snapshot
+from rc10d2b_tools import damage_upload, damaged_in_the_middle, db, newer, repack, snapshot
 
 BROKEN = "CREATE TABLE next(a);\nINSERT INTO nowhere VALUES (1);\n"
 
@@ -56,9 +56,8 @@ def empty(p: Path) -> None:
 
 def same_size(p: Path) -> None:
     """With the time of before as well: nothing but the content tells."""
-    st, raw = p.stat(), bytearray(p.read_bytes())
-    raw[len(raw) // 2] ^= 0xFF
-    p.write_bytes(raw)
+    st = p.stat()
+    p.write_bytes(damaged_in_the_middle(p.read_bytes()))
     os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))
 
 

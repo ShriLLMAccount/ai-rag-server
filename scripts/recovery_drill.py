@@ -36,6 +36,7 @@ from rc10d2b_tools import (  # noqa: E402
     choose,
     cloud,
     counted,
+    damaged_in_the_middle,
     db,
     newer,
     provider,
@@ -315,9 +316,8 @@ def f_newest_damaged(w: Path) -> str:
     time.sleep(1.1)  # the name of a backup has whole seconds
     newest = m.backup()
     p = m.data / "backups" / newest
-    raw, st = bytearray(p.read_bytes()), p.stat()
-    raw[len(raw) // 2] ^= 0xFF
-    p.write_bytes(raw)
+    st = p.stat()
+    p.write_bytes(damaged_in_the_middle(p.read_bytes()))
     os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))  # the same size and time as when it was found good
     said = m("backup", "list").stdout
     assert "changed since its check" in said and said.count("good when it was checked") == 1, said
@@ -355,13 +355,12 @@ def g_damaged_recovery_point(w: Path) -> str:
     n = _steps(m, "upgrade")
     m("upgrade", code=77, end_at=3 * n // 4)  # the backup is made, the migration is under way
     first = next((m.data / "backups").glob("airag-before-upgrade-*"))
-    raw = bytearray(first.read_bytes())
-    raw[len(raw) // 2] ^= 0xFF
+    raw = damaged_in_the_middle(first.read_bytes())
     first.write_bytes(raw)
     assert _schema(m) == was
     m("upgrade")
     there = sorted((m.data / "backups").glob("airag-before-upgrade-*.tar.gz"))
-    assert len(there) == 2 and first.read_bytes() == bytes(raw), "the damaged one stays to be looked at"
+    assert len(there) == 2 and first.read_bytes() == raw, "the damaged one stays to be looked at"
     point = m("backup", "recovery-point", "--schema", str(was), "--prefer", first.name)
     assert point.stdout.strip() != first.name and "damaged" in point.stderr
     target = w / "back"
