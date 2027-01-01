@@ -29,6 +29,7 @@ from airag.api.app import create_app  # noqa: E402
 from airag.config import load_settings  # noqa: E402
 from airag.core.context import build_context  # noqa: E402
 from airag.ops import backup  # noqa: E402
+from airag.workspace import safefs  # noqa: E402
 from rc10d2a_tools import (  # noqa: E402
     ask,
     attach,
@@ -185,6 +186,8 @@ def end_at(step: int) -> tuple[list[str], list[bool]]:
     os.unlink, shutil.rmtree = unlink_, rmtree_  # type: ignore[assignment]
     for name in ("replace", "rename", "link", "fsync"):
         setattr(os, name, before(name, getattr(os, name)))
+    if hasattr(safefs, "_renameat2"):
+        safefs._renameat2 = before("change places", safefs._renameat2)
     tarfile.TarFile.addfile = before("entry of an archive", tarfile.TarFile.addfile)  # type: ignore[method-assign]
     return steps, counting
 
