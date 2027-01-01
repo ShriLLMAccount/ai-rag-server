@@ -70,7 +70,7 @@ backup without workspaces holds no such files; for it the files on the disk are 
 vectors, also if only their time is different: making them again can cost money.
 
 **Shown by** `tests/integration/test_rc10d2a_backup_index.py` (27 tests) and one more operation in the interruption test. They were written before the correction. On `b51b365` 12 of these 28 fail; the other 16 are safeguards. With the change that the reviewer describes, a backup was ended before each of its
-40 steps: on `b51b365` every archive that was already complete had the old text, now none has. Archives of this version were checked and restored by RC9, RC10D.1 and `b51b365`, and theirs by this version.
+steps (35 there, 40 now): on `b51b365` every archive that was already complete had the old text, now none has. The tests of this batch pass with Python 3.12.3 and SQLite 3.45.1 (156), and with those of RC10D.1 on Python 3.11 and SQLite 3.40.1 (227, 1 skipped because that image has no git). Archives of this version were checked and restored by RC9, RC10D.1 and `b51b365`, and theirs by this version.
 
 **What it costs.** 3,000 files, 44,996 passages, 152 MB of database; five rounds in turn on the same data, `tests/rc10d2a_measure_backup.py`:
 
@@ -112,10 +112,11 @@ Interface: new `left`, `note`, `pending_documents`, `?anyway=`; 409 and 410 wher
 | New after the independent review: `test_rc10d2a_backup_index.py`, 27, and one more interruption | on `b51b365`: 12 failed, 16 passed | 28 passed |
 | The 72 tests of RC10D.1, unchanged | 72 passed | 72 passed |
 | Everything except the browser, with the Docker sandbox | 3,921 passed, 16 skipped, 2 expected failures | 4,049 passed, 0 failed, 16 skipped, 2 expected failures, on `a5e189f` |
-| The 20 tests of the browser, with the acceptance journeys | not run here before the work | 20 passed, on `a5e189f` |
+| The same after the independent review, on `6135ffc` | 4,049 passed on `a5e189f` | 4,077 passed, 0 failed, 16 skipped, 2 expected failures |
+| The 20 tests of the browser, with the acceptance journeys | not run here before the work | 20 passed, on `a5e189f` and on `6135ffc` |
 | `ruff`, `secret_scan.py`, `build_notebooks.py --check` | clean | clean |
 
-Of the 16 that are skipped, 14 need real models or servers and two need `shellcheck`; with it installed the 50 tests of `airagctl` passed. The two expected failures are those of RC10D.1. Compared with it only the 128 new tests differ (3,921 + 128 = 4,049). None was deselected
+Of the 16 that are skipped, 14 need real models or servers and two need `shellcheck`; with it installed the 50 tests of `airagctl` passed. The two expected failures are those of RC10D.1. Compared with it only the new tests differ (3,921 + 128 = 4,049, and 28 more = 4,077). None was deselected
 except the browser tests in the first row, which are the second.
 
 **GitHub.** The first run (`e28f231`) refused the change of times in the database that is described above; it failed for RC8 data on x86-64 and ARM64. On `a5e189f` the installation, and the drills with data of RC8, RC7, RC6 and RC5, passed on

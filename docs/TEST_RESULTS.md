@@ -12,6 +12,20 @@ target laptop, a GPU, a TPU, or against a live inference provider.
 | Py3.11 container | `python:3.11-slim` (digest-pinned) inside the dev container and in CI; no git, no Docker inside. |
 | GitHub runner | `ubuntu-24.04` hosted runner, Python 3.12.3, Docker, non-root user `runner`. |
 
+## RC10D.2A after the independent review (2027-01-01, same branch)
+
+The same container and the same limits as in the next section. Commit `6135ffc`; only documents were changed after it.
+
+| Run | Kind | Result |
+|---|---|---|
+| Everything except the browser | unit, integration, security, Docker sandbox | 4,077 passed, 0 failed, 16 skipped, 2 expected failures |
+| Ways of a user and acceptance journeys | headless Chromium, real application, played models | 20 passed |
+| The 28 new tests on `b51b365` | regression | 12 failed, 16 passed (safeguards) |
+| All 156 tests of this batch with Python 3.12.3 and SQLite 3.45.1 | the same | 156 passed |
+| The same and the 72 of RC10D.1 with Python 3.11 and SQLite 3.40.1 | in `python:3.11-slim-bookworm` | 227 passed, 1 skipped (no git there) |
+| Archives of RC9, RC10D.1 and `b51b365` restored by this version, and archives of this version restored by them | real commands | 6 of 6, every database whole, no obsolete text |
+| Time and memory of backup and restore | measured in turn with `b51b365` | no difference beyond the noise |
+
 ## RC10D.2A results (2026-12-31, branch `claude/dazzling-dijkstra-nr200u`)
 
 In a development container (4 vCPU, 16 GB, Python 3.13, SQLite 3.55.0, Docker started inside it), simulated and scripted providers, invented texts. **Not run:** any outside provider, a GPU, the target laptop, a real power failure.
