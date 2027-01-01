@@ -8,6 +8,7 @@ available. Only simulated and scripted providers are used: no inference happens 
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import os
 import re
@@ -22,6 +23,8 @@ from fastapi.testclient import TestClient
 
 from airag.api.app import create_app
 from airag.core.context import build_context
+from airag.core.files import FileStore
+from airag.ops.backup import create_backup, restore_backup
 from airag.providers.base import ChatRequest, ErrorCode, ProviderConfig, ProviderError
 from conftest import TEST_PASSWORD, make_settings
 from fixtures.agent_harness import CALC, FIX, PLAN, WRONG, Harness
@@ -81,9 +84,25 @@ def test_admin_walkthrough(tmp_path: Path) -> None:
     ctx = build_context(make_settings(tmp_path))
     user = ctx.auth.create_user("admin", TEST_PASSWORD, is_admin=True)
     ctx.db.execute("INSERT INTO projects(id, owner_id, name, created_at, updated_at) VALUES ('p_1', ?, 'demo', 1, 1)", (user.id,))
+    ctx.workspace.ensure("p_1")  # without it a backup is incomplete, and is called so: see the next test
     ctx.db.execute("INSERT INTO executions(id, project_id, command_json, status, origin, limits_json, created_at)"
                    " VALUES ('x_1', 'p_1', '{}', 'pending_approval', 'model', '{}', 1)")
     _walk(ctx, SCRIPT.with_name("admin_walk.cjs"), tmp_path / "screenshots")
+
+
+@pytest.mark.skipif(not _playwright_available(), reason="Node.js Playwright is not available")
+def test_what_is_seen_after_a_restore_on_another_machine(tmp_path: Path) -> None:
+    """RC10D.2B: an upload that the disk has damaged, and a reconciliation that is owed."""
+    first = build_context(make_settings(tmp_path / "first"))
+    user = first.auth.create_user("admin", TEST_PASSWORD, is_admin=True)
+    saved = FileStore(first.db, first.settings.uploads_dir, 1000).save(user.id, io.BytesIO(b"The valve opens at 23 bar."), "valve.txt", project_id=None, conversation_id=None, classification="private", kind="attachment")
+    archive = create_backup(first.settings, tmp_path / "b.tar.gz")
+    first.db.close()
+    second = make_settings(tmp_path / "second")
+    restore_backup(archive, second.data_dir)
+    upload = next(second.uploads_dir.glob(f"{saved['id']}*"))
+    upload.write_bytes(upload.read_bytes().replace(b"23", b"32"))
+    _walk(build_context(second), SCRIPT.with_name("recovery_walk.cjs"), tmp_path / "screenshots")
 
 
 @pytest.mark.skipif(not _playwright_available(), reason="Node.js Playwright is not available")

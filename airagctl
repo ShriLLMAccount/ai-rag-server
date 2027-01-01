@@ -829,6 +829,9 @@ cmd_rollback() {
         else say "would restore the backup $(record backup): work done since the upgrade is moved aside and not in the restored data"; fi
         return
     fi
+    local waits
+    waits=$(airag reconcile --json 2>/dev/null) || waits=  # a version before RC10D.2B, or one that cannot open the data: that is why one returns
+    [[ $waits != *'"held": {'* || $waits != *'"mode_afterwards": "normal"'* ]] || die "the data was restored and waits for a reconciliation. The previous version may not know that, and would ask providers outside at once. First ./airagctl reconcile, or choose offline mode under Costs, Connections. Nothing was changed"
     if [[ $(record schema_before) == "$(record schema_after)" ]]; then confirm "Return to the version before the upgrade of $(record at)?"
     else confirm "Return to the version before the upgrade of $(record at)? Its backup is restored, so work done since then is moved aside."; fi
     keep_going

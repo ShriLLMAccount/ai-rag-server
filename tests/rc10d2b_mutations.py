@@ -45,6 +45,7 @@ MUTATIONS: list[tuple[str, str, str, str, str]] = [
     ("a signal is not noticed", "backend/airag/cli.py", "    for n in there:\n        signal.signal(n, stop)\n", "", "confidentiality"),
     ("a directory with an unpacked copy is not locked", f"{OPS}/datadir.py", "                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)\n            yield Path(tmp)", "                pass\n            yield Path(tmp)", "confidentiality"),
     ("a part of an export stays", "airagctl", "    UNFINISHED=$to.part", "    : $to.part", "confidentiality"),
+    ("a rollback does not ask whether a reconciliation is owed", "airagctl", "waits=$(airag reconcile --json 2>/dev/null) || waits=", "waits=", "airagctl"),
     ("the way back is looked for after the application was stopped", "airagctl", "    # Everything that can be found out before the application is stopped: a rollback that cannot be finished must not begin.\n",
      "    compose stop\n", "airagctl"),
     ("the backup in the record is taken without a check", "airagctl", '        way_back "$before" "$point"\n', "        POINT=$point\n", "airagctl"),

@@ -10,6 +10,8 @@ from pathlib import Path
 import pytest
 
 from integration.test_rc7_airagctl import Machine, ctl  # noqa: F401 - a fixture
+from integration.test_rc7_data_safety import airag
+from rc10d2b_tools import choose, world
 
 POINT = "airag-before-upgrade-20260101T000000Z.tar.gz"
 MORE = r"""
@@ -22,6 +24,7 @@ case "$*" in
     *"backup recovery-point "*) if [[ -e $STATE/older ]]; then echo "airag backup: error: invalid choice: 'recovery-point'" >&2; exit 2; fi
         if [[ -e $STATE/no-point ]]; then echo "error: there is no usable backup" >&2; exit 1; fi
         echo "note: another one is damaged" >&2; cat "$STATE/point" 2>/dev/null || echo "POINT"; exit ;;
+    *" reconcile --json") [[ ! -e $STATE/reconcile ]] || cat "$STATE/reconcile"; exit ;;
     *"backup verify "*) [[ ! -e $STATE/damaged ]] || exit 1; exit ;;
     *"backup restore "*"--force") [[ ! -e $STATE/restore-fails ]] || { echo "error: no space" >&2; exit 1; }; echo 7 >"$STATE/schema"; exit ;;
 esac
@@ -99,6 +102,23 @@ def test_defect_an_image_from_before_is_asked_in_the_words_that_it_knows(machine
     r = machine("--yes", "rollback")
     assert any(f"backup verify /data/backups/{POINT}" in c for c in machine.calls)
     assert (r.returncode, running(machine), stops(machine)) == ((1, "sha:two", n) if damaged else (0, "sha:one", n + 1)), r.stdout
+
+
+def test_defect_a_rollback_waits_for_the_reconciliation_that_the_older_version_does_not_know(machine: Machine, tmp_path: Path) -> None:
+    """RC10D.2A and older ignore the wait and would send to providers at once. The answer is the one of the real command."""
+    world(tmp_path / "first")
+    assert airag(tmp_path / "first", "backup", "create", "--output", str(tmp_path / "b.tar.gz")).returncode == 0
+    assert airag(tmp_path / "second", "backup", "restore", str(tmp_path / "b.tar.gz")).returncode == 0
+    waits = airag(tmp_path / "second", "reconcile", "--json").stdout
+    choose(tmp_path / "second", "own_network")
+    offline = airag(tmp_path / "second", "reconcile", "--json").stdout
+    assert machine("upgrade", "--no-build").returncode == 0
+    n = stops(machine)
+    (machine.state / "reconcile").write_text(waits)
+    r = machine("--yes", "rollback")
+    assert r.returncode == 1 and "waits for a reconciliation" in r.stderr and (stops(machine), running(machine)) == (n, "sha:two"), r.stdout + r.stderr
+    (machine.state / "reconcile").write_text(offline)  # every version since RC9 respects that
+    assert machine("--yes", "rollback").returncode == 0 and running(machine) == "sha:one"
 
 
 def test_defect_a_restore_that_fails_leaves_the_present_version_running(machine: Machine) -> None:

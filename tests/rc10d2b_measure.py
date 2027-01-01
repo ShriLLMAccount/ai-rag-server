@@ -1,8 +1,8 @@
 """What recovery costs, compared with another version on the same data, in turn and each step in a process of its own.
 
-    python tests/rc10d2b_measure.py <checkout of the other version> <empty directory> [rounds]
+    python tests/rc10d2b_measure.py <checkout of the other version> <empty directory> [rounds]        Linux; about ten minutes with five rounds
 
-Two installations with invented content: "many small" has 12,000 files of a project and 2,000 uploads of about 4 KB, "large" has 40 uploads of 5 MB. Measured are
+Two installations with invented content: "many small" has 6,000 files of a project and 2,000 uploads of about 4 KB, "large" has 40 uploads of 5 MB. Measured are
 the time of the step alone, the highest memory of its process, and how much less was free on the disk at the worst moment."""
 
 from __future__ import annotations
@@ -11,7 +11,6 @@ import hashlib
 import json
 import os
 import random
-import resource
 import shutil
 import subprocess
 import sys
@@ -34,7 +33,7 @@ def make(data: Path, kind: str) -> None:
     rnd, user = random.Random(7), db(data, "SELECT id FROM users")[0][0]
     workspace = next((data / "workspaces").iterdir())
     small = kind == "many small"
-    for i in range(12_000 if small else 0):
+    for i in range(6_000 if small else 0):
         f = workspace / f"d{i % 60}" / f"f{i}.txt"
         f.parent.mkdir(exist_ok=True)
         f.write_text(f"{i} {rnd.random()}\n" * rnd.randint(5, 60))
@@ -84,6 +83,7 @@ def child(tree: Path, step: str, data: Path) -> None:
             worst[0] = max(worst[0], free[0] - shutil.disk_usage(data).free)
 
     threading.Thread(target=watch, daemon=True).start()
+    Path("/proc/self/clear_refs").write_text("5")  # the highest memory from here on. ru_maxrss would also have that of the process that started this one
     t = time.perf_counter()
     if step == "backup":
         backup.run_backup(s)
@@ -97,7 +97,7 @@ def child(tree: Path, step: str, data: Path) -> None:
         upgrade.bring_up_to_date(s)
     took = time.perf_counter() - t
     done.set()
-    print(json.dumps([took, resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, worst[0] / 1e6]))
+    print(json.dumps([took, int(Path("/proc/self/status").read_text().split("VmHWM:")[1].split()[0]) / 1024, worst[0] / 1e6]))
 
 
 def main(other: Path, base: Path, rounds: int) -> None:
