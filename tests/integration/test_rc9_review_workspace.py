@@ -84,7 +84,15 @@ def test_an_import_that_fails_half_way_puts_back_what_was_there(app_ctx: Any, mo
             raise OSError(28, "No space left on device")
         real(root, rel, data, **kw)
 
+    put = archives.safefs.put
+
+    def full_too(root: str, rel: str, src: Any, **kw: Any) -> None:  # since RC10D.2C files that are written beforehand are moved into their place
+        if rel == "z.py":
+            raise OSError(28, "No space left on device")
+        put(root, rel, src, **kw)
+
     monkeypatch.setattr(archives.safefs, "write_file", full)
+    monkeypatch.setattr(archives.safefs, "put", full_too)
     with pytest.raises(OSError, match="No space"):
         ctx.workspace.import_archive(pid, _stored(ctx, zipped(("a.py", "from the zip\n"), ("m.py", "m\n"), ("z.py", "z\n"))), overwrite=True)
     assert text(client, pid, "a.py") == "my own work\n" and paths(client, pid) == ["a.py"]

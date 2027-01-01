@@ -224,6 +224,12 @@ function init() {
   // One-time wiring of global listeners.
   window.addEventListener("hashchange", route);
   let reentering = false;
+  let noted = 0;
+  window.addEventListener("airag:incomplete", () => { // what was asked for is done; the server could not write everything that belongs to it
+    if (Date.now() - noted < 60000) return;
+    noted = Date.now();
+    toast("Done. But the server's storage does not take everything at present: the record of it in the audit log is added later. Tell the person who looks after the server.", "error", 10000);
+  });
   window.addEventListener("airag:unauthorized", async () => {
     if (reentering || !state.user) return;
     reentering = true;

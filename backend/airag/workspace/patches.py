@@ -64,6 +64,14 @@ class PatchError(Exception):
         self.more = more
 
 
+# What of the storage has nothing to do with the patch itself: what is said, what can be done, and the status of the answer.
+_IN_THE_WAY = {
+    outcome.FULL: ("the server's storage is full", "Free disk space, then apply it again", 507),
+    outcome.NOT_WRITABLE: ("the server's storage cannot be written", "The administrator must look at it; then apply it again", 503),
+    outcome.BUSY: ("the database was busy", "Apply it again in a moment", 503),
+}
+
+
 class _Drifted(Exception):
     """A file was changed by somebody else while the patch was being applied."""
 
@@ -624,6 +632,7 @@ class PatchService:
         self.backups_dir = backups_dir
         self._at_work: set[str] = set()  # patches that are being applied by this process
         self._as_before: set[str] = set()  # taken back because the disk was full, and not even that could be recorded
+        self._unwanted: set[str] = set()  # records of deletions that did not take place and could not be removed yet
         self._at_work_lock = threading.Lock()
 
     # -- creation ----------------------------------------------------------------------------
@@ -788,9 +797,11 @@ class PatchService:
                  "".join(shown(p, d) for p, d in files), user_id, now()))
             try:
                 self.apply(project_id, pid, user_id)
-            except PatchError:
-                with contextlib.suppress(sqlite3.Error):  # a wish to delete is no proposal that somebody should find there later
-                    self.db.execute("DELETE FROM patches WHERE id=? AND status='proposed'", (pid,))
+            except PatchError as exc:
+                if exc.whole:  # a wish to delete that came to nothing is no proposal that somebody should find there later
+                    self._unwanted.add(pid)
+                    with contextlib.suppress(sqlite3.Error):
+                        self._drop_unwanted()
                 raise
         with self.ws.lock(project_id):
             if safefs.exists(root, rel):  # the folder itself
@@ -964,15 +975,17 @@ class PatchService:
         raise PatchError("patch is stale: files changed while it was being applied; nothing was written", 409) from exc
 
     def _give_up(self, patch_id: str, user_id: str, exc: Exception, error: str, message: str) -> NoReturn:
-        """All files are as they were. If only the room on the disk was missing, the patch can be applied when there is some: it stays a proposal,
-        and nobody has to ask a model for it again."""
-        if outcome.storage_trouble(exc) != outcome.FULL:
+        """All files are as they were. If only the storage stood in the way, the patch can be applied when it does not: it stays a proposal, and
+        nobody has to ask a model for it again."""
+        kind = outcome.storage_trouble(exc)
+        if kind not in _IN_THE_WAY:
             self._note(patch_id, user_id, "failed", error, "patch_failed", error=type(exc).__name__)
             raise PatchError(message, 500, outcome=outcome.REJECTED) from exc
-        error = "not applied: the server's storage is full. All files are as they were before"
+        why, then, code = _IN_THE_WAY[kind]
+        error = f"not applied: {why}. All files are as they were before"
         if not self._note(patch_id, user_id, "proposed", error, "patch_postponed", error=type(exc).__name__):
             self._as_before.add(patch_id)
-        raise PatchError(error + ". Free disk space, then apply it again", 507, outcome=outcome.REJECTED) from exc
+        raise PatchError(f"{error}. {then}", code, outcome=outcome.REJECTED) from exc
 
     def _prepare(self, root: str, bdir: Path, files: list[dict[str, Any]]) -> None:
         """Everything that needs room, before the first file of the workspace is touched."""
@@ -1114,7 +1127,14 @@ class PatchService:
                 if not patch_id:
                     with self._at_work_lock:
                         self._at_work.discard(pid)
+        self._drop_unwanted()
         return done
+
+    def _drop_unwanted(self) -> None:
+        for pid in list(self._unwanted):
+            self.db.execute("DELETE FROM patches WHERE id=? AND status IN ('proposed', 'failed')", (pid,))
+            if self.db.scalar("SELECT status FROM patches WHERE id=?", (pid,)) != "applying":
+                self._unwanted.discard(pid)
 
     def _recover(self, r: sqlite3.Row) -> bool:
         pid, project_id, files, bdir = r["id"], r["project_id"], loads(r["files_json"], []), self.backups_dir / r["id"]
@@ -1129,7 +1149,7 @@ class PatchService:
         if back.left:
             status = "applying"
         elif whole and pid in self._as_before:
-            status, msg = "proposed", "not applied: the server's storage was full. All files are as they were before"
+            status, msg = "proposed", "not applied: the server's storage did not allow it. All files are as they were before"
         self._changed(pid)
         if status == "applying" and r["error"] == msg:
             return False  # nothing new to write down
@@ -1144,7 +1164,7 @@ class PatchService:
         """Patches that are neither applied nor taken back, and that nobody is at work on."""
         with self._at_work_lock:
             busy = set(self._at_work)
-        return sum(r["id"] not in busy for r in self.db.query("SELECT id FROM patches WHERE status='applying'"))
+        return len(self._unwanted) + sum(r["id"] not in busy for r in self.db.query("SELECT id FROM patches WHERE status='applying'"))
 
     def revert(self, project_id: str, patch_id: str, user_id: str) -> dict[str, Any]:
         with self.ws.lock(project_id):

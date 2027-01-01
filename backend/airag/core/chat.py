@@ -843,7 +843,7 @@ class ChatService:
             row = (gen.text, status, error, dumps(turn.usage), dumps(routing), dumps(report), now(), gen.message_id)
             stored = False
             try:
-                stored = self._later.write(self._key(gen.message_id), lambda: self.db.execute(
+                stored = await self._later.store(self._key(gen.message_id), lambda: self.db.execute(
                     "UPDATE messages SET content = ?, status = ?, error = ?, usage_json = ?, routing_json = ?,"
                     " grounding_json = ?, updated_at = ? WHERE id = ?", row))
             finally:  # subscribers must always see an end, even if the row could not be written
@@ -912,8 +912,8 @@ class ChatService:
                 attempt.update({"ok": False, "error": exc.to_dict(), "requests": draft.again + 1})
                 turn.routing["attempts"].append(attempt)
                 if not isinstance(exc, Withdrawn):  # that says nothing about the provider
-                    self.providers.record_result(cand.provider.id, False, error=exc, model=cand.model, usage=turn.usage,
-                                                 latency_ms=(time.monotonic() - t0) * 1000)
+                    await asyncio.to_thread(self.providers.record_result, cand.provider.id, False, error=exc, model=cand.model, usage=turn.usage,
+                                            latency_ms=(time.monotonic() - t0) * 1000)
                 if exc.code == ErrorCode.CANCELLED or gen.cancel.is_set():
                     return "cancelled", None
                 error = in_words(exc.code, exc.message)
@@ -929,8 +929,8 @@ class ChatService:
                 continue
             attempt |= {"ok": True, "requests": draft.again + 1, "ms": round((time.monotonic() - t0) * 1000), "first_token_ms": draft.first_ms(t0)}
             turn.routing["attempts"].append(attempt)
-            self.providers.record_result(cand.provider.id, True, latency_ms=(time.monotonic() - t0) * 1000,
-                                         usage=turn.usage, model=cand.model)
+            await asyncio.to_thread(self.providers.record_result, cand.provider.id, True, latency_ms=(time.monotonic() - t0) * 1000,
+                                    usage=turn.usage, model=cand.model)
             if not await self._check(gen, turn, cand, prompt, draft):
                 return "cancelled", None
             return "complete", None
