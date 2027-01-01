@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import outcome
-from . import safefs
+from . import moving, safefs
 from .safefs import PathError
 
 log = logging.getLogger("airag.archives")
@@ -263,7 +263,9 @@ def import_archive(root: str, archive_path: Path, *, prefix: str = "", overwrite
                 if "/".join(parts[:i]) in files:
                     raise ArchiveError(f"entry {d!r} conflicts with a file of the same name")
         # Everything is unpacked beside the archive first: what is damaged is found before the first file of the project is touched.
-        with tempfile.TemporaryDirectory(prefix="unpacked-", dir=archive_path.parent) as beside:
+        # From there the files are moved, so it has to be the file system of the project.
+        near = safefs.can_move(archive_path.parent, root)
+        with tempfile.TemporaryDirectory(prefix="unpacked-" if near else safefs.IMPORTING, dir=archive_path.parent if near else Path(root).parent) as beside:
             total = 0
             for i, (e, _) in enumerate(plan):
                 if e.is_dir:
@@ -290,11 +292,13 @@ def import_archive(root: str, archive_path: Path, *, prefix: str = "", overwrite
 
 
 def _put_all(root: str, plan: list[tuple[_Entry, str]], beside: Path, overwrite: bool, report: ImportReport) -> None:
-    """All or nothing: if one file cannot be put in its place, those that were there before come back, and the new ones go. Both are moved, not
-    written again, so that a disk that is full by now does not stand in the way."""
-    done: list[tuple[str, int | None]] = []  # path, number of what was there
+    """All or nothing: if one file cannot be put in its place, those that were there before come back, and the new ones go. All are moved, not
+    written again, so that a disk that is full by now does not stand in the way. Only files that were there when this began are replaced, and only
+    files that this import has placed, and nobody has changed since, are taken back (see ``moving``)."""
+    done: list[tuple[str, Path, bool, moving.Seen | None]] = []  # path, slot, was there something before, what was placed
     made: list[str] = []
     before = outcome.files_so_far()
+    there = {dest: moving.look_at(root, dest) for e, dest in plan if not e.is_dir} if overwrite else {}
     try:
         for i, (e, dest) in enumerate(plan):
             made += [d for d in [*safefs.missing_dirs(root, dest), *([dest] if e.is_dir and not safefs.exists(root, dest) else [])] if d not in made]
@@ -302,37 +306,56 @@ def _put_all(root: str, plan: list[tuple[_Entry, str]], beside: Path, overwrite:
                 safefs.mkdir(root, dest)
                 report.dirs.append(dest)
                 continue
-            old, new = None, beside / str(i)
-            os.chmod(new, 0o755 if e.mode & stat.S_IXUSR else 0o644)
-            with new.open("rb") as fh:
-                os.fsync(fh.fileno())
-            if overwrite and safefs.exists(root, dest):
-                safefs.keep(root, dest, beside / f"{i}.old", 1 << 40)
-                old = i
-            safefs.put(root, dest, new, overwrite=overwrite)
-            done.append((dest, old))
+            slot, old = beside / str(i), there.get(dest)
+            os.chmod(slot, 0o755 if e.mode & stat.S_IXUSR else 0o644)
+            safefs.flush(slot)
+            if old is not None and old.content == moving.NO_FILE:
+                raise PathError("target exists and is not a regular file")
+            new = moving.look(slot)
+            if not (moving.bring(root, dest, slot) if old is None else moving.exchange(root, dest, slot, lambda s, old=old: s == old)):  # type: ignore[misc]
+                changed = ArchiveError(f"{_printable(dest)} was changed by somebody while the archive was being imported. Nothing was imported")
+                changed.status = 409
+                raise changed
+            done.append((dest, slot, old is not None, new))
             report.files.append(dest)
         safefs.sync_dirs(root, [*report.files, *(f"{d}/x" for d in report.dirs)])
     except BaseException as exc:
-        left = []
-        for dest, old in reversed(done):
+        left, edited = [], []
+        for dest, slot, replaced, new in reversed(done):
+            def ours(s: moving.Seen, new: moving.Seen | None = new) -> bool:
+                return s == new
+
             try:
-                if old is None:
-                    safefs.delete(root, dest)
-                else:
-                    safefs.put(root, dest, beside / f"{old}.old")
+                here = moving.look_at(root, dest)
+                if here is None and not replaced:
+                    continue  # somebody has deleted it
+                if not (moving.exchange(root, dest, slot, ours) if replaced else moving.take(root, dest, slot, ours)):
+                    edited.append(dest)
+                    if replaced:
+                        _leave(root, dest, slot, "before-import")
             except (OSError, PathError):
                 left.append(dest)
+        for slot in beside.glob("*.kept-*"):
+            _leave(root, plan[int(slot.name.split(".")[0])][1], slot, "saved-meanwhile")
         safefs.remove_empty(root, made)
-        if left:
-            log.error("an import could not be taken back completely: %s", ", ".join(left))
-            failed = ArchiveError(f"the import failed ({type(exc).__name__}) and could not be taken back completely. These files are as in the archive:"
-                                  f" {', '.join(left)[:400]}")
-            failed.status = {"": 500, outcome.FULL: 507}.get(outcome.storage_trouble(exc), 503)
-            failed.more = {"outcome": outcome.PARTIAL, "files": left}
+        if left or edited:
+            said = ([f"These files are as in the archive: {', '.join(left)[:400]}"] if left else []) \
+                + ([f"These were changed by somebody since, and were not touched: {', '.join(edited)[:400]}. What was there before the import lies beside them (.before-import)"] if edited else [])
+            log.error("an import could not be taken back completely: %s", ", ".join([*left, *edited]))
+            failed = ArchiveError(f"the import failed ({type(exc).__name__}) and could not be taken back completely. {'. '.join(said)}")
+            failed.status = {"": 500, outcome.FULL: 507}.get(outcome.storage_trouble(exc), 503) if left or not isinstance(exc, ArchiveError) else exc.status
+            failed.more = {"outcome": outcome.PARTIAL, "files": [*left, *edited]}
             raise failed from exc
         outcome.undone(before)
         raise
+
+
+def _leave(root: str, dest: str, slot: Path, why: str) -> None:
+    """A file that has lost its place to a newer one, and that somebody may need: it stays in the project, beside that one."""
+    for n in range(1, 100):
+        if moving.bring(root, f"{dest}.{why}{f'-{n}' if n > 1 else ''}", slot):
+            return
+    log.error("%s: the version %s could not be left in the project", dest, why)
 
 
 class _open_member:

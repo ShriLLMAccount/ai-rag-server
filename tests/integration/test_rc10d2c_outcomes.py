@@ -249,6 +249,7 @@ def test_defect_an_archive_that_cannot_be_taken_back_names_what_is_there(app_ctx
     with monkeypatch.context() as mp:
         mp.setattr(safefs, "put", put)
         mp.setattr(safefs, "delete", delete)
+        mp.setattr(safefs, "take", delete, raising=False)  # what the import takes back with
         r = c.post(f"{_base(s)}/archive/import", files={"file": ("x.zip", _zip())}, data={"overwrite": "true"})
     said, root = r.json(), ctx.workspace.root(s["p"])
     there = [n for n in ("a.py", "x/y.py", "z.py") if (Path(root) / n).is_file() and "archive" in (Path(root) / n).read_text()]

@@ -225,7 +225,7 @@ class AppContext:
     def known_files(self) -> tuple[set[str], set[str], set[str]]:
         """Names of the uploads that the database knows, of the patches whose originals can still be needed (not after an undo: it ends with all of them
         back in their place), and of projects that were deleted (the audit log says so) or never came into being."""
-        return ({r["storage_name"] for r in self.db.query("SELECT storage_name FROM files")}, {r["id"] for r in self.db.query("SELECT id FROM patches WHERE status != 'reverted'")},
+        return ({r["storage_name"] for r in self.db.query("SELECT storage_name FROM files")}, {r["id"] for r in self.db.query("SELECT id FROM patches WHERE status != 'reverted' OR error IS NOT NULL")},
                 {r["target_id"] for r in self.db.query("SELECT target_id FROM audit_log WHERE action = 'project_deleted'"
                                                        " AND target_id NOT IN (SELECT id FROM projects)")}
                 | datadir.empty_workspaces(self.settings.data_dir, {r["id"] for r in self.db.query("SELECT id FROM projects")}))

@@ -207,7 +207,8 @@ def test_defect_an_undo_that_stops_half_way_says_where_and_goes_on(place: Place,
 def test_defect_an_undo_without_originals_touches_nothing(place: Place) -> None:
     ok(place.decide())
     after = tree(place.root)
-    (place.kept / "1.orig").unlink()
+    for n in ("1.orig", "1.swap"):  # the copy, and the file itself that had been replaced
+        (place.kept / n).unlink()
     r = place.revert()
     assert r.status_code >= 400 and "b.py" in r.json()["detail"] and tree(place.root) == after and place.patch["status"] == "applied"
     (place.kept / "1.orig").write_text("half of i")  # a copy that is not complete

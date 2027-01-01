@@ -101,9 +101,20 @@ def system(name: str) -> Any:
 if __name__ == "__main__":
     from airag.cli import main
     from airag.db.database import Database
+    from airag.workspace import safefs
 
     connect = Database._connect
     Database._connect = lambda self: Connection(connect(self))  # type: ignore[method-assign, assignment, return-value]
     for name in REAL:
         setattr(os, name, system(name))
+    move = safefs._renameat2  # files that change places: a renaming, too
+
+    def call(src_fd: int, src: Any, dst_fd: int, dst: Any, flags: int) -> None:
+        error, ends = step(f"rename {src} {dst}")
+        if error:
+            raise OSError(errno.ENOSPC if error == "full" else errno.EIO, "synthetic", str(dst))
+        move(src_fd, src, dst_fd, dst, flags)
+        if ends:
+            os.kill(os.getpid(), signal.SIGKILL)
+    safefs._renameat2 = call
     sys.exit(main(sys.argv[2:]))

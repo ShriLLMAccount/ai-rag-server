@@ -427,6 +427,10 @@ def empty_workspaces(data_dir: Path, projects: set[str]) -> set[str]:
 def remove_half_written(data_dir: Path, before: float) -> int:
     """Files that a killed server had begun to write into a workspace. ``before``: when this server started."""
     n = 0
+    for p in (data_dir / "workspaces").glob(".airag-import-*"):  # an archive that was being unpacked, see workspace/archives.py
+        if p.is_dir() and not p.is_symlink() and p.lstat().st_mtime < before:
+            shutil.rmtree(p, ignore_errors=True)
+            n += 1
     for root, dirs, files in os.walk(data_dir / "workspaces", followlinks=False):
         dirs[:] = [d for d in dirs if d != ".git"]
         for name in files:
