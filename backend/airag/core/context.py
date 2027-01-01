@@ -132,8 +132,10 @@ class AppContext:
                 log.exception("the search index could not be cleaned of deleted text; next attempt soon")
 
     def catch_up(self) -> None:
-        """What a full or broken disk has prevented, as soon as it can be done: entries of the audit log, and files of patches that were not put back."""
+        """What a full or broken disk has prevented, as soon as it can be done: entries of the audit log, the end of indexing, and files of patches that
+        were not put back."""
         store_waiting(self.db)
+        self.retrieval.settle()
         if self.patches is not None and self.patches.unfinished() and (n := self.patches.recover()):
             log.warning("brought %d patch(es) in order that had been interrupted", n)
 

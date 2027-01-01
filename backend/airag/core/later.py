@@ -44,6 +44,11 @@ class Later:
         job.add_done_callback(self._first.discard)
         return await asyncio.shield(job)
 
+    async def until(self, key: str, work: Callable[[], object]) -> None:
+        """As ``store``, and comes back when it is stored. For work whose next step reads this one. Whoever waits here can be cancelled."""
+        if not await self.store(key, work) and key in self._waiting:
+            await asyncio.wait({self._waiting[key][1]})
+
     def waiting(self, key: str) -> bool:
         return key in self._waiting
 

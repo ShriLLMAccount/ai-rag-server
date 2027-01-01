@@ -198,3 +198,68 @@ def test_defect_waiting_for_the_write_lock_holds_up_nobody_else(tmp_path: Any, a
 
 def test_the_limit_for_an_answer_that_nobody_writes_is_longer_than_a_slow_start() -> None:
     assert chat_module.NOBODY_WRITES_S >= 30
+
+
+@pytest.mark.parametrize("kind", ["full", "io"])
+def test_defect_indexing_that_broke_off_is_not_shown_as_going_on(app_ctx: Any, monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
+    from rc10d2a_tools import project, upload
+
+    c, ctx = app_ctx
+    faults, wrong = Faults(ctx, monkeypatch), []
+    for step in range(1, 60):
+        p = project(c, f"n{step}")
+        upload(c, p, "a.md", f"The Zqvorlax{step} valve is opened at 23 bar.\n")
+        with faults.armed(step, kind):
+            r = c.post(f"/api/projects/{p}/index?wait=true")
+        if not faults.hit:
+            break
+        caught_up(ctx)
+        now = ok(c.get(f"/api/projects/{p}/index"))["status"]
+        if r.status_code < 500 or now == "indexing":
+            wrong.append(f"{step} ({faults.steps[step - 1]}): {r.status_code}, {now}")
+        assert ok(c.post(f"/api/projects/{p}/index?wait=true"))["status"] == "ok"
+        assert f"Zqvorlax{step}" in str(ok(c.post(f"/api/projects/{p}/search", json={"query": f"Zqvorlax{step}"})))
+    assert step > 5 and not wrong, "\n".join(wrong)
+
+
+@pytest.mark.parametrize("kind", ["full", "io"])
+def test_defect_a_review_on_a_disk_that_takes_nothing_ends_and_asks_nobody_twice(app_ctx: Any, asked: list[str], monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
+    """A review asks several models. Whatever step the storage refuses: an answer that arrived is kept, and the review does not stay "running"."""
+    from airag.core.later import Later
+    from integration.test_orchestration import _definition, _setup, _sim
+
+    c, ctx = app_ctx
+    for pid in ("rev-a", "rev-b"):
+        _sim(ctx, pid)
+    p, wid = _setup(c, ctx, _definition())
+    faults, wrong = Faults(ctx, monkeypatch), []
+
+    async def again(self: Later, key: str, work: Any) -> None:
+        await asyncio.sleep(0.01)
+        faults.disarm()  # somebody has made room
+        work()
+        self._waiting.pop(key)
+
+    monkeypatch.setattr(Later, "_again", again)
+    for step in range(1, 120):
+        rid = ok(c.post("/api/workflow-runs", json={"workflow_id": wid, "project_id": p, "paths": ["app.py"]}))["id"]
+        asked.clear()
+        with faults.armed(step, kind):
+            try:
+                c.portal.call(ctx.orchestrator.run_to_completion, rid)
+            except Exception as exc:
+                wrong.append(f"{step} ({faults.steps[step - 1]}): {exc}")
+        if not faults.hit:
+            break
+        where, n = f"{step} ({faults.steps[step - 1]})", len(asked)
+        r = ok(c.get(f"/api/workflow-runs/{rid}"))
+        if r["status"] in ("running", "pending"):
+            wrong.append(f"{where}: it stays as {r['status']}")
+            continue
+        if r["status"] != "completed":
+            ok(c.post(f"/api/workflow-runs/{rid}/resume", json={}))
+            c.portal.call(ctx.orchestrator.run_to_completion, rid)
+            r = ok(c.get(f"/api/workflow-runs/{rid}"))
+        if r["status"] != "completed" or len(asked) != len(r["steps"]):
+            wrong.append(f"{where}: {r['status']}, {n} and then {len(asked) - n} requests for {len(r['steps'])} steps")
+    assert step > 10 and not wrong, "\n".join(wrong)

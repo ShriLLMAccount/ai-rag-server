@@ -222,6 +222,7 @@ class RetrievalService:
         self.embedder_classifications: list[str] = list(privacy.CLASSIFICATIONS)
         self.cache = VectorCache(max_bytes=max(16, settings.vector_cache_mb) * 1024 * 1024)
         self._indexing: set[str] = set()  # projects that are being indexed or wait for their turn
+        self._broke_off: set[str] = set()  # whose state may still say that they are being indexed, because it could not be stored
         self._stop: set[str] = set()  # those whose run is to end after the present document
         self._sem = asyncio.Semaphore(max(1, settings.max_index_concurrency))
         self._hashes: dict[tuple[Any, ...], str] = {}  # of files that look different from what was read, but may be the same
@@ -608,9 +609,24 @@ class RetrievalService:
             async with self._sem:
                 return await self._index(project_id, include_workspace=include_workspace, force=force,
                                          reset_vectors=reset_vectors, retry_refused=retry_refused)
+        except sqlite3.Error:
+            self._broke_off.add(project_id)  # not even that could be written down, perhaps
+            raise
         finally:
             self._indexing.discard(project_id)
             self._stop.discard(project_id)
+
+    def settle(self) -> int:
+        """Runs that ended because the storage did not take their state are not "indexing" any more. What was indexed stays, and the next run goes on."""
+        n = 0
+        for pid in list(self._broke_off):
+            with self.db.tx() as c:
+                if pid not in self._indexing:
+                    n += c.execute("UPDATE index_state SET status='interrupted', version = version + 1, error='the storage did not take it; index again'"
+                                   " WHERE project_id = ? AND status = 'indexing'", (pid,)).rowcount
+            self._broke_off.discard(pid)
+            self.cache.invalidate(pid)
+        return n
 
     def stop_indexing(self, project_id: str) -> bool:
         """End the run after the document that it is busy with. What is done stays; the next run goes on from there."""
