@@ -68,7 +68,8 @@ been sent, and a deletion cannot take it back**: the answer stays with its citat
 * **SQLite** overwrites deleted rows (`PRAGMA secure_delete=ON`, set by the application since RC10D.2A, whatever the SQLite in use has as its default).
 * **The full-text index** only notes a deletion; the words stay in older parts of the index. The application writes these parts anew in small steps: from ten seconds after a deletion on, at an orderly stop, and at the latest after an hour of
   steady indexing. That it still has to is stored in the deleting transaction, so an interruption does not lose it. `airag cleanup` does it at once and says `deleted_text_in_search_index: removed`.
-* **A backup** is written from a copy of its own, in which this is done completely, whatever state the running database is in.
+* **A backup** is written from a copy of its own, in which this is done completely, whatever state the running database is in. Of the files in workspaces it has only the passages that belong to the content which is in the same archive, compared by SHA-256. Size and time
+  are not trusted. If a workspace is missing, its passages are not in the archive either, and the archive names the workspace. A restore does the same with archives of older versions; the archive stays as it is.
 
 This is deletion **by the application**. It is **not forensic erasure**. No promise is made about: blocks that an SSD, a file system with copies on write, a snapshot or a virtual disk has kept; swap; backups and copies made before; what
 a provider, a worker or a browser has received; and what somebody has copied. If that matters, use an encrypted disk and destroy the key.

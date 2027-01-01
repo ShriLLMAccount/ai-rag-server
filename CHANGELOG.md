@@ -15,6 +15,7 @@ migrates it after its backup. Evidence and limits: `docs/rc9/`. **Not production
 - PDF and Office files are read in a process of its own with limits for time and memory.
 - `DELETE /api/files/{id}` refuses (409, with the names) to delete an attachment that other conversations use too, unless `anyway=true` is given. Answers to deletions have the new field `left`.
 - An answer ends with an error if one of its sources was changed or deleted before the request left; no other provider is asked with the old text.
+- A backup could hold passages of a file from before a change that kept its size and time, and so could an installation restored from it. Now the index in an archive fits the files in the same archive, and a restore puts archives of older versions right.
 - The first start after RC10D.1 or earlier cleans remains of earlier deletions out of the search index. There is no migration of the schema.
 
 ### Added

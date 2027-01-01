@@ -672,4 +672,20 @@ Branch `claude/dazzling-dijkstra-nr200u`, from the exact RC10D.1 commit `8e006b2
 * A first form of the comparison noted new times for unchanged files in the database. All tests here passed; the installation drill on GitHub did not, because a restore then changed records of the user.
 * Text that waits to be cleaned out of the index survived an orderly stop, which a script of the review showed. A stop finishes it now.
 
-**Next action:** the owner looks at the commit. No pull request was opened and nothing was merged.
+**Next action:** see the next entry.
+
+### RC10D.2A, after the independent review (2027-01-01) — the index in a backup fits the files in it
+
+**Objective:** one finding of ChatGPT's review of `b51b365`, and nothing beside it: `clean_copy` took the same size and modification time for the same content, so a new backup could hold text from before a change.
+
+**Result:** confirmed with the real backup, check and restore. The same assumption stood in six more places of backups, restores and upgrades; the list, the correction, the measurements and what stays are in
+[rc10d2a/REMEDIATION_REPORT.md](rc10d2a/REMEDIATION_REPORT.md#the-finding-of-the-independent-review-after-b51b365).
+
+**Changes:** `core/forget.py`, `ops/backup.py`, `ops/upgrade.py`. An archive gets the files first and the database last, with the passages of exactly the bytes that were archived. No change of the format or of the database schema.
+
+**What was learned on the way:**
+
+* The comparison in the search had been corrected for this (CODEX-15), and the same shortcut was written again for backups in the same batch. A rule that holds in one place has to be looked for in the others.
+* A first form of the test for a file that changes during a backup passed on the old code, because the file was different already at the last attempt. The change has to happen within the last attempt.
+
+**Next action:** the owner looks at the draft pull request. Nothing was merged, and RC10D.2B was not begun.

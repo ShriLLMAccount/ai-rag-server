@@ -38,6 +38,55 @@ and trusted the copy until somebody updated the index. Three rules replace that:
 * `deletion_search.py` of RC10A: 0/6 → 5/6. The sixth is on purpose: the audit log keeps that a project was deleted, and under which file names things were done.
 * CODEX-23 (a test, not the application), see below.
 
+## The finding of the independent review after `b51b365`
+
+ChatGPT reviewed commit `b51b365` and found that a **new backup could hold old text**. It was right.
+
+**The finding.** `clean_copy` in `core/forget.py` prepares the copy of the database that goes into a backup. It read a file again only if its modification time was different. With the same size and the same time it took the content for the same. The reviewer showed it with this
+function and a small database made for the purpose.
+
+**With the whole application.** A file is indexed, then another program changes it and keeps size and time (`cp -p`, `rsync -t`, `touch -r`). `airag backup create`, `verify` and `restore` all reported success. The archive had the new file and the old passages. In the
+restored database the full-text search found the old word once and the new one not at all. A change with another time was handled correctly, as the reviewer said.
+
+**How bad.** A search did not show the old text, neither in the installation nor in a restored one: it compares `ctime` and then the content (CODEX-15). The old text was in the archive, and in the restored database until its first start. That contradicts what
+this report and the rules had promised, and it matters most if the old text was removed because it was confidential.
+
+**The same assumption in other places**, all found by looking at the paths of backups, restores and upgrades only:
+
+| Place | What happened on `b51b365` | Now |
+|---|---|---|
+| Same size and time | the old passages were kept | content is compared |
+| The workspace of a project is missing | its passages were kept without any comparison | they are not in the archive; the documents stay known, and the running installation deletes nothing, because a disk can be missing for a while |
+| A file changes while the third and last attempt of a backup runs | the database was cleaned first and the file was archived later, so the archive held the new file and the old passages | the order is turned round, see below |
+| The title of a changed document (HTML) | stayed | goes with the passages |
+| A passage of other content than the uploaded file is recorded with | stayed, although no search shows it | goes |
+| The backup before an upgrade | attempts shared one if size and time of the *database* were the same. Files that were changed between two attempts were missing in it | attempts share one if the content of the database and of all files is the same |
+| An archive of an older version is restored | the old passages were in the restored database until its first start | they go before the restored data takes its place. The archive is not changed |
+
+**The correction.** An archive gets the files first and the database last. Every document is compared with the SHA-256 of exactly the bytes that went into the archive. No time and no size is asked, no file is read twice, and a change at any moment of the backup cannot bring the two apart. A
+backup without workspaces holds no such files; for it the files on the disk are read. The format of the archive is the same.
+
+**Kept on purpose:** passages that an answer cites, files from before a patch (they are what "undo" needs), and earlier archives. They are history, not an index. An answer whose source has changed says so, also after a restore. Files that did not change keep their passages and
+vectors, also if only their time is different: making them again can cost money.
+
+**Shown by** `tests/integration/test_rc10d2a_backup_index.py` (27 tests) and one more operation in the interruption test. They were written before the correction. On `b51b365` 12 of these 28 fail; the other 16 are safeguards. With the change that the reviewer describes, a backup was ended before each of its
+40 steps: on `b51b365` every archive that was already complete had the old text, now none has. Archives of this version were checked and restored by RC9, RC10D.1 and `b51b365`, and theirs by this version.
+
+**What it costs.** 3,000 files, 44,996 passages, 152 MB of database; five rounds in turn on the same data, `tests/rc10d2a_measure_backup.py`:
+
+| | `b51b365` | now |
+|---|---|---|
+| Backup with its check | 6.55 s | 6.56 s |
+| Backup without workspaces | 5.39 s | 5.41 s |
+| Highest memory | 83 MB, 85 MB without workspaces | 84 MB, 85 MB |
+| Restore (median of two times three) | 1.45 s | 1.47 s |
+| Before an upgrade: has anything changed since the last attempt? | nearly nothing | 0.18 s |
+
+These differences are not larger than those between two rounds, except the last one.
+
+**What stays.** Archives that were made before keep what they have until they are restored with this version. An archive without workspaces has nothing that its passages could be compared with when it is restored; the first start compares them with the workspaces that are
+there. The running search trusts `ctime`; a clock that was set back, or a file system without a good `ctime`, can hide a change from it, but not from a backup.
+
 ## Decisions
 
 * **The option `secure-delete` of FTS5 is not used.** SQLite 3.40 (Debian 12, Python 3.11 image) does not know it, and with 3.45 an index that used it fails its own check. Writing the index anew with `merge` works everywhere and in steps of about 20 ms.
@@ -60,6 +109,7 @@ Interface: new `left`, `note`, `pending_documents`, `?anyway=`; 409 and 410 wher
 | New: `test_rc10d2a_deletion.py`, 36 | 32 failed, 4 passed | 36 passed |
 | New: `test_rc10d2a_consistency.py`, 81 | 77 failed, 4 passed | 81 passed |
 | New: `test_rc10d2a_interruptions.py`, 11 | 9 failed, 2 passed | 11 passed |
+| New after the independent review: `test_rc10d2a_backup_index.py`, 27, and one more interruption | on `b51b365`: 12 failed, 16 passed | 28 passed |
 | The 72 tests of RC10D.1, unchanged | 72 passed | 72 passed |
 | Everything except the browser, with the Docker sandbox | 3,921 passed, 16 skipped, 2 expected failures | 4,049 passed, 0 failed, 16 skipped, 2 expected failures, on `a5e189f` |
 | The 20 tests of the browser, with the acceptance journeys | not run here before the work | 20 passed, on `a5e189f` |
@@ -84,7 +134,7 @@ returned it 138 to 191 times in each of three trials.
 **Upgrade.** Data written by the code of RC9 (`9b72d87`) and of RC10D.1, with a half deleted document, a workspace left by a deleted project and one of unknown origin, then opened by the new code: 20 of 20 checks each, with backup and restore. The
 old backup is the same byte for byte.
 
-**SQLite 3.40.1 and Python 3.11** (`python:3.11-slim-bookworm`): the 128 new tests and the 72 of RC10D.1: 199 passed, 1 skipped because that image has no git.
+**SQLite 3.40.1 and Python 3.11** (`python:3.11-slim-bookworm`), at `b51b365`: the 128 new tests and the 72 of RC10D.1: 199 passed, 1 skipped because that image has no git.
 
 ## What it costs
 
@@ -133,6 +183,6 @@ this batch without that delay it did not happen. The application is right, the r
 
 ## For the owner
 
-1. Look at the changes and decide about merging. Nothing was merged and no pull request opened.
+1. Look at the changes and decide about merging. Nothing was merged. The draft pull request goes to the branch of RC10D.1, not to `main`.
 2. On an existing installation: make a backup, upgrade, `./airagctl cleanup --dry-run`, look at what belongs to nobody. If earlier deletions must also leave the live files: the procedure in the [rules](OWNERSHIP_AND_DELETION.md#an-existing-installation).
 3. Decide how long old backups are kept; they are the longest living copy of deleted text.
