@@ -968,12 +968,17 @@ class ProviderRegistry:
         places = {"first": 0, "fallback": 1, "none": 2}
         return sorted(out, key=lambda x: (places[x["role"]], policy.fallbacks.index(x["provider_id"]) if x["role"] == "fallback" else 0))
 
-    def approved(self, cand: Candidate, classification: str, *, local_only: bool = False) -> contextlib.AbstractContextManager[None]:
-        """Around everything that sends text to a chosen provider: asks ``recheck`` now, and again when each request leaves."""
+    def approved(self, cand: Candidate, classification: str, *, local_only: bool = False, also: Callable[[], None] | None = None) -> contextlib.AbstractContextManager[None]:
+        """Around everything that sends text to a chosen provider: asks ``recheck`` now, and again when each request leaves. ``also``: asked at the
+        same moments, and raises if the text itself may not be used any more."""
         self.recheck(cand, classification, local_only=local_only)
+        if also is not None:
+            also()
         asked = cand.provider
 
         def check() -> None:
+            if also is not None:
+                also()
             self.recheck(cand, classification, local_only=local_only)
             if cand.provider is not asked:
                 raise Withdrawn(ErrorCode.POLICY, f"its settings were changed meanwhile. {NOT_SENT}", provider_id=asked.id, retryable=False)
@@ -1020,7 +1025,7 @@ class ProviderRegistry:
 
     async def complete(self, candidate: Candidate, req: ChatRequest, cancel: asyncio.Event | None = None,
                        on_delta: Callable[[str], None] | None = None, info: dict[str, Any] | None = None,
-                       local_only: bool = False) -> tuple[str, dict[str, Any]]:
+                       local_only: bool = False, also: Callable[[], None] | None = None) -> tuple[str, dict[str, Any]]:
         """Non-streaming helper built on stream_chat (used by orchestration and agents).
 
         ``info``, if given, receives ``finish_reason`` ("length": the answer was cut off)."""
@@ -1031,7 +1036,7 @@ class ProviderRegistry:
         req.model = req.model or candidate.model
         try:
             async with self.slot(candidate.provider.id, cancel=cancel):
-                with self.approved(candidate, req.classification, local_only=local_only):
+                with self.approved(candidate, req.classification, local_only=local_only, also=also):
                     async for ev in stream_until_cancelled(candidate.provider.stream_chat(req, cancel), cancel):
                         if ev.type == "delta":
                             parts.append(ev.text)

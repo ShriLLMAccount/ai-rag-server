@@ -4,6 +4,7 @@ import { refreshProjects, refreshProviders, state } from "./app.js";
 import { jobActions } from "./batch.js";
 import { MODES, basisLine, citationStates, renderEvidence, roomView, summary } from "./evidence.js";
 import { along, fileChip, isImage, sendFiles } from "./files.js";
+import { deleted } from "./indexing.js";
 import { renderMarkdown } from "./markdown.js";
 import { destination, modelIds, nextStep, providerBadge } from "./providers.js";
 import { openResearch } from "./research.js";
@@ -403,8 +404,8 @@ export class ChatPanel {
 
   async removeMessage(m) {
     const user = m.role === "user", versions = m.versions ? ` and its earlier versions (${m.versions})` : "";
-    if (!(await confirmDialog("Delete message", user ? `Delete this message, its answer${versions}? What was said later stays, even where it refers to it.` : "Delete this answer?", "Delete", true))) return;
-    try { await del(`/api/messages/${m.id}`); await this.open(this.conv.id); } catch (e) { errorToast(e); }
+    if (!(await confirmDialog("Delete message", user ? `Delete this message, its answer${versions}? What was attached to it goes as well, unless another message uses it, and so does a summary that covers it. What was said later stays, even where it refers to it.` : "Delete this answer?", "Delete", true))) return;
+    try { deleted(await del(`/api/messages/${m.id}`), ""); await this.open(this.conv.id); } catch (e) { errorToast(e); }
   }
 
   async move() {
@@ -501,7 +502,7 @@ export class ChatPanel {
   async remove() {
     if (!(await confirmDialog("Delete conversation", `Delete "${this.conv.title}" and all its messages? What was attached to it goes as well. An answer that is being written is stopped.`, "Delete", true))) return;
     try {
-      await del(`/api/conversations/${this.conv.id}`);
+      deleted(await del(`/api/conversations/${this.conv.id}`), "");
       this.drafts.delete(this.conv.id);
       this.drawn = null;
       sessionStorage.removeItem(DRAFT + this.conv.id);

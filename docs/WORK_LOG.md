@@ -657,3 +657,35 @@ not removed unasked. `DELETE /api/files/{id}` and the replacement of a document 
 **Limits:** `DELETE /api/files/{id}` and the replacement of a document still delete the file for every conversation. A document of the project that is deleted or gets a stricter class between the search and the storing is not looked at again.
 
 **Next action:** a draft pull request into the RC9 branch, for the owner to look at.
+
+## RC10D.2A (2026-12-31) — deletion and the search agree with each other
+
+Branch `claude/dazzling-dijkstra-nr200u`, from the exact RC10D.1 commit `8e006b2`. The review branches were read, not merged. No change of the database schema.
+
+**Objective:** CLAUDE-035, -036, -039, -040, -041, -045, -047, -052 and CODEX-03, -06, -11, -15, and what RC10D.1 had left open about deleted files and replaced documents. Nothing else.
+
+**Changes, tests, measurements, limits:** [rc10d2a/REMEDIATION_REPORT.md](rc10d2a/REMEDIATION_REPORT.md). **Rules that hold now:** [rc10d2a/OWNERSHIP_AND_DELETION.md](rc10d2a/OWNERSHIP_AND_DELETION.md).
+
+**What was learned on the way:**
+
+* The option `secure-delete` of FTS5 looked like the short way. It is unknown to SQLite 3.40, and with 3.45 the index fails its own check afterwards.
+* A first form of the comparison noted new times for unchanged files in the database. All tests here passed; the installation drill on GitHub did not, because a restore then changed records of the user.
+* Text that waits to be cleaned out of the index survived an orderly stop, which a script of the review showed. A stop finishes it now.
+
+**Next action:** see the next entry.
+
+### RC10D.2A, after the independent review (2027-01-01) — the index in a backup fits the files in it
+
+**Objective:** one finding of ChatGPT's review of `b51b365`, and nothing beside it: `clean_copy` took the same size and modification time for the same content, so a new backup could hold text from before a change.
+
+**Result:** confirmed with the real backup, check and restore. The same assumption stood in six more places of backups, restores and upgrades; the list, the correction, the measurements and what stays are in
+[rc10d2a/REMEDIATION_REPORT.md](rc10d2a/REMEDIATION_REPORT.md#the-finding-of-the-independent-review-after-b51b365).
+
+**Changes:** `core/forget.py`, `ops/backup.py`, `ops/upgrade.py`. An archive gets the files first and the database last, with the passages of exactly the bytes that were archived. No change of the format or of the database schema.
+
+**What was learned on the way:**
+
+* The comparison in the search had been corrected for this (CODEX-15), and the same shortcut was written again for backups in the same batch. A rule that holds in one place has to be looked for in the others.
+* A first form of the test for a file that changes during a backup passed on the old code, because the file was different already at the last attempt. The change has to happen within the last attempt.
+
+**Next action:** the owner looks at the draft pull request. Nothing was merged, and RC10D.2B was not begun.

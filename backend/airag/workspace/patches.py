@@ -807,10 +807,17 @@ class PatchService:
             if self.db.scalar("SELECT status FROM patches WHERE id=? AND project_id=?", (patch_id, project_id)) == "applying":
                 self.recover(patch_id)  # nobody is at work on it: the end of an earlier attempt could not be written down
             with self.ws.lock(project_id):
-                return self._apply(project_id, patch_id, user_id)
+                try:
+                    return self._apply(project_id, patch_id, user_id)
+                finally:
+                    self._changed(patch_id)
         finally:
             with self._at_work_lock:
                 self._at_work.discard(patch_id)
+
+    def _changed(self, patch_id: str) -> None:
+        if (r := self.db.one("SELECT project_id, files_json FROM patches WHERE id=?", (patch_id,))) is not None:
+            self.ws.changed(r["project_id"], [f["path"] for f in loads(r["files_json"], [])])
 
     def _apply(self, project_id: str, patch_id: str, user_id: str) -> dict[str, Any]:
         # Claim the patch atomically so concurrent approvals cannot double-apply.
@@ -930,6 +937,7 @@ class PatchService:
                 shutil.rmtree(bdir, ignore_errors=True)
             self.db.execute("UPDATE patches SET status='failed', error=? WHERE id=?", (msg, pid))
             audit(self.db, "system", "patch_recovered", "patch", pid, project_id=project_id, conflicts=conflicts)
+            self._changed(pid)
         return len(rows)
 
     @staticmethod
@@ -956,7 +964,10 @@ class PatchService:
 
     def revert(self, project_id: str, patch_id: str, user_id: str) -> dict[str, Any]:
         with self.ws.lock(project_id):
-            return self._revert(project_id, patch_id, user_id)
+            try:
+                return self._revert(project_id, patch_id, user_id)
+            finally:
+                self._changed(patch_id)
 
     def _revert(self, project_id: str, patch_id: str, user_id: str) -> dict[str, Any]:
         """Undo an applied patch if the files still match what the patch wrote. A file that already is as it was before the patch stays so:

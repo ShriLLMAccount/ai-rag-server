@@ -7,6 +7,7 @@ import os
 import stat
 import threading
 import weakref
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +42,12 @@ class WorkspaceService:
         self.base = settings.workspaces_dir
         self._locks: weakref.WeakValueDictionary[str, Any] = weakref.WeakValueDictionary()  # as long as somebody holds or waits for one
         self._making = threading.Lock()
+        # Told after files were changed: (project, paths or None for "anything", moved=(from, to)). The search index forgets their old content.
+        self.on_change: Callable[..., None] | None = None
+
+    def changed(self, project_id: str, paths: Iterable[str] | None = None, *, moved: tuple[str, str] | None = None) -> None:
+        if self.on_change is not None:
+            self.on_change(project_id, paths, moved=moved)
 
     def root(self, project_id: str) -> str:
         if not project_id.startswith("p_") or not project_id[2:].isalnum():
@@ -156,6 +163,7 @@ class WorkspaceService:
             raise WorkspaceError(str(exc)) from exc
         except FileExistsError as exc:
             raise WorkspaceError(f"{rel} exists already. It was not changed", 409) from exc
+        self.changed(project_id, [rel])
         return {"path": rel, "size": len(data), "sha256": sha256(data)}
 
     def put_bytes(self, project_id: str, path: str, data: bytes, max_bytes: int, *, replace: bool = True) -> dict[str, Any]:
@@ -173,6 +181,7 @@ class WorkspaceService:
             raise WorkspaceError(str(exc)) from exc
         except FileExistsError as exc:
             raise WorkspaceError(f"{rel} exists already", 409) from exc
+        self.changed(project_id, [rel])
         return {"path": rel, "size": len(data), "sha256": sha256(data)}
 
     def mkdir(self, project_id: str, path: str) -> None:
@@ -188,7 +197,11 @@ class WorkspaceService:
         self.check_writable(project_id)
         try:
             with self.lock(project_id):
-                safefs.delete(root, safefs.existing(root, path))
+                rel = safefs.existing(root, path)
+                try:
+                    safefs.delete(root, rel)
+                finally:  # of a folder, some files can be gone also if the rest could not be deleted
+                    self.changed(project_id, [rel])
         except PathError as exc:
             raise WorkspaceError(str(exc)) from exc
         except FileNotFoundError as exc:
@@ -203,6 +216,7 @@ class WorkspaceService:
                 if new.startswith(f"{old}/"):
                     raise WorkspaceError("a folder cannot be moved into itself")
                 safefs.rename(root, old, new)
+                self.changed(project_id, moved=(old, new))
         except PathError as exc:
             raise WorkspaceError(str(exc)) from exc
         except FileExistsError as exc:
@@ -222,7 +236,10 @@ class WorkspaceService:
         current = safefs.tree_size(root)
         limits.max_total_bytes = min(limits.max_total_bytes, max(0, self.quota_bytes() - current))
         with self.lock(project_id):
-            return import_archive(root, archive, prefix=prefix, overwrite=overwrite, limits=limits)
+            try:
+                return import_archive(root, archive, prefix=prefix, overwrite=overwrite, limits=limits)
+            finally:
+                self.changed(project_id)
 
     def export(self, project_id: str, sub: str = "", include_git: bool = False):
         root = self.ensure(project_id)

@@ -108,14 +108,16 @@ class ReplaceBody(BaseModel):
 @router.post("/projects/{project_id}/documents/replace")
 def replace_document(project_id: str, body: ReplaceBody, request: Request, user: User = Depends(current_user)) -> dict:
     """An uploaded file takes the place of an earlier one. The document stays the same one, so that answers which used it can tell that it
-    changed since. The earlier file is deleted."""
+    changed since. The earlier file is deleted, and its text is not found any more; the new one is found when the index has read it."""
     ctx = get_ctx(request)
     owned_project(ctx, user.id, project_id)
     store = FileStore(ctx.db, ctx.settings.uploads_dir, 0)
     a, b = store.get(user.id, body.old), store.get(user.id, body.new)
     if a is None or b is None or body.old == body.new or any(f["project_id"] != project_id or f["kind"] != "document" for f in (a, b)):
         raise HTTPException(status_code=404, detail="file not found")
-    store.replace(user.id, a, b)
+    left = store.replace(user.id, a, b)
+    if left is None:
+        raise HTTPException(status_code=404, detail="file not found")
     ctx.retrieval.cache.invalidate(project_id)
     audit(ctx.db, user.id, "document_replaced", "file", body.new, size=b["size"])
-    return {"ok": True}
+    return {"ok": True, **({"left": left} if left else {})}  # contents that the disk does not give up yet

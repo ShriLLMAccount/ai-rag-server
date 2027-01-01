@@ -324,30 +324,35 @@ _LEFT_IN_BACKUPS = re.compile(r"(\.airag-verify-.+|.+\.partial)")
 _LEFT_IN_TMP = re.compile(r"(airag-backup-|import-|\.airag-verify-).+")
 _HALF_WRITTEN = re.compile(r"\.airag-tmp-[0-9a-f]{12}")  # see workspace/safefs.py
 _UPLOAD = re.compile(r"f_[0-9a-f]{32}\.bin")
-_PATCH = re.compile(r"pt_[0-9a-f]{32}")
+PATCH_ID = re.compile(r"pt_[0-9a-f]{32}")
+PROJECT_ID = re.compile(r"p_[0-9a-f]{32}")
 
 
-def _remove(p: Path) -> int:
+def _remove(p: Path) -> int | None:
     from ..core.resources import dir_size
+    from ..workspace.safefs import remove_tree
 
     try:
         size = dir_size(p) if p.is_dir() and not p.is_symlink() else p.lstat().st_size
         if p.is_dir() and not p.is_symlink():
-            shutil.rmtree(p)
+            if not remove_tree(p):
+                raise OSError(errno.ENOTEMPTY, "something in it cannot be deleted")
         else:
             p.unlink()
         return size
     except OSError as exc:
         log.warning("could not remove %s: %s", p.name, exc.strerror)
-        return 0
+        return None
 
 
-def leftovers(data_dir: Path, known_uploads: set[str] | None = None, known_patches: set[str] | None = None) -> list[Path]:
+def leftovers(data_dir: Path, known_uploads: set[str] | None = None, known_patches: set[str] | None = None,
+              deleted_projects: set[str] | None = None) -> list[Path]:
     """Temporary files of operations that were killed. Only with the operations lock held: otherwise they may be in use.
 
     ``known_uploads``: the names that the database knows. An upload that is not among them and older than an hour was stored,
     but its record never written (or already deleted). ``known_patches``: the same for the files as they were before a patch;
-    before RC7 they stayed when their project was deleted.
+    before RC7 they stayed when their project was deleted. ``deleted_projects``: those of which the audit log says that their owner deleted them.
+    A workspace without a project that nobody is known to have deleted is not touched, see ``unknown_workspaces``.
     """
     now = time.time()
     found = [] if (data_dir / JOURNAL).exists() else [p for p in data_dir.glob(STAGING + "*") if p.is_dir()]
@@ -362,9 +367,21 @@ def leftovers(data_dir: Path, known_uploads: set[str] | None = None, known_patch
         found += [p for p in (data_dir / "uploads").iterdir()
                   if _UPLOAD.fullmatch(p.name) and p.name not in known_uploads and p.lstat().st_mtime < now - 3600]
     if known_patches is not None and (data_dir / "patch-backups").is_dir():
-        found += [p for p in (data_dir / "patch-backups").iterdir() if _PATCH.fullmatch(p.name) and p.name not in known_patches
+        found += [p for p in (data_dir / "patch-backups").iterdir() if PATCH_ID.fullmatch(p.name) and p.name not in known_patches
                   and p.is_dir() and not p.is_symlink() and p.lstat().st_mtime < now - 3600]
+    found += [p for p in _workspaces(data_dir) if p.name in (deleted_projects or ())]
     return sorted(found)
+
+
+def _workspaces(data_dir: Path) -> list[Path]:
+    d = data_dir / "workspaces"
+    return sorted(p for p in d.iterdir() if PROJECT_ID.fullmatch(p.name) and p.is_dir() and not p.is_symlink()) if d.is_dir() else []
+
+
+def unknown_workspaces(data_dir: Path, projects: set[str], deleted_projects: set[str]) -> list[Path]:
+    """Workspaces that no project leads to, and of which nothing says that their project was deleted. Up to 0.1.0rc9 an interrupted deletion could
+    leave one; so does a database that somebody has replaced with an older one, and then the files may be wanted. A person decides."""
+    return [p for p in _workspaces(data_dir) if p.name not in projects and p.name not in deleted_projects]
 
 
 def remove_half_written(data_dir: Path, before: float) -> int:
@@ -383,9 +400,12 @@ def remove_half_written(data_dir: Path, before: float) -> int:
     return n
 
 
-def remove_leftovers(data_dir: Path, known_uploads: set[str] | None = None, known_patches: set[str] | None = None) -> dict[str, int]:
-    found = leftovers(data_dir, known_uploads, known_patches)
-    return {"removed": len(found), "bytes": sum(_remove(p) for p in found)}
+def remove_leftovers(data_dir: Path, known_uploads: set[str] | None = None, known_patches: set[str] | None = None,
+                     deleted_projects: set[str] | None = None) -> dict[str, int]:
+    """``left``: what could not be removed. The next clean-up tries it again."""
+    sizes = [_remove(p) for p in leftovers(data_dir, known_uploads, known_patches, deleted_projects)]
+    done = [n for n in sizes if n is not None]
+    return {"removed": len(done), "bytes": sum(done), "left": len(sizes) - len(done)}
 
 
 def check_space(path: Path, need: int, what: str, *, reserve: int = 64 * 1024 * 1024) -> None:

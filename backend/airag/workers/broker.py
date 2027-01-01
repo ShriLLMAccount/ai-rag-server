@@ -26,7 +26,7 @@ import logging
 import secrets
 import sqlite3
 from collections import defaultdict
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -35,7 +35,7 @@ from ..aio import wait_for
 from ..auth.tokens import generate_token, hash_token
 from ..core.connections import Connections
 from ..db import Database, dumps, loads, new_id, now
-from ..providers.base import clean_usage
+from ..providers.base import ProviderError, clean_usage
 
 log = logging.getLogger("airag.workers")
 
@@ -48,6 +48,8 @@ class JobConflict(Exception):
     """Lease mismatch, sequence gap, or job not owned by the worker."""
 
 
+# Set wherever a job ends. The text was needed until then: the question, what was said before and passages of documents.
+NO_TEXT = "request_json = '{}'"
 WITHDRAWN = "the owner has withdrawn the approval for this kind of data while the question was waiting. It was not given to a worker"
 
 
@@ -73,6 +75,7 @@ class JobBroker:
         self._pool_cond: dict[str, asyncio.Condition] = {}
         self._claim_lock = asyncio.Lock()
         self._reaper: asyncio.Task[None] | None = None
+        self._last_checks: dict[str, Callable[[], None]] = {}  # of waiting jobs, see submit
 
     # -- enrollment ---------------------------------------------------------------------
     def create_enrollment(self, pool_id: str, *, label: str = "", ttl_hours: float = 12, max_uses: int = 1,
@@ -197,7 +200,8 @@ class JobBroker:
             c.notify_all()
 
     async def submit(self, pool_id: str, request: dict[str, Any], *, classification: str, model: str,
-                     message_id: str | None, deadline_s: float, max_attempts: int = 2) -> str:
+                     message_id: str | None, deadline_s: float, max_attempts: int = 2, last_check: Callable[[], None] | None = None) -> str:
+        """``last_check``: asked again when a worker is about to get the job, which can be minutes later. It raises if the text may not go any more."""
         jid = new_id("j_")
         t = now()
         self.db.execute(
@@ -205,6 +209,8 @@ class JobBroker:
             " max_attempts, created_at, deadline_at) VALUES (?,?,?,?,?,?,'queued',?,?,?)",
             (jid, pool_id, message_id, model, classification, dumps(request), max_attempts, t, t + deadline_s),
         )
+        if last_check is not None:
+            self._last_checks[jid] = last_check
         await self._notify_pool(pool_id)
         return jid
 
@@ -212,11 +218,29 @@ class JobBroker:
         if self.connections is not None and self.connections.blocks("worker_pool"):
             return None  # offline mode: no text leaves for a notebook, also not one that has been waiting
         refused: list[str] = []
+        self._look_again(w.pool_id)
         try:
             return self._claim_one(w, refused)
         finally:
             for jid in refused:
                 self._publish(jid, {"type": "error", "status": "failed", "error": WITHDRAWN, "started_output": False, "refused": True})
+
+    def _look_again(self, pool_id: str) -> None:
+        """Waiting jobs that may not be given to anybody any more, because a document in them was deleted, for example. Before the transaction
+        that hands one out: it can mean reading a file."""
+        if not self._last_checks:
+            return
+        pool = self.db.one("SELECT approved_classifications_json, locality FROM providers WHERE id = ? AND enabled = 1", (pool_id,))
+        approved, locality = (loads(pool["approved_classifications_json"], []), pool["locality"]) if pool else ([], "worker_pool")
+        for r in self.db.query("SELECT id, classification FROM inference_jobs WHERE pool_id = ? AND status = 'queued' AND deadline_at > ? AND cancel_requested = 0"
+                               " ORDER BY created_at LIMIT 50", (pool_id, now())):
+            if (check := self._last_checks.get(r["id"])) is not None and privacy.provider_allows(approved, locality, r["classification"]):  # else: _claim_one
+                try:
+                    check()
+                except ProviderError as exc:
+                    self.db.execute(f"UPDATE inference_jobs SET status='failed', finished_at=?, error=?, {NO_TEXT} WHERE id=? AND status='queued'",  # noqa: S608
+                                    (now(), exc.message[:500], r["id"]))
+                    self._publish(r["id"], {"type": "error", "status": "failed", "error": exc.message, "started_output": False, "refused": True})
 
     def _claim_one(self, w: WorkerIdentity, refused: list[str]) -> dict[str, Any] | None:
         t = now()
@@ -231,7 +255,7 @@ class JobBroker:
             pool = c.execute("SELECT approved_classifications_json, locality FROM providers WHERE id = ? AND enabled = 1", (w.pool_id,)).fetchone()
             approved, locality = (loads(pool["approved_classifications_json"], []), pool["locality"]) if pool else ([], "worker_pool")
             for r in [r for r in rows if not privacy.provider_allows(approved, locality, r["classification"])]:
-                c.execute("UPDATE inference_jobs SET status='failed', finished_at=?, error=? WHERE id=? AND status='queued'", (t, WITHDRAWN, r["id"]))
+                c.execute(f"UPDATE inference_jobs SET status='failed', finished_at=?, error=?, {NO_TEXT} WHERE id=? AND status='queued'", (t, WITHDRAWN, r["id"]))  # noqa: S608
                 refused.append(r["id"])
                 rows.remove(r)
             for r in rows:
@@ -314,7 +338,7 @@ class JobBroker:
             j = self._owned_job(c, w, job_id, lease_id)
             if j["status"] != "leased":
                 return {"status": j["status"]}
-            c.execute("UPDATE inference_jobs SET status='completed', finished_at=?, usage_json=? WHERE id=?",
+            c.execute(f"UPDATE inference_jobs SET status='completed', finished_at=?, usage_json=?, {NO_TEXT} WHERE id=?",  # noqa: S608
                       (now(), dumps(usage or loads(j["usage_json"], {})), job_id))
             c.execute("UPDATE workers SET jobs_completed = jobs_completed + 1 WHERE id = ?", (w.id,))
         self._publish(job_id, {"type": "done", "usage": usage or {}, "finish_reason": finish_reason})
@@ -332,7 +356,7 @@ class JobBroker:
                 status = "queued"
             else:
                 status = "cancelled" if j["cancel_requested"] else "failed"
-                c.execute("UPDATE inference_jobs SET status=?, finished_at=?, error=? WHERE id=?",
+                c.execute(f"UPDATE inference_jobs SET status=?, finished_at=?, error=?, {NO_TEXT} WHERE id=?",  # noqa: S608
                           (status, now(), error[:500], job_id))
         if status == "queued":
             self._publish(job_id, {"type": "requeued", "reason": error[:200]})
@@ -348,7 +372,7 @@ class JobBroker:
             j = c.execute("SELECT status FROM inference_jobs WHERE id = ?", (job_id,)).fetchone()
             if j is None:
                 return
-            c.execute("UPDATE inference_jobs SET cancel_requested = 1 WHERE id = ?", (job_id,))
+            c.execute(f"UPDATE inference_jobs SET cancel_requested = 1, {NO_TEXT} WHERE id = ?", (job_id,))  # noqa: S608 - it is not given out again
             if j["status"] == "queued":
                 c.execute("UPDATE inference_jobs SET status='cancelled', finished_at=? WHERE id=?", (now(), job_id))
         self._publish(job_id, {"type": "cancel_requested"})
@@ -372,7 +396,7 @@ class JobBroker:
                           " lease_expires_at=NULL, error=? WHERE id=?", (reason, job_id))
                 ev = {"type": "requeued", "reason": reason}
             else:
-                c.execute("UPDATE inference_jobs SET status='failed', finished_at=?, error=? WHERE id=?",
+                c.execute(f"UPDATE inference_jobs SET status='failed', finished_at=?, error=?, {NO_TEXT} WHERE id=?",  # noqa: S608
                           (now(), reason, job_id))
                 ev = {"type": "error", "status": "failed", "error": reason, "started_output": j["last_seq"] >= 0}
             pool = j["pool_id"]
@@ -395,7 +419,7 @@ class JobBroker:
             stats["expired_leases"] += 1
         self._requeue_orphans()
         for r in self.db.query("SELECT id FROM inference_jobs WHERE status='queued' AND deadline_at <= ?", (t,)):
-            self.db.execute("UPDATE inference_jobs SET status='expired', finished_at=?, error=? WHERE id=?",
+            self.db.execute(f"UPDATE inference_jobs SET status='expired', finished_at=?, error=?, {NO_TEXT} WHERE id=?",  # noqa: S608
                             (t, "no worker completed the job before its deadline", r["id"]))
             self._publish(r["id"], {"type": "error", "status": "expired",
                                     "error": "no worker available before deadline", "started_output": False})
@@ -410,6 +434,8 @@ class JobBroker:
         self.db.execute(
             "UPDATE inference_jobs SET status='failed', finished_at=?, error='application restarted'"
             " WHERE status IN ('queued','leased')", (now(),))
+        # Also of those that have ended before: up to 0.1.0rc9 their text stayed for a week.
+        self.db.execute(f"UPDATE inference_jobs SET {NO_TEXT} WHERE finished_at IS NOT NULL AND request_json != '{{}}'")  # noqa: S608
 
     def start_reaper(self, interval_s: float = 10.0) -> None:
         async def loop() -> None:
@@ -435,6 +461,8 @@ class JobBroker:
 
     # -- pub/sub ----------------------------------------------------------------------------
     def _publish(self, job_id: str, event: dict[str, Any]) -> None:
+        if event["type"] in ("error", "done", "cancel_requested"):
+            self._last_checks.pop(job_id, None)
         for q in list(self._subs.get(job_id, [])):
             q.put_nowait(event)
 

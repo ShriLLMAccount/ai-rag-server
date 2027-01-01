@@ -17,7 +17,7 @@ import shutil
 import stat
 import unicodedata
 from collections.abc import Callable, Iterable, Iterator
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 O_DIRECTORY = getattr(os, "O_DIRECTORY", 0)
@@ -114,6 +114,13 @@ def exists(root: str, rel: str) -> bool:
         lstat(root, rel)
         return True
     except (FileNotFoundError, NotADirectoryError):
+        return False
+
+
+def is_dir(root: str, rel: str) -> bool:
+    try:
+        return stat.S_ISDIR(lstat(root, rel).st_mode)
+    except (OSError, PathError):
         return False
 
 
@@ -295,6 +302,22 @@ def walk(root: str, rel: str = "", *, max_entries: int = 20000, skip_dirs: set[s
                 yield child, "file", st
             else:
                 yield child, "other", st
+
+
+def remove_tree(root: Path) -> bool:
+    """Delete a directory in which a command may have left directories without write permission. Never follows links. Says whether it is gone."""
+    try:
+        shutil.rmtree(root)
+    except FileNotFoundError:
+        pass
+    except OSError:
+        for base, dirs, _ in os.walk(root):  # does not enter linked directories
+            for p in (base, *(os.path.join(base, d) for d in dirs)):
+                if not os.path.islink(p):
+                    with contextlib.suppress(OSError):
+                        os.chmod(p, 0o700)
+        shutil.rmtree(root, ignore_errors=True)
+    return not root.exists()
 
 
 def tree_size(root: str, max_entries: int = 200_000) -> int:

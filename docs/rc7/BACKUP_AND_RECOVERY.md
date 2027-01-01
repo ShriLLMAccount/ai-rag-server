@@ -51,6 +51,7 @@ Decrypt and restore it once as a test. Without the passphrase there is no way ba
 1. The disk needs room for a copy of the database; otherwise the backup stops before it writes. If the disk becomes full later, the backup stops and removes what it wrote.
 2. SQLite makes a copy of the database of one point in time (`VACUUM INTO`), while the application works on.
 3. Files are read and hashed. If a file changes meanwhile, it is tried again; what still changed after two minutes is named in the archive and in the output.
+   The database is added last. Its search index keeps only passages of exactly the file contents that are in the archive (without workspaces: that are on the disk).
 4. The archive is written as `….partial`, flushed to the disk, read again completely (every SHA-256, the integrity of the database, every upload that the database knows), and only then gets its name.
 
 A backup that is killed leaves nothing that looks like one; the next start removes the rest. Two backups cannot run at the same time.
@@ -100,8 +101,11 @@ directory; set `AIRAG_HOST_DATA_DIR` to it.
 ## Limits, said plainly
 
 * **What happened after the last backup is lost** if the disk dies. There is no replication. How often you make backups decides how much that is.
+* **A backup keeps what it had on its day.** What you delete later is still in it, nothing deletes it because of that, and restoring it brings back what was deleted since. A **new** backup does not take along what was deleted before
+  it: neither remains in the search index, nor workspaces that no project leads to. The latter are named as "not kept"; `./airagctl cleanup --dry-run` says more. How deleted text also leaves the live files of an existing installation:
+  [../rc10d2a/OWNERSHIP_AND_DELETION.md](../rc10d2a/OWNERSHIP_AND_DELETION.md#an-existing-installation).
 * **Checksums find damage, not forgery.** Someone who can change an archive can also change its checksums. Restore only archives that you made yourself; an archive decides who is an administrator.
-* A backup of files that somebody edits at that moment, outside the application, can hold one file from before and one from after the change. The database is always from one moment.
+* A backup of files that somebody edits at that moment, outside the application, can hold one file from before and one from after the change. The database is always from one moment, and its search index fits the files in the archive.
 * Owners, access control lists, hard links, device files and sockets in workspaces are not kept. Restored files belong to the user of the application.
 * An archive of a newer version is refused by an older one. The other way round works: see [UPGRADE_AND_ROLLBACK.md](UPGRADE_AND_ROLLBACK.md).
 * RC6 can read archives of RC7, but it does not restore empty directories and links, which breaks some Git repositories. Return with `./airagctl rollback` instead.

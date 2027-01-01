@@ -5,6 +5,8 @@ A backup is a gzip-compressed tar archive:
 * ``data/airag.db``: a snapshot of the database (``VACUUM INTO``: one point in time, safe while the application runs, and
   without the remains of deleted records). Sessions and worker tokens are taken out of it: they belong to one installation.
 * ``data/uploads/``, ``data/patch-backups/`` and, unless left out, ``data/workspaces/``.
+* The search index in the database is a copy of text from these files. The database is added after them, with the passages of exactly the bytes that are
+  in the archive and of nothing else.
 * ``manifest.json``, written last: format, versions, SHA-256, size and time of every file, empty directories and links,
   whether anything changed while the backup ran, and the names (never the values) of credentials that the installation uses.
 
@@ -36,13 +38,15 @@ import tarfile
 import tempfile
 import time
 import zlib
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 from .. import __version__
 from ..config import Settings
+from ..core import forget
 from ..core.redaction import is_secret_path
+from ..workspace import safefs
 from . import datadir, restored
 from .datadir import DataDirError, InUse
 
@@ -269,6 +273,24 @@ class _Tree:
         mine, theirs = {k: v[1] for k, v in self.files.items()} | self.links, {k: v[1] for k, v in other.files.items()} | other.links
         return sorted(k for k in {*mine, *theirs} if mine.get(k) != theirs.get(k))
 
+    def tops(self) -> set[str]:
+        return {k.split("/")[2] for k in (*self.files, *self.links, *self.dirs, *self.special)}
+
+
+def fingerprint(settings: Settings) -> str:
+    """Of the content of everything that a backup holds, while nobody uses it. Times are not asked: they can be the same after a change."""
+    h = hashlib.sha256()
+    trees = [_Tree(d, d.name) for d in (settings.uploads_dir, settings.patch_backups_dir, settings.workspaces_dir)]
+    for name, p in [(DB_MEMBER, settings.db_path), *sorted((a, p) for t in trees for a, (p, _) in t.files.items())]:
+        try:
+            fh = open(p, "rb")
+        except OSError as exc:
+            raise BackupError(f"cannot read {name}: {exc.strerror}") from exc
+        with fh:
+            h.update(f"{name}\0{hashlib.file_digest(fh, 'sha256').hexdigest()}\n".encode("utf-8", "surrogateescape"))
+    h.update(repr([(sorted(t.links.items()), sorted(t.dirs)) for t in trees]).encode("utf-8", "surrogateescape"))
+    return h.hexdigest()
+
 
 def _add_file(tar: tarfile.TarFile, src: Path, arc: str) -> dict[str, Any] | None:
     """Archive one regular file; the manifest entry describes the bytes actually archived.
@@ -309,6 +331,28 @@ def _link_stays_inside(arc: str, target: str) -> bool:
     return tuple(end[:3]) == parts[:3]
 
 
+def _ids(db_file: Path, query: str) -> set[str] | None:
+    conn = _readonly(db_file)
+    try:
+        return {str(r[0]) for r in conn.execute(query)}
+    except sqlite3.DatabaseError:  # a schema without such a table
+        return None
+    finally:
+        conn.close()
+
+
+def _without_owner(db_copy: Path, trees: dict[str, _Tree]) -> tuple[dict[str, set[str]], list[str]]:
+    """Directories of projects and patches that the database does not know. They are not archived: what a user has deleted must not come back with
+    a backup. (What nobody is known to have deleted stays on the disk and is named, because it may be wanted.)"""
+    out: dict[str, set[str]] = {}
+    for name, table, pattern in (("workspaces", "projects", datadir.PROJECT_ID), ("patch-backups", "patches", datadir.PATCH_ID)):
+        if name in trees and (known := _ids(db_copy, f"SELECT id FROM {table}")) is not None:  # noqa: S608 - two fixed names
+            out[name] = {d for d in trees[name].tops() if pattern.fullmatch(d) and d not in known}
+    deleted = _ids(db_copy, "SELECT target_id FROM audit_log WHERE action = 'project_deleted'") or set()
+    return out, [f"not kept, because no project leads to it: data/workspaces/{p}. airag cleanup --dry-run says more"
+                 for p in sorted(out.get("workspaces", set()) - deleted)]
+
+
 def _projects(db_file: Path) -> set[str]:
     """Projects of users. Each has a directory from the moment it is made."""
     conn = _readonly(db_file)
@@ -331,6 +375,31 @@ def _snapshot(settings: Settings, copy: Path) -> None:
     restored.remove_credentials(copy)
 
 
+def _content(workspaces: Path, files: list[dict[str, Any]] | None, max_bytes: int = 0) -> Callable[[str, str, bool], str | None]:
+    """Hash of a file of a workspace, for ``forget.clean_copy``: of what the archive holds, or if it holds no workspaces of what is on the disk."""
+    archived = {f["path"]: f["sha256"] for f in files} if files is not None else None
+
+    def sha_of(project: str, ref: str, compare: bool) -> str | None:
+        root = workspaces / project
+        if archived is not None and (sha := archived.get(f"data/workspaces/{project}/{ref}")) is not None:
+            return str(sha)
+        if root.is_symlink() or not root.is_dir():
+            return None
+        if archived is not None:
+            return ""
+        try:
+            if not compare:
+                safefs.lstat(str(root), ref)
+                return "-"
+            return hashlib.sha256(safefs.read_file(str(root), ref, max_bytes)).hexdigest()
+        except (FileNotFoundError, NotADirectoryError):
+            return ""
+        except (OSError, safefs.PathError):
+            return None
+
+    return sha_of
+
+
 def _write_archive(settings: Settings, partial: Path, stamp: str, *, include_workspaces: bool, last_try: bool) -> dict[str, Any]:
     trees = {"patch-backups": settings.patch_backups_dir}
     if include_workspaces:
@@ -341,18 +410,15 @@ def _write_archive(settings: Settings, partial: Path, stamp: str, *, include_wor
         db_copy = Path(tmp) / "airag.db"
         datadir.check_space(settings.tmp_dir, settings.db_path.stat().st_size, "a copy of the database", reserve=RESERVE_BYTES)
         _snapshot(settings, db_copy)
-        integrity = _integrity(db_copy)
-        if integrity != "ok":
-            raise BackupError(f"database integrity check failed: {integrity}")
-        scratch = _test_copies(db_copy)  # made anew before every use; the working copies belong to the runs and are kept
-        if include_workspaces:
-            before["workspaces"].without(scratch)
+        left_out, unclear = _without_owner(db_copy, before)
+        left_out.setdefault("workspaces", set()).update(_test_copies(db_copy))  # made anew before every use; the working copies belong to the runs and are kept
+        for n, t in before.items():
+            t.without(left_out.get(n, set()))
         known = _uploads_in(db_copy)
         uploads = _Tree(settings.uploads_dir, "data/uploads")
-        members = [(db_copy, DB_MEMBER)]
         # An upload that the snapshot does not know came later, or is the rest of an upload that failed.
-        members += [(p, a) for a, (p, _) in uploads.files.items() if p.name in known or not _UPLOAD.fullmatch(p.name)]
-        problems: list[str] = []
+        members = [(p, a) for a, (p, _) in uploads.files.items() if p.name in known or not _UPLOAD.fullmatch(p.name)]
+        problems: list[str] = unclear
         dirs: list[str] = []
         links: list[dict[str, str]] = []
         for t in before.values():
@@ -375,9 +441,16 @@ def _write_archive(settings: Settings, partial: Path, stamp: str, *, include_wor
                 sink = _Sink(raw, partial.parent)
                 with tarfile.open(fileobj=sink, mode="w:gz", compresslevel=6) as tar:  # type: ignore[arg-type]
                     files = [m for src, arc in members if (m := _add_file(tar, src, arc)) is not None]
+                    forget.clean_copy(db_copy, _content(settings.workspaces_dir, files if include_workspaces else None, settings.retrieval.max_file_bytes))
+                    integrity = _integrity(db_copy)
+                    if integrity != "ok":
+                        raise BackupError(f"database integrity check failed: {integrity}")
+                    if (database := _add_file(tar, db_copy, DB_MEMBER)) is None:
+                        raise BackupError("the copy of the database has disappeared from the temporary directory")
+                    files.insert(0, database)
                     have = {f["path"] for f in files}
                     changed = [c for n, t in before.items()
-                               for c in t.changes(_Tree(trees[n], f"data/{n}").without(scratch if n == "workspaces" else set()))]
+                               for c in t.changes(_Tree(trees[n], f"data/{n}").without(left_out.get(n, set())))]
                     missing = [n for n in known if f"data/uploads/{n}" not in have]
                     if missing and set(missing) - set(_uploads_in(settings.db_path)):
                         changed.append("data/uploads")  # deleted by a user while the backup ran
@@ -840,6 +913,8 @@ def restore_backup(archive: Path, target_dir: Path, *, force: bool = False, dry_
             _check_target(target, replaced)
             info["problems"] += _finish_tree(staging, manifest)
             restored.prepare(staging / DB_MEMBER, archive=archive.name, created=str(info["created_at_utc"] or ""))
+            if info["includes_workspaces"] is not False:  # an older version may have left passages in it that its files do not have
+                forget.clean_copy(staging / DB_MEMBER, _content(staging / "data" / "workspaces", manifest["files"]))
             info["seconds_to_unpack"] = round(time.monotonic() - start, 2)
             info["revived"] = restored.revived(target / "airag.db", staging / DB_MEMBER) if occupied else []
             info["carried_over"] = restored.carry_over(target / "airag.db", staging / DB_MEMBER) if occupied else []

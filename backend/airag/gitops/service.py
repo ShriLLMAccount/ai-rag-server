@@ -368,6 +368,7 @@ class GitService:
         with self._exclusive(project_id):
             self._git(None, args, timeout=600, extra_config=pin)
             self.sanitize(project_id)
+            self.ws.changed(project_id)
         return self.status(project_id)
 
     def status(self, project_id: str) -> dict[str, Any]:
@@ -487,7 +488,10 @@ class GitService:
         st = self.status(project_id)
         if not st["clean"]:
             raise GitError("working tree has uncommitted changes; commit or discard them first", 409)
-        self._git(root, ["switch", "--no-guess", name])
+        try:
+            self._git(root, ["switch", "--no-guess", name])
+        finally:
+            self.ws.changed(project_id)
         return self.status(project_id)
 
     def _there_or_known(self, root: str, path: str) -> bool:

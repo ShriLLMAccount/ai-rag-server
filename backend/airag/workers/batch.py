@@ -101,6 +101,21 @@ def current_classification(db: Database, row: Any) -> str:
     return privacy.most_restrictive([row["classification"], *((r["c"], r["p"]) if r else ())])
 
 
+def missing(db: Database, retrieval: Any, row: Any) -> str:
+    """Why this job may not be carried away any more, or "": what stands in it was deleted or changed since it was prepared."""
+    if "input" not in (job := loads(row["job_json"], {})) or job.get("text_deleted"):
+        return "a message that stands in this job was deleted, and the text of the job with it"
+    m = db.one("SELECT m.citations_json, m.routing_json, c.project_id FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE m.id = ?", (row["message_id"],))
+    if m is None:
+        return ""
+    if names := retrieval.changed_since({m["project_id"]}, loads(m["citations_json"], []) or []):
+        return f"{', '.join(names[:3])}{' and others' if len(names) > 3 else ''} was changed, moved or deleted since this job was prepared"
+    files = (loads(m["routing_json"], {}) or {}).get("files") or []
+    if files and db.scalar("SELECT COUNT(*) FROM files WHERE id IN (SELECT value FROM json_each(?))", (dumps(files),)) < len(files):
+        return "an attachment that stands in this job was deleted"
+    return ""
+
+
 def public_view(r: Any) -> dict[str, Any]:
     status = r["status"]
     if status == "exported" and r["expires_at"] <= now():
@@ -120,6 +135,8 @@ def content(db: Database, owner_id: str, job_id: str) -> dict[str, Any]:
     """What the job file says, for the owner to read before it leaves the server."""
     row = get_job(db, owner_id, job_id)
     job = loads(row["job_json"], {})
+    if "input" not in job or job.get("text_deleted"):
+        raise BatchError("a message that stands in this job was deleted, and the text of the job with it", 410)
     msgs = [{"role": str(m.get("role")), "content": m["content"] if isinstance(m.get("content"), str) else dumps(m.get("content"))}
             for m in job.get("input", {}).get("messages", [])]
     cited = db.scalar("SELECT citations_json FROM messages WHERE id = ?", (row["message_id"],))

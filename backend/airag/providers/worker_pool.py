@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 from ..aio import wait_for
 from .base import (
+    LAST_CHECK,
     Capabilities,
     ChatRequest,
     ErrorCode,
@@ -72,6 +73,7 @@ class WorkerPoolProvider(Provider):
             message_id=req.request_id or None,
             deadline_s=deadline,
             max_attempts=int(self.cfg.config.get("max_attempts", 2)),
+            last_check=LAST_CHECK.get(),
         )
         started = False
         leased = taken = False  # taken: a worker has had the question, whatever became of it

@@ -21,6 +21,9 @@ For monitoring, `./airagctl health` ends with 0 or 1, and `GET /healthz` answers
 | What happened? | `./airagctl logs`, `./airagctl logs -f`; one JSON object for each line, without texts of conversations |
 | Start, stop, restart | `./airagctl start`, `stop`, `restart`. A stop ends running answers and commands in order; it takes up to 30 seconds |
 | Make room | `./airagctl prune N`, `./airagctl prune 1 --before-upgrade`, `./airagctl cleanup --previous-data` (data from before restores), `docker image prune`. What interrupted work and deleted projects have left is removed by itself, at the start and every hour; `./airagctl cleanup --dry-run` shows it |
+| Something could not be deleted | The answer to a deletion says so (`left`), and so does the log. Nothing uses it any more, and it is tried again every hour. If it stays: `./airagctl cleanup --dry-run` names it, and `./airagctl cleanup` says under `not_removed` what still resists, usually files of another user |
+| What belongs to nobody | `./airagctl cleanup --dry-run` shows `workspaces_without_project` and `attachments_without_message`. **Look at them first**: a workspace without a project can also mean that the database was exchanged for an older one. Then `cleanup --unknown-workspaces`, `cleanup --unused-attachments` |
+| Deleted text out of the search index at once | `./airagctl cleanup`; it says `deleted_text_in_search_index`. By itself it happens some seconds after a deletion and at a stop. What that means and what not: [../rc10d2a/OWNERSHIP_AND_DELETION.md](../rc10d2a/OWNERSHIP_AND_DELETION.md#how-text-leaves-the-disk) |
 | Report a problem | `./airagctl diagnostics report.json` |
 | Remove everything but the data | `./airagctl uninstall` |
 

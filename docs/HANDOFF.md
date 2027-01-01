@@ -1,9 +1,11 @@
 # Handoff
 
-For the next person or agent picking this up. Last updated 2026-12-30 (RC9).
+For the next person or agent picking this up. Last updated 2027-01-01 (RC10D.2A).
 
 ## Where things stand
 
+* **RC10D.2A (branch `claude/dazzling-dijkstra-nr200u`)** corrects what the reviews of RC9 found about deletion and about a search that did not follow the files. It is built on RC10D.1 (`claude/rc10d1-document-durability`, `8e006b2`, draft pull
+  request #10), which is built on RC9. Start with [rc10d2a/REMEDIATION_REPORT.md](rc10d2a/REMEDIATION_REPORT.md). After an independent review of `b51b365` the index in backups was corrected too. It waits for the owner as a draft pull request on top of #10. The other findings of the reviews are not part of it.
 * **RC9 (branch `claude/quirky-babbage-8603mm`, version `0.1.0rc9`)** is about costs under control, conversations, the workspace, long work and evaluation, and is built on the exact RC8 commit `a2778e1`. Start with
   [rc9/CURRENT_STATE.md](rc9/CURRENT_STATE.md), [rc9/HANDOFF.md](rc9/HANDOFF.md) and [rc9/RC9_READINESS_REPORT.md](rc9/RC9_READINESS_REPORT.md). The text of its pull request is prepared, not opened.
 * **RC8 (branch `claude/funny-knuth-efkleq`, version `0.1.0rc8`)** is about providers: setting them up in the browser, honest statements about what works, costs, consent,

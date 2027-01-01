@@ -23,7 +23,7 @@ from ..providers.worker_pool import WorkerPoolProvider
 from ..retrieval import reranking
 from ..retrieval.service import RetrievalService
 from ..workers.broker import JobBroker
-from . import embedding
+from . import embedding, forget
 from .chat import ChatService
 from .connections import Connections
 from .generation import GenerationRegistry
@@ -68,6 +68,8 @@ class AppContext:
     started_at: float = field(default_factory=time.time)
     _housekeeper: asyncio.Task[None] | None = None
     _watch: asyncio.Task[None] | None = None
+    _scrubber: asyncio.Task[None] | None = None
+    _stopping: bool = False
 
     async def startup(self, *, background: bool = True) -> None:
         if self.started:
@@ -77,6 +79,8 @@ class AppContext:
         if n:
             log.warning("marked %d interrupted message(s) after restart", n)
         self.retrieval.mark_interrupted()
+        if n := forget.documents_without_upload(self.db):
+            log.warning("removed %d document(s) from the search whose file was deleted before; the deletion had been interrupted", n)
         self.retrieval.settle_consent()
         self.broker.recover_on_startup()
         if n := self.providers.costs.recover_on_startup():
@@ -108,6 +112,19 @@ class AppContext:
             if self.agent is not None:
                 self.agent.start()
             self._housekeeper = asyncio.get_running_loop().create_task(self._housekeeping())
+            self._scrubber = asyncio.get_running_loop().create_task(self._scrubbing())
+
+    async def _scrubbing(self, every_s: float = 15.0) -> None:
+        """Soon after a deletion its words leave the full-text index as well, see ``forget.scrub``."""
+        while True:
+            await asyncio.sleep(every_s)
+            try:
+                if await asyncio.to_thread(forget.scrub_due, self.db):
+                    done = await asyncio.to_thread(forget.scrub, self.db, lambda: self._stopping)
+                    log.info("the search index was cleaned of deleted text", extra=done)
+                    await asyncio.sleep(min(600.0, 50 * float(done.get("seconds", 0))))  # a large index is not written anew all the time
+            except Exception:
+                log.exception("the search index could not be cleaned of deleted text; next attempt soon")
 
     async def _accounts(self, every_s: float = 5.0) -> None:
         while True:
@@ -157,12 +174,17 @@ class AppContext:
                 log.warning("removed %d half-written file(s) of an earlier run from workspaces", n)
         except Exception:
             log.exception("looking for half-written files failed")
+        try:
+            await asyncio.to_thread(self.retrieval.look_at_all)
+        except Exception:
+            log.exception("comparing the index with the workspaces failed")
         while True:
             await asyncio.sleep(every_s)
             try:
                 self.auth.purge_expired()
                 await asyncio.to_thread(self.providers.costs.prune)
                 await asyncio.to_thread(self.tidy)
+                await asyncio.to_thread(self.retrieval.look_at_all)
                 free = shutil.disk_usage(self.settings.data_dir).free
                 if free < LOW_FREE:
                     log.warning("only %d MB are free for the data", free >> 20)
@@ -175,13 +197,28 @@ class AppContext:
             done = datadir.remove_leftovers(self.settings.data_dir, *self.known_files())
             if done["removed"]:
                 log.warning("removed %d leftover(s) of interrupted operations and deleted projects (%d bytes)", done["removed"], done["bytes"])
+            if done["left"]:
+                log.warning("%d leftover(s) could not be removed; airag cleanup --dry-run names them", done["left"])
 
-    def known_files(self) -> tuple[set[str], set[str]]:
-        """Names of the uploads and patches that the database knows."""
-        return {r["storage_name"] for r in self.db.query("SELECT storage_name FROM files")}, {r["id"] for r in self.db.query("SELECT id FROM patches")}
+    def known_files(self) -> tuple[set[str], set[str], set[str]]:
+        """Names of the uploads and patches that the database knows, and of projects that were deleted: the audit log says so."""
+        return ({r["storage_name"] for r in self.db.query("SELECT storage_name FROM files")}, {r["id"] for r in self.db.query("SELECT id FROM patches")},
+                {r["target_id"] for r in self.db.query("SELECT target_id FROM audit_log WHERE action = 'project_deleted'"
+                                                       " AND target_id NOT IN (SELECT id FROM projects)")})
+
+    def unclear_files(self) -> dict[str, Any]:
+        """What nothing leads to any more and what nevertheless nobody is known to have deleted. It is shown, and a person decides."""
+        data = self.settings.data_dir
+        unused = self.db.query(
+            "SELECT id, storage_name, size, created_at FROM files f WHERE kind = 'attachment' AND conversation_id IS NULL AND created_at < ?"
+            " AND NOT EXISTS (SELECT 1 FROM conversations c JOIN messages m ON m.conversation_id = c.id, json_each(m.attachments_json) a"
+            " WHERE c.owner_id = f.owner_id AND json_extract(a.value, '$.id') = f.id) ORDER BY created_at", (time.time() - 86400,))
+        return {"workspaces": datadir.unknown_workspaces(data, {r["id"] for r in self.db.query("SELECT id FROM projects")}, self.known_files()[2]),
+                "attachments": [dict(r) for r in unused]}
 
     async def shutdown(self) -> None:
-        for t in (self._housekeeper, self._watch):
+        self._stopping = True
+        for t in (self._housekeeper, self._watch, self._scrubber):
             if t is not None:
                 t.cancel()
         await self.generations.shutdown()
@@ -200,7 +237,17 @@ class AppContext:
             await self.sandbox.aclose()
         if self.git is not None:
             self.git.close()
+        await self._scrub_before_the_end()
         self.db.close()
+
+    async def _scrub_before_the_end(self, limit_s: float = 3.0) -> None:
+        """Text that was deleted a moment ago does not stay in the file until the next start. What takes longer than this goes on then."""
+        end = time.monotonic() + limit_s
+        try:
+            if await asyncio.to_thread(forget.scrub_owed, self.db):
+                await asyncio.to_thread(forget.scrub, self.db, lambda: time.monotonic() > end, limit_s)
+        except Exception:
+            log.exception("the search index could not be cleaned of deleted text at the end; it is done after the next start")
 
 
 def build_context(settings: Settings) -> AppContext:
@@ -266,6 +313,7 @@ def _wire_optional(ctx: AppContext) -> None:
 
     s = ctx.settings
     ctx.workspace = WorkspaceService(ctx.db, s)
+    ctx.workspace.on_change = ctx.retrieval.files_changed
     ctx.patches = PatchService(ctx.db, ctx.workspace, s.patch_backups_dir)
     ctx.sandbox = make_sandbox_backend(s)
     ctx.git = GitService(s, ctx.workspace, connections=ctx.connections)

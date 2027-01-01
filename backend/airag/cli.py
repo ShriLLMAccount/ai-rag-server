@@ -493,8 +493,12 @@ def cmd_backup(args: argparse.Namespace) -> int:
 def cmd_cleanup(args: argparse.Namespace) -> int:
     import shutil
 
+    from .core import forget
+    from .core.audit import audit
+    from .core.files import FileStore
     from .core.resources import dir_size
     from .ops import datadir
+    from .workspace.safefs import remove_tree
 
     with _ctx(args) as ctx, datadir.operation(ctx.settings.data_dir, "clean-up"):
         data = ctx.settings.data_dir
@@ -503,9 +507,31 @@ def cmd_cleanup(args: argparse.Namespace) -> int:
         before = sorted(p for p in data.glob(datadir.ASIDE + "*") if p.is_dir() and not p.is_symlink())
         out: dict[str, Any] = {"temporary": [str(p.relative_to(data)) for p in found],
                                "data_before_restores": {p.name: dir_size(p) for p in before}, "removed": []}
+        unclear = ctx.unclear_files()
+        out["workspaces_without_project"] = {p.name: dir_size(p) for p in unclear["workspaces"]}
+        out["attachments_without_message"] = {f["id"]: f["size"] for f in unclear["attachments"]}
+        out["deleted_text_in_search_index"] = "possible" if forget.scrub_owed(ctx.db) else "none"
         if not args.dry_run:
-            out["removed"] = [str(p.relative_to(data)) for p in found]
             datadir.remove_leftovers(data, *known)
+            out["removed"] = [str(p.relative_to(data)) for p in found if not p.exists()]
+            out["not_removed"] = [str(p.relative_to(data)) for p in found if p.exists()]
+            if args.unknown_workspaces:
+                for p in unclear["workspaces"]:
+                    (out["removed"] if remove_tree(p) else out["not_removed"]).append(str(p.relative_to(data)))
+                    audit(ctx.db, "cli", "unknown_workspace_removed", "project", p.name, complete=not p.exists())
+            if args.unused_attachments:
+                store = FileStore(ctx.db, ctx.settings.uploads_dir, 0)
+                with ctx.db.tx():  # looked up once more: it can have been used since
+                    files = ctx.unclear_files()["attachments"]
+                    for f in files:
+                        ctx.db.execute("DELETE FROM files WHERE id = ?", (f["id"],))
+                        audit(ctx.db, "cli", "unused_attachment_removed", "file", f["id"])
+                for f in files:
+                    (out["not_removed"] if store.remove_contents([f]) else out["removed"]).append(f"uploads/{f['storage_name']}")
+            forget.documents_without_upload(ctx.db)
+            if forget.scrub_owed(ctx.db):
+                forget.scrub(ctx.db)
+                out["deleted_text_in_search_index"] = "possible" if forget.scrub_owed(ctx.db) else "removed"
             if args.previous_data:
                 for p in before:
                     shutil.rmtree(p)
@@ -629,6 +655,9 @@ def build_parser() -> argparse.ArgumentParser:
     cl = sub.add_parser("cleanup", help="remove temporary files of interrupted operations")
     cl.add_argument("--dry-run", action="store_true")
     cl.add_argument("--previous-data", action="store_true", help="also delete the data that restores have moved aside")
+    cl.add_argument("--unknown-workspaces", action="store_true", help="also delete workspaces that belong to no project, and of which nothing says that"
+                    " their project was deleted. Look at them first: --dry-run names them")
+    cl.add_argument("--unused-attachments", action="store_true", help="also delete attachments older than a day that belong to no conversation and no message")
     cl.set_defaults(func=cmd_cleanup)
 
     tr = sub.add_parser("try", help="try a provider with an invented sample project, in a temporary installation")

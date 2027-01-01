@@ -12,6 +12,38 @@ target laptop, a GPU, a TPU, or against a live inference provider.
 | Py3.11 container | `python:3.11-slim` (digest-pinned) inside the dev container and in CI; no git, no Docker inside. |
 | GitHub runner | `ubuntu-24.04` hosted runner, Python 3.12.3, Docker, non-root user `runner`. |
 
+## RC10D.2A after the independent review (2027-01-01, same branch)
+
+The same container and the same limits as in the next section. Commit `6135ffc`; only documents were changed after it.
+
+| Run | Kind | Result |
+|---|---|---|
+| Everything except the browser | unit, integration, security, Docker sandbox | 4,077 passed, 0 failed, 16 skipped, 2 expected failures |
+| Ways of a user and acceptance journeys | headless Chromium, real application, played models | 20 passed |
+| The 28 new tests on `b51b365` | regression | 12 failed, 16 passed (safeguards) |
+| All 156 tests of this batch with Python 3.12.3 and SQLite 3.45.1 | the same | 156 passed |
+| The same and the 72 of RC10D.1 with Python 3.11 and SQLite 3.40.1 | in `python:3.11-slim-bookworm` | 227 passed, 1 skipped (no git there) |
+| Archives of RC9, RC10D.1 and `b51b365` restored by this version, and archives of this version restored by them | real commands | 6 of 6, every database whole, no obsolete text |
+| Time and memory of backup and restore | measured in turn with `b51b365` | no difference beyond the noise |
+
+## RC10D.2A results (2026-12-31, branch `claude/dazzling-dijkstra-nr200u`)
+
+In a development container (4 vCPU, 16 GB, Python 3.13, SQLite 3.55.0, Docker started inside it), simulated and scripted providers, invented texts. **Not run:** any outside provider, a GPU, the target laptop, a real power failure.
+
+| Run | Kind | Result |
+|---|---|---|
+| Everything except the browser, commit `a5e189f` | unit, integration, security, Docker sandbox | 4,049 passed, 0 failed, 16 skipped, 2 expected failures |
+| The commit before the work, `8e006b2`, same machine | the same | 3,921 passed, 0 failed, 16 skipped, 2 expected failures |
+| Ways of a user and acceptance journeys | headless Chromium, real application, played models | 20 passed |
+| The 128 new tests on `8e006b2` | regression | 118 failed, 10 passed (safeguards) |
+| The process ended before each step of eleven operations: 215 with Python 3.13, 211 with 3.12 | real processes, no power failure | no half state |
+| The new tests and those of RC10D.1 with Python 3.11 and SQLite 3.40.1 | in `python:3.11-slim-bookworm` | 199 passed, 1 skipped (no git there) |
+| The 128 new tests with Python 3.12.3 and SQLite 3.45.1 | the same | 128 passed |
+| `shellcheck airagctl`, and the 50 tests of `airagctl` with it | static, integration | clean, 50 passed |
+| Data written by RC9 and RC10D.1, opened by this version | drill with the old code itself | 20 of 20 checks each |
+
+Details, the scripts of the reviews and the measurements: [rc10d2a/REMEDIATION_REPORT.md](rc10d2a/REMEDIATION_REPORT.md).
+
 ## RC9 results (2026-12-29 and 30, branch `claude/quirky-babbage-8603mm`)
 
 In a development container (4 vCPU, 16 GB, no GPU, Docker started inside it) and on GitHub's x86-64 and ARM64 runners. **Not run:** Gemini, OpenRouter, Groq, Cloudflare, a search service or any other outside provider, Kaggle, Colab, GPU, TPU, the target laptop.

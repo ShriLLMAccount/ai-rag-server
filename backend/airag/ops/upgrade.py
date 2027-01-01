@@ -26,7 +26,7 @@ from ..config import Settings
 from ..db import Database
 from ..db.migrate import MigrationError, available_migrations, migrate
 from . import datadir
-from .backup import _integrity, run_backup
+from .backup import _integrity, fingerprint, run_backup
 from .datadir import DataDirError, InUse
 
 log = logging.getLogger("airag.ops")
@@ -125,9 +125,8 @@ def rehearse(settings: Settings) -> dict[str, Any]:
 
 
 def _recovery_point(settings: Settings, schema: int) -> dict[str, Any]:
-    """The backup to return to. Repeated attempts on the same, unchanged data share one."""
-    st = settings.db_path.stat()
-    same = [st.st_size, st.st_mtime_ns, schema]
+    """The backup to return to. Repeated attempts on the same, unchanged data share one: the same database and the same files."""
+    same = [fingerprint(settings), schema]
     last = datadir.read_state(settings.data_dir).get("before_upgrade") or {}
     if last.get("of") == same and Path(str(last.get("path"))).is_file():
         return dict(last)

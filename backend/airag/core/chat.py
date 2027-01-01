@@ -45,6 +45,7 @@ from ..grounding.modes import ASSISTED, GENERAL, STRICT, resolve_mode
 from ..grounding.text import is_follow_up
 from ..providers.base import (
     NOT_REPEATED,
+    NOT_SENT,
     ChatRequest,
     ErrorCode,
     GenerationParams,
@@ -84,6 +85,10 @@ DEFAULT_SYSTEM_PROMPT = (
 
 MOST_NAMES = 50
 IMAGE_MIMES = {"image/png", "image/jpeg", "image/gif", "image/webp"}
+
+
+class SourcesChanged(Withdrawn):
+    """What stands in the prompt was deleted, changed or made more confidential since the prompt was written. No provider may get it."""
 
 
 class ChatError(Exception):
@@ -144,6 +149,7 @@ class Turn:
     routing: dict[str, Any] = field(default_factory=dict)
     usage: dict[str, Any] = field(default_factory=dict)
     local_only: bool = False
+    given_files: list[str] = field(default_factory=list)  # uploaded files whose content can be in the prompt: attachments, also of earlier questions
 
 
 class _Draft:
@@ -307,8 +313,8 @@ class ChatService:
             out.append(f)
         return out
 
-    def _check_again(self, conv: dict[str, Any], attachments: list[dict[str, Any]], turn: Turn | None = None) -> None:
-        """Part of the transaction that stores a question. Finding passages takes time, and meanwhile an attachment can be deleted, or what
+    def _check_again(self, conv: dict[str, Any], attachments: list[dict[str, Any]], turn: Turn | None = None, citations: list[dict[str, Any]] | None = None) -> None:
+        """Part of the transaction that stores a question. ``citations``: the passages in the prompt. Finding passages takes time, and meanwhile an attachment can be deleted, or what
         was allowed can change. Until the question is stored, nothing keeps its attachments. ``turn``: a model is to get it."""
         current = self.get_conversation(conv["owner_id"], conv["id"])
         files = []
@@ -325,6 +331,40 @@ class ChatService:
         if privacy.most_restrictive([turn.classification, current["classification"], project, *(f["classification"] for f in files),
                                      *self._history_classification(turn.history)]) != turn.classification:
             raise ChatError("the classification became stricter meanwhile. The question was not stored; send it again", 409)
+        if why := self._outdated(turn, citations or [], files=False):  # the files themselves were looked at right before, outside the transaction
+            raise ChatError(f"{why}. The question was not stored; send it again", 409)
+
+    def _outdated(self, turn: Turn, citations: list[dict[str, Any]], *, files: bool = True) -> str:
+        """Why this prompt may not be used any more, or "". What a user deletes, changes or makes more confidential between the search and the moment
+        at which the text leaves is not used silently: the prompt is thrown away, and the question can be asked again. ``citations``: the passages in it."""
+        conv = turn.conv
+        if why := self._other_passages(turn, citations, files=files):
+            return why
+        ids = dumps(turn.given_files)
+        there = self.db.query("SELECT id, classification FROM files WHERE id IN (SELECT value FROM json_each(?))", (ids,)) if turn.given_files else []
+        if len(there) < len(turn.given_files):
+            return "an attachment of this conversation was deleted meanwhile"
+        if turn.history and self.db.scalar("SELECT COUNT(*) FROM messages WHERE id IN (SELECT value FROM json_each(?))",
+                                           (dumps([m["id"] for m in turn.history]),)) < len(turn.history):
+            return "an earlier message of this conversation was deleted meanwhile"
+        now_ = self.db.one("SELECT c.classification AS c, p.classification AS p FROM conversations c LEFT JOIN projects p ON p.id = c.project_id WHERE c.id = ?", (conv["id"],))
+        if now_ is None:
+            return "the conversation was deleted meanwhile"
+        if privacy.most_restrictive([turn.classification, now_["c"], now_["p"], *(f["classification"] for f in there)]) != turn.classification:
+            return "the classification became stricter meanwhile"
+        return ""
+
+    def _other_passages(self, turn: Turn, citations: list[dict[str, Any]], *, files: bool = True) -> str:
+        names = self.retrieval.changed_since({turn.conv["project_id"]}, citations, turn.classification, files=files)
+        more = f" and {len(names) - 3} more" if len(names) > 3 else ""
+        return f"{', '.join(names[:3])}{more} was changed, moved, deleted or classified more strictly since it was searched" if names else ""
+
+    def _still_right(self, turn: Turn, citations: list[dict[str, Any]], provider_id: str) -> Callable[[], None]:
+        """To be asked whenever a request with this prompt is about to leave."""
+        def check() -> None:
+            if why := self._outdated(turn, citations):
+                raise SourcesChanged(ErrorCode.POLICY, f"{why}. {NOT_SENT}. Ask again to get an answer from what is there now", provider_id=provider_id, retryable=False)
+        return check
 
     def file_text(self, f: dict[str, Any], limit: int = 20_000) -> dict[str, Any]:
         """What the application can read in a file: the same text that a model would get, redacted in the same way."""
@@ -518,6 +558,8 @@ class ChatService:
         first = candidates[0]
         turn = Turn(conv=conv, history=history, content=content, attachments=attachments, hits=hits, params=params,
                     classification=classification, candidates=candidates, grounding=mode, earlier=earlier, local_only=policy.local_only, files=files, web=web)
+        used = {str(a["id"]) for a in [*attachments, *(a for m in history for a in m.get("attachments") or [] if not _named(a))] if a.get("id")}
+        turn.given_files = [r["id"] for r in self.db.query("SELECT id FROM files WHERE id IN (SELECT value FROM json_each(?))", (dumps(sorted(used)),))] if used else []
         # Not for a strict answer: that one may only say what the documents confirm. The memory has the classification of its project, which
         # counted above already.
         if project is not None and mode != STRICT and self.uses_memory(conv):
@@ -525,6 +567,8 @@ class ChatService:
         turn.summary = self.summary(conv["id"], history)
         # Looking up names, and reading and redacting attachments, takes time, so not on the event loop.
         refusal = await asyncio.to_thread(self._precheck, turn, project["id"] if project else None)
+        if refusal is not None and (n := retrieval_info.get("pending_documents")):  # "not found" would be only half of the truth
+            refusal = (f"{refusal[0]} {n} new or changed file(s) of this project are not in the search yet: update the index, and ask again.", {**refusal[1], "pending_documents": n})
         prompt = Prompt([], [], {})
         if refusal is None:
             turn.candidates, first, prompt = await asyncio.to_thread(self._first_that_fits, turn)
@@ -540,6 +584,7 @@ class ChatService:
             "retrieval": retrieval_info,
             "prompt": prompt.info,
             "grounding": {"mode": mode, "earlier": earlier},
+            **({"files": turn.given_files} if turn.given_files else {}),  # a notebook job is downloaded later, see routes_batch
             **self._shown(turn, first, prompt),
         }
         if refusal is not None:
@@ -621,8 +666,10 @@ class ChatService:
         title_update = None
         if conv["title"] in ("", "New conversation"):
             title_update = (content.strip().splitlines() or ["New conversation"])[0][:80] or "New conversation"
+        if refusal is None and (why := await asyncio.to_thread(self._other_passages, turn, prompt.citations)):  # reads files, so not in the transaction
+            raise ChatError(f"{why}. The question was not stored; send it again", 409)
         with self.db.tx():
-            self._check_again(conv, turn.attachments, turn)
+            self._check_again(conv, turn.attachments, turn, prompt.citations)
             t = now()  # taken inside the transaction: waiting for the write lock must not reorder the turn
             user_id = new_id("m_")
             if replace_message_ids:
@@ -831,6 +878,8 @@ class ChatService:
                 if exc.code == ErrorCode.CANCELLED or gen.cancel.is_set():
                     return "cancelled", None
                 error = in_words(exc.code, exc.message)
+                if isinstance(exc, SourcesChanged):
+                    return "error", error  # the text may go to nobody, so no other provider is asked
                 if gen.text or (exc.started_output and not draft.hidden):
                     return "interrupted", error  # never silently switch providers mid-answer
                 if exc.maybe_processed and cand.provider.cfg.locality != "local" and idx + 1 < len(turn.candidates):
@@ -886,13 +935,13 @@ class ChatService:
                           purpose=self.purpose, max_cost_usd=self.max_cost_usd)
         if draft.hidden and cand.provider.accepts_schema(cand.model):
             req.response_schema = STRICT_SCHEMA
-        last_flush = time.monotonic()
+        last_flush, still_right = time.monotonic(), self._still_right(turn, prompt.citations, cand.provider.id)
         async with self.providers.slot(cand.provider.id, cancel=gen.cancel):
             retries = cand.provider.cfg.max_retries
             while True:
                 finish_reason = "stop"
                 try:
-                    with self.providers.approved(cand, turn.classification, local_only=turn.local_only):
+                    with self.providers.approved(cand, turn.classification, local_only=turn.local_only, also=still_right):
                         async for ev in stream_until_cancelled(cand.provider.stream_chat(req, gen.cancel), gen.cancel):
                             if ev.type == "delta" and ev.text:
                                 room = self.max_output_chars - len(draft.text)
@@ -1028,7 +1077,7 @@ class ChatService:
         req = ChatRequest(messages=prompt.messages, model=cand.model, params=turn.params, classification=turn.classification,
                           request_id=f"summary-{conversation_id}", purpose="summary", ref=f"chat:{conversation_id}")
         try:
-            text, _ = await self.providers.complete(cand, req, local_only=turn.local_only)
+            text, _ = await self.providers.complete(cand, req, local_only=turn.local_only, also=self._still_right(turn, prompt.citations, cand.provider.id))
         except ProviderError as exc:
             raise ChatError(f"no summary: {in_words(exc.code, exc.message)}", 502) from exc
         if not text.strip():

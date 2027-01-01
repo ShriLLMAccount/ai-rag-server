@@ -6,7 +6,6 @@ import asyncio
 import json
 import re
 import shlex
-import shutil
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -16,7 +15,7 @@ from pydantic import BaseModel, Field
 
 from .. import privacy, sample
 from ..auth.service import User
-from ..core import start
+from ..core import forget, start
 from ..core.audit import audit
 from ..core.basis import in_words as basis_in_words
 from ..core.chat import ChatError, SendOptions
@@ -25,6 +24,7 @@ from ..core.files import FileStore, UploadError
 from ..db import dumps, loads, new_id, now
 from ..grounding.modes import MODES, STRICT
 from ..retrieval.service import ConsentError
+from ..workspace.safefs import remove_tree
 from .deps import current_user, get_ctx, owned_project
 
 router = APIRouter(prefix="/api", tags=["chat"])
@@ -180,12 +180,13 @@ def update_project(project_id: str, body: ProjectPatch, request: Request, user: 
         fields["settings_json"] = dumps(merged)
     if fields:
         sets = ", ".join(f"{k} = ?" for k in fields)
-        ctx.db.execute(f"UPDATE projects SET {sets}, updated_at = ? WHERE id = ?",  # noqa: S608 - fixed keys
-                       (*fields.values(), now(), project_id))
-        if "classification" in fields:
-            # Documents inherit the project classification; force re-evaluation on next index.
-            ctx.db.execute("UPDATE documents SET classification = ? WHERE project_id = ? AND source = 'workspace'",
-                           (fields["classification"], project_id))
+        with ctx.db.tx():
+            ctx.db.execute(f"UPDATE projects SET {sets}, updated_at = ? WHERE id = ?",  # noqa: S608 - fixed keys
+                           (*fields.values(), now(), project_id))
+            if "classification" in fields:
+                # Documents inherit the project classification; force re-evaluation on next index.
+                ctx.db.execute("UPDATE documents SET classification = ? WHERE project_id = ? AND source = 'workspace'",
+                               (fields["classification"], project_id))
         audit(ctx.db, user.id, "project_updated", "project", project_id, fields=sorted(fields))
     return get_project(project_id, request, user)
 
@@ -194,22 +195,27 @@ def update_project(project_id: str, body: ProjectPatch, request: Request, user: 
 def delete_project(project_id: str, request: Request, user: User = Depends(current_user)) -> dict:
     ctx = get_ctx(request)
     owned_project(ctx, user.id, project_id)
-    patches = ctx.db.query("SELECT id FROM patches WHERE project_id = ?", (project_id,))
     _end_answers(ctx, "conversation_id IN (SELECT id FROM conversations WHERE project_id = ?)", project_id)
     ctx.agent.remove_project_runs(project_id)
     store = FileStore(ctx.db, ctx.settings.uploads_dir, 0)
     with ctx.db.tx():
         files = store.release(user.id, project_id)
+        copies = [r["id"] for r in ctx.db.query("SELECT id FROM projects WHERE parent_id = ?", (project_id,))]  # what a run of the agent could not remove
+        patches = ctx.db.query("SELECT id FROM patches WHERE project_id = ? OR project_id IN (SELECT id FROM projects WHERE parent_id = ?)", (project_id, project_id))
+        forget.worker_jobs_of(ctx.db, "c.project_id = ?", project_id)
+        if ctx.retrieval.has_documents(project_id):
+            forget.owe_scrub(ctx.db)
         ctx.db.execute("DELETE FROM projects WHERE id = ?", (project_id,))
-    store.remove_contents(files)
-    for p in patches:
-        shutil.rmtree(ctx.settings.patch_backups_dir / p["id"], ignore_errors=True)
-    ws = ctx.settings.workspaces_dir / project_id
-    if ws.is_dir() and not ws.is_symlink():
-        shutil.rmtree(ws, ignore_errors=True)
+        # In the same transaction: the clean-up removes the workspace of a project only if this says that it was deleted.
+        for p in (project_id, *copies):
+            audit(ctx.db, user.id, "project_deleted", "project", p)
     ctx.retrieval.cache.invalidate(project_id)
-    audit(ctx.db, user.id, "project_deleted", "project", project_id)
-    return {"ok": True}
+    left = store.remove_contents(files)
+    # Whoever is writing into the workspace at this moment comes first.
+    with ctx.workspace.lock(project_id):
+        left += sum(not remove_tree(d) for d in (*(ctx.settings.patch_backups_dir / p["id"] for p in patches), *(ctx.settings.workspaces_dir / p for p in (project_id, *copies)))
+                    if d.is_dir() and not d.is_symlink())
+    return {"ok": True, **_left(left)}
 
 
 # ---------------------------------------------------------------------------
@@ -370,9 +376,15 @@ def delete_conversation(conversation_id: str, request: Request, user: User = Dep
     store = FileStore(ctx.db, ctx.settings.uploads_dir, 0)
     with ctx.db.tx():
         alone = store.release(user.id, conv["project_id"], conversation_id)
+        forget.worker_jobs_of(ctx.db, "c.id = ?", conversation_id)
         ctx.db.execute("DELETE FROM conversations WHERE id = ?", (conversation_id,))
-    store.remove_contents(alone)
-    return {"ok": True, "attachments": len(alone)}
+    return {"ok": True, "attachments": len(alone), **_left(store.remove_contents(alone))}
+
+
+def _left(n: int) -> dict[str, Any]:
+    """For the answer to a deletion. The records are gone, so nothing shows or uses it any more; but the disk still has it, and that is said."""
+    return {"left": n, "note": f"{n} file(s) could not be removed from the disk yet. Nothing uses them any more, no backup takes them along, and the"
+                               " clean-up tries again every hour. If it stays so, the administrator can see them with: airag cleanup --dry-run"} if n else {"left": 0}
 
 
 def _end_answers(ctx: Any, where: str, value: str) -> None:
@@ -595,10 +607,10 @@ def cancel_message(message_id: str, request: Request, user: User = Depends(curre
 def delete_message(message_id: str, request: Request, user: User = Depends(current_user)) -> dict:
     ctx = get_ctx(request)
     try:
-        gone = ctx.chat.conversations.delete_message(dict(_owned_message(ctx, user.id, message_id)))
+        done = ctx.chat.conversations.delete_message(dict(_owned_message(ctx, user.id, message_id)), FileStore(ctx.db, ctx.settings.uploads_dir, 0))
     except ConversationError as exc:
         raise _refused(exc) from exc
-    return {"ok": True, "deleted": gone}
+    return {"ok": True, **done, **_left(done["left"])}
 
 
 @router.post("/messages/{message_id}/edit")
@@ -708,18 +720,24 @@ def file_text(file_id: str, request: Request, user: User = Depends(current_user)
 
 
 @router.delete("/files/{file_id}")
-def delete_file(file_id: str, request: Request, user: User = Depends(current_user)) -> dict:
+def delete_file(file_id: str, request: Request, anyway: bool = False, user: User = Depends(current_user)) -> dict:
+    """For good, with everything that a search knew of it. An attachment that other conversations use as well (one goes on from the other) is
+    refused with their number and names, unless ``anyway`` is set: then it is gone for all of them."""
     ctx = get_ctx(request)
     store = FileStore(ctx.db, ctx.settings.uploads_dir, 0)
     f = store.get(user.id, file_id)
     if f is None:
         raise HTTPException(status_code=404, detail="file not found")
-    store.delete(user.id, file_id)
+    others = store.used_elsewhere(f)
+    if others and not anyway:
+        raise HTTPException(status_code=409, detail={
+            "message": f"{len(others)} other conversation(s) use this file as well and would lose it. Nothing was deleted", "used_by": others[:20], "used_by_count": len(others)})
+    left = store.delete(user.id, file_id)
+    if left is None:  # by another request at the same moment
+        raise HTTPException(status_code=404, detail="file not found")
     if f["project_id"]:
-        ctx.db.execute("DELETE FROM documents WHERE project_id = ? AND source = 'upload' AND source_ref = ?",
-                       (f["project_id"], file_id))
         ctx.retrieval.cache.invalidate(f["project_id"])
-    return {"ok": True}
+    return {"ok": True, **_left(left)}
 
 
 # ---------------------------------------------------------------------------

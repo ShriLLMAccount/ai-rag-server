@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import logging
 import os
 import re
 import unicodedata
@@ -16,6 +17,9 @@ from typing import Any, BinaryIO
 
 from .. import privacy
 from ..db import Database, new_id, now
+from . import forget
+
+log = logging.getLogger("airag.files")
 
 IMAGE_MAGIC = {
     b"\x89PNG\r\n\x1a\n": "image/png",
@@ -152,13 +156,28 @@ class FileStore:
         r = self.db.one("SELECT * FROM files WHERE id = ? AND owner_id = ?", (file_id, owner_id))
         return dict(r) if r else None
 
-    def delete(self, owner_id: str, file_id: str) -> bool:
-        f = self.get(owner_id, file_id)
-        if f is None:
-            return False
-        self.db.execute("DELETE FROM files WHERE id = ?", (file_id,))
-        (self.dir / f["storage_name"]).unlink(missing_ok=True)
-        return True
+    def used_elsewhere(self, f: dict[str, Any]) -> list[dict[str, Any]]:
+        """The conversations that would lose this attachment together with the one that it belongs to."""
+        return [dict(r) for r in self.db.query(
+            "SELECT DISTINCT c.id, c.title FROM conversations c JOIN messages m ON m.conversation_id = c.id, json_each(m.attachments_json) a"
+            " WHERE c.owner_id = ? AND c.id IS NOT ? AND json_extract(a.value, '$.id') = ? ORDER BY c.created_at",
+            (f["owner_id"], f["conversation_id"], f["id"]))] if f["kind"] == "attachment" else []
+
+    def delete(self, owner_id: str, file_id: str) -> int | None:
+        """The file and what the search knows of it, for good. Says how many contents could not be removed from the disk, or None: no such file."""
+        with self.db.tx():
+            f = self.get(owner_id, file_id)
+            if f is None:
+                return None
+            self._forget(f)
+        return self.remove_contents([f])
+
+    def _forget(self, f: dict[str, Any]) -> None:
+        """Part of a transaction: the record and the document made of it, so that none is there without the other."""
+        if f["project_id"]:
+            forget.documents(self.db, f["project_id"], [r["id"] for r in self.db.query(
+                "SELECT id FROM documents WHERE project_id = ? AND source = 'upload' AND source_ref = ?", (f["project_id"], f["id"]))])
+        self.db.execute("DELETE FROM files WHERE id = ?", (f["id"],))
 
     def release(self, owner_id: str, project_id: str | None, conversation_id: str | None = None) -> list[dict[str, Any]]:
         """Part of the transaction that deletes this project, or only this conversation of it. An attachment that a conversation which stays
@@ -182,10 +201,35 @@ class FileStore:
                 gone.append(dict(f))
         return gone
 
-    def remove_contents(self, files: list[dict[str, Any]]) -> None:
-        """Of records that are deleted. What an interruption leaves is found by the clean-up, because no record names it."""
+    def release_from(self, owner_id: str, conversation_id: str, file_ids: list[str]) -> list[dict[str, Any]]:
+        """Part of the transaction that has deleted messages of this conversation: ``file_ids`` were attached to them. What another message still
+        uses, also one of another conversation or an earlier version, stays. The records of the others are deleted, as in ``release``."""
+        gone = []
+        for fid in dict.fromkeys(file_ids):
+            f = self.get(owner_id, fid)
+            if f is None or f["kind"] != "attachment":
+                continue
+            user = self.db.one("SELECT c.id, c.project_id FROM conversations c JOIN messages m ON m.conversation_id = c.id, json_each(m.attachments_json) a"
+                               " WHERE c.owner_id = ? AND json_extract(a.value, '$.id') = ? ORDER BY c.id IS NOT ?, c.id IS NOT ?, c.created_at LIMIT 1",
+                               (owner_id, fid, f["conversation_id"], conversation_id))
+            if user is None:
+                self.db.execute("DELETE FROM files WHERE id = ?", (fid,))
+                gone.append(f)
+            elif user["id"] != f["conversation_id"]:
+                hand_over(self.db, f, user["id"], user["project_id"])
+        return gone
+
+    def remove_contents(self, files: list[dict[str, Any]]) -> int:
+        """Of records that are deleted. What an interruption or an error leaves is found by the clean-up, because no record names it.
+        Says how many could not be removed now."""
+        left = 0
         for f in files:
-            self.path(f).unlink(missing_ok=True)
+            try:
+                self.path(f).unlink(missing_ok=True)
+            except OSError as exc:
+                left += 1
+                log.warning("the content of a deleted file could not be removed: %s: %s", f["storage_name"], exc.strerror)
+        return left
 
     def same_as(self, owner_id: str, project_id: str, sha256: str) -> dict[str, Any] | None:
         """A document of the project with exactly this content, which is really there."""
@@ -196,14 +240,23 @@ class FileStore:
                     return dict(r)
         return None
 
-    def replace(self, owner_id: str, old: dict[str, Any], new: dict[str, Any]) -> None:
-        """``new`` takes the place of ``old`` in the index, and never with less protection."""
+    def replace(self, owner_id: str, old: dict[str, Any], new: dict[str, Any]) -> int | None:
+        """``new`` takes the place of ``old``, and never with less protection. The old text is not found from then on; the new one is found when
+        the index has read it. Says how many contents are left on the disk, or None: one of the two files is not there any more."""
         with self.db.tx() as c:
+            now_old, now_new = self.get(owner_id, old["id"]), self.get(owner_id, new["id"])
+            if now_old is None or now_new is None:
+                return None
+            old, new = now_old, now_new
+            forget.documents(self.db, new["project_id"], [r["id"] for r in c.execute(  # the document that stays is the one of the earlier file
+                "SELECT id FROM documents WHERE project_id = ? AND source = 'upload' AND source_ref = ?", (new["project_id"], new["id"]))])
+            forget.documents(self.db, new["project_id"], [r["id"] for r in c.execute(
+                "SELECT id FROM documents WHERE project_id = ? AND source = 'upload' AND source_ref = ?", (new["project_id"], old["id"]))], waiting=True)
             c.execute("UPDATE files SET classification = ? WHERE id = ?", (privacy.most_restrictive([old["classification"], new["classification"]]), new["id"]))
-            c.execute("DELETE FROM documents WHERE project_id = ? AND source = 'upload' AND source_ref = ?", (new["project_id"], new["id"]))
-            c.execute("UPDATE documents SET source_ref = ?, sha256 = '', mtime = 0 WHERE project_id = ? AND source = 'upload' AND source_ref = ?",
-                      (new["id"], new["project_id"], old["id"]))
-        self.delete(owner_id, old["id"])
+            c.execute("UPDATE documents SET source_ref = ?, path = ? WHERE project_id = ? AND source = 'upload' AND source_ref = ?",
+                      (new["id"], new["filename"], new["project_id"], old["id"]))
+            self._forget(old)
+        return self.remove_contents([old])
 
     def path(self, f: dict[str, Any]) -> Path:
         return self.dir / f["storage_name"]

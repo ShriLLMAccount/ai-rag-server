@@ -70,6 +70,7 @@ class ExecutionService:
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._cancelled: set[str] = set()  # cancel was asked for while the command ran
         self._later = Later()
+        self._after: set[asyncio.Task[None]] = set()
         self._stopping = False
 
     @property
@@ -257,8 +258,14 @@ class ExecutionService:
                 await asyncio.sleep(300)
                 self._live.pop(exec_id, None)
 
+            async def _changed() -> None:
+                await asyncio.to_thread(self.ws.changed, project_id)
+
             with contextlib.suppress(RuntimeError):
-                asyncio.get_running_loop().create_task(_forget())
+                for after in (_changed(), _forget()):
+                    task = asyncio.get_running_loop().create_task(after)
+                    self._after.add(task)
+                    task.add_done_callback(self._after.discard)
 
     async def cancel(self, project_id: str, exec_id: str, user_id: str) -> dict[str, Any]:
         self.get(project_id, exec_id)

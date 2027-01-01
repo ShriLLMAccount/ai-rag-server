@@ -36,6 +36,7 @@ from ..providers import costs
 from ..providers.base import NOT_REPEATED, ChatRequest, GenerationParams, ProviderError, in_words
 from ..providers.registry import RoutingError, RoutingPolicy
 from ..retrieval.chunking import estimate_tokens
+from ..workspace.safefs import remove_tree
 from . import datasets, measures
 from .grading import grade
 from .grading import ok as handled_well
@@ -698,9 +699,8 @@ class Evaluations:
             self._drop_project(pid)
 
     def _drop_project(self, pid: str) -> None:
-        self.db.execute("DELETE FROM projects WHERE id = ? AND kind = 'evaluation'", (pid,))
-        with contextlib.suppress(Exception):
-            Store.remove(Path(self.ctx.workspace.root(pid)))
+        if remove_tree(Path(self.ctx.workspace.root(pid))):  # otherwise the record stays, and the next start tries again
+            self.db.execute("DELETE FROM projects WHERE id = ? AND kind = 'evaluation'", (pid,))
 
     def finish(self, user_id: str, eid: str) -> dict[str, Any]:
         """End it as it is: what was not answered or not tested stays so, and is counted as that."""
