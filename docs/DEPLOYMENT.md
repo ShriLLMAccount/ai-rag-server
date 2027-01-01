@@ -101,7 +101,7 @@ need (Admin → Workers).
 ## 6. Operations
 
 * **Day to day:** [operational runbook](rc7/OPERATIONAL_RUNBOOK.md), with what the messages mean and what happens after an interruption.
-* **Health:** `GET /healthz` (no data beyond `ok` and version; 503 when the database cannot be read). Admin → Status shows memory,
+* **Health:** `GET /healthz` (no data beyond `ok` and version; 503 when the database cannot be read); `GET /readyz` for monitoring, 503 also when nothing can be stored. Admin → Status shows memory,
   load, storage, backups, what needs attention, provider health, queues, indexing and recent errors.
 * **Logs:** JSON lines on stderr (`docker compose logs app`). Prompts and message content are not
   logged unless `log_prompts = true` (not recommended). Secrets are redacted.

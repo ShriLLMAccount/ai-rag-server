@@ -232,7 +232,7 @@ def test_files_keep_their_rights_and_an_untouched_one_its_time(place: Place, mon
     assert (place.root / "run.sh").stat().st_mode & 0o777 == 0o755 and time.time() - (place.root / "a.py").stat().st_mtime < 60, "a build sees that it changed"
 
 
-def test_a_link_in_the_place_of_a_file_is_not_followed(place: Place, tmp_path: Path) -> None:
+def test_defect_a_link_in_the_place_of_a_file_is_not_followed(place: Place, tmp_path: Path) -> None:
     outside = tmp_path / "outside.txt"
     outside.write_text("a = 1\n")
     (place.root / "a.py").unlink()
@@ -288,7 +288,7 @@ def test_an_archive_takes_back_everything_by_moving(place: Place, monkeypatch: p
     assert (place.root / "a.py").stat().st_ino == inode and not [p for p in (place.ctx.settings.data_dir / "tmp").iterdir() if p.name.startswith("import-")]
 
 
-def test_an_empty_folder_of_a_project_that_never_came_into_being_is_removed(app_ctx: Any) -> None:
+def test_defect_an_empty_folder_of_a_project_that_never_came_into_being_is_removed(app_ctx: Any) -> None:
     """The server was killed between the folder and the record. A folder that holds something is never removed, and neither is the one of a project."""
     import os
     import time

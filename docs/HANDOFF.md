@@ -1,9 +1,11 @@
 # Handoff
 
-For the next person or agent picking this up. Last updated 2027-01-01 (RC10D.2B).
+For the next person or agent picking this up. Last updated 2027-01-01 (RC10D.2C).
 
 ## Where things stand
 
+* **RC10D.2C (branch `claude/adoring-cerf-v8uog2`)** is about a storage that is full or fails: messages say truthfully whether something was changed, patches change all files or none, answers and reviews do not stay "under way", and a server on a full disk waits with the reason. It is built on the exact commit `b754d85` of
+  RC10D.2B. Start with [rc10d2c/HANDOFF.md](rc10d2c/HANDOFF.md). It waits for the owner; no pull request was opened, its text is prepared.
 * **RC10D.2B (branch `claude/great-allen-mz9tc5`)** corrects what the reviews of RC9 found about backups, restores, upgrades and the way back, and proves it with drills. It is built on the exact commit `6f8cabb` of RC10D.2A. An independent review of it found three more mistakes; they are corrected, and the owner has permitted a draft pull request. Start with
   [rc10d2b/HANDOFF.md](rc10d2b/HANDOFF.md). It waits for the owner; no pull request was opened, its text is prepared.
 * **RC10D.2A (branch `claude/dazzling-dijkstra-nr200u`)** corrects what the reviews of RC9 found about deletion and about a search that did not follow the files. It is built on RC10D.1 (`claude/rc10d1-document-durability`, `8e006b2`, draft pull
