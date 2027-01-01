@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .. import __version__, outcome
+from ..aio import wait_for
 
 if TYPE_CHECKING:
     from ..config import Settings
@@ -213,7 +214,7 @@ def wait_for_room(settings: Settings, why: str, *, every_s: float = 3.0) -> bool
         since, again = time.monotonic(), False
         while not (told.is_set() or serving.done() or again):
             with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(told.wait(), every_s)
+                await wait_for(told.wait(), every_s)
             again = not told.is_set() and await asyncio.to_thread(_may_try, settings.data_dir, before, since)
         server.should_exit = True
         await serving
