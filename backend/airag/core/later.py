@@ -26,6 +26,9 @@ class Later:
             self._waiting[key] = work, asyncio.get_running_loop().create_task(self._again(key, work))
             return False
 
+    def waiting(self, key: str) -> bool:
+        return key in self._waiting
+
     async def _again(self, key: str, work: Callable[[], object]) -> None:
         delay = 2.0
         while True:

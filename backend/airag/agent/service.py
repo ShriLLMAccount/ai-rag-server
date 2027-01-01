@@ -151,13 +151,17 @@ class AgentService:
         )
         return n
 
-    def _current(self, user_id: str, run_id: str) -> dict[str, Any]:
+    def _current(self, user_id: str, run_id: str, *, ending: bool = False) -> dict[str, Any]:
         """The run as it is, after a decision that broke off half way was finished or undone. Call it with the lock held:
-        what is still marked as being applied then is left over."""
+        what is still marked as being applied then is left over. If the storage does not let it be brought in order, nothing
+        is done with the run, except (``ending``) to end it: its files are PatchService's business in any case."""
         run = self.row(user_id, run_id)
         if loads(run["work_json"], {}).keys() & {"applying", "merging"} and run["state"] in WAITING | STOPPED:
             self._reconcile(run)
             run = self.row(user_id, run_id)
+            if not ending and "applying" in loads(run["work_json"], {}):
+                raise AgentError("the files of the last decision are not in order yet, because the server's storage did not allow it. Nothing else is done with"
+                                 " this run until they are. Free disk space, then try again", 507)
         return run
 
     def _reconcile(self, run: dict[str, Any]) -> None:
@@ -174,6 +178,8 @@ class AgentService:
             if patch["status"] == "applying":
                 self.patches.recover(patch["id"])
                 patch = self.patches.get(where, work["applying"])
+            if patch["status"] == "applying":
+                return  # some files could not be put back: a new decision must not be based on them
         except PatchError:
             patch = {"status": "missing"}
         if patch["status"] == "applied":
@@ -1374,8 +1380,8 @@ class AgentService:
         try:
             self.patches.apply(run["project_id"], patch["id"], user_id)
         except PatchError as exc:
-            whole = "incomplete" not in exc.message  # otherwise the message names the files that could not be restored
-            raise AgentError(exc.message + (". The project was not changed" if whole else ""), exc.status) from exc
+            # If files could not be put back, the message names them.
+            raise AgentError(exc.message + (". The project was not changed" if exc.whole else ""), exc.status) from exc
         self._after_final(run, work)
 
     def _after_final(
@@ -1485,7 +1491,7 @@ class AgentService:
     def cancel(self, user_id: str, run_id: str) -> dict[str, Any]:
         with self._lock:
             for _ in range(5):  # the engine may change the state at the same moment
-                run = self._current(user_id, run_id)
+                run = self._current(user_id, run_id, ending=True)
                 if run["state"] in TERMINAL:
                     break
                 try:

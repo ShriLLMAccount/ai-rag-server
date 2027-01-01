@@ -25,17 +25,32 @@ from .deps import admin_user, get_ctx
 router = APIRouter(tags=["admin"])
 
 
+# Three questions, all without sign-in and each with an answer within a bounded time. None of them writes to the database or waits for whoever does.
+@router.get("/livez")
+async def livez() -> dict:
+    """Does the process answer at all? Says nothing about the storage: restarting the application mends no full disk."""
+    return {"alive": True}
+
+
 @router.get("/healthz")
-def healthz(request: Request, response: Response) -> dict:
-    """Unauthenticated liveness probe: reveals no data beyond ok/version. 503 when the database cannot be read."""
-    ctx = get_ctx(request)
-    try:
-        ok = ctx.db.readable()
-    except Exception:
-        ok = False
+async def healthz(request: Request, response: Response) -> dict:
+    """Can the database be read? 503 if not. Container and service supervision ask here. Reveals nothing beyond ok/version."""
+    ok = await get_ctx(request).health.database() == "ok"
     if not ok:
         response.status_code = 503
     return {"ok": ok, "version": __version__}
+
+
+@router.get("/readyz")
+async def readyz(request: Request, response: Response) -> dict:
+    """Can work be done, that is, can something be stored? 503 with the reason if not. For monitoring: with a full disk the application still answers
+    and shows what there is (``/healthz`` is 200), but changes are refused, and a person has to make room."""
+    health = get_ctx(request).health
+    database, storage = await asyncio.gather(health.database(), health.storage())
+    ready = database == "ok" and storage in ("ok", "low")
+    if not ready:
+        response.status_code = 503
+    return {"ready": ready, "database": database, "storage": storage}
 
 
 @router.get("/api/admin/status")

@@ -11,6 +11,7 @@ import asyncio
 import contextlib
 import getpass
 import json
+import logging
 import os
 import signal
 import sqlite3
@@ -25,6 +26,8 @@ from typing import Any
 from . import __version__
 from .config import CONNECTIONS, ConfigError, load_settings, unknown_variables, validate_settings
 from .db.migrate import MigrationError
+
+log = logging.getLogger("airag.cli")
 
 
 def _read_password(args: argparse.Namespace) -> str:
@@ -43,6 +46,7 @@ def _show(value: Any) -> None:
 @contextlib.contextmanager
 def _ctx(args: argparse.Namespace, *, create: bool = False) -> Iterator[Any]:
     """The application for one command. Only ``serve``, ``upgrade`` and (with ``create``) the first user make or change a database."""
+    from .core.audit import last_attempt
     from .core.context import build_context
     from .ops import datadir, upgrade
 
@@ -64,16 +68,13 @@ def _ctx(args: argparse.Namespace, *, create: bool = False) -> Iterator[Any]:
         try:
             yield ctx
         finally:
+            last_attempt(ctx.db)
             ctx.db.close()
 
 
 def cmd_serve(args: argparse.Namespace) -> int:
-    import uvicorn
-
-    from .api.app import create_app, create_worker_app
-    from .core.context import build_context
     from .core.logging import setup_logging
-    from .ops import datadir, upgrade
+    from .ops import storage
 
     settings = load_settings(config_file=args.config)
     setup_logging(settings.log_level, settings.log_json,
@@ -82,23 +83,60 @@ def cmd_serve(args: argparse.Namespace) -> int:
         print(f"WARNING: {w}", file=sys.stderr)
     for name in unknown_variables():
         print(f"WARNING: unknown setting {name} is ignored", file=sys.stderr)
+    while True:
+        held: list[Any] = []
+        try:
+            return _serve(settings, args, held)
+        except Exception as exc:
+            why = storage.exhausted(settings.data_dir, exc)
+            if not why:
+                raise
+            log.error("the start failed: %s: %s", type(exc).__name__, exc)
+        finally:
+            for lock in reversed(held):
+                lock.release()
+        # Without the locks: whoever makes room with a command of AIRAG needs them.
+        if not storage.wait_for_room(settings, why):
+            return 0
+        log.warning("there is room again: starting")
+
+
+def _serve(settings: Any, args: argparse.Namespace, held: list[Any]) -> int:
+    """``held``: locks that the caller releases when this ends, however it ends."""
+    import uvicorn
+
+    from .api.app import create_app, create_worker_app
+    from .core.context import build_context
+    from .ops import datadir, upgrade
+
     if reason := datadir.not_writable(settings.data_dir):
         raise datadir.DataDirError(reason)
     settings.ensure_dirs()
     # Held until the process ends. First of all: a second server would mark the work of the first one as interrupted.
-    held = [datadir.server(settings.data_dir, wait_s=5.0)]
+    held.append(datadir.server(settings.data_dir, wait_s=5.0))
     datadir.finish_interrupted_restore(settings.data_dir)
     upgrade.bring_up_to_date(settings)
     held.append(datadir.use(settings.data_dir))
     ctx = build_context(settings)
-    _tidy(ctx)
+    try:
+        _tidy(ctx)
+    except BaseException:
+        ctx.db.close()
+        raise
     if ctx.auth.user_count() == 0:
         print("WARNING: no users exist yet. Create one with: airag user create --admin <name>", file=sys.stderr)
     app = create_app(ctx, manage_lifecycle=False)
     worker_app = create_worker_app(ctx)
 
     async def main() -> None:
-        await ctx.startup()
+        try:
+            await ctx.startup()
+        except BaseException:
+            try:
+                await ctx.shutdown()
+            except Exception:
+                log.exception("closing after a start that failed")
+            raise
         common = {"log_config": None, "proxy_headers": bool(settings.trusted_proxies),
                   "forwarded_allow_ips": ",".join(settings.trusted_proxies) or None,
                   "server_header": False, "date_header": False, "timeout_graceful_shutdown": 10}
@@ -122,8 +160,6 @@ def cmd_serve(args: argparse.Namespace) -> int:
             await ctx.shutdown()
 
     asyncio.run(main())
-    for lock in held:
-        lock.release()
     return 0
 
 
@@ -580,7 +616,23 @@ def cmd_backup(args: argparse.Namespace) -> int:
     return 0
 
 
+def _make_room(args: argparse.Namespace) -> None:
+    """On a disk without a free byte the database cannot be opened, and so it cannot be asked what is needed. Remains of killed operations can be told
+    without it. They are removed first, and often that is room enough for everything else."""
+    from .ops import datadir, storage
+
+    data = load_settings(config_file=args.config).data_dir
+    if args.dry_run or not data.is_dir() or storage.state(data) not in ("full", "no_files"):
+        return
+    with datadir.operation(data, "clean-up"):
+        found = [p for p in datadir.leftovers(data) if not p.parent.samefile(data / "workspaces")]
+        datadir.remove_leftovers(data)
+    if gone := [str(p.relative_to(data)) for p in found if not p.exists()]:
+        print(f"the disk is full; removed first: {', '.join(gone)}", file=sys.stderr)
+
+
 def cmd_cleanup(args: argparse.Namespace) -> int:
+    _make_room(args)
     import shutil
 
     from .core import forget

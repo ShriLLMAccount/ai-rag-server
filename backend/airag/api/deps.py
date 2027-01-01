@@ -14,6 +14,14 @@ from .middleware import client_ip
 if TYPE_CHECKING:
     from ..core.context import AppContext
 
+class Told(HTTPException):
+    """``more``: stands beside ``detail`` in the answer, for programs. ``detail`` stays the sentence that it was."""
+
+    def __init__(self, status_code: int, detail: str, more: dict[str, Any]) -> None:
+        super().__init__(status_code=status_code, detail=detail)
+        self.more = more
+
+
 UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
 

@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import re
 import shlex
+import sqlite3
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -13,7 +15,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Reques
 from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from .. import privacy, sample
+from .. import outcome, privacy, sample
 from ..auth.service import User
 from ..core import forget, start
 from ..core.audit import audit
@@ -115,31 +117,41 @@ def list_projects(request: Request, user: User = Depends(current_user)) -> list[
 
 @router.post("/projects")
 def create_project(body: ProjectBody, request: Request, user: User = Depends(current_user)) -> dict:
-    ctx = get_ctx(request)
-    pid = new_id("p_")
-    t = now()
-    ctx.db.execute(
-        "INSERT INTO projects(id, owner_id, name, description, classification, settings_json, created_at, updated_at)"
-        " VALUES (?,?,?,?,?,?,?,?)",
-        (pid, user.id, body.name.strip(), body.description, _check_classification(body.classification),
-         dumps(_clean_project_settings(body.settings)), t, t),
-    )
-    if ctx.workspace is not None:
-        ctx.workspace.ensure(pid)
-    audit(ctx.db, user.id, "project_created", "project", pid)
-    return get_project(pid, request, user)
+    return get_project(_new_project(get_ctx(request), user, body, _clean_project_settings(body.settings)), request, user)
+
+
+def _new_project(ctx: Any, user: User, body: ProjectBody, settings: dict[str, Any], files: dict[str, str] | None = None) -> str:
+    """The record, the folder, its first files and the entry in the audit log: all of it, or nothing. A project that is there although its creation
+    was reported as failed would be made a second time."""
+    pid, t, before = new_id("p_"), now(), outcome.files_so_far()
+    try:
+        with ctx.db.tx() as c:
+            c.execute(
+                "INSERT INTO projects(id, owner_id, name, description, classification, settings_json, created_at, updated_at)"
+                " VALUES (?,?,?,?,?,?,?,?)",
+                (pid, user.id, body.name.strip(), body.description, _check_classification(body.classification), dumps(settings), t, t),
+            )
+            audit(ctx.db, user.id, "project_created", "project", pid)
+            if ctx.workspace is not None:
+                ctx.workspace.ensure(pid)
+                for path, text in (files or {}).items():
+                    ctx.workspace.write(pid, path, text)
+    except BaseException:
+        # If the record may be stored all the same, its folder stays. A start finds it, and never deletes a folder that it does not know.
+        noted = outcome.current()
+        if ctx.workspace is not None and not (noted is not None and noted.unknown) and remove_tree(ctx.settings.workspaces_dir / pid):
+            outcome.undone(before)
+        raise
+    return pid
 
 
 @router.post("/projects/sample")
 def create_sample_project(request: Request, user: User = Depends(current_user)) -> dict:
     """A small invented project for trying things out, and questions about it whose answers are known."""
     ctx = get_ctx(request)
-    p = create_project(ProjectBody(name=sample.NAME, classification="public"), request, user)
-    for path, text in sample.files().items():
-        ctx.workspace.write(p["id"], path, text)
-    p["settings"] = {**p["settings"], "sample": True}  # so that its questions can be shown again
-    ctx.db.execute("UPDATE projects SET settings_json = ? WHERE id = ?", (dumps(p["settings"]), p["id"]))
-    return {**p, **sample_project(user)}
+    body = ProjectBody(name=sample.NAME, classification="public")
+    pid = _new_project(ctx, user, body, {**_clean_project_settings(body.settings), "sample": True}, sample.files())  # "sample": its questions can be shown again
+    return {**get_project(pid, request, user), **sample_project(user)}
 
 
 @router.get("/start")
@@ -187,7 +199,7 @@ def update_project(project_id: str, body: ProjectPatch, request: Request, user: 
                 # Documents inherit the project classification; force re-evaluation on next index.
                 ctx.db.execute("UPDATE documents SET classification = ? WHERE project_id = ? AND source = 'workspace'",
                                (fields["classification"], project_id))
-        audit(ctx.db, user.id, "project_updated", "project", project_id, fields=sorted(fields))
+            audit(ctx.db, user.id, "project_updated", "project", project_id, fields=sorted(fields))
     return get_project(project_id, request, user)
 
 
@@ -312,6 +324,8 @@ def get_conversation(conversation_id: str, request: Request, user: User = Depend
         conv = ctx.chat.get_conversation(user.id, conversation_id)
     except ChatError as exc:
         raise HTTPException(status_code=exc.status, detail=exc.message) from exc
+    with contextlib.suppress(sqlite3.Error):  # with a full disk the conversation can still be read
+        ctx.chat.settle(conversation_id)
     conv["searching"] = ctx.generations.asked(user.id, conversation_id)  # before the messages: what is no longer in here has been stored by then, or refused
     conv["messages"] = ctx.chat.history(conversation_id)
     versions = ctx.chat.conversations.version_counts(conversation_id)
@@ -333,34 +347,35 @@ def update_conversation(conversation_id: str, body: ConversationPatch, request: 
         conv = ctx.chat.get_conversation(user.id, conversation_id)
     except ChatError as exc:
         raise HTTPException(status_code=exc.status, detail=exc.message) from exc
-    fields: dict[str, Any] = {}
-    if body.pinned is not None:
-        ctx.db.execute("UPDATE conversations SET pinned_at = ? WHERE id = ?", (now() if body.pinned else None, conversation_id))  # no use of it: same place in the list
-    if "project_id" in body.model_fields_set and (body.project_id or None) != conv["project_id"]:
-        project = owned_project(ctx, user.id, body.project_id) if body.project_id else None
-        try:
-            conv |= ctx.chat.conversations.move(conv, project)
-        except ConversationError as exc:
-            raise _refused(exc) from exc
-        audit(ctx.db, user.id, "conversation_moved", "conversation", conversation_id, project=conv["project_id"])
-    if body.title is not None:
-        fields["title"] = body.title.strip() or "Untitled"
-    if body.classification is not None:
-        fields["classification"] = _check_classification(body.classification)
-    if body.system_prompt is not None:
-        fields["system_prompt"] = body.system_prompt
-    if "provider_id" in body.model_fields_set:
-        if body.provider_id and ctx.providers.get_config(body.provider_id) is None:
-            raise HTTPException(status_code=400, detail="unknown provider")
-        fields["provider_id"] = body.provider_id or None
-    if "model" in body.model_fields_set:
-        fields["model"] = body.model or None
-    if body.settings is not None:
-        fields["settings_json"] = dumps({**conv["settings"], **_clean_conv_settings(body.settings, conv["mode"])})
-    if fields:
-        sets = ", ".join(f"{k} = ?" for k in fields)
-        ctx.db.execute(f"UPDATE conversations SET {sets}, updated_at = ? WHERE id = ?",  # noqa: S608 - fixed keys
-                       (*fields.values(), now(), conversation_id))
+    with ctx.db.tx():  # everything that was asked for, or nothing of it
+        fields: dict[str, Any] = {}
+        if body.pinned is not None:
+            ctx.db.execute("UPDATE conversations SET pinned_at = ? WHERE id = ?", (now() if body.pinned else None, conversation_id))  # no use of it: same place in the list
+        if "project_id" in body.model_fields_set and (body.project_id or None) != conv["project_id"]:
+            project = owned_project(ctx, user.id, body.project_id) if body.project_id else None
+            try:
+                conv |= ctx.chat.conversations.move(conv, project)
+            except ConversationError as exc:
+                raise _refused(exc) from exc
+            audit(ctx.db, user.id, "conversation_moved", "conversation", conversation_id, project=conv["project_id"])
+        if body.title is not None:
+            fields["title"] = body.title.strip() or "Untitled"
+        if body.classification is not None:
+            fields["classification"] = _check_classification(body.classification)
+        if body.system_prompt is not None:
+            fields["system_prompt"] = body.system_prompt
+        if "provider_id" in body.model_fields_set:
+            if body.provider_id and ctx.providers.get_config(body.provider_id) is None:
+                raise HTTPException(status_code=400, detail="unknown provider")
+            fields["provider_id"] = body.provider_id or None
+        if "model" in body.model_fields_set:
+            fields["model"] = body.model or None
+        if body.settings is not None:
+            fields["settings_json"] = dumps({**conv["settings"], **_clean_conv_settings(body.settings, conv["mode"])})
+        if fields:
+            sets = ", ".join(f"{k} = ?" for k in fields)
+            ctx.db.execute(f"UPDATE conversations SET {sets}, updated_at = ? WHERE id = ?",  # noqa: S608 - fixed keys
+                           (*fields.values(), now(), conversation_id))
     out = _conv_out(ctx.db.one("SELECT * FROM conversations WHERE id = ?", (conversation_id,)))
     return {**out, "grounding": ctx.chat.mode_of(out), "target": ctx.chat.target(out)}
 
@@ -505,6 +520,9 @@ async def _respond(ctx: Any, res: dict[str, Any], stream: bool) -> Any:
         if gen and gen.task:
             await asyncio.shield(gen.task)
         r = ctx.db.one("SELECT content, status, error, grounding_json FROM messages WHERE id = ?", (res["message_id"],))
+        if gen and gen.done and r["status"] == "streaming":  # the disk does not take the answer yet; it is here, and it was paid for
+            outcome.missing("answer")
+            return {**res, "content": gen.text, "status": gen.final["status"], "error": gen.final["error"], "grounding_report": gen.final["grounding"], "stored": False}
         return {**res, "content": r["content"], "status": r["status"], "error": r["error"],
                 "grounding_report": loads(r["grounding_json"], None)}
     return StreamingResponse(_stream_generation(ctx, res["message_id"]), media_type="text/event-stream",
@@ -597,7 +615,8 @@ def cancel_message(message_id: str, request: Request, user: User = Depends(curre
     ctx = get_ctx(request)
     r = _owned_message(ctx, user.id, message_id)
     cancelled = ctx.generations.cancel(message_id)
-    if not cancelled and r["status"] == "streaming":
+    gen = ctx.generations.get(message_id)
+    if not cancelled and r["status"] == "streaming" and not (gen and gen.done):  # (a finished one waits for room on the disk)
         # Orphaned (e.g. after a crash before startup recovery): mark it explicitly.
         ctx.db.execute("UPDATE messages SET status='cancelled', updated_at=? WHERE id=?", (now(), message_id))
     return {"ok": True, "cancelled": cancelled}

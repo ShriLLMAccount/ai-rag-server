@@ -6,10 +6,17 @@ proposed new content. Applying a patch:
 
 1. Re-verifies every base hash. If anything changed since generation, the
    patch is marked ``stale`` and nothing is written.
-2. Backs up all affected originals under ``<data>/patch-backups/<patch_id>``.
-3. Writes each file atomically; on any failure, already-written files are
-   restored from the backup (best-effort atomic multi-file apply).
-4. Records an audit entry.
+2. Prepares everything beside the workspace, in ``<data>/patch-backups/<patch_id>``: the new contents, a second name for every original and a
+   list of both. This is the part that needs room on the disk, and until it is done no file of the workspace has changed.
+3. Moves the new files to their places. If one cannot be moved, or the end cannot be recorded, the originals are moved back. Neither needs
+   room for contents, so a disk that is full by then does not stand in the way.
+4. Records the end together with its audit entry.
+
+After a crash in between, the originals are moved back at the next start (``recover``), which can be interrupted and repeated. A file that
+somebody has changed in the meantime is never replaced; it is named, and its original is kept.
+
+Where the data and the workspaces are on different file systems, files cannot be moved from one to the other. They are copied then, and the way
+back needs room. What cannot be put back is named, its original is kept, and it is tried again when there is room.
 
 Model-generated content is never applied without an explicit approval call.
 """
@@ -18,31 +25,68 @@ from __future__ import annotations
 
 import contextlib
 import difflib
+import errno
 import json
+import logging
+import os
 import re
 import shutil
+import sqlite3
 import stat
 import threading
 from collections.abc import Container, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
+from .. import outcome
 from ..core.audit import audit
 from ..db import Database, dumps, loads, new_id, now
 from . import safefs
 from .safefs import PathError
 from .service import MAX_EDIT_BYTES, WorkspaceError, WorkspaceService, sha256
 
+log = logging.getLogger("airag.patches")
+
 MAX_PATCH_FILES = 200
+ROOM_TO_RECORD = 1 << 20  # beside the files themselves: for the record of the end in the database
 MOST = 5000  # entries of a folder that is deleted so that it can be brought back
 
 
 class PatchError(Exception):
-    def __init__(self, message: str, status: int = 400) -> None:
+    """``more``: for the answer to the request, beside the message. ``whole``: no file of the workspace is left changed."""
+
+    def __init__(self, message: str, status: int = 400, *, whole: bool = True, **more: Any) -> None:
         super().__init__(message)
         self.message = message
         self.status = status
+        self.whole = whole
+        self.more = more
+
+
+class _Drifted(Exception):
+    """A file was changed by somebody else while the patch was being applied."""
+
+
+@dataclass
+class _Back:
+    """What became of the way back. ``left``: still as the patch wrote it. ``edited``: changed by somebody since, and not touched."""
+
+    restored: list[str] = field(default_factory=list)
+    edited: list[str] = field(default_factory=list)
+    lost: list[str] = field(default_factory=list)  # its original is not there, or not complete
+    left: list[str] = field(default_factory=list)
+    why: str = ""
+
+    def in_words(self) -> str:
+        parts = []
+        if self.left:
+            parts.append(f"{', '.join(self.left)[:300]} could not be restored{f' ({self.why})' if self.why else ''}; the originals are kept and this is tried again")
+        if self.edited:
+            parts.append(f"{', '.join(self.edited)[:300]} changed in the meantime and were not touched; the originals are kept (could not roll back automatically)")
+        if self.lost:
+            parts.append(f"{', '.join(self.lost)[:300]}: there is no complete original to put back (could not roll back automatically)")
+        return "; ".join(parts)
 
 
 def _lines(text: str) -> list[str]:
@@ -579,6 +623,7 @@ class PatchService:
         self.ws = ws
         self.backups_dir = backups_dir
         self._at_work: set[str] = set()  # patches that are being applied by this process
+        self._as_before: set[str] = set()  # taken back because the disk was full, and not even that could be recorded
         self._at_work_lock = threading.Lock()
 
     # -- creation ----------------------------------------------------------------------------
@@ -741,7 +786,12 @@ class PatchService:
                 " VALUES (?,?,?,'','proposed',?,?,'user',?,?)",
                 (pid, project_id, f"Deleted {rel}"[:200], dumps([{"path": p, "op": "delete", "base_sha256": sha256(d), "new_content": None} for p, d in files]),
                  "".join(shown(p, d) for p, d in files), user_id, now()))
-            self.apply(project_id, pid, user_id)
+            try:
+                self.apply(project_id, pid, user_id)
+            except PatchError:
+                with contextlib.suppress(sqlite3.Error):  # a wish to delete is no proposal that somebody should find there later
+                    self.db.execute("DELETE FROM patches WHERE id=? AND status='proposed'", (pid,))
+                raise
         with self.ws.lock(project_id):
             if safefs.exists(root, rel):  # the folder itself
                 if left := [p for p, typ, _ in safefs.walk(root, rel, max_entries=MOST + 1) if typ != "dir"]:
@@ -806,6 +856,7 @@ class PatchService:
         try:
             if self.db.scalar("SELECT status FROM patches WHERE id=? AND project_id=?", (patch_id, project_id)) == "applying":
                 self.recover(patch_id)  # nobody is at work on it: the end of an earlier attempt could not be written down
+                self._refuse_unfinished(project_id, patch_id)
             with self.ws.lock(project_id):
                 try:
                     return self._apply(project_id, patch_id, user_id)
@@ -814,6 +865,29 @@ class PatchService:
         finally:
             with self._at_work_lock:
                 self._at_work.discard(patch_id)
+
+    def _refuse_unfinished(self, project_id: str, patch_id: str) -> None:
+        r = self.db.one("SELECT status, error FROM patches WHERE id=? AND project_id=?", (patch_id, project_id))
+        if r is not None and r["status"] == "applying":
+            raise PatchError("an earlier attempt to apply this patch is not in order yet" + (f": {r['error']}" if r["error"] else
+                             ". All its files were looked at, but the result cannot be recorded at present") + ". Free disk space, then try again", 507, whole=False,
+                             outcome=outcome.PARTIAL)
+
+    def finish(self, project_id: str, patch_id: str) -> dict[str, Any]:
+        """Put the files of an interrupted patch back now, and not only at the next start or the next look of the server."""
+        if self.get(project_id, patch_id)["status"] != "applying":
+            raise PatchError("this patch is not waiting to be brought in order", 409)
+        with self._at_work_lock:
+            if patch_id in self._at_work:
+                raise PatchError("this patch is being applied at the moment", 409)
+            self._at_work.add(patch_id)
+        try:
+            self.recover(patch_id)
+            self._refuse_unfinished(project_id, patch_id)
+        finally:
+            with self._at_work_lock:
+                self._at_work.discard(patch_id)
+        return self.get(project_id, patch_id)
 
     def _changed(self, patch_id: str) -> None:
         if (r := self.db.one("SELECT project_id, files_json FROM patches WHERE id=?", (patch_id,))) is not None:
@@ -832,67 +906,186 @@ class PatchService:
         files = loads(r["files_json"], [])
         stale = [f["path"] for f in files if self.ws.current_hash(project_id, f["path"]) != f["base_sha256"]]
         if stale:
-            self.db.execute("UPDATE patches SET status='stale', error=? WHERE id=?",
-                            (f"files changed since the patch was generated: {', '.join(stale)[:500]}", patch_id))
-            audit(self.db, user_id, "patch_stale", "patch", patch_id, files=stale)
+            self._note(patch_id, user_id, "stale", f"files changed since the patch was generated: {', '.join(stale)[:500]}", "patch_stale", files=stale)
             raise PatchError("patch is stale: files changed since it was generated", 409)
         root = self.ws.ensure(project_id)
         bdir = self.backups_dir / patch_id
+        before = outcome.files_so_far()
         try:
-            if bdir.exists():
-                shutil.rmtree(bdir)
-            bdir.mkdir(parents=True)
-            manifest = []
-            drifted: list[str] = []
-            for i, f in enumerate(files):
-                if f["op"] != "create":
-                    data = self.ws.read_bytes(project_id, f["path"], MAX_EDIT_BYTES * 4)
-                    if sha256(data) != f["base_sha256"]:
-                        drifted.append(f["path"])  # edited after the staleness check: never overwrite it
-                    (bdir / f"{i}.orig").write_bytes(data)
-                manifest.append({"i": i, "path": f["path"], "op": f["op"],
-                                 "mode": safefs.mode_of(root, f["path"]) if f["op"] != "create" else None})
-            (bdir / "manifest.json").write_text(json.dumps(manifest))
-            if drifted:
-                shutil.rmtree(bdir, ignore_errors=True)
-                self.db.execute("UPDATE patches SET status='stale', error=? WHERE id=?",
-                                (f"files changed while the patch was being applied: {', '.join(drifted)[:500]}",
-                                 patch_id))
-                audit(self.db, user_id, "patch_stale", "patch", patch_id, files=drifted)
-                raise PatchError("patch is stale: files changed while it was being applied; nothing was written", 409)
-        except PatchError:
-            raise
+            self._prepare(root, bdir, files)
         except Exception as exc:
             shutil.rmtree(bdir, ignore_errors=True)
-            self.db.execute("UPDATE patches SET status='failed', error=? WHERE id=?",
-                            (f"could not back up files before applying: {type(exc).__name__}", patch_id))
-            raise PatchError("could not back up files; nothing was changed", 500) from exc
-        done: list[dict[str, Any]] = []
+            if isinstance(exc, _Drifted):
+                self._stale(patch_id, user_id, str(exc), exc)
+            self._give_up(patch_id, user_id, exc, f"could not back up files before applying: {type(exc).__name__}", "could not back up files; nothing was changed")
         try:
             for i, f in enumerate(files):
-                if f["op"] == "delete":
-                    safefs.delete(root, f["path"])
-                else:
-                    # A file that appeared after the base check must not be silently replaced when creating.
-                    safefs.write_file(root, f["path"], f["new_content"].encode("utf-8"),
-                                      mode=f.get("mode"), overwrite=f["op"] != "create")
-                done.append({"i": i, **f})
+                self._place(root, bdir, i, f)
+            safefs.sync_dirs(root, [f["path"] for f in files])
             with self.db.tx():  # if this cannot be written, the files go back too: both or nothing
-                self.db.execute("UPDATE patches SET status='applied', applied_at=?, backup_ref=? WHERE id=?",
+                self.db.execute("UPDATE patches SET status='applied', applied_at=?, backup_ref=?, error=NULL WHERE id=?",
                                 (now(), patch_id, patch_id))
                 audit(self.db, user_id, "patch_applied", "patch", patch_id, project_id=project_id,
                       files=[f["path"] for f in files])
         except Exception as exc:
-            unrestored = self._rollback(root, bdir, done)
-            if unrestored:
-                msg = (f"apply failed ({type(exc).__name__}: {str(exc)[:200]}) and the rollback is incomplete:"
-                       f" {', '.join(unrestored)[:300]} could not be restored (originals kept in the patch backup)")
-            else:
-                msg = f"apply failed and was rolled back: {type(exc).__name__}: {str(exc)[:300]}"
-            self.db.execute("UPDATE patches SET status='failed', error=? WHERE id=?", (msg, patch_id))
-            audit(self.db, user_id, "patch_failed", "patch", patch_id, error=type(exc).__name__)
-            raise PatchError(msg if unrestored else "failed to apply patch; changes were rolled back", 500) from exc
+            back = self._put_back(root, bdir, files, project_id)
+            if not (back.left or back.edited or back.lost):
+                outcome.undone(before)
+                shutil.rmtree(bdir, ignore_errors=True)
+                if isinstance(exc, _Drifted):
+                    self._stale(patch_id, user_id, str(exc), exc)
+                self._give_up(patch_id, user_id, exc, f"apply failed and was rolled back: {type(exc).__name__}: {str(exc)[:300]}",
+                              "failed to apply patch; changes were rolled back")
+            msg = f"apply failed ({type(exc).__name__}: {str(exc)[:200]}) and the rollback is incomplete: {back.in_words()}"
+            if not back.left:  # nothing that a further attempt could do: a person decides about the rest
+                self._note(patch_id, user_id, "failed", msg, "patch_failed", error=type(exc).__name__)
+            else:  # it stays "applying", which is what ``recover`` looks for
+                self._note(patch_id, user_id, "applying", msg, "patch_failed", error=type(exc).__name__)
+            changed = {*back.left, *back.edited, *back.lost}
+            raise PatchError(msg, 507 if outcome.storage_trouble(exc) == outcome.FULL else 500, whole=False, outcome=outcome.PARTIAL,
+                             files={"as_before": [f["path"] for f in files if f["path"] not in changed], "still_changed": back.left,
+                                    "edited_since": back.edited, "without_original": back.lost}) from exc
         return self.get(project_id, patch_id)
+
+    def _note(self, patch_id: str, user_id: str, status: str, said: str, action: str, **details: Any) -> bool:
+        """The end of an attempt and its audit entry. False: the database does not take it. The patch stays "applying" then, and ``recover``
+        brings it in order; what has happened to the files is what the caller says, not what could be recorded."""
+        try:
+            with self.db.tx():
+                self.db.execute("UPDATE patches SET status=?, error=? WHERE id=?", (status, said, patch_id))
+                audit(self.db, user_id, action, "patch", patch_id, **details)
+            return True
+        except sqlite3.Error as exc:
+            log.error("the end of patch %s (%s) could not be recorded: %s", patch_id, status, exc)
+            return False
+
+    def _stale(self, patch_id: str, user_id: str, paths: str, exc: Exception) -> NoReturn:
+        self._note(patch_id, user_id, "stale", f"files changed while the patch was being applied: {paths[:500]}", "patch_stale", files=paths[:500])
+        raise PatchError("patch is stale: files changed while it was being applied; nothing was written", 409) from exc
+
+    def _give_up(self, patch_id: str, user_id: str, exc: Exception, error: str, message: str) -> NoReturn:
+        """All files are as they were. If only the room on the disk was missing, the patch can be applied when there is some: it stays a proposal,
+        and nobody has to ask a model for it again."""
+        if outcome.storage_trouble(exc) != outcome.FULL:
+            self._note(patch_id, user_id, "failed", error, "patch_failed", error=type(exc).__name__)
+            raise PatchError(message, 500, outcome=outcome.REJECTED) from exc
+        error = "not applied: the server's storage is full. All files are as they were before"
+        if not self._note(patch_id, user_id, "proposed", error, "patch_postponed", error=type(exc).__name__):
+            self._as_before.add(patch_id)
+        raise PatchError(error + ". Free disk space, then apply it again", 507, outcome=outcome.REJECTED) from exc
+
+    def _prepare(self, root: str, bdir: Path, files: list[dict[str, Any]]) -> None:
+        """Everything that needs room, before the first file of the workspace is touched."""
+        if bdir.exists():
+            shutil.rmtree(bdir)
+        bdir.mkdir(parents=True)
+        room, count = safefs.room(bdir)
+        need = ROOM_TO_RECORD + sum(len(f["new_content"].encode("utf-8")) // 4096 * 4096 + 8192 for f in files if f["new_content"] is not None)
+        if room < need or count < 2 * len(files) + 2:
+            raise OSError(errno.ENOSPC, f"not enough room to prepare the patch ({need} bytes needed, {room} free)")
+        listed, drifted = [], []
+        for i, f in enumerate(files):
+            entry: dict[str, Any] = {"i": i, "path": f["path"], "op": f["op"], "mode": None, "new_dirs": []}
+            mode = f.get("mode")
+            if f["op"] != "create":
+                orig = bdir / f"{i}.orig"
+                try:
+                    entry["same_file"] = safefs.keep(root, f["path"], orig, MAX_EDIT_BYTES * 4)
+                except FileNotFoundError:
+                    drifted.append(f["path"])
+                    continue
+                if sha256(orig.read_bytes()) != f["base_sha256"]:
+                    drifted.append(f["path"])  # edited after the staleness check: never overwrite it
+                entry["mode"] = 0o755 if orig.stat().st_mode & stat.S_IXUSR else 0o644
+                mode = entry["mode"] if mode is None else mode
+            else:
+                entry["new_dirs"] = safefs.missing_dirs(root, f["path"])
+            if f["new_content"] is not None and f["op"] != "delete":
+                safefs.save_beside(bdir / f"{i}.new", f["new_content"].encode("utf-8"), (0o644 if mode is None else mode) & 0o777)
+            listed.append(entry)
+        if drifted:
+            raise _Drifted(", ".join(drifted))
+        safefs.save_beside(bdir / "manifest.json", json.dumps(listed).encode())
+        safefs.sync_dir(bdir)
+        safefs.sync_dir(bdir.parent)
+
+    def _place(self, root: str, bdir: Path, i: int, f: dict[str, Any]) -> None:
+        path = f["path"]
+        if f["op"] != "create":  # still the file that was compared, and not one that an editor has put there since
+            try:
+                same = sha256(safefs.read_file(root, path, MAX_EDIT_BYTES * 4)) == f["base_sha256"]
+            except FileNotFoundError:
+                same = False
+            if not same:
+                raise _Drifted(path)
+        if f["op"] == "delete":
+            safefs.delete(root, path)
+        else:
+            try:
+                safefs.put(root, path, bdir / f"{i}.new", overwrite=f["op"] != "create")
+            except FileExistsError as exc:  # appeared since the comparison: it must not be silently replaced
+                raise _Drifted(path) from exc
+
+    def _put_back(self, root: str, bdir: Path, files: list[dict[str, Any]], project_id: str) -> _Back:
+        """Every file as it was before the patch, from wherever an attempt has ended. Can be repeated; does nothing twice. Only a file that holds exactly
+        what the patch has written (or that it has deleted, and nobody has made again) is touched."""
+        back, listed = _Back(), self._listed(bdir)
+        for i, f in reversed(list(enumerate(files))):
+            path, orig, entry = f["path"], bdir / f"{i}.orig", listed.get(i, {})
+            try:
+                cur = self.ws.current_hash(project_id, path)
+                if cur == f["base_sha256"]:
+                    continue  # never written, or back already
+                if cur != (None if f["op"] == "delete" else sha256(f["new_content"].encode("utf-8"))):
+                    if not (bdir / f"{i}.new").exists() and not self._same_file(root, path, orig):
+                        back.edited.append(path)
+                    # Otherwise the patch had not come to this file yet: what stands there is what somebody has written, and nothing to put back.
+                elif f["op"] == "create":
+                    safefs.delete(root, path)
+                    safefs.remove_empty(root, entry.get("new_dirs", []))
+                    back.restored.append(path)
+                elif self._original_ok(orig, f, entry):
+                    self._restore(root, orig, path, entry)
+                    back.restored.append(path)
+                else:
+                    back.lost.append(path)
+            except (OSError, PathError, WorkspaceError) as exc:
+                log.error("%s could not be put back: %s", path, exc)
+                back.left.append(path)
+                back.why = str(getattr(exc, "strerror", None) or exc)[:100]
+        with contextlib.suppress(OSError):
+            safefs.sync_dirs(root, back.restored)
+        return back
+
+    @staticmethod
+    def _same_file(root: str, path: str, orig: Path) -> bool:
+        try:
+            here, there = safefs.lstat(root, path), orig.stat()
+            return (here.st_ino, here.st_dev) == (there.st_ino, there.st_dev)
+        except OSError:
+            return False
+
+    @staticmethod
+    def _listed(bdir: Path) -> dict[int, dict[str, Any]]:
+        try:
+            return {int(e["i"]): e for e in json.loads((bdir / "manifest.json").read_text())}
+        except (OSError, ValueError, LookupError, TypeError, AttributeError):
+            return {}  # interrupted before it was written: then no file of the workspace was touched either
+
+    @staticmethod
+    def _original_ok(orig: Path, f: dict[str, Any], entry: dict[str, Any]) -> bool:
+        """A copy can be incomplete, and is then no original. A second name for the same file cannot."""
+        try:
+            return bool(entry.get("same_file")) and orig.is_file() or sha256(orig.read_bytes()) == f["base_sha256"]
+        except FileNotFoundError:
+            return False
+
+    @staticmethod
+    def _restore(root: str, orig: Path, path: str, entry: dict[str, Any]) -> None:
+        """With its content and its executable bit. The same file has both, and its time."""
+        if not entry.get("same_file"):
+            os.chmod(orig, entry.get("mode") or safefs.mode_of_or(root, path))
+        safefs.put(root, path, orig)
 
     def recover_on_startup(self) -> int:
         """Roll back patches left in 'applying' by a crash, using the pre-apply backups.
@@ -903,64 +1096,55 @@ class PatchService:
         return self.recover()
 
     def recover(self, patch_id: str = "") -> int:
-        """``patch_id``: only this one. The caller knows that nobody is applying it at the moment."""
-        rows = self.db.query("SELECT * FROM patches WHERE status='applying' AND ? IN ('', id)", (patch_id,))
-        for r in rows:
+        """Patches whose application has not come to an end. ``patch_id``: only this one; the caller knows that nobody is applying it at the
+        moment. Says how many are in order now. Files are put back also if the database cannot be written; the rest is done the next time."""
+        done = 0
+        for r in self.db.query("SELECT id, project_id FROM patches WHERE status='applying' AND ? IN ('', id)", (patch_id,)):
             pid, project_id = r["id"], r["project_id"]
-            files = loads(r["files_json"], [])
-            bdir = self.backups_dir / pid
-            conflicts: list[str] = []
-            try:
-                root = self.ws.ensure(project_id)
-                for i, f in enumerate(files):
-                    cur = self.ws.current_hash(project_id, f["path"])
-                    if cur == f["base_sha256"]:
-                        continue  # never written
-                    written = None if f["op"] == "delete" else sha256(f["new_content"].encode("utf-8"))
-                    if cur != written:
-                        conflicts.append(f["path"])
+            if not patch_id:
+                with self._at_work_lock:
+                    if pid in self._at_work:
                         continue
-                    if f["op"] == "create":
-                        safefs.delete(root, f["path"])
-                    else:
-                        backup = bdir / f"{i}.orig"
-                        if not backup.exists():
-                            conflicts.append(f["path"])
-                            continue
-                        self._restore(root, bdir, i, f["path"])
-            except (OSError, PathError, WorkspaceError) as exc:
-                conflicts.append(f"<error: {type(exc).__name__}>")
-            msg = "interrupted while applying (server restart); changes were rolled back"
-            if conflicts:
-                msg += f"; could not roll back automatically: {', '.join(conflicts)[:400]} (backups kept)"
-            else:
-                shutil.rmtree(bdir, ignore_errors=True)
-            self.db.execute("UPDATE patches SET status='failed', error=? WHERE id=?", (msg, pid))
-            audit(self.db, "system", "patch_recovered", "patch", pid, project_id=project_id, conflicts=conflicts)
-            self._changed(pid)
-        return len(rows)
-
-    @staticmethod
-    def _restore(root: str, bdir: Path, i: int, path: str) -> None:
-        """Write a backed-up file with its content and its executable bit."""
-        try:
-            mode = json.loads((bdir / "manifest.json").read_text())[i].get("mode")
-        except (OSError, ValueError, LookupError, AttributeError):
-            mode = None
-        safefs.write_file(root, path, (bdir / f"{i}.orig").read_bytes(), mode=mode)
-
-    def _rollback(self, root: str, bdir: Path, done: list[dict[str, Any]]) -> list[str]:
-        """Undo already-written files; return the paths that could not be restored."""
-        failed: list[str] = []
-        for f in reversed(done):
+                    self._at_work.add(pid)
             try:
-                if f["op"] == "create":
-                    safefs.delete(root, f["path"])
-                else:
-                    self._restore(root, bdir, f["i"], f["path"])
-            except (OSError, PathError):
-                failed.append(f["path"])
-        return failed
+                with self.ws.lock(project_id):
+                    row = self.db.one("SELECT * FROM patches WHERE id=? AND status='applying'", (pid,))  # it may have come to its end since the look
+                    done += row is not None and self._recover(row)
+            finally:
+                if not patch_id:
+                    with self._at_work_lock:
+                        self._at_work.discard(pid)
+        return done
+
+    def _recover(self, r: sqlite3.Row) -> bool:
+        pid, project_id, files, bdir = r["id"], r["project_id"], loads(r["files_json"], []), self.backups_dir / r["id"]
+        try:
+            back = self._put_back(self.ws.ensure(project_id), bdir, files, project_id)
+        except (OSError, WorkspaceError) as exc:
+            back = _Back(left=[f["path"] for f in files], why=str(exc)[:100])
+        whole = not (back.left or back.edited or back.lost)
+        status, msg = "failed", "interrupted while applying (server restart); changes were rolled back"
+        if not whole:
+            msg += f", but not all of them: {back.in_words()}"
+        if back.left:
+            status = "applying"
+        elif whole and pid in self._as_before:
+            status, msg = "proposed", "not applied: the server's storage was full. All files are as they were before"
+        self._changed(pid)
+        if status == "applying" and r["error"] == msg:
+            return False  # nothing new to write down
+        if not self._note(pid, "system", status, msg, "patch_recovered", project_id=project_id, conflicts=[*back.left, *back.edited, *back.lost]):
+            return False
+        self._as_before.discard(pid)
+        if whole:
+            shutil.rmtree(bdir, ignore_errors=True)
+        return status != "applying"
+
+    def unfinished(self) -> int:
+        """Patches that are neither applied nor taken back, and that nobody is at work on."""
+        with self._at_work_lock:
+            busy = set(self._at_work)
+        return sum(r["id"] not in busy for r in self.db.query("SELECT id FROM patches WHERE status='applying'"))
 
     def revert(self, project_id: str, patch_id: str, user_id: str) -> dict[str, Any]:
         with self.ws.lock(project_id):
@@ -989,14 +1173,34 @@ class PatchService:
                 raise PatchError(f"{f['path']} changed after the patch was applied; revert manually", 409)
         root = self.ws.ensure(project_id)
         bdir = self.backups_dir / patch_id
-        for i, f in enumerate(files):
-            if f["path"] in back:
-                continue
-            if f["op"] == "create":
-                safefs.delete(root, f["path"])
-            else:
-                self._restore(root, bdir, i, f["path"])
-        self.db.execute("UPDATE patches SET status='reverted' WHERE id=?", (patch_id,))
-        audit(self.db, user_id, "patch_reverted", "patch", patch_id, project_id=project_id)
+        listed = self._listed(bdir)
+        todo = [(i, f) for i, f in enumerate(files) if f["path"] not in back]
+        if lost := [f["path"] for i, f in todo if f["op"] != "create" and not self._original_ok(bdir / f"{i}.orig", f, listed.get(i, {}))]:
+            raise PatchError(f"there is no complete original of {', '.join(lost)[:300]} any more, so this cannot be undone; nothing was changed", 409)
+        undone: list[str] = []
+        try:
+            for i, f in todo:
+                if f["op"] == "create":
+                    safefs.delete(root, f["path"])
+                else:
+                    self._restore(root, bdir / f"{i}.orig", f["path"], listed.get(i, {}))
+                    safefs.touch(root, f["path"])  # its old time would tell a build that nothing has changed since the patch
+                undone.append(f["path"])
+            safefs.sync_dirs(root, undone)
+        except (OSError, PathError) as exc:
+            rest = [f["path"] for _, f in todo if f["path"] not in undone]
+            full = outcome.storage_trouble(exc) == outcome.FULL
+            raise PatchError(f"the undo is incomplete ({'the storage is full' if full else type(exc).__name__}). As before the patch: {', '.join([*sorted(back), *undone])[:300] or 'none'}."
+                             f" Still as the patch left them: {', '.join(rest)[:300]}. Nothing is lost: revert it again, and the rest follows",
+                             507 if full else 500, whole=False, outcome=outcome.PARTIAL, files={"as_before": [*sorted(back), *undone], "still_changed": rest}) from exc
+        try:
+            with self.db.tx():
+                self.db.execute("UPDATE patches SET status='reverted', error=NULL WHERE id=?", (patch_id,))
+                audit(self.db, user_id, "patch_reverted", "patch", patch_id, project_id=project_id)
+        except sqlite3.Error as exc:
+            full = outcome.storage_trouble(exc) == outcome.FULL
+            raise PatchError("all files are as they were before the patch, but that could not be recorded" + (" because the server's storage is full" if full else "")
+                             + ", so the patch is still shown as applied. Revert it again later: that only records it", 507 if full else 503, whole=False,
+                             outcome=outcome.PARTIAL, files={"as_before": [f["path"] for f in files], "still_changed": []}) from exc
         shutil.rmtree(bdir, ignore_errors=True)
         return self.get(project_id, patch_id)

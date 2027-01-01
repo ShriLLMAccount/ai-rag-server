@@ -3,36 +3,68 @@
 from __future__ import annotations
 
 import contextlib
-import errno
 import logging
 import os
 import sqlite3
 from collections.abc import AsyncIterator
 from pathlib import Path
+from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from .. import __version__
+from .. import __version__, outcome
 from ..core.context import AppContext
+from .deps import Told
 from .middleware import (
     BodyLimitMiddleware,
     HostAllowlistMiddleware,
+    OutcomeMiddleware,
     SecurityHeadersMiddleware,
     effective_allowed_hosts,
 )
 
 log = logging.getLogger("airag.app")
 
-_FULL = "the server's storage is full; free disk space and retry (nothing was partially saved)"
-_NOT_WRITABLE = "the server's storage cannot be written; the administrator must look at it"
-_BUSY = "the database is busy; try again in a moment"
-_DAMAGED = "the database cannot be read; the administrator must look at it"
-# By SQLite's primary result code: status, message, seconds until a repetition makes sense.
-_DATABASE = {5: (503, _BUSY, 2), 6: (503, _BUSY, 2), 8: (503, _NOT_WRITABLE, 0), 10: (503, _NOT_WRITABLE, 0), 11: (503, _DAMAGED, 0),
-             13: (507, _FULL, 0), 14: (503, _DAMAGED, 0), 26: (503, _DAMAGED, 0)}
+# What happened to the storage (``outcome.storage_trouble``): status, what is said first, seconds until a repetition makes sense.
+_TROUBLE = {
+    outcome.FULL: (507, "the server's storage is full", 0),
+    outcome.NOT_WRITABLE: (503, "the server's storage cannot be written; the administrator must look at it", 0),
+    outcome.BUSY: (503, "the database is busy", 2),
+    outcome.DAMAGED: (503, "the database cannot be read; the administrator must look at it", 0),
+}
+_LAST_BYTES = 1 << 20
+
+
+def _nothing_free(data_dir: Path) -> bool:
+    """SQLite says "disk I/O error" if the disk is so full that it cannot even make room for the index of its write-ahead log."""
+    try:
+        st = os.statvfs(data_dir)
+    except OSError:
+        return False
+    return st.f_bavail * st.f_frsize < _LAST_BYTES or (st.f_files > 0 and st.f_favail == 0)
+
+
+def storage_answer(kind: str, noted: outcome.Outcome | None) -> JSONResponse:
+    """What is said of a request that the storage has stopped. That nothing was changed is claimed only if nothing was noted, and a repetition is
+    recommended only then: otherwise it could do a part of the work twice."""
+    status, said, retry = _TROUBLE[kind]
+    how = noted.kind() if noted is not None else outcome.UNKNOWN
+    content: dict[str, Any] = {"outcome": how}
+    if how == outcome.REJECTED:
+        then = {outcome.FULL: "Nothing was changed. Free disk space, then repeat this", outcome.BUSY: "Nothing was changed; try again in a moment"}
+        said += ". " + then.get(kind, "Nothing was changed")
+    elif how == outcome.PARTIAL and noted is not None:
+        retry, files = 0, list(dict.fromkeys(noted.files))
+        done = [f"{k} {i}" for k, i in noted.made.items()] + files[:5] + ([f"{len(files) - 5} more"] if len(files) > 5 else [])
+        said += ". A part of this was done before" + (f" ({'; '.join(done)})" if done else "") + ". Look at what is there before you repeat it: a repetition could do that part twice"
+        content |= {"made": noted.made, "files": files[:200]}
+    else:
+        retry = 0
+        said += ". It cannot be said whether this was stored. Look at what is there before you repeat it: otherwise it could be done twice"
+    return JSONResponse(status_code=status, content={"detail": said, **content}, headers={"Retry-After": str(retry)} if retry else None)
 
 
 def static_dir() -> Path | None:
@@ -53,26 +85,21 @@ def _common(app: FastAPI) -> None:
         errs = [{"loc": e.get("loc"), "msg": e.get("msg"), "type": e.get("type")} for e in exc.errors()][:20]
         return JSONResponse(status_code=422, content={"detail": errs})
 
-    @app.exception_handler(OSError)
-    async def _os_error(request: Request, exc: OSError) -> JSONResponse:
-        if exc.errno in (errno.ENOSPC, errno.EDQUOT):
-            # Disk full / quota: a clear, retryable condition for the operator, not an anonymous crash.
-            log.error("storage full on %s %s", request.method, request.url.path)
-            return JSONResponse(status_code=507, content={"detail": _FULL})
-        if exc.errno in (errno.EROFS, errno.EIO):
-            log.error("storage error (%s) on %s %s", exc.strerror, request.method, request.url.path)
-            return JSONResponse(status_code=503, content={"detail": _NOT_WRITABLE})
-        log.exception("unhandled OS error on %s %s", request.method, request.url.path)
-        return JSONResponse(status_code=500, content={"detail": "internal server error"})
+    @app.exception_handler(Told)
+    async def _told(request: Request, exc: Told) -> JSONResponse:
+        return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail, **exc.more})
 
+    @app.exception_handler(OSError)
     @app.exception_handler(sqlite3.Error)
-    async def _database_error(request: Request, exc: sqlite3.Error) -> JSONResponse:
-        status, detail, retry = _DATABASE.get(getattr(exc, "sqlite_errorcode", 0) & 0xFF, (500, "internal server error", 0))
-        if status == 500:
-            log.exception("unhandled database error on %s %s", request.method, request.url.path)
-        else:
-            log.error("database: %s on %s %s", exc, request.method, request.url.path)
-        return JSONResponse(status_code=status, content={"detail": detail}, headers={"Retry-After": str(retry)} if retry else None)
+    async def _storage_error(request: Request, exc: Exception) -> JSONResponse:
+        kind, noted = outcome.storage_trouble(exc), outcome.current()
+        if not kind:
+            log.exception("unhandled %s on %s %s", "database error" if isinstance(exc, sqlite3.Error) else "OS error", request.method, request.url.path)
+            return JSONResponse(status_code=500, content={"detail": "internal server error"})
+        if kind == outcome.NOT_WRITABLE and _nothing_free(app.state.ctx.settings.data_dir):
+            kind = outcome.FULL
+        log.error("storage: %s (%s) on %s %s; outcome: %s", kind, exc, request.method, request.url.path, noted.kind() if noted else outcome.UNKNOWN)
+        return storage_answer(kind, noted)
 
     @app.exception_handler(Exception)
     async def _unhandled(request: Request, exc: Exception) -> JSONResponse:
@@ -141,6 +168,7 @@ def create_app(ctx: AppContext, *, manage_lifecycle: bool = True, background: bo
         def index_missing() -> JSONResponse:
             return JSONResponse({"detail": "frontend not found; set AIRAG_STATIC_DIR"}, status_code=503)
 
+    app.add_middleware(OutcomeMiddleware)
     max_body = ctx.settings.max_request_body_mb * 1024 * 1024
     app.add_middleware(BodyLimitMiddleware, max_bytes=max_body,
                        per_path={"/api/auth/": 64 * 1024, "/worker-api/": 4 * 1024 * 1024})
@@ -160,6 +188,7 @@ def create_worker_app(ctx: AppContext) -> FastAPI:
     from . import routes_worker
 
     app.include_router(routes_worker.router)
+    app.add_middleware(OutcomeMiddleware)
     app.add_middleware(BodyLimitMiddleware, max_bytes=4 * 1024 * 1024)
     app.add_middleware(SecurityHeadersMiddleware, hsts=ctx.settings.require_https_for_workers)
     return app

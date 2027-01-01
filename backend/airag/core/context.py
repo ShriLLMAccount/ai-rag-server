@@ -10,13 +10,14 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
+from .. import outcome
 from ..agent.states import ACTIVE
 from ..auth.ratelimit import SlidingWindowLimiter
 from ..auth.service import AuthService
 from ..config import Settings
 from ..db import Database
 from ..db.migrate import migrate
-from ..ops import datadir, restored
+from ..ops import datadir, restored, storage
 from ..providers.base import ProviderConfig
 from ..providers.registry import ProviderRegistry, not_as_stored
 from ..providers.worker_pool import WorkerPoolProvider
@@ -24,6 +25,7 @@ from ..retrieval import reranking
 from ..retrieval.service import RetrievalService
 from ..workers.broker import JobBroker
 from . import embedding, forget
+from .audit import last_attempt, store_waiting
 from .chat import ChatService
 from .connections import Connections
 from .generation import GenerationRegistry
@@ -66,9 +68,11 @@ class AppContext:
     evaluations: Any = None
     research: Any = None
     started_at: float = field(default_factory=time.time)
+    health: Any = None
     _housekeeper: asyncio.Task[None] | None = None
     _watch: asyncio.Task[None] | None = None
     _scrubber: asyncio.Task[None] | None = None
+    _catcher: asyncio.Task[None] | None = None
     _stopping: bool = False
 
     async def startup(self, *, background: bool = True) -> None:
@@ -113,6 +117,7 @@ class AppContext:
                 self.agent.start()
             self._housekeeper = asyncio.get_running_loop().create_task(self._housekeeping())
             self._scrubber = asyncio.get_running_loop().create_task(self._scrubbing())
+            self._catcher = asyncio.get_running_loop().create_task(self._catching_up())
 
     async def _scrubbing(self, every_s: float = 15.0) -> None:
         """Soon after a deletion its words leave the full-text index as well, see ``forget.scrub``."""
@@ -125,6 +130,21 @@ class AppContext:
                     await asyncio.sleep(min(600.0, 50 * float(done.get("seconds", 0))))  # a large index is not written anew all the time
             except Exception:
                 log.exception("the search index could not be cleaned of deleted text; next attempt soon")
+
+    def catch_up(self) -> None:
+        """What a full or broken disk has prevented, as soon as it can be done: entries of the audit log, and files of patches that were not put back."""
+        store_waiting(self.db)
+        if self.patches is not None and self.patches.unfinished() and (n := self.patches.recover()):
+            log.warning("brought %d patch(es) in order that had been interrupted", n)
+
+    async def _catching_up(self, every_s: float = 20.0) -> None:
+        while True:
+            await asyncio.sleep(every_s)
+            try:
+                await asyncio.to_thread(self.catch_up)
+            except Exception as exc:
+                if not outcome.storage_trouble(exc):
+                    log.exception("catching up failed; next attempt in %d s", every_s)
 
     async def _accounts(self, every_s: float = 5.0) -> None:
         while True:
@@ -218,7 +238,7 @@ class AppContext:
 
     async def shutdown(self) -> None:
         self._stopping = True
-        for t in (self._housekeeper, self._watch, self._scrubber):
+        for t in (self._housekeeper, self._watch, self._scrubber, self._catcher):
             if t is not None:
                 t.cancel()
         await self.generations.shutdown()
@@ -238,6 +258,9 @@ class AppContext:
         if self.git is not None:
             self.git.close()
         await self._scrub_before_the_end()
+        await asyncio.to_thread(last_attempt, self.db)
+        if self.health is not None:
+            self.health.close()
         self.db.close()
 
     async def _scrub_before_the_end(self, limit_s: float = 3.0) -> None:
@@ -279,6 +302,7 @@ def build_context(settings: Settings) -> AppContext:
     ctx = AppContext(
         settings=settings,
         db=db,
+        health=storage.Health(db, settings.data_dir),
         auth=auth,
         providers=providers,
         connections=connections,

@@ -28,7 +28,7 @@ from .. import __version__
 from ..config import Settings
 from ..db import Database
 from ..db.migrate import MigrationError, available_migrations, migrate
-from . import datadir, schema
+from . import datadir, schema, storage
 from .backup import (
     BackupError,
     NotEnoughSpace,
@@ -54,6 +54,9 @@ def inspect(settings: Settings) -> dict[str, Any]:
     try:
         return schema.state_of(settings.db_path, available_migrations())
     except sqlite3.OperationalError as exc:
+        if why := storage.exhausted(settings.data_dir, exc):
+            raise UpgradeError(f"the database cannot be opened at present, because it {why}. That is no sign of damage. Make room, then try again: with"
+                               " airag cleanup, airag backup prune, or outside of AIRAG") from exc
         raise UpgradeError(f"the database cannot be opened: {exc}") from exc
 
 

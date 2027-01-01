@@ -169,6 +169,7 @@ async def test_a_failure_while_applying_leaves_the_project_and_asks_again(h: Har
 
     with monkeypatch.context() as mp:
         mp.setattr(safefs, "write_file", broken)
+        mp.setattr(safefs, "put", broken)  # since RC10D.2C a patch moves files that lie ready; nothing that changes a file works here
         with pytest.raises(AgentError, match="The project was not changed"):
             h.decide(run)
     again = h.agent.get(h.user, run["id"])

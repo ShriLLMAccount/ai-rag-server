@@ -19,6 +19,8 @@ import unicodedata
 from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path, PurePosixPath
 
+from .. import outcome
+
 O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 O_DIRECTORY = getattr(os, "O_DIRECTORY", 0)
 O_CLOEXEC = getattr(os, "O_CLOEXEC", 0)
@@ -68,8 +70,10 @@ def normalize_rel(path: str, *, allow_git: bool = False, allow_empty: bool = Fal
 def open_dir(root: str, rel_dir: str, *, create: bool = False, mode: int = 0o755) -> Iterator[int]:
     """Yield a file descriptor for ``root/rel_dir`` without following symlinks."""
     fd = os.open(root, DIR_FLAGS)
+    new: list[str] = []
     try:
-        for comp in [c for c in rel_dir.split("/") if c]:
+        parts = [c for c in rel_dir.split("/") if c]
+        for i, comp in enumerate(parts):
             try:
                 nfd = os.open(comp, DIR_FLAGS, dir_fd=fd)
             except FileNotFoundError:
@@ -77,6 +81,7 @@ def open_dir(root: str, rel_dir: str, *, create: bool = False, mode: int = 0o755
                     raise
                 with contextlib.suppress(FileExistsError):
                     os.mkdir(comp, mode, dir_fd=fd)
+                    new.append("/".join(parts[:i + 1]))
                 nfd = os.open(comp, DIR_FLAGS, dir_fd=fd)
             except OSError as exc:
                 if exc.errno in (errno.ELOOP, errno.ENOTDIR):
@@ -85,8 +90,19 @@ def open_dir(root: str, rel_dir: str, *, create: bool = False, mode: int = 0o755
             os.close(fd)
             fd = nfd
         yield fd
+    except BaseException:
+        if new:  # nothing came into them: they would be all that is left of something that did not happen
+            remove_empty(root, new)
+        raise
     finally:
         os.close(fd)
+
+
+def remove_empty(root: str, dirs: Iterable[str]) -> None:
+    for d in sorted(dirs, key=len, reverse=True):
+        up, n = split(d)
+        with contextlib.suppress(OSError, PathError), open_dir(root, up) as dfd:
+            os.rmdir(n, dir_fd=dfd)
 
 
 def existing(root: str, path: str) -> str:
@@ -157,6 +173,13 @@ def mode_of(root: str, rel: str) -> int:
     return 0o755 if lstat(root, rel).st_mode & stat.S_IXUSR else 0o644
 
 
+def mode_of_or(root: str, rel: str, otherwise: int = 0o644) -> int:
+    try:
+        return mode_of(root, rel)
+    except FileNotFoundError:
+        return otherwise
+
+
 def write_file(root: str, rel: str, data: bytes, *, mode: int | None = None, create_dirs: bool = True,
                overwrite: bool = True) -> None:
     """Atomically write a regular file (temp file + rename within the same directory).
@@ -196,12 +219,107 @@ def write_file(root: str, rel: str, data: bytes, *, mode: int | None = None, cre
                                                                                                errno.EOPNOTSUPP):
                         raise
                     os.replace(tmp, n, src_dir_fd=dfd, dst_dir_fd=dfd)  # filesystem without hard links: best effort
-                    return
-                os.unlink(tmp, dir_fd=dfd)
+                else:
+                    with contextlib.suppress(OSError):  # the file is there; its second name goes at the next start
+                        os.unlink(tmp, dir_fd=dfd)
         except BaseException:
             with contextlib.suppress(OSError):
                 os.unlink(tmp, dir_fd=dfd)
             raise
+    outcome.file_changed(f"{rel} was written")
+
+
+def room(path: str | Path) -> tuple[int, int]:
+    """Bytes and files that can still be stored there. A file system that does not count files says 0 of 0; that is no limit."""
+    st = os.statvfs(path)
+    return st.f_bavail * st.f_frsize, st.f_favail if st.f_files else 1 << 40
+
+
+def sync_dir(path: str | Path) -> None:
+    """A new name in a directory survives a power cut only after this."""
+    fd = os.open(path, os.O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def sync_dirs(root: str, rels: Iterable[str]) -> None:
+    """The directories of these files, and those above them. One that is gone has nothing to keep."""
+    dirs = {"/".join(parts[:i]) for rel in rels for parts in [rel.split("/")] for i in range(len(parts))}
+    for d in sorted(dirs):
+        with contextlib.suppress(FileNotFoundError, NotADirectoryError, PathError), open_dir(root, d) as dfd:
+            os.fsync(dfd)
+
+
+def save_beside(dst: Path, data: bytes, mode: int = 0o600) -> None:
+    """A file outside of a workspace that is completely on the disk when this returns."""
+    fd = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode)
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(data)
+        fh.flush()
+        os.fchmod(fh.fileno(), mode)
+        os.fsync(fh.fileno())
+
+
+def keep(root: str, rel: str, dst: Path, max_bytes: int) -> bool:
+    """Give a file of the workspace a second name outside of it, so that it can be put back without room for its content, with its time and
+    its rights. True: it is the same file. False: this file system cannot do that, and ``dst`` is a copy."""
+    d, n = split(rel)
+    with open_dir(root, d) as dfd:
+        if not stat.S_ISREG(os.stat(n, dir_fd=dfd, follow_symlinks=False).st_mode):
+            raise PathError("not a regular file")
+        try:
+            os.link(n, dst, src_dir_fd=dfd, follow_symlinks=False)
+        except OSError as exc:
+            if exc.errno not in (errno.EXDEV, errno.EPERM, errno.EACCES, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EMLINK):
+                raise
+        else:
+            if stat.S_ISREG(os.lstat(dst).st_mode):
+                return True
+            os.unlink(dst)  # changed in between
+            raise PathError("not a regular file")
+    save_beside(dst, read_file(root, rel, max_bytes), mode_of(root, rel))
+    return False
+
+
+def put(root: str, rel: str, src: Path, *, overwrite: bool = True) -> None:
+    """Move a file that lies ready outside of the workspace to its place in it. On the same file system this takes no room for its content, and
+    there is no moment at which a part of it can be seen. Otherwise it is written there, and ``src`` stays until that is done."""
+    d, n = split(rel)
+    with open_dir(root, d, create=True) as dfd:
+        try:
+            if overwrite:
+                with contextlib.suppress(FileNotFoundError):
+                    if not stat.S_ISREG(os.stat(n, dir_fd=dfd, follow_symlinks=False).st_mode):
+                        raise PathError("target exists and is not a regular file")
+                os.rename(src, n, dst_dir_fd=dfd)
+            else:
+                os.link(src, n, dst_dir_fd=dfd, follow_symlinks=False)  # fails if there is something by now; a rename would replace it
+        except OSError as exc:
+            if exc.errno not in (errno.EXDEV, errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EMLINK):
+                raise
+        else:
+            if not overwrite:
+                with contextlib.suppress(OSError):
+                    os.unlink(src)
+            outcome.file_changed(f"{rel} was written")
+            return
+    write_file(root, rel, src.read_bytes(), mode=src.stat().st_mode & 0o755, overwrite=overwrite)
+    with contextlib.suppress(OSError):
+        os.unlink(src)
+
+
+def touch(root: str, rel: str) -> None:
+    d, n = split(rel)
+    with contextlib.suppress(OSError), open_dir(root, d) as dfd:
+        os.utime(n, dir_fd=dfd, follow_symlinks=False)
+
+
+def missing_dirs(root: str, rel: str) -> list[str]:
+    """The directories above this file that do not exist yet."""
+    parts = rel.split("/")[:-1]
+    return [d for d in ("/".join(parts[:i + 1]) for i in range(len(parts))) if not exists(root, d)]
 
 
 def copy_files(src: str, dst: str, files: Iterable[str], max_bytes: int) -> Iterator[tuple[str, bytes | None, str]]:
@@ -229,6 +347,7 @@ def copy_files(src: str, dst: str, files: Iterable[str], max_bytes: int) -> Iter
 def mkdir(root: str, rel: str) -> None:
     with open_dir(root, rel, create=True):
         pass
+    outcome.file_changed(f"the folder {rel} was made")
 
 
 def delete(root: str, rel: str) -> None:
@@ -236,9 +355,14 @@ def delete(root: str, rel: str) -> None:
     with open_dir(root, d) as dfd:
         st = os.stat(n, dir_fd=dfd, follow_symlinks=False)
         if stat.S_ISDIR(st.st_mode):
-            shutil.rmtree(n, dir_fd=dfd)
+            try:
+                shutil.rmtree(n, dir_fd=dfd)
+            except OSError:
+                outcome.file_changed(f"{rel} was deleted in part")
+                raise
         else:
             os.unlink(n, dir_fd=dfd)  # removes symlinks themselves, never their targets
+    outcome.file_changed(f"{rel} was deleted")
 
 
 def rename(root: str, src: str, dst: str, *, overwrite: bool = False) -> None:
@@ -253,6 +377,7 @@ def rename(root: str, src: str, dst: str, *, overwrite: bool = False) -> None:
             except FileNotFoundError:
                 pass
         os.rename(sn, dn, src_dir_fd=sfd, dst_dir_fd=dfd)
+    outcome.file_changed(f"{src} was renamed to {dst}")
 
 
 def walk(root: str, rel: str = "", *, max_entries: int = 20000, skip_dirs: set[str] | None = None,

@@ -18,7 +18,7 @@ from ..sandbox.service import ExecutionError
 from ..workspace.archives import ArchiveError
 from ..workspace.patches import PatchError, extract_edits
 from ..workspace.service import WorkspaceError
-from .deps import current_user, get_ctx, owned_project
+from .deps import Told, current_user, get_ctx, owned_project
 
 router = APIRouter(prefix="/api/projects/{project_id}", tags=["code"])
 
@@ -26,6 +26,8 @@ router = APIRouter(prefix="/api/projects/{project_id}", tags=["code"])
 def _err(exc: Exception) -> HTTPException:
     status = getattr(exc, "status", 400)
     msg = getattr(exc, "message", None) or str(exc)
+    if more := getattr(exc, "more", None):
+        return Told(status_code=status, detail=msg, more=more)
     return HTTPException(status_code=status, detail=msg)
 
 
@@ -281,6 +283,17 @@ def decide_patch(project_id: str, patch_id: str, body: DecisionBody, request: Re
         if body.approve:
             return ctx.patches.apply(project_id, patch_id, user.id)
         return ctx.patches.reject(project_id, patch_id, user.id)
+    except PatchError as exc:
+        raise _err(exc) from exc
+
+
+@router.post("/patches/{patch_id}/finish")
+def finish_patch(project_id: str, patch_id: str, request: Request, user: User = Depends(current_user)) -> dict:
+    """Bring a patch in order whose application was interrupted and whose files could not all be put back at once. The server does the same by
+    itself every few seconds and when it starts."""
+    ctx = _proj(request, user, project_id)
+    try:
+        return ctx.patches.finish(project_id, patch_id)
     except PatchError as exc:
         raise _err(exc) from exc
 

@@ -8,6 +8,8 @@ import secrets
 import time
 from typing import Any
 
+from .. import outcome
+
 log = logging.getLogger("airag.http")
 
 CSP = (
@@ -145,6 +147,26 @@ class BodyLimitMiddleware:
             return msg
 
         await self.app(scope, limited_receive, send)
+
+
+class OutcomeMiddleware:
+    """Notes what a request makes permanent (see ``airag.outcome``). If what was asked for is done, and something beside it is not, the answer is
+    still a success, and the header ``X-AIRAG-Incomplete`` names what is missing."""
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        with outcome.request() as noted:
+            async def say(msg: dict[str, Any]) -> None:
+                if msg["type"] == "http.response.start" and noted.missing and msg["status"] < 400:
+                    msg = {**msg, "headers": [*msg.get("headers", []), (b"x-airag-incomplete", ",".join(noted.missing).encode("ascii", "replace"))]}
+                await send(msg)
+
+            await self.app(scope, receive, say)
 
 
 class SecurityHeadersMiddleware:

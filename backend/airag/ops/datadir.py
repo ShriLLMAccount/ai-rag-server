@@ -324,7 +324,7 @@ def finish_interrupted_restore(data_dir: Path) -> bool:
 # -- leftovers -------------------------------------------------------------------------------------------------------
 _LEFT_IN_BACKUPS = re.compile(r"(\.airag-verify-.+|.+\.partial)")
 _LOCKED = ".airag-verify-locked-"  # a directory that is locked as long as somebody works in it; versions before RC10D.2B have others
-_LEFT_IN_TMP = re.compile(r"(airag-backup-|import-|\.airag-verify-).+")
+_LEFT_IN_TMP = re.compile(r"(airag-backup-|import-|\.airag-verify-|\.airag-probe-).+")
 _HALF_WRITTEN = re.compile(r"\.airag-tmp-[0-9a-f]{12}")  # see workspace/safefs.py
 _UPLOAD = re.compile(r"f_[0-9a-f]{32}\.bin")
 PATCH_ID = re.compile(r"pt_[0-9a-f]{32}")

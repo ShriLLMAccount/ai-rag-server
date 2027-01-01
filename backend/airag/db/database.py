@@ -25,6 +25,8 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+from .. import outcome
+
 
 def new_id(prefix: str = "") -> str:
     return f"{prefix}{uuid.uuid4().hex}"
@@ -59,6 +61,10 @@ class Database:
         self._closed = False
         self._readers = threading.BoundedSemaphore(READERS)
         self._file: tuple[int, int] | None = None
+        # Entries of the audit log about actions that are done, but that the disk did not take. See core/audit.py.
+        self.unaudited: list[tuple[Any, ...]] = []
+        self.unaudited_lost = 0
+        self.unaudited_lock, self.unaudited_writer = threading.Lock(), threading.Lock()
 
     # -- connection management -------------------------------------------
     def _connect(self) -> sqlite3.Connection:
@@ -117,6 +123,11 @@ class Database:
         self._local = threading.local()
 
     # -- transactions ------------------------------------------------------
+    @property
+    def in_transaction(self) -> bool:
+        """Whether this thread is inside ``tx``: what it writes now is stored together with the rest, or not at all."""
+        return getattr(self._local, "depth", 0) > 0
+
     @contextlib.contextmanager
     def impatient(self, wait_s: float = 0.25) -> Iterator[None]:
         """For writes on the event loop that can be left out this time: they do not wait long for another writer."""
@@ -157,10 +168,15 @@ class Database:
             self._local.depth = 0
             try:
                 c.execute("COMMIT")
-            except BaseException:
+            except BaseException as exc:
                 with contextlib.suppress(Exception):  # otherwise the next transaction of this thread could not begin
                     c.execute("ROLLBACK")
+                # Full or busy: the end of the transaction was not written, so it is not there. After an error of the device it can be: its last
+                # part may be in the write-ahead log although it could not be confirmed, and a start after a crash would read it.
+                if outcome.storage_trouble(exc) not in (outcome.FULL, outcome.BUSY):
+                    outcome.uncertain()
                 raise
+            outcome.committed()
         finally:
             if relaxed:
                 c.execute("PRAGMA synchronous=FULL")

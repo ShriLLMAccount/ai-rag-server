@@ -17,10 +17,11 @@ Export streams regular files only (no symlinks or special files).
 from __future__ import annotations
 
 import bz2
-import contextlib
 import gzip
 import io
+import logging
 import lzma
+import os
 import stat
 import tarfile
 import tempfile
@@ -31,8 +32,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .. import outcome
 from . import safefs
 from .safefs import PathError
+
+log = logging.getLogger("airag.archives")
 
 
 class ArchiveError(ValueError):
@@ -285,29 +289,45 @@ def import_archive(root: str, archive_path: Path, *, prefix: str = "", overwrite
 
 
 def _put_all(root: str, plan: list[tuple[_Entry, str]], beside: Path, overwrite: bool, report: ImportReport) -> None:
-    """All or nothing: if one file cannot be written, those that were there before are put back, and the new ones go."""
-    done: list[tuple[str, int | None, int]] = []  # path, number of the copy of what was there, its mode
+    """All or nothing: if one file cannot be put in its place, those that were there before come back, and the new ones go. Both are moved, not
+    written again, so that a disk that is full by now does not stand in the way."""
+    done: list[tuple[str, int | None]] = []  # path, number of what was there
+    made: list[str] = []
+    before = outcome.files_so_far()
     try:
         for i, (e, dest) in enumerate(plan):
+            made += [d for d in [*safefs.missing_dirs(root, dest), *([dest] if e.is_dir and not safefs.exists(root, dest) else [])] if d not in made]
             if e.is_dir:
                 safefs.mkdir(root, dest)
                 report.dirs.append(dest)
                 continue
-            old, mode = None, 0o644
+            old, new = None, beside / str(i)
+            os.chmod(new, 0o755 if e.mode & stat.S_IXUSR else 0o644)
+            with new.open("rb") as fh:
+                os.fsync(fh.fileno())
             if overwrite and safefs.exists(root, dest):
-                mode = safefs.mode_of(root, dest)
-                (beside / f"{i}.old").write_bytes(safefs.read_file(root, dest, 1 << 40))
+                safefs.keep(root, dest, beside / f"{i}.old", 1 << 40)
                 old = i
-            safefs.write_file(root, dest, (beside / str(i)).read_bytes(), mode=0o755 if e.mode & stat.S_IXUSR else 0o644, overwrite=overwrite)
-            done.append((dest, old, mode))
+            safefs.put(root, dest, new, overwrite=overwrite)
+            done.append((dest, old))
             report.files.append(dest)
-    except BaseException:
-        for dest, old, mode in reversed(done):
-            with contextlib.suppress(OSError, PathError):
+        safefs.sync_dirs(root, [*report.files, *(f"{d}/x" for d in report.dirs)])
+    except BaseException as exc:
+        left = []
+        for dest, old in reversed(done):
+            try:
                 if old is None:
                     safefs.delete(root, dest)
                 else:
-                    safefs.write_file(root, dest, (beside / f"{old}.old").read_bytes(), mode=mode)
+                    safefs.put(root, dest, beside / f"{old}.old")
+            except (OSError, PathError):
+                left.append(dest)
+        safefs.remove_empty(root, made)
+        if left:
+            log.error("an import could not be taken back completely: %s", ", ".join(left))
+            raise ArchiveError(f"the import failed ({type(exc).__name__}) and could not be taken back completely. These files are as in the archive:"
+                               f" {', '.join(left)[:400]}") from exc
+        outcome.undone(before)
         raise
 
 
