@@ -39,6 +39,7 @@ Not by the content: somebody can write the same. The names in `patch-backups/<pa
 | `i.orig` | the independent copy of the original. Compared with its digest whenever it is used |
 | `i.swap` | the file that is *not* in the project at the moment: before the exchange the new one, afterwards the very file that stood there before |
 | `i.set` | a second name of the new file, until the patch is applied. Only a file that *is* this one belongs to the patch |
+| `i.was` | a second name of the original, while the patch is being applied or undone. It keeps the number of that file from being given to a file that somebody saves later |
 | `i.kept-1` … | somebody's file, see above |
 
 | State of a file | How it is seen |

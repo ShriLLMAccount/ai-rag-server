@@ -93,6 +93,14 @@ Looked through as well: restoring from the bin (an undo, so corrected), granting
 
 The advantages of the first submission stay: putting back and undoing need no room, also on a disk that is full; a patch that does not fit is refused before its first file.
 
+### Found by GitHub in the correction itself
+
+**After an interruption, an older version took the place of the newest (`5792084`, never released).** Somebody saves right before the exchange, the process ends, somebody saves again, the server starts. The recovery recognised "the original" by the number that its file had had. But the original has been an independent copy since SR-3, so its
+file was gone after the first save, and the file system gave its number to the second one. The recovery took the newest version for the original and put the first one in its place. The newest was still in the folder of the patch, but not named, and the message said "not touched". The undo had the same mistake.
+One new test met this, depending on which number the file system gave: it passed when it was written, and failed in all three long jobs on GitHub. **Now** the original has a second name as long as it matters, so that its number stays taken, and it must also have its content; an earlier version that cannot get its place is kept under a name
+and given in the message. Tests arrange the number, so that they no longer depend on chance: after an interruption at every step, with a new file and with writing into the one that is there.
+**The same in the import of archives:** the number of an imported file was given to the second file that somebody saved in its place, really and at the first attempt. With the same content, a failed import would have removed it. Corrected with the same means.
+
 ## Found on the way
 
 1. A failed deletion (that can be undone) left its internal proposal behind.

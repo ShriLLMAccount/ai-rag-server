@@ -51,12 +51,18 @@ MUTATIONS: list[tuple[str, str, str, str, str]] = [
     ("what was written into the replaced file is thrown away", f"{A}/workspace/patches.py", "                moving.keep(slot)  # somebody has written into", "                slot.unlink()  # somebody has written into", "independent: original"),
     ("the replaced files are not looked at again before the end", f"{A}/workspace/patches.py", "            if late := [f[\"path\"]", "            if late := [] and [f[\"path\"]", "independent: lost"),
     ("an undo does not look again before its end", f"{A}/workspace/patches.py", "            changed += [p for p in self._changed_since(", "            changed += [] and [p for p in self._changed_since(", "independent: undone"),
-    ("recovery does not see that it was interrupted itself", f"{A}/workspace/patches.py", "here.ino == entry.get(\"was\") and held.ino != here.ino:", "False:", "independent: moving_and_looking"),
+    ("recovery does not see that it was interrupted itself", f"{A}/workspace/patches.py", "held.ino != here.ino and self._is_original(stage, i, f, entry, here):", "False:", "independent: moving_and_looking"),
     ("nobody looks after an undo that was interrupted", f"{A}/workspace/patches.py", "                self._after_undo(mark.parent.name)\n", "                pass\n", "independent: moving_and_looking"),
     ("the clean-up removes what was kept for somebody", f"{A}/core/context.py", " OR error IS NOT NULL", "", "independent: original"),
     ("a failed import takes back files of others", f"{A}/workspace/archives.py", "                return s == new\n", "                return True\n", "independent: import"),
     ("an import replaces what came after its beginning", f"{A}/workspace/archives.py", "lambda s, old=old: s == old)", "lambda s: True)", "independent: import"),
     ("the room for the originals is not asked for", f"{A}/workspace/patches.py", "(bdir, old), (stage, new)", "(stage, new)", "independent: fit"),
+    ("the number of a file is enough to know the original", f"{A}/workspace/patches.py", """        if here.content != f["base_sha256"]:
+            return False
+        was = moving.look(stage / f"{i}.was")
+        return here.same_file(was) if was is not None else here.ino""", """        return here.ino""", "independent: newest"),
+    ("an earlier version of somebody stays unnamed", f"{A}/workspace/patches.py", """            if said in ("edited", "unclear") and (held""", """            if said in () and (held""", "independent: newest"),
+    ("the number of an imported file can be given away", f"{A}/workspace/archives.py", """            safefs.second_name(slot, beside / f"{i}.set")""", """            pass""", "independent: given_away"),
     # CLAUDE-044: answers and other work
     ("an answer that nobody writes stays", f"{A}/core/chat.py", "        for mid in left:\n            self.db.execute(", "        for mid in []:\n            self.db.execute(", "answers: nobody_writes"),
     ("an answer that is under way is ended", f"{A}/core/chat.py", 'if ((gen := self.generations.get(r["id"])) is None or gen.done) and not', "if not", "answers: under_way"),

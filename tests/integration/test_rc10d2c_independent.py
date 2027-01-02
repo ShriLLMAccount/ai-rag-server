@@ -383,6 +383,55 @@ def test_defect_an_end_between_moving_and_looking_loses_nothing(project: Project
     assert step > 1
 
 
+@pytest.mark.parametrize("how", ["a new file with the number of the original", "into the file that is there"])
+@pytest.mark.parametrize("op", ["modified", "created", "deleted"])
+@pytest.mark.parametrize("during", ["applying", "taking back", "undoing"])
+def test_what_is_saved_after_the_end_is_the_newest(project: Project, monkeypatch: pytest.MonkeyPatch, during: str, op: str, how: str) -> None:
+    """As before, and then somebody saves once more before the next start. File systems give the number of a file that is gone to a new one, so the newest
+    version can have the number that the original had: GitHub met that by chance, here it is arranged."""
+    step, met = 0, 0
+    while True:
+        step += 1
+        for p in (A, B):
+            save(project.root / p, FILES[p])
+        if op == "created":
+            (project.root / B).unlink()
+        project.propose({A: "a = 2\n", B: None if op == "deleted" else "b = 2\n"})
+        if during == "undoing":
+            project.ctx.patches.apply(project.pid, project.id, "u")
+        first, second, ended = f"first version {step}\n", f"second version {step}\n", False
+        with monkeypatch.context() as mp:
+            act(mp, B, lambda mp=mp, first=first, step=step: (save(project.root / B, first), end_at(mp, step)), nth=2 if during == "taking back" else 1)  # type: ignore[misc]
+            if during == "taking back":
+                fail_at_the_end(mp)
+            try:
+                (project.ctx.patches.revert if during == "undoing" else project.ctx.patches.apply)(project.pid, project.id, "u")
+            except Ended:
+                ended = True
+            except Exception:
+                pass
+        if not ended:
+            break
+        taken = project[B] != first
+        (save if how.startswith("a new") else write_into)(project.root / B, second)
+        for name in ("manifest.json", "undoing.json"):
+            if how.startswith("a new") and (listed := project.folder / name).exists():
+                entries = json.loads(listed.read_text())
+                for e in entries:
+                    if e["path"] == B and "was" in e:
+                        e["was"] = (project.root / B).stat().st_ino
+                listed.write_text(json.dumps(entries))
+        for _ in range(3):
+            project.ctx.patches.recover_on_startup()
+        assert project[B] == second, (step, project.kept(), project.patch)
+        assert project.patch["status"] != "applying"
+        if taken:  # the application had it in its hands when it ended
+            met += 1
+            assert first in project.kept() and project.id in (project.patch["error"] or ""), (step, project.kept(), project.patch)
+    # A file that gets a free place, and only then, never takes somebody else's out.
+    assert met or (during, op) in {("applying", "created"), ("taking back", "deleted"), ("undoing", "deleted")}
+
+
 # -- SR-3: originals that change ---------------------------------------------------------------------------------------
 @pytest.mark.parametrize("through", ["a file that was open", "a second name"])
 def test_defect_an_original_does_not_change_after_the_patch(project: Project, tmp_path: Path, through: str, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -571,6 +620,59 @@ def test_defect_an_import_does_not_replace_what_is_saved_meanwhile(project: Proj
     assert r.status_code == 409 and project[C] == "my own work\n" and project[A] == FILES[A], r.text
     ok(bring_in(project, a_py="a = 3\n", z_py="c = 3\n"))
     assert (project[A], project[C]) == ("a = 3\n", "c = 3\n") and not list(project.ctx.settings.workspaces_dir.glob(".airag*"))
+
+
+def test_the_number_of_an_imported_file_is_not_given_away(app_ctx: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Somebody replaces an imported file by one of the same content, again and again. None of them may get the number of the imported one, or a failed
+    import would take the file of somebody else for its own. (No difference on file systems that never give a number twice.)"""
+    project = Project(*app_ctx, files=FILES)
+    numbers: list[int] = []
+
+    def again() -> None:
+        placed = project.root / "new" / "1.py"
+        numbers.append(placed.stat().st_ino)
+        for _ in range(50):
+            save(placed, "one\n")
+            numbers.append(placed.stat().st_ino)
+            if numbers[-1] == numbers[0]:
+                break
+
+    with monkeypatch.context() as mp:
+        act(mp, "new/2.py", again)
+        mp.setattr(safefs, "sync_dirs", lambda *a: (_ for _ in ()).throw(OSError(errno.EIO, "Input/output error")))
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("new/1.py", "one\n")
+            z.writestr("new/2.py", "two\n")
+        r = project.client.post(f"{project.url}/archive/import", files={"file": ("a.zip", buf.getvalue())})
+    assert r.status_code >= 400 and len(numbers) > 1 and numbers[0] not in numbers[1:], numbers
+    assert project["new/1.py"] == "one\n" and project["new/2.py"] is None
+
+
+@pytest.mark.parametrize("how", ["saved", "deleted"])
+def test_a_change_while_the_originals_are_copied_makes_the_patch_stale(app_ctx: Any, monkeypatch: pytest.MonkeyPatch, how: str) -> None:
+    """Right after the copy was made. Nothing was touched, and it is not called a fault of the storage."""
+    project = Project(*app_ctx, files=FILES).propose({A: "a = 2\n", B: "b = 2\n"})
+    real = safefs.keep
+
+    def then(root: str, rel: str, *a: Any) -> Any:
+        st = real(root, rel, *a)
+        if rel == B:
+            save(project.root / B, "mine\n") if how == "saved" else (project.root / B).unlink()
+        return st
+
+    monkeypatch.setattr(safefs, "keep", then)
+    assert project.apply().status_code == 409 and project.patch["status"] == "stale"
+    assert project[A] == FILES[A] and project[B] == ("mine\n" if how == "saved" else None) and not project.folder.exists()
+
+
+def test_second_names_do_not_stay(app_ctx: Any) -> None:
+    """A backup would hold each of them as a file of its own."""
+    project = Project(*app_ctx, files=FILES).propose({A: "a = 2\n", B: None})
+    ok(project.apply())
+    assert sorted(p.name for p in project.folder.iterdir()) == ["0.orig", "0.swap", "1.orig", "1.swap", "manifest.json"]
+    save(project.root / B, "mine\n")
+    assert project.revert().status_code == 409 and not list(project.folder.glob("*.was"))
 
 
 # -- what lies beside the workspaces, with the originals on another file system ------------------------------------------------

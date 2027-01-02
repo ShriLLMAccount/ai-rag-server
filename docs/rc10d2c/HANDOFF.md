@@ -43,7 +43,7 @@ The first submission was `40b56b4`. A second review found three ways in which a 
 ```
 
 ```bash
-.venv/bin/python tests/rc10d2c_mutations.py             # puts 50 mistakes into a copy, one by one; each has to be noticed
+.venv/bin/python tests/rc10d2c_mutations.py             # puts 53 mistakes into a copy, one by one; each has to be noticed
 ```
 
 ```bash

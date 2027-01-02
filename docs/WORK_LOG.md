@@ -758,6 +758,8 @@ then the tests, then the correction. Details: [rc10d2c/FINDINGS.md](rc10d2c/FIND
 * A hard link as a copy had been the clever part of the first submission: no room, no time. It was not a copy.
 * A marker that says "this is under way" needs room, too. The drill with the disk that is really full found that; the tests with a simulated one had not. It is a change of name now.
 * What an installation is when it has been restored from a backup is not what it was: every file has another number. It cannot prove anything then, and says so.
+* The number of a file proves something only while a name holds it. That was written down in this list, applied to the new files, and forgotten for the originals. GitHub found it: a test that passed here by chance failed there.
+* A sum is not a run. `5792084` said "4,617 passed" for this container; that was 4,593 from one run plus what was expected of the rest, and two late tests had only been run alone. One of them was the one that failed.
 * Two of the mistakes that were put into the code on purpose were not noticed. One was caught by a second check; the other showed a test that had never tested its subject.
 
 **Next action:** the draft pull request on top of RC10D.2B, when the last commit has passed on GitHub; then the owner looks at it. RC10D.3 was not begun.

@@ -30,7 +30,7 @@ SQLite can undo its own changes. It cannot undo a file that was written, moved o
   1. While somebody's file is moved away by mistake and goes back, its place holds the other file, or none if the patch deletes it, for some microseconds. A program that opens it exactly then sees that. If it saves, its version stays.
   2. A program that has a replaced file *open* and writes into it after the last look, writes into a file that is not in the project any more. After an applied patch this is noticed by the undo and kept; after a file of the patch was taken back, it is lost, as with any editor that saves by replacing.
   3. On file systems that cannot let two files change places in one step (`renameat2` with `RENAME_EXCHANGE`: old NFS, some FUSE file systems, not ext4, XFS, btrfs or tmpfs), the file is missing for a moment in each exchange. An interruption in it is put right at the next start. Without hard links either, files are told
-     apart by their number alone, which the file system can give to a new file after a deletion; and a new file is placed after a look whether the place is free.
+     apart by number and content: a file that somebody saves later with the same content as the original or the new one, and that gets the freed number, is taken for it; and a new file is placed after a look whether the place is free.
   4. After a restore from a backup no file is the one of before. An interrupted patch is then taken back by content, and what is taken away is kept.
 
 ## Order of the steps, where it matters

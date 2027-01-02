@@ -353,6 +353,19 @@ def second_name(src: Path, name: str | Path, dfd: int | None = None) -> bool:
     return True
 
 
+def second_name_of(root: str, rel: str, name: Path) -> bool:
+    """The same for a file of the workspace. As long as ``name`` is there, its number is not given to another file."""
+    d, n = split(rel)
+    with open_dir(root, d) as dfd:
+        try:
+            os.link(n, name, src_dir_fd=dfd, follow_symlinks=False)
+        except OSError as exc:
+            if exc.errno not in (*_NO_LINKS, errno.EXDEV):
+                raise
+            return False
+    return True
+
+
 def put(root: str, rel: str, src: Path, *, swap: bool = False) -> None:
     """Move a file that lies ready outside of the workspace, on the same file system, to its place in it. This takes no room for its content, and there
     is no moment at which a part of it can be seen.

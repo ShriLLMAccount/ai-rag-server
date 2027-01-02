@@ -32,10 +32,10 @@ Corrects CLAUDE-038, -042, -043, -044, CODEX-07 and the waiting of `/healthz`, a
 
 ## Evidence
 
-* First submission: 118 new tests; 103 of them fail on RC10D.2B, the other 15 are controls. Second review: 228 more; 208 of them fail on `40b56b4`. 50 mistakes put into the code one by one: 50 of 50 noticed.
-* In the development container, Python 3.12 with Docker: 4,617 passed, 14 skipped, 2 expected failures (RC10D.2B on GitHub: 4,271 / 14 / 2). Browser: 22 passed (21). The numbers of GitHub: in the description there.
+* First submission: 118 new tests; 103 of them fail on RC10D.2B, the other 15 are controls. Second review: 286 more; 258 of them fail on `40b56b4`. 53 mistakes put into the code one by one: all noticed.
+* In the development container, Python 3.12 with Docker: 4,673 passed, 14 skipped, 2 expected failures (RC10D.2B on GitHub: 4,271 / 14 / 2). Browser: 22 passed (21). The numbers of GitHub: in the description there.
 * Drills A to O with the real server on file systems that are really full: 15 of 15. The recovery drills of RC10D.2B: 12 of 12.
-* A process ended at each of 305 steps of a patch, its undo, its way back and its recovery, on one and on two file systems, also with files that somebody else has made, saved again or deleted (1,537 ends): always one side or the other, and nothing of somebody else was touched.
+* A process ended at each of 353 steps of a patch, its undo, its way back and its recovery, on one and on two file systems, also with files that somebody else has made, saved again or deleted (1,777 ends): always one side or the other, and nothing of somebody else was touched.
 * A second real program that saves while patches are applied and undone: `40b56b4` lost work in 24 and 31 of 150 rounds, now in none (two runs each).
 
 Reports:

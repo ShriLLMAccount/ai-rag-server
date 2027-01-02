@@ -1011,6 +1011,7 @@ class PatchService:
             msg = f"apply failed ({type(exc).__name__}: {str(exc)[:200]}) and the rollback is incomplete: {back.in_words()}"
             if not back.left:  # nothing that a further attempt could do: a person decides about the rest
                 self._note(patch_id, user_id, "failed", msg, "patch_failed", error=type(exc).__name__)
+                self._drop(self._stage(patch_id), "*.was")
             else:  # it stays "applying", which is what ``recover`` looks for
                 self._note(patch_id, user_id, "applying", msg, "patch_failed", error=type(exc).__name__)
             self._stopped_here.add(patch_id)
@@ -1069,7 +1070,12 @@ class PatchService:
         writing. Only what lies on the file system of the workspaces goes."""
         if stage != bdir and not self._kept(stage):
             shutil.rmtree(stage, ignore_errors=True)
-        for p in bdir.glob("*.set"):
+        self._drop(bdir, "*.set", "*.was")
+
+    @staticmethod
+    def _drop(d: Path, *names: str) -> None:
+        """Second names that are needed no longer. They take no room here, but a backup would hold each of them as a file of its own."""
+        for p in (p for n in names for p in d.glob(n)):
             with contextlib.suppress(OSError):
                 p.unlink()
 
@@ -1136,6 +1142,11 @@ class PatchService:
                 if _content(moving.look(orig)) != f["base_sha256"]:
                     drifted.append(f["path"])  # edited after the staleness check: never overwrite it
                 entry["was"] = st.st_ino
+                try:  # While this name is there, no file that somebody saves later can get the number of the original.
+                    if safefs.second_name_of(root, f["path"], stage / f"{i}.was") and (stage / f"{i}.was").lstat().st_ino != st.st_ino:
+                        drifted.append(f["path"])
+                except (FileNotFoundError, PathError):
+                    drifted.append(f["path"])
                 entry["mode"], entry["rights"] = 0o755 if st.st_mode & stat.S_IXUSR else 0o644, st.st_mode & 0o777
                 mode = entry["mode"] if mode is None else mode
             else:
@@ -1188,6 +1199,10 @@ class PatchService:
                 continue
             if said:
                 getattr(back, said).append(f["path"])
+            # Something newer has its place, and an earlier version of somebody lies here: it is kept under a name that the message gives.
+            slot = self._stage(bdir.name) / f"{i}.swap"
+            if said in ("edited", "unclear") and (held := moving.look(slot)) is not None and held.content not in (f["base_sha256"], _wrote(f)):
+                moving.keep(slot)
         with contextlib.suppress(OSError):
             safefs.sync_dirs(root, [*back.restored, *back.newer])
         for i, f in enumerate(files):  # somebody had a file of the patch open, and has written into it since it was taken away
@@ -1243,7 +1258,7 @@ class PatchService:
 
         if here is not None and here.content == base and (held is None or held.content == base):
             return ""  # somebody has done it already
-        if held is not None and here is not None and not copied and here.ino == entry.get("was") and held.ino != here.ino:
+        if held is not None and here is not None and not copied and held.ino != here.ino and self._is_original(stage, i, f, entry, here):
             moving.exchange(root, path, slot, lambda s: s == here)  # the same interruption: the original is back, and the slot holds what somebody saved
             return "edited"
         if here is None:
@@ -1262,6 +1277,15 @@ class PatchService:
         if copied:
             moving.keep(slot)
         return "restored" if held is not None and held.content == base else "newer"
+
+    @staticmethod
+    def _is_original(stage: Path, i: int, f: dict[str, Any], entry: dict[str, Any], here: moving.Seen) -> bool:
+        """The very file of before the patch, as it was then. Its number alone says nothing: a file system gives the number of a file that is gone to
+        the next one, and that can be what somebody has saved last. Without second names the content has to do beside it."""
+        if here.content != f["base_sha256"]:
+            return False
+        was = moving.look(stage / f"{i}.was")
+        return here.same_file(was) if was is not None else here.ino == entry.get("was") and stage.stat().st_ino == entry.get("at")
 
     def _take_back_by_content(self, root: str, bdir: Path, i: int, f: dict[str, Any], entry: dict[str, Any]) -> str:
         """For a patch that an earlier version was applying when it ended. It wrote down nothing by which its files could be told from others of the same
@@ -1408,6 +1432,8 @@ class PatchService:
         self._as_before.discard(pid)
         if whole:
             self._clear(bdir)
+        elif status != "applying":
+            self._drop(self._stage(pid), "*.was")
         return status != "applying"
 
     def unfinished(self) -> int:
@@ -1501,6 +1527,9 @@ class PatchService:
                 moving.keep(slot)  # somebody has written into the replaced file afterwards: not the original any more, and not ours to remove
             if f["op"] != "create":
                 self._from_copy(bdir, stage, i, f, listed.get(i, {}))
+                (stage / f"{i}.was").unlink(missing_ok=True)
+                with contextlib.suppress(OSError):  # see _prepare. Without it the content has to do
+                    safefs.second_name(slot, stage / f"{i}.was")
         if (bdir / LIST).exists():
             os.rename(bdir / LIST, bdir / UNDOING)
         elif not (bdir / UNDOING).exists():
@@ -1558,13 +1587,15 @@ class PatchService:
             held, here = moving.look(slot), moving.look_at(root, f["path"])
             if held is None or held.content in (f["base_sha256"], _wrote(f)):
                 continue
-            # The originals that can have come from the slot: the file itself of before the patch, or its copy.
-            originals = [listed.get(i, {}).get("was"), *(s.ino for p in (bdir / f"{i}.orig", stage / f"{i}.from") if (s := moving.look(p)) is not None)]
+            # The originals that can have come from the slot: the file itself of before the patch, or its copy. And nobody has written into it since.
+            original = here is not None and here.content == f["base_sha256"] and (
+                any(here.same_file(moving.look(p)) for p in (bdir / f"{i}.orig", stage / f"{i}.from")) or self._is_original(stage, i, f, listed.get(i, {}), here))
             if f["op"] == "create" and here is None:
                 moving.bring_or_keep(root, f["path"], slot)
-            elif f["op"] != "modify" or here is None or here.ino not in originals or not moving.exchange(root, f["path"], slot, lambda s, here=here: s == here):  # type: ignore[misc]
+            elif f["op"] != "modify" or not original or not moving.exchange(root, f["path"], slot, lambda s, here=here: s == here):  # type: ignore[misc]
                 moving.keep(slot)
         os.rename(bdir / UNDOING, bdir / LIST)
+        self._drop(stage, "*.was")
 
     def _undo_stopped(self, root: str, patch_id: str, files: list[dict[str, Any]], user_id: str, said: str) -> None:
         """The patch is still shown as applied; what is true of its files stands beside that."""

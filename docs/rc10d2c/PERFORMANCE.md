@@ -21,8 +21,11 @@ Measured, not estimated, in the development container (4 vCPU, 16 GB, Python 3.1
 | | taken back / recovered | 427 / 507 ms | 531 / 613 ms |
 | | room | 20 MB | **40 MB** |
 
-**The price.** The originals take twice the room, from the preparation until the undo (then nothing is left). Applying takes 8 to 36 % longer, the ways back 21 to 109 %, most with many small files: every file is looked at, compared and flushed once more. In each case here it is less than a third of a second. Highest memory: unchanged (5, 46 and 201 MB above
+**The price.** The originals take twice the room, from the preparation until the undo (then nothing is left). Applying takes 8 to 36 % longer in this table, the ways back 21 to 109 %, most with many small files: every file is looked at, compared and flushed once more. In each case here it is less than a third of a second. Highest memory: unchanged (5, 46 and 201 MB above
 the application itself; contents and differences of a patch are held in memory, as before). Preparing includes the copies and takes 41 instead of 32 ms, 26 instead of 20, 58 instead of 37.
+
+Measured once more after the correction of what GitHub had found (the original gets a second name, which takes no room), three times two rounds: room and memory the same; 100 files of 8 kB 81 ms to apply and 57 ms to undo (`40b56b4` in the same run: 56 and 26), 20 of 200 kB 201 and 156 (192 and 114), 5 of 4 MB 906 and 691 (822 and 512).
+Over both measurements applying takes 5 to 45 % longer, and the ways back 21 to 117 %.
 
 Limits of these numbers: one container, one fast disk, files in the cache. On a disk that flushes slowly the additional flushes weigh more.
 

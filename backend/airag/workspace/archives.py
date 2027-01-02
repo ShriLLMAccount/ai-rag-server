@@ -312,6 +312,7 @@ def _put_all(root: str, plan: list[tuple[_Entry, str]], beside: Path, overwrite:
             if old is not None and old.content == moving.NO_FILE:
                 raise PathError("target exists and is not a regular file")
             new = moving.look(slot)
+            safefs.second_name(slot, beside / f"{i}.set")  # so that no file that somebody saves later gets its number, and is taken for it
             if not (moving.bring(root, dest, slot) if old is None else moving.exchange(root, dest, slot, lambda s, old=old: s == old)):  # type: ignore[misc]
                 changed = ArchiveError(f"{_printable(dest)} was changed by somebody while the archive was being imported. Nothing was imported")
                 changed.status = 409

@@ -33,10 +33,11 @@ Development container: 4 vCPU, 16 GB, Python 3.12.3, SQLite 3.45.1, Docker. Simu
 
 | Run | Kind | Result |
 |---|---|---|
-| Everything except the browser | unit, integration, security, Docker sandbox | 4,617 passed, 14 skipped, 2 expected failures. Put together from two runs: in the first one Docker was not running, and its files were repeated with it |
-| The 228 new tests on `40b56b4` | regression | 208 failed, 20 passed |
-| 50 faults put into the code one by one | mutation | 50 noticed |
-| Processes ended at every step of a patch, its undoing, its way back and its recovery, on one and two file systems, with and without files of somebody else | 1,537 ends | no mixture, no lost original, nothing of somebody else touched |
+| Everything except the browser | unit, integration, security, Docker sandbox | 4,673 passed, 14 skipped, 2 expected failures, in one run; after it, two more tests with a small correction (a file that is deleted while the originals are copied), run with all tests of patches. (`5792084` said 4,617 here; that was put together and not observed) |
+| The 286 new tests on `40b56b4` | regression | 258 failed, 28 passed |
+| `5792084` on GitHub | all seven jobs | **3 of 7 failed**, each with the same one of the new tests. It showed a fault of the correction ([rc10d2c/FINDINGS.md](rc10d2c/FINDINGS.md#found-by-github-in-the-correction-itself)); corrected after it |
+| 53 faults put into the code one by one | mutation | 53 noticed |
+| Processes ended at every step of a patch, its undoing, its way back and its recovery, on one and two file systems, with and without files of somebody else | 1,777 ends | no mixture, no lost original, nothing of somebody else touched |
 | A second program that saves at random moments, 150 rounds, twice | real processes | work lost in 24 and 31 rounds on `40b56b4`, in none now |
 | Drills A to O; six of them on ext4; `scripts/recovery_drill.py` | real server and commands | 15 of 15; 6 of 6; 12 of 12 |
 | Data left in the middle of work, exchanged with `b754d85` and `40b56b4` in both directions | the real code of each commit | 4 of 4 |
