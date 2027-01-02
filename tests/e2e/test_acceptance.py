@@ -57,14 +57,14 @@ def test_acceptance_journeys(tmp_path: Path) -> None:
     restored = tmp_path / "restored"
     r = airag(restored, "backup", "restore", str(RC8 / "backup.tar.gz"))
     assert r.returncode == 0 and "SIGN-IN WAITS" in r.stdout, r.stdout + r.stderr
-    r = airag(restored, "user", "confirm", "--all", "--yes")  # on another machine the passwords of a backup wait for that (RC10D.3A)
-    assert r.returncode == 0, r.stderr
     common = {"AIRAG_SANDBOX__BACKEND": "docker", "AIRAG_SANDBOX__UID": str(os.getuid() or 1000), "AIRAG_KEY_OUTSIDE": "no-key-" + "x" * 12}
     app, second, shots = Installation(old, **common), Installation(restored, **common), tmp_path / "screenshots"
     shots.mkdir()
     try:
         app.start()
-        second.start()
+        second.start()  # which brings the data of RC8 up to date
+        r = airag(restored, "user", "confirm", "--all", "--yes")  # on another machine the passwords of a backup wait for that (RC10D.3A)
+        assert r.returncode == 0, r.stderr
         with LiveServer(make_model("ada")) as ada, LiveServer(make_model("bea")) as bea, LiveServer(make_model("vec")) as vec, LiveServer(make_control(app)) as control:
             env = {**os.environ, "BASE": app.url, "RESTORED": second.url, "CONTROL": control.url, "ADA": ada.url, "BEA": bea.url, "VEC": vec.url, "OUT": str(shots),
                    "AIRAG_E2E_USER": FACTS["username"], "AIRAG_E2E_PASSWORD": TEST_PASSWORD, "FACTS": json.dumps(FACTS), "FILES": str(_files(tmp_path / "files")), "SPEC": SPEC}

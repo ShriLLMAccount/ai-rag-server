@@ -53,7 +53,7 @@ walk([], async ({ page, step, must, sizes, api, BASE }) => {
     const p = (await api('get', '/api/projects')).find((x) => x.name === 'Harbour');
     await page.selectOption('#routing select[aria-label=Project]', p.id);
     await page.selectOption('#routing select[aria-label="Class of the data"]', 'public');
-    await page.waitForSelector('#routing td:has-text("asked first")');
+    await page.waitForSelector('#routing td:has-text("if that fails")'); // the answer for this project: before the choice, the page already names one that is asked first
     const rows = await page.locator('#routing table').first().locator('tbody tr').allTextContents();
     must(rows.length === 2 && /asked first.*one/.test(rows[0]) && /if that fails.*two/.test(rows[1]), rows.join('\n'));
     await page.locator('#routing summary').first().click();

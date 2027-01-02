@@ -1,5 +1,7 @@
 # Who can sign in after a recovery
 
+**This is the state of RC10D.2B.** What holds since RC10D.3A: [../rc10d3a/SIGN_IN_AFTER_RECOVERY.md](../rc10d3a/SIGN_IN_AFTER_RECOVERY.md).
+
 What RC10D.2B does, what it does not, and a design for RC10D.3. The owner's decision: keep the present passwords where it is surely the same installation and the same account; elsewhere no silent return of an old password, and nobody locked out for good.
 
 ## What holds now

@@ -220,8 +220,10 @@ def test_the_right_password_makes_up_for_mistyped_ones(app_ctx: Both, bob: str) 
 def test_defect_whoever_is_refused_leaves_nothing_in_memory() -> None:
     """Somebody who is blocked can go on asking, with another name each time."""
     lim = SlidingWindowLimiter(5, 300)
-    for i in range(1000):
-        assert not lim.blocked(f"user:{i}") and lim.retry_after(f"user:{i}") == 0
+    for i in range(500):
+        assert not lim.blocked(f"user:{i}")
+    for i in range(500, 1000):
+        assert lim.retry_after(f"user:{i}") == 0
     assert len(lim._events) == 0
     lim.hit("a")
     assert len(lim._events) == 1

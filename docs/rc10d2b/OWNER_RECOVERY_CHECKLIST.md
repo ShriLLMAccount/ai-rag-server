@@ -10,7 +10,7 @@ None of this was done by the development. Use a copy of your data or invented da
 | ☐ 2 | `./airagctl verify NAME --trial-restore` | `"usable": true` and `"uploads_not_as_recorded": 0` |
 | ☐ 3 | **Choose the disk or place of the encrypted second copy** ([why and how](../rc7/BACKUP_AND_RECOVERY.md#the-second-copy-on-another-disk)). With `age`: `./airagctl export-backup NAME - \| age -p -o /mnt/usb/NAME.age` | the file is there, and the passphrase is somewhere else than the file and this machine |
 | ☐ 4 | Get that copy back: `age -d /mnt/usb/NAME.age \| ./airagctl import-backup -` | "imported and verified"; `./airagctl backups` lists it as `imported` |
-| ☐ 5 | Restore it on another machine or in a second checkout with another data directory and other ports. Before anybody else can reach it: new passwords for accounts whose password was changed since the backup, or that should not come in any more ([how](../rc7/BACKUP_AND_RECOVERY.md#passwords-after-a-restore-on-another-machine)) | you can sign in, search, open a document and read a conversation |
+| ☐ 5 | Restore it on another machine or in a second checkout with another data directory and other ports. `./airagctl user confirm` shows who waits: confirm the passwords that are still right, and set new ones for the others ([how](../rc10d3a/SIGN_IN_AFTER_RECOVERY.md)) | you can sign in, search, open a document and read a conversation |
 | ☐ 6 | There: `./airagctl reconcile`, compare with the accounts at your providers, then with the numbers and `--confirm` | before it, Costs → Connections says that nothing leaves your network; after it, the mode you chose |
 | ☐ 7 | Copies of `.env` and `configuration/` by a private way | they are **not** in a backup |
 | ☐ 8 | Timer for the daily backup (`deploy/systemd/airag-backup.*`) | tomorrow there is a new one |
@@ -36,6 +36,6 @@ None of this was done by the development. Use a copy of your data or invented da
 1. Do not delete anything. Copy the data directory somewhere if there is room.
 2. `./airagctl backups`, then `verify` of the newest `good` one. What the list says is what was found at the last check.
 3. `./airagctl restore NAME`. The present data is moved aside, not deleted.
-4. Read what it says: how many accounts can sign in with the password of the backup, whose is known to be an old one, rules that were kept, and whether a reconciliation is needed.
+4. Read what it says: which accounts cannot sign in until you have confirmed them (`./airagctl user confirm`, since RC10D.3A), rules that were kept, and whether a reconciliation is needed.
 5. `./airagctl undo-restore` if it was the wrong one.
 6. `./airagctl cleanup --previous-data` only when you are sure.

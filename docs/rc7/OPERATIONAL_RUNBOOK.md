@@ -71,7 +71,7 @@ A browser that loses its connection does not stop an answer; it is there when th
 | A provider is "down" | Admin → Providers → Diagnose. Nothing is sent to another provider instead. After several failures in a row requests are refused for a short time ("repeated failures") |
 | The sandbox is "unavailable" | `./airagctl preflight`, and `docker compose --profile sandbox logs sandbox-broker` |
 | Containers `airag-exec-…` are left | They are removed at the next start of the broker, those of this installation only |
-| Forgotten password | `./airagctl` has no command for it: `docker compose exec app airag user set-password <name>` |
+| Forgotten password | `./airagctl user set-password <name>`. All commands for accounts: [../rc10d3a/ACCOUNT_MANAGEMENT.md](../rc10d3a/ACCOUNT_MANAGEMENT.md) |
 
 ## Not automatic
 

@@ -20,13 +20,17 @@ migrates it after its backup. Evidence and limits: `docs/rc9/`. **Not production
 - **An upgrade that changes the schema is refused if its backup would be incomplete** (an upload or a workspace is missing or damaged), before anything is stopped. `--accept-incomplete-backup` accepts it.
 - `undo-restore` keeps what was decided and used since, ends all sessions like a restore, and refuses data that this version cannot use. `--force` is for a damaged database that can still be read.
 - `verify` and the page name the state of a backup: good, incomplete, damaged, not checked. An undamaged archive whose upload is not what was uploaded counts as incomplete, no longer as good.
-- **A restore over the same installation keeps the present passwords.** On another machine those of the backup are valid, and the restore says what to do: `docs/rc10d2b/SIGN_IN_AFTER_RECOVERY.md`.
+- **A restore over the same installation keeps the present passwords. On another machine those of the backup let nobody in** until you have confirmed them at the machine (`airagctl user confirm`) or set new ones: `docs/rc10d3a/SIGN_IN_AFTER_RECOVERY.md`. A script that restores somewhere else and signs in needs that step.
+- **Only administrators push with the git credential of the server.** For others: `airagctl user allow-push NAME`.
+- Disabling the only administrator who can sign in is refused without `--force`. Workers that somebody has let in end when that account is disabled, demoted or removed.
+- `POST /api/auth/login` answers 403 with `code: sign_in_held` for an account that waits. A page that was opened by another person gets 409 with `code: other_user`.
 - `prune` keeps the newest complete backup of each kind, also if it is older than asked for, and deletes nothing where it cannot find out which one is complete. `export-backup` reads the whole archive first.
 - The list of backups and the page say what the last check found *then*, and that a file has changed since. Backups that an older version has checked count as not checked until the next `verify`.
 - Requests that are counted on a day still to come (the clock was set back) count as used today, and hold connections outside after a restore.
 - The first start after RC10D.1 or earlier cleans remains of earlier deletions out of the search index. There is no migration of the schema.
 
 ### Added
+- **Accounts on the host**: `airagctl user` lists, creates, disables, demotes, signs out, confirms and removes them; removing transfers what they own and deletes nothing. *Sign out everywhere* in the page. `docs/rc10d3a/ACCOUNT_MANAGEMENT.md`.
 - **Record of costs**: every request with its purpose, tokens and cost; *unknown* is a value of its own and never zero. Budgets for a day and a month that hold for requests at the same time.
 - **Connections**: everything, only the own network, or only this computer (offline). One page shows every connection that is possible and why.
 - **Conversations**: pin, search in the text, change a question and keep the earlier version, answers to choose from, drafts, copy from a place, previews, formulas, summary of long conversations, and what an answer is based on.
@@ -41,6 +45,9 @@ migrates it after its backup. Evidence and limits: `docs/rc9/`. **Not production
 - Reranking (experimental, off), `workers/common/airag_fit.py` (estimates which model fits which machine), *First steps* with a demonstration that needs no model.
 
 ### Fixed
+- After the review of RC9 (RC10D.3A), accounts and sessions: an account that was disabled, demoted or given a new password while somebody signed in still got a session; a worker that was revoked while it waited got the next question; evaluations went on without the rights for them; undoing a restore chose a password by the clock; a deleted account
+  could come back enabled. Ten typing mistakes of one person no longer lock out everybody behind the same address. The sign-in page tells a wrong password from a server in trouble, several tabs go on after signing in anew, and nothing of the person before stays in the browser. Large uploads are read only from somebody who is signed in.
+  Evidence: `docs/rc10d3a/`.
 - After the review of RC9 (RC10D.2C), full and failing storage: a request that failed said "nothing was partially saved" although a project, a file or a message was there; now the answer says `rejected`, `partial` (with names) or `unknown`, and a missing audit entry no longer turns a success into an error but waits and is announced
   (`X-AIRAG-Incomplete`). A patch that does not fit is refused before its first file is touched, and putting files back needs no room. No model is asked when its answer could not be kept. Reviews and index updates end instead of staying "running". A server on a full disk answers 503 with the reason and starts by itself when there is room.
   `/healthz` no longer waits for the write lock; new: `/livez` and `/readyz`. Evidence: `docs/rc10d2c/`.

@@ -145,8 +145,8 @@ The first start after a restore:
 
 * Everybody signs in again. Workers are enrolled again.
 * **Accounts are those of the backup**, with exceptions: somebody whom you locked out or deleted since then stays locked out (`airag user enable NAME`), and who lost the rights of an administrator does not get them back.
-* **Passwords: the present ones stay** if it is surely the same account: the same installation, its table of accounts undamaged, the same number and the same name. Otherwise, on a new machine for example, nobody can know whether a password was changed since. Then those of the backup are valid, and the restore says how many, and whose
-  it knows to be older. What to do then: [below](#passwords-after-a-restore-on-another-machine).
+* **Passwords: the present ones stay** if it is surely the same account: the same installation, its table of accounts undamaged, the same number and the same name. Otherwise, on a new machine for example, nobody can know whether a password was changed since. Then those of the backup
+  wait: they let nobody in until you have confirmed them or set new ones. The restore names the accounts. What to do then: [below](#passwords-after-a-restore-on-another-machine).
 * **What protects privacy and money does not go back in time** (since RC10D.2B). Of the present and the restored data the stricter applies, and every difference is named:
   * offline mode; providers and search services that were switched off or deleted; what a provider may receive; "only free" and "nobody has decided"; budgets and limits; a provider whose address, kind or key has changed is switched off until you have looked at it;
   * the confidentiality of projects, conversations and files, and the consent to send documents to an embedding model;
@@ -180,19 +180,20 @@ directory; set `AIRAG_HOST_DATA_DIR` to it.
 | The newest backup is damaged | `verify` names the file. Take the one before |
 | The newest backup is incomplete | It can be restored. Look with `verify` whether an older one has the missing file, and take that single file from there with `unpack` |
 | After a restore no provider outside answers | "offline mode … since data was restored": `./airagctl reconcile` |
-| No administrator can sign in after a restore | The one in the backup was locked out since. On the machine: `airag user enable NAME`, or `airag user create --admin NAME` |
+| No administrator can sign in after a restore | The one in the backup was locked out since. On the machine: `./airagctl user list` says who is disabled and who waits; `./airagctl user enable NAME`, `./airagctl user confirm NAME`, or `./airagctl create-admin NAME` |
+| "Your password is right, but this account came back with a backup" | `./airagctl user confirm`: [passwords after a restore](#passwords-after-a-restore-on-another-machine) |
 | The restore says that the server uses the data | Stop it. `airagctl restore` does that itself |
 
 ## Passwords after a restore on another machine
 
-The passwords of the backup are valid there, also one that was changed later because somebody else knew it. The application does not lock everybody out because of that: if the only administrator were locked out, nobody could help. So, on the machine, **before anybody else can reach it**:
+They let nobody in until you have said at the machine that they are still right, because one of them may have been changed since for a good reason (since RC10D.3A; before, they were valid at once). The restore names the accounts. The same holds for single accounts when a restore over present data could not compare them.
 
-1. After `./airagctl restore`, and before you open a tunnel, a firewall or a proxy: is there an account whose password was changed since the backup, or a person who should not come in any more?
-2. For each: `docker compose exec app airag user set-password NAME`, or `docker compose exec app airag user disable NAME`. If you are not sure, do it for all.
-3. No password is known any more: `docker compose exec app airag user create --admin NAME`. That needs access to the machine and nothing else, so nobody is locked out for good.
+1. `./airagctl start`, if the restore has not done it. Then `./airagctl user confirm`: who waits, and what each account may do.
+2. The password is still the right one: `./airagctl user confirm NAME`. You are not sure, or nobody knows it: `./airagctl user set-password NAME`. The person should not come in any more: `./airagctl user disable NAME`. All of them at once, after a question: `./airagctl user confirm --all`.
+3. No password is known, or no administrator is left: `./airagctl create-admin NAME`. That needs access to the machine and nothing else, so nobody is locked out for good.
 4. Sessions have ended with the restore. Workers need new tokens.
 
-The same when a restore over present data says that an account has the earlier password again.
+This is a question of its own: `./airagctl reconcile`, about providers and costs, lets nobody in, and confirming a password releases no request. Every case in a table, and the checklist: [../rc10d3a/SIGN_IN_AFTER_RECOVERY.md](../rc10d3a/SIGN_IN_AFTER_RECOVERY.md).
 
 ## Limits, said plainly
 

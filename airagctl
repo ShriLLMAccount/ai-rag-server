@@ -457,7 +457,7 @@ cmd_user() {
             if (($# == 0 || DRY)); then airag user confirm; return; fi
             [[ " $* " != *" --all "* ]] || { airag user confirm; question="Let all accounts that wait sign in with the password of the backup?"; } ;;
         create | set-password)
-            (($# > 0)) && [[ $name != -* ]] || usage_error "user $what ${what/#create/create [--admin]} NAME" ;;
+            [[ $# -gt 0 && $name != -* ]] || usage_error "user $what ${what/#create/create [--admin]} NAME" ;;
         disable | enable | grant-admin | revoke-admin | allow-push | deny-push | end-sessions) ;;
         remove) question="Remove the account $1 for good? Nothing that it owns is deleted; without --transfer-to OTHER this is refused if it owns anything." ;;
         *) usage_error "user list|create|set-password|disable|enable|grant-admin|revoke-admin|allow-push|deny-push|sessions|end-sessions|confirm|remove" ;;

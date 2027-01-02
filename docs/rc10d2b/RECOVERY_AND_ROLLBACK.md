@@ -28,7 +28,7 @@ Otherwise a new one is made before the first migration, the old file stays, and 
 
 * Refused, with exit code 1 and before `airagctl` stops the application, if what would come back has a newer schema, another migration, no database, or a damaged one. `--force` only helps for a database that is damaged and can still be read.
 * The earlier data learns first what was decided and used since: [PRIVACY_AND_SPENDING.md](PRIVACY_AND_SPENDING.md).
-* Who can sign in with which password: [SIGN_IN_AFTER_RECOVERY.md](SIGN_IN_AFTER_RECOVERY.md).
+* Who can sign in with which password: [../rc10d3a/SIGN_IN_AFTER_RECOVERY.md](../rc10d3a/SIGN_IN_AFTER_RECOVERY.md).
 * All sessions, worker tokens and enrolments end, and unfinished runs wait, as after a restore.
 * Any number of times in both directions.
 

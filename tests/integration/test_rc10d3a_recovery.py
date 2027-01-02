@@ -74,6 +74,7 @@ def test_defect_the_restore_names_who_waits_and_what_to_do(home: Path, tmp_path:
     listed = say(tmp_path / "fresh", "user", "list")
     assert listed.count("sign-in=waits for a confirmation") == 2
     shown = say(tmp_path / "fresh", "user", "confirm")
+    assert "2 account(s) cannot sign in until somebody at the machine" in airag(tmp_path / "fresh", "preflight").stdout
     assert "administrator: providers, costs, workers and backups" in shown and "its own projects only" in shown and say(tmp_path / "fresh", "user", "list") == listed, "looking changes nothing"
 
 

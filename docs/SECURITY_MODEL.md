@@ -38,7 +38,8 @@ are internal to the AI-assisted process; no independent external review has been
   scrypt (N=2^15, r=8). Unknown usernames are hashed against a dummy to avoid timing-based enumeration.
 * Server-side sessions with random tokens; cookie `HttpOnly`, `SameSite=Strict`, `Secure` when
   configured; absolute (168 h) and idle (24 h) expiry; logout and password change revoke sessions.
-* Login throttling (5 failures / 5 minutes per account and client) and a per-user API rate limit.
+* Login throttling (5 failures / 5 minutes per account and client, 10 different names per client) and a per-user API rate limit.
+* Everything about accounts, and when a session or a right ends: [rc10d3a/AUTHENTICATION_MODEL.md](rc10d3a/AUTHENTICATION_MODEL.md).
 
 ### CSRF and browser hardening
 * State-changing requests need the `X-CSRF-Token` header bound to the session, and are refused when the
@@ -72,7 +73,8 @@ are internal to the AI-assisted process; no independent external review has been
   Prompts and message content are not logged unless `log_prompts = true`. Review reports and
   conversation exports are **not** redacted (they are the owner's own data).
 * The GitHub push token is read from an environment variable at push time and given to that one git
-  process through `GIT_ASKPASS`; it is never exposed to the sandbox or to model context.
+  process through `GIT_ASKPASS`; it is never exposed to the sandbox or to model context. It is its owner's:
+  only administrators push with it, and accounts to which it was allowed (`airag user allow-push NAME`).
 * Repository: `.gitignore` for data, credentials and model files; `scripts/secret_scan.py` (tracked
   files, staged changes, full history) in CI and as an opt-in pre-commit hook; GitHub secret scanning
   and push protection are enabled.
@@ -143,8 +145,8 @@ are internal to the AI-assisted process; no independent external review has been
 * **Sandbox:** besides the limits above, `RLIMIT_FSIZE` equals the workspace quota and the broker kills an execution
   whose workspace grows beyond the quota (status `quota`). The compose broker mounts the workspaces and `configuration/`, both read-only. It gets
   all variables of `.env`, so also provider keys; it does not use them, and commands in the sandbox do not see them.
-* **Login:** failures are throttled per (username, client address) with a high ceiling per username; a successful
-  login clears only that client's per-username counter; password changes share the budget. Two passwords are checked at a time, because each check takes 32 MB, and the limit is asked again before each. Set
+* **Login:** failures are throttled per (username, client address), and an address for failing with many names; a successful
+  login clears only its own name for that client; password changes share the budget. Two passwords are checked at a time, because each check takes 32 MB, and the limit is asked again before each. Set
   `AIRAG_TRUSTED_PROXIES` behind a tunnel/proxy (a start-up warning appears when `AIRAG_PUBLIC_BASE_URL` is set without it).
 * **Backups** are hashed in the same pass that archives them, verified after creation, restored only into the known
   layout, and keep the owner-executable bit. The manifest is still unsigned.
@@ -216,7 +218,7 @@ are internal to the AI-assisted process; no independent external review has been
 
 * **A restore, its undoing and the return to an older version do not loosen anything.** Of the present and the coming data the stricter rule applies to connections, providers, search services, budgets, limits, confidentiality, consent, locked accounts and administrators; what was used counts on.
 * **If the present state is not known, nothing leaves the own network** until an administrator on the machine has confirmed it (`airag reconcile --confirm`). No page and no request can do that.
-* **Passwords:** an account that is surely the same one (same installation, undamaged table of accounts, same number and name) keeps its present password. Elsewhere that of the backup is valid, and the operator is told to change or lock what was given up; nothing enforces that yet: [rc10d2b/SIGN_IN_AFTER_RECOVERY.md](rc10d2b/SIGN_IN_AFTER_RECOVERY.md).
+* **Passwords:** an account that is surely the same one (same installation, undamaged table of accounts, same number and name) keeps its present password. Elsewhere that of the backup lets nobody in before somebody at the machine has confirmed it (RC10D.3A): [rc10d3a/SIGN_IN_AFTER_RECOVERY.md](rc10d3a/SIGN_IN_AFTER_RECOVERY.md).
   Sessions, worker tokens and enrolments never come back.
 * Use that is counted on a day that is still to come counts as used today, so setting the clock back opens no allowance.
 * The stored result of a check is history. What relies on a backup reads it.
@@ -233,3 +235,13 @@ are internal to the AI-assisted process; no independent external review has been
 * **Nothing is deleted to make room.** What belongs to nobody, or has been changed since, is named and left.
 * **Files in a project belong to whoever saved them last.** A patch, its undo, its recovery and an import take back only the very files that they have placed. What they take out by mistake goes back or is kept in `patch-backups/`, readable for the account of the server only, and is deleted with the project. Links are moved, never followed.
 * A full disk is not a way in: without room nobody can sign in, and no check is left out. Details: [rc10d2c/REMEDIATION_REPORT.md](rc10d2c/REMEDIATION_REPORT.md).
+
+## RC10D.3A additions: accounts and sessions
+
+* **A password that came back with a backup, and cannot be compared with the present one, lets nobody in** until somebody at the machine has confirmed or replaced it. It is part of the stored password, so older versions cannot overlook it. Neither does confirming release what waits for `reconcile`, nor the other way round.
+* **Who has the machine decides about accounts.** There is no page for it. The last administrator who can sign in is not disabled, demoted or removed without `--force`, and `create-admin` is always possible.
+* **What was decided on is looked at again in the transaction that acts on it**: signing in, changing one's own password, giving work to a worker, taking its answer, pushing. An earlier approval does not outlive the permission.
+* **A right ends with everything that hangs on it**: work, evaluations, workers and enrolments of an account that is disabled, demoted or removed.
+* **A large body is read only from somebody who is known.** An address is stopped for trying many names, not for one person's typing mistakes.
+* **A browser belongs to one person at a time.** Requests name whose page they come from; the next person gets nothing of the one before.
+* A disabled account, a wrong password and an unknown name are not told apart. That an account waits is said only to somebody who knows its password.

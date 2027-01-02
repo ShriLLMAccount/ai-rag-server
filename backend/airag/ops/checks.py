@@ -207,17 +207,20 @@ def _care(settings: Settings, now: float) -> Iterator[tuple[str, str, str]]:
 
 def _held(settings: Settings) -> Iterator[tuple[str, str, str]]:
     """After a restore that could not learn what has happened since."""
-    from .restored import held
+    from .restored import held, waiting
 
     if not settings.db_path.is_file():
         return
     try:
-        why = held(settings.db_path)
+        why, waits = held(settings.db_path), waiting(settings.db_path)
     except (sqlite3.Error, ValueError, OSError):  # said elsewhere
         return
     if why:
         yield "after a restore", WARN, (f"nothing leaves your own network until you have reconciled it, because {why[0]}."
                                         f" {command('reconcile', 'reconcile')} shows what is known and how to go on")
+    if waits:
+        yield "after a restore", WARN, (f"{len(waits)} account(s) cannot sign in until somebody at the machine has confirmed their password or set a new one."
+                                        f" {command('user confirm', 'user confirm')} shows who they are")
 
 
 def _configuration(settings: Settings) -> Iterator[tuple[str, str, str]]:

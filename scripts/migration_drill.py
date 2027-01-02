@@ -70,8 +70,9 @@ for (t,) in c.execute("SELECT name FROM sqlite_master WHERE type='table' AND sql
     if t in skip or "fts" in t: continue
     names = [r[1] for r in c.execute(f"PRAGMA table_info({t})")]
     out["columns"][t] = [n for n in KNOWN.get(t, names) if n in names]
-    rows = sorted(hashlib.sha256(repr(r).encode()).hexdigest() for r in c.execute("SELECT " + ", ".join(f'"{n}"' for n in out["columns"][t]) + " FROM " + t))
+    rows = sorted(hashlib.sha256(repr(r).encode()).hexdigest() for r in c.execute("SELECT " + ", ".join(f'"{n}"' for n in out["columns"][t] if n != "password_hash") + " FROM " + t))
     out["tables"][t] = [len(rows), hashlib.sha256("".join(rows).encode()).hexdigest()[:16]]
+# The passwords are compared by themselves: on another machine they wait for a confirmation.
 out["users"] = dict(c.execute("SELECT username, password_hash FROM users"))
 out["integrity"] = c.execute("PRAGMA integrity_check").fetchone()[0]
 out["foreign_keys"] = len(c.execute("PRAGMA foreign_key_check").fetchall())

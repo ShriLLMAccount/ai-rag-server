@@ -33,7 +33,7 @@ MUTATIONS: list[tuple[str, str, str, str, str]] = [
     ("what the backup had instead is forgotten", f"{OPS}/policy.py", "(key in was and was[key] == p)", "False", "policy"),
     ("use is added instead of compared", f"{OPS}/policy.py", '"{c} = max({c}, excluded.{c})"', '"{c} = {c} + excluded.{c}"', "policy"),
     ("use is not taken over", f"{OPS}/policy.py", "    for t, key in COUNTERS.items():\n        if t not in there:", "    for t, key in COUNTERS.items():\n        if t:", "policy"),
-    ("what is not known is zero", f"{OPS}/restored.py", "        if unknown:\n            policy.hold(new, unknown)", "        if unknown:\n            pass", "policy"),
+    ("what is not known is zero", f"{OPS}/restored.py", "            policy.hold(new, unknown)\n", "", "policy"),
     ("a hold does not stop anything", "backend/airag/core/connections.py", '"own_network" if self.held() else "normal", key', '"normal", key', "policy"),
     ("a clock that was set back is not noticed", f"{OPS}/restored.py", "    if policy.clock_is_behind(new):", "    if False:", "policy"),
     ("reconciling can lower what is recorded", f"{OPS}/reconcile.py", "            if n < have:", "            if False:", "policy"),

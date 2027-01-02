@@ -310,7 +310,7 @@ function init() {
     noted = Date.now();
     toast("Done. But the server's storage does not take everything at present: the record of it in the audit log is added later. Tell the person who looks after the server.", "error", 10000);
   });
-  window.addEventListener("airag:unauthorized", () => { if (state.user) enter("You are not signed in any more. What you had typed into a field is still there when you sign in again."); });
+  window.addEventListener("airag:unauthorized", () => { if (state.user) enter("You are not signed in any more. Messages that were not sent and files that were not saved are still there when you sign in again."); });
   window.addEventListener("airag:other-user", () => { if (state.user) forgetEverything(); });
   if (tabs) tabs.onmessage = () => lookAgain();
   window.addEventListener("pageshow", (e) => { if (e.persisted) lookAgain(); }); // the browser has kept the page as it was, and somebody else may be signed in
