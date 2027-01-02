@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 from airag.auth.service import AuthError
 from airag.db import now
 from airag.gitops.service import GitError, GitService
-from conftest import login
+from conftest import login, requires_git
 from integration.test_rc7_data_safety import airag
 from rc10d2b_tools import db, world
 from rc10d3a_tools import NEW, OTHER, browser
@@ -73,6 +73,7 @@ def push(client: TestClient, pid: str) -> Any:
     return client.post(f"/api/projects/{pid}/git/push", json={"branch": "feature", "confirm": True})
 
 
+@requires_git
 def test_defect_an_ordinary_account_does_not_push_with_the_credential_of_the_owner(two: Any, pushes: list[dict[str, str]]) -> None:
     alice, bob, ctx = two
     mine, his = repository(alice, ctx), repository(bob, ctx)
@@ -83,6 +84,7 @@ def test_defect_an_ordinary_account_does_not_push_with_the_credential_of_the_own
     assert push(bob, mine).status_code == 404
 
 
+@requires_git
 def test_it_can_be_allowed_and_taken_back(two: Any, pushes: list[dict[str, str]]) -> None:
     _, bob, ctx = two
     pid = repository(bob, ctx)
@@ -93,6 +95,7 @@ def test_it_can_be_allowed_and_taken_back(two: Any, pushes: list[dict[str, str]]
     assert push(bob, pid).status_code == 403 and len(pushes) == 1
 
 
+@requires_git
 @pytest.mark.parametrize("withdrawn", ["the permission", "the rights of an administrator", "the account"])
 def test_a_permission_that_is_withdrawn_while_a_push_is_prepared_counts(two: Any, pushes: list[dict[str, str]], monkeypatch: pytest.MonkeyPatch, withdrawn: str) -> None:
     _, bob, ctx = two
@@ -108,6 +111,7 @@ def test_a_permission_that_is_withdrawn_while_a_push_is_prepared_counts(two: Any
     assert not list(Path(ctx.git._home).glob("airag-askpass-*")), "the helper with the credential is gone"
 
 
+@requires_git
 def test_who_asks_the_service_without_a_permission_gets_none(two: Any, pushes: list[dict[str, str]]) -> None:
     alice, _, ctx = two
     pid = repository(alice, ctx)

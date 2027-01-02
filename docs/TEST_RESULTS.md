@@ -12,6 +12,21 @@ target laptop, a GPU, a TPU, or against a live inference provider.
 | Py3.11 container | `python:3.11-slim` (digest-pinned) inside the dev container and in CI; no git, no Docker inside. |
 | GitHub runner | `ubuntu-24.04` hosted runner, Python 3.12.3, Docker, non-root user `runner`. |
 
+## RC10D.3A results (2027-01-02, branch `claude/beautiful-bardeen-4cx3x2`)
+
+Development container: 4 vCPU, 16 GB, Python 3.12.3, SQLite 3.45.1, Docker. Simulated providers, invented people. Everything in detail, with what failed on the way: [rc10d3a/TEST_RESULTS.md](rc10d3a/TEST_RESULTS.md).
+
+| Run | Kind | Result |
+|---|---|---|
+| Everything except the browser, on `6d63082` (before) | unit, integration, security, Docker sandbox | 4,673 passed, 16 skipped (two because ShellCheck was missing), 2 expected failures |
+| The same with this batch | the same, with ShellCheck | 4,774 passed, 14 skipped, 2 expected failures |
+| The 98 new tests on `6d63082` | regression | 79 failed (52 show wrong behaviour, 27 need something that did not exist), 19 passed |
+| 52 faults put into the code one by one; 11 of RC10D.2B in code that changed | mutation | 52 and 11 noticed |
+| Recovery drills A to M, storage drills A to O | real commands and server | 13 of 13, 15 of 15 |
+| Moving data of RC8 over three simulated machines; upgrades from RC5 that fail | real images | 102 of 102 checks, 34 of 34 |
+| Browser | headless Chromium | 23 passed |
+| GitHub Actions, `4f26411` | all seven jobs | six passed: Python 3.12 on x86-64 and ARM64 4,774 / 14 / 2 each, browser 23. Python 3.11: 4,680 passed and 6 failed, because new tests that need git did not say so; corrected after it |
+
 ## RC10D.2C results (2027-01-01, branch `claude/adoring-cerf-v8uog2`)
 
 Development container: 4 vCPU, 16 GB, Python 3.12.3, SQLite 3.45.1, Docker. Simulated providers, invented content. What each number means: [rc10d2c/REMEDIATION_REPORT.md](rc10d2c/REMEDIATION_REPORT.md#tests).
