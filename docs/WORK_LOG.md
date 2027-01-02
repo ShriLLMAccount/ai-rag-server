@@ -763,3 +763,26 @@ then the tests, then the correction. Details: [rc10d2c/FINDINGS.md](rc10d2c/FIND
 * Two of the mistakes that were put into the code on purpose were not noticed. One was caught by a second check; the other showed a test that had never tested its subject.
 
 **Next action:** the draft pull request on top of RC10D.2B, when the last commit has passed on GitHub; then the owner looks at it. RC10D.3 was not begun.
+
+
+## RC10D.3A (2027-01-02) — accounts, sign-in, sessions and permissions
+
+Branch `claude/beautiful-bardeen-4cx3x2` (assigned by the environment), from the exact RC10D.2C commit `6d63082`. The review branches were read, not merged. No change of the database schema.
+
+**Objective:** CLAUDE-018, -022, -023, -024, -083, -084, -086, -102, the owner's decision about passwords after a restore, and faults in the same paths. Nothing else.
+
+**Changes:** [rc10d3a/REMEDIATION_REPORT.md](rc10d3a/REMEDIATION_REPORT.md). **Each finding:** [rc10d3a/FINDINGS.md](rc10d3a/FINDINGS.md). **Tests and measurements:** [rc10d3a/TEST_RESULTS.md](rc10d3a/TEST_RESULTS.md). **Limits:** [rc10d3a/KNOWN_LIMITATIONS.md](rc10d3a/KNOWN_LIMITATIONS.md).
+
+**What was learned on the way:**
+
+* A rule that older versions should obey has to be where they look already. The wait is part of the stored password: an older version cannot read it, and refuses.
+* "Later" is no proof of "changed on purpose". What a restore has put in place has to be written down, then the clock is not needed.
+* Checking a password takes a tenth of a second on purpose, and that is a tenth of a second in which an account can be locked.
+* Whoever takes a right away thinks of the person, not of what the person has made with it: workers, enrolments, evaluations.
+* A request that the server has refused before doing anything may be sent again. One whose answer was lost may not. The page did not tell the two apart.
+* Two of the mistakes that were put into the code on purpose were not noticed: one test called only the first of two functions, and one mistake changed nothing that can happen. Test and mistake were corrected.
+* A drill compared whole rows of the table of accounts, and was right to complain: the change was meant, the comparison is now done column by column.
+* ShellCheck on GitHub is older than the one from PyPI, and stricter in one place. Both are used now.
+* A browser test failed once on GitHub with "conversation not found". It was not the machine: a page read its own address from the bar after it had been left.
+
+**Next action:** the owner reads [rc10d3a/HANDOFF.md](rc10d3a/HANDOFF.md) and decides about a draft pull request. RC10D.3B was not begun.

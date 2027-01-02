@@ -1,9 +1,11 @@
 # Handoff
 
-For the next person or agent picking this up. Last updated 2027-01-01 (RC10D.2C).
+For the next person or agent picking this up. Last updated 2027-01-02 (RC10D.3A).
 
 ## Where things stand
 
+* **RC10D.3A (branch `claude/beautiful-bardeen-4cx3x2`)** is about who gets in and what they may do: passwords of a backup wait on another machine until they are confirmed there, only administrators (and whom they name) push, a right ends with everything that hangs on it, accounts can be managed on the host, and a browser belongs to one person at
+  a time. It is built on the exact commit `6d63082` of RC10D.2C. It waits for the owner; no pull request was opened, its text is prepared. Start with [rc10d3a/HANDOFF.md](rc10d3a/HANDOFF.md).
 * **RC10D.2C (branch `claude/adoring-cerf-v8uog2`)** is about a storage that is full or fails: messages say truthfully whether something was changed, patches change all files or none, answers and reviews do not stay "under way", and a server on a full disk waits with the reason. It is built on the exact commit `b754d85` of
   RC10D.2B. A second review of its first submission (`40b56b4`) found three ways in which a patch loses what somebody else saves at the same moment; they are corrected, and the owner has permitted a draft pull request. Start with [rc10d2c/HANDOFF.md](rc10d2c/HANDOFF.md).
 * **RC10D.2B (branch `claude/great-allen-mz9tc5`)** corrects what the reviews of RC9 found about backups, restores, upgrades and the way back, and proves it with drills. It is built on the exact commit `6f8cabb` of RC10D.2A. An independent review of it found three more mistakes; they are corrected, and the owner has permitted a draft pull request. Start with

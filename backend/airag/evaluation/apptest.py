@@ -69,12 +69,16 @@ async def run(only: Iterable[str] = (), say: Callable[[dict[str, Any]], None] = 
     chosen = set(only)
     if unknown := chosen - {s.id for s in SCENARIOS}:
         raise ValueError(f"no such scenario: {', '.join(sorted(unknown))}")
-    logging.getLogger("airag").setLevel(logging.CRITICAL)
-    results = []
-    for s in SCENARIOS:
-        if not chosen or s.id in chosen:
-            results.append(await one(s))
-            say(results[-1])
+    log = logging.getLogger("airag")
+    before, results = log.level, []
+    log.setLevel(logging.CRITICAL)
+    try:
+        for s in SCENARIOS:
+            if not chosen or s.id in chosen:
+                results.append(await one(s))
+                say(results[-1])
+    finally:
+        log.setLevel(before)  # whoever has called this may go on and want to read what happens
     n = {k: sum(r["outcome"] == k for r in results) for k in ("passed", "failed", "error")}
     return {"format": FORMAT, "kind": "app", "what": "Deterministic test of the application. No model was involved.", "version": __version__,
             "python": platform.python_version(), "machine": platform.machine(), "scenarios": results, "counts": n}

@@ -10,6 +10,7 @@ import contextlib
 import csv
 import io
 import json
+import logging
 import socket
 import subprocess
 import sys
@@ -32,6 +33,7 @@ ALL = [s.id for s in scenarios.SCENARIOS]
 @pytest.mark.parametrize("name", ALL)
 def test_the_application_behaves_as_expected_and_the_same_way_twice(name: str) -> None:
     one, two = (asyncio.run(apptest.run([name]))["scenarios"][0] for _ in range(2))
+    assert logging.getLogger("airag").getEffectiveLevel() < logging.CRITICAL, "the log is silent afterwards"
     assert one["outcome"] == "passed", (one["error"], [c for c in one["checks"] if not c["ok"]])
     assert one["fingerprint"] == two["fingerprint"], "it observed something else the second time"
 
