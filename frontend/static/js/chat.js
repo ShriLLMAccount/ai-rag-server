@@ -719,7 +719,8 @@ export class ChatPanel {
 let panel = null;
 let reloadList = null;
 
-export async function mount(view) {
+/** ``hash``: the address this page was opened with. After a wait the bar can already name another page, and its parts are not ours. */
+export async function mount(view, hash = location.hash) {
   const current = drawing(view);
   await Promise.all([refreshProviders(), refreshProjects()]);
   if (!current()) return;
@@ -771,7 +772,7 @@ export async function mount(view) {
       } }, "New conversation"),
       projSel, newProject, search, list), main));
   reloadList = loadList;
-  const id = location.hash.split("/")[2];
+  const id = hash.split("/")[2];
   await panel.open(id || null).catch(errorToast);
   await loadList();
 }

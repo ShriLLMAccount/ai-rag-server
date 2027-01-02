@@ -36,6 +36,7 @@ Files of tests: `S` = `tests/integration/test_rc10d3a_sign_in.py`, `R` = `…_re
 | **AUTH-13** | P3 | "Sign out" showed the sign-in page also when the server had not heard of it. The session went on | The page says "You are still signed in" and offers to try again | `B` `…did not work…` |
 | **AUTH-14** | P4 | Asking about ever new names made the memory of the limits grow without an end | Asking leaves nothing behind | `S` |
 | **AUTH-15** | P4 | Two `create` of one name at the same moment: a trace of the program instead of a message | "username already exists" | `A` |
+| **AUTH-16** | P4 | A page that is left while it is being built took its address from the bar, which already named the next one, and asked for a conversation called `status`. Met by a browser test on GitHub | Chat, agent and reviews use the address that they were opened with | `W` |
 
 ## Already corrected before, and looked at again
 

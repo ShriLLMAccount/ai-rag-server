@@ -170,6 +170,29 @@ const airag = (...args) => execFileSync(PYTHON, ['-c', 'from airag.cli import ma
     await out(page);
     await nothingLeft(page);
   });
+  await step('leaving a page that is still being built does not ask for things named after the next one', async () => {
+    await enter(page, 'admin');
+    const wrong = [];
+    page.on('response', (r) => { if (r.status() === 404) wrong.push(r.url()); });
+    for (const from of ['chat', 'agent', 'reviews']) {
+      await page.goto(BASE + '/#/admin/usage');
+      await page.waitForSelector('.page > *');
+      await page.evaluate((h) => { // the address changes after the last answer that the page waits for, and before the page goes on
+        const json = Response.prototype.json;
+        Response.prototype.json = async function () {
+          const mine = this.url.endsWith('/api/projects'), d = await json.call(this);
+          if (mine) { await new Promise((ok) => setTimeout(ok, 300)); Response.prototype.json = json; window.left = true; location.hash = '#/admin/status'; }
+          return d;
+        };
+        window.left = false;
+        location.hash = h;
+      }, `#/${from}`);
+      await page.waitForFunction(() => window.left);
+      await page.waitForSelector('#nav a.active[data-route="admin"]');
+      await page.waitForTimeout(300);
+    }
+    must(!wrong.length, `asked for: ${wrong}`);
+  });
   await step('signing out everywhere', async () => {
     await enter(page, 'bob');
     const far = await browser.newContext(), there = await far.newPage();

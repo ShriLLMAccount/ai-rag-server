@@ -854,11 +854,11 @@ export async function memoryView(body, projectId) {
 }
 
 // ---- page -------------------------------------------------------------------------------------------------------------------
-export async function mount(view) {
+export async function mount(view, hash = location.hash) {
   const current = drawing(view);
   await Promise.all([refreshProjects(), refreshProviders(), loadConfig()]);
   if (!current()) return;
-  const [, , sub = "", id = ""] = location.hash.split("/");
+  const [, , sub = "", id = ""] = hash.split("/"); // not the bar: see mount in chat.js
   const tabs = [["", "Runs"], ["new", "New run"], ["specs", "Specifications"], ["memory", "Project memory"]];
   view.append(h("div", { class: "toolbar" }, ...tabs.map(([k, l]) => h("a", { href: `#/agent${k ? "/" + k : ""}`, class: `tab-link ${sub === k || (k === "" && sub === "run") ? "active" : ""}` }, l))));
   const body = h("div", { class: "page" });

@@ -321,7 +321,7 @@ jobs:
       - name: Upgrades from RC5 that go wrong, and the way back (scripts/upgrade_drill.py)
         run: sudo .venv/bin/python scripts/upgrade_drill.py --old airag:rc5 --new airag:ci --work "$RUNNER_TEMP/upgrade" --kills 6
 
-      - name: Twelve ways in which a recovery can go wrong, with the real commands (scripts/recovery_drill.py)
+      - name: Thirteen ways in which a recovery can go wrong, with the real commands (scripts/recovery_drill.py)
         run: .venv/bin/python scripts/recovery_drill.py
 
       - name: Allow drills and tests a small file system of their own (a disk that is really full or read-only)

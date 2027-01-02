@@ -15,12 +15,12 @@ function stopPolling() {
   timer = leave = null;
 }
 
-export async function mount(view) {
+export async function mount(view, hash = location.hash) {
   stopPolling();
   const current = drawing(view);
   await Promise.all([refreshProjects(), refreshProviders()]);
   if (!current()) return;
-  const [, , sub = "runs", id] = location.hash.split("/");
+  const [, , sub = "runs", id] = hash.split("/"); // not the bar: see mount in chat.js
   const tabs = [["runs", "Reviews"], ["new", "Start review"], ["workflows", "Workflows"], ["tasks", "Handoff records"]];
   view.append(h("div", { class: "toolbar" }, ...tabs.map(([k, l]) => h("a", { href: `#/reviews/${k}`, class: `tab-link ${sub === k ? "active" : ""}` }, l))));
   const body = h("div", { class: "page" });

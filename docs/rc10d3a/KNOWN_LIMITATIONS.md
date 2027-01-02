@@ -3,7 +3,7 @@
 ## Limits of what was built
 
 1. **Copying the data directory is not a restore.** Who copies the directory of an older snapshot of the disk over the present one, or starts a virtual machine from an old image, brings its passwords back without a wait. Nothing in the data says that it is old. Use `airagctl restore`.
-2. **Versions before this one do not know the wait.** They let nobody in who waits. But if such a version makes a restore *itself*, it does it by its own rules: passwords of the backup are valid at once. That needs access to the machine.
+2. **Versions before this one do not know the wait.** They let nobody in who waits. But if such a version makes a restore *itself*, it does it by its own rules: passwords of the backup are valid at once, they stay valid when it undoes that restore, and this version then finds nothing that would tell it. Tried with the real RC10D.2C. It needs access to the machine, and that version prints its warning about passwords. So: restore with the newest version that you have.
 3. **Data that an older version has moved aside or restored** before the upgrade lacks the note by which passwords are recognised. Undoing such a restore lets those wait that differ on both sides. Nobody is let in by mistake, but somebody may have to confirm once more than necessary.
 4. **A clock that jumps.** If a computer without a battery for its clock starts in the past and is corrected later, sessions from in between are kept. The other way round (set back by more than five minutes) everybody has to sign in again, and workers have to register anew.
 5. **The limits for failed sign-ins are in the memory of the server.** A restart forgets them. Somebody behind the same address who knows a name can lock that name for five minutes at a time.

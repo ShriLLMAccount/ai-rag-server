@@ -69,7 +69,7 @@ def main(work: Path) -> dict[str, Any]:
         port, worker = s.getsockname()[1], w.getsockname()[1]
     base = f"http://127.0.0.1:{port}"
     start = time.perf_counter()
-    p = subprocess.Popen([sys.executable, "-m", "airag.cli", "serve"], env=environment(data, AIRAG_PORT=str(port), AIRAG_WORKER_PORT=str(worker)), cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    p = subprocess.Popen([sys.executable, "-m", "airag.cli", "serve"], env=environment(data, AIRAG_PORT=str(port), AIRAG_API_RATE_PER_MINUTE="100000", AIRAG_WORKER_PORT=str(worker)), cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     clients: list[httpx.Client] = []
     try:
         probe = httpx.Client(base_url=base, trust_env=False, timeout=60)
