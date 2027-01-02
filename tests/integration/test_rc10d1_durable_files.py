@@ -34,7 +34,7 @@ from airag.core.context import build_context
 from airag.core.files import FileStore
 from airag.ops import backup
 from airag.providers.base import ProviderConfig
-from conftest import TEST_PASSWORD, login, make_settings
+from conftest import TEST_PASSWORD, login, login_after_restore, make_settings
 
 TEXT = b"Maplequartz. The inspection interval is 23 days.\n"
 WAIT = 1.0  # seconds for which a request waits for the other one before it goes on alone
@@ -112,11 +112,11 @@ def heard(ctx: Any, monkeypatch: Any) -> list[str]:
 
 
 @contextmanager
-def running(settings: Any) -> Iterator[tuple[Any, Any]]:
+def running(settings: Any, sign_in: Any = login) -> Iterator[tuple[Any, Any]]:
     """The application, started anew on data that is there."""
     ctx = build_context(settings)
     with TestClient(create_app(ctx, background=False), base_url="http://testserver") as client:
-        login(client)
+        sign_in(client)
         yield client, ctx
 
 
@@ -335,7 +335,7 @@ def test_defect_a_moved_fork_keeps_its_attachments_after_restart_and_restore(tmp
     made = backup.run_backup(st)
     assert made["verified"] and not made["problem_count"]
     backup.restore_backup(Path(made["path"]), tmp_path / "new" / "data")
-    with running(make_settings(tmp_path / "new")) as (client, ctx):
+    with running(make_settings(tmp_path / "new"), login_after_restore) as (client, ctx):
         check(client, ctx, "after a restore")
         assert ctx.db.integrity_check() == "ok" and ctx.db.query("PRAGMA foreign_key_check") == []
 

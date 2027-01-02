@@ -673,19 +673,24 @@ def test_defect_undoing_it_keeps_the_newest_password_too(people: Path, tmp_path:
 
 
 def test_undoing_a_restore_of_an_older_version_keeps_the_password_of_before(people: Path, tmp_path: Path) -> None:
-    """There the restored data has the password of the backup, which is the older one. What was moved aside has the newer."""
+    """There the restored data has the password of the backup, which is the older one. What was moved aside has the newer. Since RC10D.3A it waits for a confirmation: an older
+    version has not written down which password it has put in place, so nobody can tell this from one that was given up since."""
     name = made_by(people)
     set_password(people, "bob")
     newest = accounts(people)["bob"][0]
     ok(people, "backup", "restore", name, "--force")
     db(people, ("UPDATE users SET password_hash=?, updated_at=1 WHERE username='bob'", (accounts(people)["alice"][0],)))
-    ok(people, "backup", "undo-restore")
-    assert accounts(people)["bob"][0] == newest
+    base = json.loads(db(people, "SELECT value_json FROM settings WHERE key='recovery_base'")[0][0])
+    db(people, ("UPDATE settings SET value_json=? WHERE key='recovery_base'", (json.dumps({a: {k: v for k, v in b.items() if k != "sign_in"} for a, b in base.items()}),)))
+    said = ok(people, "backup", "undo-restore")
+    assert accounts(people)["bob"][0] == "held$" + newest and "SIGN-IN WAITS: 1 account(s)" in said, said
+    ok(people, "user", "confirm", "bob")
+    assert signs_in(people, tmp_path, "bob", NEW)
 
 
 @pytest.mark.parametrize("what", ["another account with this name", "a damaged table", "no password that can be read"])
-def test_an_account_that_is_not_surely_the_same_gets_no_password(people: Path, what: str) -> None:
-    """Then the one of the backup applies, and the person is told."""
+def test_an_account_that_is_not_surely_the_same_gets_no_password(people: Path, tmp_path: Path, what: str) -> None:
+    """Then nobody knows whether the one of the backup is still good. Until RC10D.3A it applied, and the person was told; the owner has decided that it waits."""
     name = made_by(people)
     earlier = accounts(people)["bob"][0]
     if what == "another account with this name":
@@ -701,13 +706,16 @@ def test_an_account_that_is_not_surely_the_same_gets_no_password(people: Path, w
         (people / "airag.db").write_bytes(raw)
         assert db(people, "PRAGMA integrity_check(users)")[0][0] != "ok"
     said = ok(people, "backup", "restore", name, "--force")
-    assert accounts(people)["bob"][0] == earlier and "bob has the earlier password again" in said, said
+    assert accounts(people)["bob"][0] == "held$" + earlier and "SIGN-IN WAITS" in said and "bob" in said.split("lets nobody in: ")[1].splitlines()[0], said
+    assert not signs_in(people, tmp_path, "bob", TEST_PASSWORD) and not signs_in(people, tmp_path, "bob", NEW)
 
 
 def test_defect_on_another_machine_it_is_said_whose_passwords_these_are(people: Path, tmp_path: Path) -> None:
     said = ok(tmp_path / "new", "backup", "restore", str(people / "backups" / made_by(people)))
-    assert "3 account(s) can sign in with the password of the time of the backup" in said and "set-password" in said and "user disable" in said, said
-    assert signs_in(tmp_path / "new", tmp_path, "bob", TEST_PASSWORD), "nobody is locked out"
+    assert "SIGN-IN WAITS: 3 account(s) came back with the password of the backup" in said and "user set-password" in said and "user confirm" in said, said
+    assert not signs_in(tmp_path / "new", tmp_path, "bob", TEST_PASSWORD), "said was not enough: since RC10D.3A they wait"
+    ok(tmp_path / "new", "user", "confirm", "bob")
+    assert signs_in(tmp_path / "new", tmp_path, "bob", TEST_PASSWORD), "nobody is locked out for good"
 
 
 def test_defect_an_accepted_incomplete_recovery_point_is_named_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:

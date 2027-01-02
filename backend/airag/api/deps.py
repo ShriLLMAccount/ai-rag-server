@@ -59,10 +59,14 @@ def current_session(request: Request) -> Session:
     session = ctx.auth.get_session(token)
     if session is None:
         raise HTTPException(status_code=401, detail="authentication required")
+    # The cookie belongs to the whole browser. A page that somebody else has left open in another tab must not act, or read, as the one who has signed in since.
+    page = request.headers.get("x-airag-user", "")
+    if page and page != session.user.id:
+        raise Told(409, "somebody else has signed in with this browser since this page was opened", {"code": "other_user"})
     if request.method in UNSAFE_METHODS:
         sent = request.headers.get("x-csrf-token", "")
         if not sent or not tokens_equal(sent, session.csrf_token):
-            raise HTTPException(status_code=403, detail="CSRF token missing or invalid")
+            raise Told(403, "CSRF token missing or invalid", {"code": "csrf"})
         if not origin_ok(request, ctx):
             raise HTTPException(status_code=403, detail="cross-origin request rejected")
     key = f"api:{session.token_hash[:16]}"

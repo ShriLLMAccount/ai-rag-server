@@ -172,40 +172,135 @@ def _tidy(ctx: Any) -> None:
     datadir.note_state(ctx.settings.data_dir, last_start={"at": time.time(), "app_version": __version__})
 
 
+def _when(t: float | None) -> str:
+    return time.strftime("%Y-%m-%d %H:%M", time.localtime(t)) if t else "-"
+
+
+def _sure(args: argparse.Namespace, question: str) -> bool:
+    """Nobody is there to answer in a script or a timer; then only ``--yes`` counts."""
+    return args.yes or (sys.stdin.isatty() and input(f"{question} Type yes: ").strip().lower() == "yes")
+
+
+def _rights(a: dict[str, Any]) -> str:
+    """What somebody gets who signs in with this account."""
+    rights = ["administrator: providers, costs, workers and backups"] if a["is_admin"] else ["may push with the git credential of the server"] if a["may_push"] else []
+    return "; ".join([*rights, *(["disabled, and stays so"] if a["disabled"] else []), *(["its password came back damaged: set a new one"] if a["unreadable"] else [])]) or "its own projects only"
+
+
+def _confirm_sign_in(ctx: Any, args: argparse.Namespace) -> int:
+    from .core import resources
+
+    waits = ctx.auth.waiting()
+    if not waits and not args.username:
+        print("no account waits for a confirmation")
+        return 0
+    if not args.username and not args.all:
+        print("These accounts came back with a restore, with the password of the backup. Nobody can tell whether it was changed since because somebody else knew it. Until you confirm it, or set"
+              " a new one, it lets nobody in:\n")
+        for a in waits:
+            print(f"  {a['username']}\t{_rights(a)}")
+        print(f"\nThe password is still the right one: {resources.here('user confirm NAME')}   (several names, or --all)"
+              f"\nYou are not sure:                    {resources.here('user set-password NAME')}"
+              "\nThis has nothing to do with providers and costs. What waits there is released with: " + resources.here("reconcile"))
+        return 0
+    if args.all:
+        names = [a["username"] for a in waits if not a["disabled"] and not a["unreadable"]]
+        left = [a["username"] for a in waits if a["username"] not in names]
+        for a in waits:
+            if a["username"] in names:
+                print(f"  {a['username']}\t{_rights(a)}")
+        if left:
+            print(f"left out, because they are disabled or damaged: {', '.join(left)}")
+        if not names:
+            return 1
+        if not _sure(args, f"Let these {len(names)} account(s) sign in with the password of the backup?"):
+            print("nothing was changed. To confirm all of them without a question: --all --yes", file=sys.stderr)
+            return 3
+    else:
+        names = args.username
+    done = ctx.auth.confirm(names)
+    print(f"confirmed: {', '.join(done)}. They can sign in with the password of the backup")
+    if off := [a["username"] for a in waits if a["username"] in done and a["disabled"]]:
+        print(f"still disabled: {', '.join(off)}")
+    if rest := ctx.auth.waiting():
+        print(f"{len(rest)} account(s) still wait")
+    return 0
+
+
 def cmd_user(args: argparse.Namespace) -> int:
     from .auth.passwords import PasswordPolicyError
-    from .auth.service import AuthError
+    from .auth.service import AuthError, LastAdministrator
+    from .core import resources
 
+    cmd = args.user_cmd
     try:
-        with _ctx(args, create=args.user_cmd == "create") as ctx:
-            if args.user_cmd == "create":
-                u = ctx.auth.create_user(args.username, _read_password(args), is_admin=args.admin)
+        with _ctx(args, create=cmd == "create") as ctx:
+            auth = ctx.auth
+            if cmd == "create":
+                u = auth.create_user(args.username, _read_password(args), is_admin=args.admin)
                 print(f"created user {u.username} (admin={u.is_admin})")
-            elif args.user_cmd == "set-password":
-                ctx.auth.set_password(args.username, _read_password(args))
+            elif cmd == "set-password":
+                auth.set_password(args.username, _read_password(args))
                 print("password updated; existing sessions revoked")
-            elif args.user_cmd in ("disable", "enable"):
-                ctx.auth.set_disabled(args.username, args.user_cmd == "disable")
-                print(f"user {args.username} {args.user_cmd}d" + ("; a server that runs ends the work of this account within a few seconds" if args.user_cmd == "disable" else ""))
-            elif args.user_cmd == "list":
-                for r in ctx.db.query("SELECT username, is_admin, disabled, created_at FROM users ORDER BY created_at"):
-                    print(f"{r['username']}\tadmin={bool(r['is_admin'])}\tdisabled={bool(r['disabled'])}")
+                if any(a["disabled"] for a in auth.accounts() if a["username"].lower() == args.username.strip().lower()):
+                    print(f"the account is still disabled. To let them in: {resources.here('user enable')} {args.username}")
+            elif cmd in ("disable", "enable"):
+                auth.set_disabled(args.username, cmd == "disable", **({"force": args.force} if cmd == "disable" else {}))
+                print(f"user {args.username} {cmd}d" + ("; a server that runs ends the work of this account within a few seconds" if cmd == "disable" else ""))
+                if cmd == "enable" and any(a["username"].lower() == args.username.strip().lower() for a in auth.waiting()):
+                    print(f"its password still waits for a confirmation after a restore: {resources.here('user confirm')} {args.username}, or {resources.here('user set-password')} {args.username}")
+            elif cmd in ("grant-admin", "revoke-admin"):
+                auth.set_admin(args.username, cmd == "grant-admin", **({"force": args.force} if cmd == "revoke-admin" else {}))
+                print(f"{args.username} is {'an administrator now' if cmd == 'grant-admin' else 'no administrator any more'}; this counts from the next request on")
+            elif cmd in ("allow-push", "deny-push"):
+                auth.set_push(args.username, cmd == "allow-push")
+                print(f"{args.username} {'may push with the git credential of the server now' if cmd == 'allow-push' else 'may not push any more, unless as an administrator'}")
+            elif cmd == "confirm":
+                return _confirm_sign_in(ctx, args)
+            elif cmd == "sessions":
+                for x in auth.sessions(args.username):
+                    print(f"{x['id']}\tsince {_when(x['created_at'])}\tlast used {_when(x['last_seen_at'])}\t{ascii(x['client_ip'])[1:-1]}\t{ascii(x['user_agent'])[1:-1][:80]}")
+            elif cmd == "end-sessions":
+                if bool(args.username) == args.everybody or (args.session and args.everybody):
+                    raise AuthError("name one account, or say --everybody")
+                print(f"{auth.end_sessions(args.username, session=args.session)} session(s) ended")
+            elif cmd == "remove":
+                name, own = args.username, auth.belongings(args.username)
+                if own and args.transfer_to:
+                    print(f"{args.transfer_to} gets, and can read from then on: {', '.join(f'{n} {t}' for t, n in own.items())}")
+                if not _sure(args, f"Remove the account {name} for good?"):
+                    print("nothing was changed. To remove it without a question: --yes", file=sys.stderr)
+                    return 3
+                auth.remove(name, transfer_to=args.transfer_to)
+                print(f"removed {name}. What the audit log says about it stays")
+            elif cmd == "list":
+                for a in auth.accounts():
+                    more = [x for x, there in (("push=True", a["may_push"] and not a["is_admin"]), ("sign-in=waits for a confirmation", a["waits"]), ("password=damaged", a["unreadable"])) if there]
+                    print("\t".join([a["username"], f"admin={a['is_admin']}", f"disabled={a['disabled']}", *more]))
+    except LastAdministrator as exc:
+        print(f"error: {exc}. Make another one first: {resources.here('user grant-admin NAME')}. To do it all the same: --force", file=sys.stderr)
+        return 1
     except (AuthError, PasswordPolicyError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
+        print(f"error: {str(exc).replace('airag user', resources.here('user'))}", file=sys.stderr)
         return 1
     return 0
 
 
 def cmd_worker_token(args: argparse.Namespace) -> int:
+    from .core.audit import audit
+
     try:
         with _ctx(args) as ctx:
             if args.wt_cmd == "create":
                 token, info = ctx.broker.create_enrollment(args.pool, label=args.label, ttl_hours=args.ttl_hours,
                                                            max_uses=args.max_uses, created_by="cli")
+                audit(ctx.db, "cli", "worker_enrollment_created", "pool", args.pool, enrollment=info["id"], ttl_hours=args.ttl_hours, max_uses=args.max_uses)
                 print(json.dumps({**info, "token": token}, indent=2))
                 print("Store the token as a notebook secret. It is shown only once.", file=sys.stderr)
             elif args.wt_cmd == "revoke":
-                print("revoked" if ctx.broker.revoke_enrollment(args.enrollment_id) else "not found / already revoked")
+                done = ctx.broker.revoke_enrollment(args.enrollment_id)
+                audit(ctx.db, "cli", "worker_enrollment_revoked", "enrollment", args.enrollment_id)
+                print("revoked" if done else "not found / already revoked")
             elif args.wt_cmd == "list":
                 for r in ctx.db.query("SELECT id, pool_id, label, expires_at, uses, max_uses, revoked_at"
                                       " FROM worker_enrollments ORDER BY created_at DESC"):
@@ -474,19 +569,23 @@ def _incomplete(info: dict[str, Any]) -> str:
             " uploaded file(s) are not what was uploaded. They were missing or damaged on the disk when it was made; an older backup may have them")
 
 
+def _names(accounts: list[dict[str, Any]], most: int = 10) -> str:
+    said = [ascii(a["username"])[1:-1] + (" (administrator)" if a["is_admin"] else "") + (" (disabled)" if a["disabled"] else "") for a in accounts]
+    return ", ".join(said[:most]) + (f" and {len(said) - most} more" if len(said) > most else "")
+
+
 def _say_what_was_kept(info: dict[str, Any]) -> None:
     from .core import resources
     from .ops import checks
 
-    if n := info["earlier_passwords"]:
-        user = "docker compose exec app airag user" if resources.in_container() else "airag user"
-        print(f"  PASSWORDS: {n} account(s) can sign in with the password of the time of the backup. Is there one that was changed since, because somebody else knew it for"
-              f" example? Then, before you let anybody in: {user} set-password NAME, or {user} disable NAME")
-
+    if waits := info["sign_in_waits"]:
+        print(f"  SIGN-IN WAITS: {len(waits)} account(s) came back with the password of the backup, and nobody can tell whether it is still good. Until you have said so, it lets nobody in:"
+              f" {_names(waits)}\n    Look who they are: {resources.here('user confirm')}\n    Let them in with that password: {resources.here('user confirm NAME')}"
+              f"\n    Give a new password instead: {resources.here('user set-password NAME')}")
     for r in info["revived"]:
         print(f"  attention: {ascii(r)[1:-1]}")
     for r in info["carried_over"]:
-        print(f"  kept from the present data: {ascii(r)[1:-1]}")
+        print(f"  kept from the present data: {ascii(r.replace('airag user', resources.here('user')))[1:-1]}")
     if info["held"]:
         print("  NOT CONNECTED: nothing leaves your own network until you have said what was used in the meantime: " + checks.command("reconcile", "reconcile"))
         for why in info["held"]:
@@ -723,9 +822,26 @@ def build_parser() -> argparse.ArgumentParser:
     sp2 = us.add_parser("set-password")
     sp2.add_argument("username")
     sp2.add_argument("--password-stdin", action="store_true")
-    for name in ("disable", "enable"):
-        x = us.add_parser(name)
+    for name, what in (("disable", "end its sessions and its work, and let it in no more; nothing is deleted"), ("enable", "take that back"),
+                       ("grant-admin", "make it an administrator"), ("revoke-admin", "take the rights of an administrator away"),
+                       ("allow-push", "let it push with the git credential of the server, which administrators may anyway"), ("deny-push", "take that back"),
+                       ("sessions", "where it is signed in")):
+        x = us.add_parser(name, help=what)
         x.add_argument("username")
+        if name in ("disable", "revoke-admin"):
+            x.add_argument("--force", action="store_true", help="also if nobody is left who can administer this installation")
+    es = us.add_parser("end-sessions", help="sign an account out everywhere")
+    es.add_argument("username", nargs="?")
+    es.add_argument("--session", default="", help="only this one, as airag user sessions names it")
+    es.add_argument("--everybody", action="store_true", help="of all accounts")
+    cf = us.add_parser("confirm", help="after a restore: which accounts wait, and that the password of the backup is still the right one")
+    cf.add_argument("username", nargs="*")
+    cf.add_argument("--all", action="store_true", help="every account that waits and is not disabled")
+    cf.add_argument("--yes", action="store_true", help="without a question")
+    rm = us.add_parser("remove", help="remove a disabled account; nothing that it owns is deleted")
+    rm.add_argument("username")
+    rm.add_argument("--transfer-to", metavar="OTHER", help="who gets its projects, conversations and files")
+    rm.add_argument("--yes", action="store_true", help="without a question")
     us.add_parser("list")
     up.set_defaults(func=cmd_user)
 
@@ -764,7 +880,7 @@ def build_parser() -> argparse.ArgumentParser:
     rc.add_argument("--spent-today", action="append", default=[], metavar="PROVIDER=USD", help="what the account shows for today (UTC). Only ever raises what is recorded")
     rc.add_argument("--spent-month", action="append", default=[], metavar="PROVIDER=USD", help="the same for this month, with today")
     rc.add_argument("--requests-today", action="append", default=[], metavar="NAME=N", help="requests to a provider, or questions to a search service, today (UTC)")
-    rc.add_argument("--confirm", action="store_true", help="I have looked at providers, permissions, limits and accounts, and they are right")
+    rc.add_argument("--confirm", action="store_true", help="I have looked at providers, permissions and limits, and they are right. Sign-in is another question: airag user confirm")
     rc.add_argument("--json", action="store_true")
     rc.set_defaults(func=cmd_reconcile)
     sub.add_parser("migrate", help="the same as upgrade; also creates a new database").set_defaults(func=cmd_upgrade)

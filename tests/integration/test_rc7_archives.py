@@ -35,6 +35,7 @@ def test_everything_of_another_machine_arrives(archive: Path, tmp_path: Path) ->
         r = subprocess.run(["git", "-c", "safe.directory=*", *args], cwd=ws, capture_output=True, text=True, check=True)
         assert r.stdout == ""
     assert ctx.db.scalar("PRAGMA integrity_check") == "ok" and ctx.db.query("PRAGMA foreign_key_check") == []
+    assert not ctx.auth.authenticate("alice", TEST_PASSWORD) and ctx.auth.confirm(["alice"]), "on another machine it waits (RC10D.3A)"
     assert ctx.auth.authenticate("alice", TEST_PASSWORD)
     row = ctx.db.one("SELECT c.title, c.updated_at, m.content FROM conversations c JOIN messages m ON m.conversation_id = c.id")
     assert tuple(row) == ("About the lantern", 2.25, "Of what is it made?")

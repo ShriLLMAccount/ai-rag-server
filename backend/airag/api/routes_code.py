@@ -486,7 +486,7 @@ class PushBody(BaseModel):
 @router.post("/git/push")
 def git_push(project_id: str, body: PushBody, request: Request, user: User = Depends(current_user)) -> dict:
     ctx = _proj(request, user, project_id)
-    res = _git_call(ctx.git.push, project_id, body.branch, confirm=body.confirm, remote=body.remote)
+    res = _git_call(ctx.git.push, project_id, body.branch, confirm=body.confirm, remote=body.remote, allowed=lambda: ctx.auth.may_push(user.id))
     audit(ctx.db, user.id, "git_push", "project", project_id, branch=body.branch, remote=body.remote)
     return res
 

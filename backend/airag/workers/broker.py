@@ -32,6 +32,7 @@ from typing import Any
 
 from .. import privacy
 from ..aio import wait_for
+from ..auth.service import AHEAD_S
 from ..auth.tokens import generate_token, hash_token
 from ..core.connections import Connections
 from ..db import Database, dumps, loads, new_id, now
@@ -102,7 +103,7 @@ class JobBroker:
             cur = c.execute("UPDATE worker_enrollments SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL",
                             (now(), enrollment_id))
             if revoke_workers:
-                c.execute("UPDATE workers SET status = 'revoked' WHERE enrollment_id = ? AND status = 'active'",
+                c.execute("UPDATE workers SET status = 'revoked' WHERE enrollment_id = ? AND status IN ('active','stale')",
                           (enrollment_id,))
         if revoke_workers:
             self._requeue_orphans()
@@ -120,7 +121,7 @@ class JobBroker:
         t = now()
         with self.db.tx() as c:
             e = c.execute("SELECT * FROM worker_enrollments WHERE token_hash = ?", (th,)).fetchone()
-            if e is None or e["revoked_at"] is not None or e["expires_at"] <= t or e["uses"] >= e["max_uses"]:
+            if e is None or e["revoked_at"] is not None or e["expires_at"] <= t or e["created_at"] > t + AHEAD_S or e["uses"] >= e["max_uses"]:
                 raise WorkerAuthError("invalid, expired, revoked or exhausted enrollment token")
             pool = c.execute("SELECT enabled, kind FROM providers WHERE id = ?", (e["pool_id"],)).fetchone()
             if pool is None or pool["kind"] != "worker_pool" or not pool["enabled"]:
@@ -153,23 +154,37 @@ class JobBroker:
         t = now()
         if r is None:
             raise WorkerAuthError("unknown worker token")
-        if r["status"] == "stale" and r["expires_at"] > t:
-            # A stale worker that resumes heartbeating is reactivated, but its old leases are gone.
-            self.db.execute("UPDATE workers SET status='active' WHERE id = ?", (r["id"],))
-        elif r["status"] != "active":
+        if r["status"] not in ("active", "stale"):
             raise WorkerAuthError(f"worker is {r['status']}")
         if r["expires_at"] <= t:
-            self.db.execute("UPDATE workers SET status='expired' WHERE id = ?", (r["id"],))
+            self.db.execute("UPDATE workers SET status='expired' WHERE id = ? AND status IN ('active','stale')", (r["id"],))
             raise WorkerAuthError("worker token expired")
-        e = r["enrollment_id"] and self.db.one("SELECT revoked_at FROM worker_enrollments WHERE id = ?",
-                                               (r["enrollment_id"],))
-        if e and e["revoked_at"] is not None:
-            raise WorkerAuthError("worker enrollment revoked")
-        pool = self.db.one("SELECT enabled FROM providers WHERE id = ?", (r["pool_id"],))
-        if pool is None or not pool["enabled"]:
-            raise WorkerAuthError("worker pool disabled")
+        if r["registered_at"] > t + AHEAD_S:
+            raise WorkerAuthError("the clock of the server was set back since this worker registered; register again")
+        with self.db.tx() if r["status"] == "stale" else contextlib.nullcontext():
+            if not self._let_in(self.db.conn, r["id"]):
+                e = self.db.one("SELECT revoked_at FROM worker_enrollments WHERE id = ?", (r["enrollment_id"] or "",))
+                raise WorkerAuthError("worker enrollment revoked" if e and e["revoked_at"] is not None else "worker pool disabled, or worker revoked")
+            if r["status"] == "stale":
+                # A stale worker that resumes heartbeating is reactivated, but its old leases are gone.
+                self.db.execute("UPDATE workers SET status='active' WHERE id = ? AND status='stale'", (r["id"],))
         models = [m["id"] for m in loads(r["models_json"], [])]
         return WorkerIdentity(r["id"], r["pool_id"], r["name"], models, r["expires_at"])
+
+    @staticmethod
+    def _let_in(c: Any, worker_id: str) -> bool:
+        """Whether nobody has withdrawn it: the worker itself, the enrollment that it came with, or the pool. Asked when it signs in, and again in every transaction that gives it
+        something or takes something from it, because up to half a minute can lie between both."""
+        return c.execute("SELECT 1 FROM workers w JOIN providers p ON p.id = w.pool_id AND p.enabled = 1 LEFT JOIN worker_enrollments e ON e.id = w.enrollment_id"
+                         " WHERE w.id = ? AND w.status IN ('active','stale') AND w.expires_at > ? AND e.revoked_at IS NULL", (worker_id, now())).fetchone() is not None
+
+    def known(self, headers: dict[bytes, bytes]) -> bool:
+        """Before a large body is read, see ``KnownBeforeBodyMiddleware``. ``authenticate`` decides."""
+        kind, _, token = headers.get(b"authorization", b"").decode("latin-1").partition(" ")
+        token = token.strip()
+        return kind.lower() == "bearer" and len(token) <= 200 and self.db.one(
+            "SELECT 1 FROM workers WHERE token_hash = ? AND status IN ('active','stale') UNION SELECT 1 FROM worker_enrollments WHERE token_hash = ? AND revoked_at IS NULL",
+            (hash_token(token), hash_token(token))) is not None
 
     def heartbeat(self, w: WorkerIdentity) -> dict[str, Any]:
         t = now()
@@ -245,6 +260,8 @@ class JobBroker:
     def _claim_one(self, w: WorkerIdentity, refused: list[str]) -> dict[str, Any] | None:
         t = now()
         with self.db.tx() as c:
+            if not self._let_in(c, w.id):
+                return None  # withdrawn while it was waiting here
             rows = c.execute(
                 "SELECT id, model, classification FROM inference_jobs WHERE pool_id = ? AND status = 'queued' AND deadline_at > ?"
                 " AND cancel_requested = 0 ORDER BY created_at LIMIT 50",
@@ -300,6 +317,8 @@ class JobBroker:
             raise JobConflict("job is not leased to this worker")
         if j["lease_id"] != lease_id:
             raise JobConflict("stale lease")
+        if not self._let_in(c, w.id):
+            raise JobConflict("this worker was revoked")
         return j
 
     def append(self, w: WorkerIdentity, job_id: str, lease_id: str, seq: int, chunks: list[str],

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import logging
 import secrets
 import time
+from collections.abc import Callable
 from typing import Any
 
 from .. import outcome
@@ -29,10 +31,10 @@ SECURITY_HEADERS = [
 ]
 
 
-def _send_simple(status: int, body: bytes) -> list[dict[str, Any]]:
+def _send_simple(status: int, body: bytes, *more: tuple[bytes, bytes]) -> list[dict[str, Any]]:
     return [
         {"type": "http.response.start", "status": status,
-         "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())]},
+         "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode()), *more]},
         {"type": "http.response.body", "body": body},
     ]
 
@@ -147,6 +149,40 @@ class BodyLimitMiddleware:
             return msg
 
         await self.app(scope, limited_receive, send)
+
+
+SMALL_BODY = 64 * 1024  # so much is read from anybody
+
+
+class KnownBeforeBodyMiddleware:
+    """A large body is read only from somebody who is signed in. Otherwise anyone who reaches the port could make the server take in, and write to its disk, as much as the
+    largest upload, again and again, and would only then hear that they have to sign in.
+
+    ``known`` gets the headers and says whether the sender may be somebody. It only opens this door: the route decides who it is and what they may do."""
+
+    def __init__(self, app: Any, known: Callable[[dict[bytes, bytes]], bool], prefix: str) -> None:
+        self.app, self.known, self.prefix = app, known, prefix
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope["type"] == "http" and scope["path"].startswith(self.prefix):
+            headers = dict(scope.get("headers") or [])
+            # ``BodyLimitMiddleware`` stands outside and has looked at the length. Without one there is no body, or the request was refused already.
+            # DELETE passes there without a look, so its length may be missing here.
+            length = headers.get(b"content-length", b"0")
+            large = int(length) > SMALL_BODY if length.isdigit() else True
+            if (large or b"transfer-encoding" in headers) and not await asyncio.to_thread(self.known, headers):
+                for m in _send_simple(401, b'{"detail":"authentication required"}', (b"connection", b"close")):
+                    await send(m)
+                return
+        await self.app(scope, receive, send)
+
+
+def cookie(headers: dict[bytes, bytes], name: str) -> str | None:
+    for part in headers.get(b"cookie", b"").decode("latin-1").split(";"):
+        k, _, v = part.strip().partition("=")
+        if k == name:
+            return v
+    return None
 
 
 class OutcomeMiddleware:

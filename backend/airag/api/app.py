@@ -21,12 +21,16 @@ from .deps import Told
 from .middleware import (
     BodyLimitMiddleware,
     HostAllowlistMiddleware,
+    KnownBeforeBodyMiddleware,
     OutcomeMiddleware,
     SecurityHeadersMiddleware,
+    cookie,
     effective_allowed_hosts,
 )
 
 log = logging.getLogger("airag.app")
+
+WORKER_BODIES = {"/worker-api/v1/register": 256 * 1024, "/worker-api/": 4 * 1024 * 1024}  # the first that fits counts
 
 # What happened to the storage (``outcome.storage_trouble``): status, what is said first, seconds until a repetition makes sense.
 _TROUBLE = {
@@ -169,9 +173,12 @@ def create_app(ctx: AppContext, *, manage_lifecycle: bool = True, background: bo
             return JSONResponse({"detail": "frontend not found; set AIRAG_STATIC_DIR"}, status_code=503)
 
     app.add_middleware(OutcomeMiddleware)
+    app.add_middleware(KnownBeforeBodyMiddleware, known=lambda headers: ctx.auth.peek(cookie(headers, ctx.settings.cookie_name)), prefix="/api/")
+    if ctx.settings.worker_api_on_main:
+        app.add_middleware(KnownBeforeBodyMiddleware, known=ctx.broker.known, prefix="/worker-api/")
     max_body = ctx.settings.max_request_body_mb * 1024 * 1024
     app.add_middleware(BodyLimitMiddleware, max_bytes=max_body,
-                       per_path={"/api/auth/": 64 * 1024, "/worker-api/": 4 * 1024 * 1024})
+                       per_path={"/api/auth/": 64 * 1024, **WORKER_BODIES})
     app.add_middleware(SecurityHeadersMiddleware, hsts=ctx.settings.secure_cookies)
     hosts = effective_allowed_hosts(ctx.settings.allowed_hosts, ctx.settings.public_base_url)
     if hosts is not None:
@@ -189,6 +196,7 @@ def create_worker_app(ctx: AppContext) -> FastAPI:
 
     app.include_router(routes_worker.router)
     app.add_middleware(OutcomeMiddleware)
-    app.add_middleware(BodyLimitMiddleware, max_bytes=4 * 1024 * 1024)
+    app.add_middleware(KnownBeforeBodyMiddleware, known=ctx.broker.known, prefix="/worker-api/")
+    app.add_middleware(BodyLimitMiddleware, max_bytes=4 * 1024 * 1024, per_path=WORKER_BODIES)
     app.add_middleware(SecurityHeadersMiddleware, hsts=ctx.settings.require_https_for_workers)
     return app

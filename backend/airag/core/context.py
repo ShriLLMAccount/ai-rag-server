@@ -12,7 +12,7 @@ from typing import Any
 
 from .. import outcome
 from ..agent.states import ACTIVE
-from ..auth.ratelimit import SlidingWindowLimiter
+from ..auth.ratelimit import DistinctLimiter, SlidingWindowLimiter
 from ..auth.service import AuthService
 from ..config import Settings
 from ..db import Database
@@ -44,8 +44,8 @@ class AppContext:
     retrieval: RetrievalService
     generations: GenerationRegistry
     chat: ChatService
-    login_limiter: SlidingWindowLimiter
-    login_user_limiter: SlidingWindowLimiter
+    login_limiter: DistinctLimiter  # per address: names with which a sign-in has failed
+    login_user_limiter: SlidingWindowLimiter  # per address and name: failures
     api_limiter: SlidingWindowLimiter
     worker_limiter: SlidingWindowLimiter
     extras: dict[str, Any] = field(default_factory=dict)
@@ -158,8 +158,13 @@ class AppContext:
 
     async def end_work_of_disabled(self) -> int:
         """An account that was disabled has no session left, but what it has started would go on and ask providers. An administrator disables
-        an account with the command line, in another process, so the server has to look."""
+        an account with the command line, in another process, so the server has to look. An evaluation is work of an administrator, and ends when its owner is none any more."""
         n = 0
+        if self.evaluations is not None:
+            for r in self.db.query("SELECT e.id, e.owner_id FROM evaluations e JOIN users u ON u.id = e.owner_id WHERE u.is_admin = 0 AND u.disabled = 0 AND e.status IN ('queued','running') AND e.stop_requested = 0"):
+                with contextlib.suppress(Exception):  # it has just ended; otherwise the next look tries again
+                    await asyncio.to_thread(self.evaluations.cancel, r["owner_id"], r["id"])
+                    n += 1
         for u in [r["id"] for r in self.db.query("SELECT id FROM users WHERE disabled = 1")]:
             for g in self.generations.active():
                 if g.owner_id == u and not g.cancel.is_set():
@@ -184,7 +189,7 @@ class AppContext:
                         await self.executions.cancel(r["id"], e["id"], u)
                         n += 1
         if n:
-            log.warning("ended %d piece(s) of work of disabled accounts", n)
+            log.warning("ended %d piece(s) of work of accounts that were disabled, or are no administrators any more", n)
         return n
 
     async def _housekeeping(self, every_s: float = 3600.0) -> None:
@@ -314,7 +319,7 @@ def build_context(settings: Settings) -> AppContext:
         retrieval=retrieval,
         generations=generations,
         chat=chat,
-        login_limiter=SlidingWindowLimiter(settings.login_max_failures, settings.login_window_s),
+        login_limiter=DistinctLimiter(settings.login_max_failures, settings.login_window_s),
         login_user_limiter=SlidingWindowLimiter(settings.login_max_failures, settings.login_window_s),
         login_user_global_limiter=SlidingWindowLimiter(settings.login_max_failures * 10, settings.login_window_s),
         api_limiter=SlidingWindowLimiter(settings.api_rate_per_minute, 60),

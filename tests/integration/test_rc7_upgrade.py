@@ -70,7 +70,9 @@ def test_the_server_upgrades_after_a_verified_backup_that_leads_back(old: Path, 
     restore_backup(Path(done["backup"]), old, force=True)
     assert schema(old) == 6
     con = sqlite3.connect(old / "airag.db")
-    con.execute("DELETE FROM settings WHERE key='restored_from'")
+    (base,), = con.execute("SELECT value_json FROM settings WHERE key='recovery_base'").fetchall()
+    assert [set(b) for b in json.loads(base).values()] == [{"sign_in"}], "nothing differs; it is only noted by what the passwords are recognised that were put in place (RC10D.3A)"
+    con.execute("DELETE FROM settings WHERE key IN ('restored_from', 'recovery_base')")
     con.commit()
     con.close()
     con = sqlite3.connect(":memory:")

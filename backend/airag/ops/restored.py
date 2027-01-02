@@ -18,6 +18,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from ..auth import passwords
 from ..core.audit import audit
 from ..db import Database, dumps, loads, now
 from . import policy
@@ -54,8 +55,8 @@ def prepare(db_file: Path, *, archive: str, created: str, undone: bool = False) 
 
 
 def revived(present: Path | None, coming: Path) -> tuple[list[str], int]:
-    """Passwords that come back: in words, those that are known to have been changed since; and how many accounts can sign in with one that is not the present one, as far
-    as anybody can tell. To be asked after ``carry_over``."""
+    """Passwords that come back and count at once, which only happens when a restore is undone: in words, those that are not the present ones; and how many accounts can sign in
+    with one that is not the present one. To be asked after ``carry_over``."""
     def read(db_file: Path) -> dict[str, tuple[Any, ...]]:
         conn = _readonly(db_file)
         try:
@@ -63,7 +64,7 @@ def revived(present: Path | None, coming: Path) -> tuple[list[str], int]:
         finally:
             conn.close()
 
-    old_users = read(coming)
+    old_users = {name: u for name, u in read(coming).items() if not passwords.held(u[1])}
     try:
         users = read(present) if present is not None and present.is_file() else {}
     except (sqlite3.Error, OSError):  # the present data may be damaged; that is why one restores
@@ -71,6 +72,16 @@ def revived(present: Path | None, coming: Path) -> tuple[list[str], int]:
     return ([f"{name} has the earlier password again" for name, (disabled, password) in sorted(old_users.items())
              if not disabled and (now_ := users.get(name)) is not None and not now_[0] and now_[1] != password],
             sum(not disabled and (name not in users or users[name][1] != password) for name, (disabled, password) in old_users.items()))
+
+
+def waiting(db_file: Path) -> list[dict[str, Any]]:
+    """The accounts that cannot sign in until somebody at the machine has confirmed or replaced their password, see ``policy.sign_in``."""
+    conn = _readonly(db_file)
+    try:
+        return [{"username": r[0], "is_admin": bool(r[1]), "disabled": bool(r[2]), "unreadable": not passwords.readable(r[3])}
+                for r in conn.execute("SELECT username, is_admin, disabled, password_hash FROM users ORDER BY created_at, id") if passwords.held(r[3])]
+    finally:
+        conn.close()
 
 
 def _readonly(db_file: Path) -> sqlite3.Connection:
@@ -142,8 +153,11 @@ def carry_over(present: Path | None, coming: Path, *, aside: str = "", back_from
                     new.execute("ROLLBACK")
                 out = [f"nothing could be carried over from the present data ({type(exc).__name__}): look at offline mode and at the budgets before you go on"]
                 unknown = ["the data from before could not be read, so nobody can tell what was decided, asked and spent since the backup"]
-        if unknown:
+        if unknown:  # both, or the database does not take its place
+            new.execute("BEGIN IMMEDIATE")
             policy.hold(new, unknown)
+            policy.hold_sign_in(new)
+            new.execute("COMMIT")
     finally:
         new.close()
     return out
@@ -163,6 +177,8 @@ def _merge(old: sqlite3.Connection, new: sqlite3.Connection, aside: str, back_fr
     now_, before = policy.read(old), policy.read(new)
     bases = policy.setting(old, policy.BASE) or {}
     base = bases.get(back_from) if back_from else None
+    if base is not None and isinstance(was := base.get("users"), dict):  # written by a version that did not know this right, so nobody had it
+        base = base | {"users": {n: u if u is None else {"may_push": False} | u for n, u in was.items()}}
     here, there = ({r[0] for r in c.execute("SELECT id FROM users")} for c in (old, new))
     same = bool(here & there) or not (here or there)  # the same installation, earlier; without any account on both sides nobody has used another one
     if same or base is not None:
@@ -170,8 +186,15 @@ def _merge(old: sqlite3.Connection, new: sqlite3.Connection, aside: str, back_fr
     else:  # of another installation: what it does not have was not deleted there
         in_both = {k: {i: v for i, v in rows.items() if i in now_[k] and k not in ("users", "consent", "choices")} for k, rows in before.items()}
         after = {k: before[k] | rows for k, rows in policy.stricter(now_, in_both, {}, say).items()}
+    # An account was removed, and another one has its name now. By the name alone it would look as if it were still there.
+    accounts = {r[0]: r[1].lower() for r in old.execute("SELECT id, username FROM users")}
+    was_there = policy.began_with(base) if back_from else {i: "" for i in there} if same else None
+    for uid, name in new.execute("SELECT id, username FROM users").fetchall():
+        if uid not in accounts and uid in (was_there or {}) and name.lower() in accounts.values() and not after["users"][name]["disabled"]:
+            after["users"][name] = after["users"][name] | {"disabled": True}
+            say(f"{name} stays disabled: that account was deleted since, and the present {name} is another one")
     policy.write(new, before, after)
-    if same and (n := policy.passwords(old, new, undone=bool(back_from))):
+    if n := policy.sign_in(old, new, same=same, base=base, undone=bool(back_from)):
         say(f"{n} account(s) keep their present password")
     lost = _costs(old, new, say)
     lost = policy.counters(old, new) or lost
@@ -188,9 +211,9 @@ def _merge(old: sqlite3.Connection, new: sqlite3.Connection, aside: str, back_fr
     if why:
         policy.hold(new, why)
     if aside:
-        differs = policy.differences(now_, after) | ({"hold": h} if (h := policy.setting(new, policy.HOLD)) else {})
-        mine = {k: v for k, v in (policy.setting(new, policy.BASE) or {}).items() if k != aside} | ({aside: differs} if differs else {})
-        policy.put(new, policy.BASE, dict(list(mine.items())[-5:]) or None)
+        differs = policy.differences(now_, after) | ({"hold": h} if (h := policy.setting(new, policy.HOLD)) else {}) | {"sign_in": policy.prints(new)}
+        mine = {k: v for k, v in (policy.setting(new, policy.BASE) or {}).items() if k != aside} | {aside: differs}
+        policy.put(new, policy.BASE, dict(list(mine.items())[-5:]))
     administrators = [sum(u["is_admin"] and not u["disabled"] for u in x["users"].values()) for x in (before, after)]
     if administrators[0] and not administrators[1]:
         say("no administrator can sign in: airag user enable NAME, or airag user create --admin NAME")

@@ -428,19 +428,47 @@ cmd_build() {
     fi
 }
 
+# Into PASSWORD. It goes to the container through standard input, so that it is in no list of processes.
+PASSWORD=
+ask_password() {
+    local second
+    if [[ -t 0 ]]; then
+        read -r -s -p "Password for $1: " PASSWORD; echo
+        read -r -s -p "Again: " second; echo
+        [[ $PASSWORD == "$second" ]] || die "the passwords differ"
+    else
+        IFS= read -r PASSWORD || [[ -n $PASSWORD ]] || die "no password on standard input"
+    fi
+}
 cmd_create_admin() {
     [[ $# == 1 && -n $1 ]] || usage_error "create-admin NAME"
     need_env; need_docker; need_image
     if ((DRY)); then say "would ask for a password and create the administrator $1"; return; fi
-    local first second
-    if [[ -t 0 ]]; then
-        read -r -s -p "Password for $1: " first; echo
-        read -r -s -p "Again: " second; echo
-        [[ $first == "$second" ]] || die "the passwords differ"
-    else
-        IFS= read -r first || [[ -n $first ]] || die "no password on standard input"
-    fi
-    airag user create --admin "$1" --password-stdin <<<"$first"
+    ask_password "$1"
+    airag user create --admin "$1" --password-stdin <<<"$PASSWORD"
+}
+cmd_user() {
+    local what=${1:-list} name=${*: -1} question=
+    (($# == 0)) || shift
+    need_env; need_docker; need_image
+    case $what in
+        list | sessions) airag user "$what" "$@"; return ;;
+        confirm)
+            if (($# == 0 || DRY)); then airag user confirm; return; fi
+            [[ " $* " != *" --all "* ]] || { airag user confirm; question="Let all accounts that wait sign in with the password of the backup?"; } ;;
+        create | set-password)
+            (($# > 0)) && [[ $name != -* ]] || usage_error "user $what ${what/#create/create [--admin]} NAME" ;;
+        disable | enable | grant-admin | revoke-admin | allow-push | deny-push | end-sessions) ;;
+        remove) question="Remove the account $1 for good? Nothing that it owns is deleted; without --transfer-to OTHER this is refused if it owns anything." ;;
+        *) usage_error "user list|create|set-password|disable|enable|grant-admin|revoke-admin|allow-push|deny-push|sessions|end-sessions|confirm|remove" ;;
+    esac
+    if ((DRY)); then say "would run: airag user $what $*"; return; fi
+    case $what in
+        create | set-password) ask_password "$name"; airag user "$what" "$@" --password-stdin <<<"$PASSWORD" ;;
+        *)
+            [[ -z $question ]] || { confirm "$question"; set -- "$@" --yes; }
+            airag user "$what" "$@" ;;
+    esac
 }
 
 # -- operation -------------------------------------------------------------------------------------------------------
@@ -647,7 +675,7 @@ cmd_restore() {
         checked=$(airag_alone backup restore "/data/backups/$name" "${args[@]}" --dry-run)
         [[ $checked != *'"includes_workspaces": false'* ]] || files=" This backup has no files of projects; the present ones stay as they are."
     fi
-    confirm "Replace the data in $(data_dir) by $name? What is there now is moved aside, not deleted. Accounts become those of the backup too, with the present passwords as far as it is surely the same account; what was forbidden, limited or used since then stays so.$files"
+    confirm "Replace the data in $(data_dir) by $name? What is there now is moved aside, not deleted. Accounts become those of the backup too, with the present passwords as far as it is surely the same account; the others cannot sign in until you have confirmed them. What was forbidden, limited or used since then stays so.$files"
     exchange_data "the restore" "/data/backups/$name" "${args[@]}"
 }
 cmd_undo_restore() {
@@ -834,6 +862,9 @@ cmd_rollback() {
     local waits
     waits=$(airag reconcile --json 2>/dev/null) || waits=  # a version before RC10D.2B, or one that cannot open the data: that is why one returns
     [[ $waits != *'"held": {'* || $waits != *'"mode_afterwards": "normal"'* ]] || die "the data was restored and waits for a reconciliation. The previous version may not know that, and would ask providers outside at once. First ./airagctl reconcile, or choose offline mode under Costs, Connections. Nothing was changed"
+    if [[ $(airag user list 2>/dev/null || true) == *"sign-in=waits"* ]]; then
+        note "Accounts wait for a confirmation after a restore (./airagctl user confirm). The previous version lets them in just as little, but it can only set new passwords for them."
+    fi
     if [[ $(record schema_before) == "$(record schema_after)" ]]; then confirm "Return to the version before the upgrade of $(record at)?"
     else confirm "Return to the version before the upgrade of $(record at)? Its backup is restored, so work done since then is moved aside."; fi
     keep_going
@@ -876,7 +907,21 @@ First installation
        [--ui-port N] [--worker-port N] [--memory 4g] [--cpus 2]
                               write .env with limits for this machine; an existing one is never changed
   build                       build the image(s)
-  create-admin NAME           the first administrator; asks for the password, or reads it from standard input
+  create-admin NAME           an administrator; asks for the password, or reads it from standard input. Also the way back in
+                              when nobody can sign in
+
+Accounts
+  user list                   who there is, and who waits for a confirmation after a restore
+  user confirm [NAME... | --all]
+                              after a restore on another machine: who waits; the password of the backup is still the right one
+  user create [--admin] NAME | set-password NAME
+                              ask for the password, or read it from standard input; a new one ends all sessions of the account
+  user disable NAME | enable NAME
+                              reversible: an account that is disabled cannot sign in, and its work stops. Nothing is deleted
+  user grant-admin NAME | revoke-admin NAME | allow-push NAME | deny-push NAME
+  user sessions NAME | end-sessions NAME [--session ID] | end-sessions --everybody
+  user remove NAME [--transfer-to OTHER]
+                              an account that is disabled; what it owns goes to the other one
 
 Operation
   start | stop | restart      start waits until the application is healthy
@@ -962,7 +1007,7 @@ esac
 
 case $command in
     preflight | init | build | start | stop | restart | status | health | logs | try | diagnostics | backup | backups | verify | prune | restore \
-        | upgrade | rollback | reconcile | cleanup | uninstall | unpack | help) "cmd_$command" "$@" ;;
+        | upgrade | rollback | reconcile | cleanup | uninstall | unpack | user | help) "cmd_$command" "$@" ;;
     create-admin | check-config | export-backup | import-backup | undo-restore) "cmd_${command//-/_}" "$@" ;;
     *) usage_error "unknown command $command" ;;
 esac

@@ -25,7 +25,7 @@ from airag.cli import main as cli
 from airag.core.context import build_context
 from airag.db import migrate
 from airag.ops import backup, upgrade
-from conftest import login, make_settings
+from conftest import login_after_restore, make_settings
 from rc10d2a_tools import (
     ask,
     conversation,
@@ -121,7 +121,7 @@ def test_defect_what_is_restored_does_not_have_it_either_and_reads_the_new_text(
     backup.restore_backup(archive, s.data_dir, force=True)
     assert in_files(s.data_dir, GONE) == [] and in_database(s.db_path, GONE) == [], "before its first start"
     with TestClient(create_app(build_context(s), background=False), base_url="http://testserver") as c:
-        login(c)
+        login_after_restore(c)
         assert GONE not in texts(c, p, f"{GONE} valve") and KEPT in texts(c, p, f"{KEPT} pump")
         index(c, p)
         assert NEW in texts(c, p, f"{NEW} valve")
@@ -268,7 +268,7 @@ def test_an_answer_keeps_what_it_cites_and_undo_keeps_its_copy(app_ctx: Any, tmp
     s = make_settings(tmp_path / "other")
     backup.restore_backup(archive, s.data_dir, force=True)
     with TestClient(create_app(build_context(s), background=False), base_url="http://testserver") as c:
-        login(c)
+        login_after_restore(c)
         m = next(m for m in ok(c.get(f"/api/conversations/{cid}"))["messages"] if m["id"] == answer["message_id"])
         cited = [x for x in m["citations"] if x["path"] == "valve.md"]
         assert cited and cited[0]["state"] == "changed" and GONE in json.dumps(cited[0])
@@ -294,7 +294,7 @@ def test_defect_an_older_backup_with_obsolete_passages_is_put_right_when_it_is_r
     assert in_files(s.data_dir, GONE) == [] and in_database(s.db_path, GONE) == [], "before its first start, whichever version that will be"
     assert archive.read_bytes() == content
     with TestClient(create_app(build_context(s), background=False), base_url="http://testserver") as c:
-        login(c)
+        login_after_restore(c)
         assert KEPT in texts(c, p, f"{KEPT} pump")
 
 
@@ -311,7 +311,7 @@ def test_a_backup_without_workspaces_is_compared_with_the_files_that_are_there_a
     edit(s.workspaces_dir / p / "valve.md", NOW, keep_times=True)
     fresh = build_context(s)
     with TestClient(create_app(fresh, background=False), base_url="http://testserver") as c:
-        login(c)
+        login_after_restore(c)
         assert GONE not in texts(c, p, f"{GONE} valve") and KEPT in texts(c, p, f"{KEPT} pump")
         fresh.retrieval.look_at_all()
     assert GONE not in in_text(s.db_path) and KEPT in in_text(s.db_path)

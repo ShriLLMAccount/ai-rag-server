@@ -63,7 +63,7 @@ export function failed(el, e, again, what = "This page") {
   const go = () => { clearTimeout(timer); window.removeEventListener("online", go); if (box.isConnected) again(); };
   const box = h("div", { class: "warn-box failed", role: "alert" }, h("p", {}, `${what} could not be loaded. ${e && e.message ? e.message : e}`), h("button", { onclick: go }, "Try again"));
   fill(el, box);
-  if (e instanceof ConnectionError) { timer = setTimeout(go, 5000); window.addEventListener("online", go); }
+  if (e instanceof ConnectionError || (e && e.away)) { timer = setTimeout(go, 5000); window.addEventListener("online", go); }
 }
 
 /** What is wrong with a form stands under the field that is meant, which gets the focus, or else beside the button, until the form is sent again. */

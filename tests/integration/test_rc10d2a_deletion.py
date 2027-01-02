@@ -25,7 +25,7 @@ from airag.cli import main as cli
 from airag.core.context import build_context
 from airag.ops import backup
 from airag.providers.base import ProviderConfig
-from conftest import TEST_PASSWORD, login, make_settings
+from conftest import TEST_PASSWORD, login, login_after_restore, make_settings
 from rc10d2a_tools import (
     ask,
     attach,
@@ -97,7 +97,7 @@ def test_defect_a_backup_made_right_after_a_deletion_and_what_is_restored_from_i
     assert in_files(s.data_dir, GONE) == [] and in_database(s.db_path, GONE) == []
     fresh = build_context(s)
     with TestClient(create_app(fresh, background=False), base_url="http://testserver") as c:
-        login(c)
+        login_after_restore(c)
         assert GONE not in texts(c, p, f"{GONE} valve") and KEPT in texts(c, p, f"{KEPT} pump")
 
 

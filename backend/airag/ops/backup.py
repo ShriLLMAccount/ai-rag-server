@@ -1045,7 +1045,7 @@ def restore_backup(archive: Path, target_dir: Path, *, force: bool = False, dry_
             present, aside = target / "airag.db", datadir.new_aside(target)
             info["carried_over"] = restored.carry_over(present if occupied else None, staging / DB_MEMBER, aside=aside.name if occupied else "")
             info["revived"], info["earlier_passwords"] = restored.revived(present if occupied else None, staging / DB_MEMBER)
-            info["held"] = restored.held(staging / DB_MEMBER)
+            info["held"], info["sign_in_waits"] = restored.held(staging / DB_MEMBER), restored.waiting(staging / DB_MEMBER)
             info["no_way_back"] = schema.why_not(present)[0] if occupied else ""
             incoming = [n for n in replaced if (staging / "data" / n).exists()]
             os.sync()  # the new files must be on the disk before the old ones are moved away
@@ -1128,7 +1128,7 @@ def undo_restore(data: Path, name: str = "", *, dry_run: bool = False, force: bo
             restored.prepare(coming, archive=before.name, created="", undone=True)
             out["carried_over"] = restored.carry_over(present, coming, aside=aside.name, back_from=before.name)
             out["revived"], out["earlier_passwords"] = restored.revived(present, coming)
-            out["held"] = restored.held(coming)
+            out["held"], out["sign_in_waits"] = restored.held(coming), restored.waiting(coming)
         except (OSError, sqlite3.Error) as exc:
             raise BackupError(f"{before.name} could not be prepared ({exc}), and without that it would forget what was decided and spent since. The present"
                               " data was not changed") from exc

@@ -202,7 +202,7 @@ def test_work_of_a_disabled_account_ends(app_ctx: Any) -> None:
     ctx.db.execute("INSERT INTO evaluations(id, owner_id, kind, title, evidence, status, created_at) VALUES ('e', ?, 'answers', 'x', 'external', 'running', 1)", (uid,))
     g = ctx.generations.create("m", uid)
     assert client.portal.call(ctx.end_work_of_disabled) == 0 and not g.cancel.is_set()
-    ctx.auth.set_disabled("alice", True)
+    ctx.auth.set_disabled("alice", True, force=True)  # the only administrator, on purpose
     ctx.db.execute("UPDATE workflow_runs SET status = 'running' WHERE id = 'r'")
     assert client.portal.call(ctx.end_work_of_disabled) == 3
     assert g.cancel.is_set() and ctx.db.scalar("SELECT cancel_requested FROM workflow_runs WHERE id = 'r'") == 1

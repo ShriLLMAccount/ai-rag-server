@@ -14,12 +14,14 @@ database takes its place, it is told what has happened since:
 Undoing a restore needs one thing more. The restored data is stricter in places only because the backup was older, and nobody has decided that. So the
 restored database remembers where it differs from what it has replaced (``BASE``), and only what has changed since counts as a decision.
 
-Passwords: the present one stays, for an account that is surely the same one (``passwords``). Otherwise nobody knows which is the newer one; then it is that of the
-data that comes back, and the person is told.
+Passwords: the present one stays, for an account that is surely the same one (``sign_in``). Otherwise nobody knows whether the one that comes back was given up, or became
+known to somebody, since. Then it lets nobody in until a person at the machine has confirmed it or has set another one (``airag user confirm``). That is a question of its own:
+neither does it release what waits for ``airag reconcile``, nor the other way round.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import time
@@ -27,7 +29,8 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
-from ..auth.passwords import readable
+from ..auth import passwords
+from ..auth.service import PUSH
 from ..config import CONNECTIONS
 from ..core.connections import HOLD, KEY
 
@@ -68,12 +71,18 @@ def _object(text: Any) -> dict[str, Any]:
     return d if isinstance(d, dict) else {}
 
 
+def _pushers(conn: sqlite3.Connection) -> list[str]:
+    ids = setting(conn, PUSH)
+    return [str(i) for i in ids] if isinstance(ids, list) else []
+
+
 def read(conn: sqlite3.Connection) -> Policy:
     """Every decision that is stored, in values that can be compared and written down."""
     there, out = tables(conn), {k: {} for k in ("connections", "users", "providers", "services", *CONFIDENTIAL, "consent", "choices")}  # type: Policy
     mode = setting(conn, KEY)
     out["connections"][""] = "normal" if mode is None else mode if mode in CONNECTIONS else CONNECTIONS[-1]
-    out["users"] = {r[0]: {"disabled": bool(r[1]), "is_admin": bool(r[2])} for r in conn.execute("SELECT username, disabled, is_admin FROM users")}
+    pushers = _pushers(conn)
+    out["users"] = {r[0]: {"disabled": bool(r[1]), "is_admin": bool(r[2]), "may_push": r[3] in pushers} for r in conn.execute("SELECT username, disabled, is_admin, id FROM users")}
     out["providers"] = {r[0]: {"kind": r[1], "locality": r[2], "base_url": r[3], "approved": list(json.loads(r[4] or "[]")), "config": _object(r[5]), "enabled": bool(r[6])}
                         for r in conn.execute("SELECT id, kind, locality, base_url, approved_classifications_json, config_json, enabled FROM providers")}
     if "research_services" in there:
@@ -170,6 +179,10 @@ def _user(name: str, p: dict[str, Any] | None, c: dict[str, Any], say: Callable[
     if p is not None and c["is_admin"] and not p["is_admin"]:
         r["is_admin"] = False
         say(f"{name} stays without the rights of an administrator")
+    if c["may_push"] and (p is None or not p["may_push"]):
+        r["may_push"] = False
+        if p is not None and not r["is_admin"]:
+            say(f"{name} still may not push with the credential of the server")
     return r
 
 
@@ -245,6 +258,9 @@ def write(conn: sqlite3.Connection, before: Policy, after: Policy) -> None:
         put(conn, key, choice)
     for name, u in changed("users"):
         conn.execute("UPDATE users SET disabled=?, is_admin=? WHERE username=?", (int(u["disabled"]), int(u["is_admin"]), name))
+        if u["may_push"] != before["users"][name]["may_push"]:  # it is only ever taken away here
+            uid = conn.execute("SELECT id FROM users WHERE username=?", (name,)).fetchone()[0]
+            put(conn, PUSH, [i for i in _pushers(conn) if i != uid])
     for pid, p in changed("providers"):
         conn.execute("UPDATE providers SET enabled=?, approved_classifications_json=?, config_json=? WHERE id=?", (int(p["enabled"]), json.dumps(p["approved"]), json.dumps(p["config"]), pid))
     for sid, s in changed("services"):
@@ -317,19 +333,61 @@ def clock_is_behind(conn: sqlite3.Connection) -> bool:
 
 
 # -- who signs in ------------------------------------------------------------------------------------------------------------------------
-def passwords(old: sqlite3.Connection, new: sqlite3.Connection, *, undone: bool) -> int:
-    """An account with the same number and the same name is the same one, if the present table of accounts is undamaged. It keeps the present password, so a restore does not
-    bring back one that was given up. Returns for how many it was another one. Whether they may sign in is decided elsewhere.
+def _print(encoded: object) -> str:
+    """By which a password is recognised later as the one that a restore has put in place. Nothing can be tried out with it."""
+    return hashlib.sha256(str(encoded).encode()).hexdigest()[:24]
 
-    ``undone``: a restore is taken back. Then the later change counts, because a restore by an older version has put the password of the backup in place of a newer one."""
-    if str(old.execute("PRAGMA integrity_check(users)").fetchone()[0]) != "ok":
-        return 0
-    ask = "SELECT id, username, password_hash, updated_at FROM users"
-    there = {(r[0], r[1]): r[2:] for r in new.execute(ask)}
-    other = [(h, at, i) for i, name, h, at in old.execute(ask)
-             if (c := there.get((i, name))) is not None and c[0] != h and readable(h) and not (undone and at < c[1])]
-    new.executemany("UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?", other)
-    return len(other)
+
+def prints(conn: sqlite3.Connection) -> dict[str, str]:
+    return {r[0]: _print(r[1]) for r in conn.execute("SELECT id, password_hash FROM users")}
+
+
+def hold_sign_in(conn: sqlite3.Connection) -> None:
+    """Of every account, also of a disabled one: whoever enables it again has not said with that that its old password is good."""
+    conn.executemany("UPDATE users SET password_hash = ? WHERE id = ?", [(passwords.hold(h), i) for i, h in conn.execute("SELECT id, password_hash FROM users").fetchall()])
+
+
+def began_with(base: dict[str, Any] | None) -> dict[str, str] | None:
+    """The accounts that a restore has put in place, and by what their passwords are recognised. ``None``: an older version has not written it down."""
+    found = (base or {}).get("sign_in")
+    return found if isinstance(found, dict) else None
+
+
+def sign_in(old: sqlite3.Connection, new: sqlite3.Connection, *, same: bool, base: dict[str, Any] | None, undone: bool) -> int:
+    """With which password each account of the coming data can sign in. Returns how many keep the present one in place of their own.
+
+    An account with the same number and the same name is the same one, if the present table of accounts is undamaged and of the same installation. It keeps the present
+    password. Every other one waits for a confirmation, and so does one whose present password itself still waits: then nobody has said which is right.
+
+    ``undone``: a restore is taken back, and the coming data was the present one before it. Its passwords were good until then. So only what has changed since counts, and the restored
+    data remembers what it began with (``base["sign_in"]``, see ``prints``). Times are not asked: a clock can be wrong. Without that record, after a restore by an older version, a
+    password that is not the same on both sides waits."""
+    undamaged = str(old.execute("PRAGMA integrity_check(users)").fetchone()[0]) == "ok"
+    here = {r[0]: (r[1].lower(), *r[2:]) for r in old.execute("SELECT id, username, password_hash, updated_at FROM users")} if undamaged and (same or undone) else {}
+    began = began_with(base) if undone else None
+    names = {r[0] for uid, r in here.items() if uid not in (began or {})}  # taken since, by another account
+    kept = 0
+    for uid, name, mine, at in new.execute("SELECT id, username, password_hash, updated_at FROM users").fetchall():
+        p = here.get(uid)
+        if p is not None and p[0] != name.lower():
+            p = None
+        good = p is not None and passwords.readable(p[1]) and not passwords.held(p[1])
+        if not undone:
+            put_in = p[1] if good else passwords.hold(mine)
+        elif not undamaged:
+            put_in = passwords.hold(mine)
+        elif began is not None and (began.get(uid) == _print(p[1]) if p is not None else uid not in began and name.lower() not in names):
+            put_in = mine  # as the restore has put it there, or not in the restored data at all
+        elif began is None and p is None and name in (base or {}).get("users", {}) and base["users"][name] is None:  # type: ignore[index]
+            put_in = mine  # not in the restored data, as the older version has written down
+        elif began is not None:
+            put_in = p[1] if good else passwords.hold(mine)
+        else:
+            put_in = mine if p is not None and p[1] == mine else passwords.hold(p[1] if good and p[2] >= at else mine)
+        if put_in != mine:
+            kept += good and put_in == p[1]
+            new.execute("UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?", (put_in, p[2] if p is not None and put_in == p[1] else at, uid))
+    return kept
 
 
 # -- not known -----------------------------------------------------------------------------------------------------------------------

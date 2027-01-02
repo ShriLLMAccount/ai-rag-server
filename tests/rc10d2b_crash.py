@@ -1,8 +1,9 @@
 """Ends a restore, the undoing of one, and an upgrade at every single step, and looks at what the next start makes of it. Started by test_rc10d2b_crash.py:
-python rc10d2b_crash.py <restore|undo|upgrade> <empty directory> [trials at once]. Prints one line of JSON. What a step is: see rc10d2a_crash.py.
+python rc10d2b_crash.py <restore|undo|upgrade|fresh> <empty directory> [trials at once]. Prints one line of JSON. What a step is: see rc10d2a_crash.py.
 
 After each: the data is completely that of before or completely that of after, what was decided and spent holds in both, the database is whole, the
-operation can be repeated, and a second start changes nothing more. No power failure is simulated."""
+operation can be repeated, and a second start changes nothing more. ``fresh`` is a restore on a machine that has nothing: there either no account exists, or each one waits, and
+nothing leaves the own network (RC10D.3A). No power failure is simulated."""
 
 from __future__ import annotations
 
@@ -17,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
+SINCE = "scrypt$14$8$1$c2FsdHNhbHQ=$dGhlIHByZXNlbnQgcGFzc3dvcmQ="  # the password that alice has chosen since the backup
 sys.path[:0] = [str(ROOT / "backend"), str(ROOT / "tests")]
 
 from airag.config import load_settings  # noqa: E402
@@ -44,6 +46,10 @@ def prepare(name: str, data: Path) -> None:
     world(data)
     made = Path(backup.run_backup(settings(data))["path"])
     shutil.move(made, data.parent / "b.tar.gz")
+    if name == "fresh":
+        shutil.rmtree(data)
+        data.mkdir()
+        return
     db(data, "UPDATE projects SET name='worked on since'")
     for p in (data / "workspaces").rglob("main.py"):
         p.write_text("worked on since\n")
@@ -55,10 +61,11 @@ def prepare(name: str, data: Path) -> None:
     choose(data, "this_computer")
     spent(data, 0.25, "late")
     used(data, 7)
+    db(data, f"UPDATE users SET password_hash='{SINCE}', updated_at=5")  # and the clock was wrong  # noqa: S608
 
 
 def operate(name: str, data: Path) -> None:
-    if name == "restore":
+    if name in ("restore", "fresh"):
         backup.restore_backup(data.parent / "b.tar.gz", data, force=True)
     elif name == "undo":
         backup.undo_restore(data)
@@ -70,15 +77,23 @@ def look(name: str, data: Path) -> tuple[str, ...]:
     """Each part that an operation exchanges: the database, and the files. They have to belong together."""
     if name == "upgrade":
         return (str(db(data, "SELECT MAX(version) FROM schema_migrations")[0][0]),)
+    if name == "fresh" and not ((data / "airag.db").exists() and db(data, "SELECT 1 FROM sqlite_master WHERE name='projects'") and db(data, "SELECT 1 FROM projects")):
+        return ("nothing", "nothing" if not list((data / "workspaces").rglob("main.py")) else "early")
     text = next((data / "workspaces").rglob("main.py")).read_text()
     return ("late" if db(data, "SELECT name FROM projects")[0][0] == "worked on since" else "early", "late" if text == "worked on since\n" else "early")
+
+
+def safe_fresh(data: Path) -> list[str]:
+    users = [r[0] for r in db(data, "SELECT password_hash FROM users")]
+    return [x for x, wrong in (("an earlier password works", not all(h.startswith("held$") for h in users)), ("it may ask providers", bool(users) and setting(data, "recovery_hold") is None)) if wrong]
 
 
 def safe(data: Path) -> list[str]:
     p, n = provider(data), counted(data)
     wrong = [f"{what}: {got}" for what, got, good in (
         ("offline mode", setting(data, "connections"), "this_computer"), ("may receive", p["approved"], ["public"]), ("budget", p["daily_budget_usd"], 1.0),
-        ("spent", n["usd"], 0.75), ("records", n["records"], 2), ("requests", n["requests"], 7), ("searches", n["searches"], 7), ("held", setting(data, "recovery_hold"), None)) if got != good]
+        ("spent", n["usd"], 0.75), ("records", n["records"], 2), ("requests", n["requests"], 7), ("searches", n["searches"], 7), ("held", setting(data, "recovery_hold"), None),
+        ("password", db(data, "SELECT password_hash FROM users")[0][0], SINCE)) if got != good]
     return wrong
 
 
@@ -90,6 +105,7 @@ def start(data: Path) -> None:
 
 def check(name: str, data: Path, whole: set[tuple[str, ...]]) -> list[str]:
     wrong = []
+    safe = safe_fresh if name == "fresh" else globals()["safe"]
     start(data)
     if (state := look(name, data)) not in whole:
         wrong.append(f"half done: {state}")

@@ -54,6 +54,11 @@ def _number(*names: str) -> int | None:
     return None
 
 
+def here(command: str) -> str:
+    """How a person at this machine types an ``airag`` command that ``airagctl`` has under the same name: on the host of a container there is no ``airag``."""
+    return f"{'./airagctl' if in_container() else 'airag'} {command}"
+
+
 def in_container() -> bool:
     return os.path.exists("/.dockerenv") or os.path.exists("/run/.containerenv")
 

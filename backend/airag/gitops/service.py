@@ -36,7 +36,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from ..config import Settings
-from ..core import netpolicy
+from ..core import netpolicy, resources
 from ..core.connections import OUTSIDE, Connections
 from ..workspace.service import WorkspaceError, WorkspaceService
 
@@ -72,6 +72,10 @@ DANGEROUS_KEY_PATTERNS = [
     "alias.*", "sendemail.*", "instaweb.*", "web.browser", "browser.*", "mergetool.*", "difftool.*",
     "status.*", "safe.*", "extensions.worktreeconfig",
 ]
+
+
+NO_PUSH = ("pushing uses the credential of this server, which belongs to its owner, and this account may not use it. Nothing was sent. The commit is here and stays. "
+           "An administrator can allow it on the machine itself: ")
 
 
 class GitError(Exception):
@@ -530,7 +534,14 @@ class GitService:
         self._git(root, [*(["--literal-pathspecs"] if only else []), "commit", "-q", "--no-verify", "-m", message, *only], extra_env=env)
         return {"commit": self.log(project_id, 1)[0], "status": self.status(project_id)}
 
-    def push(self, project_id: str, branch: str, *, confirm: bool, remote: str = "origin") -> dict[str, Any]:
+    def push(self, project_id: str, branch: str, *, confirm: bool, remote: str = "origin", allowed: Callable[[], bool] = lambda: False) -> dict[str, Any]:
+        """``allowed``: whether the person may use the credential of the server, which is its owner's (``AuthService.may_push``). Asked at the start, and again when everything is
+        ready to be sent: looking up names and reading the repository take time, and the permission can be withdrawn meanwhile."""
+        def permitted() -> None:
+            if not allowed():
+                raise GitError(NO_PUSH + resources.here("user allow-push NAME"), 403)
+
+        permitted()
         if not confirm:
             raise GitError("push requires explicit confirmation", 400)
         root = self._repo(project_id)
@@ -560,6 +571,7 @@ class GitService:
             os.chmod(askpass, 0o700)
             extra = {"GIT_ASKPASS": askpass, "AIRAG_PUSH_TOKEN": token}
         try:
+            permitted()
             self._git(root, ["push", "--no-verify", "--", remote, f"refs/heads/{branch}:refs/heads/{branch}"],
                       timeout=300, extra_env=extra, extra_config=pins)
         finally:

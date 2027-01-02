@@ -1,6 +1,10 @@
 """Password hashing with scrypt (stdlib, memory-hard).
 
 Format: ``scrypt$<log2_n>$<r>$<p>$<salt_b64>$<hash_b64>``.
+
+One that waits for a confirmation after a restore has ``held$`` in front. This stands in the value itself, and not beside it, because then it goes wherever the
+account goes (into backups, to other machines, through interrupted operations), and no version of the application accepts it by mistake: one that does not know the
+prefix sees a hash that no password matches.
 """
 
 from __future__ import annotations
@@ -70,10 +74,26 @@ def verify_password(password: str, encoded: str) -> bool:
     return hmac.compare_digest(dk, expected)
 
 
+HELD = "held$"
+
+
+def held(encoded: object) -> bool:
+    """Whether this password came back with a restore, and nobody on the machine has confirmed yet that it is still the right one."""
+    return str(encoded).startswith(HELD)
+
+
+def hold(encoded: str) -> str:
+    return encoded if held(encoded) else HELD + encoded
+
+
+def released(encoded: str) -> str:
+    return encoded.removeprefix(HELD)
+
+
 def readable(encoded: object) -> bool:
-    """Whether a password can match it at all. One that is damaged would lock its owner out."""
+    """Whether a password can match it at all, now or after a confirmation. One that is damaged would lock its owner out."""
     try:
-        scheme, log2_n, r, p, salt, key = str(encoded).split("$")
+        scheme, log2_n, r, p, salt, key = released(str(encoded)).split("$")
         return scheme == "scrypt" and 0 < int(log2_n) < 25 and int(r) > 0 and int(p) > 0 and len(base64.b64decode(salt, validate=True)) >= 8 and len(base64.b64decode(key, validate=True)) >= 16
     except ValueError:
         return False

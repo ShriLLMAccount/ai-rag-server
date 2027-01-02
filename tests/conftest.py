@@ -78,6 +78,14 @@ def login(client: TestClient, username: str = "alice", password: str = TEST_PASS
     return data
 
 
+def login_after_restore(client: TestClient, username: str = "alice") -> dict[str, Any]:
+    """On another machine than the one of the backup: the earlier password lets nobody in until somebody at the machine has confirmed it (RC10D.3A)."""
+    r = client.post("/api/auth/login", json={"username": username, "password": TEST_PASSWORD})
+    assert r.status_code == 403 and r.json()["code"] == "sign_in_held", r.text
+    assert client.app.state.ctx.auth.confirm([username]) == [username]  # type: ignore[attr-defined]
+    return login(client, username)
+
+
 @pytest.fixture
 def app_ctx(settings: Settings) -> Iterator[tuple[TestClient, AppContext]]:
     c = build_context(settings)

@@ -112,6 +112,16 @@ class Machine:
         return sorted(self.data.glob("pre-restore-*"))
 
 
+def waits(m: Machine, yes: bool = True) -> None:
+    """Whether the password of the backup lets nobody in. Then the person at the machine confirms it, and that releases nothing else."""
+    with m.server() as c:
+        r = c.post("/api/auth/login", json={"username": "alice", "password": PASSWORD})
+        assert (r.status_code, r.json().get("code")) == ((403, "sign_in_held") if yes else (200, None)), (r.status_code, r.text[:300])
+        if yes:
+            assert c.post("/api/auth/login", json={"username": "alice", "password": "not-" + PASSWORD}).status_code == 401
+            m("user", "confirm", "alice")  # while the server runs
+
+
 def good(r: httpx.Response) -> Any:
     if r.status_code != 200:
         raise AssertionError(f"{r.request.method} {r.request.url.path}: {r.status_code} {r.text[:300]}")
@@ -202,10 +212,12 @@ def b_fresh_directory(w: Path) -> str:
     shutil.copy(m.data / "backups" / name, w / "kept.tar.gz")
     shutil.rmtree(m.data)
     said = m("backup", "restore", str(w / "kept.tar.gz")).stdout
-    assert "NOT CONNECTED" in said and works(m, ids)["mode"] == "own_network"
+    assert "NOT CONNECTED" in said and "SIGN-IN WAITS" in said
+    waits(m)
+    assert works(m, ids)["mode"] == "own_network"
     m("reconcile", "--spent-today", "far=2.5", "--requests-today", "far=40", "--confirm")
     assert counted(m.data)["usd"] == 2.5 and counted(m.data)["requests"] == 40 and works(m, ids)["mode"] == "normal"
-    return "everything is there; offline until reconciled; what the operator entered counts"
+    return "everything is there; the earlier password lets nobody in until it was confirmed at the machine, which releases nothing else; offline until reconciled; what the operator entered counts"
 
 
 def _steps(m: Machine, *args: str) -> int:
@@ -380,6 +392,7 @@ def h_other_machine(w: Path) -> str:
     said = json.loads(two("backup", "verify", str(w / "carried.tar.gz")).stdout)
     assert said["state"] == "healthy"
     two("backup", "restore", str(w / "carried.tar.gz"))
+    waits(two)
     c = works(two, ids)
     assert c["mode"] == "own_network" and "nobody can tell" in c["held"]["why"][0]
     r = two("reconcile", "--spent-today", "far=0.1", "--confirm", code=1)
@@ -470,11 +483,46 @@ def l_not_understood(w: Path) -> str:
     return "refused in every way, before anything was moved, while the healthy installation was serving"
 
 
+def m_who_signs_in(w: Path) -> str:
+    """The way from a fresh machine back to an administrator, without any earlier password, and what an interruption leaves."""
+    one, two = Machine(w, "one"), Machine(w, "two")
+    ids = furnish(one)
+    one("user", "create", "bob", "--password-stdin", stdin=PASSWORD + "\n")
+    shutil.copy(one.data / "backups" / one.backup(), w / "carried.tar.gz")
+    given_up = "a-password-nobody-knows-any-more"
+    one("user", "set-password", "bob", "--password-stdin", stdin=given_up + "\n")
+    two.data.mkdir(parents=True)
+    n = _steps(two, "backup", "restore", str(w / "carried.tar.gz"))
+    at = sorted({1, n // 2, *range(n - 12, n + 1)})
+    seen = set()
+    for step in at:
+        shutil.rmtree(two.data, ignore_errors=True)
+        two("backup", "restore", str(w / "carried.tar.gz"), code=77, end_at=step)
+        with two.server() as c:
+            r = c.post("/api/auth/login", json={"username": "alice", "password": PASSWORD})
+        assert r.status_code in (401, 403), (step, r.status_code)  # no account yet, or one that waits
+        seen.add(r.status_code)
+    assert seen == {401, 403}, seen
+    two("user", "create", "--admin", "--password-stdin", "owner", stdin=given_up + "\n")
+    with two.server() as c:
+        good(c.post("/api/auth/login", json={"username": "owner", "password": given_up}))
+        assert good(c.get("/api/connections"))["held"]
+    two("reconcile", "--confirm")
+    waits(two)  # although everything else was released
+    works(two, ids)
+    name = two.backup()
+    two("backup", "restore", name, "--force")
+    waits(two, False)  # this machine knows its accounts now
+    assert [x.count("waits") for x in two("user", "list").stdout.splitlines()] == [0, 1, 0]  # bob, whom nobody has confirmed
+    return f"ended at {len(at)} of {n} steps: never an earlier password that works; a new administrator gets in; reconciling lets nobody in; another restore ends and begins nothing"
+
+
 DRILLS: dict[str, tuple[str, Callable[[Path], str]]] = {
     "A": ("normal backup and restore", a_normal), "B": ("restore into a fresh directory", b_fresh_directory), "C": ("interrupted restore", c_interrupted_restore),
     "D": ("interrupted upgrade", d_interrupted_upgrade), "E": ("interrupted undoing of a restore", e_interrupted_undo), "F": ("the newest backup is damaged", f_newest_damaged),
     "G": ("upgrade with a damaged recovery point", g_damaged_recovery_point), "H": ("another (simulated) machine", h_other_machine), "I": ("repeated recovery", i_repeated),
-    "J": ("stricter privacy and spending since the backup", j_stricter_since), "K": ("data of earlier versions", k_historical), "L": ("a schema that cannot be interpreted", l_not_understood)}
+    "J": ("stricter privacy and spending since the backup", j_stricter_since), "K": ("data of earlier versions", k_historical), "L": ("a schema that cannot be interpreted", l_not_understood),
+    "M": ("who can sign in on a fresh machine", m_who_signs_in)}
 
 
 def main() -> int:

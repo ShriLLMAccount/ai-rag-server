@@ -264,7 +264,8 @@ def test_a_check_before_a_restore_says_that_the_version_is_too_old(tmp_path: Pat
 
 def test_a_restore_keeps_what_was_withdrawn_since_and_says_so(tmp_path: Path) -> None:
     """Until RC10D.2B these were only named, and in force again. An account keeps its
-    present password too since the owner decided so. Only 'other', which no password can match, does not take the place of one that works."""
+    present password too since the owner decided so. Only 'other', which no password can match, does not take the place of one that could work:
+    that one waits until somebody at the machine has confirmed it (RC10D.3A; before, it applied at once)."""
     data = tmp_path / "data"
     fill(data)
     s = make_settings(tmp_path, data_dir=data)
@@ -284,7 +285,8 @@ def test_a_restore_keeps_what_was_withdrawn_since_and_says_so(tmp_path: Path) ->
     conn.close()
     r = airag(data, "backup", "restore", archive.name, "--force")
     assert r.returncode == 0, r.stderr
-    assert [x.strip() for x in r.stdout.splitlines() if "attention" in x] == ["attention: carol has the earlier password again"]
+    assert [x.strip() for x in r.stdout.splitlines() if "attention" in x or "SIGN-IN" in x] == [
+        "SIGN-IN WAITS: 1 account(s) came back with the password of the backup, and nobody can tell whether it is still good. Until you have said so, it lets nobody in: carol"]
     for x in ("alice stays without the rights of an administrator", "bob stays disabled: the account was disabled since", "no administrator can sign in",
               "provider cloud-a stays disabled: it was disabled since", "provider cloud-b: nothing that is private goes there"):
         assert x in r.stdout, r.stdout

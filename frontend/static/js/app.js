@@ -1,5 +1,5 @@
 // Application shell: authentication, routing and the provider availability indicator.
-import { get, post, setCsrf } from "./api.js";
+import { ConnectionError, get, post, setSession } from "./api.js";
 import { forget } from "./focus.js";
 import { clear, drop, errorToast, failed, h, modal, toast } from "./ui.js";
 
@@ -20,19 +20,76 @@ export const state = { user: null, providers: [], projects: [] };
 let currentView = null;
 let currentRoute = null;
 
-async function loadSession() {
-  try {
-    const me = await get("/api/auth/me", { allow401: true });
-    state.user = me.user;
-    setCsrf(me.csrf_token);
-    return true;
-  } catch {
-    state.user = null; state.providers = [];
-    return false;
-  }
+let shown = ""; // the person whose things this page has shown since it was loaded
+
+/** Nothing of the one who was signed in stays in sight. What they had typed is kept for them, until somebody else signs in. */
+function cover() {
+  state.user = null; state.providers = []; state.projects = [];
+  setSession(null);
+  if (currentView && currentView.unmount) { try { currentView.unmount(); } catch (e) { console.error(e); } }
+  currentView = null; currentRoute = null;
+  document.getElementById("topbar").hidden = true;
+  for (const id of ["view", "modal-root", "toasts", "said", "whoami", "provider-indicator"]) clear(document.getElementById(id));
+  for (const id of ["agent-waiting", "tasks-waiting", "offline"]) document.getElementById(id).hidden = true;
+  document.title = "ai-rag-server";
 }
 
-function loginView(configured) {
+/** Another person: everything that this tab remembers goes, in its store and in memory, which only loading the page again empties for sure. */
+function forgetEverything(hash = "") {
+  cover();
+  drop();
+  sessionStorage.clear();
+  window.dispatchEvent(new CustomEvent("airag:forget"));
+  history.replaceState(null, "", `/${hash}`);
+  location.reload();
+}
+
+/** ``null``: nobody is signed in. Throws if the server does not say. That is not the same: a page that then asked for a password would be wrong. */
+async function askWho() {
+  try { return await get("/api/auth/me", { allow401: true }); } catch (e) { if (e.status === 401) return null; throw e; }
+}
+
+/** Takes over who is signed in. Returns whether the page can go on: it cannot if it has shown the things of somebody else before, here or before it was loaded again. */
+function signedIn(me) {
+  const before = shown || sessionStorage.getItem("owner") || me.user.id;
+  if (before !== me.user.id) { forgetEverything(); return false; }
+  shown = me.user.id;
+  try { sessionStorage.setItem("owner", shown); } catch { /* full: then this page alone knows it */ }
+  setSession(me);
+  state.user = me.user;
+  return true;
+}
+
+const tabs = "BroadcastChannel" in window ? new BroadcastChannel("airag") : null;
+const tellTabs = () => { if (tabs) tabs.postMessage("look who is signed in"); };
+
+/** Somebody may have signed in or out in another tab, or have lost a right. Without an answer nothing changes. */
+let looked = 0;
+async function lookAgain(always = true) {
+  if (!state.user || (!always && Date.now() - looked < 5000)) return;
+  looked = Date.now();
+  const was = state.user;
+  let me;
+  try { me = await get("/api/auth/me"); } catch { return; } // 401 and another person have announced themselves, see init
+  if (state.user !== was) return;
+  setSession(me);
+  state.user = me.user;
+  if (me.user.is_admin !== was.is_admin) { rights(); if (["admin", "evaluation"].includes(currentRoute)) location.hash = "#/chat"; }
+}
+
+const minutes = (s) => (s > 90 ? `${Math.ceil(s / 60)} minutes` : s ? "a minute" : "some minutes");
+/** What is wrong with a sign-in. Whether a name exists is not said, and a server in trouble is not a wrong password. */
+function whyNot(e) {
+  if (e instanceof ConnectionError) return "No connection to AIRAG. Your password was not checked. Try again when it can be reached.";
+  if (e.status === 401) return "This name and this password do not go together.";
+  if (e.status === 429) return `Too many attempts. Try again in ${minutes(e.wait)}.`;
+  if (e.code === "sign_in_held") return `${e.message[0].toUpperCase()}${e.message.slice(1)}.`;
+  if (e.status === 422) return "A name has at most 64 characters, and a password at most 1024.";
+  if (e.status === 403) return `Sign-in was refused: ${e.message}. Open AIRAG with the address that its administrator gave you.`;
+  return "AIRAG cannot sign anybody in at the moment. That is not about your password: the server is in trouble. Try again soon, or tell the person who looks after it.";
+}
+
+function loginView(configured, why) {
   const view = clear(document.getElementById("view"));
   document.getElementById("topbar").hidden = true;
   if (!configured) {
@@ -46,24 +103,24 @@ function loginView(configured) {
   const user = h("input", { name: "username", autocomplete: "username", required: true, maxlength: 64 });
   const pass = h("input", { name: "password", type: "password", autocomplete: "current-password", required: true });
   const err = h("p", { class: "error", role: "alert" });
+  const button = h("button", { class: "primary", type: "submit" }, "Sign in");
   const form = h("form", { class: "card narrow", onsubmit: async (e) => {
     e.preventDefault();
     err.textContent = "";
+    button.disabled = true; // checking a password takes a moment on purpose
     try {
       const r = await post("/api/auth/login", { username: user.value, password: pass.value }, { allow401: true });
-      setCsrf(r.csrf_token);
-      state.user = r.user;
       pass.value = "";
-      start();
-    } catch (ex) {
-      err.textContent = ex.status === 429 ? "Too many attempts. Try again later." : "Sign-in failed.";
-    }
+      tellTabs();
+      if (signedIn(r)) start();
+    } catch (ex) { err.textContent = whyNot(ex); } finally { button.disabled = false; }
   } },
   h("h1", {}, "Sign in"),
+  why ? h("p", { class: "info-box", role: "status" }, why) : "",
   h("label", {}, "Username", user),
   h("label", {}, "Password", pass),
   err,
-  h("button", { class: "primary", type: "submit" }, "Sign in"),
+  button,
   h("p", { class: "muted small" }, "Experimental release candidate. Do not expose this service publicly."));
   view.append(form);
   user.focus();
@@ -188,8 +245,10 @@ async function changePassword() {
   if (r !== "ok") return;
   try {
     await post("/api/auth/password", { current_password: cur.value, new_password: nw.value });
-    toast("Password changed. Other sessions were signed out.", "ok");
-  } catch (e) { errorToast(e); }
+  } catch (e) { errorToast(e); return; }
+  cover();
+  tellTabs();
+  enter("Your password was changed, and you were signed out everywhere. Sign in with the new one.");
 }
 
 /** Somebody who has nothing yet is shown where to begin, not an empty chat. An address that names a page is left alone. */
@@ -198,10 +257,14 @@ async function firstVisit() {
   try { if ((await get("/api/start")).fresh && !location.hash.replace(/^#\/?/, "")) history.replaceState(null, "", "#/start"); } catch { /* then the chat */ }
 }
 
-async function start() {
-  document.getElementById("topbar").hidden = false;
+function rights() {
   document.getElementById("whoami").textContent = state.user.username + (state.user.is_admin ? " (admin)" : "");
   for (const a of document.querySelectorAll("[data-admin-only]")) a.hidden = !state.user.is_admin;
+}
+
+async function start() {
+  document.getElementById("topbar").hidden = false;
+  rights();
   refreshProviders();
   refreshConnections();
   refreshAgentBadge();
@@ -209,49 +272,58 @@ async function start() {
   route();
 }
 
-async function enter() {
-  // Entry point after load, sign-out or an expired session. Safe to call repeatedly.
-  if (currentView && currentView.unmount) currentView.unmount();
-  currentView = null;
-  currentRoute = null;
-  if (await loadSession()) { start(); return; }
-  let configured = true;
-  try { configured = (await get("/api/auth/status")).configured; } catch { /* assume configured */ }
-  loginView(configured);
+let entering = 0;
+/** Entry point after load, sign-out or an expired session. Safe to call repeatedly. */
+async function enter(why = "") {
+  const mine = ++entering;
+  cover();
+  let me, configured = true;
+  try { me = await askWho(); } catch (e) {
+    if (mine === entering) failed(document.getElementById("view"), e, () => enter(why), "AIRAG");
+    return;
+  }
+  if (me === null) { try { configured = (await get("/api/auth/status")).configured; } catch { /* assume configured */ } }
+  if (mine !== entering) return;
+  if (me === null) loginView(configured, why); else if (signedIn(me)) start();
+}
+
+/** Only when the server has ended the session is anybody signed out. Until then the next person at this device could go on, so the page does not pretend. */
+async function signOut(path) {
+  try { await post(path); } catch (e) {
+    if (e.status !== 401) {
+      const again = await modal("You are still signed in", h("p", {}, `Signing out did not work: ${e.message} If you leave this device to somebody else now, they can go on with your account.`),
+        [{ label: "Try again", value: "again", class: "primary" }], { close: "Stay signed in" });
+      if (again === "again") await signOut(path);
+      return;
+    }
+  }
+  tellTabs();
+  forgetEverything();
 }
 
 function init() {
   // One-time wiring of global listeners.
   window.addEventListener("hashchange", route);
-  let reentering = false;
   let noted = 0;
   window.addEventListener("airag:incomplete", () => { // what was asked for is done; the server could not write everything that belongs to it
     if (Date.now() - noted < 60000) return;
     noted = Date.now();
     toast("Done. But the server's storage does not take everything at present: the record of it in the audit log is added later. Tell the person who looks after the server.", "error", 10000);
   });
-  window.addEventListener("airag:unauthorized", async () => {
-    if (reentering || !state.user) return;
-    reentering = true;
-    state.user = null; state.providers = [];
-    try { await enter(); } finally { reentering = false; }
-  });
-  document.getElementById("btn-logout").addEventListener("click", async () => {
-    account.open = false;
-    try { await post("/api/auth/logout"); } catch { /* ignore */ }
-    state.user = null; state.providers = [];
-    for (const k of Object.keys(sessionStorage)) if (/^(draft|unsaved):/.test(k)) sessionStorage.removeItem(k); // what was typed belongs to this user
-    drop();
-    location.hash = "";
-    enter();
-  });
+  window.addEventListener("airag:unauthorized", () => { if (state.user) enter("You are not signed in any more. What you had typed into a field is still there when you sign in again."); });
+  window.addEventListener("airag:other-user", () => { if (state.user) forgetEverything(); });
+  if (tabs) tabs.onmessage = () => lookAgain();
+  window.addEventListener("pageshow", (e) => { if (e.persisted) lookAgain(); }); // the browser has kept the page as it was, and somebody else may be signed in
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) lookAgain(false); });
+  document.getElementById("btn-logout").addEventListener("click", () => { account.open = false; signOut("/api/auth/logout"); });
+  document.getElementById("btn-logout-everywhere").addEventListener("click", () => { account.open = false; signOut("/api/auth/logout-everywhere"); });
   document.getElementById("btn-password").addEventListener("click", () => { account.open = false; changePassword(); });
   const account = document.getElementById("account");
   account.querySelector('a[href="#/start"]').addEventListener("click", () => { account.open = false; });
   document.addEventListener("pointerdown", (e) => { if (!account.contains(e.target)) account.open = false; }, true);
   account.addEventListener("keydown", (e) => { if (e.key === "Escape" && account.open) { account.open = false; account.firstElementChild.focus(); } });
   themeButton();
-  setInterval(() => { if (state.user) { refreshProviders(); refreshConnections(); } }, 60_000);
+  setInterval(() => { if (state.user) { refreshProviders(); refreshConnections(); lookAgain(); } }, 60_000);
   setInterval(() => { if (state.user && !document.hidden) refreshAgentBadge(); }, 20_000);
   enter();
 }

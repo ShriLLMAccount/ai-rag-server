@@ -1,7 +1,9 @@
 // API client: JSON requests with CSRF protection and SSE streaming over fetch.
-let csrfToken = "";
+let csrfToken = "", userId = "";
 
-export function setCsrf(token) { csrfToken = token || ""; }
+/** ``me``: who is signed in, as the server says it; ``null`` for nobody. Every request names this person, and the server refuses it if the browser belongs to somebody else by now. */
+export function setSession(me) { csrfToken = me ? me.csrf_token : ""; userId = me ? me.user.id : ""; }
+const mine = (method) => ({ ...(userId ? { "X-AIRAG-User": userId } : {}), ...(method !== "GET" && method !== "HEAD" ? { "X-CSRF-Token": csrfToken } : {}) });
 
 function describe(status, detail) {
   if (typeof detail === "string" && detail) return detail;
@@ -21,13 +23,16 @@ function describe(status, detail) {
 
 export class ApiError extends Error {
   /** ``away``: it was not AIRAG that answered, but a proxy that did not get an answer from it (502, 503, 504, 520 and up).
-   * ``outcome``: what the server knows of a request that failed at its storage: rejected (nothing was changed), partial, unknown. */
-  constructor(status, detail, away = false, outcome = "") {
+   * ``outcome``: what the server knows of a request that failed at its storage: rejected (nothing was changed), partial, unknown.
+   * ``code``: the reason of a refusal, for the page. ``wait``: seconds until it makes sense to ask again. */
+  constructor(status, detail, away = false, outcome = "", code = "", wait = 0) {
     super(describe(status, away ? null : detail));
     this.status = status;
     this.detail = detail;
     this.away = away;
     this.outcome = outcome;
+    this.code = code;
+    this.wait = wait;
   }
 }
 
@@ -36,7 +41,28 @@ async function refusal(resp) {
   let said = null;
   try { said = await parse(resp); } catch { /* no JSON, although it says so */ }
   const own = Boolean(said) && said.detail !== undefined;
-  return new ApiError(resp.status, own ? said.detail : said || resp.statusText, resp.status >= 502 && !own, own ? said.outcome : "");
+  return new ApiError(resp.status, own ? said.detail : said || resp.statusText, resp.status >= 502 && !own, own ? said.outcome : "", own ? said.code : "", Number(resp.headers.get("Retry-After")) || 0);
+}
+
+const tell = (name) => window.dispatchEvent(new CustomEvent(name));
+
+/** Another tab has signed in anew with the same account, so the token of this page is an old one. The server has refused the request before it began with it. So it can be sent once
+ * more, which nothing else is: what was perhaps done already is never repeated without a question. Returns whether it makes sense. */
+async function renewed() {
+  const was = userId;
+  const resp = await reach("/api/auth/me", { credentials: "same-origin", headers: mine("GET") }).catch(() => null);
+  if (!resp || !resp.ok) return false;
+  const me = await parse(resp);
+  if (!was || userId !== was || me.user.id !== was) return false;
+  setSession(me);
+  return true;
+}
+
+/** What a refusal means for the whole page. Returns whether the request can be sent once more. */
+async function noticed(e, opts = {}) {
+  if (e.status === 401 && !opts.allow401) tell("airag:unauthorized");
+  if (e.code === "other_user") tell("airag:other-user");
+  return e.code === "csrf" && !opts.again && renewed();
 }
 
 /** The server did not answer at all. Nothing is known about what was asked for. */
@@ -55,21 +81,24 @@ async function parse(resp) {
 }
 
 export async function api(method, path, body, opts = {}) {
-  const headers = { ...(opts.headers || {}) };
+  const headers = { ...(opts.headers || {}), ...mine(method) };
   let payload;
   if (body instanceof FormData) {
+    payload = body;
+  } else if (opts.asText) {
+    headers["Content-Type"] = "application/json";
     payload = body;
   } else if (body !== undefined) {
     headers["Content-Type"] = "application/json";
     payload = JSON.stringify(body);
   }
-  if (method !== "GET" && method !== "HEAD") headers["X-CSRF-Token"] = csrfToken;
   const resp = await reach(path, { method, headers, body: payload, credentials: "same-origin", signal: opts.signal });
-  if (resp.status === 401 && !opts.allow401) {
-    window.dispatchEvent(new CustomEvent("airag:unauthorized"));
+  if (!resp.ok) {
+    const e = await refusal(resp);
+    if (await noticed(e, opts)) return api(method, path, body, { ...opts, again: true });
+    throw e;
   }
-  if (!resp.ok) throw await refusal(resp);
-  if (resp.headers.get("X-AIRAG-Incomplete")) window.dispatchEvent(new CustomEvent("airag:incomplete"));
+  if (resp.headers.get("X-AIRAG-Incomplete")) tell("airag:incomplete");
   if (opts.raw) return resp;
   if (resp.status === 204) return null;
   return parse(resp);
@@ -77,32 +106,34 @@ export async function api(method, path, body, opts = {}) {
 
 // POST a file's exact bytes as JSON text (batch results): re-serialising could change number formatting that a
 // digest in the file covers, so the text is sent untouched.
-export async function postText(path, text) {
-  const resp = await reach(path, { method: "POST", credentials: "same-origin", body: text,
-    headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken } });
-  if (!resp.ok) throw await refusal(resp);
-  return parse(resp);
-}
+export const postText = (path, text) => api("POST", path, text, { asText: true });
 
 /** Send files with a report of how much has arrived. ``onProgress``: 0 to 1; at 1 the server still reads what it got. */
-export function upload(path, form, onProgress, signal) {
-  return new Promise((resolve, reject) => {
+export async function upload(path, form, onProgress, signal) {
+  const send = () => new Promise((resolve, reject) => {
     const x = new XMLHttpRequest();
     x.open("POST", path);
-    x.setRequestHeader("X-CSRF-Token", csrfToken);
+    for (const [k, v] of Object.entries(mine("POST"))) x.setRequestHeader(k, v);
     x.upload.onprogress = (e) => { if (e.lengthComputable && onProgress) onProgress(e.loaded / e.total); };
     x.onload = () => {
       let body = null;
       try { body = JSON.parse(x.responseText); } catch { /* not JSON */ }
       if (x.status >= 200 && x.status < 300) return resolve(body);
-      if (x.status === 401) window.dispatchEvent(new CustomEvent("airag:unauthorized"));
-      return reject(new ApiError(x.status, body && body.detail !== undefined ? body.detail : body));
+      return reject(new ApiError(x.status, body && body.detail !== undefined ? body.detail : body, false, "", body && body.code));
     };
     x.onerror = () => reject(new ConnectionError());
     x.onabort = () => reject(new DOMException("cancelled", "AbortError"));
     if (signal) signal.addEventListener("abort", () => x.abort());
     x.send(form);
   });
+  try { return await send(); } catch (e) {
+    if (e instanceof ConnectionError && (signal === undefined || !signal.aborted)) { // the server does not read a large file from somebody who is not signed in, and hangs up
+      const r = await reach("/api/auth/me", { credentials: "same-origin", headers: mine("GET") }).catch(() => null);
+      if (r && r.status === 401) { tell("airag:unauthorized"); throw await refusal(r); }
+    }
+    if (e instanceof ApiError && await noticed(e)) return send();
+    throw e;
+  }
 }
 
 export const get = (p, o) => api("GET", p, undefined, o);

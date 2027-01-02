@@ -27,7 +27,7 @@ from airag.core.context import build_context
 from airag.core.files import FileStore
 from airag.ops.backup import create_backup, restore_backup
 from airag.providers.base import ChatRequest, ErrorCode, ProviderConfig, ProviderError
-from conftest import TEST_PASSWORD, make_settings
+from conftest import ROOT, TEST_PASSWORD, make_settings
 from fixtures.agent_harness import CALC, FIX, PLAN, WRONG, Harness
 from fixtures.model_server import make_model_server
 from fixtures.scripted_provider import install
@@ -100,14 +100,16 @@ def test_what_is_seen_after_a_restore_on_another_machine(tmp_path: Path) -> None
     archive = create_backup(first.settings, tmp_path / "b.tar.gz")
     first.db.close()
     second = make_settings(tmp_path / "second")
-    restore_backup(archive, second.data_dir)
+    assert restore_backup(archive, second.data_dir)["sign_in_waits"]
     checked = create_backup(second)
     st = checked.stat()
     checked.write_bytes(checked.read_bytes()[:-1] + b"x")  # other content, and the same size and time as when it was checked
     os.utime(checked, ns=(st.st_atime_ns, st.st_mtime_ns))
     upload = next(second.uploads_dir.glob(f"{saved['id']}*"))
     upload.write_bytes(upload.read_bytes().replace(b"23", b"32"))
-    _walk(build_context(second), SCRIPT.with_name("recovery_walk.cjs"), tmp_path / "screenshots")
+    restored = build_context(second)
+    restored.auth.confirm(["admin"])  # before that nobody can sign in: see session_walk.cjs
+    _walk(restored, SCRIPT.with_name("recovery_walk.cjs"), tmp_path / "screenshots")
 
 
 @pytest.mark.skipif(not _playwright_available(), reason="Node.js Playwright is not available")
@@ -444,3 +446,18 @@ def test_research_walkthrough(tmp_path: Path) -> None:
              {"title": "Gyrfalcon", "timestamp": "2025-01-05T08:00:00Z", "snippet": "The largest of the falcons."}]
     ctx.research.transport = httpx.MockTransport(lambda r: httpx.Response(200, json={"query": {"search": found}}))
     _walk(ctx, SCRIPT.with_name("research_walk.cjs"), tmp_path / "screenshots")
+
+
+@pytest.mark.skipif(not _playwright_available(), reason="Node.js Playwright is not available")
+def test_sessions_tabs_and_two_people_at_one_device(tmp_path: Path) -> None:
+    """RC10D.3A. The administrator works with the command line, in another process, while the server runs."""
+    ctx = build_context(make_settings(tmp_path))
+    ctx.auth.create_user("admin", TEST_PASSWORD, is_admin=True)
+    bob = ctx.auth.create_user("bob", TEST_PASSWORD)
+    ctx.auth.create_user("carol", TEST_PASSWORD)
+    ctx.db.execute("UPDATE users SET password_hash = 'held$' || password_hash WHERE username = 'carol'")
+    ctx.db.execute("INSERT INTO projects(id, owner_id, name, created_at, updated_at) VALUES ('p_b', ?, 'of bob', 1, 1)", (bob.id,))
+    ctx.workspace.write("p_b", "a.txt", "one\n")
+    ctx.git.init("p_b")
+    ctx.git.commit("p_b", "first", author_name="bob", author_email="bob@localhost.invalid")
+    _walk(ctx, SCRIPT.with_name("session_walk.cjs"), tmp_path / "screenshots", PROJECT="p_b", PYTHON=sys.executable, DATA=str(ctx.settings.data_dir), PYTHONPATH=os.pathsep.join([str(ROOT / "backend"), os.environ.get("PYTHONPATH", "")]))

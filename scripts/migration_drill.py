@@ -322,7 +322,7 @@ def fingerprint(h: Host, known: dict[str, list[str]] | None = None) -> dict[str,
 CHANGED_BY_THE_FIRST_START = {"provider_lists", "agent_runs", "agent_events", "agent_steps", "agent_approvals", "executions", "audit_log", "messages", "workflow_runs", "agent_items", "inference_jobs"}
 
 
-def compare(name: str, before: dict[str, Any], after: dict[str, Any], *, started: bool, going_on: bool = False) -> None:
+def compare(name: str, before: dict[str, Any], after: dict[str, Any], *, started: bool, going_on: bool = False, moved: bool = False) -> None:
     differ = [t for t in before["tables"] if before["tables"][t] != after["tables"].get(t)]
     # After a restore interrupted work waits. After an upgrade in place it goes on, and looks at the project's memory again.
     allowed = (CHANGED_BY_THE_FIRST_START if started else set()) | ({"project_memory", "schema_migrations"} if going_on else set())
@@ -332,7 +332,7 @@ def compare(name: str, before: dict[str, Any], after: dict[str, Any], *, started
     files = {k for k in before["files"].keys() | after["files"].keys() if before["files"].get(k) != after["files"].get(k)}
     check(f"{name}: {len(before['files'])} files and directories are the same (content, executable, time, links)", not files,
           [[k, before["files"].get(k), after["files"].get(k)] for k in sorted(files)[:4]])
-    check(f"{name}: password hashes are the same", before["users"] == after["users"])
+    check(f"{name}: password hashes are the same" + (", and wait" if moved else ""), {u: ("held$" + h if moved and not h.startswith("held$") else h) for u, h in before["users"].items()} == after["users"])
     check(f"{name}: Git histories are the same and pass fsck", before["git"] == after["git"] and all(g["fsck"] == 0 for g in after["git"].values()),
           [before["git"], after["git"]])
     check(f"{name}: database integrity and references", after["integrity"] == "ok" and after["foreign_keys"] == 0)
@@ -375,7 +375,7 @@ def arrive(h: Host, archive: Path, reference: dict[str, Any], ids: dict[str, Any
     timed(f"{n}: start until healthy (s)", lambda: h.ctl("start"))
     time.sleep(12)  # background work had its chance
     after = fingerprint(h)
-    compare(f"{n} after its first start", reference, after, started=True)
+    compare(f"{n} after its first start", reference, after, started=True, moved=True)
     owners = {p.lstat().st_uid for p in [h.data, *h.data.rglob("*")]}
     check(f"{n}: everything belongs to user {h.uid}, nothing to root", owners == {h.uid}, owners)
     check(f"{n}: the data directory is private", h.data.stat().st_mode & 0o077 == 0)
@@ -385,8 +385,12 @@ def arrive(h: Host, archive: Path, reference: dict[str, Any], ids: dict[str, Any
     check(f"{n}: a session of the old machine is not valid", r.status_code == 401, r.status_code)
     bad = httpx.post(f"http://127.0.0.1:{h.port}/api/auth/login", json={"username": "alice", "password": "wrong-password-1"}, trust_env=False)
     check(f"{n}: a wrong password is refused", bad.status_code == 401)
+    early = [httpx.post(f"http://127.0.0.1:{h.port}/api/auth/login", json={"username": u, "password": p}, trust_env=False) for u, p in PASSWORDS.items()]
+    check(f"{n}: on another machine the old passwords let nobody in by themselves", [(r.status_code, r.json().get("code")) for r in early] == [(403, "sign_in_held")] * 3, early)
+    h.ctl("user", "confirm", "alice")
+    h.ctl("user", "confirm", "--all", "--yes")
     al, bo, _ = (h.login(u) for u in PASSWORDS)
-    check(f"{n}: everybody signs in with the old password", True)
+    check(f"{n}: after the confirmation at the machine everybody signs in with the old password", True)
 
     # This machine has never seen what was decided and spent on the other one after the backup
     c = good(al.get("/api/connections"))

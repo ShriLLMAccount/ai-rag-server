@@ -43,6 +43,7 @@ function keepText(pid, f) {
     if (f.dirty) sessionStorage.setItem(key, JSON.stringify({ path: f.path, sha256: f.sha256, saved: f.saved, text: f.text, size: f.size, ends: f.ends })); else sessionStorage.removeItem(key);
   } catch { sessionStorage.removeItem(key); /* too long for the browser: the question before leaving the page remains */ }
 }
+window.addEventListener("airag:forget", () => OPEN.clear()); // it belongs to somebody who has signed out
 window.addEventListener("beforeunload", (e) => {
   if ([...OPEN.values()].some((o) => [...o.files.values()].some((f) => f.dirty))) e.preventDefault();
 });
@@ -787,7 +788,7 @@ class CodeView {
           if (!take.length) return toast("Tick the files that belong to the commit", "warn");
           try { await post(this.base("/git/commit"), { message: msg.value, paths: take }); toast("Committed", "ok"); this.showBranch(); this.renderPanel(); } catch (e) { errorToast(e); }
         } }, "Commit"),
-        h("button", { onclick: async () => {
+        h("button", { disabled: !state.user.may_push, title: state.user.may_push ? "" : "Pushing uses the credential of this server, which belongs to its owner. An administrator can allow it for your account.", onclick: async () => {
           const ok = await confirmDialog("Push branch", `Push "${st.branch}" to origin? Protected branches (e.g. main) are refused; nothing is merged.`, "Push");
           if (!ok) return;
           try { await post(this.base("/git/push"), { branch: st.branch, confirm: true }); toast("Pushed", "ok"); } catch (e) { errorToast(e); }
@@ -800,6 +801,7 @@ class CodeView {
             modal("Pull request draft (not submitted)", h("div", {}, h("h3", {}, d.title), h("pre", { class: "console" }, d.body)));
           } catch (e) { errorToast(e); }
         } }, "PR draft")),
+      state.user.may_push ? "" : h("p", { class: "muted small" }, "You can commit here. Pushing uses the credential of this server, which belongs to its owner: an administrator can allow it for your account."),
       diffBox);
     const holder = h("div"), more = async (n) => {
       const log = await get(this.base(`/git/log?limit=${n}`)).catch(() => []);

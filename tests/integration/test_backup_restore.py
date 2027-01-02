@@ -46,7 +46,8 @@ def test_backup_roundtrip(tmp_path: Path) -> None:
     s2 = make_settings(tmp_path / "x")
     s2.data_dir = target
     ctx2 = build_context(s2)
-    assert ctx2.auth.authenticate("alice", TEST_PASSWORD) is not None
+    assert ctx2.auth.authenticate("alice", TEST_PASSWORD) is None, "on another machine an earlier password lets nobody in by itself (RC10D.3A)"
+    assert ctx2.auth.confirm(["alice"]) == ["alice"] and ctx2.auth.authenticate("alice", TEST_PASSWORD) is not None
     assert ctx2.db.scalar("SELECT title FROM conversations") == "synthetic conversation"
     assert ctx2.workspace.read(pid, "src/main.py")["content"] == "print('hi')\n"
     assert (target / "uploads" / "blob").read_bytes() == b"synthetic upload"
