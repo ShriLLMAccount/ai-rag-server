@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
-from .. import privacy
+from .. import outcome, privacy
 from ..agent.memory import CHAT_TOKENS
 from ..agent.memory import KINDS as MEMORY_KINDS
 from ..aio import wait_for
@@ -84,11 +84,16 @@ DEFAULT_SYSTEM_PROMPT = (
 )
 
 MOST_NAMES = 50
+NOBODY_WRITES_S = 60.0  # an answer whose row is younger can be on its way in a command beside the server
 IMAGE_MIMES = {"image/png", "image/jpeg", "image/gif", "image/webp"}
 
 
 class SourcesChanged(Withdrawn):
     """What stands in the prompt was deleted, changed or made more confidential since the prompt was written. No provider may get it."""
+
+
+class _NotAsked(Exception):
+    """The storage stood in the way before the model got the question."""
 
 
 class ChatError(Exception):
@@ -257,8 +262,13 @@ class ChatService:
                             has_project=project is not None, code=conv.get("mode") == "code")
 
     def history(self, conversation_id: str) -> list[dict[str, Any]]:
-        """The conversation as it stands now, without what was replaced."""
-        return self.conversations.messages(conversation_id)
+        """The conversation as it stands now, without what was replaced. An answer that waits for room on the disk stands in it as it was given."""
+        waiting = {g.message_id: g for g in self.generations.ended() if self._later.waiting(self._key(g.message_id))}  # before the rows: what is stored in between is right there
+        found = self.conversations.messages(conversation_id)
+        for m in found:
+            if m["status"] == "streaming" and (g := waiting.get(m["id"])) is not None:
+                m |= {"content": g.text, "stored": False, **{k: g.final[k] for k in ("status", "error", "usage", "grounding")}}
+        return found
 
     def basis(self, message: dict[str, Any]) -> dict[str, Any] | None:
         """What an answer is based on. (Answers from before 0.1.0rc9 do not say themselves whether they were simulated.)"""
@@ -668,34 +678,47 @@ class ChatService:
             title_update = (content.strip().splitlines() or ["New conversation"])[0][:80] or "New conversation"
         if refusal is None and (why := await asyncio.to_thread(self._other_passages, turn, prompt.citations)):  # reads files, so not in the transaction
             raise ChatError(f"{why}. The question was not stored; send it again", 409)
-        with self.db.tx():
-            self._check_again(conv, turn.attachments, turn, prompt.citations)
-            t = now()  # taken inside the transaction: waiting for the write lock must not reorder the turn
-            user_id = new_id("m_")
-            if replace_message_ids:
-                try:
-                    self.conversations.set_aside(conversation_id, replace_message_ids, user_id, t)
-                except ConversationError as exc:
-                    raise ChatError(exc.message, exc.status) from exc
-            self._insert_user_message(conversation_id, content, turn.attachments, t, user_id, turn.files, turn.web)
-            self.db.execute(
-                "INSERT INTO messages(id, conversation_id, role, content, status, provider_id, model, routing_json,"
-                " citations_json, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                (assistant_id, conversation_id, "assistant", "", "streaming", provider_id, model,
-                 dumps(turn.routing), dumps(_stored(prompt.citations)), t + 0.0001, t + 0.0001),
-            )
-            # Who has renamed it since the question was sent keeps that name.
-            self.db.execute("UPDATE conversations SET updated_at = ?, title = CASE WHEN title = ? THEN COALESCE(?, title) ELSE title END WHERE id = ?",
-                            (t, conv["title"], title_update, conversation_id))
-            if turn.routing["memory"] and self.notes is not None:
-                self.notes.memory.given([e["id"] for e in turn.routing["memory"]])
+        user_id, gen = new_id("m_"), self.generations.create(assistant_id, owner_id)  # known before its row: a row without this is one that was left behind
+        meta = {"type": "meta", "message_id": assistant_id, "user_message_id": user_id,
+                "provider_id": provider_id, "model": model, "citations": _stored(prompt.citations),
+                "classification": classification, "grounding": mode, "passed_over": turn.routing["passed_over"]}
 
-        gen = self.generations.create(assistant_id, owner_id)
-        self.generations.begun(owner_id, opts.request_id, assistant_id)
-        await gen.emit({"type": "meta", "message_id": assistant_id, "user_message_id": user_id,
-                        "provider_id": provider_id, "model": model, "citations": _stored(prompt.citations),
-                        "classification": classification, "grounding": mode, "passed_over": turn.routing["passed_over"]})
-        gen.task = asyncio.get_running_loop().create_task(self._run(gen, turn, prompt, refusal))
+        def store() -> None:
+            with self.db.tx():
+                self._check_again(conv, turn.attachments, turn, prompt.citations)
+                t = now()  # taken inside the transaction: waiting for the write lock must not reorder the turn
+                if replace_message_ids:
+                    try:
+                        self.conversations.set_aside(conversation_id, replace_message_ids, user_id, t)
+                    except ConversationError as exc:
+                        raise ChatError(exc.message, exc.status) from exc
+                self._insert_user_message(conversation_id, content, turn.attachments, t, user_id, turn.files, turn.web)
+                self.db.execute(
+                    "INSERT INTO messages(id, conversation_id, role, content, status, provider_id, model, routing_json,"
+                    " citations_json, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                    (assistant_id, conversation_id, "assistant", "", "streaming", provider_id, model,
+                     dumps(turn.routing), dumps(_stored(prompt.citations)), t + 0.0001, t + 0.0001),
+                )
+                # Who has renamed it since the question was sent keeps that name.
+                self.db.execute("UPDATE conversations SET updated_at = ?, title = CASE WHEN title = ? THEN COALESCE(?, title) ELSE title END WHERE id = ?",
+                                (t, conv["title"], title_update, conversation_id))
+                if turn.routing["memory"] and self.notes is not None:
+                    self.notes.memory.given([e["id"] for e in turn.routing["memory"]])
+
+        async def begin() -> None:
+            """The question is stored and its answer begun, or neither. In a thread, because waiting for the write lock would stop the whole server."""
+            try:
+                await asyncio.to_thread(store)
+            except BaseException:
+                self.generations.drop(assistant_id)
+                raise
+            # From here to the task nothing waits: a stored row whose answer nobody writes would look as if one were on its way for ever.
+            if self.generations.withdrawn(owner_id, opts.request_id):
+                gen.cancel.set()
+            self.generations.begun(owner_id, opts.request_id, assistant_id)
+            gen.task = asyncio.get_running_loop().create_task(self._run(gen, turn, prompt, refusal, meta))
+
+        await asyncio.shield(asyncio.create_task(begin()))  # also if the one who asked is gone by now
         return {"message_id": assistant_id, "user_message_id": user_id, "provider_id": provider_id,
                 "model": model, "classification": classification, "grounding": mode,
                 "citations": _stored(prompt.citations)}
@@ -799,10 +822,11 @@ class ChatService:
             memory=turn.memory, summary=turn.summary, web=turn.web)
 
     async def _run(self, gen: Generation, turn: Turn, prompt: Prompt,
-                   refusal: tuple[str, dict[str, Any]] | None = None) -> None:
+                   refusal: tuple[str, dict[str, Any]] | None, meta: dict[str, Any]) -> None:
         """Produce the answer in the background and store its terminal state, whatever happens."""
         status, error = "error", None
         try:
+            await gen.emit(meta)
             if refusal is not None:
                 text, turn.report = refusal
                 await gen.emit({"type": "delta", "text": text})
@@ -811,6 +835,9 @@ class ChatService:
                 status, error = await self._answer(gen, turn, prompt)
         except asyncio.CancelledError:
             status, error = "interrupted", "generation task cancelled (shutdown)"
+        except _NotAsked as exc:
+            log.error("no model was asked for answer %s: %s", gen.message_id, exc.__cause__)
+            error = str(exc)
         except Exception as exc:
             log.exception("generation failed")
             error = f"internal: {type(exc).__name__}"
@@ -819,15 +846,32 @@ class ChatService:
             # An answer that ended early was not checked, and says so.
             report = turn.report or {"mode": turn.grounding, "outcome": "not_checked"}
             row = (gen.text, status, error, dumps(turn.usage), dumps(routing), dumps(report), now(), gen.message_id)
+            stored = False
             try:
-                self._later.write(f"answer {gen.message_id}", lambda: self.db.execute(
+                stored = await self._later.store(self._key(gen.message_id), lambda: self.db.execute(
                     "UPDATE messages SET content = ?, status = ?, error = ?, usage_json = ?, routing_json = ?,"
                     " grounding_json = ?, updated_at = ? WHERE id = ?", row))
             finally:  # subscribers must always see an end, even if the row could not be written
                 await gen.finish({"status": status, "error": error, "usage": turn.usage, "grounding": report,
                                   "finish_reason": routing.get("finish_reason"),
-                                  "provider_id": routing.get("provider_id"), "model": routing.get("model")})
-                self.generations.forget_later(gen.message_id)
+                                  "provider_id": routing.get("provider_id"), "model": routing.get("model"), "stored": stored})
+                self.generations.forget_later(gen.message_id, keep=lambda: self._later.waiting(self._key(gen.message_id)))
+
+    @staticmethod
+    def _key(message_id: str) -> str:
+        return f"answer {message_id}"
+
+    def settle(self, conversation_id: str) -> list[str]:
+        """Answers that are stored as being written although nobody writes them: neither is one under way, nor does a finished one wait for room on the
+        disk. They are marked as interrupted. No model is asked again; that is for a person to decide, because it can cost money."""
+        left = [r["id"] for r in self.db.query("SELECT id FROM messages WHERE conversation_id = ? AND status = 'streaming' AND updated_at < ?",
+                                               (conversation_id, now() - NOBODY_WRITES_S))
+                if ((gen := self.generations.get(r["id"])) is None or gen.done) and not self._later.waiting(self._key(r["id"]))]
+        for mid in left:
+            self.db.execute("UPDATE messages SET status = 'interrupted', error = COALESCE(error, ?), updated_at = ? WHERE id = ? AND status = 'streaming'",
+                            ("nobody is writing this answer any more", now(), mid))
+            log.warning("answer %s was stored as being written, but nobody is writing it; it is marked as interrupted", mid)
+        return left
 
     async def aclose(self) -> None:
         await self._later.aclose()
@@ -873,8 +917,8 @@ class ChatService:
                 attempt.update({"ok": False, "error": exc.to_dict(), "requests": draft.again + 1})
                 turn.routing["attempts"].append(attempt)
                 if not isinstance(exc, Withdrawn):  # that says nothing about the provider
-                    self.providers.record_result(cand.provider.id, False, error=exc, model=cand.model, usage=turn.usage,
-                                                 latency_ms=(time.monotonic() - t0) * 1000)
+                    await asyncio.to_thread(self.providers.record_result, cand.provider.id, False, error=exc, model=cand.model, usage=turn.usage,
+                                            latency_ms=(time.monotonic() - t0) * 1000)
                 if exc.code == ErrorCode.CANCELLED or gen.cancel.is_set():
                     return "cancelled", None
                 error = in_words(exc.code, exc.message)
@@ -890,8 +934,8 @@ class ChatService:
                 continue
             attempt |= {"ok": True, "requests": draft.again + 1, "ms": round((time.monotonic() - t0) * 1000), "first_token_ms": draft.first_ms(t0)}
             turn.routing["attempts"].append(attempt)
-            self.providers.record_result(cand.provider.id, True, latency_ms=(time.monotonic() - t0) * 1000,
-                                         usage=turn.usage, model=cand.model)
+            await asyncio.to_thread(self.providers.record_result, cand.provider.id, True, latency_ms=(time.monotonic() - t0) * 1000,
+                                    usage=turn.usage, model=cand.model)
             if not await self._check(gen, turn, cand, prompt, draft):
                 return "cancelled", None
             return "complete", None
@@ -927,9 +971,15 @@ class ChatService:
             left = 0
         info = {**prompt.info, **({"answer_cut_to": left} if left else {})}
         turn.routing.update({"provider_id": cand.provider.id, "model": cand.model, "prompt": info, **self._shown(turn, cand, prompt)})
-        self.db.execute("UPDATE messages SET provider_id = ?, model = ?, citations_json = ?, routing_json = ?"
-                        " WHERE id = ?", (cand.provider.id, cand.model, dumps(_stored(prompt.citations)), dumps(turn.routing),
-                                          gen.message_id))
+        row = cand.provider.id, cand.model, dumps(_stored(prompt.citations)), dumps(turn.routing), gen.message_id
+        try:
+            await asyncio.to_thread(self.db.execute, "UPDATE messages SET provider_id = ?, model = ?, citations_json = ?, routing_json = ? WHERE id = ?", row)
+        except sqlite3.Error as exc:
+            if not (kind := outcome.storage_trouble(exc)):
+                raise
+            why = {outcome.FULL: "the server's storage is full", outcome.BUSY: "the database was busy for too long"}.get(kind, "the server's storage cannot be written")
+            raise _NotAsked(f"{why}, so {cand.provider.cfg.display_name} was not asked: its answer could not have been kept."
+                            " Your question is stored; ask it again when this is solved") from exc
         req = ChatRequest(messages=prompt.messages, model=cand.model, params=replace(turn.params, max_tokens=left) if left else turn.params,
                           classification=turn.classification, request_id=gen.message_id, ref=self.ref or f"chat:{turn.conv['id']}",
                           purpose=self.purpose, max_cost_usd=self.max_cost_usd)
@@ -1026,7 +1076,8 @@ class ChatService:
 
     async def _replace(self, owner_id: str, hist: list[dict[str, Any]], question: dict[str, Any], content: str, opts: SendOptions) -> dict[str, Any]:
         old = hist[next(i for i, m in enumerate(hist) if m["id"] == question["id"]):]
-        if any(m["status"] == "streaming" for m in old):
+        settled = self.settle(question["conversation_id"]) if any(m["status"] == "streaming" for m in old) else []
+        if any(m["status"] == "streaming" and m["id"] not in settled for m in old):
             raise ChatError("a response is still being generated", 409)
         if opts.attachment_ids is None:
             opts.attachment_ids = [a["id"] for a in (question.get("attachments") or []) if not _named(a)]
@@ -1053,7 +1104,8 @@ class ChatService:
         messages themselves stay, and so does the classification that they brought along."""
         conv = self.get_conversation(owner_id, conversation_id)
         hist = self.history(conversation_id)
-        if any(m["status"] == "streaming" for m in hist):
+        settled = self.settle(conversation_id) if any(m["status"] == "streaming" for m in hist) else []
+        if any(m["status"] == "streaming" and m["id"] not in settled for m in hist):
             raise ChatError("a response is still being generated", 409)
         first = hist[: max(0, len(hist) - keep)]
         # What a notebook has not answered yet is in no prompt. In a summary it would be missing for good, also when the answer has arrived.

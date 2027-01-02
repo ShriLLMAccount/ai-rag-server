@@ -346,7 +346,16 @@ def test_patch_rollback_failure_is_reported_honestly(app_ctx, monkeypatch: pytes
             return real_write(root, rel, data, **kw)
         raise OSError("disk went away")  # the second write fails, and so does restoring the first file
 
+    real_put = patches_mod.safefs.put
+
+    def flaky_put(root: str, rel: str, src: Any, **kw: Any) -> None:  # since RC10D.2C a patch moves files that lie ready
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return real_put(root, rel, src, **kw)
+        raise OSError("disk went away")
+
     monkeypatch.setattr(patches_mod.safefs, "write_file", flaky)
+    monkeypatch.setattr(patches_mod.safefs, "put", flaky_put)
     r = client.post(f"/api/projects/{pid}/patches/{patch['id']}/decision", json={"approve": True})
     assert r.status_code >= 400
     monkeypatch.undo()

@@ -12,6 +12,38 @@ target laptop, a GPU, a TPU, or against a live inference provider.
 | Py3.11 container | `python:3.11-slim` (digest-pinned) inside the dev container and in CI; no git, no Docker inside. |
 | GitHub runner | `ubuntu-24.04` hosted runner, Python 3.12.3, Docker, non-root user `runner`. |
 
+## RC10D.2C results (2027-01-01, branch `claude/adoring-cerf-v8uog2`)
+
+Development container: 4 vCPU, 16 GB, Python 3.12.3, SQLite 3.45.1, Docker. Simulated providers, invented content. What each number means: [rc10d2c/REMEDIATION_REPORT.md](rc10d2c/REMEDIATION_REPORT.md#tests).
+
+| Run | Kind | Result |
+|---|---|---|
+| Everything except the browser, on `b754d85` (before) | unit, integration, security, Docker sandbox | 4,269 passed, 16 skipped (two of them because ShellCheck was missing then), 2 expected failures |
+| The same with this batch | the same, with ShellCheck | 4,389 passed, 14 skipped, 2 expected failures |
+| The 118 new tests on `b754d85` | regression | 103 failed, 15 passed |
+| 33 faults put into the code one by one | mutation | 33 noticed |
+| Processes ended at every step of a patch, its undoing, its way back and its recovery | 434 ends | no mixture, no lost original |
+| Drills A to O, `scripts/storage_drill.py` | real server and commands, file systems that are really full | 15 of 15; six of them also on ext4 |
+| `scripts/recovery_drill.py` (RC10D.2B) | real commands and server | 12 of 12 |
+| Data left in the middle of work, exchanged with RC10D.2B in both directions | the real code of each commit | 2 of 2 |
+| Ways of a user and acceptance journeys | headless Chromium, real application, played models | 22 passed |
+| GitHub Actions | all seven jobs | Python 3.12 x86-64: 4,389 passed, 14 skipped, 2 expected failures. Python 3.11: 4,302 passed, 83 skipped, 2 expected failures. ARM64: 4,389 passed, 14 skipped, 2 expected failures. Browser: 22 passed. Drills on both architectures: 12 of 12 and 15 of 15. Moves of data: 100 of 100 three times, upgrades 34 of 34 |
+
+### After the second review (SR-1 to SR-3)
+
+| Run | Kind | Result |
+|---|---|---|
+| Everything except the browser | unit, integration, security, Docker sandbox | 4,673 passed, 14 skipped, 2 expected failures, in one run; after it, two more tests with a small correction (a file that is deleted while the originals are copied), run with all tests of patches. (`5792084` said 4,617 here; that was put together and not observed) |
+| The 286 new tests on `40b56b4` | regression | 258 failed, 28 passed |
+| `5792084` on GitHub | all seven jobs | **3 of 7 failed**, each with the same one of the new tests. It showed a fault of the correction ([rc10d2c/FINDINGS.md](rc10d2c/FINDINGS.md#found-by-github-in-the-correction-itself)); corrected after it |
+| 53 faults put into the code one by one | mutation | 53 noticed |
+| Processes ended at every step of a patch, its undoing, its way back and its recovery, on one and two file systems, with and without files of somebody else | 1,777 ends | no mixture, no lost original, nothing of somebody else touched |
+| A second program that saves at random moments, 150 rounds, twice | real processes | work lost in 24 and 31 rounds on `40b56b4`, in none now |
+| Drills A to O; six of them on ext4; `scripts/recovery_drill.py` | real server and commands | 15 of 15; 6 of 6; 12 of 12 |
+| Data left in the middle of work, exchanged with `b754d85` and `40b56b4` in both directions | the real code of each commit | 4 of 4 |
+| Browser | headless Chromium | 22 passed |
+| GitHub Actions | all seven jobs | the numbers of the last commit are in the description of the draft pull request, because a commit cannot hold the result of its own run |
+
 ## RC10D.2B results (2027-01-01, branch `claude/great-allen-mz9tc5`)
 
 Development container: 4 vCPU, 16 GB, Python 3.12.3, SQLite 3.45.1, Docker. Simulated providers, invented content. What each number means: [rc10d2b/REMEDIATION_REPORT.md](rc10d2b/REMEDIATION_REPORT.md#tests).

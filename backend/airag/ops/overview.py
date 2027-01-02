@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 from .. import __version__
 from ..core import resources
 from . import backup, checks, datadir
+from . import storage as disk
 
 if TYPE_CHECKING:
     from ..core.context import AppContext
@@ -100,7 +101,20 @@ class Operations:
                          "previous_data_bytes": sum(resources.dir_size(p) for p in data.glob(datadir.ASIDE + "*") if p.is_dir())}
                 self._storage = (time.monotonic(), known)
         du = shutil.disk_usage(self.ctx.settings.data_dir)
-        return {**known, "disk_total": du.total, "disk_free": du.free, "disk_used": du.used}
+        return {**known, "disk_total": du.total, "disk_free": du.free, "disk_used": du.used, "state": disk.state(self.ctx.settings.data_dir),
+                # what was done and could not be written down, and patches whose files could not all be put back. The server tries both every few seconds
+                "waiting": {"audit_entries": len(self.ctx.db.unaudited), "patches": self.ctx.patches.unfinished()}}
+
+
+def _waits_for_storage(waiting: dict[str, int]) -> list[dict[str, str]]:
+    out = []
+    if n := waiting["audit_entries"]:
+        out.append({"name": "audit log", "status": checks.WARN, "message": f"{n} entr{'y waits' if n == 1 else 'ies wait'} in memory, because the storage did not take"
+                    f" {'it' if n == 1 else 'them'}. Make room and do not end the server before: what waits is lost if it is killed (its log names them)"})
+    if n := waiting["patches"]:
+        out.append({"name": "patches", "status": checks.WARN, "message": f"{n} interrupted patch{'' if n == 1 else 'es'} could not be brought in order yet; see the page"
+                    " Patches of the project. The server tries it again by itself"})
+    return out
 
 
 def _still_that_file(last: dict[str, Any]) -> dict[str, Any]:
@@ -155,7 +169,7 @@ def overview(ctx: AppContext) -> dict[str, Any]:
     """Blocking: call it in a thread. Values that cannot be measured are None, never a guess."""
     s = ctx.settings
     storage = ctx.operations.storage()
-    found = checks.preflight(s, previous_data_bytes=storage["previous_data_bytes"])
+    found = checks.preflight(s, previous_data_bytes=storage["previous_data_bytes"]) + _waits_for_storage(storage["waiting"])
     lim, sysmem, cpu = resources.limits(), resources.system_memory(), resources.process_cpu()
     against = [c for c in found if c["name"] not in _NOT_ABOUT_UPGRADES and (c["status"] == checks.FAIL or c["name"] in ("free space", "restore")
                                                                               and c["status"] != checks.OK)]
@@ -173,7 +187,7 @@ def overview(ctx: AppContext) -> dict[str, Any]:
         "machine": {  # read from /proc, which shows the whole machine also inside a container
             "memory_bytes": lim["machine_memory_bytes"], "available_bytes": sysmem["memavailable_kb"] * 1024 if "memavailable_kb" in sysmem else None,
             "cpus": lim["machine_cpus"], "load": resources.load_average()},
-        "storage": ctx.operations.storage(),
+        "storage": storage,
         "backups": _backups(ctx),
         "checks": found,
         "waiting": _waiting(ctx), "going_on": _going_on(ctx),

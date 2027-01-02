@@ -20,12 +20,14 @@ function describe(status, detail) {
 }
 
 export class ApiError extends Error {
-  /** ``away``: it was not AIRAG that answered, but a proxy that did not get an answer from it (502, 503, 504, 520 and up). */
-  constructor(status, detail, away = false) {
+  /** ``away``: it was not AIRAG that answered, but a proxy that did not get an answer from it (502, 503, 504, 520 and up).
+   * ``outcome``: what the server knows of a request that failed at its storage: rejected (nothing was changed), partial, unknown. */
+  constructor(status, detail, away = false, outcome = "") {
     super(describe(status, away ? null : detail));
     this.status = status;
     this.detail = detail;
     this.away = away;
+    this.outcome = outcome;
   }
 }
 
@@ -34,7 +36,7 @@ async function refusal(resp) {
   let said = null;
   try { said = await parse(resp); } catch { /* no JSON, although it says so */ }
   const own = Boolean(said) && said.detail !== undefined;
-  return new ApiError(resp.status, own ? said.detail : said || resp.statusText, resp.status >= 502 && !own);
+  return new ApiError(resp.status, own ? said.detail : said || resp.statusText, resp.status >= 502 && !own, own ? said.outcome : "");
 }
 
 /** The server did not answer at all. Nothing is known about what was asked for. */
@@ -67,6 +69,7 @@ export async function api(method, path, body, opts = {}) {
     window.dispatchEvent(new CustomEvent("airag:unauthorized"));
   }
   if (!resp.ok) throw await refusal(resp);
+  if (resp.headers.get("X-AIRAG-Incomplete")) window.dispatchEvent(new CustomEvent("airag:incomplete"));
   if (opts.raw) return resp;
   if (resp.status === 204) return null;
   return parse(resp);

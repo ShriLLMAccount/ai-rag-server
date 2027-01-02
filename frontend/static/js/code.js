@@ -634,7 +634,10 @@ class CodeView {
         await this.loadTree();
         this.reloadFiles();
         this.showBranch();
-      } catch (e) { errorToast(e); }
+      } catch (e) {
+        errorToast(e);
+        if (e.outcome === "partial") { await this.loadTree(); this.reloadFiles(); } // some files are changed all the same
+      }
       this.renderPanel();
     } }, "Approve & apply");
     count();
@@ -647,8 +650,14 @@ class CodeView {
     if (p.status === "applied") {
       actions.append(h("button", { onclick: async () => {
         if (!(await confirmDialog("Revert patch", "Restore the files as they were before this patch?", "Revert"))) return;
-        try { await post(this.base(`/patches/${id}/revert`)); toast("Reverted", "ok"); await this.loadTree(); this.reloadFiles(); this.renderPanel(); } catch (e) { errorToast(e); }
+        try { await post(this.base(`/patches/${id}/revert`)); toast("Reverted", "ok"); await this.loadTree(); this.reloadFiles(); this.renderPanel(); } catch (e) { errorToast(e); if (e.outcome === "partial") { await this.loadTree(); this.reloadFiles(); this.renderPanel(); } }
       } }, "Revert"));
+    }
+    if (p.status === "applying" && p.error) { // interrupted, and not all files could be put back
+      actions.append(h("button", { class: "primary", title: "The server tries this by itself every few seconds. Files that were changed since are not touched.", onclick: async () => {
+        try { const done = await post(this.base(`/patches/${id}/finish`)); toast(`Patch: ${done.error || done.status}`, "info", 8000); } catch (e) { errorToast(e); }
+        await this.loadTree(); this.reloadFiles(); this.renderPanel();
+      } }, "Put the files back"));
     }
     actions.append(h("button", { title: "Several models look at this change without seeing each other. Nothing is sent before you confirm it.", onclick: () => {
       sessionStorage.setItem("review.start", JSON.stringify({ project: this.pid, patch: id, title: `Patch: ${p.title}`.slice(0, 200) }));

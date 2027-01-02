@@ -10,13 +10,14 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
+from .. import outcome
 from ..agent.states import ACTIVE
 from ..auth.ratelimit import SlidingWindowLimiter
 from ..auth.service import AuthService
 from ..config import Settings
 from ..db import Database
 from ..db.migrate import migrate
-from ..ops import datadir, restored
+from ..ops import datadir, restored, storage
 from ..providers.base import ProviderConfig
 from ..providers.registry import ProviderRegistry, not_as_stored
 from ..providers.worker_pool import WorkerPoolProvider
@@ -24,6 +25,7 @@ from ..retrieval import reranking
 from ..retrieval.service import RetrievalService
 from ..workers.broker import JobBroker
 from . import embedding, forget
+from .audit import last_attempt, store_waiting
 from .chat import ChatService
 from .connections import Connections
 from .generation import GenerationRegistry
@@ -66,9 +68,11 @@ class AppContext:
     evaluations: Any = None
     research: Any = None
     started_at: float = field(default_factory=time.time)
+    health: Any = None
     _housekeeper: asyncio.Task[None] | None = None
     _watch: asyncio.Task[None] | None = None
     _scrubber: asyncio.Task[None] | None = None
+    _catcher: asyncio.Task[None] | None = None
     _stopping: bool = False
 
     async def startup(self, *, background: bool = True) -> None:
@@ -113,6 +117,7 @@ class AppContext:
                 self.agent.start()
             self._housekeeper = asyncio.get_running_loop().create_task(self._housekeeping())
             self._scrubber = asyncio.get_running_loop().create_task(self._scrubbing())
+            self._catcher = asyncio.get_running_loop().create_task(self._catching_up())
 
     async def _scrubbing(self, every_s: float = 15.0) -> None:
         """Soon after a deletion its words leave the full-text index as well, see ``forget.scrub``."""
@@ -125,6 +130,23 @@ class AppContext:
                     await asyncio.sleep(min(600.0, 50 * float(done.get("seconds", 0))))  # a large index is not written anew all the time
             except Exception:
                 log.exception("the search index could not be cleaned of deleted text; next attempt soon")
+
+    def catch_up(self) -> None:
+        """What a full or broken disk has prevented, as soon as it can be done: entries of the audit log, the end of indexing, and files of patches that
+        were not put back."""
+        store_waiting(self.db)
+        self.retrieval.settle()
+        if self.patches is not None and self.patches.unfinished() and (n := self.patches.recover()):
+            log.warning("brought %d patch(es) in order that had been interrupted", n)
+
+    async def _catching_up(self, every_s: float = 20.0) -> None:
+        while True:
+            await asyncio.sleep(every_s)
+            try:
+                await asyncio.to_thread(self.catch_up)
+            except Exception as exc:
+                if not outcome.storage_trouble(exc):
+                    log.exception("catching up failed; next attempt in %d s", every_s)
 
     async def _accounts(self, every_s: float = 5.0) -> None:
         while True:
@@ -201,10 +223,12 @@ class AppContext:
                 log.warning("%d leftover(s) could not be removed; airag cleanup --dry-run names them", done["left"])
 
     def known_files(self) -> tuple[set[str], set[str], set[str]]:
-        """Names of the uploads and patches that the database knows, and of projects that were deleted: the audit log says so."""
-        return ({r["storage_name"] for r in self.db.query("SELECT storage_name FROM files")}, {r["id"] for r in self.db.query("SELECT id FROM patches")},
+        """Names of the uploads that the database knows, of the patches whose originals can still be needed (not after an undo: it ends with all of them
+        back in their place), and of projects that were deleted (the audit log says so) or never came into being."""
+        return ({r["storage_name"] for r in self.db.query("SELECT storage_name FROM files")}, {r["id"] for r in self.db.query("SELECT id FROM patches WHERE status != 'reverted' OR error IS NOT NULL")},
                 {r["target_id"] for r in self.db.query("SELECT target_id FROM audit_log WHERE action = 'project_deleted'"
-                                                       " AND target_id NOT IN (SELECT id FROM projects)")})
+                                                       " AND target_id NOT IN (SELECT id FROM projects)")}
+                | datadir.empty_workspaces(self.settings.data_dir, {r["id"] for r in self.db.query("SELECT id FROM projects")}))
 
     def unclear_files(self) -> dict[str, Any]:
         """What nothing leads to any more and what nevertheless nobody is known to have deleted. It is shown, and a person decides."""
@@ -218,7 +242,7 @@ class AppContext:
 
     async def shutdown(self) -> None:
         self._stopping = True
-        for t in (self._housekeeper, self._watch, self._scrubber):
+        for t in (self._housekeeper, self._watch, self._scrubber, self._catcher):
             if t is not None:
                 t.cancel()
         await self.generations.shutdown()
@@ -238,6 +262,9 @@ class AppContext:
         if self.git is not None:
             self.git.close()
         await self._scrub_before_the_end()
+        await asyncio.to_thread(last_attempt, self.db)
+        if self.health is not None:
+            self.health.close()
         self.db.close()
 
     async def _scrub_before_the_end(self, limit_s: float = 3.0) -> None:
@@ -246,8 +273,8 @@ class AppContext:
         try:
             if await asyncio.to_thread(forget.scrub_owed, self.db):
                 await asyncio.to_thread(forget.scrub, self.db, lambda: time.monotonic() > end, limit_s)
-        except Exception:
-            log.exception("the search index could not be cleaned of deleted text at the end; it is done after the next start")
+        except Exception as exc:
+            log.error("the search index could not be cleaned of deleted text at the end; it is done after the next start", exc_info=None if outcome.storage_trouble(exc) else exc)
 
 
 def build_context(settings: Settings) -> AppContext:
@@ -279,6 +306,7 @@ def build_context(settings: Settings) -> AppContext:
     ctx = AppContext(
         settings=settings,
         db=db,
+        health=storage.Health(db, settings.data_dir),
         auth=auth,
         providers=providers,
         connections=connections,

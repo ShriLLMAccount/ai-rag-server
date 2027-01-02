@@ -148,6 +148,32 @@ def test_the_same_defect_in_other_words_is_one_finding_and_two_defects_stay_two(
     assert f["disagreement"] == ["the severity: from high to low"]
 
 
+def test_who_opens_a_running_review_does_not_take_away_a_finding(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Found in RC10D.2C: the page joins what one reviewer has said, the review joins everything and ends, and then the page stores its part."""
+    from airag.orchestration import findings as F
+
+    install(world.ctx, "ann", [answer(DIVISION)])
+    install(world.ctx, "bob", [answer(INJECTION)])
+    run = world.review(definition("ann", "bob"))
+    db, rid = world.ctx.db, run["id"]
+    late = dict(db.query("SELECT * FROM workflow_steps WHERE run_id = ? AND status = 'completed' ORDER BY reviewer_key DESC", (rid,))[0])
+    db.execute("UPDATE workflow_steps SET status = 'running', findings_json = NULL WHERE id = ?", (late["id"],))  # one reviewer is still at work
+    db.execute("DELETE FROM review_findings WHERE run_id = ?", (rid,))
+    join, calls = F.consolidate, []
+
+    def slowly(*a: Any, **k: Any) -> Any:
+        found = join(*a, **k)
+        calls.append(len(found))
+        if len(calls) == 1:  # meanwhile the other answer arrives, and the review comes to its end
+            db.execute("UPDATE workflow_steps SET status = 'completed', findings_json = ? WHERE id = ?", (late["findings_json"], late["id"]))
+            world.ctx.orchestrator._consolidate(rid)
+        return found
+
+    monkeypatch.setattr(F, "consolidate", slowly)
+    shown = world.client.get(f"/api/workflow-runs/{rid}").json()
+    assert calls[0] == 1 and len(shown["joined"]) == 2 and len(world.ctx.orchestrator.findings(rid)) == 2
+
+
 def test_similar_titles_in_different_places_are_not_joined() -> None:
     a, b = (F.whole({"title": "Missing check of the argument", "file": "a.py", "line": n, "quote": q}) for n, q in ((3, "def first(x):"), (90, "def ninth(y):")))
     assert not F.same(a, b)

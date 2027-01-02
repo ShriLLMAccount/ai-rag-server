@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+import logging
 import secrets
+import sqlite3
 import threading
 from dataclasses import dataclass
+from typing import Any
 
+from .. import outcome
 from ..db import Database, new_id, now
 from .passwords import check_password_policy, dummy_verify, hash_password, verify_password
 from .tokens import generate_token, hash_token
+
+log = logging.getLogger("airag.auth")
 
 
 @dataclass
@@ -123,11 +129,21 @@ class AuthService:
             return None
         t = now()
         if row["expires_at"] <= t or row["last_seen_at"] + self.idle_s <= t or row["disabled"]:
-            self.db.execute("DELETE FROM sessions WHERE token_hash = ?", (th,))
+            self._note("DELETE FROM sessions WHERE token_hash = ?", (th,))
             return None
         if t - row["last_seen_at"] > 60:
-            self.db.execute("UPDATE sessions SET last_seen_at = ? WHERE token_hash = ?", (t, th))
+            self._note("UPDATE sessions SET last_seen_at = ? WHERE token_hash = ?", (t, th))
         return Session(User(row["uid"], row["username"], bool(row["is_admin"])), th, row["csrf_token"], row["expires_at"])
+
+    def _note(self, sql: str, params: tuple[Any, ...]) -> None:
+        """Bookkeeping that the next request does again. With a full disk, what is there can still be read; without it a session only ends earlier."""
+        try:
+            with outcome.aside():
+                self.db.execute(sql, params)
+        except sqlite3.Error as exc:
+            if not outcome.storage_trouble(exc):
+                raise
+            log.warning("when a session was used last could not be noted: %s", exc)
 
     def delete_session(self, token_hash: str) -> None:
         self.db.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash,))

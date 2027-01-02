@@ -324,7 +324,7 @@ def finish_interrupted_restore(data_dir: Path) -> bool:
 # -- leftovers -------------------------------------------------------------------------------------------------------
 _LEFT_IN_BACKUPS = re.compile(r"(\.airag-verify-.+|.+\.partial)")
 _LOCKED = ".airag-verify-locked-"  # a directory that is locked as long as somebody works in it; versions before RC10D.2B have others
-_LEFT_IN_TMP = re.compile(r"(airag-backup-|import-|\.airag-verify-).+")
+_LEFT_IN_TMP = re.compile(r"(airag-backup-|import-|\.airag-verify-|\.airag-probe-).+")
 _HALF_WRITTEN = re.compile(r"\.airag-tmp-[0-9a-f]{12}")  # see workspace/safefs.py
 _UPLOAD = re.compile(r"f_[0-9a-f]{32}\.bin")
 PATCH_ID = re.compile(r"pt_[0-9a-f]{32}")
@@ -404,6 +404,9 @@ def leftovers(data_dir: Path, known_uploads: set[str] | None = None, known_patch
     if known_patches is not None and (data_dir / "patch-backups").is_dir():
         found += [p for p in (data_dir / "patch-backups").iterdir() if PATCH_ID.fullmatch(p.name) and p.name not in known_patches
                   and p.is_dir() and not p.is_symlink() and p.lstat().st_mtime < now - 3600]
+    if known_patches is not None:  # the part of a patch that had to be on the file system of the workspaces, see workspace/patches.py
+        found += [p for p in (data_dir / "workspaces").glob(".airag-patch-*") if PATCH_ID.fullmatch(name := p.name.removeprefix(".airag-patch-"))
+                  and name not in known_patches and p.is_dir() and not p.is_symlink() and p.lstat().st_mtime < now - 3600]
     found += [p for p in _workspaces(data_dir) if p.name in (deleted_projects or ())]
     return sorted(found)
 
@@ -419,9 +422,18 @@ def unknown_workspaces(data_dir: Path, projects: set[str], deleted_projects: set
     return [p for p in _workspaces(data_dir) if p.name not in projects and p.name not in deleted_projects]
 
 
+def empty_workspaces(data_dir: Path, projects: set[str]) -> set[str]:
+    """Folders that hold nothing and belong to no project, older than an hour: the server was killed while it created the project."""
+    return {p.name for p in _workspaces(data_dir) if p.name not in projects and p.stat().st_mtime < time.time() - 3600 and not any(p.iterdir())}
+
+
 def remove_half_written(data_dir: Path, before: float) -> int:
     """Files that a killed server had begun to write into a workspace. ``before``: when this server started."""
     n = 0
+    for p in (data_dir / "workspaces").glob(".airag-import-*"):  # an archive that was being unpacked, see workspace/archives.py
+        if p.is_dir() and not p.is_symlink() and p.lstat().st_mtime < before:
+            shutil.rmtree(p, ignore_errors=True)
+            n += 1
     for root, dirs, files in os.walk(data_dir / "workspaces", followlinks=False):
         dirs[:] = [d for d in dirs if d != ".git"]
         for name in files:

@@ -723,3 +723,43 @@ Details: [rc10d2b/FINDINGS.md](rc10d2b/FINDINGS.md#the-review-of-rc10d2b-itself)
 * SQLite's `integrity_check` can answer differently through a read-only connection when only a rule (`CHECK`) is broken. Damaged pages and indexes, which are what matters here, it finds both ways. A first test used the former and showed nothing.
 
 **Next action:** the owner looks at the draft pull request. RC10D.2C was not begun.
+
+## RC10D.2C (2027-01-01) — full and failing storage
+
+Branch `claude/adoring-cerf-v8uog2` (assigned by the environment), from the exact RC10D.2B commit `b754d85`. The review branches were read, not merged. No change of the database schema.
+
+**Objective:** CLAUDE-038, -042, -043, -044, CODEX-07, the waiting of `/healthz`, and faults in the same paths. Nothing else.
+
+**Changes, tests, measurements:** [rc10d2c/REMEDIATION_REPORT.md](rc10d2c/REMEDIATION_REPORT.md). **Each finding:** [rc10d2c/FINDINGS.md](rc10d2c/FINDINGS.md). **Limits:** [rc10d2c/KNOWN_LIMITATIONS.md](rc10d2c/KNOWN_LIMITATIONS.md).
+
+**What was learned on the way:**
+
+* A sentence about an error is a claim like any other. "Nothing was saved" has to be known by whoever says it, and the handler at the edge of the application knows nothing.
+* The way back must not need what has run out. Names and moves need no room, contents do.
+* SQLite promises that a transaction is not stored when it says "full" or "busy". When it says "input/output error" at a commit, it promises nothing.
+* `/healthz` had two causes, and the one that was reported (a full pool of threads) was the smaller one: a write on the event loop stopped everything.
+* Mistakes that nobody noticed were worth more than those that were: looking for a test that would notice one showed a real fault in the import of archives.
+* All tests of the interface were green, and the page still showed an empty answer with the advice to copy it. Somebody has to look at the page.
+* A simulated fault has to be put where the code works now. After a change of the way patches write, three older tests simulated a fault that nobody met any more. They failed for that reason, which is how it was seen; a test that only asks that nothing bad happens would have stayed green.
+* A browser test that failed once on GitHub looked like a slow machine. It was a finding of a finished review that was lost for good, and the gap is in `b754d85` too.
+* The ARM64 job was stopped by its own time limit of 45 minutes. Its log, compared with that of RC10D.2B test by test, shows that nothing became slower: the new tests take about five minutes, and 41 were used before.
+* `asyncio.wait_for` must not be used here (Python 3.11 can swallow a cancellation), and a test said so.
+
+### After the second review, of `40b56b4` (the same day)
+
+**Objective:** three findings about patches (an undo that replaces what is saved meanwhile, a way back that removes files the patch had not made, originals that can change), the same assumption elsewhere, and four decisions of the owner. Nothing else. Confirmed first through the interface of the real application in a checkout of `40b56b4`;
+then the tests, then the correction. Details: [rc10d2c/FINDINGS.md](rc10d2c/FINDINGS.md#the-second-review-sr-1-sr-2-sr-3), numbers: [rc10d2c/REMEDIATION_REPORT.md](rc10d2c/REMEDIATION_REPORT.md).
+
+**What was learned on the way:**
+
+* To look and then to act is always a guess about the time between. To act in a way that can be turned back, and to look then, is not.
+* The same content is no proof of the same file. The number of a file is one only as long as another name keeps it from being given away.
+* The first design took a file to a new name when it had to go back. A new name can need room, and the disk was full. Everything that a way back uses has to be there before the way out begins.
+* A hard link as a copy had been the clever part of the first submission: no room, no time. It was not a copy.
+* A marker that says "this is under way" needs room, too. The drill with the disk that is really full found that; the tests with a simulated one had not. It is a change of name now.
+* What an installation is when it has been restored from a backup is not what it was: every file has another number. It cannot prove anything then, and says so.
+* The number of a file proves something only while a name holds it. That was written down in this list, applied to the new files, and forgotten for the originals. GitHub found it: a test that passed here by chance failed there.
+* A sum is not a run. `5792084` said "4,617 passed" for this container; that was 4,593 from one run plus what was expected of the rest, and two late tests had only been run alone. One of them was the one that failed.
+* Two of the mistakes that were put into the code on purpose were not noticed. One was caught by a second check; the other showed a test that had never tested its subject.
+
+**Next action:** the draft pull request on top of RC10D.2B, when the last commit has passed on GitHub; then the owner looks at it. RC10D.3 was not begun.

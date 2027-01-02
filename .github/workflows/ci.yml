@@ -38,7 +38,7 @@ jobs:
   test:
     name: Lint and tests (Python 3.12, Docker sandbox)
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - name: Check out ${{ github.sha }}
         env:
@@ -81,7 +81,7 @@ jobs:
   compat-py311:
     name: Tests on Python 3.11 (minimum supported)
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - name: Check out ${{ github.sha }}
         env:
@@ -241,7 +241,7 @@ jobs:
           - { arch: x86-64, runner: ubuntu-24.04 }
           - { arch: ARM64, runner: ubuntu-24.04-arm }
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 75  # ARM64 runs the whole suite after the drills: about 48
     steps:
       - name: Check out ${{ github.sha }}
         env:
@@ -324,9 +324,11 @@ jobs:
       - name: Twelve ways in which a recovery can go wrong, with the real commands (scripts/recovery_drill.py)
         run: .venv/bin/python scripts/recovery_drill.py
 
-      - name: Allow the tests a small file system of their own (a disk that is really full or read-only)
-        if: matrix.arch == 'ARM64'
+      - name: Allow drills and tests a small file system of their own (a disk that is really full or read-only)
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+
+      - name: Fifteen ways in which the storage can fail, with the real server (scripts/storage_drill.py)
+        run: .venv/bin/python scripts/storage_drill.py
 
       - name: Tests on ARM64 (unit, integration, security, Docker sandbox)
         if: matrix.arch == 'ARM64'

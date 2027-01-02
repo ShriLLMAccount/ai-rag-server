@@ -11,7 +11,8 @@ For a running installation. Installation: [DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE
 | Monthly | `./airagctl verify NAME --trial-restore` for the newest backup, then copy it to another machine. Once in a while restore it there, or into an empty directory |
 | After a change of `.env` | `./airagctl check-config && ./airagctl restart` |
 
-For monitoring, `./airagctl health` ends with 0 or 1, and `GET /healthz` answers 200 or 503. Both tell whether the server answers and its database can be read; they do not tell whether a provider works.
+For monitoring, `./airagctl health` ends with 0 or 1, and `GET /healthz` answers 200 or 503. Both tell whether the server answers and its database can be read; they do not tell whether a provider works. `GET /readyz` also tells whether something can be stored, and names the reason if not: **let a monitoring
+system ask this one**. `GET /livez` tells only that the process answers ([../rc10d2c/FAILURE_BEHAVIOR.md](../rc10d2c/FAILURE_BEHAVIOR.md#three-pages-for-supervision)).
 
 ## Commands
 
@@ -56,8 +57,11 @@ A browser that loses its connection does not stop an answer; it is there when th
 |---|---|
 | "another airag server already uses …", "the application or a command is using …" | A second server, or a restore while the server runs. Stop the other one. The lock ends with its process; there is no file to delete |
 | "another ./airagctl is at work in …" | A command is still running, perhaps one that went on when the connection dropped, or what a killed one had started. Wait until it has finished; there is no file to delete |
-| "disk: N MB free" at a start | A warning. The application starts all the same, so that you can look at what takes the space. An upgrade and a backup need room |
-| 507 "the server's storage is full" | The disk is full. Reading works, nothing is damaged, answers under way are kept in memory and stored when there is room. Make room; a restart is not necessary |
+| "disk: N MB free" at a start | A warning. The application starts all the same, so that you can look at what takes the space. An upgrade and a backup need room. **Without any room** it cannot start: it answers 503 with the reason and goes on by itself when there is room ([../rc10d2c/FULL_DISK_RUNBOOK.md](../rc10d2c/FULL_DISK_RUNBOOK.md)) |
+| 507 "the server's storage is full" | The disk is full. Reading works, nothing is damaged, answers and audit entries under way are kept in memory and stored when there is room. Make room and **do not restart**. The message says whether anything was changed: only after "Nothing was changed" is it safe to repeat without looking. [../rc10d2c/FULL_DISK_RUNBOOK.md](../rc10d2c/FULL_DISK_RUNBOOK.md) |
+| "… the entry in the audit log … is missing" | The action is done; do not repeat it. The entry is written when there is room |
+| A patch is "applying", and the message names files | They could not be put back yet. It is tried again every 20 seconds, and with **Put the files back**: [../rc10d2c/PATCH_RECOVERY.md](../rc10d2c/PATCH_RECOVERY.md) |
+| An index is "interrupted" | Its last update broke off. Update it again |
 | 503 "the database is busy" | Another program holds the database, for example a copy tool. It is tried for 10 seconds first |
 | 503 "the server's storage cannot be written", or `/healthz` 503 | The disk went read-only, was unmounted or is broken. `dmesg`, `mount`; repair, then restart |
 | "holds uploaded files or workspaces, but no database" | The wrong directory, a disk that is not mounted, or `airag.db` was deleted. Restore a backup |

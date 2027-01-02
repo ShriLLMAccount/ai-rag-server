@@ -174,3 +174,11 @@ Status: experimental release candidate. Ordered roughly by impact. "Security" it
     the way back could exchange the data for a newer schema that the older version cannot open, and backups with a foreign name were not seen. What was wrong, what holds now and how it was shown: [rc10d2b/REMEDIATION_REPORT.md](rc10d2b/REMEDIATION_REPORT.md).
     *What stays, on purpose or not:* [rc10d2b/KNOWN_LIMITATIONS.md](rc10d2b/KNOWN_LIMITATIONS.md). The most important ones: archives are neither signed nor encrypted by the application; files in workspaces have no checksum in the database, so a change of them by the disk
     is not noticed; on another machine the passwords of the backup are valid until the operator changes them; `good` in the list is what a check found then; versions before RC10D.2B do not know that a reconciliation is still owed; no real loss of power was tried.
+
+## Corrected in RC10D.2C
+
+48. **A full disk led to false statements and half work**: "nothing was partially saved" although a project had been created, patches applied to some of their files, no start after an orderly stop, reviews and index updates that stayed "running", and `/healthz` that waited for the write lock. What was wrong, what holds now and how it was
+    shown: [rc10d2c/REMEDIATION_REPORT.md](rc10d2c/REMEDIATION_REPORT.md). *What stays:* [rc10d2c/KNOWN_LIMITATIONS.md](rc10d2c/KNOWN_LIMITATIONS.md). The most important ones: no sign-in and no start on a completely full disk; what waits in memory is lost with a kill; an import that is killed leaves a part;
+    steps of the coding agent, reviews and indexing still wait for the write lock on the event loop; no loss of power, no real quota and no real hardware was tried.
+49. **A patch could lose what somebody else saved at the same moment**: its undo replaced or deleted it, taking it back removed files of the same content, and originals could change afterwards. Corrected after the second review (SR-1 to SR-3, [rc10d2c/FINDINGS.md](rc10d2c/FINDINGS.md#the-second-review-sr-1-sr-2-sr-3)). *What stays:* a few moments that no
+    program can close on a usual file system ([rc10d2c/CONSISTENCY_GUARANTEES.md](rc10d2c/CONSISTENCY_GUARANTEES.md#where-they-end)); an applied patch keeps its originals twice.

@@ -23,8 +23,9 @@ import re
 import time
 from typing import Any
 
-from .. import privacy
+from .. import outcome, privacy
 from ..aio import wait_for
+from ..core.later import Later
 from ..core.redaction import is_secret_path, redact
 from ..db import Database, dumps, loads, new_id, now
 from ..providers.base import (
@@ -214,6 +215,7 @@ class Orchestrator:
         self._task: asyncio.Task[None] | None = None
         self._wake = asyncio.Event()
         self._running: dict[str, asyncio.Task[None]] = {}
+        self._later = Later()
         self._cancel: dict[str, asyncio.Event] = {}
         self._loop_ref: asyncio.AbstractEventLoop | None = None
         self._clock: dict[str, float] = {}  # when each running review would have begun, had it never waited
@@ -457,20 +459,27 @@ class Orchestrator:
         return out
 
     def _consolidate(self, run_id: str) -> None:
-        """Join what has been reported so far. What the user decided about a finding, and its id, stay with it."""
+        """Join what has been reported so far. What the user decided about a finding, and its id, stay with it. The page and the review itself can do this
+        at the same time; whoever finds that an answer has arrived meanwhile joins again, so that no finding of a later answer is lost."""
         inp = loads(self.db.scalar("SELECT input_json FROM workflow_runs WHERE id=?", (run_id,)), {})
-        found = F.consolidate(self.reports(run_id, inp), self._material(inp))[:500]
-        with self.db.tx() as c:
-            before = self.findings(run_id)
-            c.execute("DELETE FROM review_findings WHERE run_id=?", (run_id,))
-            for n, f in enumerate(found, 1):
-                old = next((o for o in before if F.same(o, f)), None)
-                if old is not None:
-                    before.remove(old)
-                else:
-                    old = {"id": new_id("rf_"), "status": "open", "note": "", "decided_at": None}
-                c.execute("INSERT INTO review_findings(id, run_id, ordinal, data_json, status, note, decided_at) VALUES (?,?,?,?,?,?,?)",
-                          (old["id"], run_id, n, dumps(f), old["status"], old["note"], old["decided_at"]))
+        material = self._material(inp)
+        while True:
+            reports = self.reports(run_id, inp)
+            found = F.consolidate(loads(dumps(reports)), material)[:500]  # a copy: joining may change what it gets
+            with self.db.tx() as c:
+                if self.reports(run_id, inp) != reports:
+                    continue
+                before = self.findings(run_id)
+                c.execute("DELETE FROM review_findings WHERE run_id=?", (run_id,))
+                for n, f in enumerate(found, 1):
+                    old = next((o for o in before if F.same(o, f)), None)
+                    if old is not None:
+                        before.remove(old)
+                    else:
+                        old = {"id": new_id("rf_"), "status": "open", "note": "", "decided_at": None}
+                    c.execute("INSERT INTO review_findings(id, run_id, ordinal, data_json, status, note, decided_at) VALUES (?,?,?,?,?,?,?)",
+                              (old["id"], run_id, n, dumps(f), old["status"], old["note"], old["decided_at"]))
+            return
 
     def decide(self, owner_id: str, run_id: str, finding_id: str, status: str, note: str = "") -> dict[str, Any]:
         """What the user thinks of a finding. Nothing else ever sets this."""
@@ -574,6 +583,7 @@ class Orchestrator:
             self._task = None
         for t in list(self._running.values()):
             t.cancel()
+        await self._later.aclose()
 
     async def _loop(self) -> None:
         while True:
@@ -625,6 +635,10 @@ class Orchestrator:
                 u["runtime_s"] = round(now() - self._clock[run_id], 1)
             c.execute("UPDATE workflow_runs SET usage_json=?, updated_at=? WHERE id=?", (dumps(u), now(), run_id))
 
+    async def _end(self, run_id: str, status: str, error: str | None, report: str | None = None) -> None:
+        """``_finish``, as soon as the storage takes it: a run that nobody works on must not stay as "running"."""
+        await self._later.until(f"review {run_id}", lambda: self._finish(run_id, status, error, report))
+
     async def _drive(self, run_id: str) -> None:
         self._loop_ref = asyncio.get_running_loop()
         cancel = self._cancel.setdefault(run_id, asyncio.Event())
@@ -634,7 +648,7 @@ class Orchestrator:
                 return
             if run["cancel_requested"]:  # the application ended between the wish and the end of the last request
                 self.db.execute("UPDATE workflow_steps SET status='cancelled', finished_at=? WHERE run_id=? AND status IN ('pending','running')", (now(), run_id))
-                self._finish(run_id, "cancelled", None)
+                await self._end(run_id, "cancelled", None)
                 return
             self.db.execute("UPDATE workflow_runs SET status='running', started_at=COALESCE(started_at, ?),"
                             " updated_at=? WHERE id=?", (now(), now(), run_id))
@@ -662,31 +676,33 @@ class Orchestrator:
                     await asyncio.to_thread(self._consolidate, run_id)
                     if cancel.is_set() or self.db.scalar("SELECT cancel_requested FROM workflow_runs WHERE id=?",
                                                          (run_id,)):
-                        self._finish(run_id, "cancelled", None)
+                        await self._end(run_id, "cancelled", None)
                         return
                     if "budget" in results and "completed" in results:
                         continue  # what the others really cost is less than what was held back for them, so it may fit now
                     if "budget" in results:
                         why = self.db.scalar("SELECT error FROM workflow_steps WHERE run_id=? AND status='pending' AND error IS NOT NULL", (run_id,))
-                        self._finish(run_id, "budget_exhausted",
+                        await self._end(run_id, "budget_exhausted",
                                      why or "workflow budget exhausted; progress preserved, raise the budget and resume")
                         return
                     if "failed_required" in results:
-                        self._finish(run_id, "paused", "a required reviewer failed; fix the provider and resume, or go on without it")
+                        await self._end(run_id, "paused", "a required reviewer failed; fix the provider and resume, or go on without it")
                         return
                     break
                 if types.get(self.db.scalar("SELECT stage FROM workflow_steps WHERE run_id=? AND seq=?", (run_id, seq))) == "independent" and not self.db.scalar(
                         "SELECT 1 FROM workflow_steps WHERE run_id=? AND seq=? AND status='completed'", (run_id, seq)):
                     self.db.execute("UPDATE workflow_steps SET status='failed' WHERE run_id=? AND seq=? AND status='skipped'", (run_id, seq))
-                    self._finish(run_id, "paused", "no reviewer gave an answer, so nothing was reviewed; fix a provider and resume")
+                    await self._end(run_id, "paused", "no reviewer gave an answer, so nothing was reviewed; fix a provider and resume")
                     return
             report = self._final_report(run_id, inp)
-            self._finish(run_id, "completed", None, report)
+            await self._end(run_id, "completed", None, report)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            log.exception("workflow run failed")
-            self._finish(run_id, "failed", f"{type(exc).__name__}: {str(exc)[:300]}")
+            trouble = outcome.storage_trouble(exc)
+            log.error("workflow run failed: %s", exc, exc_info=None if trouble else exc)
+            await self._end(run_id, "failed", f"{type(exc).__name__}: {str(exc)[:300]}" if not trouble else
+                            f"the server's storage did not take a step of this review ({str(exc)[:100]}). Answers that arrived are kept. Resume asks for the others")
         finally:
             self._running.pop(run_id, None)
             self._cancel.pop(run_id, None)
@@ -790,7 +806,7 @@ class Orchestrator:
                               response_schema=schema if cand.provider.accepts_schema(cand.model) else None)
             remaining, info = max(30.0, budget["max_runtime_s"] - (now() - started)), {}
             text, use = await wait_for(self.providers.complete(cand, req, cancel, info=info), timeout=remaining)
-            self._bump_usage(run_id, use)
+            await self._later.until(f"use of review step {step['id']}", lambda: self._bump_usage(run_id, use))
             if not text.strip():
                 why = " (its limit was used up before any text)" if info.get("finish_reason") == "length" else ""
                 raise ProviderError(ErrorCode.INTERNAL, f"the model returned an empty answer{why}", provider_id=cand.provider.id, retryable=False, maybe_processed=True)
@@ -832,10 +848,10 @@ class Orchestrator:
                  "cut": info.get("finish_reason") == "length" or bool(answer and answer["cut"]),
                  **({"served_model": info["served_model"]} if info.get("served_model") else {}),
                  "simulated": cand.provider.cfg.kind == "simulated", "verdicts": answer["verdicts"] if answer else []}
-        self.db.execute("UPDATE workflow_steps SET status='completed', output_text=?, findings_json=?, finished_at=?,"
-                        " info_json=?, model=COALESCE(model, ?) WHERE id=?",
-                        (text[:200_000], dumps(answer["findings"]) if answer else None, now(), dumps(facts), cand.model,
-                         step["id"]))
+        # It may have been paid for: it waits in memory until the storage takes it, and nobody asks again meanwhile.
+        row = (text[:200_000], dumps(answer["findings"]) if answer else None, now(), dumps(facts), cand.model, step["id"])
+        await self._later.until(f"answer of review step {step['id']}", lambda: self.db.execute(
+            "UPDATE workflow_steps SET status='completed', output_text=?, findings_json=?, finished_at=?, info_json=?, model=COALESCE(model, ?) WHERE id=?", row))
         return "completed"
 
     def _unreadable(self, run_id: str) -> str:

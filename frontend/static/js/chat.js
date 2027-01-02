@@ -284,6 +284,7 @@ export class ChatPanel {
       h("span", { class: "role" }, m.role === "user" ? "You" : (m.provider_id ? `${m.provider_id}${m.model ? " / " + m.model : ""}`
         : ((m.routing || {}).answered_by === "application" ? "Application" : "Assistant"))),
       m.status && m.status !== "complete" ? statusBadge(m.status) : null,
+      m.stored === false ? badge("not stored yet", "warn") : null,
       h("span", { class: "muted small" }, fmtTime(m.created_at)));
     const stored = !String(m.id).startsWith("pending");
     const actions = h("div", { class: "msg-actions" },
@@ -655,14 +656,16 @@ export class ChatPanel {
         } else if (ev.type === "end") {
           assistant.status = ev.status;
           assistant.error = ev.error;
+          if (ev.stored === false) toast("The answer could not be stored: the server's storage does not take it at present. Copy it if you need it. It is stored later if the server runs on and there is room again.", "error", 15000);
         }
       }, this.abort.signal);
     } catch (e) {
       if (e.name !== "AbortError") {
         // A message that was not taken is shown with its reason in the conversation; a second notice would only cover something.
         if (e instanceof ApiError && !(!taken && path.endsWith("/messages") && this.conv && this.conv.id === id)) errorToast(e);
-        // Answered: it is not on its way any more. But a proxy that lost patience knows nothing about that.
-        if (!taken && e instanceof ApiError && !e.away && this.unsent) this.unsent.request = null;
+        // Answered: it is not on its way any more. But a proxy that lost patience knows nothing about that, and a server whose storage failed half way
+        // may have the message: ``reopen`` looks, as it does after a lost connection.
+        if (!taken && e instanceof ApiError && !e.away && !["partial", "unknown"].includes(e.outcome) && this.unsent) this.unsent.request = null;
         if (!taken) this.refused = { id, why: e.message.replace(/\.$/, ""), content: body && body.content, before, request: this.requestId };
       }
     } finally {

@@ -41,6 +41,11 @@ migrates it after its backup. Evidence and limits: `docs/rc9/`. **Not production
 - Reranking (experimental, off), `workers/common/airag_fit.py` (estimates which model fits which machine), *First steps* with a demonstration that needs no model.
 
 ### Fixed
+- After the review of RC9 (RC10D.2C), full and failing storage: a request that failed said "nothing was partially saved" although a project, a file or a message was there; now the answer says `rejected`, `partial` (with names) or `unknown`, and a missing audit entry no longer turns a success into an error but waits and is announced
+  (`X-AIRAG-Incomplete`). A patch that does not fit is refused before its first file is touched, and putting files back needs no room. No model is asked when its answer could not be kept. Reviews and index updates end instead of staying "running". A server on a full disk answers 503 with the reason and starts by itself when there is room.
+  `/healthz` no longer waits for the write lock; new: `/livez` and `/readyz`. Evidence: `docs/rc10d2c/`.
+- After the second review of RC10D.2C: undoing a patch replaced or deleted what somebody had saved while it went on; taking a patch back removed files with the same content that it had not made; originals could change after the patch, and the undo called that restored. Now files change places in one step and are looked at
+  afterwards, whose file it is does not depend on its content, and originals are independent copies that are compared. An undo that meets newer work stops there and names all files. A failed import of an archive leaves files that somebody has changed since. An applied patch keeps its originals twice.
 - After the review of RC9 (RC10D.1): identical documents that arrived at the same moment could delete each other. Attachments of a conversation that goes on in another project were deleted with the first project, and could not be
   used again there. A document that is sent again with a stricter class, and an attachment that leaves a project, keep the stricter protection.
   An attachment that another conversation used for the first time while its own one was deleted could be lost; now the question keeps it, or is refused (409) and not stored.

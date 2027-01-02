@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -108,6 +108,9 @@ class GenerationRegistry:
     def active(self) -> list[Generation]:
         return [g for g in self._gens.values() if not g.done]
 
+    def ended(self) -> list[Generation]:
+        return [g for g in list(self._gens.values()) if g.done]
+
     def cancel(self, message_id: str) -> bool:
         g = self._gens.get(message_id)
         if g is None or g.done:
@@ -115,10 +118,19 @@ class GenerationRegistry:
         g.cancel.set()
         return True
 
-    def forget_later(self, message_id: str, delay_s: float = 300.0) -> None:
+    def drop(self, message_id: str) -> None:
+        self._gens.pop(message_id, None)
+
+    def forget_later(self, message_id: str, delay_s: float = 300.0, keep: Callable[[], bool] = lambda: False) -> None:
+        """``keep``: while this says so, for example because the disk does not take the answer, this is the only place that has it."""
         async def _drop() -> None:
-            await asyncio.sleep(delay_s)
-            self._gens.pop(message_id, None)
+            pause = delay_s
+            while True:
+                await asyncio.sleep(pause)
+                if not keep():
+                    break
+                pause = 30.0
+            self.drop(message_id)
 
         with contextlib.suppress(RuntimeError):
             asyncio.get_running_loop().create_task(_drop())
